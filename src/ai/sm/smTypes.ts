@@ -103,8 +103,14 @@ export interface ColumnEdge {
 }
 
 
+/** A dependency's direction and operation relative to the focus node. */
+export interface HopNeighborEdge {
+  edge_direction: 'upstream' | 'downstream';
+  edge_type: string;
+}
+
 /** A neighbor met during a hop: enough for the AI to decide whether to visit it without its DDL. */
-export interface HopNeighbor {
+export interface HopNeighbor extends HopNeighborEdge {
   /** Unique identifier for the neighbor node. */
   id: string;
   /** Schema name. */
@@ -113,10 +119,8 @@ export interface HopNeighbor {
   n: string;
   /** Object type (e.g., 'table', 'view', 'procedure'). */
   t: string;
-  /** Direction relative to the focus node, from the kept edge (the one `edge_type` names): a node the focus writes is downstream even when the focus also reads it. */
-  edge_direction: 'upstream' | 'downstream';
-  /** The type of dependency (e.g., 'SELECT', 'INSERT', 'FK'). */
-  edge_type: string;
+  /** Other distinct relations besides the primary edge, present only for a multi-edge neighbor. */
+  additional_edges?: HopNeighborEdge[];
   /** Current state of this node within the navigation engine's agenda. */
   scope?: 'visited' | 'agenda' | 'pruned' | 'available' | 'external';
   /** List of columns pertinent to the current trace, if applicable. */

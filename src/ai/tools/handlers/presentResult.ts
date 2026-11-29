@@ -223,7 +223,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       });
       const schema = presentResultSchemaForPhase(
         presentResultStage, sess.presentResultRepairFields, retainableSections !== null,
-        leaves.highlightLabelIndexes, leaves.sectionTextLeaves,
+        leaves.highlightLabelIndexes, leaves.sectionTextLeaves, sess.presentResultRepairSectionsHeld,
       );
       const parsed = schema.safeParse(input);
       if (!parsed.success) {

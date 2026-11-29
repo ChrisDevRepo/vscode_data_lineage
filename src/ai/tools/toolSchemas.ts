@@ -1210,6 +1210,11 @@ const PresentResultSectionPatchSchema = z.union([
   PresentResultSectionDeletionSchema,
 ]);
 
+const PRESENT_RESULT_SECTIONS_DESCRIPTION =
+  'Required final report sections, at least one. Every node analysed and captured this turn '
+  + '(anything with a detail slot) is linked into a section\'s node_ids, as that field describes — '
+  + 'an analysed node absent from every section fails validation.';
+
 /** Schema defining the shape of the final generated presentation result. */
 export const PresentResultModelSchema = z.object({
   name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().min(1, 'name is required').describe('Short name for the generated lineage view — aim for ~60 chars.'),
@@ -1223,11 +1228,7 @@ export const PresentResultModelSchema = z.object({
   highlight_groups: z.array(HighlightGroupSchema).min(1).describe(
     'REQUIRED, at least 1 group. For zero-trace or single-node results, use color "target" on the origin/result node.'
   ),
-  sections: sectionList(PresentResultSectionSchema).describe(
-    'Required final report sections, at least one. Every node analysed and captured this turn '
-    + '(anything with a detail slot) is linked into a section\'s node_ids, as that field describes — '
-    + 'an analysed node absent from every section fails validation.',
-  ),
+  sections: sectionList(PresentResultSectionSchema).describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
   notes: NotesModelSchema.optional(),
   is_update: z.boolean().optional().describe('True only when updating an existing presentation.'),
 }).strict();
@@ -1298,6 +1299,7 @@ function withRetainableSections<T extends z.ZodObject<z.ZodRawShape>>(schema: T)
  * @param repairFields - Fields a held draft authorizes for repair, when one is held.
  * @param highlightLabelIndexes - Held highlight entries whose labels alone may be replaced.
  * @param sectionTextLeaves - Held section indexes and text leaves that alone may be replaced.
+ * @param sectionsHeld - Whether the draft can supply omitted section fields.
  */
 export function presentResultSchemaForPhase(
   phase?: string,
@@ -1305,8 +1307,9 @@ export function presentResultSchemaForPhase(
   retainable = false,
   highlightLabelIndexes?: readonly number[],
   sectionTextLeaves?: readonly { readonly index: number; readonly fields: readonly ('label' | 'text')[] }[],
+  sectionsHeld?: boolean,
 ): z.ZodType {
-  if (repairFields) return presentResultRepairPatchSchemaForFields(repairFields, highlightLabelIndexes, sectionTextLeaves, retainable);
+  if (repairFields) return presentResultRepairPatchSchemaForFields(repairFields, highlightLabelIndexes, sectionTextLeaves, retainable, sectionsHeld);
   const synthesis = phase === 'synthesis';
   const schema = retainable
     ? (synthesis ? PresentResultRetainingSynthesisModelSchema : PresentResultRetainingModelSchema)
@@ -1423,6 +1426,7 @@ function indexedLeafList<T extends z.ZodType<{ index: number }>>(entries: readon
  * @param highlightLabelIndexes - Highlight entries restricted to `{index, label}` leaf repair.
  * @param sectionTextLeaves - Section entries restricted to indexed `label`/`text` leaf repair.
  * @param retainable - Whether a committed report exists whose sections an omitted `sections` keeps.
+ * @param sectionsHeld - Whether the draft can supply omitted section fields.
  * @internal
  */
 export function presentResultRepairPatchSchemaForFields(
@@ -1430,12 +1434,14 @@ export function presentResultRepairPatchSchemaForFields(
   highlightLabelIndexes?: readonly number[],
   sectionTextLeaves?: readonly { readonly index: number; readonly fields: readonly ('label' | 'text')[] }[],
   retainable = false,
+  sectionsHeld = true,
 ): z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>> {
+  const completeSections = !sectionsHeld && !retainable;
   const keys = [...new Set<PresentResultRepairField>(fields)].sort();
   const labelIndexes = highlightLabelIndexes ? [...new Set(highlightLabelIndexes)].sort((left, right) => left - right) : undefined;
   const sectionLeaves = sectionTextLeaves?.map(leaf => ({ index: leaf.index, fields: [...new Set(leaf.fields)].sort() }))
     .sort((left, right) => left.index - right.index);
-  const cacheKey = `${retainable ? 'retain:' : ''}${keys.join(',')}${labelIndexes ? `:labels=${labelIndexes.join(',')}` : ''}${sectionLeaves ? `:sectionText=${sectionLeaves.map(leaf => `${leaf.index}.${leaf.fields.join('+')}`).join(',')}` : ''}`;
+  const cacheKey = `${retainable ? 'retain:' : ''}${completeSections ? 'complete-sections:' : ''}${keys.join(',')}${labelIndexes ? `:labels=${labelIndexes.join(',')}` : ''}${sectionLeaves ? `:sectionText=${sectionLeaves.map(leaf => `${leaf.index}.${leaf.fields.join('+')}`).join(',')}` : ''}`;
   const cached = repairPatchSchemaCache.get(cacheKey);
   if (cached) return cached as z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>>;
   const sendable = [...PRESENT_RESULT_REPAIR_FIELDS, ...keys];
@@ -1444,6 +1450,12 @@ export function presentResultRepairPatchSchemaForFields(
     mask as Partial<Record<keyof typeof PresentResultAuthorizableRepairSchema.shape, true>>,
   );
   let staged = picked as z.ZodObject<z.ZodRawShape>;
+  if (completeSections) {
+    staged = staged.extend({
+      sections: sectionListWithHint(PresentResultSectionSchema, 'Send one entry per section label.')
+        .optional().describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
+    });
+  }
   if (labelIndexes) {
     const entrySchemas = labelIndexes.map(index => z.object({
       index: z.literal(index).describe('Zero-based index of the held highlight group named by the rejection.'),

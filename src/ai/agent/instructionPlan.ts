@@ -140,6 +140,8 @@ export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionCo
   readonly presentResultRepairHighlightLabelIndexes?: () => readonly number[] | null;
   /** Held section text leaves authorized for indexed repair; read live with the fields. */
   readonly presentResultRepairSectionTextLeaves?: () => PresentResultRepairAuthorization['sectionTextLeaves'] | null;
+  /** Whether this repair can reuse sections from the held draft; read live. */
+  readonly presentResultRepairSectionsHeld?: () => boolean;
   /** Whether a committed report from this run exists for `present_result` to amend; read live. */
   readonly presentResultRetainableSections?: () => boolean;
   /** Whether the next `submit_findings` is fresh (no held draft or archived angle); read live. */
@@ -314,6 +316,7 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
     presentResultRepairFields,
     presentResultRepairHighlightLabelIndexes,
     presentResultRepairSectionTextLeaves,
+    presentResultRepairSectionsHeld,
     freshSubmission,
     heldFailed,
     hopColumns,
@@ -359,6 +362,7 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
         presentResultRetainableSections?.() ?? false,
         presentResultRepairHighlightLabelIndexes?.() ?? undefined,
         presentResultRepairSectionTextLeaves?.() ?? undefined,
+        presentResultRepairSectionsHeld?.(),
       ),
     );
   }

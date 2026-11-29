@@ -25,7 +25,7 @@ import { RepairDraftStore } from '../support/repairDraftStore';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { isRecord } from '../../utils/isRecord';
 import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
-import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopProgress, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult, SupplementChain, SupplementSkip } from '../sm/smTypes';
+import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult, SupplementChain, SupplementSkip } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
 import { ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
@@ -4073,25 +4073,32 @@ export class NavigationEngine {
 
   /** Neighboring node attributes for hop routing, derived from `focusId`'s connections. */
   private buildNeighborList(focusId: string): HopNeighborDisclosure[] {
-    const inSet = new Set(this.graph.inNeighbors(focusId));
-    const outSet = new Set(this.graph.outNeighbors(focusId));
-    const ids = Array.from(new Set([...inSet, ...outSet]));
-    const edgeVerb = new Map<string, string>();
-    const edgeSide = new Map<string, 'upstream' | 'downstream'>();
+    const ids = Array.from(new Set([...this.graph.inNeighbors(focusId), ...this.graph.outNeighbors(focusId)]));
+    const edgesByNeighbor = new Map<string, { primary: HopNeighborEdge; edges: HopNeighborEdge[] }>();
     for (const e of this.model.edges) {
       if (e.source !== focusId && e.target !== focusId) continue;
-      const other = e.source === focusId ? e.target : e.source;
-      const verb = edgeApiType(e, this.nodeMap.get(e.source)?.type ?? '');
-      if (verb !== 'read' || !edgeVerb.has(other)) {
-        edgeVerb.set(other, verb);
-        // The kept edge sets the side too: a written table is downstream, even if also read.
-        edgeSide.set(other, e.source === focusId ? 'downstream' : 'upstream');
+      const downstream = e.source === focusId;
+      const other = downstream ? e.target : e.source;
+      const edge: HopNeighborEdge = {
+        edge_direction: downstream ? 'downstream' : 'upstream',
+        edge_type: edgeApiType(e, this.nodeMap.get(e.source)?.type ?? ''),
+      };
+      const relations = edgesByNeighbor.get(other);
+      if (!relations) {
+        edgesByNeighbor.set(other, { primary: edge, edges: [edge] });
+        continue;
       }
+      const existing = relations.edges.find(candidate =>
+        candidate.edge_direction === edge.edge_direction && candidate.edge_type === edge.edge_type);
+      if (!existing) relations.edges.push(edge);
+      // Keep the primary mutation or call paired with its own side, even if the node is also read.
+      if (edge.edge_type !== 'read') relations.primary = existing ?? edge;
     }
     const originWrites = this.originWrittenCarrierIds();
     return ids.map(nid => {
       const n = this.nodeMap.get(nid)!;
-      const edgeDirection = edgeSide.get(nid)!;
+      const relations = edgesByNeighbor.get(nid);
+      const additionalEdges = relations?.edges.filter(edge => edge !== relations.primary);
       // A visited table was folded (no hop of its own), so this line is the only place its column types and nullability reach the model.
       const foldedTable = !SCRIPT_TYPES.has(n.type) && this.visited.has(nid);
       const cols = this.tracer
@@ -4102,8 +4109,10 @@ export class NavigationEngine {
         : [];
       const neighbor: HopNeighborDisclosure = {
         id: nid, s: n.schema, n: n.name, t: n.type,
-        edge_direction: edgeDirection,
-        edge_type: edgeVerb.get(nid) ?? 'read', ...(cols?.length ? { cols } : {}),
+        edge_direction: relations?.primary.edge_direction!,
+        edge_type: relations?.primary.edge_type ?? 'read',
+        ...(additionalEdges?.length ? { additional_edges: additionalEdges } : {}),
+        ...(cols?.length ? { cols } : {}),
         ...this.neighborCapabilities(focusId, nid),
         ...(this.visited.has(nid) ? { already_visited: true } : {}),
         ...(this.removedSet.has(nid) ? { already_removed: true } : {}),

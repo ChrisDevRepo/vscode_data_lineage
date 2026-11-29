@@ -266,6 +266,11 @@ export class AiSession {
     return this.presentResultRepairDraft.getAuthorization()?.fields ?? null;
   }
 
+  /** Whether a presentation repair can reuse sections from the held draft. */
+  public get presentResultRepairSectionsHeld(): boolean {
+    return (this.presentResultRepairDraft.get()?.sections?.length ?? 0) > 0;
+  }
+
   /** Highlight label indexes authorized for leaf-only repair, or `null` for ordinary repair. */
   public get presentResultRepairHighlightLabelIndexes(): readonly number[] | null {
     return this.presentResultRepairDraft.getAuthorization()?.highlightLabelIndexes ?? null;

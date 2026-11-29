@@ -1214,6 +1214,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       presentResultRepairFields: () => sess.presentResultRepairFields,
       presentResultRepairHighlightLabelIndexes: () => sess.presentResultRepairHighlightLabelIndexes,
       presentResultRepairSectionTextLeaves: () => sess.presentResultRepairSectionTextLeaves,
+      presentResultRepairSectionsHeld: () => sess.presentResultRepairSectionsHeld,
       presentResultRetainableSections: () => sess.retainableReportSections() !== null,
       facts: explorationFacts(engine.currentAnalysisMode, engine.currentTargetColumns ?? undefined, {
         classification,
@@ -1267,6 +1268,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       presentResultRepairFields: () => sess.presentResultRepairFields,
       presentResultRepairHighlightLabelIndexes: () => sess.presentResultRepairHighlightLabelIndexes,
       presentResultRepairSectionTextLeaves: () => sess.presentResultRepairSectionTextLeaves,
+      presentResultRepairSectionsHeld: () => sess.presentResultRepairSectionsHeld,
       presentResultRetainableSections: () => sess.retainableReportSections() !== null,
       facts: { memorySections: ['conversation_history'] },
       messages,
