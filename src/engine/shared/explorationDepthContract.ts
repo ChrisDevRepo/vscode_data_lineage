@@ -7,39 +7,11 @@ import { z } from 'zod';
  */
 export const ASYMMETRIC_DEPTH_BOTH_ZERO = 'asymmetric_depth_both_zero';
 
-/** Canonical unsigned-integer string shape a depth scalar decodes from. */
-const CANONICAL_DEPTH_DIGITS = /^(?:0|[1-9]\d*)$/;
-
-/**
- * Decodes a JSON-string-encoded non-negative integer (`"2"`) into its number before validation.
- * Only a canonical unsigned integer literal is unwrapped; every other value (`"1.5"`, `"-1"`, `""`,
- * a boolean, an object) passes through so the wrapped schema's own rejection surfaces. Deliberately
- * NOT `z.coerce.number()`, which also turns `true` and `null` into `1`/`0`. The wrapped bounds
- * still decide the value (a top-level `"0"` stays rejected by `.min(1)`).
- *
- * Callers wrap the full `levels`/`all` union with this, never one union member alone: Zod 4's
- * `io: 'input'` JSON Schema projection reads a union's required-ness from each member's raw
- * `optin`, and a preprocess member's `optin` is "optional" (a transform accepts any input), so one
- * wrapped member would mark the whole union optional in the served schema. Wrapping the union as a
- * single preprocess input keeps the field's `optin` resolved to the members (`false`), and is
- * transparent to `z.toJSONSchema` since it only forwards a canonical unsigned-integer string to the
- * number branch, leaving the served `anyOf` unchanged.
- *
- * @param schema - The `levels`-shaped schema (a numeric bound, or a `number | 'all'` union) to
- *   wrap.
- */
-export function numericStringDepth<T extends z.ZodType>(schema: T) {
-  return z.preprocess(
-    (value) => (typeof value === 'string' && CANONICAL_DEPTH_DIGITS.test(value) ? Number(value) : value),
-    schema,
-  );
-}
-
 /**
  * One AI-selected depth limit for a post-synthesis supplement chain, the only surviving scalar
  * depth field; `lineage_start_exploration` depth is always the per-side shape below.
  */
-export const ExplorationDepthLimitSchema = numericStringDepth(z.union([z.number().int().min(1), z.literal('all')]));
+export const ExplorationDepthLimitSchema = z.union([z.number().int().min(1), z.literal('all')]);
 
 /** One side's depth verdict: how far to start, and whether that count is a border. */
 export interface DepthSideValue {
@@ -60,7 +32,7 @@ export interface DepthSideValue {
  * admit that way.
  */
 const DepthSideSchema: z.ZodType<DepthSideValue> = z.object({
-  levels: numericStringDepth(z.union([z.number().int().min(0), z.literal('all')])),
+  levels: z.union([z.number().int().min(0), z.literal('all')]),
   exactness: z.enum(['exact', 'approximate']),
 }).strict();
 

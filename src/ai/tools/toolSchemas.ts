@@ -5,7 +5,6 @@ import { MAX_ID_LIST_LENGTH, SCREEN_STATE_MAX_IDS, ColumnTransformClassSchema } 
 import {
   ExplorationDepthLimitSchema,
   ExplorationDepthSelectionSchema,
-  numericStringDepth,
 } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
@@ -347,8 +346,8 @@ export const StartExplorationProviderInputSchema = z.union([
   StartRefineProviderSchema,
   StartSupplementProviderSchema,
 ]);
-/** A `get_scope_bundle` depth: a non-negative integer, a canonical digit string, or `"all"`. */
-const ScopeDepthSchema = numericStringDepth(z.union([z.number().int().min(0), z.literal('all')]));
+/** A `get_scope_bundle` depth: a non-negative integer or `"all"`; a digit string is rejected. */
+const ScopeDepthSchema = z.union([z.number().int().min(0), z.literal('all')]);
 const ScopeOriginSchema = z.string().min(1).describe('Canonical object ID at the center of the requested lineage scope.');
 const ScopeIncludeDdlSchema = z.boolean().optional().describe('Whether to include SQL bodies for nodes in the returned scope. Omit to attach them when they fit the discovery budget; over it the reply carries `ddl_withheld`. `true` requires them (refused over budget); `false` excludes them.');
 
