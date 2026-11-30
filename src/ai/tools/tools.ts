@@ -33,7 +33,7 @@ import {
   presentNode, presentColumn, presentColumnCompact, presentFkCompact,
   presentSchema, presentNeighbor, presentFilter, presentForeignKeys,
 } from '../support/aiPresenter';
-import { type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInput, type GetTraceInput } from './toolSchemas';
+import { type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInput, type GetTraceInput, WHOLE_CHAIN_DEPTH } from './toolSchemas';
 
 
 import {
@@ -559,10 +559,10 @@ export function getScopeBundle(
   let nodeBudgetExceeded = false;
   const walkWithCap = (
     mode: 'inbound' | 'outbound' | 'directed',
-    depthIntent: number | 'all',
+    depthIntent: number,
     distance?: Map<string, number>,
   ): void => {
-    const maxDepth = depthIntent === 'all' ? Number.POSITIVE_INFINITY : depthIntent;
+    const maxDepth = depthIntent === WHOLE_CHAIN_DEPTH ? Number.POSITIVE_INFINITY : depthIntent;
     if (maxDepth <= 0) return;
     bfsFromNode(graph, origin, (key, _attr, depth) => {
       if (nodeBudgetExceeded || depth > maxDepth) return true;

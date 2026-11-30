@@ -346,8 +346,12 @@ export const StartExplorationProviderInputSchema = z.union([
   StartRefineProviderSchema,
   StartSupplementProviderSchema,
 ]);
-/** A `get_scope_bundle` depth: a non-negative integer or `"all"`; a digit string is rejected. */
-const ScopeDepthSchema = z.union([z.number().int().min(0), z.literal('all')]);
+/** The `get_scope_bundle` depth that walks the whole chain on its side. */
+export const WHOLE_CHAIN_DEPTH = -1;
+/** A `get_scope_bundle` depth, one JSON type: a level count, 0 to exclude the side, or {@link WHOLE_CHAIN_DEPTH}. */
+const ScopeDepthSchema = z.number().int().min(WHOLE_CHAIN_DEPTH);
+/** A `get_trace` level count: a non-negative integer or `"all"`. */
+const TraceLevelsSchema = z.union([z.number().int().min(0), z.literal('all')]);
 const ScopeOriginSchema = z.string().min(1).describe('Canonical object ID at the center of the requested lineage scope.');
 const ScopeIncludeDdlSchema = z.boolean().optional().describe('Whether to include SQL bodies for nodes in the returned scope. Omit to attach them when they fit the discovery budget; over it the reply carries `ddl_withheld`. `true` requires them (refused over budget); `false` excludes them.');
 
@@ -359,7 +363,7 @@ const ScopeIncludeDdlSchema = z.boolean().optional().describe('Whether to includ
 export const GetScopeBundleInputSchema = z.object({
   origin: ScopeOriginSchema,
   direction: z.enum(['upstream', 'downstream', 'bidirectional']).optional().describe('Direction of dependencies to include; defaults to bidirectional.'),
-  depth: ScopeDepthSchema.optional().describe('Optional symmetric hop depth, or "all" for the whole reachable chain. Omit to use the backend default of 3.'),
+  depth: ScopeDepthSchema.optional().describe('Optional symmetric hop depth, or -1 for the whole reachable chain. Omit to use the backend default of 3.'),
   upstream_depth: ScopeDepthSchema.optional().describe('Optional upstream hop depth for an asymmetric bidirectional scope.'),
   downstream_depth: ScopeDepthSchema.optional().describe('Optional downstream hop depth for an asymmetric bidirectional scope.'),
   include_ddl: ScopeIncludeDdlSchema,
@@ -390,10 +394,10 @@ export type GetScopeBundleInput = z.infer<typeof GetScopeBundleInputSchema>;
 export const GetScopeBundleModelSchema = z.object({
   origin: ScopeOriginSchema,
   upstream_depth: ScopeDepthSchema.describe(
-    'Upstream levels: a positive integer, "all" for the whole chain, or 0 to exclude upstream. Use the smallest depth that answers the question: 1 for direct neighbours; "all" only for a whole-chain or path question.',
+    'Upstream levels: a positive integer, -1 for the whole chain, or 0 to exclude upstream. Use the smallest depth that answers the question: 1 for direct neighbours; -1 only for a whole-chain or path question.',
   ),
   downstream_depth: ScopeDepthSchema.describe(
-    'Downstream levels: a positive integer, "all" for the whole chain, or 0 to exclude downstream. Use the smallest depth that answers the question: 1 for direct neighbours; "all" only for a whole-chain or path question.',
+    'Downstream levels: a positive integer, -1 for the whole chain, or 0 to exclude downstream. Use the smallest depth that answers the question: 1 for direct neighbours; -1 only for a whole-chain or path question.',
   ),
   include_ddl: ScopeIncludeDdlSchema,
 }).strict();
@@ -1064,8 +1068,8 @@ const IncludeDmlSchema = z.boolean().describe('false drops the write, delete and
 /** `lineage_get_trace` input: the graph view's trace by level. */
 export const GetTraceInputSchema = z.object({
   origin: z.string().describe('Canonical object ID the trace starts from.'),
-  upstream_levels: ScopeDepthSchema.describe('Levels toward the sources: an integer, "all" for the whole chain, or 0 for none.'),
-  downstream_levels: ScopeDepthSchema.describe('Levels toward the consumers: an integer, "all" for the whole chain, or 0 for none.'),
+  upstream_levels: TraceLevelsSchema.describe('Levels toward the sources: an integer, "all" for the whole chain, or 0 for none.'),
+  downstream_levels: TraceLevelsSchema.describe('Levels toward the consumers: an integer, "all" for the whole chain, or 0 for none.'),
   include_dml: IncludeDmlSchema,
 }).strict();
 
