@@ -2,10 +2,7 @@
 import { z } from 'zod';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
 import { MAX_ID_LIST_LENGTH, SCREEN_STATE_MAX_IDS, ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
-import {
-  ExplorationDepthLimitSchema,
-  ExplorationDepthSelectionSchema,
-} from '../../engine/shared/explorationDepthContract';
+import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
 import { jsonPointer, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
@@ -47,6 +44,14 @@ export const ClassificationValueSchema = z.enum(['business', 'technical', 'both'
 const SupplementNodeIdsSchema = z.array(z.string().min(1)).min(1).max(MAX_ID_LIST_LENGTH).describe(
   'Resolved object IDs that require new per-node analysis in the completed exploration; use present_result add_node_ids for presentation-only additions.',
 );
+/** The depth or level count that walks the whole chain on its side. */
+export const WHOLE_CHAIN_DEPTH = -1;
+/**
+ * A `get_scope_bundle` depth or `get_trace` / `lineage_start_exploration` / supplement chain level count, one JSON
+ * type: a level count, 0 to exclude the side, or {@link WHOLE_CHAIN_DEPTH}.
+ */
+const ScopeDepthSchema = z.number().int().min(WHOLE_CHAIN_DEPTH);
+
 /**
  * Chain extension of a supplement: the named objects plus everything reachable from them. The
  * approve gate covers only the first run; a later request is the user's own and not bounded by it.
@@ -55,7 +60,9 @@ const SupplementNodeIdsSchema = z.array(z.string().min(1)).min(1).max(MAX_ID_LIS
  */
 const SupplementChainSchema = z.object({
   direction: z.enum(['upstream', 'downstream']).describe('"upstream" walks toward the sources, "downstream" toward the consumers.'),
-  depth: ExplorationDepthLimitSchema.describe('Steps to walk from each named object; "all" follows the chain to its end.'),
+  depth: ScopeDepthSchema
+    .refine(depth => depth !== 0, { message: 'Depth must be a positive integer or -1 for the whole chain.' })
+    .describe('Steps to walk from each named object: a positive integer, or -1 for the whole chain.'),
 }).strict();
 
 const SupplementSchema = z.object({
@@ -74,14 +81,16 @@ const SupplementSchema = z.object({
  * Single source for the `depth` describe text of {@link StartExplorationInputSchema} and every
  * provider branch spread through `StartPatchFields`. Required for a fresh proposal; a refine may
  * omit it to keep the reviewed depth. The per-side `0` clause matches
- * {@link ExplorationDepthSelectionSchema} (`explorationDepthContract.ts`) and
+ * {@link explorationDepthSelectionSchema} (`explorationDepthContract.ts`) and
  * `isReachableInApprovedDirection`: 0 is a permanent border for the session, not a one-time seed
  * skip.
  */
 const DEPTH_DESCRIPTION =
-  'Starting scope: {upstream, downstream}, each {levels, exactness}; upstream levels reach the sources, downstream levels reach the consumers that read the origin. levels is a non-negative integer or "all"; 0 permanently closes that side for the session. exactness is "exact" when the user stated that level count or the side is closed at levels 0 (enforced as a border), "approximate" when the count is your own estimate — an approximate count above 0 does not bound the scope, which runs until the filters or the border stop it. A side the user leaves unnamed while naming the other is levels 0 and exactness "exact". A request for the complete chain sets levels "all" and exactness "exact"; "direct" is a stated level count of 1. When the user states no depth, set levels 3 and exactness "approximate" on each side the user named, and on both sides when the user named neither. Omit on a refine to keep the reviewed depth.';
+  'Starting scope: {upstream, downstream}, each {levels, exactness}; upstream levels reach the sources, downstream levels reach the consumers that read the origin. levels is a positive integer, -1 for the whole chain, or 0 to close that side permanently for the session. exactness is "exact" when the user stated that level count or the side is closed at levels 0 (enforced as a border), "approximate" when the count is your own estimate — an approximate count above 0 does not bound the scope, which runs until the filters or the border stop it. A side the user leaves unnamed while naming the other is levels 0 and exactness "exact". A request for the complete chain sets levels -1 and exactness "exact"; "direct" is a stated level count of 1. When the user states no depth, set levels 3 and exactness "approximate" on each side the user named, and on both sides when the user named neither. Omit on a refine to keep the reviewed depth.';
 
-const StartDepthSchema = ExplorationDepthSelectionSchema.nullish().describe(DEPTH_DESCRIPTION);
+/** `lineage_start_exploration` depth, per-side levels in the {@link ScopeDepthSchema} encoding. */
+const StartDepthSelectionSchema = explorationDepthSelectionSchema(ScopeDepthSchema);
+const StartDepthSchema = StartDepthSelectionSchema.nullish().describe(DEPTH_DESCRIPTION);
 
 const ANALYSIS_MODE_DESCRIPTION =
   '"bb" traces whole objects; "ct" traces named columns. Default to "bb" when unclear.';
@@ -238,7 +247,7 @@ const StartFreshBbProviderSchema = z.object({
     ANALYSIS_MODE_DESCRIPTION,
   ),
   classification: ClassificationValueSchema,
-  depth: ExplorationDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
+  depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
 }).strict();
 
 /** Fresh CT proposal branch. It cannot encode refine or supplement fields. */
@@ -249,7 +258,7 @@ const StartFreshCtProviderSchema = z.object({
     ANALYSIS_MODE_DESCRIPTION,
   ),
   classification: ClassificationValueSchema,
-  depth: ExplorationDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
+  depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
   targetColumns: NamedCtTargetColumnsSchema,
 }).strict();
 
@@ -294,7 +303,7 @@ export const StartExplorationFreshProviderInputSchema = z.object({
     ANALYSIS_MODE_DESCRIPTION,
   ),
   classification: ClassificationValueSchema,
-  depth: ExplorationDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
+  depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
   targetColumns: z.array(ColumnIdentifierSchema).optional().describe(
     TARGET_COLUMNS_PHASE_DESCRIPTION,
   ),
@@ -347,12 +356,6 @@ export const StartExplorationProviderInputSchema = z.union([
   StartRefineProviderSchema,
   StartSupplementProviderSchema,
 ]);
-/** The `get_scope_bundle` depth that walks the whole chain on its side. */
-export const WHOLE_CHAIN_DEPTH = -1;
-/** A `get_scope_bundle` depth, one JSON type: a level count, 0 to exclude the side, or {@link WHOLE_CHAIN_DEPTH}. */
-const ScopeDepthSchema = z.number().int().min(WHOLE_CHAIN_DEPTH);
-/** A `get_trace` level count: a non-negative integer or `"all"`. */
-const TraceLevelsSchema = z.union([z.number().int().min(0), z.literal('all')]);
 const ScopeOriginSchema = z.string().min(1).describe('Canonical object ID at the center of the requested lineage scope.');
 const ScopeIncludeDdlSchema = z.boolean().optional().describe('Whether to include SQL bodies for nodes in the returned scope. Omit to attach them when they fit the discovery budget; over it the reply carries `ddl_withheld`. `true` requires them (refused over budget); `false` excludes them.');
 
@@ -1069,8 +1072,8 @@ const IncludeDmlSchema = z.boolean().describe('false drops the write, delete and
 /** `lineage_get_trace` input: the graph view's trace by level. */
 export const GetTraceInputSchema = z.object({
   origin: z.string().describe('Canonical object ID the trace starts from.'),
-  upstream_levels: TraceLevelsSchema.describe('Levels toward the sources: an integer, "all" for the whole chain, or 0 for none.'),
-  downstream_levels: TraceLevelsSchema.describe('Levels toward the consumers: an integer, "all" for the whole chain, or 0 for none.'),
+  upstream_levels: ScopeDepthSchema.describe('Levels toward the sources: a positive integer, -1 for the whole chain, or 0 to close that side.'),
+  downstream_levels: ScopeDepthSchema.describe('Levels toward the consumers: a positive integer, -1 for the whole chain, or 0 to close that side.'),
   include_dml: IncludeDmlSchema,
 }).strict();
 

@@ -47,6 +47,8 @@ export interface JsonSchemaShape {
   maxItems?: number;
   minLength?: number;
   maxLength?: number;
+  minimum?: number;
+  maximum?: number;
   pattern?: string;
   description?: string;
 }

@@ -7,12 +7,6 @@ import { z } from 'zod';
  */
 export const ASYMMETRIC_DEPTH_BOTH_ZERO = 'asymmetric_depth_both_zero';
 
-/**
- * One AI-selected depth limit for a post-synthesis supplement chain, the only surviving scalar
- * depth field; `lineage_start_exploration` depth is always the per-side shape below.
- */
-export const ExplorationDepthLimitSchema = z.union([z.number().int().min(1), z.literal('all')]);
-
 /** One side's depth verdict: how far to start, and whether that count is a border. */
 export interface DepthSideValue {
   /** Starting level count for this side, or `'all'` for the full chain. */
@@ -29,10 +23,10 @@ export interface DepthSideValue {
  * `isReachableInApprovedDirection` in `smBase.ts`), whatever the `exactness`. An `'exact'` side is
  * walked to `levels` as a hard border; an `'approximate'` side is the plan's estimate, not a
  * border: its walk and scope preview cover everything the active filters and the graph's edges
- * admit that way.
+ * admit that way. `levels` is in the caller's encoding of the full chain.
  */
-const DepthSideSchema: z.ZodType<DepthSideValue> = z.object({
-  levels: z.union([z.number().int().min(0), z.literal('all')]),
+const depthSideSchema = (levels: z.ZodType<number | 'all'>): z.ZodType<DepthSideValue> => z.object({
+  levels,
   exactness: z.enum(['exact', 'approximate']),
 }).strict();
 
@@ -59,19 +53,22 @@ export function directionFromDepth(depth: { upstream: DepthSideValue; downstream
 }
 
 /**
- * Required starting depth for `lineage_start_exploration`, one verdict per side. There is no
- * "unstated" side and no backend default: every call carrying `depth` names a level and an
- * exactness for both `upstream` and `downstream`.
+ * Required starting depth for `lineage_start_exploration`, one verdict per side, with `levels` in
+ * the given encoding. There is no "unstated" side and no backend default: every call carrying
+ * `depth` names a level and an exactness for both `upstream` and `downstream`.
  */
-export const ExplorationDepthSelectionSchema = z.object({
-  upstream: DepthSideSchema,
-  downstream: DepthSideSchema,
+export const explorationDepthSelectionSchema = (levels: z.ZodType<number | 'all'>) => z.object({
+  upstream: depthSideSchema(levels),
+  downstream: depthSideSchema(levels),
 }).strict().superRefine((data, ctx) => {
   if (bothSidesClosed(data.upstream, data.downstream)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: 'Depth cannot be 0 in both directions.',
-      params: { code: ASYMMETRIC_DEPTH_BOTH_ZERO, hint: 'At least one side must be ≥ 1 or "all"; both 0 would create an empty scope.' },
+      params: { code: ASYMMETRIC_DEPTH_BOTH_ZERO, hint: 'At least one side must not be 0; both 0 would create an empty scope.' },
     });
   }
 });
+
+/** The approval card's depth: `levels` a count or `'all'` for the full chain. */
+export const ExplorationDepthSelectionSchema = explorationDepthSelectionSchema(z.union([z.number().int().min(0), z.literal('all')]));

@@ -1955,7 +1955,7 @@ export class NavigationEngine {
       return makeRejection({
         code: REJECTION_CODES.asymmetricDepthBothZero,
         reason: 'Both sides of /depth are 0, so nothing would be traced.',
-        hint: 'Set at least one side of /depth to ≥ 1 or "all".',
+        hint: 'At least one side of /depth must not be 0.',
         issuePaths: ['depth'],
       });
     }

@@ -7,10 +7,10 @@ import type { z } from 'zod';
 import { NavigationEngine } from '../../sm/smBase';
 import { sameExplorationProposal } from '../../session/session';
 import { DEFAULT_EXPLORATION_QUESTION, type DepthIntent } from '../../sm/smTypes';
-import { depthSidesDiffer, directionFromDepth } from '../../../engine/shared/explorationDepthContract';
+import { depthSidesDiffer, directionFromDepth, type DepthSideValue } from '../../../engine/shared/explorationDepthContract';
 import { sanitizeForLog, trunc } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
-import { parseToolInput, StartExplorationInputSchema } from '../../tools/toolSchemas';
+import { parseToolInput, StartExplorationInputSchema, WHOLE_CHAIN_DEPTH } from '../../tools/toolSchemas';
 import { PendingGateSchema } from '../../session/sessionPhase';
 import { renderScopeSummaryMd } from '../../prompting/scopeSummaryRenderer';
 import { redactMissionBriefForLog } from '../../support/missionBriefDiagnostics';
@@ -28,6 +28,9 @@ import { composeDiscoverySummaryText } from './discoverySummary';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import { checkScopeAdmission } from '../../support/tokenBudget';
 import { makeRejection } from '../../support/toolErrorEnvelope';
+
+/** The one place the model's whole-chain level count becomes the engine's `'all'`. */
+const engineLevels = (levels: number | 'all'): number | 'all' => (levels === WHOLE_CHAIN_DEPTH ? 'all' : levels);
 
 /**
  * Validates an exploration proposal, then opens its approval gate or resumes an approved one.
@@ -82,7 +85,9 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
           throw new Error('[start_exploration] supplement prerequisite passed without a prior engine');
         }
         const supplementIds = data.supplement.nodeIds ?? [];
-        const supplementScope = priorEngine.measureSupplementScope(supplementIds, data.supplement.chain);
+        const chain = data.supplement.chain
+          && { ...data.supplement.chain, depth: engineLevels(data.supplement.chain.depth) };
+        const supplementScope = priorEngine.measureSupplementScope(supplementIds, chain);
         const supplementRefusal = checkScopeAdmission(s.budget, supplementScope);
         if (supplementRefusal) {
           s.logger.debug(`[ScopeBudget] supplement refused limit=${supplementRefusal.limit} nodes=${supplementScope.nodes} rounds=${supplementScope.rounds} columns=${supplementScope.columns}`);
@@ -92,7 +97,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
             detail: { limit: supplementRefusal.limit, nodes: supplementScope.nodes, rounds: supplementScope.rounds, columns: supplementScope.columns },
           }), loggedInput);
         }
-        const res = priorEngine.supplementAgenda(supplementIds, [], data.supplement.chain);
+        const res = priorEngine.supplementAgenda(supplementIds, [], chain);
         if ('code' in res) return s.logAndReturn('lineage_start_exploration', res, loggedInput);
         if (res.skippedDetails.length > 0) {
           s.logger.debug(`[${sess.id}] supplement skippedIds=[${sanitizeForLog(res.skippedDetails.map(d => `${d.nodeId}:${d.reason}`).join(','))}]`);
@@ -193,7 +198,10 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
         const norm = (v?: string[]): string => [...(v ?? [])].map(identifierKey).sort().join('\u0000');
         return norm(a) === norm(b);
       };
-      const depthIntent = data.depth ?? pendingInit!.depthIntent;
+      const engineSide = (side: DepthSideValue): DepthSideValue => ({ ...side, levels: engineLevels(side.levels) });
+      const depthIntent: DepthIntent = data.depth
+        ? { upstream: engineSide(data.depth.upstream), downstream: engineSide(data.depth.downstream) }
+        : pendingInit!.depthIntent;
       const refineDirection = directionFromDepth(depthIntent);
       const sameDepthIntent = (a?: DepthIntent, b?: DepthIntent): boolean =>
         !!a && !!b && !depthSidesDiffer(a.upstream, b.upstream) && !depthSidesDiffer(a.downstream, b.downstream);

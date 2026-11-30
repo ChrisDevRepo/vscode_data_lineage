@@ -755,8 +755,8 @@ function servedType(node: JsonSchemaShape | undefined): string | undefined {
 /**
  * A literal value of the schema node, built from the schema and the check facts alone (never a
  * sent value): a value a check accepts at that path (`known`), an enum's or const's first member,
- * the required members of an object, one entry of a list, a number or boolean of its type, and a
- * placeholder for free text. A union takes its first branch that gives a value.
+ * the required members of an object, one entry of a list, a boolean, a number (1, else the nearest
+ * bound of the node) and a placeholder for free text. A union takes its first branch that gives a value.
  *
  * @param at - The dotted path of the node, for `known`.
  * @param known - The first value a check accepts, by dotted path.
@@ -777,7 +777,7 @@ function exampleOf(node: JsonSchemaShape, at: string, known: ReadonlyMap<string,
   if (list) return [exampleOf(list.items!, child(0), known)];
   const type = servedType(target);
   if (type === 'array') return [];
-  if (type === 'number' || type === 'integer') return 0;
+  if (type === 'number' || type === 'integer') return Math.min(Math.max(1, target.minimum ?? 1), target.maximum ?? Infinity);
   if (type === 'boolean') return false;
   const bound = target.maxLength === undefined ? '' : `, at most ${target.maxLength} characters`;
   return `<text${bound}>`;

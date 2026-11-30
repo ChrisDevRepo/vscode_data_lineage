@@ -20,6 +20,7 @@ import { countTokens } from '../support/tokenCount';
 import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { schemaKey } from '../../utils/sql';
+import { WHOLE_CHAIN_DEPTH } from './toolSchemas';
 
 /** Inputs the presenter reads; the two passthrough buffers stay `unknown` by contract. */
 export interface ScreenStateInput {
@@ -110,19 +111,19 @@ function spreadPaged(page: ListPage, key: string, ids: readonly string[]): Recor
   return { [key]: pageOf(page, ids) };
 }
 
-function asLevel(value: unknown): number | 'all' | null {
-  if (value === 'all') return 'all';
+function asLevel(value: unknown): number | null {
+  if (value === 'all') return WHOLE_CHAIN_DEPTH;
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 /**
  * Renders a rendered-trace depth, decoding the unbounded sentinel: `TRACE_ALL_LEVELS` is finite, so
  * `asCount` would pass it through as a literal depth and report nine quadrillion levels where the
- * banner shows "All".
+ * banner shows "All". Served as `WHOLE_CHAIN_DEPTH`, the value the model sends.
  */
-function asTraceLevel(value: unknown): number | 'all' {
+function asTraceLevel(value: unknown): number {
   const level = asCount(value);
-  return level === TRACE_ALL_LEVELS ? 'all' : level;
+  return level === TRACE_ALL_LEVELS ? WHOLE_CHAIN_DEPTH : level;
 }
 
 /**
@@ -135,14 +136,14 @@ function asTraceLevel(value: unknown): number | 'all' {
 function presentDepth(
   init: Record<string, unknown> | null,
   internals: Record<string, unknown> | null,
-): { upstream: number | 'all' | null; downstream: number | 'all' | null } {
+): { upstream: number | null; downstream: number | null } {
   const intent = asRecord(init?.depthIntent);
   const limits = asRecord(internals?.depthLimits);
-  const sideValue = (side: 'upstream' | 'downstream'): number | 'all' | null => {
+  const sideValue = (side: 'upstream' | 'downstream'): number | null => {
     const sideIntent = asRecord(intent?.[side]);
     if (!sideIntent) return null;
     const level = asLevel(sideIntent.levels);
-    return typeof level === 'number' && limits !== null && limits[side] === null ? null : level;
+    return level !== null && level !== WHOLE_CHAIN_DEPTH && limits !== null && limits[side] === null ? null : level;
   };
   let upstream = sideValue('upstream');
   let downstream = sideValue('downstream');

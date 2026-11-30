@@ -719,7 +719,7 @@ export function getTrace(model: DatabaseModel, activeFilter: SerializedFilterSta
   const ids = resolveGraphIds(model, [input.origin], ['/origin']);
   if (!Array.isArray(ids)) return ids;
   const [origin] = ids;
-  const levels = (value: number | 'all') => (value === 'all' ? TRACE_ALL_LEVELS : value);
+  const levels = (value: number) => (value === WHOLE_CHAIN_DEPTH ? TRACE_ALL_LEVELS : value);
   const filtered = buildBareGraph(walkedModel(visibleModel(model, activeFilter), input.include_dml));
   const { bfsGraph } = resolveBfsGraph(origin, false, filtered, buildBareGraph(walkedModel(model, input.include_dml)));
   const reached = { upstream: new Map<string, number>(), downstream: new Map<string, number>() };
