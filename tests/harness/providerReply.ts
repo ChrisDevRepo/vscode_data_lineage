@@ -1,7 +1,7 @@
 /**
  * The reply an OpenAI-compatible endpoint gives a stubbed request: the same frames as a stream when the
  * request asked for one (`stream: true`), and as the one JSON body of a plain request otherwise. Tool and
- * structured calls are plain requests (ENG-961); text the user reads is streamed.
+ * structured calls are plain requests; text the user reads is streamed.
  */
 const enc = new TextEncoder();
 
@@ -14,7 +14,7 @@ function streamedReply(frames: readonly (Frame | '[DONE]')[]): Response {
 }
 
 /**
- * @internal test seam: the eval provider stub (`eval/harness/providerStub.ts`) answers a plain request with it.
+ * @internal test seam: a provider stub answers a plain request with it.
  * The one body a plain request receives for the reply `frames` stream: the `response` of a Responses stream, the joined choice of a Chat Completions one.
  */
 export function plainBody(frames: readonly (Frame | '[DONE]')[]): Frame {

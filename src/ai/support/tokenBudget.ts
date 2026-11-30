@@ -17,7 +17,7 @@ const OVER_DISCOVERY_BUDGET_REASON = 'Scope exceeds the discovery budget.';
 /** Repair hint of every `over_discovery_budget` rejection outside a follow-up; the fallback when none arrives. */
 export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
 
-/** Hint of a follow-up's over-budget scope request: a presented result is edited, never re-explored (spec 07). */
+/** Hint of a follow-up's over-budget scope request: a presented result is edited, never re-explored. */
 export const OVER_FOLLOW_UP_SCOPE_HINT = 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.';
 
 /**

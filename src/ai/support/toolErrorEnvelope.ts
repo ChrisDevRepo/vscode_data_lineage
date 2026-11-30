@@ -24,7 +24,7 @@ interface IssueText {
   readonly label: string;
   readonly correction?: string;
   /**
-   * Whether the fault is a fact (spec 08): the loaded model does not confirm the object the call
+   * Whether the fault is a fact: the loaded model does not confirm the object the call
    * names, so the model may be incomplete and the call may leave the object out. `true`: the code
    * says so. `'checked'`: a generic content code, a fact only at a path a check's own facts cover.
    * Absent: a constraint, which the served schema or the check's own rule decides.
@@ -649,7 +649,7 @@ function levelFaults(rejection: ToolRejection): LevelFault[] {
 }
 
 /**
- * The faults of a rejection by class (spec 08, feedback 3): `facts` (the loaded model decides:
+ * The faults of a rejection by class (feedback 3): `facts` (the loaded model decides:
  * the exit) and `constraints` (the served schema or the check's own rule decides: steps and an
  * example).
  */
@@ -659,7 +659,7 @@ export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; c
 }
 
 /**
- * Whether a fault is a fact (spec 08): the loaded model does not confirm the object it names. Its
+ * Whether a fault is a fact: the loaded model does not confirm the object it names. Its
  * own issue row decides ({@link IssueText.fact}); a generic content code is a fact only where a
  * check's facts cover its path. Every other fault is a constraint the served schema or the check's
  * own rule decides.
@@ -1163,7 +1163,7 @@ function isRequiredFact(path: string, root: JsonSchemaShape, schema: (() => z.Zo
 }
 
 /**
- * Feedback 3 for a fact fault, the exit (spec 08): a reply that names an object, neighbor or
+ * Feedback 3 for a fact fault, the exit: a reply that names an object, neighbor or
  * column the loaded model does not confirm may be right where the loaded model is incomplete. It
  * names the items to leave out of the checked fields and where the answer text records them under a
  * call-out, so the next reply is accepted. A call that does not end the step is left out whole and
