@@ -176,6 +176,15 @@ function isModelUnavailable(error: unknown): boolean {
   return error.code === 'NotFound' || (typeof error.message === 'string' && error.message.includes('model_not_supported'));
 }
 
+/**
+ * A tool as the host takes it. Core `withStructuredOutput` reads the description from the schema root and
+ * leaves it there too; the host is served the description once, as the tool's, not inside `inputSchema`.
+ */
+function toHostTool({ function: { name, description, parameters } }: ChatTool): { name: string; description: string; inputSchema: Record<string, unknown> } {
+  const { description: root, ...rest } = parameters;
+  return { name, description, inputSchema: root === description ? rest : parameters };
+}
+
 /** The call options: the OpenAI-form tools and the choice the port binds with {@link VscodeLmChatModel.bindTools}. */
 interface VscodeLmCallOptions extends BaseChatModelCallOptions {
   tools?: ChatTool[];
@@ -199,8 +208,9 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
     return 'vscode-lm';
   }
 
-  public override invocationParams(): Record<string, unknown> {
-    return this.modelOptions;
+  public override invocationParams(options?: VscodeLmCallOptions): Record<string, unknown> {
+    // The trace states the tools as the host is served them.
+    return { ...this.modelOptions, tools: options?.tools?.map((tool) => { const { inputSchema, ...served } = toHostTool(tool); return { ...served, parameters: inputSchema }; }) };
   }
 
   public override bindTools(tools: ChatTool[], kwargs?: Partial<VscodeLmCallOptions>) {
@@ -235,7 +245,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       const toolMode = vscode.LanguageModelChatToolMode.Auto;
       const response = await this.model.sendRequest(messages.map(toVscodeMessage), {
         justification: ACCESS_JUSTIFICATION,
-        ...(tools.length > 0 ? { tools: tools.map(({ function: { name, description, parameters } }) => ({ name, description, inputSchema: parameters })), toolMode } : {}),
+        ...(tools.length > 0 ? { tools: tools.map(toHostTool), toolMode } : {}),
         ...(Object.keys(this.modelOptions).length > 0 ? { modelOptions: this.modelOptions } : {}),
       }, cancellation.token);
       let calls = 0;
@@ -289,11 +299,14 @@ export function createVscodeLmChat(entry: VscodeLmModelEntry, model: vscode.Lang
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: model.vendor, family: model.family, version: model.version },
     wire: { lane: 'vscode-lm', ...(entry.maxOutputTokens === undefined ? {} : { maxOutputTokens: entry.maxOutputTokens }) },
-    request: (messages, tools) => ({
-      model: tools.length > 0 ? chat.bindTools([...tools], { tool_choice: 'auto' }) : chat,
+    request: (messages, tools, _toolChoice, { structured }) => ({
+      model: structured
+        ? chat.withStructuredOutput({ ...structured.schema, description: structured.description }, { name: structured.name, method: 'functionCalling', includeRaw: true })
+        : tools.length > 0 ? chat.bindTools([...tools], { tool_choice: 'auto' }) : chat,
       messages: isCopilotAuto(model) && ToolMessage.isInstance(messages.at(-1))
         ? [...messages, new HumanMessage(COPILOT_AUTO_ROUTING_TEXT)]
         : [...messages],
+      ...(structured ? { options: { tool_choice: 'auto' } } : {}),
     }),
   };
 }

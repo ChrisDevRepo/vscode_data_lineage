@@ -14,8 +14,11 @@ class ScriptedChatModel extends BaseChatModel {
     return 'scripted';
   }
 
-  public async _generate(): Promise<ChatResult> {
-    return { generations: [] };
+  /** A plain request reads the same scripted reply, joined. */
+  public async _generate(messages: BaseMessage[]): Promise<ChatResult> {
+    let reply: ChatGenerationChunk | undefined;
+    for await (const chunk of this._streamResponseChunks(messages)) reply = reply ? reply.concat(chunk) : chunk;
+    return { generations: reply ? [reply] : [] };
   }
 
   public override async *_streamResponseChunks(_messages: BaseMessage[]): AsyncGenerator<ChatGenerationChunk> {

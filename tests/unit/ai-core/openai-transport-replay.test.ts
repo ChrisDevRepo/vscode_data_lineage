@@ -9,6 +9,7 @@ import { parseModelEntries, type OpenAiModelEntry } from '../../../src/ai/provid
 import { createProviderModelPort } from '../../../src/ai/providers/openAiTransport';
 import { describeTurnStop } from '../../../src/ai/support/text';
 import { scriptedChat } from './helpers/scriptedChat';
+import { asksStream, replyTo } from '../../harness/providerReply';
 
 /**
  * Pins the wire shape of a replayed assistant turn: a call whose streamed arguments are no JSON
@@ -109,7 +110,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     expect(traced?.input).toEqual({ sections: { technical: 'x' } });
   });
 
-  it('the wire-response record carries the streamed text of a cut call, not the completed object', async () => {
+  it.each([true, false])('the wire-response record carries the text of a cut call, not the completed object (streamed: %s)', async (streamed) => {
     const [entry] = parseModelEntries([{ id: 'e', name: 'e', url: 'http://localhost/v1', model: 'gpt-x', apiType: 'chat-completions', maxInputTokens: 1000, maxOutputTokens: 100 }]).entries as OpenAiModelEntry[];
     const delta = (index: number, id: string, args: string) => ({
       choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index, id, type: 'function', function: { name: 'lineage_present_result', arguments: args } }] }, finish_reason: null }],
@@ -118,14 +119,11 @@ describe('OpenAI transport replay of a malformed tool call', () => {
       delta(0, 'call_ok', '{"sections":{"technical":"x"}}'),
       delta(1, 'call_cut', CUT),
       { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
-    ];
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      `${frames.map((frame) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame })}\n\n`).join('')}data: [DONE]\n\n`,
-      { status: 200, headers: { 'content-type': 'text/event-stream' } },
-    )));
+    ].map((frame) => ({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame }));
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => replyTo(asksStream(init), [...frames, '[DONE]'])));
     const records: WireRecord[] = [];
     await createProviderModelPort(entry, 'key', { wireLog: (record) => records.push(record) })
-      .generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
+      .generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test', ...(streamed ? { onTextDelta: () => undefined } : {}) });
     const response = records.find((record) => record.type === 'wire-response');
     expect(response?.type === 'wire-response' ? response.toolCalls : []).toEqual([
       { callId: 'call_ok', name: 'lineage_present_result', input: { sections: { technical: 'x' } } },
@@ -159,20 +157,22 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     expect(wire?.type === 'wire-response' ? wire.text : undefined).toBe('hello world');
   });
 
-  it.each(['chat-completions', 'responses'] as const)('%s: a content_filter finish ends the generation as one blocked port error, recorded in wire-error and never as a stop', async (apiType) => {
+  it.each([
+    ['chat-completions', true], ['chat-completions', false], ['responses', true], ['responses', false],
+  ] as const)('%s (streamed: %s): a content_filter finish ends the generation as one blocked port error, recorded in wire-error and never as a stop', async (apiType, streamed) => {
     const [entry] = parseModelEntries([{ id: 'e', name: 'e', url: 'http://localhost/v1', model: 'gpt-x', apiType, maxInputTokens: 1000, maxOutputTokens: 100 }]).entries as OpenAiModelEntry[];
     const chatFrames = [{ choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: 'content_filter' }] }]
-      .map((frame) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame })}\n\n`).join('');
+      .map((frame) => ({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame }));
     const response = { id: 'resp_1', object: 'response', created_at: 1, model: 'gpt-x', output: [] };
     const responseEvents = [
       { type: 'response.created', sequence_number: 0, response: { ...response, status: 'in_progress' } },
       { type: 'response.incomplete', sequence_number: 1, response: { ...response, status: 'incomplete', incomplete_details: { reason: 'content_filter' } } },
-    ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
-    const fetchMock = vi.fn(async () => new Response(apiType === 'responses' ? responseEvents : `${chatFrames}data: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+    ];
+    const fetchMock = vi.fn(async (_url: unknown, init: RequestInit) => replyTo(asksStream(init), apiType === 'responses' ? responseEvents : [...chatFrames, '[DONE]']));
     vi.stubGlobal('fetch', fetchMock);
     const records: WireRecord[] = [];
     const result = await createProviderModelPort(entry, 'key', { wireLog: (record) => records.push(record) })
-      .generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
+      .generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test', ...(streamed ? { onTextDelta: () => undefined } : {}) });
     expect(result.status).toBe('error');
     expect(result.status === 'error' ? result.turnStop : undefined).toMatchObject({ source: 'provider', code: 'blocked' });
     expect(result.status === 'error' ? describeTurnStop(result.turnStop, 'm') : '').toContain('Model declined to respond.');
@@ -204,14 +204,14 @@ describe('OpenAI transport replay of a malformed tool call', () => {
       { type: 'response.function_call_arguments.delta', sequence_number: 5, item_id: 'fc_cut', output_index: 1, delta: CUT },
       { type: 'response.output_item.done', sequence_number: 6, output_index: 1, item: cutItem },
       { type: 'response.completed', sequence_number: 7, response: reply('completed', [okItem, cutItem]) },
-    ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+    ];
     const bodies: Array<Record<string, unknown>> = [];
     let callCount = 0;
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
       bodies.push(JSON.parse(init.body) as Record<string, unknown>);
       callCount += 1;
       return callCount === 1
-        ? new Response(streamEvents, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+        ? replyTo(asksStream(init), streamEvents)
         : new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
     const port = createProviderModelPort(entry, 'key');
@@ -269,18 +269,18 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     const delta = (index: number, id: string, args: string) => ({
       choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index, id, type: 'function', function: { name: 'lineage_present_result', arguments: args } }] }, finish_reason: null }],
     });
-    const sseBody = `${[
+    const duplicateFrames = [
       delta(0, 'call_dup', '{"sections":{"technical":"x"}}'),
       delta(1, 'call_dup', '{"sections":{"technical":"y"}}'),
       { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] },
-    ].map((frame) => `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame })}\n\n`).join('')}data: [DONE]\n\n`;
+    ].map((frame) => ({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame }));
     const bodies: Array<Record<string, unknown>> = [];
     let callCount = 0;
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
       bodies.push(JSON.parse(init.body) as Record<string, unknown>);
       callCount += 1;
       return callCount === 1
-        ? new Response(sseBody, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+        ? replyTo(asksStream(init), [...duplicateFrames, '[DONE]'])
         : new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
     const port = createProviderModelPort(entry, 'key');
@@ -333,14 +333,14 @@ describe('OpenAI transport replay of a malformed tool call', () => {
       { type: 'response.function_call_arguments.delta', sequence_number: 5, item_id: 'fc_2', output_index: 1, delta: dupItem.arguments },
       { type: 'response.output_item.done', sequence_number: 6, output_index: 1, item: dupItem },
       { type: 'response.completed', sequence_number: 7, response: reply('completed', [firstItem, dupItem]) },
-    ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+    ];
     const bodies: Array<Record<string, unknown>> = [];
     let callCount = 0;
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
       bodies.push(JSON.parse(init.body) as Record<string, unknown>);
       callCount += 1;
       return callCount === 1
-        ? new Response(streamEvents, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+        ? replyTo(asksStream(init), streamEvents)
         : new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
     const port = createProviderModelPort(entry, 'key');
