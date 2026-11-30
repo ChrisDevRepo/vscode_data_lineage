@@ -225,7 +225,7 @@ export interface PresentResultViolation {
 }
 
 /** Identity of a held section: its normalized label. */
-const sectionKey = (section: { label?: string }): string => normalizePresentSectionLabel(section.label ?? '');
+export const sectionKey = (section: { label?: string }): string => normalizePresentSectionLabel(section.label ?? '');
 
 /**
  * Labels in a resent `sections` patch that match no held section and carry no text. Nothing is
@@ -447,7 +447,7 @@ type PresentNotePatch = Partial<PresentNote> & { remove?: boolean };
  * A note's merge key: its node id without brackets, case-folded unless the model's identifiers are
  * case-sensitive, so a bare and a bracketed id name one note.
  */
-function noteKey(note: Partial<PresentNote>, identifierCaseSensitive: boolean): string {
+export function noteKey(note: Partial<PresentNote>, identifierCaseSensitive: boolean): string {
   const bare = (note.node_id ?? '').replace(/[[\]]/g, '').trim();
   return identifierCaseSensitive ? bare : bare.toLowerCase();
 }
@@ -1087,6 +1087,7 @@ export function findUnrenderedDetailSlotIds(
  *   whose tool policy includes `lineage_search_objects`.
  * @param nodeIdState - Classifies an id the result graph cannot link
  *   ({@link PresentNodeIdStateLookup}). Omitted, every offender is `not_in_model`.
+ * @param committedKept - A committed report keeps its sections when they are omitted.
  * @returns A request object, or a structured error with correction hints.
  */
 export function validatePresentResult(
@@ -1097,6 +1098,7 @@ export function validatePresentResult(
   externalViolations: readonly PresentResultViolation[] = [],
   stage: PresentResultStage = 'completed',
   nodeIdState?: PresentNodeIdStateLookup,
+  committedKept = false,
 ): PresentResultRequest | PresentResultFailure {
   const errors: string[] = [];
   let allRepairable = true;
@@ -1247,7 +1249,8 @@ export function validatePresentResult(
       ...new Set(externalViolations.flatMap(violation => violation.hint ?? [])),
       repairInstructed || !fieldFault ? undefined : `Fix ${[...failedFields].join(', ')}.`,
       nodeIdHintNeeded ? PRESENT_NODE_ID_HINT : undefined,
-      repairInstructed ? presentResultRepairInstruction(resendList) : undefined,
+      // A section whose node ids failed is not held, so the held ones are the rest.
+      repairInstructed ? presentResultRepairInstruction(resendList, (input.sections ?? []).some((_, index) => !issuePaths.has(`sections.${index}`)), undefined, undefined, committedKept) : undefined,
     ].filter(Boolean).join(' ') || undefined;
     const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => {
       const accepted = index === 0 ? cappedAcceptedIds(resolvedNodeIds, ids[0]) : undefined;

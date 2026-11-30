@@ -16,7 +16,10 @@ import {
   leafRepairsFromPaths,
   requiredCtChainNodeIds,
   findTextlessNewSectionLabels,
+  noteKey,
+  type PresentResultRepairAuthorization,
   leafRepairsSent,
+  sectionKey,
   presentResultRepairInstruction,
   assignEvidenceIds,
   expandEvidenceRefs,
@@ -536,12 +539,57 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       }
 
       const sentSections = presentInput.sections;
+      /**
+       * The entries of the keyed lists a node id fault names: section and note keys, highlight group
+       * positions. `listed` is the list each pointer indexes (the call's, or the validated one).
+       */
+      const nodeIdFaultEntries = (paths: readonly string[], listed: { sections?: readonly { label?: string }[]; notes?: readonly { node_id?: string }[] }) => {
+        const entries = { sections: new Set<string>(), notes: new Set<string>(), highlight_groups: new Set<number>() };
+        for (const path of paths) {
+          const [, field, at] = /^(sections|notes|highlight_groups)\.(\d+)(?:\.node_ids?(?:\.\d+)?)?$/.exec(path) ?? [];
+          const index = Number(at);
+          if (field === 'highlight_groups') entries.highlight_groups.add(index);
+          if (field === 'sections' && listed.sections?.[index]) entries.sections.add(sectionKey(listed.sections[index]!));
+          if (field === 'notes' && listed.notes?.[index]) entries.notes.add(noteKey(listed.notes[index]!, model.identifierCaseSensitive === true));
+        }
+        return entries;
+      };
+      type FailedEntries = ReturnType<typeof nodeIdFaultEntries>;
       // The draft holds the call, not what the view derived: the committed sections are resolved again
-      // on the next call's view. A failed graph edit was not applied, so it is not held.
-      const heldDraft = (): PresentResultInput => {
+      // on the next call's view. A failed graph edit was not applied and an entry that failed its check
+      // is not held; the retry resends it under its key, a section keeping its authored place.
+      const heldDraft = (failed: FailedEntries): PresentResultInput => {
         const { sections: _resolved, ...kept } = presentInput;
         for (const { field } of graphEditViolations) delete kept[field as 'add_node_ids' | 'prune_node_ids'];
-        return (sentSections === undefined ? kept : { ...kept, sections: sentSections }) as PresentResultInput;
+        const sections = failed.sections.size > 0 ? sentSections?.filter(sec => !failed.sections.has(sectionKey(sec))) : sentSections;
+        const notes = failed.notes.size > 0 ? kept.notes?.filter(note => !failed.notes.has(noteKey(note, model.identifierCaseSensitive === true))) : kept.notes;
+        const highlight_groups = failed.highlight_groups.size > 0 ? kept.highlight_groups?.filter((_, index) => !failed.highlight_groups.has(index)) : kept.highlight_groups;
+        const draft = { ...kept, ...(sections ? { sections } : {}), ...(notes ? { notes } : {}), ...(highlight_groups ? { highlight_groups } : {}) };
+        // An emptied list is no held list.
+        for (const field of ['sections', 'notes', 'highlight_groups'] as const) if (failed[field].size > 0 && draft[field]?.length === 0) delete draft[field];
+        return draft as PresentResultInput;
+      };
+      const heldOrder = (failed: FailedEntries) => (failed.sections.size > 0 && sentSections
+        ? { sectionOrder: sentSections.map(sectionKey) }
+        : {});
+      /**
+       * The merged positions of a keyed list in the order the call sent its entries, the unsent ones
+       * after: a fault names the index the call used, never the entry's place in the merged list.
+       */
+      const callOrderOf = <T extends object>(merged: readonly T[] | undefined, sent: unknown, keyOf: (entry: T) => string): number[] => {
+        const at = new Map((Array.isArray(sent) ? sent as T[] : []).map((entry, index) => [keyOf(entry), index]));
+        const rank = (index: number): number => at.get(keyOf(merged![index]!)) ?? Number.MAX_SAFE_INTEGER;
+        return (merged ?? []).map((_, index) => index).sort((x, y) => rank(x) - rank(y));
+      };
+      const inOrder = <T>(list: readonly T[] | undefined, order: readonly number[]): T[] | undefined => list && order.map(index => list[index]!);
+      /** A leaf indexes the held list: its section is found by key, and a dropped section has no leaf. */
+      const heldLeaves = (leaves: PresentResultRepairAuthorization['sectionTextLeaves'], listed: readonly { label?: string }[] | undefined, draft: PresentResultInput) => {
+        const keys = (draft.sections ?? []).map(sectionKey);
+        const mapped = leaves?.flatMap(leaf => {
+          const index = keys.indexOf(sectionKey(listed?.[leaf.index] ?? {}));
+          return index < 0 ? [] : [{ ...leaf, index }];
+        });
+        return mapped?.length ? mapped : undefined;
       };
       if (retainableSections) {
         const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
@@ -571,15 +619,18 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             ...failed,
             ...authorization.fields.filter(field => presentInput[field] === undefined),
           ]);
-          // The node-id faults of the draft join the schema faults: no fault waits for the next reply.
-          const idFaults = [rawNodeIdRejection(presentInput, s, sess, presentResultStage, false), ...graphEditFaults()]
+          // The node-id faults of the call join the schema faults, at the call's own pointers: no fault waits for the next reply.
+          const idFaults = [rawNodeIdRejection(input, s, sess, presentResultStage, false), ...graphEditFaults()]
             .filter((fault): fault is ToolRejection => fault !== undefined);
+          const failedEntries = nodeIdFaultEntries(idFaults.flatMap(fault => fault.issuePaths ?? []), input as PresentResultRepairPatch);
           for (const field of faultFields(idFaults)) owed.add(field);
           const fields = REPAIRABLE_FIELDS.filter(field => owed.has(field));
-          const sectionsHeld = (presentInput.sections?.length ?? 0) > 0;
-          const sectionTextLeaves = sectionsHeld ? sectionTextLeavesFromIssues(fullStage.error.issues) : undefined;
-          sess.presentResultRepairDraft.hold(heldDraft(), {
+          const draft = heldDraft(failedEntries);
+          const sectionsHeld = (draft.sections?.length ?? 0) > 0;
+          const sectionTextLeaves = sectionsHeld ? heldLeaves(sectionTextLeavesFromIssues(fullStage.error.issues), presentInput.sections, draft) : undefined;
+          sess.presentResultRepairDraft.hold(draft, {
             fields,
+            ...heldOrder(failedEntries),
             ...(sectionTextLeaves ? { sectionTextLeaves } : {}),
           });
           const schemaFault = rejectionFromZodError(fullStage.error, {
@@ -595,6 +646,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         }
       }
 
+      const sectionOrderIdx = callOrderOf(presentInput.sections, (input as PresentResultRepairPatch).sections, sectionKey);
+      const sectionPosition = sectionOrderIdx.map((_, index) => sectionOrderIdx.indexOf(index));
+      const notesOrderIdx = callOrderOf(presentInput.notes, (input as PresentResultRepairPatch).notes, note => noteKey(note, model.identifierCaseSensitive === true));
       const scan: EvidenceScan = { unknown: [], malformed: [] };
       let renderInput: PresentResultInput = presentInput;
       if (presentInput.sections?.length) {
@@ -608,7 +662,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           intro: expandOptional(presentInput.intro, 'intro'),
           closing: expandOptional(presentInput.closing, 'closing'),
           sections: presentInput.sections.map((sec, index) => {
-            const expanded = expand(sec.text, `sections.${index}.text`);
+            const expanded = expand(sec.text, `sections.${sectionPosition[index]}.text`);
             return expanded === sec.text ? sec : { ...sec, text: expanded };
           }),
         };
@@ -705,14 +759,16 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         if (smSnapshot.scopeNodeIds.includes(nodeId)) return 'in_scope_undispositioned';
         return 'out_of_scope';
       };
-      const validation = validatePresentResult(renderInput, resolvedNodeIds, assembledBadges, assembledDescription, externalViolations, presentResultStage, nodeIdState);
+      const callSections = inOrder(renderInput.sections, sectionOrderIdx);
+      const callNotes = inOrder(renderInput.notes, notesOrderIdx);
+      const validation = validatePresentResult({ ...renderInput, ...(callSections ? { sections: callSections } : {}), ...(callNotes ? { notes: callNotes } : {}) }, resolvedNodeIds, assembledBadges, assembledDescription, externalViolations, presentResultStage, nodeIdState, retainableSections !== null);
 
       if (!validation.success) {
         if (validation.repairable) {
           const paths = validation.rejection.issuePaths ?? [];
-          // Under a held draft `presentInput` is the merged draft, not a call's own fields.
+          // Under a held draft `presentInput` is the merged draft, not a call's own fields; the paths index the call's order.
           const scopedHint = scan.malformed.length > 0 && !held
-            ? holdRejectedPresentResult(sess.presentResultRepairDraft, presentInput, paths, null, presentResultStage === 'completed')
+            ? holdRejectedPresentResult(sess.presentResultRepairDraft, { ...presentInput, sections: inOrder(presentInput.sections, sectionOrderIdx) }, paths, null, presentResultStage === 'completed')
             : null;
           if (scopedHint) {
             validation.rejection.hint = scopedHint;
@@ -721,19 +777,23 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
               ? leafRepairsFromPaths(
                 paths,
                 leaves.highlightLabelIndexes ? presentInput.highlight_groups : undefined,
-                leaves.sectionTextLeaves || scan.malformed.length > 0 ? presentInput.sections : undefined,
+                leaves.sectionTextLeaves || scan.malformed.length > 0 ? callSections : undefined,
               )
               : {};
-            const { highlightLabelIndexes, sectionTextLeaves } = narrowLeaves;
-            sess.presentResultRepairDraft.hold(heldDraft(), {
+            const { highlightLabelIndexes } = narrowLeaves;
+            const failedEntries = nodeIdFaultEntries(paths, { sections: callSections, notes: callNotes });
+            const draft = heldDraft(failedEntries);
+            const sectionTextLeaves = heldLeaves(narrowLeaves.sectionTextLeaves, callSections, draft);
+            sess.presentResultRepairDraft.hold(draft, {
               fields: validation.repairFields,
+              ...heldOrder(failedEntries),
               ...(highlightLabelIndexes ? { highlightLabelIndexes } : {}),
               ...(sectionTextLeaves ? { sectionTextLeaves } : {}),
             });
             if (highlightLabelIndexes || sectionTextLeaves) {
               validation.rejection.hint = presentResultRepairInstruction(
                 validation.repairFields,
-                (presentInput.sections?.length ?? 0) > 0,
+                (draft.sections?.length ?? 0) > 0,
                 highlightLabelIndexes,
                 sectionTextLeaves,
               );
