@@ -487,22 +487,7 @@ export class AiSession {
   public beginTurnState(): void {
     this.resetMemoryWipeDiagnostics();
     this.resetPresentResultTurnState();
-    this._bufferedFollowUpProse = null;
     this._closingNotices.clear();
-  }
-
-  /**
-   * Newest follow-up prose held back by `proseGate: 'buffer-until-tool'`, turn-scoped. The gate
-   * suppresses prose until its paired tool call is known good and a rejected call discards it even
-   * if the prose already answered; holding it here lets the terminal path still deliver it. Each
-   * new generation supersedes the last.
-   */
-  private _bufferedFollowUpProse: string | null = null;
-  /** The newest buffered follow-up prose, or null when this turn produced none. */
-  public get bufferedFollowUpProse(): string | null { return this._bufferedFollowUpProse; }
-  /** Holds one generation's suppressed prose, replacing any earlier; blank text clears nothing. */
-  public bufferFollowUpProse(text: string): void {
-    if (text.trim().length > 0) this._bufferedFollowUpProse = text;
   }
 
   /** Enters the exact tool-policy stage for one model call. */

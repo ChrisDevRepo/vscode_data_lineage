@@ -1229,19 +1229,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
       proseGate: 'buffer-until-tool',
     }, ['Follow-up', () => sess.presentResultRepairDraft.clear()]);
-    if (attempt.terminal) {
-      const salvaged = sess.bufferedFollowUpProse;
-      const budgetExhausted = attempt.terminal.activeStop === 'no_progress';
-      if (salvaged && budgetExhausted) {
-        deps.logger?.debug(`[AI] [Follow-up] breaker tripped with ${salvaged.length} chars of buffered prose — delivering it instead of the error`);
-        const answer = `${salvaged}\n\n_The graph was not changed — that step did not complete._`;
-        deps.sink.stream('\n\n' + answer);
-        return { outcome: 'ok', messages: [modelAssistantMessage(answer)], toolAttempt: null, phase: 'done' };
-      }
-      return attempt.terminal;
-    }
+    if (attempt.terminal) return attempt.terminal;
     const { result: res, nextAttempt } = attempt;
-    sess.bufferFollowUpProse(res.text);
     if (res.stop === 'gate') return { gate: PendingGateSchema.parse(res.gate), toolAttempt: null, phase: 'gate' };
     if (res.stop === 'refused') return refusedTerminal(res.refusal);
     if (res.stop === 'reroute') {
