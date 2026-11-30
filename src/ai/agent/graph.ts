@@ -439,7 +439,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       },
       holdRejectedPresentResult: (input, issuePaths) => {
         const sess = deps.getSession();
-        return holdRejectedPresentResult(sess.presentResultRepairDraft, input, issuePaths, sess.retainableReportSections(), sess.phase.kind === 'completed');
+        return holdRejectedPresentResult(sess.presentResultRepairDraft, input, issuePaths, sess.retainableReportSections(), sess.phase.kind === 'completed', sess.model?.identifierCaseSensitive);
       },
       holdRejectedSubmission: (input, issuePaths) => (deps.getSession().stateMachine as NavigationEngine | null)?.holdRejectedSubmission(input, issuePaths) ?? null,
       submissionRouteFaults: (input) => {

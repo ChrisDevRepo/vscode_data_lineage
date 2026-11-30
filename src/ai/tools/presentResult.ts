@@ -347,9 +347,12 @@ export function leafRepairsFromPaths(
  *   `sections` is not held.
  * @param graphEdits - The stage serves the graph-edit fields (completed): a failed graph edit is
  *   repairable and, like every failed field, not held.
- * @returns The repair sentence naming the fields to resend; `null` when nothing was held: a draft
- *   is already held, the payload is not an object, a failed path names a defined field no repair
- *   may send, or only undefined keys failed.
+ * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
+ *   decides which note ids name one held note.
+ * @returns The repair sentence naming the fields to resend; `null` when nothing was held: the
+ *   payload is not an object, a failed path names a defined field no repair may send, or only
+ *   undefined keys failed. Under an already held draft the call's valid fields are merged into it
+ *   ({@link mergePresentResultRepairPatch}) and the fields still owed stay named.
  */
 export function holdRejectedPresentResult(
   store: RepairDraftStore<PresentResultInput, PresentResultRepairAuthorization>,
@@ -357,19 +360,25 @@ export function holdRejectedPresentResult(
   failedPaths: readonly string[],
   committed: ReadonlyArray<{ label: string; text?: string }> | null = null,
   graphEdits = false,
+  identifierCaseSensitive = false,
 ): string | null {
-  if (store.get() || typeof input !== 'object' || input === null || Array.isArray(input) || failedPaths.length === 0) return null;
+  if (typeof input !== 'object' || input === null || Array.isArray(input) || failedPaths.length === 0) return null;
   const repairable = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...(graphEdits ? PRESENT_RESULT_GRAPH_EDIT_FIELDS : [])]);
   const failedKeys = [...new Set(failedPaths.map(path => path.split('.')[0]))];
   const undefinedKeys = new Set(failedKeys.filter(key => !PRESENT_RESULT_DEFINED_FIELDS.has(key)));
   const failed = failedKeys.filter(key => !undefinedKeys.has(key));
   if (failed.length === 0 || !failed.every(field => repairable.has(field))) return null;
+  const held = store.get();
+  const heldAuthorization = store.getAuthorization();
   const rawHighlightGroups = (input as Record<string, unknown>).highlight_groups;
   const rawSections = (input as Record<string, unknown>).sections;
-  const { highlightLabelIndexes, sectionTextLeaves } = leafRepairsFromPaths(failedPaths, rawHighlightGroups, rawSections);
+  const leafRepairs = leafRepairsFromPaths(failedPaths, rawHighlightGroups, rawSections);
+  // A call under a held draft sends a patch: its list indexes do not name held entries.
+  const highlightLabelIndexes = held ? undefined : leafRepairs.highlightLabelIndexes;
+  const sectionTextLeaves = held ? undefined : leafRepairs.sectionTextLeaves;
   const sectionPaths = failedPaths.filter(path => path.startsWith('sections'));
   const hasLeafRepair = highlightLabelIndexes || sectionTextLeaves;
-  const bodies = new Set((committed ?? []).filter(sec => sec.text).map(sectionKey));
+  const bodies = new Set([...(committed ?? []), ...(held?.sections ?? [])].filter(sec => sec.text).map(sectionKey));
   const unkeptPointers = Array.isArray(rawSections) && committed
     ? rawSections.flatMap((sec, index) => (
       typeof sec === 'object' && sec !== null && !Array.isArray(sec)
@@ -382,9 +391,9 @@ export function holdRejectedPresentResult(
     : [];
   if (unkeptPointers.length > 0 && !hasLeafRepair && !failed.includes('sections')) failed.push('sections');
   // A section that fails outside its label and text leaves fails alone; the sections that passed
-  // are held and a resend keys on their labels.
+  // are held and a resend keys on their labels. A sections patch under a held draft is held whole or not at all.
   const failedSections = new Set(sectionPaths.map(path => Number(path.split('.')[1])));
-  const passedSections = failed.includes('sections') && !hasLeafRepair && unkeptPointers.length === 0
+  const passedSections = !held && failed.includes('sections') && !hasLeafRepair && unkeptPointers.length === 0
     && Array.isArray(rawSections) && sectionPaths.every(path => /^sections\.\d+(\.|$)/.test(path))
     ? rawSections.filter((_, index) => !failedSections.has(index))
     : [];
@@ -399,22 +408,36 @@ export function holdRejectedPresentResult(
       ...(passedSections.length > 0 ? { sections: passedSections } : {}),
     };
   if (Object.keys(kept).length === 0) return null;
-  const fields = failed as PresentResultRepairField[];
-  store.hold(kept as PresentResultInput, {
+  const sent = heldAuthorization ? leafRepairsSent(kept, heldAuthorization) : {};
+  const draft = held && heldAuthorization
+    ? mergePresentResultRepairPatch(held, kept as PresentResultRepairPatch, { ...heldAuthorization, highlightLabelIndexes: sent.highlightLabelIndexes, sectionTextLeaves: sent.sectionTextLeaves }, identifierCaseSensitive)
+    : kept as PresentResultInput;
+  // Under a held draft the retry owes the failed fields and every field the merged draft still lacks.
+  const owes = (field: PresentResultRepairField): boolean => failed.includes(field) || (heldAuthorization?.fields.includes(field) === true && (
+    field === 'sections'
+      ? committed === null && (heldAuthorization.sectionOrder ? (draft.sections?.length ?? 0) < heldAuthorization.sectionOrder.length : !draft.sections?.length)
+      : draft[field] === undefined));
+  const fields = (heldAuthorization ? [...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS].filter(owes) : failed) as PresentResultRepairField[];
+  store.hold(draft, {
     fields,
+    ...(fields.includes('highlight_groups') && heldAuthorization?.highlightLabelIndexes ? { highlightLabelIndexes: heldAuthorization.highlightLabelIndexes } : {}),
+    ...(fields.includes('sections') && heldAuthorization?.sectionTextLeaves ? { sectionTextLeaves: heldAuthorization.sectionTextLeaves } : {}),
+    ...(fields.includes('sections') && heldAuthorization?.sectionOrder ? { sectionOrder: heldAuthorization.sectionOrder } : {}),
     ...(highlightLabelIndexes ? { highlightLabelIndexes } : {}),
     ...(sectionTextLeaves ? { sectionTextLeaves } : {}),
     ...(passedSections.length > 0
       ? { sectionOrder: (rawSections as PresentSectionPatch[]).flatMap(sec => (typeof sec?.label === 'string' ? [sectionKey(sec)] : [])) }
       : {}),
   });
+  const stored = store.getAuthorization();
+  const sectionsHeld = (draft.sections?.length ?? 0) > 0;
   const heldDescription = hasLeafRepair
     ? 'Held from this call: every valid report field and the complete affected lists; only the offending text is replaceable.'
     : `Held from this call: every field except ${fields.map(field => (field === 'sections' && passedSections.length > 0 ? 'the failed sections' : field)).join(', ')}.`;
   const unheld = unkeptPointers.length > 0 && !hasLeafRepair
     ? ` ${unkeptPointers.join(', ')} ${unkeptPointers.length > 1 ? 'were' : 'was'} not held: the committed report has no body for ${unkeptPointers.length > 1 ? 'them' : 'it'}. Send full section text, or omit sections to keep the committed report.`
     : '';
-  return `${heldDescription}${unheld} ${presentResultRepairInstruction(fields, passedSections.length > 0, highlightLabelIndexes, sectionTextLeaves, committed !== null)}`;
+  return `${heldDescription}${unheld} ${presentResultRepairInstruction(fields, sectionsHeld, stored?.highlightLabelIndexes, stored?.sectionTextLeaves, committed !== null)}`;
 }
 
 type PresentNote = NonNullable<PresentResultInput['notes']>[number];

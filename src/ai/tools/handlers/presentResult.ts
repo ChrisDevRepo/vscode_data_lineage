@@ -295,20 +295,19 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
         const rejection = combineToolRejections([schemaFault, ...callFaults(input, s, sess, presentResultStage)]);
-        const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, rejection.issuePaths ?? [], retainableSections, presentResultStage === 'completed');
+        const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, rejection.issuePaths ?? [], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
         const authorization = sess.presentResultRepairDraft.getAuthorization();
         const held = sess.presentResultRepairDraft.get();
         if (held && authorization) {
           // A key the served schema lacks is no field to send.
           const served = new Set(Object.keys((toModelJsonSchema(schema) as { properties?: object }).properties ?? {}));
           const failedKeySet = new Set((rejection.issuePaths ?? []).map(path => path.split('.')[0]).filter(key => served.has(key)));
-          const graphEditSet = new Set<string>(PRESENT_RESULT_GRAPH_EDIT_FIELDS);
           const retryFields = repair
             ? authorization.fields
             : REPAIRABLE_FIELDS.filter(field => failedKeySet.has(field)
               || (authorization.fields.includes(field) && (field === 'sections'
                 ? (!retainableSections && (authorization.sectionOrder ? (held.sections?.length ?? 0) < authorization.sectionOrder.length : !(held.sections?.length)))
-                : graphEditSet.has(field) || held[field] === undefined)));
+                : held[field] === undefined)));
           // The retry requires what this rejection asks to resend: a failed field not held is never dropped unsent.
           if (!repair) sess.presentResultRepairDraft.hold(held, { ...authorization, fields: retryFields });
           const committedLabels = (retainableSections ?? []).filter(sec => sec.text).map(sec => sec.label);
@@ -330,14 +329,19 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       let presentInput: PresentResultInput;
       /**
        * Under a held draft the retry owes every field the rejection names, so no feedback calls a
-       * field required that the repair does not ask for. The held draft is unchanged.
+       * field required that the repair does not ask for. The call's valid fields join the held
+       * draft; a call with none leaves it unchanged.
+       *
+       * @returns The fields owed and the repair sentence when valid fields were held.
        */
-      const oweFailedFields = (faults: readonly Pick<ToolRejection, 'issuePaths'>[]): readonly PresentResultRepairField[] => {
-        if (!held || !authorization) return [];
+      const oweFailedFields = (faults: readonly Pick<ToolRejection, 'issuePaths'>[]): { fields: readonly PresentResultRepairField[]; repair: string | null } => {
+        if (!held || !authorization) return { fields: [], repair: null };
         const failed = faultFields(faults);
+        const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, [...failed], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
+        if (repair) return { fields: sess.presentResultRepairDraft.getAuthorization()!.fields, repair };
         const fields = [...authorization.fields, ...REPAIRABLE_FIELDS.filter(field => failed.has(field) && !authorization.fields.includes(field))];
         sess.presentResultRepairDraft.hold(held, { ...authorization, fields });
-        return fields;
+        return { fields, repair: null };
       };
       if (held && authorization) {
         const patch = input as PresentResultRepairPatch;
@@ -350,13 +354,13 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         if (textlessNewLabels.length > 0) {
           // The call's id faults are named with it, and the retry owes every field it names.
           const others = callFaults(input, s, sess, presentResultStage);
-          const fields = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
+          const { fields, repair } = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
           return reject(combineToolRejections([makeRejection({
             code: REJECTION_CODES.validation,
             reason: `sections[] names label(s) not on file with no text: ${quoteIds(textlessNewLabels)}.`,
             hint: [
-              `To fix: add text: under the offending label, or move its node_ids into an exact held label. Nothing from the rejected call was stored.`,
-              presentResultRepairInstruction(fields,
+              `To fix: add text: under the offending label, or move its node_ids into an exact held label.${repair ? '' : ' Nothing from the rejected call was stored.'}`,
+              repair ?? presentResultRepairInstruction(fields,
                 (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, undefined, retainableSections !== null),
             ].join(' '),
             issuePaths: ['sections'],
@@ -706,7 +710,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (!validation.success) {
         if (validation.repairable) {
           const paths = validation.rejection.issuePaths ?? [];
-          const scopedHint = scan.malformed.length > 0
+          // Under a held draft `presentInput` is the merged draft, not a call's own fields.
+          const scopedHint = scan.malformed.length > 0 && !held
             ? holdRejectedPresentResult(sess.presentResultRepairDraft, presentInput, paths, null, presentResultStage === 'completed')
             : null;
           if (scopedHint) {
