@@ -883,7 +883,8 @@ function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?
  * accepts at a path (`available_routes`), or the current result graph's accepted node ids.
  */
 function checkFacts(detail: unknown): string[] {
-  type CheckFault = { id?: string; path?: string; actual_columns?: string[]; available_routes?: string[] };
+  type CheckFault = { id?: string; path?: string; actual_columns?: string[]; available_routes?: string[]; routes_omitted?: number };
+  const more = (omitted: number | undefined): string => (omitted ? ` and ${omitted} more` : '');
   const factItems = Array.isArray(detail)
     ? detail
     : detail && typeof detail === 'object' && Array.isArray((detail as { checks?: unknown[] }).checks)
@@ -891,21 +892,19 @@ function checkFacts(detail: unknown): string[] {
       : undefined;
   const facts = factItems
     ? factItems.flatMap((entry) => {
-      const { id, path, actual_columns: columns, available_routes: routes } = (entry ?? {}) as CheckFault;
+      const { id, path, actual_columns: columns, available_routes: routes, routes_omitted: omitted } = (entry ?? {}) as CheckFault;
       return [
         ...(columns ? [`Actual columns of ${id}: ${columns.join(', ') || '(none)'}.`] : []),
         ...(routes && path
-          ? [`${jsonPointer(path.split('.'))} ${routes.length > 0 ? `takes one of ${quoteIds(routes)}` : 'takes no id: no neighbor of the focus is open to it'}.`]
+          ? [`${jsonPointer(path.split('.'))} ${routes.length > 0 ? `takes one of ${quoteIds(routes)}${more(omitted)}` : 'takes no id: no neighbor of the focus is open to it'}.`]
           : []),
       ];
     })
     : [];
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-    const paths = (detail as { paths?: Array<{ accepted_node_ids?: string[] }> }).paths;
-    const accepted = Array.isArray(paths)
-      ? paths.find(entry => Array.isArray(entry?.accepted_node_ids))?.accepted_node_ids
-      : undefined;
-    if (accepted) return [...facts, `Accepted ids (current result graph): ${quoteIds(accepted)}.`];
+    const paths = (detail as { paths?: Array<{ accepted_node_ids?: string[]; accepted_omitted?: number }> }).paths;
+    const entry = Array.isArray(paths) ? paths.find(item => Array.isArray(item?.accepted_node_ids)) : undefined;
+    if (entry?.accepted_node_ids) return [...facts, `Accepted ids (current result graph): ${quoteIds(entry.accepted_node_ids)}${more(entry.accepted_omitted)}.`];
   }
   return facts;
 }

@@ -4,6 +4,7 @@ import {
   PresentResultAuthorizableRepairSchema,
   normalizePresentSectionLabel,
   PRESENT_RESULT_DEFINED_FIELDS,
+  PRESENT_RESULT_GRAPH_EDIT_FIELDS,
   PRESENT_RESULT_REPAIR_FIELDS,
   type PresentResultRepairField,
 } from './toolSchemas';
@@ -20,7 +21,7 @@ import { connectedComponents } from 'graphology-components';
  * Input field a validation error is attributed to, declared structurally at each `addError`
  * site so the repair hint can never desync from a reworded error message.
  */
-type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closing' | 'sections' | 'notes' | 'highlight_groups';
+type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closing' | 'sections' | 'notes' | 'highlight_groups' | 'add_node_ids' | 'prune_node_ids';
 
 /**
  * Stage `lineage_present_result` is called from, as classified by the caller. Drives stage-aware
@@ -86,6 +87,20 @@ const PRESENT_REAL_ID_ROUTE: Readonly<Record<PresentResultStage, string>> = {
  * offers (`add_node_ids`) rides on {@link PRESENT_REAL_ID_ROUTE}.
  */
 const PRESENT_NODE_ID_HINT = 'Use the accepted canonical ids with their exact catalog casing. Remove the named ids from node_ids, or state the fact in sections[].text.';
+
+/** At most this many accepted ids are served in one list; the count of the rest follows it. */
+const PRESENT_ACCEPTED_ID_CAP = 20;
+
+/**
+ * The accepted ids served for a sent id: those whose name contains the sent text first, then the
+ * rest in view order, capped at {@link PRESENT_ACCEPTED_ID_CAP}; `omitted` counts the rest.
+ */
+export function cappedAcceptedIds(accepted: readonly string[], sent?: unknown): { ids: string[]; omitted: number } {
+  const key = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const probe = typeof sent === 'string' ? key(sent) : '';
+  const ranked = probe ? [...accepted.filter(id => key(id).includes(probe)), ...accepted.filter(id => !key(id).includes(probe))] : [...accepted];
+  return { ids: ranked.slice(0, PRESENT_ACCEPTED_ID_CAP), omitted: Math.max(0, ranked.length - PRESENT_ACCEPTED_ID_CAP) };
+}
 
 /**
  * The AI's submission to `lineage_present_result`. The AI writes structured parts (summary, title,
@@ -203,6 +218,10 @@ export interface PresentResultViolation {
    * model or repair machinery.
    */
   readonly entryIds?: readonly string[];
+  /** The route out of the fault, served in the rejection's hint. */
+  readonly hint?: string;
+  /** The ids a failed path accepts, for feedback 2 (`detail.checks`). */
+  readonly checks?: ReadonlyArray<{ readonly path: string; readonly available_routes: readonly string[]; readonly routes_omitted?: number }>;
 }
 
 /** Identity of a held section: its normalized label. */
@@ -324,6 +343,8 @@ export function leafRepairsFromPaths(
  * @param committed - Sections of the committed report an update call may keep text for, or `null`.
  *   A keep-text section (label, no text) whose label has no committed body is invalid, so
  *   `sections` is not held.
+ * @param graphEdits - The stage serves the graph-edit fields (completed): a failed graph edit is
+ *   repairable and, like every failed field, not held.
  * @returns The repair sentence naming the fields to resend; `null` when nothing was held: a draft
  *   is already held, the payload is not an object, a failed path names a defined field no repair
  *   may send, or only undefined keys failed.
@@ -333,9 +354,10 @@ export function holdRejectedPresentResult(
   input: unknown,
   failedPaths: readonly string[],
   committed: ReadonlyArray<{ label: string; text?: string }> | null = null,
+  graphEdits = false,
 ): string | null {
   if (store.get() || typeof input !== 'object' || input === null || Array.isArray(input) || failedPaths.length === 0) return null;
-  const repairable = new Set<string>(PRESENT_RESULT_REPAIR_FIELDS);
+  const repairable = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...(graphEdits ? PRESENT_RESULT_GRAPH_EDIT_FIELDS : [])]);
   const failedKeys = [...new Set(failedPaths.map(path => path.split('.')[0]))];
   const undefinedKeys = new Set(failedKeys.filter(key => !PRESENT_RESULT_DEFINED_FIELDS.has(key)));
   const failed = failedKeys.filter(key => !undefinedKeys.has(key));
@@ -413,12 +435,13 @@ function noteKey(note: Partial<PresentNote>, identifierCaseSensitive: boolean): 
  * `label` or `text` authorizes only those indexed leaves. Narrow merges preserve the rest of the
  * held list, and normal validation checks the restored draft. A presentation field the rejection
  * did not name is accepted and replaces the held value, so a field the draft never had (`notes`,
- * `closing`) is merged, not refused.
+ * `closing`, a graph edit of the completed stage) is merged, not refused; the served stage schema
+ * decides which keys a patch may carry.
  *
  * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
  *   decides which note ids name one note.
- * @returns The draft with the authorized keys from `patch` merged in.
- * @throws When `patch` names a graph-edit key the rejection did not authorize.
+ * @returns The draft with the patch's keys merged in.
+ * @throws When `patch` names a key no repair patch defines.
  */
 export function mergePresentResultRepairPatch(
   draft: PresentResultInput,
@@ -426,7 +449,7 @@ export function mergePresentResultRepairPatch(
   authorization: PresentResultRepairAuthorization,
   identifierCaseSensitive = false,
 ): PresentResultInput {
-  const allowed = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...authorization.fields]);
+  const allowed = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS]);
   const updates: Partial<PresentResultInput> = {};
   for (const [key, value] of Object.entries(patch)) {
     if (key === 'is_update') continue;
@@ -1057,6 +1080,7 @@ export function validatePresentResult(
   const issuePaths = new Set<string>();
   const pathUnlinkableIds = new Map<string, readonly string[]>();
   const pathEntryIds = new Map<string, readonly string[]>();
+  const checks = externalViolations.flatMap(violation => violation.checks ?? []);
   const addError = (
     field: PresentResultFailedField,
     message: string,
@@ -1195,15 +1219,19 @@ export function validatePresentResult(
     const repairInstructed = allRepairable && resendList.length > 0;
     const fieldFault = failedFields.size > 0;
     const hint = [
+      ...new Set(externalViolations.flatMap(violation => violation.hint ?? [])),
       repairInstructed || !fieldFault ? undefined : `Fix ${[...failedFields].join(', ')}.`,
       nodeIdHintNeeded ? PRESENT_NODE_ID_HINT : undefined,
       repairInstructed ? presentResultRepairInstruction(resendList) : undefined,
     ].filter(Boolean).join(' ') || undefined;
-    const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => ({
-      path,
-      unlinkable_node_ids: ids.map(id => ({ node_id: id, state: PRESENT_NODE_ID_STATE_TEXT[stateOf(id)] })),
-      ...(index === 0 ? { accepted_node_ids: [...resolvedNodeIds] } : {}),
-    }));
+    const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => {
+      const accepted = index === 0 ? cappedAcceptedIds(resolvedNodeIds, ids[0]) : undefined;
+      return {
+        path,
+        unlinkable_node_ids: ids.map(id => ({ node_id: id, state: PRESENT_NODE_ID_STATE_TEXT[stateOf(id)] })),
+        ...(accepted ? { accepted_node_ids: accepted.ids, ...(accepted.omitted > 0 ? { accepted_omitted: accepted.omitted } : {}) } : {}),
+      };
+    });
     return {
       success: false,
       rejection: makeRejection({
@@ -1212,7 +1240,7 @@ export function validatePresentResult(
         hint,
         issuePaths: [...issuePaths],
         entryIds: [...new Set([...pathEntryIds.values()].flat())],
-        ...(unlinkable.length > 0 ? { detail: { paths: unlinkable } } : {}),
+        ...(unlinkable.length > 0 || checks.length > 0 ? { detail: { ...(unlinkable.length > 0 ? { paths: unlinkable } : {}), ...(checks.length > 0 ? { checks } : {}) } } : {}),
       }),
       repairable: allRepairable,
       repairFields: resendList,

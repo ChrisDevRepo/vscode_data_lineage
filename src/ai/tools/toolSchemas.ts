@@ -1312,8 +1312,8 @@ export function presentResultSchemaForPhase(
   sectionTextLeaves?: readonly { readonly index: number; readonly fields: readonly ('label' | 'text')[] }[],
   sectionsHeld?: boolean,
 ): z.ZodType {
-  if (repairFields) return presentResultRepairPatchSchemaForFields(repairFields, highlightLabelIndexes, sectionTextLeaves, retainable, sectionsHeld);
   const synthesis = phase === 'synthesis';
+  if (repairFields) return presentResultRepairPatchSchemaForFields(repairFields, highlightLabelIndexes, sectionTextLeaves, retainable, sectionsHeld, !synthesis);
   const schema = retainable
     ? (synthesis ? PresentResultRetainingSynthesisModelSchema : PresentResultRetainingModelSchema)
     : (synthesis ? PresentResultSynthesisModelSchema : PresentResultModelSchema);
@@ -1333,41 +1333,20 @@ const PresentResultNotePatchSchema = z.union([
 ]);
 
 /**
- * Strict patch schema for repairing a held `present_result` draft. The held-draft context is the
- * authorization, so `is_update` need not be echoed (the merge keeps the held one). It may replace
- * presentation text/link/color fields (all optional; an omitted key keeps the held value) but
- * cannot edit graph structure: `prune_node_ids`/`add_node_ids` are deliberately not picked. DERIVED
- * from {@link PresentResultModelSchema} via `.pick().partial()` so a new presentation field cannot
- * drift out of the repair contract. `sections` is re-declared over
- * {@link PresentResultSectionPatchSchema}: a section may omit `text`/`node_ids` to keep held
- * values, while the list keeps the non-empty bound (an empty list is a boundary reject, never a
- * silent no-op merge). The inferred type lives in `presentResult.ts`, its sole consumer.
+ * Strict patch schema for repairing a held `present_result` draft, in the stage schema's field
+ * order. The held-draft context is the authorization, so `is_update` need not be echoed (the merge
+ * keeps the held one). Every field is optional; an omitted key keeps the held value. The graph-edit
+ * fields are served only in the stage that serves them ({@link presentResultRepairPatchSchemaForFields}).
+ * DERIVED from {@link PresentResultModelSchema} via `.partial()` so a new field cannot drift out of
+ * the repair contract. `sections` is re-declared over {@link PresentResultSectionPatchSchema}: a
+ * section may omit `text`/`node_ids` to keep held values, while the list keeps the non-empty bound
+ * (an empty list is a boundary reject, never a silent no-op merge). The inferred type lives in
+ * `presentResult.ts`, its sole consumer.
  */
-const PresentResultRepairPatchSchema = PresentResultModelSchema.pick({
-  name: true,
-  summary: true,
-  title: true,
-  intro: true,
-  closing: true,
-  layout_direction: true,
-  highlight_groups: true,
-  sections: true,
-  notes: true,
-}).partial().extend({
+export const PresentResultAuthorizableRepairSchema = PresentResultModelSchema.partial().extend({
   sections: sectionList(PresentResultSectionPatchSchema).optional().describe(REPAIR_SECTIONS_DESCRIPTION),
   notes: z.array(PresentResultNotePatchSchema).min(1).optional().describe('Notes to add or change, keyed by node_id.'),
   is_update: z.boolean().optional().describe('Optional — a repair keeps the held draft\'s own value; the value sent here is not applied.'),
-}).strict();
-
-/**
- * The repair patch plus the graph-edit fields, which only a rejection of that same edit may
- * authorize. A held draft failing on `add_node_ids`/`prune_node_ids` is otherwise unrepairable;
- * beyond that, only a completed-stage node-id rejection offering `add_node_ids` as its route
- * authorizes it. Any other field's repair still cannot change graph structure.
- */
-export const PresentResultAuthorizableRepairSchema = PresentResultRepairPatchSchema.extend({
-  prune_node_ids: PresentResultModelSchema.shape.prune_node_ids,
-  add_node_ids: PresentResultModelSchema.shape.add_node_ids,
 }).strict();
 
 /** Fields that a held-draft rejection may explicitly authorize for repair. */
@@ -1383,7 +1362,7 @@ export const PRESENT_RESULT_REPAIR_FIELDS = [
   'notes',
 ] as const;
 
-/** Graph-edit fields that only a rejection of that same edit authorizes for repair. */
+/** Graph-edit fields: sendable in the completed stage only, on every attempt. */
 export const PRESENT_RESULT_GRAPH_EDIT_FIELDS = ['prune_node_ids', 'add_node_ids'] as const;
 
 /** Every top-level field `lineage_present_result` defines in any stage; other keys are no field. */
@@ -1417,9 +1396,9 @@ function indexedLeafList<T extends z.ZodType<{ index: number }>>(entries: readon
 }
 
 /**
- * Builds the strict provider/runtime patch schema for a held-draft repair. Every presentation
- * field stays sendable and replaces the held value, so extra fields are merged, not refused; the
- * authorized fields are those the patch owes. A graph-edit field is sendable only when authorized.
+ * Builds the strict provider/runtime patch schema for a held-draft repair. Every field of the
+ * stage stays sendable and replaces the held value, so extra fields are merged, not refused; the
+ * authorized fields are those the patch owes.
  * A sole authorized field is `required`; with several, a `superRefine` rejects a patch naming none
  * (only `is_update`, or nothing) with one issue per authorized field, so `issuePaths` names the
  * whole set. The presentation handler admits raw arguments against this live schema; ports only
@@ -1430,6 +1409,7 @@ function indexedLeafList<T extends z.ZodType<{ index: number }>>(entries: readon
  * @param sectionTextLeaves - Section entries restricted to indexed `label`/`text` leaf repair.
  * @param retainable - Whether a committed report exists whose sections an omitted `sections` keeps.
  * @param sectionsHeld - Whether the draft can supply omitted section fields.
+ * @param graphEdits - Whether the stage serves the graph-edit fields (the completed stage).
  * @internal
  */
 export function presentResultRepairPatchSchemaForFields(
@@ -1438,17 +1418,19 @@ export function presentResultRepairPatchSchemaForFields(
   sectionTextLeaves?: readonly { readonly index: number; readonly fields: readonly ('label' | 'text')[] }[],
   retainable = false,
   sectionsHeld = true,
+  graphEdits = false,
 ): z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>> {
   const completeSections = !sectionsHeld && !retainable;
   const keys = [...new Set<PresentResultRepairField>(fields)].sort();
   const labelIndexes = highlightLabelIndexes ? [...new Set(highlightLabelIndexes)].sort((left, right) => left - right) : undefined;
   const sectionLeaves = sectionTextLeaves?.map(leaf => ({ index: leaf.index, fields: [...new Set(leaf.fields)].sort() }))
     .sort((left, right) => left.index - right.index);
-  const cacheKey = `${retainable ? 'retain:' : ''}${completeSections ? 'complete-sections:' : ''}${keys.join(',')}${labelIndexes ? `:labels=${labelIndexes.join(',')}` : ''}${sectionLeaves ? `:sectionText=${sectionLeaves.map(leaf => `${leaf.index}.${leaf.fields.join('+')}`).join(',')}` : ''}`;
+  const cacheKey = `${graphEdits ? 'edit:' : ''}${retainable ? 'retain:' : ''}${completeSections ? 'complete-sections:' : ''}${keys.join(',')}${labelIndexes ? `:labels=${labelIndexes.join(',')}` : ''}${sectionLeaves ? `:sectionText=${sectionLeaves.map(leaf => `${leaf.index}.${leaf.fields.join('+')}`).join(',')}` : ''}`;
   const cached = repairPatchSchemaCache.get(cacheKey);
   if (cached) return cached as z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>>;
-  const sendable = [...PRESENT_RESULT_REPAIR_FIELDS, ...keys];
-  const mask = Object.fromEntries([...sendable, 'is_update'].map(key => [key, true]));
+  const sendable = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...(graphEdits ? PRESENT_RESULT_GRAPH_EDIT_FIELDS : []), ...keys, 'is_update']);
+  // `pick` follows the mask's key order: the stage schema's order keeps one served field order.
+  const mask = Object.fromEntries(Object.keys(PresentResultAuthorizableRepairSchema.shape).filter(key => sendable.has(key)).map(key => [key, true]));
   const picked = PresentResultAuthorizableRepairSchema.pick(
     mask as Partial<Record<keyof typeof PresentResultAuthorizableRepairSchema.shape, true>>,
   );
@@ -1487,11 +1469,12 @@ export function presentResultRepairPatchSchemaForFields(
   const requiredFields = labelIndexes || sectionLeaves
     ? keys
     // A committed report keeps its sections when the repair omits them, so a lone `sections` field
-    // stays optional, while unheld required scalars (`name`, `summary`) always stay required.
-    : [
+    // stays optional, while unheld required scalars (`name`, `summary`) and a failed graph edit,
+    // which nothing else asks for again, always stay required.
+    : [...new Set([
         ...(keys.length === 1 && !(retainable && keys[0] === 'sections') ? keys : []),
-        ...keys.filter(key => key === 'name' || key === 'summary'),
-      ];
+        ...keys.filter(key => key === 'name' || key === 'summary' || (PRESENT_RESULT_GRAPH_EDIT_FIELDS as readonly string[]).includes(key)),
+      ])];
   const declared = requiredFields.length > 0
     ? staged.required(Object.fromEntries(requiredFields.map(key => [key, true])) as Record<string, true>)
     : staged;
