@@ -373,13 +373,11 @@ export const EVIDENCE_ID_TEXT = {
 } as const;
 
 /**
- * Feedback 3 of a control character in a section body: the step and the body that is accepted. The
- * example is static (the check's fact: a line break and doubled backslashes pass), never a sent value.
+ * Feedback 3 of a control character in a section body: the body that is accepted (the fix itself is the
+ * check's hint, served from feedback 1). The example is static (the check's fact: a line break and
+ * doubled backslashes pass), never a sent value.
  */
-const CONTROL_CHARACTER_TEXT = {
-  step: (pointer: string): string => `Rewrite ${pointer} with each backslash written twice (\\text as \\\\text) and indents as spaces.`,
-  example: (pointer: string): string => `Example for ${pointer}: \`${JSON.stringify('Total per order:\n  $$\\text{Qty} \\times \\text{Price}$$')}\`.`,
-} as const;
+const controlCharacterExample = (pointer: string): string => `Example for ${pointer}: \`${JSON.stringify('Total per order:\n  $$\\text{Qty} \\times \\text{Price}$$')}\`.`;
 
 export type IssueCode = keyof typeof ISSUES;
 const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
@@ -1013,7 +1011,7 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
       if (id !== undefined) return [EVIDENCE_ID_TEXT.example(jsonPointer(segments), id)];
       continue;
     }
-    if (code === 'control_character') return [CONTROL_CHARACTER_TEXT.example(jsonPointer(segments))];
+    if (code === 'control_character') return [controlCharacterExample(jsonPointer(segments))];
     // A list that accepts no entry at all and whose every sent entry is faulted for deletion: `[]` is the example no check fact needs.
     const emptied = (ISSUES[code as IssueCode] as IssueText | undefined)?.deletable ? entryListOf(served, segments) : undefined;
     if (emptied?.empty && listed !== undefined && namedEntries(faults, emptied.list) >= listed) return [`Example for ${jsonPointer(emptied.list)}: \`[]\`.`];
@@ -1109,7 +1107,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     case 'never':
       return `Omit ${pointer}.`;
     case 'control_character':
-      return CONTROL_CHARACTER_TEXT.step(pointer);
+      return undefined; // the check's hint states the fix from feedback 1
     default: {
       // A rule the reason or hint states has no step of its own; a specific content rule (a pattern that does not compile) states its label.
       const table: Record<string, IssueText | undefined> = ISSUES;
