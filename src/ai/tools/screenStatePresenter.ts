@@ -6,6 +6,7 @@
  * screen", never "what is in the model" (catalog, statistics and filters stay with
  * `lineage_get_context`).
  */
+import { createHash } from 'node:crypto';
 import {
   SCREEN_STATE_MAX_IDS,
   TRACE_ALL_LEVELS,
@@ -69,8 +70,8 @@ export interface RunRecallInput {
   readonly onIdNormalized?: (raw: string, canonical: string) => void;
   /** Whether the session holds an exploration proposal awaiting approval or refinement. */
   readonly hasPendingProposal?: boolean;
-  /** Zero-based index of the first of `ids` to serve: the previous result's `next_cursor`; `0` (default) starts at the first id. */
-  readonly offset?: number;
+  /** The previous result's `next_cursor`, valid only with the `ids` it paged; absent starts at the first id. */
+  readonly cursor?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -333,17 +334,22 @@ function nodeStatesOf(run: StoredAiRun): Record<string, unknown>[] {
 }
 
 /**
- * The objects the stored run analysed, as a count plus the id list (one page on the screen card,
- * whole on a scoped recall), and with a live preview its other nodes (`also_in_preview`) and the
- * analysed ones a follow-up edit removed (`analyzed_not_in_preview`, omitted when none), so each
- * id is listed once. Carried by the card and every scoped recall alike, so a read narrowed to one
- * class or a few ids still states the run's full analysed set and the preview.
+ * The objects the stored run analysed, as a count plus the id list, and with a live preview its other
+ * nodes (`also_in_preview`) and the analysed ones a follow-up edit removed (`analyzed_not_in_preview`,
+ * omitted when none), so each id is listed once. Every list is one page: the card pages the rest with
+ * its `next_cursor`; a scoped recall carries the first page only, so a long run or preview never pushes
+ * a read over the budget. `analyzed` is the full count of `analyzed_ids`; a cut recall list states its
+ * full count as `<list>_total`.
  */
-function presentAnalyzedSet(run: StoredAiRun, previewIds?: readonly string[], page?: ListPage): Record<string, unknown> {
+function presentAnalyzedSet(run: StoredAiRun, previewIds?: readonly string[], page?: ListPage, countCuts = false): Record<string, unknown> {
   const analyzed = nodeStatesOf(run)
     .filter(state => state.action === 'analyze')
     .map(state => asString(state.nodeId) as string);
   const list = (ids: readonly string[]) => (page ? pageOf(page, ids) : [...ids]);
+  const cut = (key: string, ids: readonly string[]) => ({
+    [key]: list(ids),
+    ...(countCuts && page && ids.length > SCREEN_STATE_MAX_IDS ? { [`${key}_total`]: ids.length } : {}),
+  });
   if (!previewIds) return { analyzed: analyzed.length, analyzed_ids: list(analyzed) };
   const analyzedSet = new Set(analyzed);
   const previewSet = new Set(previewIds);
@@ -351,8 +357,8 @@ function presentAnalyzedSet(run: StoredAiRun, previewIds?: readonly string[], pa
   return {
     analyzed: analyzed.length,
     analyzed_ids: list(analyzed),
-    also_in_preview: list(previewIds.filter(id => !analyzedSet.has(id))),
-    ...(removed.length > 0 ? { analyzed_not_in_preview: list(removed) } : {}),
+    ...cut('also_in_preview', previewIds.filter(id => !analyzedSet.has(id))),
+    ...(removed.length > 0 ? cut('analyzed_not_in_preview', removed) : {}),
   };
 }
 
@@ -445,19 +451,49 @@ function admitRecall(input: RunRecallInput, payload: Record<string, unknown>, hi
   return admission ? rejectionWithEstimate({ ...admission, hint }) : withEstimate(payload, estimate);
 }
 
+const CURSOR_CHECK_DIGITS = 6;
+
+/** The `next_cursor` of an ids read: the index of the first id left, then a check of the `ids` list it pages. */
+function idsCursor(ids: readonly string[], offset: number): string {
+  const check = Number.parseInt(createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0, 8), 16) % 10 ** CURSOR_CHECK_DIGITS;
+  return `${offset}${String(check).padStart(CURSOR_CHECK_DIGITS, '0')}`;
+}
+
 /**
- * Serves the ids a recall names from `input.offset` on as the longest run of them the discovery budget
- * admits, with `next_cursor` (the index of the first id left) when ids remain, so a read the served
- * `ids` schema admits is answered whole, over as many pages as it takes. One object whose own text
- * exceeds the budget is refused.
+ * The index of the first id a cursor continues at: `0` without a cursor. A cursor continues only the
+ * ids read that issued it, at an id that read names; any other cursor (a filter read, other ids, a
+ * stale form) is rejected.
  */
-function presentRecalledIds(input: RunRecallInput, head: Record<string, unknown>, objects: readonly Record<string, unknown>[]): Record<string, unknown> | ToolRejection {
-  const offset = input.offset ?? 0;
+function recallStart(input: RunRecallInput): number | ToolRejection {
+  if (input.cursor === undefined) return 0;
+  const offset = Number.parseInt(input.cursor.slice(0, -CURSOR_CHECK_DIGITS), 10);
+  if (input.ids !== undefined && offset < input.ids.length && idsCursor(input.ids, offset) === input.cursor) return offset;
+  return makeRejection({
+    code: REJECTION_CODES.invalidInput,
+    reason: 'The cursor does not continue this read.',
+    hint: 'Send cursor only with the same ids as the previous page and its next_cursor, unchanged; otherwise omit it.',
+    issuePaths: ['cursor'],
+  });
+}
+
+/**
+ * Serves the ids a recall names from `offset` on as the longest run of them the discovery budget
+ * admits, with `next_cursor` ({@link idsCursor}) when ids remain, so a read the served `ids` schema
+ * admits is answered whole, over as many pages as it takes. One object whose own text exceeds the
+ * budget is refused.
+ */
+function presentRecalledIds(
+  input: RunRecallInput,
+  ids: readonly string[],
+  head: Record<string, unknown>,
+  objects: readonly Record<string, unknown>[],
+  offset: number,
+): Record<string, unknown> | ToolRejection {
   const rest = objects.slice(offset);
   const page = (count: number) => admitRecall(
     input,
-    { ...head, objects: rest.slice(0, count), ...(count < rest.length ? { next_cursor: String(offset + count) } : {}) },
-    `${String(rest[0]?.id)} alone exceeds the budget. Drop it from ids.`,
+    { ...head, objects: rest.slice(0, count), ...(count < rest.length ? { next_cursor: idsCursor(ids, offset + count) } : {}) },
+    `${String(rest[0].id)} alone exceeds the budget. Drop it from ids.`,
   );
   let served = page(1);
   for (let count = 2; count <= rest.length && !('code' in served); count += 1) {
@@ -471,7 +507,7 @@ function presentRecalledIds(input: RunRecallInput, head: Record<string, unknown>
 /**
  * Answers one recall query against the run stored with the applied bookmark. A filter response over
  * budget hard-rejects with the discovery over-budget envelope and a narrowing hint; an ids response
- * is paged ({@link presentRecalledIds}); nothing is truncated.
+ * is paged ({@link presentRecalledIds}); the head's id lists are the first page only ({@link presentAnalyzedSet}).
  * An applied AI bookmark's run wins, then the session's completed run; only when neither exists
  * does the call answer `no_run_memory`. Returns the payload or rejection envelope with its token
  * estimate.
@@ -486,8 +522,10 @@ export function presentRunRecall(input: RunRecallInput): Record<string, unknown>
         : 'No AI run is stored for the applied view.',
     }));
   }
-  const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input)) };
-  if (input.ids) return presentRecalledIds(input, head, recallIds(run, input));
+  const start = recallStart(input);
+  if (typeof start !== 'number') return start;
+  const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input), { offset: 0, more: false }, true) };
+  if (input.ids) return presentRecalledIds(input, input.ids, head, recallIds(run, input), start);
   const payload: Record<string, unknown> = input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
     : input.filter === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
     : { ...head, stale: recallStale(run, input.getDdl) };
