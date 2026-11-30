@@ -5,7 +5,7 @@
  */
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
-import { apiKeySecretName, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode, type VscodeLmModelEntry } from './modelEntries';
+import { apiKeySecretName, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode } from './modelEntries';
 import { createProviderModelPort } from './openAiTransport';
 import { createVscodeLmChat, type LmModelInfo } from './vscodeLmTransport';
 import { NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
@@ -17,7 +17,7 @@ export interface ModelPortSources {
   /** The raw `dataLineageViz.ai.models` value. */
   readonly models: unknown;
   readonly secrets: { get(key: string): PromiseLike<string | undefined> };
-  /** The language model a `vscode-lm` entry id or a live selection id resolves to right now. */
+  /** The language model a live selection id resolves to right now. */
   readonly lmModel: (id: string) => LmModelInfo | undefined;
 }
 
@@ -29,8 +29,7 @@ export interface ModelPortSources {
  * entry and sends no `modelOptions`.
  *
  * @throws `ModelPortError` `invalid_request` when no valid entry is selected, `no_permission` when
- * the entry has no stored key, `model_not_found` when no language model matches a `vscode-lm` entry
- * or live selection.
+ * the entry has no stored key, `model_not_found` when no language model matches a live selection.
  */
 export async function createConfiguredModelPort(
   sources: ModelPortSources,
@@ -41,19 +40,17 @@ export async function createConfiguredModelPort(
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (mode === 'api-key') throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);
     const info = sources.lmModel(entryId);
-    return lmPort(info, { id: entryId, name: info?.name ?? entryId, apiType: 'vscode-lm', selector: {}, forcedToolChoice: true }, portOptions);
+    if (!info) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entryId}".`);
+    return new ProviderModelPort(createVscodeLmChat(info.model), portOptions);
   }
   const { entries, invalid } = parseModelEntries(sources.models);
-  const entry = entries.find((candidate) => candidate.id === entryId && (
-    mode === undefined || (mode === 'vscode-lm' ? candidate.apiType === 'vscode-lm' : candidate.apiType !== 'vscode-lm')
-  ));
+  const entry = mode === 'vscode-lm' ? undefined : entries.find((candidate) => candidate.id === entryId);
   if (!entry) {
     const named = invalid.find((candidate) => candidate.name === entryId);
     throw new ModelPortError('invalid_request', named
       ? `Model entry "${named.name}" is invalid in ai.models.`
       : NO_MODEL_MESSAGE);
   }
-  if (entry.apiType === 'vscode-lm') return lmPort(sources.lmModel(entry.id), entry, portOptions);
   const apiKey = (await sources.secrets.get(apiKeySecretName(entry.id)))?.trim();
   if (!apiKey) {
     throw new ModelPortError(
@@ -62,9 +59,4 @@ export async function createConfiguredModelPort(
     );
   }
   return createProviderModelPort(entry, apiKey, portOptions);
-}
-
-function lmPort(info: LmModelInfo | undefined, entry: VscodeLmModelEntry, options: ProviderModelPortOptions): ProviderModelPort {
-  if (!info) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entry.id}".`);
-  return new ProviderModelPort(createVscodeLmChat(entry, info.model), options);
 }

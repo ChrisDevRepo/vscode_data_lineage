@@ -597,6 +597,11 @@ body.vscode-reduce-motion *::after {
 @keyframes ln-chat-working-pulse {
   50% { opacity: 0.75; }
 }
+/* The action row's left group may shrink, so a long model name in the picker trigger truncates inside
+   the pane instead of widening the composer (the template's group has no min-width). */
+.ln-chat-dock-pane .aui-composer-action-start {
+  min-width: 0;
+}
 /* The composer stays at the bottom of the pane also in an empty thread (the template centres it there). */
 .ln-chat-dock-pane .aui-thread-viewport-footer {
   position: sticky;

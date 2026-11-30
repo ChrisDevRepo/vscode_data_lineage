@@ -132,7 +132,10 @@ export function ComposerControls() {
       effort={state.effort}
       onEffortChange={actions.selectEffort}
     >
-      <ModelSelector.Trigger variant="ghost" size="sm" />
+      <div className="flex min-w-0 flex-wrap items-center">
+        <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" />
+        <ModelSelector.Effort label="Reasoning effort" className="border-0 px-1 py-0" />
+      </div>
       <ModelSelector.Content>
         <ModelSelector.List>
           <ModelSelector.Group>
@@ -144,7 +147,6 @@ export function ComposerControls() {
           </ModelSelector.Group>
         </ModelSelector.List>
       </ModelSelector.Content>
-      <ModelSelector.Effort label="Reasoning effort" className="border-0 px-1 py-0" />
     </ModelSelector.Root>
   );
 }

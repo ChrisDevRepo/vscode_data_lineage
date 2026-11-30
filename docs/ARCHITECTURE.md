@@ -10,8 +10,8 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 ## Architectural boundaries
 
 - The AI uses two provider kinds, each a LangChain chat model behind one model port: a VS Code language
-  model (Language Model API; `apiType` `vscode-lm`, or a live model the chat lists with
-  no entry), which needs no key; and, as the alternative, an OpenAI-compatible
+  model (Language Model API; a live model the chat lists, never an `ai.models` entry),
+  which needs no key; and, as the alternative, an OpenAI-compatible
   endpoint (Chat Completions or Responses) listed in `dataLineageViz.ai.models`, whose
   API key is kept in VS Code secret storage under the entry id, never in settings, logs
   or the webview. Structured output is the forced synthetic tool on both.

@@ -86,6 +86,7 @@ describe('VS Code settings manifest consistency', () => {
     const keys = Object.keys(manifestSettings());
     expect(keys).not.toContain('dataLineageViz.ai.vscodeLmModels');
     expect(keys).not.toContain('dataLineageViz.ai.defaultModel');
+    expect(JSON.stringify(manifestSettings()['dataLineageViz.ai.models']), 'ai.models offers no vscode-lm entry').not.toContain('vscode-lm');
   });
 
   it('every contributed setting is pinned to a runtime default', () => {

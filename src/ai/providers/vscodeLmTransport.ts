@@ -13,11 +13,11 @@ import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { cancelledError, ModelPortError, type ModelPortErrorCode } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../model/providerModelPort';
-import { LIVE_MODEL_ID_PREFIX, type VscodeLmModelEntry } from './modelEntries';
+import { LIVE_MODEL_ID_PREFIX } from './modelEntries';
 
 /** One language model as the host lists it, free of `vscode` types except the handle. */
 export interface LmModelInfo {
-  /** Id the model is offered under when no entry names it: the reserved prefix, vendor and model id. */
+  /** Id the model is offered under: the reserved prefix, vendor and model id. */
   readonly selectionId: string;
   readonly id: string;
   readonly name: string;
@@ -28,12 +28,6 @@ export interface LmModelInfo {
   readonly maxInputTokens: number;
   /** Opaque to every caller but {@link createVscodeLmChat}. */
   readonly model: vscode.LanguageModelChat;
-}
-
-/** The models the host lists, and the one model each `vscode-lm` entry's selector resolved to. */
-export interface LmCatalog {
-  readonly live: readonly LmModelInfo[];
-  readonly resolved: ReadonlyMap<string, LmModelInfo>;
 }
 
 function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
@@ -69,20 +63,14 @@ function isCopilotAuto(model: { readonly vendor: string; readonly id: string }):
   return model.vendor === 'copilot' && model.id === 'auto';
 }
 
-/** Lists the live models and resolves each entry's selector by VS Code's own matching, first offered match. */
-export async function loadLmCatalog(entries: readonly VscodeLmModelEntry[]): Promise<LmCatalog> {
-  const live = (await vscode.lm.selectChatModels()).filter(isOffered).map(toInfo);
-  const resolved = new Map<string, LmModelInfo>();
-  for (const entry of entries) {
-    const [match] = (await vscode.lm.selectChatModels(entry.selector)).filter(isOffered);
-    if (match) resolved.set(entry.id, toInfo(match));
-  }
-  return { live, resolved };
+/** The models the host lists to this extension, VS Code's internal ones left out. */
+export async function loadLmCatalog(): Promise<readonly LmModelInfo[]> {
+  return (await vscode.lm.selectChatModels()).filter(isOffered).map(toInfo);
 }
 
-/** The model an entry id or a live selection id names, if the catalog has it. */
-export function findLmModel(catalog: LmCatalog | undefined, id: string): LmModelInfo | undefined {
-  return catalog?.resolved.get(id) ?? catalog?.live.find((info) => info.selectionId === id);
+/** The model a live selection id names, if the catalog has it. */
+export function findLmModel(catalog: readonly LmModelInfo[] | undefined, id: string): LmModelInfo | undefined {
+  return catalog?.find((info) => info.selectionId === id);
 }
 
 /** Calls `listener` whenever the host's model list changes. */
@@ -191,16 +179,13 @@ interface VscodeLmCallOptions extends BaseChatModelCallOptions {
 }
 
 /**
- * One `vscode.lm` model as a LangChain chat model. `modelOptions` go to the host unchanged and
- * are what the trace states as the request body. The reply is streamed as chunks: text, whole tool
- * calls, and a last chunk whose `usage_metadata` is the last readable usage data part and which,
- * only once a usage part arrived, names a `finish_reason`. A failure is a {@link ModelPortError}.
+ * One `vscode.lm` model as a LangChain chat model. The reply is streamed as chunks: text, whole
+ * tool calls, and a last chunk whose `usage_metadata` is the last readable usage data part and
+ * which, only once a usage part arrived, names a `finish_reason`. A failure is a
+ * {@link ModelPortError}.
  */
 export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
-  public constructor(
-    private readonly model: vscode.LanguageModelChat,
-    private readonly modelOptions: Record<string, unknown> = {},
-  ) {
+  public constructor(private readonly model: vscode.LanguageModelChat) {
     super({});
   }
 
@@ -210,7 +195,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
 
   public override invocationParams(options?: VscodeLmCallOptions): Record<string, unknown> {
     // The trace states the tools as the host is served them.
-    return { ...this.modelOptions, tools: options?.tools?.map((tool) => { const { inputSchema, ...served } = toHostTool(tool); return { ...served, parameters: inputSchema }; }) };
+    return { tools: options?.tools?.map((tool) => { const { inputSchema, ...served } = toHostTool(tool); return { ...served, parameters: inputSchema }; }) };
   }
 
   public override bindTools(tools: ChatTool[], kwargs?: Partial<VscodeLmCallOptions>) {
@@ -246,7 +231,6 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       const response = await this.model.sendRequest(messages.map(toVscodeMessage), {
         justification: ACCESS_JUSTIFICATION,
         ...(tools.length > 0 ? { tools: tools.map(toHostTool), toolMode } : {}),
-        ...(Object.keys(this.modelOptions).length > 0 ? { modelOptions: this.modelOptions } : {}),
       }, cancellation.token);
       let calls = 0;
       let usage: UsageMetadata | undefined;
@@ -288,17 +272,17 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
 }
 
 /**
- * `entry` over `model` as a provider chat. `modelOptions` is `max_tokens` from `maxOutputTokens`
- * then the entry's `requestBody` (which names no cap), sent unchanged and left out when empty (a
- * live selection has neither). A Copilot Auto request whose last message is a tool result ends with
- * a User {@link COPILOT_AUTO_ROUTING_TEXT}, sent and traced like any message.
+ * The live `model` as a provider chat, sent no model options. A Copilot Auto request whose last
+ * message is a tool result ends with a User {@link COPILOT_AUTO_ROUTING_TEXT}, sent and traced like
+ * any message.
  */
-export function createVscodeLmChat(entry: VscodeLmModelEntry, model: vscode.LanguageModelChat): ProviderChat {
-  const chat = new VscodeLmChatModel(model, { ...(entry.maxOutputTokens === undefined ? {} : { max_tokens: entry.maxOutputTokens }), ...entry.requestBody });
+export function createVscodeLmChat(model: vscode.LanguageModelChat): ProviderChat {
+  const { selectionId, name, vendor, family, version } = toInfo(model);
+  const chat = new VscodeLmChatModel(model);
   return {
-    id: `provider:${entry.id}`,
-    identity: { id: entry.id, name: entry.name, vendor: model.vendor, family: model.family, version: model.version },
-    wire: { lane: 'vscode-lm', ...(entry.maxOutputTokens === undefined ? {} : { maxOutputTokens: entry.maxOutputTokens }) },
+    id: `provider:${selectionId}`,
+    identity: { id: selectionId, name, vendor, family, version },
+    wire: { lane: 'vscode-lm' },
     request: (messages, tools, _toolChoice, { structured }) => ({
       model: structured
         ? chat.withStructuredOutput({ ...structured.schema, description: structured.description }, { name: structured.name, method: 'functionCalling', includeRaw: true })

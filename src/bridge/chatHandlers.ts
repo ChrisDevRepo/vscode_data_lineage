@@ -13,9 +13,9 @@ import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummar
 import { NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
-import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode, type OpenAiModelEntry, type VscodeLmModelEntry } from '../ai/providers/modelEntries';
+import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
-import { preferredStartModel, type LmCatalog } from '../ai/providers/vscodeLmTransport';
+import { preferredStartModel, type LmModelInfo } from '../ai/providers/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
@@ -54,7 +54,7 @@ export interface ChatHostDeps {
   /** Current `ai.models` and SecretStorage; read afresh per use. */
   readonly modelSources: () => ModelPortSources;
   /** The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until first loaded. */
-  readonly lmCatalog: () => LmCatalog | undefined;
+  readonly lmCatalog: () => readonly LmModelInfo[] | undefined;
   /** The model the user picked last, kept across sessions. */
   readonly lastPick: { get(): string | undefined; update(id: string): PromiseLike<void> };
   /** The `ai.*` numeric settings that size a turn. */
@@ -358,38 +358,29 @@ export class ChatController {
   }
 
   /**
-   * What the picker offers: in `vscode-lm` mode only `vscode-lm` entries and live VS Code models;
-   * in `api-key` mode only OpenAI-compatible API entries; when unset, both. Duplicate live-model
-   * display names get bracketed disambiguation (`Name [id]`). An entry that is invalid or matches
-   * no model is named in one warning and not offered.
+   * What the picker offers: in `vscode-lm` mode only live VS Code models; in `api-key` mode only
+   * the `ai.models` entries; when unset, both. Duplicate live-model display names get bracketed
+   * disambiguation (`Name [id]`). An invalid entry is named in one warning and not offered.
    */
   private choices(): ModelChoice[] {
     const sources = this.deps.modelSources();
     const mode = parseAiProviderMode(sources.provider);
     const { entries, invalid } = parseModelEntries(sources.models);
     const catalog = mode === 'api-key' ? undefined : this.deps.lmCatalog();
-    const apiEntries = mode === 'vscode-lm' ? [] : entries.filter((entry): entry is OpenAiModelEntry => entry.apiType !== 'vscode-lm');
-    const lmEntries = mode === 'api-key' ? [] : entries.filter((entry): entry is VscodeLmModelEntry => entry.apiType === 'vscode-lm');
-    const unmatched = catalog ? lmEntries.filter((entry) => !catalog.resolved.has(entry.id)).map((entry) => entry.id) : [];
-    const notOffered = [...invalid.map((entry) => entry.name), ...unmatched];
-    if (notOffered.length > 0) {
+    if (invalid.length > 0) {
       notifyWarningOnce(
         this.deps.logger,
         'Chat model entries',
-        `Data Lineage: ai.models entry ${notOffered.map((name) => `"${name}"`).join(', ')} is invalid or matches no VS Code language model, and is not offered.`,
+        `Data Lineage: ai.models entry ${invalid.map((entry) => `"${entry.name}"`).join(', ')} is invalid and is not offered.`,
         undefined,
         this.deps.showWarningMessage,
       );
     }
-    const live = catalog?.live ?? [];
+    const live = catalog ?? [];
     const liveNameCounts = new Map<string, number>();
     for (const info of live) liveNameCounts.set(info.name, (liveNameCounts.get(info.name) ?? 0) + 1);
     return [
-      ...apiEntries,
-      ...lmEntries.flatMap(({ id, name }) => {
-        const info = catalog?.resolved.get(id);
-        return info ? [{ id, name, maxInputTokens: info.maxInputTokens }] : [];
-      }),
+      ...(mode === 'vscode-lm' ? [] : entries),
       ...live.map(({ selectionId, id, name, maxInputTokens }) => ({
         id: selectionId,
         name: (liveNameCounts.get(name) ?? 0) > 1 ? `${name} [${id}]` : name,
@@ -405,7 +396,7 @@ export class ChatController {
   private selectedChoice(choices: readonly ModelChoice[] = this.choices()): ModelChoice | undefined {
     const byId = (id: string | undefined) => choices.find((choice) => choice.id === id);
     const mode = parseAiProviderMode(this.deps.modelSources().provider);
-    const start = mode === 'api-key' ? undefined : preferredStartModel(this.deps.lmCatalog()?.live ?? []);
+    const start = mode === 'api-key' ? undefined : preferredStartModel(this.deps.lmCatalog() ?? []);
     return byId(this.selectedModelId) ?? byId(this.deps.lastPick.get()) ?? byId(start?.selectionId) ?? choices[0];
   }
 
@@ -415,9 +406,8 @@ export class ChatController {
     if (explicit) return explicit;
     if (selected?.id.startsWith(LIVE_MODEL_ID_PREFIX)) return 'vscode-lm';
     const { entries } = parseModelEntries(this.deps.modelSources().models);
-    const matched = entries.find((entry) => entry.id === selected?.id);
-    if (matched) return matched.apiType === 'vscode-lm' ? 'vscode-lm' : 'api-key';
-    return (this.deps.lmCatalog()?.live.length ?? 0) > 0 ? 'vscode-lm' : 'api-key';
+    if (entries.some((entry) => entry.id === selected?.id)) return 'api-key';
+    return (this.deps.lmCatalog()?.length ?? 0) > 0 ? 'vscode-lm' : 'api-key';
   }
 
   /** The user's effort pick while the selected entry still offers it. */
