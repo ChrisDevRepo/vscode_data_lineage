@@ -349,6 +349,44 @@ export function leafRepairsFromPaths(
 }
 
 /**
+ * The indexes of the entries of a sections list that name a new label with no text: no `bodies`
+ * section (committed or held) has a body to keep for them, and a `remove` entry names none. One
+ * rejection carries them with every other fault of the call.
+ */
+export function unkeptSectionIndexes(rawSections: unknown, bodies: ReadonlySet<string>): number[] {
+  return Array.isArray(rawSections)
+    ? rawSections.flatMap((sec, index) => (
+      typeof sec === 'object' && sec !== null && !Array.isArray(sec)
+        && !sec.remove
+        && (sec.text === undefined || (typeof sec.text === 'string' && !sec.text.trim()))
+        && typeof sec.label === 'string'
+        && !bodies.has(sectionKey(sec))
+        ? [index]
+        : []
+    ))
+    : [];
+}
+
+/** The keys of the sections that have a body to keep: the committed report's and the held draft's. */
+export const sectionBodyKeys = (...lists: ReadonlyArray<ReadonlyArray<{ label: string; text?: string }> | undefined>): Set<string> =>
+  new Set(lists.flatMap(list => list ?? []).filter(sec => sec.text).map(sectionKey));
+
+/**
+ * The indexes of the `remove` entries that name no section of `known` (the committed report's and
+ * the held draft's): the keyed merge ignores them, so the call names them instead.
+ */
+export function unknownRemoveIndexes(rawSections: unknown, ...known: ReadonlyArray<ReadonlyArray<{ label: string }> | undefined>): number[] {
+  const keys = new Set(known.flatMap(list => list ?? []).map(sectionKey));
+  return Array.isArray(rawSections)
+    ? rawSections.flatMap((sec, index) => (
+      typeof sec === 'object' && sec !== null && !Array.isArray(sec) && sec.remove === true && typeof sec.label === 'string' && !keys.has(sectionKey(sec))
+        ? [index]
+        : []
+    ))
+    : [];
+}
+
+/**
  * Holds the valid fields of a `lineage_present_result` call its stage schema rejected in the
  * handler, so the retry resends only the failed field(s) and {@link mergePresentResultRepairPatch}
  * restores the rest. A top-level key the tool does not define is reported by the rejection and left
@@ -386,23 +424,14 @@ export function holdRejectedPresentResult(
   const rawHighlightGroups = (input as Record<string, unknown>).highlight_groups;
   const rawSections = (input as Record<string, unknown>).sections;
   const leafRepairs = leafRepairsFromPaths(failedPaths, rawHighlightGroups, rawSections);
-  // A call under a held draft sends a patch: its list indexes do not name held entries.
+  const unkeptPointers = (committed ? unkeptSectionIndexes(rawSections, sectionBodyKeys(committed, held?.sections)) : []).map(index => `/sections/${index}`);
+  // A call under a held draft sends a patch: its list indexes do not name held entries. A textless
+  // new label is a fault no label leaf repairs, so no list narrows to its leaves while one stands.
   const highlightLabelIndexes = held ? undefined : leafRepairs.highlightLabelIndexes;
-  const sectionTextLeaves = held ? undefined : leafRepairs.sectionTextLeaves;
+  const sectionTextLeaves = held || unkeptPointers.length > 0 ? undefined : leafRepairs.sectionTextLeaves;
   const sectionPaths = failedPaths.filter(path => path.startsWith('sections'));
   const hasLeafRepair = highlightLabelIndexes || sectionTextLeaves;
-  const bodies = new Set([...(committed ?? []), ...(held?.sections ?? [])].filter(sec => sec.text).map(sectionKey));
-  const unkeptPointers = Array.isArray(rawSections) && committed
-    ? rawSections.flatMap((sec, index) => (
-      typeof sec === 'object' && sec !== null && !Array.isArray(sec)
-        && (sec.text === undefined || (typeof sec.text === 'string' && !sec.text.trim()))
-        && typeof sec.label === 'string'
-        && !bodies.has(sectionKey(sec))
-        ? [`/sections/${index}`]
-        : []
-    ))
-    : [];
-  if (unkeptPointers.length > 0 && !hasLeafRepair && !failed.includes('sections')) failed.push('sections');
+  if (unkeptPointers.length > 0 && !failed.includes('sections')) failed.push('sections');
   // A section that fails outside its label and text leaves fails alone; the sections that passed
   // are held and a resend keys on their labels. A sections patch under a held draft is held whole or not at all.
   const failedSections = new Set(sectionPaths.map(path => Number(path.split('.')[1])));
@@ -447,8 +476,8 @@ export function holdRejectedPresentResult(
   const heldDescription = hasLeafRepair
     ? 'Held from this call: every valid report field and the complete affected lists; only the offending text is replaceable.'
     : `Held from this call: every field except ${fields.map(field => (field === 'sections' && passedSections.length > 0 ? 'the failed sections' : field)).join(', ')}.`;
-  const unheld = unkeptPointers.length > 0 && !hasLeafRepair
-    ? ` ${unkeptPointers.join(', ')} ${unkeptPointers.length > 1 ? 'were' : 'was'} not held: the committed report has no body for ${unkeptPointers.length > 1 ? 'them' : 'it'}. Send full section text, or omit sections to keep the committed report.`
+  const unheld = unkeptPointers.length > 0
+    ? ` ${unkeptPointers.join(', ')} ${unkeptPointers.length > 1 ? 'were' : 'was'} not held. Send full section text.`
     : '';
   return `${heldDescription}${unheld} ${presentResultRepairInstruction(fields, sectionsHeld, stored?.highlightLabelIndexes, stored?.sectionTextLeaves, committed !== null)}`;
 }

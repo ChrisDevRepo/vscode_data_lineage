@@ -16,6 +16,9 @@ import {
   leafRepairsFromPaths,
   requiredCtChainNodeIds,
   findTextlessNewSectionLabels,
+  unkeptSectionIndexes,
+  unknownRemoveIndexes,
+  sectionBodyKeys,
   noteKey,
   type PresentResultRepairAuthorization,
   leafRepairsSent,
@@ -274,6 +277,30 @@ function callFaults(input: unknown, s: ToolServices, sess: AiSession, stage: Pre
     .filter((fault): fault is ToolRejection => fault !== undefined);
 }
 
+/**
+ * The rejection of a section that keeps text for a label the committed report has no body for. It
+ * offers the text route only when the served `sections` schema takes text (`textServed`).
+ */
+function keepTextFault(labels: readonly string[], committed: NonNullable<ResultGraph['sections']>, textServed: boolean, issuePaths: string[] = ['sections']): ToolRejection {
+  const route = `use a label from the committed report: ${quoteIds(committed.map(sec => sec.label))}.`;
+  return makeRejection({
+    code: REJECTION_CODES.validation,
+    reason: `sections[] asks to keep text for ${quoteIds(labels)}, which the committed report has no body for.`,
+    hint: textServed ? `Send that section with its own text, or ${route}` : `${route[0]!.toUpperCase()}${route.slice(1)}`,
+    issuePaths,
+  });
+}
+
+/** The rejection of `remove` entries that name no label of the committed report: the merge would ignore them. */
+function unknownRemoveFault(labels: readonly string[], committed: NonNullable<ResultGraph['sections']>, issuePaths: string[]): ToolRejection {
+  return makeRejection({
+    code: REJECTION_CODES.validation,
+    reason: `${issuePaths.map(path => jsonPointer(path.split('.'))).join(', ')} remove a label the committed report does not have: ${quoteIds(labels)}.`,
+    hint: `Use a label from the committed report: ${quoteIds(committed.map(sec => sec.label))}.`,
+    issuePaths,
+  });
+}
+
 /** The top-level fields the faults name. */
 function faultFields(faults: readonly Pick<ToolRejection, 'issuePaths'>[]): Set<string> {
   return new Set(faults.flatMap(fault => fault.issuePaths ?? []).map(path => path.split('.')[0]!));
@@ -310,7 +337,19 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       const parsed = schema.safeParse(input);
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
-        const rejection = combineToolRejections([schemaFault, ...callFaults(input, s, sess, presentResultStage)]);
+        // A textless new label is a fault of the call as much as the schema's: one rejection names both.
+        const rawSections = typeof input === 'object' && input !== null ? (input as { sections?: unknown }).sections : undefined;
+        const unkept = retainableSections
+          ? unkeptSectionIndexes(rawSections, sectionBodyKeys(retainableSections, sess.presentResultRepairDraft.get()?.sections))
+          : [];
+        const unkeptFault = retainableSections && unkept.length > 0
+          ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, true, unkept.map(index => `sections.${index}`))]
+          : [];
+        const unknownRemoves = retainableSections ? unknownRemoveIndexes(rawSections, retainableSections, sess.presentResultRepairDraft.get()?.sections) : [];
+        const unknownRemoveFaults = retainableSections && unknownRemoves.length > 0
+          ? [unknownRemoveFault(unknownRemoves.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, unknownRemoves.map(index => `sections.${index}`))]
+          : [];
+        const rejection = combineToolRejections([schemaFault, ...unkeptFault, ...unknownRemoveFaults, ...callFaults(input, s, sess, presentResultStage)]);
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, rejection.issuePaths ?? [], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
         const authorization = sess.presentResultRepairDraft.getAuthorization();
         const held = sess.presentResultRepairDraft.get();
@@ -606,14 +645,15 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         return mapped?.length ? mapped : undefined;
       };
       if (retainableSections) {
+        // The sent entries, not the merged list: a held-draft merge has already applied its removes.
+        const sent = (input as { sections?: Array<{ label: string }> }).sections;
+        const unknownRemoves = unknownRemoveIndexes(sent, retainableSections, held?.sections);
+        if (unknownRemoves.length > 0) {
+          return rejectWithCallFaults(unknownRemoveFault(unknownRemoves.map(index => sent![index]!.label), retainableSections, unknownRemoves.map(index => `sections.${index}`)));
+        }
         const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
         if (retained.unknownLabels.length > 0) {
-          return rejectWithCallFaults(makeRejection({
-            code: REJECTION_CODES.validation,
-            reason: `sections[] asks to keep text for ${quoteIds(retained.unknownLabels)}, which the committed report has no body for.`,
-            hint: `Send that section with its own text, or use a label from the committed report: ${quoteIds(retainableSections.map(sec => sec.label))}.`,
-            issuePaths: ['sections'],
-          }));
+          return rejectWithCallFaults(keepTextFault(retained.unknownLabels, retainableSections, !leaves.sectionTextLeaves));
         }
         const keptCount = retained.sections.length - (presentInput.sections ?? []).filter(sec => typeof sec.text === 'string' && sec.text.trim().length > 0).length;
         if (keptCount > 0) {
