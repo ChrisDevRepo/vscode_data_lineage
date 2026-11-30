@@ -526,47 +526,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     return terminal ? { terminal, nextAttempt } : { result, nextAttempt };
   };
 
-  /**
-   * When discovery's no-progress stop trips with at least one accepted observation held, one
-   * further generation with tools disabled (`toolChoice: 'none'`) asks the model to answer from
-   * what it holds instead of ending the turn without an answer. Mirrors
-   * {@link renderFailedSynthesisAnswer}'s "committed work survives a breaker trip" for a phase whose
-   * committed work is accepted observations. The common trigger is a duplicate-read stop: the model
-   * keeps re-issuing the read despite the hint that its held observations answer it, and
-   * `toolChoice: 'none'` removes that tool so the only legal move is to answer from what
-   * {@link executeToolAttempt} already rendered into its messages.
-   *
-   * @param nextAttempt - Cumulative state when the breaker tripped; its held observations are what
-   *   the generation answers from.
-   * @param draft - The draft the tripped attempt used, so the call sees the same system prompt,
-   *   facts and messages.
-   * @returns The generation's result when it produced a non-empty text-only answer; `null` when the
-   *   provider errored, was cancelled or did not answer in plain text.
-   */
-  const trySalvageDiscoveryAnswer = async (
-    nextAttempt: ToolPhaseAttemptState,
-    draft: StandardPhaseDraft,
-  ): Promise<ToolAttemptResult | null> => {
-    deps.logger?.debug(
-      `[AI] [Salvage] phase=discover reason=no_progress observations=${nextAttempt.observations.length}`
-      + ' — asking once more with tool calls disabled instead of discarding them.',
-    );
-    const plan = compileInstructionPlan({
-      kind: 'converse',
-      registry: deps.registry,
-      sink: deps.sink,
-      signal: deps.signal,
-      ...draft,
-      toolChoice: 'none',
-    });
-    const result = await withLmStage(draft.stage, () => runToolAttempt(plan, nextAttempt));
-    if (result.stop !== 'final' || result.text.trim().length === 0) {
-      deps.logger?.debug(`[AI] [Salvage] phase=discover unusable — stop=${result.stop}`);
-      return null;
-    }
-    return result;
-  };
-
   const detectEntryNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
     const sess = deps.getSession();
     const ctx = deriveStagePromptContext(sess.model, sess.filter, sess.uiState);
@@ -752,18 +711,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       proseGate: 'buffer-until-tool',
     };
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'discover', draft, ['Discovery']);
-    let res: ToolAttemptResult;
-    let nextAttempt: ToolPhaseAttemptState;
-    if (attempt.terminal) {
-      const salvaged = attempt.nextAttempt.stopReason === 'no_progress' && attempt.nextAttempt.observations.length > 0
-        ? await trySalvageDiscoveryAnswer(attempt.nextAttempt, draft)
-        : null;
-      if (!salvaged) return attempt.terminal;
-      res = salvaged;
-      nextAttempt = attempt.nextAttempt;
-    } else {
-      ({ result: res, nextAttempt } = attempt);
-    }
+    if (attempt.terminal) return attempt.terminal;
+    const { result: res, nextAttempt } = attempt;
     if (res.stop === 'gate') {
       return { gate: PendingGateSchema.parse(res.gate), toolAttempt: null, phase: 'gate' };
     }

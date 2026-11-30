@@ -23,7 +23,7 @@ import {
   resolveRegistrySchemas,
   type IToolRegistry,
 } from '../tools/registry';
-import { getAllowedLmToolNames, type LmStage } from '../tools/toolPolicy';
+import { getAllowedLmToolNames, getStepEndingLmToolNames, type LmStage } from '../tools/toolPolicy';
 import {
   presentResultSchemaForPhase,
   submitFindingsSchemaForMode,
@@ -120,6 +120,8 @@ interface ConversePlanInput {
   readonly detectRefusal?: (toolName: string, resultText: string) => string | null;
   readonly toolChoice?: ModelToolChoice;
   readonly requiredTerminalTool?: string;
+  /** The tools whose accepted call ends the stage's step, from the tool policy. */
+  readonly stepEndingTools: ReadonlySet<string>;
   readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, resultText: string) => void;
   readonly proseGate?: 'buffer-until-tool';
   readonly phase: InstructionPhase;
@@ -127,7 +129,7 @@ interface ConversePlanInput {
 }
 
 /** Compiler-ready instruction plan for a converse-mode turn. */
-export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionContext'> & {
+export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionContext' | 'stepEndingTools'> & {
   readonly kind: 'converse';
   readonly stage: LmStage;
   readonly registry: IToolRegistry<string>;
@@ -376,7 +378,7 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
     kind: 'converse',
     context,
     frame,
-    input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]) as unknown as ModelMessage[], phase, registry, instructionContext: context }),
+    input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]) as unknown as ModelMessage[], phase, registry, instructionContext: context, stepEndingTools: getStepEndingLmToolNames(stage.kind) }),
   });
 }
 

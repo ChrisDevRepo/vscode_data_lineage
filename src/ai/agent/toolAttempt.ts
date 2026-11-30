@@ -55,6 +55,7 @@ import {
   renderFeedbackExample,
   renderFeedbackFacts,
   renderFeedbackSteps,
+  stepExit,
   isServedField,
   isServedList,
   type FeedbackContext,
@@ -349,6 +350,8 @@ interface ToolGenerationAttemptInput {
   readonly toolChoice?: ModelToolChoice;
   /** Tool whose successful dispatch closes the phase batch. */
   readonly requiredTerminalTool?: string;
+  /** The tools whose accepted call ends the stage's step, from the tool policy. */
+  readonly stepEndingTools: ReadonlySet<string>;
   /** Phase hook that observes each canonical dispatch result. */
   readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, resultText: string) => void;
   /** Suppresses planning prose until a tool-bearing outcome is known. */
@@ -665,10 +668,17 @@ function withHeldDraftDetail(
   return { ...data, detail: { ...baseDetail, held_draft: held } };
 }
 
-/** The tool that ends the step, with its served schema; absent when the step names none. */
-function stepTerminalTool(input: Pick<ToolGenerationAttemptInput, 'requiredTerminalTool' | 'registry'>): RejectedCall['terminal'] {
+/**
+ * What a rejection's feedback reads of the step: the tool the step requires, with its served schema
+ * (absent when the step names none), the tools it offers and the tools whose call ends it.
+ */
+function feedbackStep(input: Pick<ToolGenerationAttemptInput, 'requiredTerminalTool' | 'registry' | 'stepEndingTools'>): Pick<RejectedCall, 'terminal' | 'offered' | 'stepEnding'> {
   const tool = input.requiredTerminalTool;
-  return tool ? { tool, schema: () => input.registry.get(tool)?.inputSchema } : undefined;
+  return {
+    terminal: tool ? { tool, schema: () => input.registry.get(tool)?.inputSchema } : undefined,
+    offered: offeredToolNames(input.registry),
+    stepEnding: input.stepEndingTools,
+  };
 }
 
 function withRepairHint(data: ToolOutcomeData, sentence: string): ToolOutcomeData {
@@ -829,6 +839,8 @@ interface RejectedCall {
   readonly terminal?: FeedbackContext['terminal'];
   /** The names of the tools the step offers. */
   readonly offered?: FeedbackContext['offered'];
+  /** The tools whose accepted call ends the step. */
+  readonly stepEnding: ReadonlySet<string>;
 }
 
 /**
@@ -838,8 +850,9 @@ interface RejectedCall {
  * labels, and the resend rule ({@link resendRule}). Level 2 adds the facts level 1 lacked, never a
  * line it already holds: verified column inventories, the ids a check accepts, the facts of the
  * faults ({@link renderFeedbackFacts}: values, home, shape, meaning) and the move of a located
- * fault. Level 3 adds an example ({@link renderFeedbackExample}) and the alternative or the
- * numbered steps ({@link renderFeedbackSteps}). Code, issue paths and detail stay on the paired
+ * fault. Level 3 adds the alternative of a call that does not end the step ({@link stepExit}),
+ * else an example ({@link renderFeedbackExample}) and the numbered steps
+ * ({@link renderFeedbackSteps}). Code, issue paths and detail stay on the paired
  * `ToolMessage.artifact`.
  *
  * @param unsent - Fields the retry sends beyond the issue paths (see `correction.unsent`).
@@ -860,7 +873,7 @@ function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?
   const stated = [...faults, ...hint, ...after].join('\n');
   const added = (lines: readonly string[]) => lines.filter(line => !stated.includes(line));
   // The tools to call instead: the one just rejected is not among them.
-  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.offered?.filter(name => name !== call.toolName) };
+  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.offered?.filter(name => name !== call.toolName), endsStep: call.stepEnding.has(call.toolName) };
   const second = [
     ...faults,
     ...added(checkFacts(rejection.detail)),
@@ -873,7 +886,7 @@ function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?
   const before = second.join('\n');
   return [
     ...second,
-    ...added(renderFeedbackExample(rejection, call.schema)),
+    ...(stepExit(context) ? [] : added(renderFeedbackExample(rejection, call.schema))),
     ...renderFeedbackSteps(rejection, call.schema, context, before),
   ].join('\n');
 }
@@ -1054,7 +1067,7 @@ function recordToolOutcome(
   }
   calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status, closedByCallId: outcome.closedByCallId });
   trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.rejection.code, ...(outcome.traceStatus ? { status: outcome.traceStatus } : {}) });
-  return { resultText: rejectionText(outcome.rejection, { toolName: call.toolName, terminal: call.terminal, offered: call.offered }, priorState), status: 'error', artifact: outcome.rejection };
+  return { resultText: rejectionText(outcome.rejection, { toolName: call.toolName, terminal: call.terminal, offered: call.offered, stepEnding: call.stepEnding }, priorState), status: 'error', artifact: outcome.rejection };
 }
 
 /** Bounds and normalizes a provider-controlled call id for single-line log surfaces. */
@@ -1186,7 +1199,7 @@ type SynthesizedRejectionMessages = readonly ModelMessage[];
  * as a user message because no tool call was received to answer.
  */
 function emitSynthesizedRejection(
-  input: Pick<ToolGenerationAttemptInput, 'debugLog' | 'phase' | 'traceSyntheticRejection' | 'priorState' | 'registry' | 'requiredTerminalTool'>,
+  input: Pick<ToolGenerationAttemptInput, 'debugLog' | 'phase' | 'traceSyntheticRejection' | 'priorState' | 'registry' | 'requiredTerminalTool' | 'stepEndingTools'>,
   rejections: ToolAttemptRejection[],
   spec: SynthesizedRejectionSpec,
 ): SynthesizedRejectionMessages {
@@ -1213,7 +1226,7 @@ function emitSynthesizedRejection(
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
   const note = modelUserMessage(rejectionText(
     makeRejection({ code: rejection.code, reason: rejection.reason, hint: spec.hint }),
-    { toolName: rejection.toolName, terminal: stepTerminalTool(input), offered: offeredToolNames(input.registry) },
+    { toolName: rejection.toolName, ...feedbackStep(input) },
     input.priorState,
   ));
   return hasAttemptedTurn ? [spec.attempted, note] : [note];
@@ -1296,7 +1309,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
 
   for (const emitted of toolCalls) {
     const call = checkToolCallNotation(emitted);
-    const feedbackCall = { ...call, terminal: stepTerminalTool(input), offered: offeredToolNames(input.registry) };
+    const feedbackCall = { ...call, ...feedbackStep(input) };
     if (input.signal?.aborted) {
       cancelled = true;
       break;
@@ -1367,7 +1380,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       // A held draft's retry sends exactly its failed fields.
       if (held && data.status === 'rejected') data = { ...data, correction: { ...data.correction, held: heldSubmissionFields(held), unsent: held.failed } };
       data = withHeldDraftDetail(data, call.toolName, input.presentResultRepairDraftContext);
-      const outcome = recordToolOutcome({ ...call, schema, terminal: stepTerminalTool(input), offered: offeredToolNames(input.registry) }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
+      const outcome = recordToolOutcome({ ...call, schema, ...feedbackStep(input) }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
       const rejection = outcome.rejection!;
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       input.debugLog?.(
@@ -1391,7 +1404,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     if (reused) {
       input.onToolResult?.(call.toolName, call.input, false, reused.result);
       if (reusableKey && priorObservationKeys.has(reusableKey)) {
-        const outcome = recordToolOutcome({ ...call, terminal: stepTerminalTool(input), offered: offeredToolNames(input.registry) }, {
+        const outcome = recordToolOutcome({ ...call, ...feedbackStep(input) }, {
           status: 'rejected',
           code: REJECTION_CODES.duplicateRead,
           message: `This call repeats an accepted ${call.toolName} call; its result is already in the observations under callId ${reused.callId}.`,
@@ -1403,7 +1416,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
           `repeats accepted callId ${reused.callId}`);
         continue;
       }
-      const outcome = recordToolOutcome(call, {
+      const outcome = recordToolOutcome({ ...call, ...feedbackStep(input) }, {
         status: 'executed',
         detail: { result: reused.result, observe: false },
       }, calls, observations, rejections);
@@ -1434,7 +1447,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     if (resultRejection) {
       input.onToolResult?.(call.toolName, call.input, true, resultText);
       const data = withHeldDraftDetail(resultRejection, call.toolName, input.presentResultRepairDraftContext);
-      const outcome = recordToolOutcome({ ...call, schema: () => definition?.inputSchema, terminal: stepTerminalTool(input), offered: offeredToolNames(input.registry) }, data, calls, observations, rejections, undefined, input.priorState);
+      const outcome = recordToolOutcome({ ...call, schema: () => definition?.inputSchema, ...feedbackStep(input) }, data, calls, observations, rejections, undefined, input.priorState);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       if (classifyRejectionCode(outcome.rejection!.code) === 'backend_fault') closedBy = { callId: call.callId, toolName: call.toolName, accepted: false };
     } else {
@@ -1464,7 +1477,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       }
       input.onToolResult?.(call.toolName, call.input, refused && !controlSuccess, storedResult);
       const outcome = recordToolOutcome(
-        { ...call, terminal: stepTerminalTool(input), offered: offeredToolNames(input.registry) },
+        { ...call, ...feedbackStep(input) },
         {
           status: 'executed',
           detail: {

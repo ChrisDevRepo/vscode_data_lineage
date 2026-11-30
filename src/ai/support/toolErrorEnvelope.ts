@@ -701,6 +701,8 @@ export interface FeedbackContext {
   readonly terminal?: { readonly tool: string; readonly schema: () => z.ZodType | undefined };
   /** The names of the tools the step offers. */
   readonly offered?: readonly string[];
+  /** Whether the rejected tool's call ends the step (the tool policy of its stage). */
+  readonly endsStep: boolean;
 }
 
 /** The tools this step offers, by name. */
@@ -917,13 +919,31 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
 }
 
 /**
+ * The way out of the loop other than repairing the call: end the step with the tool it requires,
+ * else (a step that takes a text answer) call another tool or answer without a tool call; the
+ * rejected tool is no way out, even when the step requires it.
+ */
+function wayOut(context: FeedbackContext): string {
+  if (!context.terminal) return 'Alternative: call another tool this step offers, or answer without a tool call.';
+  return context.terminal.tool === context.toolName ? 'Alternative: call another tool this step offers.' : `Alternative: end the step with ${context.terminal.tool}.`;
+}
+
+/**
+ * The alternative of a call that does not end the step ({@link wayOut}); `undefined` for the call
+ * that ends it, whose way out is its own repair.
+ */
+export function stepExit(context: FeedbackContext): string | undefined {
+  return context.endsStep ? undefined : wayOut(context);
+}
+
+/**
  * Feedback 3, the way out of the loop, from the faults and the served schema alone (never a sent
- * value). A rejection with no schema fault and no path (a repeated read, an empty reply, a fault
- * of the step) gets the alternative: end the step with its terminal tool when that is not the
- * rejected one, else call another offered tool (or, in a step without a terminal tool, answer
- * without a call). A schema or field fault gets numbered steps, led (when no draft is held) by the
- * alternative of an optional field the call does not require (omit it): one per faulted field whose
- * repair the earlier text does not already state, then the call of the same tool again.
+ * value). A rejection with no fault gets the way out ({@link wayOut}). A faulted call that does not
+ * end the step gets its alternative ({@link stepExit}), after (when no draft is held) the
+ * alternative of an optional field the call does not require (omit it). The call that ends the
+ * step gets the omit alternative and numbered steps: one per faulted field whose repair the
+ * earlier text does not already state (a union field's branches as choices of one step), then the
+ * call of the same tool again.
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  * @param stated - The text the earlier levels hold; a step it already states is not repeated.
@@ -937,25 +957,8 @@ export function renderFeedbackSteps(
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []) ?? {};
   const faults = levelFaults(rejection);
-  if (faults.length === 0) {
-    // The rejected tool is no way out, even when it ends the step; a step that requires its
-    // terminal tool takes no text answer.
-    return [!context.terminal ? 'Alternative: call another tool this step offers, or answer without a tool call.'
-      : context.terminal.tool === context.toolName ? 'Alternative: call another tool this step offers.'
-        : `Alternative: end the step with ${context.terminal.tool}.`];
-  }
-  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // A fault of the call itself (no field) has no step of its own: the example shows the call.
-  const isStated = (fault: LevelFault, step: string): boolean => {
-    if (stated.includes(step)) return true;
-    if (fault.code !== 'enum' || !step.startsWith('Set ')) return false;
-    const pointer = jsonPointer(schemaPath(fault.path));
-    return new RegExp(`(?:Set |, )${escape(pointer)}(?:,| to one of )`).test(stated);
-  };
-  const steps = [...new Set(faults.flatMap(fault => {
-    const step = stepOf(fault, served, root);
-    return step !== undefined && !isStated(fault, step) ? [step] : [];
-  }))];
+  if (faults.length === 0) return [wayOut(context)];
+  const exit = stepExit(context);
   // When a repair draft holds prior fields/entries, omitting an optional faulted field can leave
   // or drop held state inconsistently; only unheld rejections advise omitting.
   const heldDraft = Boolean((rejection.held?.length ?? 0) > 0 || (rejection.detail as { held_draft?: unknown } | undefined)?.held_draft);
@@ -965,10 +968,27 @@ export function renderFeedbackSteps(
     const field = segments.at(-1);
     return code !== 'unknown_key' && typeof field === 'string' && parent && objectBranch(parent) && !(objectBranch(parent)!.required ?? []).includes(field) ? [jsonPointer(segments)] : [];
   });
-  return [
-    ...(optional.length > 0 ? [`Alternative: omit ${[...new Set(optional)].join(', ')}; the call does not require ${optional.length > 1 ? 'them' : 'it'}.`] : []),
-    ...[...steps, `Call ${context.toolName} again with the corrections above.`].map((step, index) => `${index + 1}. ${step}`),
-  ];
+  const omit = optional.length > 0 ? [`Alternative: omit ${[...new Set(optional)].join(', ')}; the call does not require ${optional.length > 1 ? 'them' : 'it'}.`] : [];
+  if (exit) return [...omit, exit];
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // A fault of the call itself (no field) has no step of its own: the example shows the call.
+  const isStated = (fault: LevelFault, step: string): boolean => {
+    if (stated.includes(step)) return true;
+    if (fault.code !== 'enum' || !step.startsWith('Set ')) return false;
+    const pointer = jsonPointer(schemaPath(fault.path));
+    return new RegExp(`(?:Set |, )${escape(pointer)}(?:,| to one of )`).test(stated);
+  };
+  // Two steps at one field are two branches of its union: one step offers both.
+  const byField = new Map<string, Set<string>>();
+  for (const fault of faults) {
+    const step = stepOf(fault, served, root);
+    if (step === undefined || isStated(fault, step)) continue;
+    const field = jsonPointer(schemaPath(fault.path));
+    byField.set(field, (byField.get(field) ?? new Set<string>()).add(step));
+  }
+  const steps = [...new Set([...byField.values()].map(choices => [...choices]
+    .map((step, index) => (index === 0 ? step : `${step.charAt(0).toLowerCase()}${step.slice(1)}`)).join(' or ').replace(/\. or /g, ', or ')))];
+  return [...omit, ...[...steps, `Call ${context.toolName} again with the corrections above.`].map((step, index) => `${index + 1}. ${step}`)];
 }
 
 /** Whether the served schema's field `field` is a list. */

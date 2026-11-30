@@ -106,6 +106,28 @@ export function getAllowedLmToolNames(stage: LmStage): ReadonlySet<string> {
   }
 }
 
+/**
+ * The tools whose accepted call ends the stage's step: the exploration proposal, the hop's
+ * findings, the report. Every other call is a read the step can do without; discovery ends on a
+ * text answer.
+ */
+export function getStepEndingLmToolNames(kind: LmStage['kind']): ReadonlySet<string> {
+  switch (kind) {
+    case 'discover':
+      return new Set();
+    case 'sm_entry':
+      return new Set(['lineage_start_exploration']);
+    case 'active':
+      return new Set(['lineage_submit_findings']);
+    case 'synthesis':
+      return new Set(['lineage_present_result']);
+    case 'completed':
+      return new Set(['lineage_present_result', 'lineage_start_exploration']);
+    default:
+      return assertNever(kind);
+  }
+}
+
 /** Derives the ACTIVE-mode tag from whether the current hop runs in column-trace mode. */
 export function activeModeOf(hasColumnAspect: boolean): ActiveMode {
   return hasColumnAspect ? 'sm_ct' : 'sm_bb';
