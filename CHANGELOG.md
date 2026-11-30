@@ -8,6 +8,9 @@
 - AI follow-ups that name a border table bring in its next-level objects.
 - AI: the chat lists the VS Code language models and starts on your last pick, else a Copilot model, so an upgraded 1.2.7 user needs no setup; an `ai.models` entry with `apiType` `vscode-lm` and a `selector` pins one.
 
+### Removed
+- AI previews and saved views no longer offer Remove from view; use a trace to add or remove objects.
+
 ### Fixed
 - Database connect waits for an idle Azure SQL database to resume, with progress, retry and cancel.
 - Saved connections and column-trace edges.

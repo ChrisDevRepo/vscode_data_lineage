@@ -1,6 +1,6 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactElement } from 'react';
 import { Tooltip } from './ui/Tooltip';
-import type { AiBadge } from '../engine/types';
+import type { AiBadge, AiHighlight } from '../engine/types';
 
 /**
  * Gap in pixels between the node box and the AI badge or footnote outside it. `AI_BADGE_BAND` /
@@ -26,17 +26,25 @@ const noteStyle: CSSProperties = {
   transform: 'translateX(-50%)',
 };
 
+/** Splits an AI section badge text `"N label"` into its section number and label; null for any other text. */
+export function parseSectionBadge(text: string): { n: number; label: string } | null {
+  const match = /^(\d+)\s+(.+)$/.exec(text);
+  return match ? { n: Number(match[1]), label: match[2] } : null;
+}
+
 /**
- * Top-of-node AI badge shared by object and column view renderers. `emphasis` carries the report's
- * section focus: the focused section's labels read lit and the rest step back, without touching how
- * nodes are drawn. A child of the node's positioned box, so it scales and pans with the node.
+ * Top-of-node AI badge shared by object and column view renderers. The chip shows the section
+ * number, matching the report's numbered chips; the tooltip and accessible name carry the full label.
+ * `emphasis` carries the report's section focus: the focused section's labels read lit and the rest
+ * step back, without touching how nodes are drawn. A child of the node's positioned box, so it
+ * scales and pans with the node.
  */
 export function AiBadgeToolbar({ text, emphasis }: AiBadge) {
   const className = `ln-ai-badge${emphasis ? ` ln-ai-badge-${emphasis}` : ''}`;
   return (
     <div style={badgeStyle}>
       <Tooltip content={text} placement="top">
-        <div className={className}>{text}</div>
+        <div className={className} role="note" aria-label={text}>{parseSectionBadge(text)?.n ?? text}</div>
       </Tooltip>
     </div>
   );
@@ -54,4 +62,14 @@ export function AiNoteToolbar({ text }: { text: string }) {
       </Tooltip>
     </div>
   );
+}
+
+/** Group role and accessible name a highlighted node's box carries; nothing without an AI highlight. */
+export function aiHighlightGroupProps(highlight: AiHighlight | undefined) {
+  return highlight ? { role: 'group', 'aria-label': highlight.label } : {};
+}
+
+/** Hover text of a highlighted node's title: its group label; the title unchanged without an AI highlight. */
+export function AiHighlightTooltip({ highlight, children }: { highlight: AiHighlight | undefined; children: ReactElement }) {
+  return highlight ? <Tooltip content={highlight.label} placement="top" asChild>{children}</Tooltip> : children;
 }

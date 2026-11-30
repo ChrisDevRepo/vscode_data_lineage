@@ -1,6 +1,6 @@
 import type { Node as FlowNode } from '@xyflow/react';
 import type { ColumnTraceViewNode } from './columnTraceView';
-import type { AiBadge, ColumnTraceNodeData, CustomNodeData, GraphMode, TraceNodeControls, TraceState } from './types';
+import type { AiBadge, AiHighlight, ColumnTraceNodeData, CustomNodeData, GraphMode, TraceNodeControls, TraceState } from './types';
 
 /**
  * Per-node display state that depends on the current selection, trace and AI overlay, not on where
@@ -23,18 +23,12 @@ export interface NodeDecorationInputs {
   /** Current trace mode, which decides whether the trace origin keeps its highlight. */
   traceMode: TraceState['mode'];
   traceSelectedNodeId: string | null;
-  /** Whether an allowlist-backed bookmark view is on stage. */
-  isBookmarkMode: boolean;
-  /** Whether the active view permits removing a node from its scope. */
-  canRemoveNodeFromScopedView: boolean;
   /** Whether the zoom level is close enough to show AI notes. */
   notesVisible: boolean;
-  /** Removes a node from the active allowlist-backed view. */
-  onRemoveFromView?: (nodeId: string) => void;
   /** Interactive trace controls, populated for the highlighted node only. */
   traceControlsByNode: ReadonlyMap<string, TraceNodeControls>;
   /** AI-authored highlight styling by node id. */
-  aiHighlightMap: ReadonlyMap<string, { color: string; glow: string; shadow: string }>;
+  aiHighlightMap: ReadonlyMap<string, AiHighlight>;
   /** AI-authored badges by node id. */
   aiBadgeMap: ReadonlyMap<string, AiBadge>;
   /** AI-authored notes by node id. */
@@ -140,12 +134,9 @@ export interface NodeDecoration {
    * {@link LIT_CLASS_NAME}) that changes identity only for nodes entering or leaving the lit set.
    */
   lit: boolean;
-  removable: boolean;
-  /** Remove-from-view callback, attached only while the control is shown. */
-  onRemoveFromView: ((nodeId: string) => void) | undefined;
   /** Interactive trace controls, populated for the highlighted node only. */
   traceControls: TraceNodeControls | undefined;
-  aiHighlight: { color: string; glow: string; shadow: string } | undefined;
+  aiHighlight: AiHighlight | undefined;
   aiBadge: AiBadge | undefined;
   /** AI-authored note for this node, dropped while notes are hidden. */
   aiNote: { text: string } | undefined;
@@ -202,13 +193,10 @@ export function computeNodeDecoration(
   const lit = override
     ? override.has(nodeId) || isTraceOrigin
     : isHighlighted || isNeighbor || isTraceOrigin;
-  const removable = inputs.isBookmarkMode && inputs.canRemoveNodeFromScopedView;
   return {
     highlighted: isTraceOrigin ? true : isHighlighted ? 'yellow' : ownHighlight,
     dimmed: override ? !lit : baseDimmed && !isTraceOrigin,
     lit,
-    removable,
-    onRemoveFromView: removable ? inputs.onRemoveFromView : undefined,
     traceControls: inputs.traceControlsByNode.get(nodeId),
     aiHighlight: inputs.aiHighlightMap.get(nodeId),
     aiBadge: inputs.aiBadgeMap.get(nodeId),
@@ -255,8 +243,6 @@ function applyDecoration(node: FlowNode, d: NodeDecoration): FlowNode {
     data: {
       ...node.data,
       highlighted: d.highlighted,
-      showRemoveButton: d.removable,
-      onRemoveFromView: d.onRemoveFromView,
       traceControls: d.traceControls,
       aiHighlight: d.aiHighlight,
       aiBadge: d.aiBadge,
@@ -294,7 +280,7 @@ export function decorateFlowNodes(
     const decoration = computeNodeDecoration(node.id, (node.data as CustomNodeData).highlighted, inputs);
     return reuseOrBuild(
       node,
-      [decoration.lit, decoration.highlighted, decoration.removable, decoration.onRemoveFromView, decoration.traceControls, decoration.aiHighlight, decoration.aiBadge, decoration.aiNote],
+      [decoration.lit, decoration.highlighted, decoration.traceControls, decoration.aiHighlight, decoration.aiBadge, decoration.aiNote],
       cache,
       () => applyDecoration(node, decoration),
     );
