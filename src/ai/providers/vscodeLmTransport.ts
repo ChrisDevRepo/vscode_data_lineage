@@ -46,7 +46,7 @@ function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
  * this source: Auto refuses a request whose last message is tool results, utility-small is a tiny
  * internal helper model, and dictation/luna aliases are restricted to VS Code core.
  */
-const INTERNAL_COPILOT_ID = /^(?:auto|copilot-utility-|copilot-dictation-)|-luna$/i;
+const INTERNAL_COPILOT_ID = /^(?:auto|copilot-utility|copilot-dictation)|-luna$/i;
 
 function isOffered(model: vscode.LanguageModelChat): boolean {
   if (model.vendor !== 'copilot') return true;
@@ -140,8 +140,18 @@ function parseUsageData(data: unknown): UsageMetadata | undefined {
 const FAILURE_CODES: Readonly<Record<string, ModelPortErrorCode>> = {
   NoPermissions: 'no_permission',
   Blocked: 'blocked',
-  NotFound: 'model_not_found',
 };
+
+const MODEL_UNAVAILABLE_MESSAGE = 'This model is not available to extensions. Pick another model.';
+
+/**
+ * A model the host lists but refuses to serve to an extension: `NotFound`, or the provider's own
+ * `model_not_supported` code, which reaches the extension only inside the message of a failed request.
+ */
+function isModelUnavailable(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  return error.code === 'NotFound' || (typeof error.message === 'string' && error.message.includes('model_not_supported'));
+}
 
 /** The call options: the OpenAI-form tools and the choice the port binds with {@link VscodeLmChatModel.bindTools}. */
 interface VscodeLmCallOptions extends BaseChatModelCallOptions {
@@ -225,6 +235,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       if (signal?.aborted) throw cancelledError();
       yield chunk(new AIMessageChunk({ content: '', response_metadata: { finish_reason: calls > 0 ? 'tool_calls' : 'stop' }, ...(usage ? { usage_metadata: usage } : {}) }));
     } catch (error) {
+      if (isModelUnavailable(error)) throw new ModelPortError('model_not_found', MODEL_UNAVAILABLE_MESSAGE, error);
       throw toPortError(error, signal, isRecord(error) && typeof error.code === 'string' ? FAILURE_CODES[error.code] : undefined);
     } finally {
       signal?.removeEventListener('abort', cancel);

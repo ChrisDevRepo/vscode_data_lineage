@@ -224,6 +224,16 @@ describe('VscodeLmChatModel errors', () => {
     expect(await codeOf(new Error('boom'))).toBe('provider_error');
   });
 
+  it.each([
+    ['a NotFound error', vscode.LanguageModelError.NotFound('no')],
+    ['a model_not_supported request failure', new Error('Request Failed: 400 {"error":{"message":"The requested model is not supported.","code":"model_not_supported"}}')],
+  ])('tells the user the model is not available to extensions for %s', async (_name, error) => {
+    const result = await failing(error).generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 't' });
+    if (result.status !== 'error') throw new Error(`expected an error, got ${result.status}`);
+    expect(result.turnStop.code).toBe('model_not_found');
+    expect(result.turnStop.diagnostic?.message).toBe('This model is not available to extensions. Pick another model.');
+  });
+
   it('carries no secret sentinel in the message', async () => {
     const sentinel = 'sk-SENTINEL1234567890abcdefghijkl';
     const result = await failing(new Error(`bad Authorization: Bearer ${sentinel}`)).generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 't' });
@@ -288,6 +298,25 @@ describe('vscode-lm catalog', () => {
     expect(catalog.resolved.has('auto')).toBe(false);
     expect(preferredStartModel(catalog.live)?.selectionId).toBe('lm:copilot/c');
     expect(preferredStartModel(catalog.live.slice(0, 1))).toBeUndefined();
+  });
+
+  it('hides the Copilot utility and dictation aliases with or without a suffix and starts on the first chat model', async () => {
+    const byok = { id: 'customendpoint/my-model', name: 'My Model', vendor: 'customendpoint', family: 'my-model' };
+    (vscode.lm as unknown as { models: unknown[] }).models = [
+      model({ id: 'auto', name: 'Auto', vendor: 'copilot', family: 'auto' }),
+      model({ id: 'copilot-utility', name: 'Utility', vendor: 'copilot', family: 'gpt-5.3-codex', version: 'gpt-5.3-codex' }),
+      model({ id: 'copilot-utility-small', name: 'Utility Small', vendor: 'copilot', family: 'copilot-utility-small' }),
+      model({ id: 'copilot-dictation', name: 'Dictation', vendor: 'copilot', family: 'copilot-dictation' }),
+      model({ id: 'gpt-4o-mini', name: 'GPT-4o mini', vendor: 'copilot', family: 'gpt-4o-mini' }),
+      model({ id: 'gpt-5.3-codex', name: 'GPT-5.3-Codex', vendor: 'copilot', family: 'gpt-5.3-codex' }),
+      model({ id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', vendor: 'copilot', family: 'claude-sonnet-4.5' }),
+      model(byok),
+    ];
+    const catalog = await loadLmCatalog([]);
+    expect(catalog.live.map((info) => info.selectionId)).toEqual([
+      'lm:copilot/gpt-4o-mini', 'lm:copilot/gpt-5.3-codex', 'lm:copilot/claude-sonnet-4.5', 'lm:customendpoint/customendpoint/my-model',
+    ]);
+    expect(preferredStartModel(catalog.live)?.selectionId).toBe('lm:copilot/gpt-4o-mini');
   });
 
   it('forwards the change event of the model list', () => {

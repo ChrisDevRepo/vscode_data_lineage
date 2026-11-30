@@ -165,8 +165,8 @@ const CHROMIUM_TRANSPORT_ERRORS = new Set([
  * first allowlisted `net::ERR_*` token (later ones are checked when an earlier one is a generic
  * wrapper such as `net::ERR_FAILED`), or `undefined`.
  *
- * The one place a code is derived from prose, at the boundary where the raw error is still
- * available; everything downstream, {@link isTransportProviderError} above all, classifies on
+ * A code is derived from prose only at a boundary where the raw error is still available (here and
+ * `isModelUnavailable` in vscodeLmTransport.ts); everything downstream, {@link isTransportProviderError} above all, classifies on
  * `code` alone, so "never match on message text" holds where the decision is made.
  */
 function chromiumNetworkCode(message: string): string | undefined {
