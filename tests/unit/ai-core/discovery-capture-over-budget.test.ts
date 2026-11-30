@@ -19,7 +19,7 @@ describe('over-budget refusal readers', () => {
     expect(refusal.reason).not.toBe(refusal.code);
     expect(detectOverBudgetFromResult('lineage_get_scope_bundle', envelope)).toBe(true);
     const queueClosingNotice = vi.fn();
-    queueDiscoveryBudgetNotice({ queueClosingNotice }, 'lineage_get_object_detail', envelope);
+    queueDiscoveryBudgetNotice({ queueClosingNotice }, false, 'lineage_get_object_detail', envelope);
     expect(queueClosingNotice).toHaveBeenCalledOnce();
   });
 
@@ -28,7 +28,7 @@ describe('over-budget refusal readers', () => {
     const reply = await searchDdl({ nodes, edges: [] } as unknown as DatabaseModel, new Set(), 'Tok', createTurnTokenBudget({ discoveryTokenBudget: 1 }));
     expect(reply).toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget, results_omitted: true });
     const queueClosingNotice = vi.fn();
-    queueDiscoveryBudgetNotice({ queueClosingNotice }, 'lineage_search_ddl', JSON.stringify(reply));
+    queueDiscoveryBudgetNotice({ queueClosingNotice }, false, 'lineage_search_ddl', JSON.stringify(reply));
     expect(queueClosingNotice).toHaveBeenCalledOnce();
   });
 
