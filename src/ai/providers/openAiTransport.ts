@@ -12,12 +12,48 @@ import type { OpenAiModelEntry } from './modelEntries';
 import {
   ENTRY_KEY,
   ProviderModelPort,
+  toPortError,
+  NO_EVENT_STREAM,
   type ChatTool,
   type ProviderChat,
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
 import { ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
+
+/** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
+function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+  // The provider's own error envelope: the message the streamed path takes from the SDK's error.
+  if (isRecord(body) && isRecord(body.error)) return toPortError(new Error(typeof body.error.message === 'string' ? body.error.message : ''), undefined);
+  const completed = isRecord(body) && (apiType === 'responses'
+    ? Array.isArray(body.output)
+    : Array.isArray(body.choices) && body.choices.some((choice) => isRecord(choice) && isRecord(choice.message)));
+  return completed ? undefined : new ModelPortError('unsupported_response', NO_EVENT_STREAM);
+}
+
+/**
+ * The plain client's `fetch` (the SDK's documented hook). LangChain reads a plain body as a completion and
+ * fails with its own `TypeError` on one that holds none, and never reads `error`. The body is read once,
+ * here, and handed on as a new `Response`. A failing body is handed on as a body that errors with the port
+ * error: the SDK's retry sees a thrown fetch as a connection fault and sends the request again, and a read
+ * error reaches the caller as it is.
+ */
+function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
+  return async (input, init) => {
+    const response = await globalThis.fetch(input, init);
+    if (!response.ok) return response;
+    const text = await response.text();
+    const failure = replyFailure(text, apiType);
+    const { status, statusText, headers } = response;
+    return new Response(failure ? new ReadableStream({ start: (controller) => controller.error(failure) }) : text, { status, statusText, headers });
+  };
+}
 
 /**
  * The client for one entry. Its retry is the OpenAI SDK's own (`configuration.maxRetries`, the SDK
@@ -27,9 +63,11 @@ import { isRecord } from '../../utils/isRecord';
  * vars never attach headers to another endpoint unless named in `requestHeaders`. The output cap is
  * the entry's `maxOutputTokens` alone: the client writes the cap key (`max_tokens`, or
  * `max_completion_tokens` for a reasoning model name, `max_output_tokens` on Responses) after
- * `requestBody`, which therefore names no cap.
+ * `requestBody`, which therefore names no cap. `streaming: false` is LangChain's plain request/response
+ * mode (it also sets `disableStreaming`): the SDK retries a 5xx there, never inside a started stream.
+ * That client alone carries `validatedFetch`, so a 200 body reaches LangChain only when it holds a completion.
  */
-function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>): ChatOpenAI {
+function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>, streaming: boolean): ChatOpenAI {
   return new ChatOpenAI({
     model: entry.model,
     apiKey,
@@ -39,9 +77,10 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
       organization: null,
       project: null,
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
+      ...(streaming ? {} : { fetch: validatedFetch(entry.apiType) }),
     },
     useResponsesApi: entry.apiType === 'responses',
-    streaming: true,
+    streaming,
     maxRetries: 0,
     // The Responses wire carries the output cap and a non-strict tool schema.
     ...(entry.apiType === 'responses' ? { supportsStrictToolCalling: false } : {}),
@@ -139,12 +178,14 @@ function wireToolChoice(entry: OpenAiModelEntry, choice: string | undefined, too
  */
 export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort = entry.reasoningEffort): ProviderChat {
   const { verbosity, body } = splitRequestBody(entry);
-  const chat = createChatModel(entry, apiKey, body);
+  // Streamed only for text the user reads as it arrives; tool and structured calls are plain requests.
+  const models = { streamed: createChatModel(entry, apiKey, body, true), plain: createChatModel(entry, apiKey, body, false) };
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
-    request(messages, tools, toolChoice) {
+    request(messages, tools, toolChoice, { streamed, structured }) {
+      const chat = streamed ? models.streamed : models.plain;
       const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
       // Chat Completions has no forced form every endpoint takes: the string `required`, `any` and a
       // named function are all rejected by Anthropic's compatible endpoint. A forced request goes as
@@ -154,10 +195,17 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort
         ? 'auto'
         : wireToolChoice(entry, toolChoice, tools);
       const request = projectMessages(messages, entry);
+      const model = structured
+        ? chat.withStructuredOutput(
+          { name: structured.name, description: structured.description, parameters: structured.schema },
+          { name: structured.name, method: 'functionCalling', includeRaw: true },
+        )
+        : tools.length > 0 ? chat.bindTools([...tools], { tool_choice: sentChoice }) : chat;
       return {
-        model: tools.length > 0 ? chat.bindTools([...tools], { tool_choice: sentChoice }) : chat,
+        model,
         messages: request.messages,
         options: {
+          ...(structured ? { tool_choice: sentChoice } : {}),
           ...(verbosity ? { verbosity } : {}),
           ...(effort ? { reasoning: { effort } } : {}),
           ...(request.previousResponseId ? { previous_response_id: request.previousResponseId } : {}),

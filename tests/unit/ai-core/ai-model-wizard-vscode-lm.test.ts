@@ -109,11 +109,12 @@ describe('Add AI Model with the VS Code language model source', () => {
 
   it('numbers OpenAI add steps 1/5..5/5 and edit steps 1/4..4/4 without overflowing totalSteps', async () => {
     const { secrets, run } = register();
-    const okSse = () => new Response(
-      `data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: 'm', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
-      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    // The connection test is a plain request: one JSON body, not a stream.
+    const ok = () => new Response(
+      JSON.stringify({ id: 'c', object: 'chat.completion', model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
     );
-    vi.stubGlobal('fetch', vi.fn(async () => okSse()));
+    vi.stubGlobal('fetch', vi.fn(async () => ok()));
     host.picks = [(items) => items.find((item) => item.label === 'Ollama')];
     host.inputs = [
       ({ value }) => value,
