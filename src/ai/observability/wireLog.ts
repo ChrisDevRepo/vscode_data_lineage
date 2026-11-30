@@ -2,8 +2,10 @@
  * Full-fidelity capture of what the language model receives and returns, plus sanitized provider
  * diagnostics for requests that fail before a response exists. Every record carries schema, table
  * and column names and SQL, so the sink exists only after the user enables AI trace logging for the
- * current extension-host session. Free of `vscode` imports so every model port emits the same
- * records.
+ * current extension-host session; that opt-in and the owner-only file are the privacy control.
+ * `wire-request` always carries its messages (the prompts) and its `body` (the steering fields,
+ * never the HTTP body); only the verbatim system text (`system`) and the `provider-raw` HTTP bodies
+ * wait for the verbose switch. Free of `vscode` imports so every model port emits the same records.
  */
 import { createHash } from 'node:crypto';
 import type { ProviderErrorDiagnostic } from '../support/text';
@@ -45,10 +47,26 @@ export interface TokenUsage {
   readonly cachedTokens?: number;
 }
 
+/** Where a request goes: the VS Code language model API or a user-keyed endpoint. */
+type WireLane = 'vscode-lm' | 'api-key';
+
+/** The model behind a request, as far as the transport knows it; an absent field is unknown. */
+export interface WireModelFacts {
+  readonly vendor: string;
+  readonly family: string;
+  readonly version: string;
+  readonly lane?: WireLane;
+  /** Reasoning effort the entry or the picker asked for. */
+  readonly reasoningEffort?: string;
+  /** Output cap the entry sets (`maxOutputTokens`). */
+  readonly maxOutputTokens?: number;
+}
+
 /** One captured moment of a generation, before the port stamps it with its context. */
 export type WireEvent =
-  | {
+  | ({
       readonly type: 'wire-request';
+      /** The prompts as sent; always captured, since the trace itself is the user's opt-in. */
       readonly messages: readonly WireMessage[];
       /** Tools offered on the request; the description rides as its {@link systemPromptHash}. */
       readonly tools: ReadonlyArray<{ readonly name: string; readonly descriptionHash: string; readonly inputSchema: unknown }>;
@@ -57,14 +75,14 @@ export type WireEvent =
       /**
        * The request fields that steer the model, as the chat model's own `invocation_params` state
        * them: the port's `WIRE_BODY_FIELDS` (tool choice, reasoning, sampling and output cap).
-       * Never a header or key.
+       * Never a header or key; not the HTTP body, which is `provider-raw` and verbose only.
        */
       readonly body?: Readonly<Record<string, unknown>>;
       /** The verbatim system instruction, captured only while the trace runs verbose. */
       readonly system?: string;
       /** SHA-256 of the system instruction; present whenever one was sent. */
       readonly systemHash?: string;
-    }
+    } & Partial<WireModelFacts>)
   | {
       readonly type: 'wire-response';
       readonly text: string;

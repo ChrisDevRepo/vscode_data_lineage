@@ -124,8 +124,8 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       const aiLogger = Logger.create(outputChannel, 'AI');
       lineageRuntime = new LineageRuntime({
         getSession,
-        createRegistry: (model, signal) =>
-          buildAiToolRegistry(getSession, outputChannel, getActivePanel, { ...aiToolHost, model, signal, budget: model.budget, authorName: model.identity.name }),
+        createRegistry: (model, signal, turn) =>
+          buildAiToolRegistry(getSession, outputChannel, getActivePanel, { ...aiToolHost, model, signal, turn, budget: model.budget, authorName: model.identity.name }),
         logger: aiLogger,
         traceWriter,
         clearPreview: () => {

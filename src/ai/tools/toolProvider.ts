@@ -122,8 +122,10 @@ class ToolHandler implements ToolServices {
     public readonly signal: AbortSignal | undefined,
     public readonly budget: TurnTokenBudget,
     private readonly authorName: string,
+    turn?: { readonly turnId: string; readonly requestId: string },
   ) {
-    this.logger = Logger.create(outputChannel, 'AI');
+    const logger = Logger.create(outputChannel, 'AI');
+    this.logger = turn ? logger.forTurn(turn.turnId, turn.requestId) : logger;
   }
 
   /**
@@ -498,15 +500,16 @@ type ToolExecutor = (input: unknown, context?: ToolCallContext) => LineageToolOu
  *   `getStoredRun` resolves the AI run behind an applied bookmark,
  *   `model`/`signal` supply the text completion `start_exploration` uses for the discovery-handoff
  *   memo on the approval card, `budget` carries the turn's caps and `signal` cancels a dispatch;
- *   `authorName` is the display name the graph preview credits (the chat's model).
+ *   `authorName` is the display name the graph preview credits (the chat's model); `turn` ends
+ *   every log line of the registry with the turn's ids (the join key to the trace).
  */
 export function buildAiToolRegistry(
   getSession: () => AiSession,
   outputChannel: LogChannel,
   getPanel: () => ResultPanel | undefined,
-  host: { getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisSettings: () => AnalysisSettings; authorName: string },
+  host: { getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisSettings: () => AnalysisSettings; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
 ): ToolRegistry<LineageToolOutput> {
-  const handler = new ToolHandler(getSession, outputChannel, getPanel, host.analysisSettings, host.getStoredRun, host.model, host.signal, host.budget, host.authorName);
+  const handler = new ToolHandler(getSession, outputChannel, getPanel, host.analysisSettings, host.getStoredRun, host.model, host.signal, host.budget, host.authorName, host.turn);
 
   const dispatch = {
     lineage_get_context: (input) => handler.getContext(input),

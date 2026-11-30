@@ -46,7 +46,7 @@ import { resolveModelNodeId } from '../support/inputNormalization';
 import { selectInitialAgentStage } from './entryRouting';
 import { captureDiscoveryWalkFromObservations, detectOverBudgetFromResult, queueDiscoveryBudgetNotice } from './discoveryCapture';
 import { orderAndAssemble, heldSectionsForRepair, holdRejectedPresentResult } from '../tools/presentResult';
-import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, type Logger } from '../../utils/log';
+import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, OUTPUT_POINTER, type Logger } from '../../utils/log';
 import { escapeDelimitedJson, escapeMarkdownText, escapePromptText, truncAtWordBoundary, describeTurnStop, hopProgressBlock, sanitizeDescriptionForChat, sanitizeProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../support/text';
 import {
   buildActiveHopInstruction,
@@ -130,7 +130,7 @@ const PHASE_PROGRESS_LABELS: Readonly<Record<InstructionPhase, string>> = {
  * text — one wording, read wherever the notice is shown so it can never drift between the
  * synthesis-breaker path and the preview-dispatch path.
  */
-const SYNTHESIS_RENDER_FAILED_NOTICE = '_The AI preview could not be rendered; details are in the debug log._';
+const SYNTHESIS_RENDER_FAILED_NOTICE = `_The AI preview could not be rendered; ${OUTPUT_POINTER}._`;
 
 /**
  * Chat-facing text per {@link RejectionChatGroup}, derived once from
@@ -480,6 +480,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const paths = last?.issuePaths?.length ? ` at ${last.issuePaths.join(', ')}` : '';
     return { reason, stop: {
       source: 'model_replies', code: last?.code ?? reason, phase: nextAttempt.phase,
+      ...(last ? { tool: last.toolName, ...(last.issuePaths?.length ? { issuePaths: last.issuePaths } : {}) } : {}),
       detail: `${MAX_TOOL_PROVIDER_CALLS} times ${at ? `at ${at.object}` : `in ${subject}`}`
         + (last ? ` (${last.toolName} ${last.code}${paths})` : ''),
     } };

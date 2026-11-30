@@ -21,7 +21,7 @@ import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
 import { calibrateTurnBudget } from '../ai/support/tokenBudget';
-import { Logger, OUTPUT_POINTER } from '../utils/log';
+import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
 import { followupButtons, runTraceRequest } from './followupButtons';
 
@@ -232,9 +232,11 @@ export class ChatController {
   private async runTurn(request: Omit<LineageRuntimeRunInput['request'], 'id'>, acceptedFollowup?: string): Promise<void> {
     const { logger, getSession } = this.deps;
     const requestId = randomUUID();
+    const turnId = `${getSession().id}:${requestId}`;
+    const turnLogger = logger.forTurn(turnId, requestId);
     let finish!: () => void;
     const turn: ActiveTurn = {
-      turnId: `${getSession().id}:${requestId}`,
+      turnId,
       abort: new AbortController(),
       pendingText: '',
       finish: () => finish(),
@@ -248,6 +250,8 @@ export class ChatController {
     const trigger = normalizeTrigger(request.prompt);
     let failure: unknown;
     let stop: TurnStop | undefined;
+    // The message the chat shows for the failed turn, for the error line.
+    let shown: string | undefined;
     try {
       if (trigger === normalizeTrigger(SHOW_FULL_DESCRIPTION_TRIGGER)) {
         sink.stream(session.lastPresentResultDescription
@@ -262,7 +266,7 @@ export class ChatController {
         entryId: entry.id,
         effort: this.explicitEffort(entry),
         requestId,
-        debugLog: (message) => logger.debug(message),
+        debugLog: (message) => turnLogger.debug(message),
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, this.deps.turnSettings()),
@@ -275,26 +279,31 @@ export class ChatController {
         sink,
         signal: turn.abort.signal,
       });
-      logger.info(`[${getSession().id}] chat turn terminal status=${result.outcome} modelCalls=${result.modelCalls}`);
+      turnLogger.info(`[${getSession().id}] chat turn terminal status=${result.outcome} modelCalls=${result.modelCalls}`);
       // The runtime ends a failed turn by its result, not by a throw; the stop it reports is the failure to log.
       stop = result.outcome === 'error' ? result.failure.turnStop : undefined;
+      shown = result.outcome === 'error' ? result.failure.message : undefined;
     } catch (error) {
       failure = error;
-      sink.fail(error instanceof ModelPortError ? error.message : 'The assistant could not complete the request.');
+      shown = error instanceof ModelPortError ? error.message : 'The assistant could not complete the request.';
+      sink.fail(shown);
     } finally {
       this.flushText(turn);
       if (sink.terminalStatus === 'error') {
-        // The error line carries the stop's fields and the redacted external message of a provider or
-        // network stop; the sanitized cause chain goes to debug.
+        // The error line stands alone in the Output channel: the stop's fields (source, code, phase,
+        // tool, field paths, the redacted external message of a provider or network stop) and the
+        // model entry. The message the chat shows can name catalog objects, so it and the sanitized
+        // cause chain go to debug.
         notifyError(
-          logger,
-          `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}`,
+          turnLogger,
+          `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,
           `Data Lineage: the assistant could not finish — ${OUTPUT_POINTER}.`,
           failure,
           undefined,
           this.deps.showErrorMessage,
         );
-        if (stop?.diagnostic) logger.debug(`Chat turn failed — ${formatProviderErrorDiagnostic(stop.diagnostic)}`);
+        if (shown) turnLogger.debug(`Chat turn failed — userMessage="${sanitizeForLog(shown)}"`);
+        if (stop?.diagnostic) turnLogger.debug(`Chat turn failed — ${formatProviderErrorDiagnostic(stop.diagnostic)}`);
       }
       this.turn = undefined;
       this.post(this.stateMsg());

@@ -254,6 +254,7 @@ export function createVscodeLmChat(entry: VscodeLmModelEntry, model: vscode.Lang
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: model.vendor, family: model.family, version: model.version },
+    wire: { lane: 'vscode-lm', ...(entry.maxOutputTokens === undefined ? {} : { maxOutputTokens: entry.maxOutputTokens }) },
     request: (messages, tools) => ({
       model: tools.length > 0 ? chat.bindTools([...tools], { tool_choice: 'auto' }) : chat,
       messages: [...messages],

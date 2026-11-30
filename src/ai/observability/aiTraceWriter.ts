@@ -6,8 +6,9 @@ import { markGitIgnored } from '../../utils/gitIgnoredDir';
 
 /**
  * One lifecycle record in the session-scoped AI diagnostic trace. Lifecycle variants carry no
- * prompt, model text, tool argument/result or error prose; wire records do, but only after the user
- * enables the diagnostic command for this extension host session.
+ * model text, tool argument/result or error prose, and the user's prompt only on `turn-start` of a
+ * verbose trace; wire records carry prompts and responses, but only after the user enables the
+ * diagnostic command for this extension host session.
  */
 type RuntimeLifecycleRecord =
   | {
@@ -16,6 +17,8 @@ type RuntimeLifecycleRecord =
       readonly runFingerprint: string;
       readonly sessionFingerprint: string;
       readonly modelFingerprint: string;
+      /** The user's prompt as sent; present only while the trace runs verbose. */
+      readonly prompt?: string;
     }
   | {
       readonly type: 'turn-terminal';

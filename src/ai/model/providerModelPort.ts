@@ -23,6 +23,7 @@ import {
   type TokenUsage,
   type WireEvent,
   type WireMessage,
+  type WireModelFacts,
   type WirePart,
   type WireRecord,
 } from '../observability/wireLog';
@@ -38,6 +39,7 @@ import { DEFAULT_TURN_TOKEN_BUDGET, type TurnTokenBudget } from '../support/toke
 import { coerceStringifiedArguments, parseJson } from '../support/inputNormalization';
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { isRecord } from '../../utils/isRecord';
+import { safeIdentifier } from '../support/logIdentifier';
 import { sanitizeForLog, trunc } from '../../utils/log';
 import {
   STRUCTURED_OUTPUT_TOOL,
@@ -78,6 +80,8 @@ export interface ProviderChat {
   /** Port identifier derived from the model. */
   readonly id: string;
   readonly identity: ModelIdentity;
+  /** Lane, effort and output cap the `wire-request` record states beside the identity; absent where unknown. */
+  readonly wire?: Pick<WireModelFacts, 'lane' | 'reasoningEffort' | 'maxOutputTokens'>;
   /**
    * Maps a generation to the provider's request: the messages it takes and the model with `tools`
    * bound. `toolChoice` is `'auto'`, `'any'` (a tool call is required), `'none'` or the one tool the
@@ -235,11 +239,7 @@ export class ProviderModelPort implements ModelPort {
         `[AI] usage phase=${input.phase} outcome=${finishReason} call=${this.modelCalls}`
         + ` observed_parts=${content.length} observed_text_chars=${text.length}`
         + ` tool_calls=${toolCalls.length} duration_ms=${Date.now() - startedAt}`
-        + (usage
-          ? ` input_tokens=${usage.inputTokens ?? 'n/a'} output_tokens=${usage.outputTokens ?? 'n/a'}`
-            + ` total_tokens=${usage.totalTokens ?? 'n/a'} reasoning_tokens=${usage.reasoningTokens ?? 'n/a'}`
-            + ` cached_tokens=${usage.cachedTokens ?? 'n/a'}`
-          : ' (provider usage unavailable)'),
+        + usageFields(usage),
       );
       return {
         status: 'completed',
@@ -356,16 +356,19 @@ export class ProviderModelPort implements ModelPort {
           ...(this.options.traceVerbose ? { system } : {}),
         }
       : {};
+    const { vendor, family, version } = this.identity;
+    const modelFacts = { vendor, family, version, ...this.chat.wire };
     const emitWire = wireLog && ((event: WireEvent) => {
       if (event.type === 'wire-request') requestEmitted = true;
       wireLog({
-        ...(event.type === 'wire-request' ? { ...event, ...systemFields } : event),
+        ...(event.type === 'wire-request' ? { ...event, ...modelFacts, ...systemFields } : event),
         requestId: this.options.requestId ?? 'unknown',
         generation,
         phase,
       });
     });
     const startedAt = Date.now();
+    let message = new AIMessageChunk({ content: '' });
     try {
       const requiresTool = choice === 'required' || typeof choice === 'object';
       if (typeof choice === 'object' && !tools.some((tool) => tool.function.name === choice.toolName)) {
@@ -385,13 +388,13 @@ export class ProviderModelPort implements ModelPort {
         signal,
         ...(emitWire ? { callbacks: [wireRequestCapture(emitWire, tools)] } : {}),
       });
-      let message = new AIMessageChunk({ content: '' });
       let received = false;
       for await (const chunk of stream) {
         if (signal?.aborted) throw cancelledError();
         received = true;
-        this.chat.check?.(chunk);
+        // Joined before the check, so a chunk the check refuses still reaches the failure's usage line.
         message = message.concat(chunk);
+        this.chat.check?.(chunk);
         const delta = messageContentToText(chunk.content);
         if (delta) onTextDelta?.(delta);
       }
@@ -442,6 +445,14 @@ export class ProviderModelPort implements ModelPort {
       return { message, toolCalls, finishReason, usage };
     } catch (error) {
       const failure = toPortError(error, signal);
+      if (!signal?.aborted && !isCancellation(failure)) {
+        const finish = message.response_metadata.finish_reason;
+        this.options.debugLog?.(
+          `[AI] usage phase=${phase ?? 'unknown'} outcome=failed call=${generation} code=${failure.code}`
+          + ` finish=${typeof finish === 'string' && finish !== '' ? safeIdentifier(finish, { extraChars: '.:-', replacement: '_', maxLength: 40, fallback: 'unknown' }) : 'none'}`
+          + ` duration_ms=${Date.now() - startedAt}${usageFields(toUsage(message.usage_metadata))}`,
+        );
+      }
       if (emitWire && requestEmitted && !signal?.aborted && !isCancellation(failure)) {
         emitWire({
           type: 'wire-error',
@@ -451,6 +462,15 @@ export class ProviderModelPort implements ModelPort {
       throw failure;
     }
   }
+}
+
+/** The provider-reported token counts as the `[AI] usage` line states them. */
+function usageFields(usage: TokenUsage | undefined): string {
+  return usage
+    ? ` input_tokens=${usage.inputTokens ?? 'n/a'} output_tokens=${usage.outputTokens ?? 'n/a'}`
+      + ` total_tokens=${usage.totalTokens ?? 'n/a'} reasoning_tokens=${usage.reasoningTokens ?? 'n/a'}`
+      + ` cached_tokens=${usage.cachedTokens ?? 'n/a'}`
+    : ' (provider usage unavailable)';
 }
 
 /**

@@ -143,6 +143,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
+    wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     request(messages, tools, toolChoice) {
       const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
       // Chat Completions has no forced form every endpoint takes: the string `required`, `any` and a

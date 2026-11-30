@@ -50,8 +50,15 @@ export type LineageRuntimeResult = {
 export interface LineageRuntimeDeps {
   /** Session accessor for the {@link AiSession} singleton. */
   readonly getSession: () => AiSession;
-  /** Builds the turn's direct-dispatch registry for its model and cancel signal. */
-  readonly createRegistry: (model: ModelPort, signal: AbortSignal | undefined) => IToolRegistry<string>;
+  /**
+   * Builds the turn's direct-dispatch registry for its model and cancel signal; `turn` carries the
+   * ids that end the registry's log lines.
+   */
+  readonly createRegistry: (
+    model: ModelPort,
+    signal: AbortSignal | undefined,
+    turn: { readonly turnId: string; readonly requestId: string },
+  ) => IToolRegistry<string>;
   readonly logger?: Logger;
   /** Optional per-turn model-step cap forwarded to the agent runtime. */
   readonly maxRounds?: number;
@@ -133,7 +140,7 @@ export class LineageRuntime {
         elapsedMs(startedAt),
       );
     });
-    const registry = this.deps.createRegistry(input.model, input.signal);
+    const registry = this.deps.createRegistry(input.model, input.signal, { turnId: requestKey, requestId: input.request.id });
     const traceWriter = this.deps.traceWriter;
     const instrumentedRegistry = traceWriter
       ? instrumentRegistry(registry, {
@@ -169,7 +176,7 @@ export class LineageRuntime {
       signal: input.signal,
       maxRounds: this.deps.maxRounds,
       priorMessages: session.getDiscoveryHistory(),
-      logger: this.deps.logger,
+      logger: this.deps.logger?.forTurn(requestKey, input.request.id),
       traceSyntheticRejection,
       clearPreview: this.deps.clearPreview,
     });
@@ -183,6 +190,7 @@ export class LineageRuntime {
       runFingerprint,
       sessionFingerprint: fingerprint(session.id),
       modelFingerprint: fingerprint(input.model.identity.id),
+      ...(this.deps.traceWriter?.isVerbose() ? { prompt: input.request.prompt } : {}),
     });
 
     try {

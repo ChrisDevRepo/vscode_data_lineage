@@ -57,9 +57,9 @@ function normalizeCategorizedLogMessage(cat: LogCategory, msg: string): string {
  *
  * @param msg - Format: `Operation — key result (timing)`
  */
-function logInfo(ch: LogChannel, cat: LogCategory, msg: string): void {
+function logInfo(ch: LogChannel, cat: LogCategory, msg: string, tag = ''): void {
   const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.info(`[${cat}] ${norm}`);
+  ch.info(`[${cat}] ${norm}${tag}`);
 }
 
 /**
@@ -68,9 +68,9 @@ function logInfo(ch: LogChannel, cat: LogCategory, msg: string): void {
  *
  * @param msg - Format: `Detail — context, parameters, timing`
  */
-function logDebug(ch: LogChannel, cat: LogCategory, msg: string): void {
+function logDebug(ch: LogChannel, cat: LogCategory, msg: string, tag = ''): void {
   const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.debug(`[${cat}] ${norm}`);
+  ch.debug(`[${cat}] ${norm}${tag}`);
 }
 
 /**
@@ -79,18 +79,20 @@ function logDebug(ch: LogChannel, cat: LogCategory, msg: string): void {
  *
  * @param msg - Format: `What happened — what system did → recovery hint`
  */
-function logWarn(ch: LogChannel, cat: LogCategory, msg: string): void {
+function logWarn(ch: LogChannel, cat: LogCategory, msg: string, tag = ''): void {
   const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.warn(`[${cat}] ${norm}`);
+  ch.warn(`[${cat}] ${norm}${tag}`);
 }
 
 /**
  * Logger scoped to a channel and category, so services and classes need not repeat the parameters.
+ * A logger made by {@link Logger.forTurn} ends every line with the turn's ids.
  */
 export class Logger {
   constructor(
     private readonly ch: LogChannel,
-    private readonly cat: LogCategory
+    private readonly cat: LogCategory,
+    private readonly tag = '',
   ) {}
 
   /** Creates a Logger; `cat` is the category prefix (e.g. `'Config'`, `'Bridge'`) of every line. */
@@ -98,16 +100,25 @@ export class Logger {
     return new Logger(ch, cat);
   }
 
-  info(msg: string): void { logInfo(this.ch, this.cat, msg); }
-  debug(msg: string): void { logDebug(this.ch, this.cat, msg); }
-  warn(msg: string): void { logWarn(this.ch, this.cat, msg); }
+  /**
+   * The same logger with ` turn=<turnId> requestId=<requestId>` ending every line: the log's join
+   * key to the NDJSON trace records, which carry the same `requestId`. Both ids are generated, never
+   * user content.
+   */
+  forTurn(turnId: string, requestId: string): Logger {
+    return new Logger(this.ch, this.cat, ` turn=${turnId} requestId=${requestId}`);
+  }
+
+  info(msg: string): void { logInfo(this.ch, this.cat, msg, this.tag); }
+  debug(msg: string): void { logDebug(this.ch, this.cat, msg, this.tag); }
+  warn(msg: string): void { logWarn(this.ch, this.cat, msg, this.tag); }
   /**
    * Logs the failed operation at error level (operation, error class, code) and the message and
    * stack on a companion debug line.
    *
    * @param op - Operation label of the error line.
    */
-  error(op: string, err: unknown): void { logError(this.ch, this.cat, op, err); }
+  error(op: string, err: unknown): void { logError(this.ch, this.cat, op, err, this.tag); }
 }
 
 /** Truncation cap for content text (prompts, questions, reasoning, SQL previews). */
@@ -196,14 +207,14 @@ function identifierOrUndefined(value: unknown): string | undefined {
  * line. A plain `{ code, number? }` object is a caller-composed detail: only `code=X number=N`
  * is logged. Any string is prose and goes to debug.
  */
-function logError(ch: LogChannel, cat: LogCategory, op: string, err: unknown): void {
+function logError(ch: LogChannel, cat: LogCategory, op: string, err: unknown, tag = ''): void {
   const operation = normalizeCategorizedLogMessage(cat, op);
   const code = identifierOrUndefined((err as { code?: unknown } | null | undefined)?.code);
   const detail = code !== undefined && typeof err === 'object' && !(err instanceof Error);
   const number = (err as { number?: unknown } | null | undefined)?.number;
   const tail = [err instanceof Error ? identifierOrUndefined(err.name) ?? 'Error' : err === undefined || detail ? '' : 'NonError', code ? `code=${code}` : '', typeof number === 'number' ? `number=${number}` : '']
     .filter(Boolean).join(' ');
-  ch.error(`[${cat}] FAILED: ${operation}${tail ? ` — ${tail}` : ''}`);
+  ch.error(`[${cat}] FAILED: ${operation}${tail ? ` — ${tail}` : ''}${tag}`);
   if (detail || err === undefined) return;
 
   const diagnostic = (err as { diagnostic?: unknown } | null)?.diagnostic;
@@ -212,5 +223,5 @@ function logError(ch: LogChannel, cat: LogCategory, op: string, err: unknown): v
     typeof diagnostic === 'string' && diagnostic ? `diagnostic=${diagnostic}` : '',
     err instanceof Error && err.stack ? `Stack: ${err.stack}` : '',
   ].filter(Boolean);
-  ch.debug(`[${cat}] FAILED detail: ${operation} — ${normalizeLogMessage(parts.join(' | '))}`);
+  ch.debug(`[${cat}] FAILED detail: ${operation} — ${normalizeLogMessage(parts.join(' | '))}${tag}`);
 }

@@ -206,6 +206,10 @@ export interface TurnStop {
   readonly code: string;
   /** Model-call or attempt phase in which the turn stopped, when known. */
   readonly phase?: string;
+  /** Tool whose rejected call ended the turn, when a rejection did. */
+  readonly tool?: string;
+  /** Dotted field paths that rejection blamed. */
+  readonly issuePaths?: readonly string[];
   /**
    * Data Lineage's own reason (stop reason, last rejection, catalog name); plain text, escaped when
    * rendered.
@@ -257,15 +261,19 @@ function quotedExternalMessage(stop: TurnStop): string | undefined {
  * The fields of a turn stop for its log line: the host's error line of a failed turn, or the warn
  * line of a stop the turn survives. Source, the class of the exception behind it when its code is
  * not already that class name, the code, the codes of its cause chain, and the external message
- * quoted for a provider or network stop. The sanitized diagnostic itself stays for a debug line.
+ * quoted for a provider or network stop, then the phase, the rejected tool and its field paths
+ * when the stop knows them. The sanitized diagnostic itself stays for a debug line.
  */
 export function turnStopLogFields(stop: TurnStop): string {
   const external = externalDiagnostic(stop);
   const causes = stop.diagnostic ? causeCodes(stop.diagnostic) : [];
   const name = stop.diagnostic?.name;
   const cls = stop.source === 'internal' && name !== undefined && name !== stop.code ? ` class=${name}` : '';
+  const paths = (stop.issuePaths ?? []).slice(0, 16).map((path) => safeDiagnosticToken(path, 'path'));
   return `source=${stop.source}${cls} code=${stop.code}`
-    + `${causes.length ? ` cause=${causes.join(',')}` : ''}${external ? ` message="${external.message}"` : ''}`;
+    + `${causes.length ? ` cause=${causes.join(',')}` : ''}${external ? ` message="${external.message}"` : ''}`
+    + `${stop.phase ? ` phase=${safeDiagnosticToken(stop.phase, 'unknown')}` : ''}`
+    + `${stop.tool ? ` tool=${safeDiagnosticToken(stop.tool, 'unknown')}` : ''}${paths.length ? ` field=${paths.join(',')}` : ''}`;
 }
 
 /**
