@@ -268,6 +268,7 @@ class ToolHandler implements ToolServices {
       const liveRun = sess.phase.kind === 'completed'
         ? buildLiveRun(sess.presentationArtifact, sess.retainableReportSections())
         : undefined;
+      const previewIds = sess.resultGraph?.nodeIds;
       const { ids, filter, cursor } = parsed.data;
       if (ids || filter) {
         const nodeMap = getModelNodeMap(model);
@@ -275,6 +276,7 @@ class ToolHandler implements ToolServices {
           uiState: sess.uiState,
           getStoredRun: this.getStoredRun,
           liveRun,
+          previewIds,
           budget: this.budget,
           ids,
           filter,
@@ -292,6 +294,7 @@ class ToolHandler implements ToolServices {
         totalNodes: model.nodes.length,
         getStoredRun: this.getStoredRun,
         liveRun,
+        previewIds,
         getDdl,
         offset: cursorOffset(cursor),
       });

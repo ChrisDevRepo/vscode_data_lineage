@@ -36,6 +36,8 @@ export interface ScreenStateInput {
   readonly getStoredRun?: StoredRunReader;
   /** The session's completed run, shown as `ai_run` when no AI bookmark is applied. */
   readonly liveRun?: StoredAiRun;
+  /** Node ids of the live run's preview, the set `lineage_present_result` edits. */
+  readonly previewIds?: readonly string[];
   /** Resolver for an object's current DDL text; drives the staleness comparison. */
   readonly getDdl?: (id: string) => string | undefined;
   /** Zero-based offset of the id-list page to serve; `0` (default) is the first page. */
@@ -50,6 +52,8 @@ export interface RunRecallInput {
   readonly getStoredRun?: StoredRunReader;
   /** The session's completed run, recalled when no AI bookmark is applied. */
   readonly liveRun?: StoredAiRun;
+  /** Node ids of the live run's preview, the set `lineage_present_result` edits. */
+  readonly previewIds?: readonly string[];
   /** The calling turn's budget, which the recall payload is measured against. */
   readonly budget: TurnTokenBudget;
   /** Canonical object ids to recall; mutually exclusive with {@link RunRecallInput.filter}. */
@@ -170,6 +174,7 @@ function presentAiRun(
   page: ListPage,
   run: StoredAiRun | undefined,
   getDdl: ((id: string) => string | undefined) | undefined,
+  previewIds: readonly string[] | undefined,
 ): Record<string, unknown> | null {
   const snapshot = asRecord(run?.snapshot);
   if (!run || !snapshot) return null;
@@ -184,7 +189,7 @@ function presentAiRun(
     origin: asString(init?.origin) ?? run.origin,
     depth: presentDepth(init, internals),
     scope: asStringList(snapshot.scopeNodeIds).length,
-    ...presentAnalyzedSet(run, page),
+    ...presentAnalyzedSet(run, previewIds, page),
     sections: pageOf(page, presentRunSections(run)),
     pruned: countAction('prune'),
     stale_objects: staleIds(run, getDdl).length,
@@ -261,7 +266,7 @@ export function presentScreenState(input: ScreenStateInput): {
     ),
     analysis: presentAnalysis(page, asRecord(extras?.analytics) as ScreenStateExtras['analytics']),
     bookmark: presentBookmark(page, asRecord(extras?.bookmark) as ScreenStateExtras['bookmark']),
-    ai_run: presentAiRun(page, resolveAppliedRun(input), input.getDdl),
+    ai_run: presentAiRun(page, resolveAppliedRun(input), input.getDdl, livePreviewIds(input)),
     view: {
       level: input.graphMode === 'overview' ? 'overview' : 'object',
       visible_nodes: asCount(input.visibleNodes),
@@ -310,6 +315,11 @@ function resolveAppliedRun(input: Pick<RunRecallInput, 'uiState' | 'getStoredRun
   return run && asRecord(run.snapshot) ? run : undefined;
 }
 
+/** The preview ids, served only while the live run is the one on screen (no AI bookmark applied). */
+function livePreviewIds(input: Pick<RunRecallInput, 'uiState' | 'getStoredRun' | 'liveRun' | 'previewIds'>): readonly string[] | undefined {
+  return input.liveRun && resolveAppliedRun(input) === input.liveRun ? input.previewIds : undefined;
+}
+
 function nodeStatesOf(run: StoredAiRun): Record<string, unknown>[] {
   const snapshot = asRecord(run.snapshot);
   const states = Array.isArray(snapshot?.nodeStates) ? snapshot.nodeStates : [];
@@ -321,14 +331,26 @@ function nodeStatesOf(run: StoredAiRun): Record<string, unknown>[] {
 
 /**
  * The objects the stored run analysed, as a count plus the id list (one page on the screen card,
- * whole on a scoped recall). Carried by the card and every scoped recall alike, so a read narrowed
- * to one class or a few ids still states the run's full analysed set.
+ * whole on a scoped recall), and with a live preview its other nodes (`also_in_preview`) and the
+ * analysed ones a follow-up edit removed (`analyzed_not_in_preview`, omitted when none), so each
+ * id is listed once. Carried by the card and every scoped recall alike, so a read narrowed to one
+ * class or a few ids still states the run's full analysed set and the preview.
  */
-function presentAnalyzedSet(run: StoredAiRun, page?: ListPage): Record<string, unknown> {
+function presentAnalyzedSet(run: StoredAiRun, previewIds?: readonly string[], page?: ListPage): Record<string, unknown> {
   const analyzed = nodeStatesOf(run)
     .filter(state => state.action === 'analyze')
     .map(state => asString(state.nodeId) as string);
-  return { analyzed: analyzed.length, analyzed_ids: page ? pageOf(page, analyzed) : analyzed };
+  const list = (ids: readonly string[]) => (page ? pageOf(page, ids) : [...ids]);
+  if (!previewIds) return { analyzed: analyzed.length, analyzed_ids: list(analyzed) };
+  const analyzedSet = new Set(analyzed);
+  const previewSet = new Set(previewIds);
+  const removed = analyzed.filter(id => !previewSet.has(id));
+  return {
+    analyzed: analyzed.length,
+    analyzed_ids: list(analyzed),
+    also_in_preview: list(previewIds.filter(id => !analyzedSet.has(id))),
+    ...(removed.length > 0 ? { analyzed_not_in_preview: list(removed) } : {}),
+  };
 }
 
 function recallIds(run: StoredAiRun, input: RunRecallInput): Record<string, unknown>[] {
@@ -435,7 +457,7 @@ export function presentRunRecall(input: RunRecallInput): Record<string, unknown>
         : 'No AI run is stored for the applied view.',
     }));
   }
-  const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run) };
+  const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input)) };
   const payload: Record<string, unknown> = input.ids
     ? { ...head, objects: recallIds(run, input) }
     : input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
