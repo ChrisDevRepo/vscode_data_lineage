@@ -14,8 +14,11 @@ import { makeRejection, type ToolRejection } from './toolErrorEnvelope';
 /** What every `over_discovery_budget` rejection states went wrong. */
 const OVER_DISCOVERY_BUDGET_REASON = 'Scope exceeds the discovery budget.';
 
-/** Repair hint every `over_discovery_budget` rejection carries; the fallback when none arrives. */
+/** Repair hint of every `over_discovery_budget` rejection outside a follow-up; the fallback when none arrives. */
 export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
+
+/** Hint of a follow-up's over-budget scope request: a presented result is edited, never re-explored (spec 07). */
+export const OVER_FOLLOW_UP_SCOPE_HINT = 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.';
 
 /**
  * Default node cap for discovery-phase catalog requests — overridden via VS Code
@@ -111,11 +114,12 @@ export const DEFAULT_TURN_TOKEN_BUDGET: TurnTokenBudget = createTurnTokenBudget(
 /**
  * Discovery scope budget check, fired per scope-expanding catalog request and run BEFORE the
  * catalog handler; on overflow the caller returns the structured rejection instead (no truncation,
- * the whole request is refused). An oversized `lineage_get_scope_bundle` never reaches the model:
- * `detectOverBudgetFromResult` makes it a reroute terminal, the turn leaves discovery for SM entry
- * and the consent gate opens there. The caller counts the request's DDL tokens (`countTokens` in
- * `tokenCount.ts`, which this module cannot import: the regex-search worker bundles it), so the
- * check and the request's own token figure share one counter.
+ * the whole request is refused). In discovery an oversized `lineage_get_scope_bundle` never reaches
+ * the model: `detectOverBudgetFromResult` makes it a reroute terminal, the turn leaves discovery for
+ * SM entry and the consent gate opens there; a follow-up on a presented result gets it as a
+ * correction instead (refused, not rerouted). The caller counts the request's DDL tokens
+ * (`countTokens` in `tokenCount.ts`, which this module cannot import: the regex-search worker bundles
+ * it), so the check and the request's own token figure share one counter.
  *
  * @param budget - The calling turn's budget.
  * @param requestedNodes - Nodes the request would load (e.g. BFS result size).

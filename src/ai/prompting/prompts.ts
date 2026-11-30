@@ -150,10 +150,11 @@ const CHAT_MARKDOWN_FORMAT = [
  * graph reads a stored run, not a scope walk that would open a fresh approval gate. Chat format lives in the YAML `discovery_chat` template; scope-depth
  * mechanics in `lineage_get_scope_bundle`'s `.describe()` texts.
  *
- * The `over_discovery_budget` guard is unmentioned on purpose: only `lineage_get_scope_bundle` can
- * fire it, that call site always wires the mechanical `detectReroute` detector
- * (`detectOverBudgetFromResult`, `agent/discoveryCapture.ts`), and graph dispatch hands the turn to
- * SM entry and its consent gate, so prose about that path is never reachable.
+ * The `over_discovery_budget` guard is unmentioned on purpose: in discovery only
+ * `lineage_get_scope_bundle` can fire it, the discovery call site always wires the mechanical
+ * `detectReroute` detector (`detectOverBudgetFromResult`, `agent/discoveryCapture.ts`), and graph
+ * dispatch hands the turn to SM entry and its consent gate, so prose about that path is never
+ * reachable. A follow-up's refusal is a correction, not a reroute.
  *
  * @param filterHidesObjects - The view's filters hide an object: adds how a question about one is
  *   answered. Discovery only, so a trace request at SM entry still reaches the proposal.

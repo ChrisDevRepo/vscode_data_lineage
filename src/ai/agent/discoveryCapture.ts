@@ -130,9 +130,10 @@ function readOverBudgetNotice(toolName: string, resultText: string): OverBudgetN
  * whenever the model does not mention it; it is recoverable, so it renders inline with the answer
  * rather than claiming the turn's error presentation.
  *
- * {@link SCOPE_BUNDLE_TOOL} is excluded: an oversized scope is the mechanical reroute into the
- * consent-gated exploration path ({@link detectOverBudgetFromResult}) and the approval gate that
- * opens next is the signal; a notice would announce an inline answer the turn will not give.
+ * {@link SCOPE_BUNDLE_TOOL} is excluded: in discovery an oversized scope is the mechanical reroute
+ * into the consent-gated exploration path ({@link detectOverBudgetFromResult}) and the approval gate
+ * that opens next is the signal; a notice would announce an inline answer the turn will not give. A
+ * follow-up gets that refusal as a correction and no notice is queued for it.
  */
 export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, toolName: string, resultText: string): void {
   if (toolName === SCOPE_BUNDLE_TOOL) return;

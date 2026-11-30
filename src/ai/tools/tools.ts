@@ -38,6 +38,7 @@ import { type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInp
 
 import {
   checkScopeTokens,
+  OVER_FOLLOW_UP_SCOPE_HINT,
   REGEX_MAX_LENGTH,
   type DiscoveryBudgetRejection,
   type TurnTokenBudget,
@@ -516,6 +517,8 @@ export function getObjectDetail(
  * only signal that bodies exist but were held back, so the deeper analysis can be offered.
  *
  * @param budget - The calling turn's budget the discovery guard is measured against.
+ * @param followUp - The caller is a follow-up on a presented result: an over-budget scope is
+ *   refused with the edit hint and no `scope_proposal`, since a follow-up never opens an exploration.
  * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `origin` resolves to a
  *   different canonical spelling.
  */
@@ -524,6 +527,7 @@ export function getScopeBundle(
   graph: Graph,
   input: GetScopeBundleInput,
   budget: TurnTokenBudget,
+  followUp: boolean,
   store?: import('../../engine/columnStore').ColumnStore,
   onDebug?: (msg: string) => void,
 ): object {
@@ -583,7 +587,7 @@ export function getScopeBundle(
     walkWithCap('outbound', downstreamDepth!, downstreamDistance);
   }
 
-  const overBudgetScopeReply = (admission: DiscoveryBudgetRejection): ToolRejection => ({
+  const overBudgetScopeReply = (admission: DiscoveryBudgetRejection): ToolRejection => followUp ? { ...admission, hint: OVER_FOLLOW_UP_SCOPE_HINT } : ({
     ...admission,
     detail: {
       ...admission.detail,

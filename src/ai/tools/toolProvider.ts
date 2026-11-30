@@ -361,7 +361,7 @@ class ToolHandler implements ToolServices {
       const parsed = parseToolInput(GetScopeBundleInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
       const sess = this.getSession();
-      const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), parsed.data, this.budget, sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
+      const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), parsed.data, this.budget, this.deriveLmStage(sess).kind === 'completed', sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
       if (parsed.data.include_ddl === undefined && bundle.include_ddl === true) {
         this.logger.debug(`get_scope_bundle include_ddl omitted — auto-attached (origin=${trunc(String(bundle.origin), LOG_TRUNC_JSON)})`);
       }

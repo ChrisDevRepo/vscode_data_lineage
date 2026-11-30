@@ -1275,7 +1275,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       messages,
       system: buildHostStageSystemPrompt('completed', getCtx(state)),
       detectGate: detectGateFromToolResult,
-      detectReroute: (toolName, resultText) => sess.phase.kind === 'exploring' || detectOverBudgetFromResult(toolName, resultText),
+      detectReroute: () => sess.phase.kind === 'exploring',
       detectRefusal: detectRefusalFromToolResult,
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
       proseGate: 'buffer-until-tool',
@@ -1296,7 +1296,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (res.stop === 'gate') return { gate: PendingGateSchema.parse(res.gate), toolAttempt: null, phase: 'gate' };
     if (res.stop === 'refused') return refusedTerminal(res.refusal);
     if (res.stop === 'reroute') {
-      if (sess.phase.kind !== 'exploring') return { executionTrigger: 'discovery_budget', toolAttempt: null, phase: 'sm_entry' };
       const live = sess.stateMachine as NavigationEngine | null;
       return {
         activeHopCount: live ? live.submittedHopCount : state.activeHopCount,
