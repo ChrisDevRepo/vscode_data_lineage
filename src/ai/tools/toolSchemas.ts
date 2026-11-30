@@ -406,9 +406,6 @@ export const GetScopeBundleModelSchema = z.object({
   include_ddl: ScopeIncludeDdlSchema,
 }).strict();
 
-/** Offending control characters a rejection names. */
-const MAX_CONTROL_OFFENDERS = 3;
-
 /** The escape letter and the name of the C0 control characters a JSON escape (`\b`, `\t`, `\f`, `\r`) decodes to. */
 const CONTROL_ESCAPES: Readonly<Record<string, readonly [letter: string, name: string]>> = {
   '\b': ['b', 'BACKSPACE'], '\t': ['t', 'TAB'], '\f': ['f', 'FORM FEED'], '\r': ['r', 'CARRIAGE RETURN'],
@@ -439,24 +436,26 @@ function directlyBefore(chars: readonly string[], index: number): string {
  * beside a correctly escaped `\\text`): it is invisible and models cannot count lines or columns.
  * The quote is bounded to the window around the offender.
  */
-function controlCharacterCheck(allowed: string, hint: string) {
+function controlCharacterCheck(allowed: string, hint: string, accepted: (char: string) => readonly string[], code?: string) {
   return (text: string, ctx: z.RefinementCtx) => {
     const chars = [...text];
     const offenders = chars.flatMap((char, index) => (char < ' ' && !allowed.includes(char) ? [index] : []));
     if (offenders.length === 0) return;
-    const named = offenders.slice(0, MAX_CONTROL_OFFENDERS).map(index => {
+    // Every offender, as sent and as accepted: the same window with the character written the way the check accepts.
+    const named = offenders.map(index => {
       const hex = chars[index].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
-      return `U+${hex} in ${quotedWindow(chars, index)} at character ${index + 1} of ${chars.length}${directlyBefore(chars, index)}`;
+      const write = accepted(chars[index]);
+      const fixed = [...chars.slice(0, index), ...write, ...chars.slice(index + 1)];
+      return `U+${hex} in ${quotedWindow(chars, index)} at character ${index + 1} of ${chars.length}${directlyBefore(chars, index)} -> ${quotedWindow(fixed, Math.max(0, index + write.length - 1))}`;
     });
-    const rest = offenders.length - named.length;
     // Pushed without `continue`: the string's later checks stop (implicit abort) while the object-level
     // checks still run, so one rejection names every fault. `addIssue` always sets `continue`, and an
     // explicit `false` skips even the checks that opt in to run after a fault (`superRefineAll`).
     ctx.issues.push({
       code: 'custom',
       input: text,
-      message: `contains control character${offenders.length > 1 ? 's' : ''} ${named.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}.`,
-      params: { hint },
+      message: `contains control character${offenders.length > 1 ? 's' : ''} ${named.join('; ')}.`,
+      params: { hint, ...(code ? { code } : {}) },
     });
   };
 }
@@ -465,10 +464,19 @@ function controlCharacterCheck(allowed: string, hint: string) {
  * One report text body: a `submit_findings` section field and a `present_result` section text,
  * intro or closing. LF is its only allowed C0 control character.
  */
-const SectionBodySchema = z.string().superRefine(controlCharacterCheck('\n', 'Section text allows only line breaks (\\n) as control characters: indent with spaces, and write each backslash as \\\\ in the JSON string (e.g. \\\\text).'));
+const SectionBodySchema = z.string().superRefine(controlCharacterCheck(
+  '\n',
+  'Each "->" shows the accepted write of its window.',
+  char => (CONTROL_ESCAPES[char] ? ['\\', CONTROL_ESCAPES[char][0]] : [' ']),
+  'control_character',
+));
+
+/** The section field's own statement of that check, so the first reply meets the constraint the recipe's LaTeX runs into. */
+const sectionBody = (recipe: string) => SectionBodySchema.optional()
+  .describe(`Pre-formatted section body for the \`${recipe}\` recipe. In JSON, write each backslash twice and indent with spaces; line breaks are the only control characters.`);
 
 /** One `column_flow` node id: no C0 control character, which no node id holds. */
-const ColumnNodeIdSchema = z.string().superRefine(controlCharacterCheck('', 'A node id holds no control characters: send it exactly as served.'));
+const ColumnNodeIdSchema = z.string().superRefine(controlCharacterCheck('', 'A node id holds no control characters: send it exactly as served.', () => []));
 
 /**
  * One top-level string field per fired `*_capture` template ({@link sectionField}), written per
@@ -476,8 +484,8 @@ const ColumnNodeIdSchema = z.string().superRefine(controlCharacterCheck('', 'A n
  * not keep, so the strict object rejects it as an unknown key.
  */
 const SECTION_FIELDS = {
-  business_section: SectionBodySchema.optional().describe('Pre-formatted section body for the `business_section` recipe.'),
-  technical_section: SectionBodySchema.optional().describe('Pre-formatted section body for the `technical_section` recipe.'),
+  business_section: sectionBody('business_section'),
+  technical_section: sectionBody('technical_section'),
 };
 
 /**
@@ -520,10 +528,6 @@ const NeighborQuestionSchema = z.object({
 const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
   caller_context: z.object({ node: z.string().min(1), col: z.string().min(1) }).strict().optional().describe('For a column-trace function investigation, declare the real current caller output whose contribution its supplied SQL must establish. The caller SQL is supplied at the function hop to bind actual arguments; this declaration creates no column edge or function column.'),
 }).strict();
-
-/** Single source for the `reason` describe text. The served verdicts do not use it. */
-const IGNORED_REASON_DESCRIPTION =
-  'Unused; omit it.';
 
 /** Hard cap on `badge_label`, a schema bound. */
 const SUBMIT_FINDINGS_BADGE_LABEL_MAX = 50;
@@ -613,12 +617,11 @@ const HopFindingBaseSchema = z.object({
     .describe(BADGE_LABEL_DESCRIPTION),
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
   questions: z.array(NeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(QUESTIONS_DESCRIPTION),
-  reason: z.string().optional().describe(IGNORED_REASON_DESCRIPTION),
   // Declared last: a model emits arguments in schema order, so the long prose closes the object.
   ...SECTION_FIELDS,
 }).strict();
 
-const { summary, badge_label, prune_neighbors, reason } = HopFindingBaseSchema.shape;
+const { summary, badge_label, prune_neighbors } = HopFindingBaseSchema.shape;
 
 /**
  * CT form: the BB form plus `column_flow` (served-required — always in the served `required` list,
@@ -628,14 +631,13 @@ const { summary, badge_label, prune_neighbors, reason } = HopFindingBaseSchema.s
  * several thousand characters of section text tends to drop on the longest `analyze` generations.
  */
 const HopFindingCtBaseSchema = HopFindingBaseSchema
-  .omit({ business_section: true, technical_section: true, summary: true, badge_label: true, prune_neighbors: true, questions: true, reason: true })
+  .omit({ business_section: true, technical_section: true, summary: true, badge_label: true, prune_neighbors: true, questions: true })
   .extend({
     column_flow: ColumnFlowSchema,
     summary,
     badge_label,
     prune_neighbors,
     questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
-    reason,
     ...SECTION_FIELDS,
   })
   .strict();
@@ -650,8 +652,7 @@ export type FlatSubmitFindings = z.output<typeof HopFindingBaseSchema> & { colum
 
 /**
  * Enforces the fresh kept shape of one flat `submit_findings` payload. A kept verdict carries
- * `summary` and its section field(s) (and, in CT, `column_flow`); a `reason` sent with it is
- * accepted and dropped by {@link toHopFinding}. `summary` may be empty only when a held draft holds
+ * `summary` and its section field(s) (and, in CT, `column_flow`). `summary` may be empty only when a held draft holds
  * one (`summaryRequired` unset); the engine keeps the held summary. The `summary` check is
  * independent of the verdict, which a held retry omits. A fresh submission names each
  * kept section field it leaves unsent or blank (unlocked, only when it sends none); a wrong-typed
@@ -933,7 +934,7 @@ function internalKeptFindingSchema(
   const angles = classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both;
   const section = z.object({ angle: z.enum(angles), text: z.string() }).strict();
   const flow = hopColumnFlowSchema(hop);
-  return base.omit({ reason: true, business_section: true, technical_section: true }).extend({
+  return base.omit({ business_section: true, technical_section: true }).extend({
     verdict: z.enum(['analyze', 'passthrough']),
     summary: HopFindingBaseSchema.shape.summary.unwrap(),
     sections: z.array(section),
@@ -1550,7 +1551,6 @@ export const SubmitFindingsModelSchema = z.object({
     .refine(value => value.trim().length > 0, 'badge_label must contain non-whitespace text')
     .optional()
     .describe(BADGE_LABEL_DESCRIPTION),
-  reason: z.string().optional().describe(IGNORED_REASON_DESCRIPTION),
   ...SECTION_FIELDS,
 }).strict();
 
