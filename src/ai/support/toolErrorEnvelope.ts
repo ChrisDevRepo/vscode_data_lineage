@@ -321,6 +321,8 @@ export const ISSUES = {
 /** @internal */
 export type IssueCode = keyof typeof ISSUES;
 const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
+/** The codes of a fault only the served schema decides; every other code is a content check. */
+const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(ISSUE_CODES.filter(code => !(Object.values(REJECTION_CODES) as string[]).includes(code)));
 
 /**
  * One independently decidable fault: its dotted path and issue code, with the backend facts it
@@ -753,32 +755,39 @@ function servedType(node: JsonSchemaShape | undefined): string | undefined {
 }
 
 /**
- * A literal value of the schema node, built from the schema and the check facts alone (never a
- * sent value): a value a check accepts at that path (`known`), an enum's or const's first member,
- * the required members of an object, one entry of a list, a boolean, a number (1, else the nearest
- * bound of the node) and a placeholder for free text. A union takes its first branch that gives a value.
+ * A literal value of the schema node that the check facts accept (never a sent value): a value a
+ * check accepts at that path (`known`), the required members of an object, one entry of a list and
+ * a placeholder for free text. Where the served schema is the whole check (`schemaFault`), also an
+ * enum's or const's first member, a boolean and a number (1, else the nearest bound of the node); a
+ * content check may reject those, so beside it a literal the facts do not give leaves the example
+ * `undefined`. A union takes its first branch that gives a value.
  *
  * @param at - The dotted path of the node, for `known`.
  * @param known - The first value a check accepts, by dotted path.
+ * @param schemaFault - Whether the fault is one only the served schema decides.
  */
-function exampleOf(node: JsonSchemaShape, at: string, known: ReadonlyMap<string, string>): unknown {
+function exampleOf(node: JsonSchemaShape, at: string, known: ReadonlyMap<string, string>, schemaFault: boolean): unknown {
   const branches = schemaBranches(unwrapNullable(node)).filter(variant => variant.type !== 'null');
   const target = branches.find(variant => variant.enum?.length || variant.const !== undefined) ?? branches.find(variant => variant.type || variant.properties || variant.items) ?? node;
   const object = objectBranch(target);
   const list = listBranch(target);
   if (!object && !list && known.has(at)) return known.get(at);
-  if (target.enum?.length) return target.enum[0];
-  if (target.const !== undefined) return target.const;
+  if (target.enum?.length) return schemaFault ? target.enum[0] : undefined;
+  if (target.const !== undefined) return schemaFault ? target.const : undefined;
   const child = (key: string | number) => (at ? `${at}.${key}` : String(key));
   if (object) {
     const keys = object.required ?? Object.keys(object.properties!);
-    return Object.fromEntries(keys.map(key => [key, exampleOf(object.properties![key] ?? {}, child(key), known)]));
+    const members = keys.map(key => [key, exampleOf(object.properties![key] ?? {}, child(key), known, schemaFault)] as const);
+    return members.some(([, member]) => member === undefined) ? undefined : Object.fromEntries(members);
   }
-  if (list) return [exampleOf(list.items!, child(0), known)];
+  if (list) {
+    const entry = exampleOf(list.items!, child(0), known, schemaFault);
+    return entry === undefined ? undefined : [entry];
+  }
   const type = servedType(target);
   if (type === 'array') return [];
-  if (type === 'number' || type === 'integer') return Math.min(Math.max(1, target.minimum ?? 1), target.maximum ?? Infinity);
-  if (type === 'boolean') return false;
+  if (type === 'number' || type === 'integer') return schemaFault ? Math.min(Math.max(1, target.minimum ?? 1), target.maximum ?? Infinity) : undefined;
+  if (type === 'boolean') return schemaFault ? false : undefined;
   const bound = target.maxLength === undefined ? '' : `, at most ${target.maxLength} characters`;
   return `<text${bound}>`;
 }
@@ -840,10 +849,12 @@ function acceptedValues(detail: unknown): Map<string, string> {
 }
 
 /**
- * Feedback 3, the example: a value the served schema and the check facts accept at the first
- * faulted pointer, the object an unknown key was sent in or the field a keyword failed (never a
- * sent value). A bare value is shown inside the object around it (the empty object of a call that
- * takes no argument is its own example); an example of free-text placeholders only is not served.
+ * Feedback 3, the example: a value the check facts accept at the first faulted pointer, the
+ * object an unknown key was sent in or the field a keyword failed (never a sent value); for a
+ * schema fault the served schema's own values count as facts, for a content check only the values
+ * its facts give ({@link exampleOf}), and an example one of them cannot fill is not served. A bare
+ * value is shown inside the object around it (the empty object of a call that takes no argument is
+ * its own example); an example of free-text placeholders only is not served.
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  */
@@ -851,15 +862,18 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
   const served = schema?.();
   const known = acceptedValues(rejection.detail);
   for (const { path, code } of levelFaults(rejection)) {
+    const schemaFault = SCHEMA_ISSUE_CODES.has(code);
     const segments = schemaPath(path);
     const start = code === 'unknown_key' && !jsonSchemaNodeAt(served, segments) ? segments.slice(0, -1) : segments;
     // Walk outward only past unshaped containers; a free-text field itself breaks here rather
     // than wrapping unrelated sibling enum/number fields around `<text>`.
     for (let at = start; ; at = at.slice(0, -1)) {
       const node = jsonSchemaNodeAt(served, at);
-      const example = node ? exampleOf(node, at.join('.'), known) : undefined;
+      const example = node ? exampleOf(node, at.join('.'), known, schemaFault) : undefined;
       // The empty object is the real example of a call that takes no argument.
       const noArgument = at.length === 0 && node !== undefined && Object.keys(objectBranch(node)?.properties ?? {}).length === 0;
+      // A container holds the value no fact gives, so no outer one serves it either.
+      if (node && example === undefined) break;
       if (node && (showsShape(example) || noArgument || !carriesValue(example))) {
         if (noArgument || carriesValue(example)) return [`Example for ${jsonPointer(at) || 'the call'}: \`${JSON.stringify(example)}\`.`];
         break;
