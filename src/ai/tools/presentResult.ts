@@ -253,19 +253,21 @@ export function heldSectionsForRepair(sections: PresentResultInput['sections']):
 /**
  * The repair-call sentence a repairable rejection carries, stated once here for every failure: the
  * fields to resend and, when `sections` is among them, how the resend merges under each section's
- * `text` — or, when the held draft has no section, that every section is resent.
+ * `text` — or, when the held draft has no section and no committed report keeps its sections when
+ * they are omitted (`committedKept`), that every section is resent.
  */
 export function presentResultRepairInstruction(
   resendList: readonly PresentResultRepairField[],
   sectionsHeld = true,
   highlightLabelIndexes?: readonly number[],
   sectionTextLeaves?: PresentResultRepairAuthorization['sectionTextLeaves'],
+  committedKept = false,
 ): string {
   const wholeFields = resendList.filter(field => field === 'highlight_groups' && !highlightLabelIndexes);
   return [
     `You may repair the held draft by calling lineage_present_result with only these corrected fields: ${resendList.join(', ')}.`,
     resendList.includes('sections') && !sectionTextLeaves
-      ? (sectionsHeld ? keyedResendRule('sections', 'label', ['text', 'node_ids']) : 'No section is held: resend every section.')
+      ? (sectionsHeld ? keyedResendRule('sections', 'label', ['text', 'node_ids']) : committedKept ? '' : 'No section is held: resend every section.')
       : '',
     highlightLabelIndexes
       ? `Repair only the overlong highlight label${highlightLabelIndexes.length === 1 ? '' : 's'}: highlight_groups accepts {index, label} for zero-based ${highlightLabelIndexes.join(', ')}. Replace each rejected label with only its short shared role or status, ending before any dash, colon, example or member list. Leave generous headroom below the served maxLength rather than trimming to its edge. Every color, node_ids list, other label and group position stays held.`
@@ -412,7 +414,7 @@ export function holdRejectedPresentResult(
   const unheld = unkeptPointers.length > 0 && !hasLeafRepair
     ? ` ${unkeptPointers.join(', ')} ${unkeptPointers.length > 1 ? 'were' : 'was'} not held: the committed report has no body for ${unkeptPointers.length > 1 ? 'them' : 'it'}. Send full section text, or omit sections to keep the committed report.`
     : '';
-  return `${heldDescription}${unheld} ${presentResultRepairInstruction(fields, passedSections.length > 0, highlightLabelIndexes, sectionTextLeaves)}`;
+  return `${heldDescription}${unheld} ${presentResultRepairInstruction(fields, passedSections.length > 0, highlightLabelIndexes, sectionTextLeaves, committed !== null)}`;
 }
 
 type PresentNote = NonNullable<PresentResultInput['notes']>[number];

@@ -63,7 +63,11 @@ export function executeSubmitFindings(input: unknown, s: ToolServices): string {
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: canonicalInput, schema });
         const routes = engine.submissionRouteFaults(canonicalInput);
-        const rejection = routes.length > 0 ? combineToolRejections([schemaFault, engine.routeRejection(routes)]) : schemaFault;
+        // A sent focus_node_id the schema passed is checked as the engine checks it: one rejection names every fault.
+        const sentFocus = (canonicalInput as { focus_node_id?: unknown } | null)?.focus_node_id;
+        const focus = typeof sentFocus === 'string' && !(schemaFault.issuePaths ?? []).some(path => path.split('.')[0] === 'focus_node_id')
+          ? engine.checkFocusNodeId(sentFocus) : undefined;
+        const rejection = combineToolRejections([schemaFault, ...(focus && !focus.ok ? [focus.error] : []), ...(routes.length > 0 ? [engine.routeRejection(routes)] : [])]);
         const held = engine.holdRejectedSubmission(canonicalInput, rejection.issuePaths ?? []);
         if (held) {
           rejection.hint = [zodFieldRepairHint(parsed.error, canonicalInput, schema), ...routeDirectives(routes)].filter(Boolean).join(' ');

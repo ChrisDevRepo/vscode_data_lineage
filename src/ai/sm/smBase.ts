@@ -2864,6 +2864,35 @@ export class NavigationEngine {
   }
 
   /**
+   * Checks a submitted `focus_node_id`: it names an object of the loaded model and that object is
+   * the current focus. The one focus check of a submission, run by the engine after the shape check
+   * and by the handler beside the served schema's faults.
+   */
+  public checkFocusNodeId(rawFocusId: string): { readonly ok: true; readonly focusId: string } | { readonly ok: false; readonly error: ToolRejection } {
+    const focusId = resolveModelNodeId(rawFocusId, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(rawFocusId);
+    if (!focusId || !this.nodeMap.has(focusId)) {
+      return { ok: false, error: makeRejection({
+        code: REJECTION_CODES.invalidInput,
+        reason: '/focus_node_id: not an object of the loaded model.',
+        hint: activeSubmitFindingsRecoveryHint(this.currentFocusNodeId ?? undefined),
+        issuePaths: ['focus_node_id'],
+        ...(this.currentFocusNodeId ? { detail: [{ path: 'focus_node_id', available_routes: [this.currentFocusNodeId] }] } : {}),
+      }) };
+    }
+    if (focusId !== this.currentFocusNodeId) {
+      const expected = this.currentFocusNodeId ?? '';
+      return { ok: false, error: makeRejection({
+        code: REJECTION_CODES.focusNodeIdMismatch,
+        reason: `focus_node_id names \`${focusId}\`; the current object is \`${expected}\`.`,
+        hint: `Resend with focus_node_id \`${expected}\`.`,
+        issuePaths: ['focus_node_id'],
+        detail: { expected, got: focusId },
+      }) };
+    }
+    return { ok: true, focusId };
+  }
+
+  /**
    * Processes the findings of a completed hop and adjusts the agenda. A kept verdict
    * (`analyze`/`passthrough`) enqueues every open, admitted neighbour the payload did not name in
    * `prune_neighbors`; `questions` attach a check to one neighbour's queued hop; pruned neighbours
@@ -2926,27 +2955,9 @@ export class NavigationEngine {
     }
     try {
       const routeOutcomes: RouteOutcome[] = [];
-      const rawFocusId = params.focus_node_id;
-      const focusId = resolveModelNodeId(rawFocusId, this.nodeMap, this.model.identifierCaseSensitive) ?? (rawFocusId === undefined ? undefined : this.identifierKey(rawFocusId));
-      if (!focusId || !this.nodeMap.has(focusId)) {
-        return combineToolRejections([...faults(), makeRejection({
-          code: REJECTION_CODES.invalidInput,
-          reason: '/focus_node_id: not an object of the loaded model.',
-          hint: activeSubmitFindingsRecoveryHint(this.currentFocusNodeId ?? undefined),
-          issuePaths: ['focus_node_id'],
-          ...(this.currentFocusNodeId ? { detail: [{ path: 'focus_node_id', available_routes: [this.currentFocusNodeId] }] } : {}),
-        })]);
-      }
-      if (focusId !== this.currentFocusNodeId) {
-        const expected = this.currentFocusNodeId ?? '';
-        return combineToolRejections([...faults(), makeRejection({
-          code: REJECTION_CODES.focusNodeIdMismatch,
-          reason: `focus_node_id names \`${focusId}\`; the current object is \`${expected}\`.`,
-          hint: `Resend the same call with focus_node_id \`${expected}\`.`,
-          issuePaths: ['focus_node_id'],
-          detail: { expected, got: focusId },
-        })]);
-      }
+      const focus = this.checkFocusNodeId(params.focus_node_id);
+      if (!focus.ok) return combineToolRejections([...faults(), focus.error]);
+      const focusId = focus.focusId;
       const finding: HopFindingKept = params;
       const acceptedNids = new Set<string>();
       const scopeAddNids = new Set<string>();

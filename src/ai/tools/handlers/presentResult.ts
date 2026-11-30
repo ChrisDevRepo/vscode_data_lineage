@@ -248,6 +248,24 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
   });
 }
 
+/**
+ * The faults of a rejected call that need no valid call: its unknown evidence references and node
+ * ids (graph edits when `graphEdits`, else they were checked as edits). They join the first fault
+ * found, so one rejection names every fault.
+ */
+function callFaults(input: unknown, s: ToolServices, sess: AiSession, stage: PresentResultStage, graphEdits = stage === 'completed'): ToolRejection[] {
+  return [rawEvidenceRejection(input, sess), rawNodeIdRejection(input, s, sess, stage, graphEdits)]
+    .filter((fault): fault is ToolRejection => fault !== undefined);
+}
+
+/** The top-level fields the faults name. */
+function faultFields(faults: readonly Pick<ToolRejection, 'issuePaths'>[]): Set<string> {
+  return new Set(faults.flatMap(fault => fault.issuePaths ?? []).map(path => path.split('.')[0]!));
+}
+
+/** Every field a held-draft repair may ask to resend, in the stage schema's order. */
+const REPAIRABLE_FIELDS: readonly PresentResultRepairField[] = [...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS];
+
 /** Builds and persists the final lineage presentation for the active turn. */
 export async function executePresentResult(input: unknown, s: ToolServices): Promise<string> {
     try {
@@ -276,9 +294,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       const parsed = schema.safeParse(input);
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
-        const others = [rawEvidenceRejection(input, sess), rawNodeIdRejection(input, s, sess, presentResultStage)]
-          .filter((fault): fault is ToolRejection => fault !== undefined);
-        const rejection = others.length > 0 ? combineToolRejections([schemaFault, ...others]) : schemaFault;
+        const rejection = combineToolRejections([schemaFault, ...callFaults(input, s, sess, presentResultStage)]);
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, rejection.issuePaths ?? [], retainableSections, presentResultStage === 'completed');
         const authorization = sess.presentResultRepairDraft.getAuthorization();
         const held = sess.presentResultRepairDraft.get();
@@ -286,11 +302,10 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           // A key the served schema lacks is no field to send.
           const served = new Set(Object.keys((toModelJsonSchema(schema) as { properties?: object }).properties ?? {}));
           const failedKeySet = new Set((rejection.issuePaths ?? []).map(path => path.split('.')[0]).filter(key => served.has(key)));
-          const repairableFields: readonly PresentResultRepairField[] = [...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS];
           const graphEditSet = new Set<string>(PRESENT_RESULT_GRAPH_EDIT_FIELDS);
           const retryFields = repair
             ? authorization.fields
-            : repairableFields.filter(field => failedKeySet.has(field)
+            : REPAIRABLE_FIELDS.filter(field => failedKeySet.has(field)
               || (authorization.fields.includes(field) && (field === 'sections'
                 ? (!retainableSections && (authorization.sectionOrder ? (held.sections?.length ?? 0) < authorization.sectionOrder.length : !(held.sections?.length)))
                 : graphEditSet.has(field) || held[field] === undefined)));
@@ -303,7 +318,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           rejection.hint = [
             zodFieldRepairHint(parsed.error, input, schema),
             repair ?? presentResultRepairInstruction(retryFields,
-              (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, authorization.sectionTextLeaves),
+              (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, authorization.sectionTextLeaves, retainableSections !== null),
           ].filter(Boolean).join(' ');
         }
         return reject(rejection);
@@ -313,6 +328,17 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       const held = sess.presentResultRepairDraft.get();
       const authorization = sess.presentResultRepairDraft.getAuthorization();
       let presentInput: PresentResultInput;
+      /**
+       * Under a held draft the retry owes every field the rejection names, so no feedback calls a
+       * field required that the repair does not ask for. The held draft is unchanged.
+       */
+      const oweFailedFields = (faults: readonly Pick<ToolRejection, 'issuePaths'>[]): readonly PresentResultRepairField[] => {
+        if (!held || !authorization) return [];
+        const failed = faultFields(faults);
+        const fields = [...authorization.fields, ...REPAIRABLE_FIELDS.filter(field => failed.has(field) && !authorization.fields.includes(field))];
+        sess.presentResultRepairDraft.hold(held, { ...authorization, fields });
+        return fields;
+      };
       if (held && authorization) {
         const patch = input as PresentResultRepairPatch;
         const textlessNewLabels = leaves.sectionTextLeaves
@@ -322,33 +348,42 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             (patch.sections ?? []) as Parameters<typeof findTextlessNewSectionLabels>[1],
           );
         if (textlessNewLabels.length > 0) {
-          return reject(makeRejection({
+          // The call's id faults are named with it, and the retry owes every field it names.
+          const others = callFaults(input, s, sess, presentResultStage);
+          const fields = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
+          return reject(combineToolRejections([makeRejection({
             code: REJECTION_CODES.validation,
             reason: `sections[] names label(s) not on file with no text: ${quoteIds(textlessNewLabels)}.`,
             hint: [
               `To fix: add text: under the offending label, or move its node_ids into an exact held label. Nothing from the rejected call was stored.`,
-              presentResultRepairInstruction(authorization.fields,
-                (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes),
+              presentResultRepairInstruction(fields,
+                (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, undefined, retainableSections !== null),
             ].join(' '),
             issuePaths: ['sections'],
-          }));
+          }), ...others]));
         }
         presentInput = mergePresentResultRepairPatch(held, patch, { ...authorization, highlightLabelIndexes: leaves.highlightLabelIndexes, sectionTextLeaves: leaves.sectionTextLeaves }, model.identifierCaseSensitive);
         const merged = presentInput.sections === undefined && retainableSections
           ? { success: true as const }
           : MergedSectionsSchema.safeParse({ sections: presentInput.sections });
         if (!merged.success) {
-          const owed = new Set<string>(['sections', ...authorization.fields.filter(field => presentInput[field] === undefined)]);
-          const fields = PRESENT_RESULT_REPAIR_FIELDS.filter(field => owed.has(field));
-          const sectionsHeld = (presentInput.sections?.length ?? 0) > 0;
-          const sectionTextLeaves = sectionsHeld
+          // The call's id faults are named with it; a field that failed is owed, not held (a
+          // leaf-repaired sections list stays held, its failed leaves named).
+          const others = callFaults(input, s, sess, presentResultStage);
+          const failed = faultFields(others);
+          const owed = new Set<string>(['sections', ...failed, ...authorization.fields.filter(field => presentInput[field] === undefined)]);
+          const fields = REPAIRABLE_FIELDS.filter(field => owed.has(field));
+          const sectionTextLeaves = (presentInput.sections?.length ?? 0) > 0
             ? sectionTextLeavesFromIssues(merged.error.issues)
             : undefined;
-          sess.presentResultRepairDraft.hold(presentInput, { fields, ...(sectionTextLeaves ? { sectionTextLeaves } : {}) });
-          return reject(rejectionFromZodError(merged.error, {
+          const draft = { ...presentInput };
+          for (const field of failed) if (field !== 'sections' || !sectionTextLeaves) delete draft[field as keyof PresentResultInput];
+          const sectionsHeld = (draft.sections?.length ?? 0) > 0;
+          sess.presentResultRepairDraft.hold(draft, { fields, ...(sectionTextLeaves ? { sectionTextLeaves } : {}) });
+          return reject(combineToolRejections([rejectionFromZodError(merged.error, {
             code: REJECTION_CODES.validation,
-            hint: presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves),
-          }));
+            hint: presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves, retainableSections !== null),
+          }), ...others]));
         }
       } else {
         presentInput = input as PresentResultInput;
@@ -463,9 +498,23 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         }
       }
 
+      const graphEditFaults = (): ToolRejection[] => graphEditViolations.map(violation => makeRejection({
+        code: REJECTION_CODES.validation,
+        reason: violation.messages.join('\n'),
+        ...(violation.hint ? { hint: violation.hint } : {}),
+        issuePaths: [...violation.paths],
+        ...(violation.checks ? { detail: [...violation.checks] } : {}),
+      }));
+      /** A fault found after the graph edits joins the call's id faults in one rejection. */
+      const rejectWithCallFaults = (fault: ToolRejection): string => {
+        const faults = [fault, ...callFaults(presentInput, s, sess, presentResultStage, false), ...graphEditFaults()];
+        oweFailedFields(faults);
+        return reject(combineToolRejections(faults));
+      };
+
       if (resultGraph.originNodeId) {
         if (!resolvedNodeIds.includes(resultGraph.originNodeId)) {
-          return reject(makeRejection({
+          return rejectWithCallFaults(makeRejection({
             code: REJECTION_CODES.validation,
             reason: `Closed-graph invariant failed: origin \`${resultGraph.originNodeId}\` is missing from the result view.`,
             hint: 'Keep the starting node in the view; remove it from prune_node_ids.',
@@ -474,7 +523,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         }
         const disconnected = findDisconnectedViewNodes(resolvedNodeIds, resolvedEdges, resultGraph.originNodeId);
         if (disconnected.length > 0) {
-          return reject(makeRejection({
+          return rejectWithCallFaults(makeRejection({
             code: REJECTION_CODES.validation,
             reason: `Closed-graph invariant failed: ${quoteIds(disconnected)} ${disconnected.length === 1 ? 'is' : 'are'} disconnected from origin \`${resultGraph.originNodeId}\`.`,
             hint: 'Adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.',
@@ -493,7 +542,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (retainableSections) {
         const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
         if (retained.unknownLabels.length > 0) {
-          return reject(makeRejection({
+          return rejectWithCallFaults(makeRejection({
             code: REJECTION_CODES.validation,
             reason: `sections[] asks to keep text for ${quoteIds(retained.unknownLabels)}, which the committed report has no body for.`,
             hint: `Send that section with its own text, or use a label from the committed report: ${quoteIds(retainableSections.map(sec => sec.label))}.`,
@@ -519,18 +568,10 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             ...authorization.fields.filter(field => presentInput[field] === undefined),
           ]);
           // The node-id faults of the draft join the schema faults: no fault waits for the next reply.
-          const idFaults = [
-            rawNodeIdRejection(presentInput, s, sess, presentResultStage, false),
-            ...graphEditViolations.map(violation => makeRejection({
-              code: REJECTION_CODES.validation,
-              reason: violation.messages.join('\n'),
-              ...(violation.hint ? { hint: violation.hint } : {}),
-              issuePaths: [...violation.paths],
-              ...(violation.checks ? { detail: [...violation.checks] } : {}),
-            })),
-          ].filter((fault): fault is ToolRejection => fault !== undefined);
-          for (const fault of idFaults) for (const path of fault.issuePaths ?? []) owed.add(path.split('.')[0]!);
-          const fields: PresentResultRepairField[] = [...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS].filter(field => owed.has(field));
+          const idFaults = [rawNodeIdRejection(presentInput, s, sess, presentResultStage, false), ...graphEditFaults()]
+            .filter((fault): fault is ToolRejection => fault !== undefined);
+          for (const field of faultFields(idFaults)) owed.add(field);
+          const fields = REPAIRABLE_FIELDS.filter(field => owed.has(field));
           const sectionsHeld = (presentInput.sections?.length ?? 0) > 0;
           const sectionTextLeaves = sectionsHeld ? sectionTextLeavesFromIssues(fullStage.error.issues) : undefined;
           sess.presentResultRepairDraft.hold(heldDraft(), {
@@ -543,7 +584,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             schema: stageSchema,
             hint: [
               zodFieldRepairHint(fullStage.error, presentInput, stageSchema),
-              presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves),
+              presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves, retainableSections !== null),
             ].filter(Boolean).join(' '),
           });
           return reject(idFaults.length > 0 ? combineToolRejections([schemaFault, ...idFaults]) : schemaFault);

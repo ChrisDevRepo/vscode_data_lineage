@@ -9,6 +9,7 @@ import {
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
 import { jsonPointer, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { toModelJsonSchema } from './jsonSchema';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
 import type { HeldSubmissionParts, HopFinding, HopFindingKept, HopSubmission } from '../sm/smTypes';
@@ -1399,7 +1400,8 @@ function indexedLeafList<T extends z.ZodType<{ index: number }>>(entries: readon
  * Builds the strict provider/runtime patch schema for a held-draft repair. Every field of the
  * stage stays sendable and replaces the held value, so extra fields are merged, not refused; the
  * authorized fields are those the patch owes.
- * A sole authorized field is `required`; with several, a `superRefine` rejects a patch naming none
+ * A sole authorized field is `required`, and so is every authorized field the stage schema
+ * requires and a failed graph edit; with several, a `superRefine` rejects a patch naming none
  * (only `is_update`, or nothing) with one issue per authorized field, so `issuePaths` names the
  * whole set. The presentation handler admits raw arguments against this live schema; ports only
  * decode transport arguments.
@@ -1466,14 +1468,17 @@ export function presentResultRepairPatchSchemaForFields(
         .describe(`Correct only rejected text leaves on held sections: ${sectionLeaves.map(leaf => `${leaf.index} (${leaf.fields.join(' + ')})`).join(', ')}. Node links, other text and order remain held.`),
     });
   }
+  const stageRequired = new Set((toModelJsonSchema(presentResultSchemaForPhase(graphEdits ? 'completed' : 'synthesis', null, retainable)) as { required?: string[] }).required);
   const requiredFields = labelIndexes || sectionLeaves
     ? keys
     // A committed report keeps its sections when the repair omits them, so a lone `sections` field
-    // stays optional, while unheld required scalars (`name`, `summary`) and a failed graph edit,
-    // which nothing else asks for again, always stay required.
+    // stays optional, while an owed field the stage requires (the final check raises its absence;
+    // held sections or a committed report supply `sections`) and a failed graph edit, which nothing
+    // else asks for again, always stay required.
     : [...new Set([
         ...(keys.length === 1 && !(retainable && keys[0] === 'sections') ? keys : []),
-        ...keys.filter(key => key === 'name' || key === 'summary' || (PRESENT_RESULT_GRAPH_EDIT_FIELDS as readonly string[]).includes(key)),
+        ...keys.filter(key => (stageRequired.has(key) && !(key === 'sections' && (retainable || sectionsHeld)))
+          || (PRESENT_RESULT_GRAPH_EDIT_FIELDS as readonly string[]).includes(key)),
       ])];
   const declared = requiredFields.length > 0
     ? staged.required(Object.fromEntries(requiredFields.map(key => [key, true])) as Record<string, true>)

@@ -1232,6 +1232,13 @@ export function unsentRequiredFields(schema: () => z.ZodType | undefined, input:
   return (jsonSchemaNodeAt(schema(), [])?.required ?? []).filter(field => sent[field] === undefined);
 }
 
+/** Whether the served top-level `field` is a list with no `minItems`: `[]` is a valid value. */
+export function acceptsEmptyList(schema: () => z.ZodType | undefined, field: string): boolean {
+  const node = jsonSchemaNodeAt(schema(), [field]);
+  const list = node && listBranch(node);
+  return list !== undefined && !list.minItems;
+}
+
 /** The JSON Schema node `path` addresses in `schema`; `undefined` if the path leaves the schema. */
 function jsonSchemaNodeAt(schema: z.ZodType | undefined, path: readonly PropertyKey[]): JsonSchemaShape | undefined {
   if (!schema) return undefined;

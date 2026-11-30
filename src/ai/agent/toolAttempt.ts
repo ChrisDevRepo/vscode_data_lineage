@@ -58,6 +58,7 @@ import {
   stepExit,
   isServedField,
   isServedList,
+  acceptsEmptyList,
   type FeedbackContext,
   jsonPointer,
   unsentRequiredFields,
@@ -867,7 +868,7 @@ function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?
   const wholeList = held ? undefined : wholeListClause(rejection.issuePaths ?? [], failed, call.schema);
   const heldLabels = held?.sections.map(({ label }) => `"${label}"`).join(', ');
   const faults = [rejection.reason, ...renderFaults(rejection, call.schema)];
-  const after = [...(heldLabels ? [`Held sections: ${heldLabels}.`] : []), ...resendRule(failed, rejection.held ?? [], held !== undefined, wholeList)];
+  const after = [...(heldLabels ? [`Held sections: ${heldLabels}.`] : []), ...resendRule(failed, rejection.held ?? [], held !== undefined, wholeList, call.schema)];
   const hint = rejection.hint ? [rejection.hint] : [];
   if (level === 1) return [...faults, ...hint, ...after].join('\n');
   const stated = [...faults, ...hint, ...after].join('\n');
@@ -959,18 +960,23 @@ export const NOTHING_HELD = 'Nothing is held';
 
 /**
  * The resend rule by JSON Pointer, from the held state only: with no held field and no held report
- * draft, the full call is resent with the failed fields corrected; otherwise the failed fields are
- * required and the held ones (a held draft's restored fields) may be omitted or resent, a clause
- * with no field left out. A failed list without a keyed resend rule is resent whole: one sentence
- * with the rest of the rule.
+ * draft, the full call is resent with the failed fields corrected; otherwise the fields the served
+ * retry schema requires are required, this call's failed ones first (a list served without
+ * `minItems` may be resent empty), and the held ones (a held draft's restored fields) may be
+ * omitted or resent. A failed list without a keyed resend rule is resent whole: one sentence with
+ * the rest of the rule.
  */
-function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined): string[] {
+function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined): string[] {
   if (held.length === 0 && !heldDraft) {
     return failed.length > 0 ? [`${NOTHING_HELD}: resend the full call with ${failed.join(', ')} corrected${wholeList ? `; ${wholeList}` : ''}.`] : [];
   }
   const kept = held.filter(pointer => !failed.includes(pointer));
+  const served = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : failed;
+  const required = [...failed.filter(pointer => served.includes(pointer)), ...served.filter(pointer => !failed.includes(pointer))];
+  const empty = schema ? required.filter(pointer => acceptsEmptyList(schema, pointer.slice(1))) : [];
   const clauses = [
-    ...(failed.length > 0 ? [`failed fields are required: ${failed.join(', ')}`] : []),
+    ...(required.length > 0 ? [`required fields: ${required.join(', ')}`] : []),
+    ...(empty.length > 0 ? [`an empty list [] is a valid resend for ${empty.join(', ')}`] : []),
     ...(kept.length > 0 ? [`held fields may be omitted or resent: ${kept.join(', ')}`] : []),
     ...(wholeList ? [wholeList] : []),
   ].join('; ');
