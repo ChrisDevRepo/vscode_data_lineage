@@ -822,33 +822,6 @@ export class NavigationEngine {
   }
 
   /**
-   * The rejection of a kept submission that stays empty after the held merge: no summary, and with
-   * no draft held no sections either. Empty sections with an authored summary pass: a revisit
-   * credits archived angles.
-   */
-  private emptyContentRejection(merged: HopSubmission): ToolRejection | null {
-    if (merged.summary.trim()) return null;
-    if (merged.sections.length === 0 && this.heldFindingFocus === null) {
-      return makeRejection({
-        code: REJECTION_CODES.missingField,
-        reason: 'No section field is filled and no draft is held for this node.',
-        hint: 'Send the required section field(s) and a non-empty /summary.',
-      });
-    }
-    return this.withRecordedHeld(this.emptySummaryRejection());
-  }
-
-  /** A kept verdict whose summary is empty with no held summary to restore. */
-  private emptySummaryRejection(): ToolRejection {
-    return makeRejection({
-      code: REJECTION_CODES.missingField,
-      reason: '/summary is empty.',
-      hint: 'Send /summary: one sentence on what this node does to the data and hands on.',
-      issuePaths: ['summary'],
-    });
-  }
-
-  /**
    * Holds the valid parts of a rejected `submit_findings` call, merged over a held draft of the
    * same focus, so {@link applyHeldContent} restores them on the retry.
    *
@@ -909,12 +882,12 @@ export class NavigationEngine {
   /**
    * Holds repair content under the exact dispatched contract that authorized it. `failed` keeps the
    * schema fields once each: a field named by several paths counts once, an unknown key is no
-   * field a retry resends.
+   * field a retry resends. A draft that holds no summary fails `summary`: the retry sends it.
    */
   private holdFinding(finding: HopFindingKept, failed: readonly string[]): void {
     if (!this.currentFocusNodeId) return;
     this.heldFindingDraft.hold(structuredClone(finding), {
-      failed: this.heldSchemaFields.filter(field => failed.includes(field)),
+      failed: this.heldSchemaFields.filter(field => failed.includes(field) || (field === 'summary' && !finding.summary.trim())),
       focusId: this.currentFocusNodeId,
       hop: this.hopCount,
       mode: this.currentAnalysisMode,
@@ -2928,8 +2901,6 @@ export class NavigationEngine {
       if (routes.length === 0) return shape.error;
       return combineToolRejections([shape.error, this.routeRejection(routes)]);
     }
-    const empty = this.emptyContentRejection(shape.data);
-    if (empty) return empty;
     params = shape.data;
     // Independent faults collect into one rejection; a focus or caller fault leaves routes unchecked.
     const classViolation = validateSectionsAgainstClassification(params.sections,

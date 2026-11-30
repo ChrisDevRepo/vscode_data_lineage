@@ -433,7 +433,8 @@ function directlyBefore(chars: readonly string[], index: number): string {
 
 /**
  * The control-character check of a model-written string: a C0 control character outside `allowed`, such as
- * the TAB a single JSON backslash makes of `\text`, rejects the field and stops its further checks.
+ * the TAB a single JSON backslash makes of `\text`, rejects the field and stops its further checks,
+ * not the checks of the object around it.
  * An offender is located by the text around it in its canonical JSON escape (a TAB shows as `\t`
  * beside a correctly escaped `\\text`): it is invisible and models cannot count lines or columns.
  * The quote is bounded to the window around the offender.
@@ -448,9 +449,12 @@ function controlCharacterCheck(allowed: string, hint: string) {
       return `U+${hex} in ${quotedWindow(chars, index)} at character ${index + 1} of ${chars.length}${directlyBefore(chars, index)}`;
     });
     const rest = offenders.length - named.length;
-    ctx.addIssue({
+    // Pushed without `continue`: the string's later checks stop (implicit abort) while the object-level
+    // checks still run, so one rejection names every fault. `addIssue` always sets `continue`, and an
+    // explicit `false` skips even the checks that opt in to run after a fault (`superRefineAll`).
+    ctx.issues.push({
       code: 'custom',
-      continue: false,
+      input: text,
       message: `contains control character${offenders.length > 1 ? 's' : ''} ${named.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}.`,
       params: { hint },
     });
@@ -648,25 +652,29 @@ export type FlatSubmitFindings = z.output<typeof HopFindingBaseSchema> & { colum
  * Enforces the fresh kept shape of one flat `submit_findings` payload. A kept verdict carries
  * `summary` and its section field(s) (and, in CT, `column_flow`); a `reason` sent with it is
  * accepted and dropped by {@link toHopFinding}. `summary` may be empty only when a held draft holds
- * one (`summaryRequired` unset); the engine keeps the held summary. A fresh submission names each
+ * one (`summaryRequired` unset); the engine keeps the held summary. The `summary` check is
+ * independent of the verdict, which a held retry omits. A fresh submission names each
  * kept section field it leaves unsent or blank (unlocked, only when it sends none); a wrong-typed
  * field is its own type fault. An invalid or missing `verdict` is reported once by its own enum
- * issue and skips verdict-dependent checks. Each fault is one issue on its own path.
+ * issue and skips the section checks. Each fault is one issue on its own path.
  */
 function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementCtx, fresh: boolean, classification?: ClassificationValue, summaryRequired = fresh): void {
-  if (typeof value !== 'object' || value === null || !HopVerdictSchema.safeParse(value.verdict).success) return;
-  const kept = (classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both).map(sectionField);
-  const unsent = kept.filter(field => value[field] === undefined || (typeof value[field] === 'string' && value[field].trim() === ''));
-  if (fresh && (classification || unsent.length === kept.length)) {
-    for (const field of unsent) {
-      ctx.addIssue({ code: 'custom', path: [field], message: `required with verdict ${value.verdict}.`, params: { hint: `Send ${field}.` } });
+  if (typeof value !== 'object' || value === null) return;
+  const verdictSent = HopVerdictSchema.safeParse(value.verdict).success;
+  if (verdictSent) {
+    const kept = (classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both).map(sectionField);
+    const unsent = kept.filter(field => value[field] === undefined || (typeof value[field] === 'string' && value[field].trim() === ''));
+    if (fresh && (classification || unsent.length === kept.length)) {
+      for (const field of unsent) {
+        ctx.addIssue({ code: 'custom', path: [field], message: `required with verdict ${value.verdict}.`, params: { hint: `Send ${field}.` } });
+      }
     }
   }
   if (summaryRequired && (value.summary === undefined || (typeof value.summary === 'string' && value.summary.trim() === ''))) {
     ctx.addIssue({
       code: 'custom',
       path: ['summary'],
-      message: `required with verdict ${value.verdict}.`,
+      message: `required${verdictSent ? ` with verdict ${value.verdict}` : ''}.`,
       params: { hint: 'Send summary: one sentence on what this node does to the data and hands on.' },
     });
   }
