@@ -6,17 +6,14 @@ import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { countTokens } from '../../../src/ai/support/tokenCount';
 import { StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
-import type { VscodeLmModelEntry } from '../../../src/ai/providers/modelEntries';
 import { createVscodeLmChat, loadLmCatalog, onLmModelsChanged, preferredStartModel, VscodeLmChatModel } from '../../../src/ai/providers/vscodeLmTransport';
 
 /**
  * `VscodeLmChatModel` against a mocked `vscode.lm` model, alone and under the port: the message and
- * part mapping, the tool mode, `modelOptions`, usage, error and cancellation mapping, and the
+ * part mapping, the tool mode, usage, error and cancellation mapping, and the
  * structured-output round trip through the port's forced synthetic tool. No real language model is
  * called.
  */
-const ENTRY: VscodeLmModelEntry = { id: 'e', name: 'Entry', apiType: 'vscode-lm', selector: { vendor: 'v' }, forcedToolChoice: true, requestBody: { temperature: 0.1, top_p: 1 }, maxOutputTokens: 500 };
-const LIVE_ENTRY: VscodeLmModelEntry = { id: 'lm:v/m', name: 'M', apiType: 'vscode-lm', selector: {}, forcedToolChoice: true };
 const tools: Array<{ name: string; description: string; inputSchema: z.ZodType }> = [{ name: 'lineage_search', description: 'd', inputSchema: z.object({ q: z.string() }) }];
 
 type Part = vscode.LanguageModelTextPart | vscode.LanguageModelToolCallPart | { mimeType: string; data: Uint8Array } | { value: string };
@@ -37,9 +34,9 @@ function fakeModel(reply: (token: vscode.CancellationToken) => AsyncIterable<Par
 
 const replying = (...parts: Part[]) => () => (async function* () { for (const part of parts) yield part; })();
 
-function portOver(reply: (token: vscode.CancellationToken) => AsyncIterable<Part>, entry: VscodeLmModelEntry = ENTRY, wires?: WireRecord[]) {
+function portOver(reply: (token: vscode.CancellationToken) => AsyncIterable<Part>, wires?: WireRecord[]) {
   const fake = fakeModel(reply);
-  const port = new ProviderModelPort(createVscodeLmChat(entry, fake.model), wires ? { wireLog: (record) => { wires.push(record); }, requestId: 'r' } : {});
+  const port = new ProviderModelPort(createVscodeLmChat(fake.model), wires ? { wireLog: (record) => { wires.push(record); }, requestId: 'r' } : {});
   return { ...fake, port };
 }
 
@@ -99,7 +96,7 @@ describe('VscodeLmChatModel stream mapping', () => {
         new vscode.LanguageModelToolCallPart('c1', 'lineage_search', { q: 'x' }),
         { mimeType: 'usage', data: usage }, { value: 'reasoning' },
       ),
-      ENTRY, wires,
+      wires,
     );
     const deltas: string[] = [];
     const result = await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 't', onTextDelta: (delta) => deltas.push(delta) });
@@ -129,32 +126,21 @@ describe('VscodeLmChatModel tool mode', () => {
 
     const claude = fakeModel(replying(new vscode.LanguageModelTextPart('x')));
     claude.raw.family = 'claude-sonnet-4';
-    const claudePort = new ProviderModelPort(createVscodeLmChat(LIVE_ENTRY, claude.model), {});
+    const claudePort = new ProviderModelPort(createVscodeLmChat(claude.model), {});
     await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: 'required', phase: 't' });
     expect(claude.sent[0].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
     await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: { type: 'tool', toolName: 'lineage_search' }, phase: 't' });
     expect(claude.sent[1].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto, tools: [{ name: 'lineage_search' }] });
   });
 
-  it('sends Auto and records toolMode 1 for a forced choice whatever forcedToolChoice says', async () => {
+  it('sends Auto and records toolMode 1 for a forced choice', async () => {
     const two = [...tools, { name: 'other', description: 'd', inputSchema: z.object({}) }];
-    const runWith = async (forcedToolChoice: boolean, choice: Parameters<ProviderModelPort['generateToolTurn']>[0]['toolChoice']) => {
-      const wires: WireRecord[] = [];
-      const { port, sent } = portOver(
-        replying(new vscode.LanguageModelTextPart('x')),
-        { ...ENTRY, forcedToolChoice },
-        wires,
-      );
-      await port.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: choice, phase: 't' });
-      return { options: sent[0].options, wireRequest: wires.find((record) => record.type === 'wire-request') };
-    };
-
     for (const choice of ['required', { type: 'tool', toolName: 'lineage_search' }] as const) {
-      for (const forcedToolChoice of [false, true]) {
-        const run = await runWith(forcedToolChoice, choice);
-        expect(run.options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
-        expect(run.wireRequest).toMatchObject({ toolMode: 1 });
-      }
+      const wires: WireRecord[] = [];
+      const { port, sent } = portOver(replying(new vscode.LanguageModelTextPart('x')), wires);
+      await port.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: choice, phase: 't' });
+      expect(sent[0].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
+      expect(wires.find((record) => record.type === 'wire-request')).toMatchObject({ toolMode: 1 });
     }
   });
 
@@ -182,18 +168,10 @@ describe('VscodeLmChatModel structured output', () => {
   });
 });
 
-describe('VscodeLmChatModel modelOptions', () => {
-  it('sends requestBody plus max_tokens, and the wire body equals what was sent', async () => {
+describe('VscodeLmChatModel request options', () => {
+  it('sends no modelOptions key and states no request body', async () => {
     const wires: WireRecord[] = [];
-    const { port, sent } = portOver(replying(new vscode.LanguageModelTextPart('x')), ENTRY, wires);
-    await port.completeText({ messages: [new HumanMessage('go')], phase: 't' });
-    expect(sent[0].options.modelOptions).toEqual({ max_tokens: 500, temperature: 0.1, top_p: 1 });
-    expect(wires.find((record) => record.type === 'wire-request')).toMatchObject({ body: sent[0].options.modelOptions });
-  });
-
-  it('sends no modelOptions key for a live selection', async () => {
-    const wires: WireRecord[] = [];
-    const { port, sent } = portOver(replying(new vscode.LanguageModelTextPart('x')), LIVE_ENTRY, wires);
+    const { port, sent } = portOver(replying(new vscode.LanguageModelTextPart('x')), wires);
     await port.completeText({ messages: [new HumanMessage('go')], phase: 't' });
     expect(sent[0].options).not.toHaveProperty('modelOptions');
     expect(wires.find((record) => record.type === 'wire-request')).not.toHaveProperty('body');
@@ -203,7 +181,7 @@ describe('VscodeLmChatModel modelOptions', () => {
 describe('VscodeLmChatModel identity and counting', () => {
   it('takes the identity from the model and counts with the one shared counter', async () => {
     const { port, raw } = portOver(replying());
-    expect(port.identity).toEqual({ id: 'e', name: 'Entry', vendor: 'v', family: 'f', version: '1' });
+    expect(port.identity).toEqual({ id: 'lm:v/m', name: 'M', vendor: 'v', family: 'f', version: '1' });
     expect(await port.getNumTokens('abcd')).toBe(countTokens('abcd'));
     expect(raw.countTokens).not.toHaveBeenCalled();
   });
@@ -282,7 +260,7 @@ describe('VscodeLmChatModel cancellation', () => {
 describe('vscode-lm catalog', () => {
   const model = (over: Record<string, unknown>) => ({ id: 'a', name: 'A', vendor: 'other', family: 'fa', version: '1', maxInputTokens: 100, ...over });
 
-  it('lists the live models, resolves each entry by its selector and keeps the host order', async () => {
+  it('lists the live models in the host order', async () => {
     (vscode.lm as unknown as { models: unknown[] }).models = [
       model({ id: 'auto', name: 'Auto', vendor: 'copilot' }),
       model({ id: 'copilot-utility-small', name: 'Utility', vendor: 'copilot', family: 'copilot-utility-small' }),
@@ -291,13 +269,10 @@ describe('vscode-lm catalog', () => {
       model({}),
       model({ id: 'c', name: 'C', vendor: 'copilot', family: 'fc', maxInputTokens: 200 }),
     ];
-    const catalog = await loadLmCatalog([{ ...ENTRY, id: 'mine', selector: { family: 'fc' } }, { ...ENTRY, id: 'lost', selector: { family: 'none' } }, { ...ENTRY, id: 'auto', selector: { id: 'auto' } }]);
-    expect(catalog.live.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 100], ['lm:other/a', 'A', 100], ['lm:copilot/c', 'C', 200]]);
-    expect(catalog.resolved.get('mine')?.id).toBe('c');
-    expect(catalog.resolved.has('lost')).toBe(false);
-    expect(catalog.resolved.get('auto')?.id).toBe('auto');
-    expect(preferredStartModel(catalog.live)?.selectionId).toBe('lm:copilot/c');
-    expect(preferredStartModel(catalog.live.slice(0, 1))).toBeUndefined();
+    const catalog = await loadLmCatalog();
+    expect(catalog.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 100], ['lm:other/a', 'A', 100], ['lm:copilot/c', 'C', 200]]);
+    expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/c');
+    expect(preferredStartModel(catalog.slice(0, 1))).toBeUndefined();
   });
 
   it('hides the Copilot utility and dictation aliases with or without a suffix and starts on the first chat model', async () => {
@@ -312,11 +287,11 @@ describe('vscode-lm catalog', () => {
       model({ id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', vendor: 'copilot', family: 'claude-sonnet-4.5' }),
       model(byok),
     ];
-    const catalog = await loadLmCatalog([]);
-    expect(catalog.live.map((info) => info.selectionId)).toEqual([
+    const catalog = await loadLmCatalog();
+    expect(catalog.map((info) => info.selectionId)).toEqual([
       'lm:copilot/auto', 'lm:copilot/gpt-4o-mini', 'lm:copilot/gpt-5.3-codex', 'lm:copilot/claude-sonnet-4.5', 'lm:customendpoint/customendpoint/my-model',
     ]);
-    expect(preferredStartModel(catalog.live)?.selectionId).toBe('lm:copilot/gpt-4o-mini');
+    expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/gpt-4o-mini');
   });
 
   it('forwards the change event of the model list', () => {

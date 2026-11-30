@@ -1100,19 +1100,6 @@ export function App() {
     setPendingViewport(undefined);
   }, []);
 
-  const handleRemoveFromView = useCallback((nodeId: string) => {
-    const current = filterRef.current;
-    if (!current.allowlistNodeIds || !current.allowlistNodeIds.has(nodeId)) return;
-    const next: FilterState = {
-      ...current,
-      allowlistNodeIds: new Set([...current.allowlistNodeIds].filter(id => id !== nodeId)),
-    };
-    setFilter(next);
-    if (modelRef.current && rebuildRef.current(modelRef.current, next, configRef.current) !== -1) {
-      preserveViewportOnNextGraphChange();
-    }
-  }, [preserveViewportOnNextGraphChange]);
-
   /**
    * Discards the AI preview, keeping the current filter selection, and restores the pre-preview
    * mode, expanded schemas and viewport. While a trace or analysis owns the snapshot, the graph is
@@ -1708,7 +1695,6 @@ export function App() {
         isFilterDirty={isFilterDirty}
         backRequest={backRequest}
         isModeLocked={isModeLocked}
-        canRemoveNodeFromScopedView={modeCapabilities.canRemoveNodeFromScopedView}
         canEditTraceScope={modeCapabilities.canEditTraceScope}
         canStartNewScopedMode={modeCapabilities.canStartNewScopedMode}
         canSwitchGraphMode={modeCapabilities.canSwitchGraphMode}
@@ -1717,7 +1703,6 @@ export function App() {
         aiPreview={aiPreview}
         onSaveAiBookmark={activeProjectId ? handleSaveAiBookmark : undefined}
         onDiscardAiPreview={handleDiscardAiPreview}
-        onRemoveFromView={handleRemoveFromView}
         activeAdvancedProfile={activeAdvancedProfile}
         bookmarkStaleNames={bookmarkStaleNames}
         onExitAdvancedBookmark={handleExitAdvancedBookmark}
@@ -1764,7 +1749,6 @@ export function App() {
           onShowDetails={(nodeId) => setInfoBarNodeId(nodeId)}
           onExcludeNode={handleAddExclusionPattern}
           onTracePruneNode={pruneTraceNode}
-          onCuratedRemoveNode={handleRemoveFromView}
           onCollapseSchema={
             displayMode === 'schemaExpanded' && expandedSchemaView?.expandedSchemas.has(contextMenu.schema)
               ? handleCollapseExpandedSchemaViewSchema

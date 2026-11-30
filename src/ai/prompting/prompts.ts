@@ -216,7 +216,7 @@ function buildPresentationDetailContract(
       headingRule,
     ]
     : [
-      '- `sections[].text` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees. Where a captured SQL block supports an item in this report, keep it at the item\'s end by its id (opening line ```sql S7, closing line ```).',
+      '- `sections[].text` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees. Where a captured SQL block supports an item in this report, keep it at the item\'s end by its id.',
       '- Preserve captured evidence-supported warnings; do not create new ⚠️ callouts from defaults, normal behavior, unresolved gaps or SQL comments during synthesis.',
       '- Resolve node-local gaps against the completed archive: a fact established by another analyzed node is no longer an unresolved gap in the final report.',
       headingRule,
@@ -264,7 +264,7 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb'): string {
     '- When business and technical were both captured, state each fact once, under the angle whose question it answers.',
     '- Ground claims in supplied evidence; explain a calculation only from its supplied defining expression.',
     '- Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.',
-    '- Each captured SQL fence in `detail_slots[]` shows an id on its opening line (```sql S7). To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.',
+    '- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.',
     '- Deferred-questions, if present, are objects skipped during BFS — surface them once at the end if material.',
     '',
     buildPresentationDetailContract(undefined, 'synthesis'),

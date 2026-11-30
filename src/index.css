@@ -83,9 +83,10 @@
   --ln-analysis-icon: var(--vscode-editorInfo-foreground, #3794ff);
 
   /* AI colors (purple) */
-  --ln-ai-bg: rgba(136, 71, 255, 0.08);
-  --ln-ai-border: #8847ff;
-  --ln-ai-icon: #8847ff;
+  --ln-ai-accent: #8847ff;
+  --ln-ai-bg: color-mix(in srgb, var(--ln-ai-accent) 8%, transparent);
+  --ln-ai-border: var(--ln-ai-accent);
+  --ln-ai-icon: var(--ln-ai-accent);
 
   /* SQL token colours of the code block (--ln-input-bg): each is mixed toward the foreground, the
      colour with the most contrast against that background, so it holds in any theme. */
@@ -168,12 +169,18 @@
   /* Toolbar active */
   --ln-toolbar-active-bg: var(--vscode-toolbar-activeBackground, rgba(0, 0, 0, 0.1));
 
+  /* Fallbacks of --ln-ai-gn and --ln-ai-or, and the shadows of the AI badge chip and the legend (none in HC themes, which draw a border). */
+  --ln-success-border: #22c55e;
+  --ln-orange-border: #f97316;
+  --ln-chip-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --ln-legend-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+
   /* AI highlight/badge colors — two-letter codes, themed via --vscode-charts-* tokens */
   --ln-ai-bu: var(--vscode-charts-blue,   var(--ln-analysis-border));
-  --ln-ai-gn: var(--vscode-charts-green,  #22c55e);
+  --ln-ai-gn: var(--vscode-charts-green,  var(--ln-success-border));
   --ln-ai-rd: var(--vscode-charts-red,    var(--ln-validation-error-border));
   --ln-ai-ye: var(--vscode-charts-yellow, var(--ln-warning-border));
-  --ln-ai-or: var(--vscode-charts-orange, #f97316);
+  --ln-ai-or: var(--vscode-charts-orange, var(--ln-orange-border));
   --ln-ai-gy: var(--ln-fg-muted);
 
   /* AI glow/shadow — pre-computed rgba for boxShadow (can't append alpha to var()) */
@@ -253,6 +260,11 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
   --ln-ai-bu-shadow: rgba(96, 165, 250, 0.4);
   --ln-ai-gn-glow: rgba(74, 222, 128, 0.6);
   --ln-ai-gn-shadow: rgba(74, 222, 128, 0.4);
+  --ln-ai-accent: #b794ff;
+  --ln-success-border: #4ade80;
+  --ln-orange-border: #fb923c;
+  --ln-chip-shadow: none;
+  --ln-legend-shadow: none;
   --ln-ai-rd-glow: rgba(248, 113, 113, 0.6);
   --ln-ai-rd-shadow: rgba(248, 113, 113, 0.4);
   --ln-ai-ye-glow: rgba(250, 204, 21, 0.6);
@@ -287,6 +299,11 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] {
   --ln-ai-bu-shadow: rgba(37, 99, 235, 0.35);
   --ln-ai-gn-glow: rgba(22, 163, 74, 0.5);
   --ln-ai-gn-shadow: rgba(22, 163, 74, 0.35);
+  --ln-ai-accent: #5b21b6;
+  --ln-success-border: #16a34a;
+  --ln-orange-border: #ea580c;
+  --ln-chip-shadow: none;
+  --ln-legend-shadow: none;
   --ln-ai-rd-glow: rgba(190, 17, 0, 0.5);
   --ln-ai-rd-shadow: rgba(190, 17, 0, 0.35);
   --ln-ai-ye-glow: rgba(161, 98, 7, 0.5);
@@ -415,7 +432,7 @@ body.vscode-reduce-motion *::after {
   background: var(--ln-bg-elevated);
   color: var(--ln-fg);
   border: 1px solid var(--ln-border-light);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--ln-chip-shadow);
 }
 
 /* Report-section focus, on the labels only: the focused section's badges read lit and every other
@@ -579,6 +596,11 @@ body.vscode-reduce-motion *::after {
 }
 @keyframes ln-chat-working-pulse {
   50% { opacity: 0.75; }
+}
+/* The action row's left group may shrink, so a long model name in the picker trigger truncates inside
+   the pane instead of widening the composer (the template's group has no min-width). */
+.ln-chat-dock-pane .aui-composer-action-start {
+  min-width: 0;
 }
 /* The composer stays at the bottom of the pane also in an empty thread (the template centres it there). */
 .ln-chat-dock-pane .aui-thread-viewport-footer {
@@ -1180,20 +1202,6 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
   background: var(--ln-fg-disabled) !important;
 }
 
-/* Remove-from-view button (advanced bookmark mode) */
-.ln-node-remove-btn {
-  background: var(--ln-bg-elevated);
-  color: var(--ln-fg-muted);
-  border: 1px solid var(--ln-border-light);
-  cursor: pointer;
-  opacity: 0.6;
-  transition: opacity 0.15s, color 0.15s;
-}
-.ln-node-remove-btn:hover {
-  opacity: 1;
-  color: var(--ln-validation-error-border);
-}
-
 /* Schema cluster (expanded schema view): elevate on hover/selection so the two node kinds read apart.
    The steady categorical cue is the filled body + 3px border set inline in SchemaNode. */
 .ln-schema-cluster {
@@ -1723,7 +1731,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
 .ln-legend {
   background: color-mix(in srgb, var(--ln-bg-secondary) 75%, transparent);
   border: 1px solid color-mix(in srgb, var(--ln-border) 60%, transparent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--ln-legend-shadow);
 }
 .ln-legend-header {
   background: transparent;

@@ -43,7 +43,7 @@ export const AiViewBanner = memo(function AiViewBanner({
         <>
           <span className="font-bold">{nodeCount} objects</span>
           {' — '}
-          <span className="font-mono font-semibold">"{name}"</span>
+          <span className="font-semibold">{name}</span>
         </>
       }
       onClose={onDiscard}

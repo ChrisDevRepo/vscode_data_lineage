@@ -13,8 +13,8 @@ import { type AiOutputSections, type AiOutputTemplates, type AiOutputTemplateSet
 import { buildAiToolRegistry } from './ai/tools/toolProvider';
 import { readStoredRun } from './ai/session/runStore';
 import { LineageRuntime } from './ai/runtime/lineageRuntime';
-import { parseAiProviderMode, parseModelEntries, type VscodeLmModelEntry } from './ai/providers/modelEntries';
-import { findLmModel, loadLmCatalog, onLmModelsChanged, type LmCatalog } from './ai/providers/vscodeLmTransport';
+import { parseAiProviderMode } from './ai/providers/modelEntries';
+import { findLmModel, loadLmCatalog, onLmModelsChanged, type LmModelInfo } from './ai/providers/vscodeLmTransport';
 import { AiTraceWriter } from './ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './utils/migration';
 import { loadRules } from './engine/sqlBodyParser';
@@ -96,21 +96,20 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
 
   let lineageRuntime: LineageRuntime | undefined;
   let chat: ChatController | undefined;
-  let lmCatalog: LmCatalog | undefined;
+  let lmCatalog: readonly LmModelInfo[] | undefined;
   let lmLoads = 0;
-  /** Re-reads the live language models and each `vscode-lm` entry's match, then re-sends the composer state; the latest load wins. */
+  /** Re-reads the live language models, then re-sends the composer state; the latest load wins. */
   const reloadLmCatalog = (): void => {
     if (!chat) return;
     const load = ++lmLoads;
     const cfg = vscode.workspace.getConfiguration('dataLineageViz.ai');
     const provider = parseAiProviderMode(cfg.get('provider'));
     if (provider === 'api-key') {
-      lmCatalog = { live: [], resolved: new Map() };
+      lmCatalog = [];
       chat.refresh();
       return;
     }
-    const { entries } = parseModelEntries(cfg.get('models'));
-    loadLmCatalog(entries.filter((entry): entry is VscodeLmModelEntry => entry.apiType === 'vscode-lm'))
+    loadLmCatalog()
       .then((catalog) => {
         if (load !== lmLoads) return;
         lmCatalog = catalog;
@@ -258,7 +257,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         || e.affectsConfiguration('dataLineageViz.ai.models')
       ) {
         chat?.refresh();
-        reloadLmCatalog();
+        if (e.affectsConfiguration('dataLineageViz.ai.provider')) reloadLmCatalog();
       }
 
       if (e.affectsConfiguration('dataLineageViz.ai.outputTemplateFile')) {

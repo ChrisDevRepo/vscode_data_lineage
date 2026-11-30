@@ -20,8 +20,7 @@
 
 ## AI model endpoints
 
-- **A model entry is not offered.** The warning names the entry in `dataLineageViz.ai.models` and what is wrong with it: an `https` URL (or `http` on `127.0.0.1`, `localhost` or `[::1]`), an `apiType` of `chat-completions` or `responses`, and token limits are required. Keys never belong in an entry.
-- **A `vscode-lm` entry is not offered.** No model VS Code lists matches its `selector`; the warning names the entry. Install and sign in to the extension that provides the model, or change the selector (**Edit AI Model** lists the models available now).
+- **A model entry is not offered.** An entry with `apiType` `vscode-lm` is invalid: delete it, the chat lists VS Code's models itself. The warning names the entry in `dataLineageViz.ai.models` and what is wrong with it: an `https` URL (or `http` on `127.0.0.1`, `localhost` or `[::1]`), an `apiType` of `chat-completions` or `responses`, and token limits are required. Keys never belong in an entry.
 - **No model in the chat on a fresh install.** With `ai.models` empty, the chat lists the models VS Code provides; with none installed it shows **Add model**.
 - **Internal utility or Copilot CLI models are missing from the model picker.** Internal VS Code utility/dictation models (`copilot-utility*`, `copilot-dictation*`, `*-luna`) and the Copilot CLI agent host's models are not offered: utility models are restricted to VS Code core, and VS Code refuses direct requests to agent-host models. Pick a named chat model.
 - **Switching between Copilot (`vscode.lm`) and your own API key.** Set `dataLineageViz.ai.provider` to `"vscode-lm"` (default) to use VS Code language models, or to `"api-key"` to use only your configured OpenAI-compatible endpoints in `dataLineageViz.ai.models` with keys in VS Code secret storage. The footer at the bottom of the chat pane confirms the active mode.

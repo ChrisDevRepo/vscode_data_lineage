@@ -87,6 +87,7 @@ const REJECTION_GROUPS: Readonly<Record<string, Exclude<RejectionChatGroup, 'cor
   [REJECTION_CODES.prunedContributor]: 'column_mapping',
   [REJECTION_CODES.routeValidationFailed]: 'source_selection',
   [REJECTION_CODES.validation]: 'answer_format',
+  [REJECTION_CODES.evidenceIdUnknown]: 'answer_format',
   [REJECTION_CODES.invalidInput]: 'answer_format',
   [REJECTION_CODES.ctFieldForbiddenInBb]: 'answer_format',
   [REJECTION_CODES.missingField]: 'answer_format',

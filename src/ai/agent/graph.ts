@@ -510,7 +510,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       signal: deps.signal,
       ...draft,
       onToolResult: (toolName, input, isError, resultText) => {
-        queueDiscoveryBudgetNotice(deps.getSession(), toolName, resultText);
+        queueDiscoveryBudgetNotice(deps.getSession(), draft.stage.kind === 'completed', toolName, resultText);
         phaseHook?.(toolName, input, isError, resultText);
       },
     });

@@ -54,7 +54,7 @@ export const ROUTE_REJECTION_DIRECTIVE: Record<InvalidRouteKind, string> = {
   question_not_neighbor:
     'An entry of /questions can only name a neighbor listed in `<hop_context>` for this focus; this node is not adjacent to it. Attach the question to the neighbor it is reached through, or remove the entry from /questions.',
   prune_question_conflict:
-    'Choose one action for this neighbor: remove it from /prune_neighbors to investigate it, or remove its /questions entry to prune it.',
+    'For each neighbor named in both, remove its /prune_neighbors entry to investigate it, or remove its /questions entry to prune it.',
   prune_column_conflict:
     'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
   question_closed:
@@ -150,7 +150,7 @@ export function buildRouteValidationRejection(errors: InvalidRoute[]): ToolRejec
     })),
     issuePaths: errors.flatMap(e => (e.path ? [e.path] : [])),
     // Each fault names its own kind's code, so the feedback levels classify per fault; the reason and hint state each repair.
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: ROUTE_REJECTION_CODE[e.kind] as IssueCode, stated: true as const }] : [])),
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: ROUTE_REJECTION_CODE[e.kind] as IssueCode, stated: true as const, ...(e.listed !== undefined ? { listed: e.listed } : {}) }] : [])),
   });
 }
 

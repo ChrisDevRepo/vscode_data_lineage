@@ -32,6 +32,11 @@ interface IssueText {
   readonly fact?: true | 'checked';
   /** Whether its correction sends content to the answer's prose fields, so feedback 2 names them ({@link renderFeedbackFacts}). */
   readonly prose?: true;
+  /**
+   * Whether deleting the faulted list entry repairs it: feedback 3 serves that step and, where the
+   * list accepts none, `[]` as the example ({@link renderFeedbackSteps}, {@link renderFeedbackExample}).
+   */
+  readonly deletable?: true;
 }
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
@@ -202,6 +207,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.outColNotTracked]: {
     category: 'reference',
+    deletable: true,
     label: 'not a tracked column of this hop',
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list, or send /column_flow as [] when this object carries no tracked column.',
   },
@@ -232,6 +238,10 @@ export const ISSUES = {
     prose: true,
     label: 'column outside the approved scope',
     correction: `column_flow names only in-scope objects. Drop the outside entry from upstream_columns, or set writes_to to null; use column_flow: [] if no entry remains. State the fact about the outside object ${SECTIONS_EXIT}`,
+  },
+  [REJECTION_CODES.evidenceIdUnknown]: {
+    category: 'value',
+    label: 'name no captured SQL block',
   },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
@@ -344,6 +354,20 @@ export const ISSUES = {
   },
 } as const satisfies Record<RegistryCode | SchemaIssueCode, IssueText>;
 
+/**
+ * The one wording of an evidence id no captured SQL block carries: the fault line (feedback 1) and
+ * the step (feedback 3). With captured blocks the fault names the way to a valid id; with none
+ * the fence line goes or the author writes the SQL.
+ */
+export const EVIDENCE_ID_TEXT = {
+  fault: (pointers: string, captured: boolean): string =>
+    `Evidence id(s) in ${pointers} ${ISSUES[REJECTION_CODES.evidenceIdUnknown].label}; ${captured ? 'use a captured id or write the SQL.' : 'none was captured; remove the id or write the SQL.'}`,
+  step: (pointer: string, captured: boolean): string => captured
+    ? `In ${pointer}, replace the id with a captured id whose SQL supports this item, or write the SQL between the fences.`
+    : `In ${pointer}, delete the \`\`\`sql <id> fence line and its closing fence, or write the SQL between them.`,
+  example: (pointer: string, id: string): string => `Example for ${pointer}: the opening line \`\`\`sql ${id}.`,
+} as const;
+
 export type IssueCode = keyof typeof ISSUES;
 const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
 /** The codes of a fault only the served schema decides; every other code is a content check. */
@@ -362,6 +386,8 @@ const ToolErrorShape = z.object({
   types: z.array(z.string()).optional(),
   bound: z.object({ keyword: z.string().min(1), limit: z.number(), sent: z.number().int().nonnegative().optional() }).strict().optional(),
   stated: z.literal(true).optional(),
+  /** The entries the call's list held, for a fault of one list entry: `[]` shows only when the faults name them all. */
+  listed: z.number().int().positive().optional(),
 }).strict();
 
 /** One independently decidable fault of a rejection. */
@@ -614,7 +640,7 @@ export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType 
  * A fault the feedback levels answer: its dotted path and issue or rejection code, with the facts
  * a schema fault carries.
  */
-type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound'>>;
+type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed'>>;
 
 /** The faults of a rejection: its typed errors, else its code at each issue path. */
 function levelFaults(rejection: ToolRejection): LevelFault[] {
@@ -964,9 +990,19 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
   const known = acceptedValues(rejection.detail);
   const root = jsonSchemaNodeAt(served, []) ?? {};
   // A fact fault that leaves an item out has the exit instead; one the call cannot omit shows the values its check facts give.
-  for (const { path, code } of levelFaults(rejection).filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
+  const faults = levelFaults(rejection);
+  for (const { path, code, listed } of faults.filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
     const schemaFault = SCHEMA_ISSUE_CODES.has(code);
     const segments = schemaPath(path);
+    // An evidence id: the opening line of a captured block shows the shape.
+    if (code === REJECTION_CODES.evidenceIdUnknown) {
+      const id = faults.find(fault => fault.path === path)?.values?.[0];
+      if (id !== undefined) return [EVIDENCE_ID_TEXT.example(jsonPointer(segments), id)];
+      continue;
+    }
+    // A list that accepts no entry at all and whose every sent entry is faulted for deletion: `[]` is the example no check fact needs.
+    const emptied = (ISSUES[code as IssueCode] as IssueText | undefined)?.deletable ? entryListOf(served, segments) : undefined;
+    if (emptied?.empty && listed !== undefined && namedEntries(faults, emptied.list) >= listed) return [`Example for ${jsonPointer(emptied.list)}: \`[]\`.`];
     const start = code === 'unknown_key' && !jsonSchemaNodeAt(served, segments) ? segments.slice(0, -1) : segments;
     // Walk outward only past unshaped containers; a free-text field itself breaks here rather
     // than wrapping unrelated sibling enum/number fields around `<text>`.
@@ -995,6 +1031,30 @@ function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[])
   const words: Record<string, string> = { array: 'an array', object: 'an object', string: 'a string', number: 'a number', integer: 'a number', boolean: 'a boolean' };
   const type = types?.find(name => name in words) ?? servedType(node);
   return type === undefined ? undefined : words[type];
+}
+
+/** How many entries of `list` the deletable faults name. */
+function namedEntries(faults: readonly LevelFault[], list: readonly PropertyKey[]): number {
+  const indexes = faults.flatMap(fault => {
+    const segments = schemaPath(fault.path);
+    const index = segments[list.length];
+    const row = ISSUES[fault.code as IssueCode] as IssueText | undefined;
+    return row?.deletable && typeof index === 'number' && list.every((segment, at) => segments[at] === segment) ? [index] : [];
+  });
+  return new Set(indexes).size;
+}
+
+/**
+ * The list a fault's entry belongs to (the segments before its first index) and whether that list
+ * accepts `[]` (no minimum length); `undefined` when the fault is not under a list entry.
+ */
+function entryListOf(served: z.ZodType | undefined, segments: readonly PropertyKey[]): { list: PropertyKey[]; empty: boolean } | undefined {
+  const index = segments.findIndex(segment => typeof segment === 'number');
+  if (index < 1) return undefined;
+  const list = segments.slice(0, index);
+  const node = jsonSchemaNodeAt(served, list);
+  const branch = node && listBranch(node);
+  return branch ? { list, empty: !branch.minItems } : undefined;
 }
 
 /** The step that repairs one fault, from its code and the served schema. */
@@ -1039,6 +1099,14 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       const table: Record<string, IssueText | undefined> = ISSUES;
       if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput) return undefined;
       const row = table[fault.code];
+      // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
+      if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
+      // A list entry whose deletion repairs it: the entries the fault lines name go, and the list is sent empty when it accepts that.
+      const entries = row?.deletable ? entryListOf(served, segments) : undefined;
+      if (entries) {
+        const list = jsonPointer(entries.list);
+        return `Delete each ${list} entry named above${entries.empty ? `; send ${list} as [] when none remains` : ''}.`;
+      }
       // The label is the step only where no earlier line (a fault line, the reason) already states it.
       return row?.category === 'value' && !stated.includes(row.label) ? `Correct ${pointer}: ${row.label}.` : undefined;
     }
@@ -1517,7 +1585,7 @@ function objectKeyRemovalHint(error: z.ZodError, schema: z.ZodType | undefined):
       const into = [...lists].join(' or ');
       actions.set(into, [...(actions.get(into) ?? []), key]);
     }
-    const act = (into: string, keys: string) => (into ? `move ${keys} into an entry of ${into}` : `remove ${keys}`);
+    const act = (into: string, keys: string) => (into ? `remove ${keys} from ${at || 'the call'} and move ${keys} into an entry of ${into}` : `remove ${keys}`);
     const action = actions.size === 1
       ? act([...actions.keys()][0]!, homes.size > 1 ? 'them' : 'it')
       : [...actions].map(([into, keys]) => act(into, keys.map(quoteKey).join(', '))).join(' and ');
@@ -1818,7 +1886,11 @@ export function rejectionFromZodError(
   const lines = [...shown.values()].sort((a, b) => a.issue.path.length - b.issue.path.length).map(({ issue, message, corrections, others }) => {
     const fault = `${message}${others.length > 0 ? ` (same at ${others.join(', ')})` : ''}`;
     const fixed = corrections.length > 0 ? `${fault}${/[.!?]$/.test(fault) ? '' : '.'} ${corrections.join(' ')}` : fault;
-    return `✖ ${fixed}${issue.path.length > 0 ? `\n  → at ${jsonPointer(issue.path)}` : ''}`;
+    // An unknown key has no value to point at: the pointer line names the key itself.
+    const at = issue.code === 'unrecognized_keys'
+      ? [...new Set(unrecognizedKeyPaths(issue).filter(Boolean).map(path => jsonPointer(path.split('.'))))].join(', ')
+      : jsonPointer(issue.path);
+    return `✖ ${fixed}${at ? `\n  → at ${at}` : ''}`;
   });
   return makeRejection({
     code: opts.code,

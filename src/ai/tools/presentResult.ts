@@ -9,7 +9,7 @@ import {
   type PresentResultRepairField,
 } from './toolSchemas';
 import { RepairDraftStore, keyedResendRule } from '../support/repairDraftStore';
-import { jsonPointer, makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { jsonPointer, makeRejection, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
@@ -90,6 +90,17 @@ const PRESENT_NODE_ID_HINT = 'Use the accepted canonical ids with their exact ca
 
 /** At most this many accepted ids are served in one list; the count of the rest follows it. */
 const PRESENT_ACCEPTED_ID_CAP = 20;
+
+/**
+ * The typed faults of a rejection with the generic one of every issue path no typed fault names, so
+ * each feedback level answers every path; `undefined` when no fault is typed.
+ */
+export function mergedFaults(issuePaths: Iterable<string>, typed: readonly ToolError[]): ToolError[] | undefined {
+  if (typed.length === 0) return undefined;
+  const generic = [...issuePaths].filter(path => !typed.some(fault => fault.path === path))
+    .map(path => ({ path, code: REJECTION_CODES.validation, stated: true as const }));
+  return [...generic, ...typed];
+}
 
 /**
  * The accepted ids served for a sent id: those whose name contains the sent text first, then the
@@ -220,6 +231,8 @@ export interface PresentResultViolation {
   readonly entryIds?: readonly string[];
   /** The route out of the fault, served in the rejection's hint. */
   readonly hint?: string;
+  /** The typed faults of the violation, by their own path (a fault the path of `paths` does not name), for feedback 3's steps. */
+  readonly faults?: readonly ToolError[];
   /** The ids a failed path accepts, for feedback 2 (`detail.checks`). */
   readonly checks?: ReadonlyArray<{ readonly path: string; readonly available_routes: readonly string[]; readonly routes_omitted?: number }>;
 }
@@ -1260,6 +1273,7 @@ export function validatePresentResult(
         ...(accepted ? { accepted_node_ids: accepted.ids, ...(accepted.omitted > 0 ? { accepted_omitted: accepted.omitted } : {}) } : {}),
       };
     });
+    const typedFaults = mergedFaults(issuePaths, externalViolations.flatMap(violation => violation.faults ?? []));
     return {
       success: false,
       rejection: makeRejection({
@@ -1268,6 +1282,7 @@ export function validatePresentResult(
         hint,
         issuePaths: [...issuePaths],
         entryIds: [...new Set([...pathEntryIds.values()].flat())],
+        ...(typedFaults ? { errors: typedFaults } : {}),
         ...(unlinkable.length > 0 || checks.length > 0 ? { detail: { ...(unlinkable.length > 0 ? { paths: unlinkable } : {}), ...(checks.length > 0 ? { checks } : {}) } } : {}),
       }),
       repairable: allRepairable,
