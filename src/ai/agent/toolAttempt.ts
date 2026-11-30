@@ -53,9 +53,10 @@ import {
   rejectionFromZodError,
   renderFaults,
   renderFeedbackExample,
+  faultClasses,
+  renderFeedbackExit,
   renderFeedbackFacts,
   renderFeedbackSteps,
-  stepExit,
   isServedField,
   isServedList,
   acceptsEmptyList,
@@ -853,9 +854,10 @@ interface RejectedCall {
  * labels, and the resend rule ({@link resendRule}). Level 2 adds the facts level 1 lacked, never a
  * line it already holds: verified column inventories, the ids a check accepts, the facts of the
  * faults ({@link renderFeedbackFacts}: values, home, shape, meaning) and the move of a located
- * fault. Level 3 adds the alternative of a call that does not end the step ({@link stepExit}),
- * else an example ({@link renderFeedbackExample}) and the numbered steps
- * ({@link renderFeedbackSteps}). Code, issue paths and detail stay on the paired
+ * fault. Level 3 depends on the fault: a constraint fault (the served schema decides) adds an
+ * example ({@link renderFeedbackExample}) and the numbered steps ({@link renderFeedbackSteps}); a
+ * fact fault (the loaded model decides) adds the exit ({@link renderFeedbackExit}): the items to
+ * leave out and where to record them. Code, issue paths and detail stay on the paired
  * `ToolMessage.artifact`.
  *
  * @param unsent - Fields the retry sends beyond the issue paths (see `correction.unsent`).
@@ -889,8 +891,9 @@ function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?
   const before = second.join('\n');
   return [
     ...second,
-    ...(stepExit(context) ? [] : added(renderFeedbackExample(rejection, call.schema))),
+    ...added(renderFeedbackExample(rejection, call.schema)),
     ...renderFeedbackSteps(rejection, call.schema, context, before),
+    ...renderFeedbackExit(faultClasses(rejection).facts, call.schema, context),
   ].join('\n');
 }
 
@@ -906,17 +909,18 @@ function checkFacts(detail: unknown): string[] {
     : detail && typeof detail === 'object' && Array.isArray((detail as { checks?: unknown[] }).checks)
       ? (detail as { checks: unknown[] }).checks
       : undefined;
-  const facts = factItems
-    ? factItems.flatMap((entry) => {
-      const { id, path, actual_columns: columns, available_routes: routes, routes_omitted: omitted } = (entry ?? {}) as CheckFault;
-      return [
-        ...(columns ? [`Actual columns of ${id}: ${columns.join(', ') || '(none)'}.`] : []),
-        ...(routes && path
-          ? [`${jsonPointer(path.split('.'))} ${routes.length > 0 ? `takes one of ${quoteIds(routes)}${more(omitted)}` : 'takes no id: no neighbor of the focus is open to it'}.`]
-          : []),
-      ];
-    })
-    : [];
+  const columnFacts: string[] = [];
+  // Fields that accept the same ids share one line: `/a/0, /b/0 take one of "x".`
+  const accepted = new Map<string, string[]>();
+  for (const entry of factItems ?? []) {
+    const { id, path, actual_columns: columns, available_routes: routes, routes_omitted: omitted } = (entry ?? {}) as CheckFault;
+    if (columns) columnFacts.push(`Actual columns of ${id}: ${columns.join(', ') || '(none)'}.`);
+    if (routes && path) {
+      const list = routes.length > 0 ? `one of ${quoteIds(routes)}${more(omitted)}` : 'no id: no neighbor of the focus is open to it';
+      accepted.set(list, [...(accepted.get(list) ?? []), jsonPointer(path.split('.'))]);
+    }
+  }
+  const facts = [...columnFacts, ...[...accepted].map(([list, pointers]) => `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list}.`)];
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const paths = (detail as { paths?: Array<{ accepted_node_ids?: string[]; accepted_omitted?: number }> }).paths;
     const entry = Array.isArray(paths) ? paths.find(item => Array.isArray(item?.accepted_node_ids)) : undefined;

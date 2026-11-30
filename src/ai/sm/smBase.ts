@@ -1874,10 +1874,14 @@ export class NavigationEngine {
    * out-of-scope exploration. Returns the invalid subset; empty iff all pass.
    */
   public validateNeighborIds(ids: string[]): string[] {
-    const focusId = this.currentFocusNodeId ?? '';
-    const neighborIndex = this.model.neighborIndex[focusId] ?? { in: [], out: [] };
-    const directNeighbors = new Set<string>([...neighborIndex.in, ...neighborIndex.out]);
-    return ids.filter(id => !this.scopeNodeIds.has(this.identifierKey(id)) || !directNeighbors.has(this.identifierKey(id)));
+    const accepted = new Set(this.scopeNeighborIds());
+    return ids.filter(id => !accepted.has(this.identifierKey(id)));
+  }
+
+  /** The direct neighbors of the current focus inside the active scope: the ids {@link validateNeighborIds} accepts. */
+  public scopeNeighborIds(): string[] {
+    const neighborIndex = this.model.neighborIndex[this.currentFocusNodeId ?? ''] ?? { in: [], out: [] };
+    return [...new Set([...neighborIndex.in, ...neighborIndex.out])].filter(id => this.scopeNodeIds.has(this.identifierKey(id)));
   }
 
   /** Structured tasks of the current focus node, rendered as the `<current_task>` block. */

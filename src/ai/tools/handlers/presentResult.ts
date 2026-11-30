@@ -212,8 +212,8 @@ const SEARCH_OBJECTS_HINT = 'Use lineage_search_objects to resolve canonical IDs
  * The node ids of a call that failed the schema that name no loaded object, by pointer: a metadata
  * check that needs no valid call is reported with the schema faults, in one rejection. Graph edits
  * count when `graphEdits` (the stage serves them). The ids a field accepts ride `detail` for
- * feedback 2, once per rejection: the view at the first link fault, the view without its origin at
- * the first prune fault.
+ * feedback 2, once per field: the view at the first link fault of each linked field, the view without
+ * its origin at the first prune fault.
  */
 function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, stage: PresentResultStage, graphEdits = stage === 'completed'): ToolRejection | undefined {
   if (typeof input !== 'object' || input === null) return undefined;
@@ -233,14 +233,17 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
   if (unknown.length === 0) return undefined;
   const view = sess.resultGraph?.nodeIds ?? [];
   const prune = unknown.find(({ path }) => path.startsWith('prune_node_ids'));
-  const link = unknown.find(({ path }) => !path.startsWith('prune_node_ids') && !path.startsWith('add_node_ids'));
+  // The first fault of each linked field: a check holds its facts for the faults of its own field, so every field the model must repair has one.
+  const fieldOf = (path: string) => path.replace(/\d+/g, '*');
+  const links = unknown.filter(({ path }) => !path.startsWith('prune_node_ids') && !path.startsWith('add_node_ids'))
+    .filter(({ path }, at, all) => all.findIndex(other => fieldOf(other.path) === fieldOf(path)) === at);
   const check = (site: { path: string; id: unknown }, accepted: readonly string[]) => {
     const { ids, omitted } = cappedAcceptedIds(accepted, site.id);
     return { path: site.path, available_routes: ids, ...(omitted > 0 ? { routes_omitted: omitted } : {}) };
   };
   const checks = [
     ...(prune ? [check(prune, view.filter(id => id !== sess.resultGraph?.originNodeId))] : []),
-    ...(link ? [check(link, view)] : []),
+    ...links.map(site => check(site, view)),
   ];
   return makeRejection({
     code: REJECTION_CODES.validation,
@@ -452,18 +455,19 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         }));
       }
 
-      const unknownEdit = (field: 'add_node_ids' | 'prune_node_ids', ids: readonly string[], routes?: readonly string[]): PresentResultViolation => ({
-        field,
-        messages: [`${unknownEntries(field, ids)}: not an object of the loaded model after bracket/case normalization.`],
-        ...(routes ? {} : { hint: SEARCH_OBJECTS_HINT }),
-        repairFields: [field],
-        paths: [field],
-        ...(routes ? { checks: [(() => {
-          const index = ids.findIndex(id => !resolveModelNodeId(id, modelNodeMap, model.identifierCaseSensitive));
-          const capped = cappedAcceptedIds(routes, ids[index]);
-          return { path: `${field}.${index}`, available_routes: capped.ids, ...(capped.omitted > 0 ? { routes_omitted: capped.omitted } : {}) };
-        })()] } : {}),
-      });
+      const unknownEdit = (field: 'add_node_ids' | 'prune_node_ids', ids: readonly string[], routes?: readonly string[]): PresentResultViolation => {
+        // The first id the model lacks: the fault's path and its check's path are the same, so the check's facts cover the fault.
+        const index = ids.findIndex(id => !resolveModelNodeId(id, modelNodeMap, model.identifierCaseSensitive));
+        const capped = routes ? cappedAcceptedIds(routes, ids[index]) : undefined;
+        return {
+          field,
+          messages: [`${unknownEntries(field, ids)}: not an object of the loaded model after bracket/case normalization.`],
+          ...(routes ? {} : { hint: SEARCH_OBJECTS_HINT }),
+          repairFields: [field],
+          paths: [`${field}.${index}`],
+          ...(capped ? { checks: [{ path: `${field}.${index}`, available_routes: capped.ids, ...(capped.omitted > 0 ? { routes_omitted: capped.omitted } : {}) }] } : {}),
+        };
+      };
       if (sess.phase.kind === 'completed' && presentInput.add_node_ids?.length) {
         const currentSet = new Set(resolvedNodeIds);
         const addResolution = resolveModelNodeIds(presentInput.add_node_ids, modelNodeMap, model.identifierCaseSensitive);
@@ -727,7 +731,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         externalViolations.push({
           field: 'sections',
           messages: [
-            `CT column-chain node(s) missing from final presentation: ${quoteIds(uncoveredCtNodes)}.`,
+            `/sections or /notes: CT column-chain node(s) missing from final presentation: ${quoteIds(uncoveredCtNodes)}.`,
             'For each one: add its id to a sections[].node_ids, or give it one grounded notes[] entry. Tables carry their column-chain columns, direct or indirect, even when they have no detail slot.',
           ],
           repairFields: ['sections', 'notes'],

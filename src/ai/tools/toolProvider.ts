@@ -47,7 +47,7 @@ import type { PreviewDelivery } from '../support/chatAnswer';
 import { executeStartExploration } from './handlers/startExploration';
 import { executeSubmitFindings } from './handlers/submitFindings';
 import { executePresentResult } from './handlers/presentResult';
-import { buildPreviewMetadata, orderAndAssemble } from './presentResult';
+import { buildPreviewMetadata, cappedAcceptedIds, orderAndAssemble } from './presentResult';
 import type { ModelPort } from '../model/modelPort';
 import { RegexSearchExecutionError } from '../support/isolatedRegexSearch';
 import { REJECTION_CODES } from '../support/rejectionCodes';
@@ -458,7 +458,16 @@ class ToolHandler implements ToolServices {
       }
 
       const parsed = parseToolInput(GetNeighborColumnsInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_get_neighbor_columns', parsed.error, input);
+      // The ids a call may send ride the rejection as a check's facts (`engine.scopeNeighborIds`, the one owner), for the feedback levels.
+      const acceptedIds = (path: string) => {
+        const { ids: neighbors, omitted } = cappedAcceptedIds(engine.scopeNeighborIds());
+        return neighbors.length > 0 ? { path, available_routes: neighbors, ...(omitted > 0 ? { routes_omitted: omitted } : {}) } : undefined;
+      };
+      if (!parsed.ok) {
+        // The call never reaches the id check, so the type fault carries the ids for its example.
+        const check = acceptedIds('ids.0');
+        return this.logAndReturn('lineage_get_neighbor_columns', check ? { ...parsed.error, detail: [check] } : parsed.error, input);
+      }
 
       const model = this.requireModel();
       const nodeMap = getModelNodeMap(model);
@@ -479,7 +488,7 @@ class ToolHandler implements ToolServices {
           reason: `${pointers.join(', ')}: not a direct neighbor of the current object, or outside the scope.`,
           hint: 'Send only ids listed as neighbors of the current object.',
           issuePaths,
-          detail: { invalid_ids: invalidIds },
+          detail: { invalid_ids: invalidIds, checks: [acceptedIds(issuePaths[0]!)].flatMap(check => check ?? []) },
         }), input);
       }
 

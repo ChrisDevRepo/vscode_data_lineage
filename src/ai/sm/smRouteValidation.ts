@@ -8,7 +8,7 @@
 
 import type { InvalidRouteKind, InvalidRoute } from './smTypes';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { ISSUES, jsonPointer, makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { ISSUES, jsonPointer, makeRejection, type IssueCode, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /** True for nonfatal drop/refuse-with-notice kinds. */
 export function isAbsentKind(kind: InvalidRouteKind): boolean {
@@ -66,7 +66,7 @@ export const ROUTE_REJECTION_DIRECTIVE: Record<InvalidRouteKind, string> = {
  * `.upstream_columns`).
  */
 const DETACHED_LINK_DIRECTIVE =
-  'Attach each named tuple to a tracked column, or leave it out of column_flow and keep it in the section fields; do not invent a write.';
+  'Attach each named tuple to a tracked column, or leave its entry out of /column_flow (send [] when none remains); do not invent a write.';
 
 /** Served kinds whose directive removes a list entry; the retry resends that failed list. */
 const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absent', 'question_not_neighbor', 'prune_question_conflict', 'prune_column_conflict', 'question_closed']);
@@ -149,6 +149,8 @@ export function buildRouteValidationRejection(errors: InvalidRoute[]): ToolRejec
       ...(e.available_routes ? { available_routes: e.available_routes } : {}),
     })),
     issuePaths: errors.flatMap(e => (e.path ? [e.path] : [])),
+    // Each fault names its own kind's code, so the feedback levels classify per fault; the reason and hint state each repair.
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: ROUTE_REJECTION_CODE[e.kind] as IssueCode, stated: true as const }] : [])),
   });
 }
 

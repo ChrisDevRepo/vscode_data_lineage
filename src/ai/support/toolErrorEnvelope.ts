@@ -23,6 +23,15 @@ interface IssueText {
   readonly category: IssueCategory;
   readonly label: string;
   readonly correction?: string;
+  /**
+   * Whether the fault is a fact (spec 08): the loaded model does not confirm the object the call
+   * names, so the model may be incomplete and the call may leave the object out. `true`: the code
+   * says so. `'checked'`: a generic content code, a fact only at a path a check's own facts cover.
+   * Absent: a constraint, which the served schema or the check's own rule decides.
+   */
+  readonly fact?: true | 'checked';
+  /** Whether its correction sends content to the answer's prose fields, so feedback 2 names them ({@link renderFeedbackFacts}). */
+  readonly prose?: true;
 }
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
@@ -46,8 +55,11 @@ export const UNKNOWN_TOOL_REPAIR_HINT = 'Call one of the offered tools.';
  */
 export const DUPLICATE_CALL_ID_REPAIR_HINT = 'Use a new, unique call id for this tool call.';
 
-/** The sections exit of a column fault, shared by its table row and {@link REFERENCE_FALLBACK}. */
-const SECTIONS_EXIT = 'in the section fields; further work on it goes in questions.';
+/** How a repair text points at the answer's prose fields; feedback 2 names them ({@link renderFeedbackFacts}). */
+const SECTION_FIELDS = 'the section fields';
+
+/** The sections exit of a column fault, shared by its table rows. */
+const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
 
 /** Stable message shared by {@link NoProjectLoadedError} and {@link buildNoProjectLoadedError}. */
 const NO_PROJECT_LOADED_REASON = 'No project is loaded in the Data Lineage panel (closed or not opened yet).';
@@ -120,10 +132,12 @@ export const ISSUES = {
   },
   [REJECTION_CODES.invalidInput]: {
     category: 'value',
+    fact: 'checked',
     label: 'breaks the input contract of this tool',
   },
   [REJECTION_CODES.notFound]: {
     category: 'reference',
+    fact: true,
     label: 'not an object in the loaded model',
   },
   [REJECTION_CODES.supplementRequiresCompleteEngine]: {
@@ -136,6 +150,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.supplementAllRefused]: {
     category: 'reference',
+    fact: true,
     label: 'every supplement id was refused',
   },
   [REJECTION_CODES.invalidRegex]: {
@@ -181,6 +196,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.outColNotOnNode]: {
     category: 'reference',
+    fact: true,
     label: 'not a column of the current object',
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
   },
@@ -191,13 +207,15 @@ export const ISSUES = {
   },
   [REJECTION_CODES.contributorColNotOnSource]: {
     category: 'reference',
+    fact: true,
     label: 'not a declared column of that object',
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
   },
   [REJECTION_CODES.columnSelfLoop]: {
     category: 'value',
+    prose: true,
     label: 'upstream entry identical to its output destination',
-    correction: 'Remove the upstream_columns entry identical to its output destination; keep a SQL-proved writes_to unchanged and explain any existing-destination read in the section fields.',
+    correction: `Remove the upstream_columns entry identical to its output destination; keep a SQL-proved writes_to unchanged and explain any existing-destination read in ${SECTION_FIELDS}.`,
   },
   [REJECTION_CODES.writesToNamesReader]: {
     category: 'reference',
@@ -211,6 +229,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.columnOutOfScope]: {
     category: 'reference',
+    prose: true,
     label: 'column outside the approved scope',
     correction: `column_flow names only in-scope objects. Drop the outside entry from upstream_columns, or set writes_to to null; use column_flow: [] if no entry remains. State the fact about the outside object ${SECTIONS_EXIT}`,
   },
@@ -227,6 +246,7 @@ export const ISSUES = {
   [REJECTION_CODES.engineCrash]: BACKEND_FAULT,
   [REJECTION_CODES.validation]: {
     category: 'value',
+    fact: 'checked',
     label: 'breaks the rule of this field',
   },
   [REJECTION_CODES.invalidStatus]: BACKEND_FAULT,
@@ -257,6 +277,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.notConnectedToTrace]: {
     category: 'reference',
+    fact: true,
     label: 'no dependency path to the traced graph',
   },
   [REJECTION_CODES.extraCallNotEvaluated]: {
@@ -265,6 +286,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.invalidPendingLead]: {
     category: 'reference',
+    fact: true,
     label: 'not an unresolved pending lead',
   },
   [REJECTION_CODES.missingResultGraph]: {
@@ -277,10 +299,12 @@ export const ISSUES = {
   },
   [REJECTION_CODES.originNotFound]: {
     category: 'reference',
+    fact: true,
     label: 'not an object in the loaded model',
   },
   [REJECTION_CODES.outOfScopeOrNotNeighbor]: {
     category: 'reference',
+    fact: true,
     label: 'not a neighbor of the current object in scope',
   },
   [REJECTION_CODES.parallelCallForbidden]: {
@@ -305,10 +329,12 @@ export const ISSUES = {
   },
   [REJECTION_CODES.unknownColumns]: {
     category: 'reference',
+    fact: true,
     label: 'not a declared column of the origin',
   },
   [REJECTION_CODES.unknownNodeIds]: {
     category: 'reference',
+    fact: true,
     label: 'not an object in the loaded model',
   },
   [REJECTION_CODES.asymmetricDepthBothZero]: {
@@ -318,7 +344,6 @@ export const ISSUES = {
   },
 } as const satisfies Record<RegistryCode | SchemaIssueCode, IssueText>;
 
-/** @internal */
 export type IssueCode = keyof typeof ISSUES;
 const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
 /** The codes of a fault only the served schema decides; every other code is a content check. */
@@ -538,12 +563,6 @@ export function combineToolRejections(rejections: readonly ToolRejection[]): Too
   });
 }
 
-/**
- * Last-feedback fallback of a column reference fault that cannot be corrected, in the words of the
- * `column_out_of_scope` exit.
- */
-const REFERENCE_FALLBACK = `If you cannot correct it, state the fact ${SECTIONS_EXIT}`;
-
 /** The exit a missing or mistyped field that accepts `null` adds to its correction. */
 const NULL_EXIT = 'Send null when it does not apply.';
 
@@ -604,6 +623,48 @@ function levelFaults(rejection: ToolRejection): LevelFault[] {
 }
 
 /**
+ * The faults of a rejection by class (spec 08, feedback 3): `facts` (the loaded model decides:
+ * the exit) and `constraints` (the served schema or the check's own rule decides: steps and an
+ * example).
+ */
+export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; constraints: LevelFault[] } {
+  const faults = levelFaults(rejection);
+  return { facts: faults.filter(fault => isFactFault(fault, rejection.detail)), constraints: faults.filter(fault => !isFactFault(fault, rejection.detail)) };
+}
+
+/**
+ * Whether a fault is a fact (spec 08): the loaded model does not confirm the object it names. Its
+ * own issue row decides ({@link IssueText.fact}); a generic content code is a fact only where a
+ * check's facts cover its path. Every other fault is a constraint the served schema or the check's
+ * own rule decides.
+ */
+function isFactFault(fault: LevelFault, detail: unknown): boolean {
+  const table: Record<string, IssueText | undefined> = ISSUES;
+  const fact = table[fault.code]?.fact;
+  return fact === true || (fact === 'checked' && checkedPaths(detail).some(checked => coversPath(checked, fault.path)));
+}
+
+/**
+ * Whether a check at `checked` covers the fault at `path`: the same path, or the same field of
+ * another list entry (a check holds its facts once for every entry of its field, list indexes
+ * read as any). A parent or child path is another fault.
+ */
+function coversPath(checked: string, path: string): boolean {
+  const field = (value: string) => value.split('.').map(segment => (/^\d+$/.test(segment) ? '*' : segment)).join('.');
+  return field(checked) === field(path);
+}
+
+/** The paths a failed check holds facts for: ids it accepts or could not link, columns it lists. */
+function checkedPaths(detail: unknown): string[] {
+  const items = Array.isArray(detail) ? detail : detail && typeof detail === 'object'
+    ? [...((detail as { checks?: unknown[] }).checks ?? []), ...((detail as { paths?: unknown[] }).paths ?? [])] : [];
+  return items.flatMap(entry => {
+    const { path, available_routes: routes, actual_columns: columns, unlinkable_node_ids: unlinkable } = (entry ?? {}) as { path?: unknown; available_routes?: unknown; actual_columns?: unknown; unlinkable_node_ids?: unknown };
+    return typeof path === 'string' && (routes || columns || unlinkable) ? [path] : [];
+  });
+}
+
+/**
  * Whether a node is an object with fields or a list of such objects, which a shape line
  * describes.
  */
@@ -638,11 +699,6 @@ export function renderFeedbackFacts(
 ): string[] {
   const faults = levelFaults(rejection);
   const lines: string[] = [];
-  const table: Record<string, IssueText | undefined> = ISSUES;
-  if (faults.some(({ path, code }) => table[code]?.category === 'reference' && /^column_flow(?:\.|$)/.test(path)
-    && !table[code]!.correction?.endsWith(SECTIONS_EXIT))) {
-    lines.push(REFERENCE_FALLBACK);
-  }
   // The rejected tool is no way out, even when it ends the step.
   if (faults.length === 0) return [...lines, ...(context.terminal && context.terminal.tool !== context.toolName ? stepTerminal(context.terminal) : []), ...offeredTools(context)];
   const served = schema?.();
@@ -681,17 +737,62 @@ export function renderFeedbackFacts(
       shapes.set('', shapeOf(root, 1));
     }
   }
-  const sections = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field));
-  const prose = unknownKeys && sections.length > 0 ? `Prose goes in ${sections.map(field => jsonPointer([field])).join(' or ')}.` : undefined;
+  const home = answerHomes(root);
+  const proseRows: Record<string, IssueText | undefined> = ISSUES;
+  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, rejection.detail) || proseRows[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
   // A shape inside another listed shape is already served by it.
   const outermost = [...shapes].filter(([at]) => ![...shapes.keys()].some(other => other !== '' && other !== at && at.startsWith(`${other}/`)));
   return [
     ...lines,
     ...homes,
     ...(prose ? [prose] : []),
-    ...outermost.map(([at, shape]) => `${at ? `${at} is` : 'The call is'} shaped ${shape}.`),
+    ...mergeIndexed(outermost.map(([at, shape]) => [at, shape] as const))
+      .map(([at, shape]) => `${at ? `${at} is` : 'The call is'} shaped ${shape}.`),
     ...placeless,
-    ...[...meanings.values()].flat(),
+    ...mergeIndexed([...meanings].flatMap(([at, texts]) => texts.map(text => [at, text.slice(at.length)] as const))).map(([at, tail]) => `${at}${tail}`),
+    ...factReaders(rejection.detail, context),
+  ];
+}
+
+/**
+ * Pointers that differ only in list indexes and carry the same text share one line, the indexes
+ * written `*`, as in `/column_flow/*` followed by `/upstream_columns`: the item shape or meaning is stated once, not per entry.
+ */
+function mergeIndexed(entries: ReadonlyArray<readonly [string, string]>): Array<[string, string]> {
+  const byText = new Map<string, string[]>();
+  for (const [pointer, text] of entries) byText.set(text, [...(byText.get(text) ?? []), pointer]);
+  return [...byText].flatMap(([text, pointers]) => {
+    const parts = pointers.map(pointer => pointer.split('/'));
+    const mergeable = parts.length > 1 && parts.every(part => part.length === parts[0]!.length)
+      && parts[0]!.every((segment, at) => parts.every(part => part[at] === segment) || parts.every(part => /^\d+$/.test(part[at]!)));
+    if (!mergeable) return pointers.map(pointer => [pointer, text] as [string, string]);
+    return [[parts[0]!.map((segment, at) => (parts.every(part => part[at] === segment) ? segment : '*')).join('/'), text] as [string, string]];
+  });
+}
+
+/** The pointers where answer prose goes: the served section fields, else the text of the entries of a served `sections` list. */
+function answerHomes(root: JsonSchemaShape | undefined): string[] {
+  const properties = propertiesOf(root ?? {});
+  const sections = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(properties, field)).map(field => jsonPointer([field]));
+  if (sections.length > 0) return sections;
+  const entries = listBranch(properties?.sections ?? {})?.items;
+  return entries && hasField(propertiesOf(entries), 'text') ? ['/sections/*/text'] : [];
+}
+
+/**
+ * Feedback 2, the read tool that returns facts a check holds but the reply lacks, when the step
+ * offers it: the node ids on screen (when a check accepts ids), the columns of the focus's neighbors.
+ */
+function factReaders(detail: unknown, context: FeedbackContext): string[] {
+  const offered = (tool: string) => context.offered?.includes(tool) === true;
+  const paths = detail && typeof detail === 'object' && !Array.isArray(detail) ? (detail as { paths?: Array<{ accepted_node_ids?: unknown }> }).paths : undefined;
+  const checks = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? (detail as { checks?: unknown[] }).checks : undefined;
+  return [
+    ...((Array.isArray(paths) && paths.some(entry => Array.isArray(entry?.accepted_node_ids))
+      || (Array.isArray(checks) && checks.some(entry => Array.isArray((entry as { available_routes?: unknown })?.available_routes)))) && offered('lineage_get_screen_state')
+      ? ['`lineage_get_screen_state` returns every node id on screen.'] : []),
+    ...(Array.isArray(checks) && checks.some(entry => Array.isArray((entry as { actual_columns?: unknown })?.actual_columns)) && offered('lineage_get_neighbor_columns')
+      ? ['`lineage_get_neighbor_columns` returns the columns of the focus\'s neighbors.'] : []),
   ];
 }
 
@@ -861,7 +962,9 @@ function acceptedValues(detail: unknown): Map<string, string> {
 export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined): string[] {
   const served = schema?.();
   const known = acceptedValues(rejection.detail);
-  for (const { path, code } of levelFaults(rejection)) {
+  const root = jsonSchemaNodeAt(served, []) ?? {};
+  // A fact fault that leaves an item out has the exit instead; one the call cannot omit shows the values its check facts give.
+  for (const { path, code } of levelFaults(rejection).filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
     const schemaFault = SCHEMA_ISSUE_CODES.has(code);
     const segments = schemaPath(path);
     const start = code === 'unknown_key' && !jsonSchemaNodeAt(served, segments) ? segments.slice(0, -1) : segments;
@@ -895,11 +998,15 @@ function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[])
 }
 
 /** The step that repairs one fault, from its code and the served schema. */
-function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape): string | undefined {
+function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string): string | undefined {
   const segments = schemaPath(fault.path);
   const node = jsonSchemaNodeAt(served, segments);
   const pointer = jsonPointer(segments);
-  if (fault.path === '') return undefined;
+  // A fault of the call itself: an unknown key is stated by its fault line; any other names the fields the call requires.
+  if (fault.path === '') {
+    if (fault.code === 'unknown_key') return undefined;
+    return (root.required?.length ?? 0) > 0 ? `Send ${root.required!.map(field => jsonPointer([field])).join(', ')}.` : undefined;
+  }
   const as = (verb: string, tail = '') => {
     const type = typeWords(node, fault.types);
     return `${verb} ${pointer}${type ? ` as ${type}` : ''}${tail}.`;
@@ -927,8 +1034,14 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       return fault.bound ? `Bring ${pointer} within ${fault.bound.keyword} ${fault.bound.limit}.` : `Bring ${pointer} within its bound.`;
     case 'never':
       return `Omit ${pointer}.`;
-    default:
-      return undefined;
+    default: {
+      // A rule the reason or hint states has no step of its own; a specific content rule (a pattern that does not compile) states its label.
+      const table: Record<string, IssueText | undefined> = ISSUES;
+      if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput) return undefined;
+      const row = table[fault.code];
+      // The label is the step only where no earlier line (a fault line, the reason) already states it.
+      return row?.category === 'value' && !stated.includes(row.label) ? `Correct ${pointer}: ${row.label}.` : undefined;
+    }
   }
 }
 
@@ -942,22 +1055,99 @@ function wayOut(context: FeedbackContext): string {
   return context.terminal.tool === context.toolName ? 'Alternative: call another tool this step offers.' : `Alternative: end the step with ${context.terminal.tool}.`;
 }
 
+/** The call-out under which a left-out item is recorded in the answer text. */
+const NOT_IN_MODEL_CALL_OUT = '"Not in the loaded model:"';
+
 /**
- * The alternative of a call that does not end the step ({@link wayOut}); `undefined` for the call
- * that ends it, whose way out is its own repair.
+ * The item a fact fault leaves out: the faulted id itself (`/sections/4/node_ids/1`, or the ids
+ * of an entry whose only id list is checked, `/sections/4/node_ids/*`), else its last list entry
+ * (`/column_flow/0` for a fault under it), else its top-level field when the call may omit it.
+ * `empty` is a required list sent as `[]`, `required` what the call cannot omit: a field it
+ * requires, or an entry of a list with a minimum length, which leaving out could empty;
+ * `undefined` for a fault of the call itself.
  */
-export function stepExit(context: FeedbackContext): string | undefined {
-  return context.endsStep ? undefined : wayOut(context);
+function leaveOut(path: string, root: JsonSchemaShape, schema: (() => z.ZodType | undefined) | undefined): { item: string } | { empty: string } | { required: string } | undefined {
+  const segments = schemaPath(path);
+  if (segments.length === 0) return undefined;
+  const entry = segments.map(segment => typeof segment === 'number').lastIndexOf(true);
+  if (entry >= 0) {
+    const entryPath = segments.slice(0, entry + 1);
+    const served = schema?.();
+    // An entry whose only list of ids is faulted loses those ids, not itself.
+    const lists = Object.entries(propertiesOf(entry === segments.length - 1 ? jsonSchemaNodeAt(served, entryPath) : undefined))
+      .filter(([, node]) => servedType(listBranch(node)?.items) === 'string');
+    const ids = lists.length === 1 ? [...entryPath, lists[0]![0]] : undefined;
+    const target = ids ?? entryPath;
+    const owner = jsonSchemaNodeAt(served, ids ?? entryPath.slice(0, -1));
+    // A list with a minimum length keeps its entries: one left out could empty it.
+    if ((owner ? listBranch(owner)?.minItems ?? 0 : 0) > 0) return { required: jsonPointer(target) };
+    return { item: ids ? `${jsonPointer(ids)}/*` : jsonPointer(entryPath) };
+  }
+  const field = jsonPointer(segments.slice(0, 1));
+  if (!(objectBranch(root)?.required ?? []).includes(String(segments[0]))) return { item: field };
+  return schema && acceptsEmptyList(schema, String(segments[0])) ? { empty: field } : { required: field };
+}
+
+/** Whether a fact fault is at a field the call cannot omit, so it has no exit. */
+function isRequiredFact(path: string, root: JsonSchemaShape, schema: (() => z.ZodType | undefined) | undefined): boolean {
+  const found = leaveOut(path, root, schema);
+  return found === undefined || 'required' in found;
 }
 
 /**
- * Feedback 3, the way out of the loop, from the faults and the served schema alone (never a sent
- * value). A rejection with no fault gets the way out ({@link wayOut}). A faulted call that does not
- * end the step gets its alternative ({@link stepExit}), after (when no draft is held) the
- * alternative of an optional field the call does not require (omit it). The call that ends the
- * step gets the omit alternative and numbered steps: one per faulted field whose repair the
- * earlier text does not already state (a union field's branches as choices of one step), then the
- * call of the same tool again.
+ * Feedback 3 for a fact fault, the exit (spec 08): a reply that names an object, neighbor or
+ * column the loaded model does not confirm may be right where the loaded model is incomplete. It
+ * names the items to leave out of the checked fields and where the answer text records them under a
+ * call-out, so the next reply is accepted. A call that does not end the step is left out whole and
+ * the step ends with its terminal tool. A fault only the served schema decides (a constraint) has
+ * no exit: its fix is the numbered steps and the example.
+ *
+ * @param facts - The fact faults of the rejection ({@link faultClasses}); none gives no exit.
+ */
+export function renderFeedbackExit(
+  facts: readonly LevelFault[],
+  schema: (() => z.ZodType | undefined) | undefined,
+  context: FeedbackContext,
+): string[] {
+  if (facts.length === 0) return [];
+  const root = jsonSchemaNodeAt(schema?.(), []) ?? {};
+  const home = (at: JsonSchemaShape | undefined) => { const homes = answerHomes(at); return homes.length > 0 ? homes.join(' or ') : undefined; };
+  if (!context.endsStep) {
+    const target = context.terminal?.tool;
+    const where = home(jsonSchemaNodeAt(context.terminal?.schema(), []));
+    // A terminal tool with no prose field has no place to record it: the clause is not served.
+    const record = where ? `, recording it in ${where} under the call-out ${NOT_IN_MODEL_CALL_OUT}` : target ? '' : `, recording it in the answer under the call-out ${NOT_IN_MODEL_CALL_OUT}`;
+    return [`If the loaded model lacks it, leave this call out and ${target ? `end the step with ${target}` : 'answer without a tool call'}${record}.`];
+  }
+  const items = new Set<string>();
+  const emptied = new Set<string>();
+  const required = new Set<string>();
+  for (const fault of facts) {
+    const found = leaveOut(fault.path, root, schema);
+    if (found && 'item' in found) items.add(found.item);
+    else if (found && 'empty' in found) emptied.add(found.empty);
+    else if (found) required.add(found.required);
+  }
+  const where = home(root);
+  // Entries of one list read as one, `/highlight_groups/*/node_ids/*`; a lone entry keeps its index.
+  const byField = new Map<string, string[]>();
+  for (const item of items) byField.set(wildcardIndexes(item), [...(byField.get(wildcardIndexes(item)) ?? []), item]);
+  const leaving = [...byField].map(([field, entries]) => (entries.length > 1 ? field : entries[0]!));
+  const many = items.size + emptied.size > 1;
+  const action = [...(leaving.length > 0 ? [`leave out ${leaving.join(', ')}`] : []), ...[...emptied].map(field => `send ${field} as []`)].join(', ');
+  return [
+    ...(items.size + emptied.size > 0 ? [`If the loaded model lacks ${many ? 'them' : 'it'}, ${action}${where ? ` and record ${many ? 'them' : 'it'} in ${where} under the call-out ${NOT_IN_MODEL_CALL_OUT}` : ''}.`] : []),
+    ...(required.size > 0 ? [`${[...required].join(', ')} cannot be left out: the call requires ${required.size > 1 ? 'them' : 'it'}.`] : []),
+    ...(items.size + emptied.size === 0 && !context.terminal ? [wayOut(context)] : []),
+  ];
+}
+
+/**
+ * Feedback 3 for a constraint fault, from the faults and the served schema alone (never a sent
+ * value). A rejection with no fault gets the way out ({@link wayOut}). Otherwise the numbered
+ * steps: one per faulted field whose repair the earlier text does not already state (a union
+ * field's branches as choices of one step). A constraint fault has no exit, not even to omit its
+ * field; a fact fault has no step ({@link renderFeedbackExit}).
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  * @param stated - The text the earlier levels hold; a step it already states is not repeated.
@@ -972,18 +1162,6 @@ export function renderFeedbackSteps(
   const root = jsonSchemaNodeAt(served, []) ?? {};
   const faults = levelFaults(rejection);
   if (faults.length === 0) return [wayOut(context)];
-  const exit = stepExit(context);
-  // When a repair draft holds prior fields/entries, omitting an optional faulted field can leave
-  // or drop held state inconsistently; only unheld rejections advise omitting.
-  const heldDraft = Boolean((rejection.held?.length ?? 0) > 0 || (rejection.detail as { held_draft?: unknown } | undefined)?.held_draft);
-  const optional = heldDraft ? [] : faults.flatMap(({ path, code }) => {
-    const segments = schemaPath(path);
-    const parent = jsonSchemaNodeAt(served, segments.slice(0, -1));
-    const field = segments.at(-1);
-    return code !== 'unknown_key' && typeof field === 'string' && parent && objectBranch(parent) && !(objectBranch(parent)!.required ?? []).includes(field) ? [jsonPointer(segments)] : [];
-  });
-  const omit = optional.length > 0 ? [`Alternative: omit ${[...new Set(optional)].join(', ')}; the call does not require ${optional.length > 1 ? 'them' : 'it'}.`] : [];
-  if (exit) return [...omit, exit];
   const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A fault of the call itself (no field) has no step of its own: the example shows the call.
   const isStated = (fault: LevelFault, step: string): boolean => {
@@ -995,14 +1173,26 @@ export function renderFeedbackSteps(
   // Two steps at one field are two branches of its union: one step offers both.
   const byField = new Map<string, Set<string>>();
   for (const fault of faults) {
-    const step = stepOf(fault, served, root);
+    if (isFactFault(fault, rejection.detail)) continue;
+    const step = stepOf(fault, served, root, stated);
     if (step === undefined || isStated(fault, step)) continue;
     const field = jsonPointer(schemaPath(fault.path));
     byField.set(field, (byField.get(field) ?? new Set<string>()).add(step));
   }
-  const steps = [...new Set([...byField.values()].map(choices => [...choices]
-    .map((step, index) => (index === 0 ? step : `${step.charAt(0).toLowerCase()}${step.slice(1)}`)).join(' or ').replace(/\. or /g, ', or ')))];
-  return [...omit, ...[...steps, `Call ${context.toolName} again with the corrections above.`].map((step, index) => `${index + 1}. ${step}`)];
+  const joined = [...byField].map(([field, choices]) => [field, [...choices]
+    .map((step, index) => (index === 0 ? step : `${step.charAt(0).toLowerCase()}${step.slice(1)}`)).join(' or ').replace(/\. or /g, ', or ')] as const);
+  // Entries of one list whose steps differ only in the index are one step, `/sections/*/text`.
+  const merged = new Map<string, string[]>();
+  for (const [field, step] of joined) {
+    const key = step.split(field).join(wildcardIndexes(field));
+    merged.set(key, [...(merged.get(key) ?? []), step]);
+  }
+  return [...merged].map(([key, steps], index) => `${index + 1}. ${steps.length > 1 ? key : steps[0]}`);
+}
+
+/** A pointer with every list index written as an asterisk, so entries of one list read as one field. */
+function wildcardIndexes(pointer: string): string {
+  return pointer.replace(/\/\d+(?=\/|$)/g, '/*');
 }
 
 /** Whether the served schema's field `field` is a list. */
