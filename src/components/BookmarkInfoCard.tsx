@@ -29,7 +29,7 @@ export const BookmarkInfoCard = memo(function BookmarkInfoCard({
   schemaCount,
   staleNodeNames,
 }: BookmarkInfoCardProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
 
   const source = profile.source ?? 'user';
   const ai = profile.aiMetadata;

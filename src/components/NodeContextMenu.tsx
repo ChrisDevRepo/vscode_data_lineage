@@ -82,16 +82,14 @@ interface NodeContextMenuProps {
   onShowDetails: (nodeId: string) => void;
   /**
    * What "remove from what is on screen" does for this node, from
-   * {@link ../engine/modeCapabilities#resolveRemoveAction}. The Remove item is always
-   * shown, disabled with its reason when refused, never omitted.
+   * {@link ../engine/modeCapabilities#resolveRemoveAction}. The Remove item is
+   * disabled with its reason when refused and omitted when `null` (an AI preview or saved view).
    */
-  removeAction: RemoveAction;
+  removeAction: RemoveAction | null;
   /** Adds an exclusion rule from this node's name (`removeAction.kind === 'exclude'`). */
   onExcludeNode?: (pattern: string) => void;
   /** Callback to prune this node from the active trace (`removeAction.kind === 'trace-prune'`). */
   onTracePruneNode?: (nodeId: string) => void;
-  /** Removes this node from the active curated/bookmark view (`kind === 'curated-remove'`). */
-  onCuratedRemoveNode?: (nodeId: string) => void;
   /** Callback to collapse this node's schema in Expanded Schema View. */
   onCollapseSchema?: (schema: string) => void;
 }
@@ -121,7 +119,6 @@ function removeActionLabel(action: RemoveAction): string {
   switch (action.kind) {
     case 'exclude': return 'Exclude from view';
     case 'trace-prune': return 'Remove from trace';
-    case 'curated-remove': return 'Remove from view';
     case 'refuse': return 'Remove';
   }
 }
@@ -150,24 +147,21 @@ export const NodeContextMenu = memo(function NodeContextMenu({
   removeAction,
   onExcludeNode,
   onTracePruneNode,
-  onCuratedRemoveNode,
   onCollapseSchema,
 }: NodeContextMenuProps) {
   const [copyFailed, setCopyFailed] = useState(false);
   const { refs, floatingStyles, context, getFloatingProps } = useContextMenuFloating(x, y, onClose);
 
   const isExternal = externalType === 'file' || externalType === 'db';
-  const effectiveRemoveAction: RemoveAction = removeAction.kind === 'exclude' && isExternal
+  const effectiveRemoveAction: RemoveAction | null = removeAction?.kind === 'exclude' && isExternal
     ? { kind: 'refuse', reason: 'External references cannot be excluded here' }
     : removeAction;
 
   const handleRemove = () => {
-    if (effectiveRemoveAction.kind === 'exclude') {
+    if (effectiveRemoveAction?.kind === 'exclude') {
       onExcludeNode?.(`^${escapeRegexLiteral(schema)}\\.${escapeRegexLiteral(nodeName)}$`);
-    } else if (effectiveRemoveAction.kind === 'trace-prune') {
+    } else if (effectiveRemoveAction?.kind === 'trace-prune') {
       onTracePruneNode?.(nodeId);
-    } else if (effectiveRemoveAction.kind === 'curated-remove') {
-      onCuratedRemoveNode?.(nodeId);
     }
     onClose();
   };
@@ -241,13 +235,17 @@ export const NodeContextMenu = memo(function NodeContextMenu({
           </>
         )}
 
-        <div role="separator" className="my-1 ln-border-top" />
-        <MenuButton onClick={handleRemove} disabled={effectiveRemoveAction.kind === 'refuse'} reason={effectiveRemoveAction.kind === 'refuse' ? effectiveRemoveAction.reason : undefined}>
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
-            <path strokeLinecap="round" strokeLinejoin="round" d={REMOVE_ICON} />
-          </svg>
-          {removeActionLabel(effectiveRemoveAction)}
-        </MenuButton>
+        {effectiveRemoveAction && (
+          <>
+            <div role="separator" className="my-1 ln-border-top" />
+            <MenuButton onClick={handleRemove} disabled={effectiveRemoveAction.kind === 'refuse'} reason={effectiveRemoveAction.kind === 'refuse' ? effectiveRemoveAction.reason : undefined}>
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d={REMOVE_ICON} />
+              </svg>
+              {removeActionLabel(effectiveRemoveAction)}
+            </MenuButton>
+          </>
+        )}
 
         <div role="separator" className="my-1 ln-border-top" />
 

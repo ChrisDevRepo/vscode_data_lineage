@@ -646,13 +646,17 @@ export type CustomNodeData = {
   aiBadge?: AiBadge;
   /** AI-authored note rendered below the node. */
   aiNote?: { text: string };
-  /** AI-authored highlight styling applied to the node border and glow. */
-  aiHighlight?: { color: string; glow: string; shadow: string };
-  /** Whether the scoped-view remove control is shown. */
-  showRemoveButton?: boolean;
-  /** Removes the node from the active allowlist-backed view. */
-  onRemoveFromView?: (nodeId: string) => void;
+  /** AI highlight group: colour for the node border and glow, label for the title hover text and accessible name. */
+  aiHighlight?: AiHighlight;
   traceControls?: TraceNodeControls;
+};
+
+/** A node's AI highlight: its group's label, with the theme colour, glow and shadow of the group's role. */
+export type AiHighlight = {
+  label: string;
+  color: string;
+  glow: string;
+  shadow: string;
 };
 
 /**
@@ -673,10 +677,6 @@ export type ColumnTraceNodeData = {
   identifierCaseSensitive?: boolean;
   /** Positioned view node computed by `buildColumnTraceView` (`src/engine/columnTraceView.ts`). */
   view: ColumnTraceViewNode;
-  /** Whether the scoped-view remove control is shown — same chrome as {@link CustomNodeData}. */
-  showRemoveButton?: boolean;
-  /** Removes the node from the active allowlist-backed view. */
-  onRemoveFromView?: (nodeId: string) => void;
   traceControls?: TraceNodeControls;
   /**
    * Per-row line state for the state dot, keyed by row name; populated by the caller from edges
@@ -687,8 +687,8 @@ export type ColumnTraceNodeData = {
   highlighted?: boolean | 'yellow';
   /** Whether the node is de-emphasized because a different node is selected. */
   dimmed?: boolean;
-  /** AI-authored highlight styling applied to the node border and glow. */
-  aiHighlight?: { color: string; glow: string; shadow: string };
+  /** AI highlight group: colour for the node border and glow, label for the title hover text and accessible name. */
+  aiHighlight?: AiHighlight;
   /** AI-authored badge rendered above the node. */
   aiBadge?: AiBadge;
   /** AI-authored note rendered below the node. */

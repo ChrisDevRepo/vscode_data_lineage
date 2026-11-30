@@ -51,3 +51,13 @@ export function resolveNodeHighlightStyle(
     zIndex: isHighlighted ? 1000 : 1,
   };
 }
+
+/** Border, left accent and fill of a node card: a highlight colour replaces both borders, else the schema colour marks the left edge. */
+export function cardHighlightStyle(highlighted: boolean, highlightColor: string, schemaColor: string) {
+  return {
+    borderColor: highlighted ? highlightColor : 'var(--ln-node-border)',
+    borderLeftColor: highlighted ? highlightColor : schemaColor,
+    borderLeftWidth: 6,
+    backgroundColor: 'var(--ln-node-bg)',
+  };
+}

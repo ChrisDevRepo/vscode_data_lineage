@@ -20,11 +20,11 @@ import {
 } from '../engine/columnTraceView';
 import { useColumnHover } from '../contexts/ColumnHoverContext';
 import { TYPE_COLORS, SHORT_TYPE_LABELS, getSchemaColor } from '../utils/schemaColors';
-import { resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
+import { cardHighlightStyle, resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
 import { Tooltip } from './ui/Tooltip';
 import { COLUMN_TRANSFORM_CLASS_LABELS } from './ColumnTraceEdge';
-import { AiBadgeToolbar, AiNoteToolbar } from './AiNodeAnnotations';
-import { NodeRemoveButton, TraceControlsRail, TraceNeighborPickerToolbar } from './CustomNode';
+import { AiBadgeToolbar, AiNoteToolbar, AiHighlightTooltip, aiHighlightGroupProps } from './AiNodeAnnotations';
+import { TraceControlsRail, TraceNeighborPickerToolbar } from './CustomNode';
 import { useTraceNeighborPicker } from '../hooks/useTraceNeighborPicker';
 import { COLUMN_TRANSFORM_CLASSES } from '../engine/shared/bridgeContract';
 import type { ColumnTraceNodeData, ObjectType } from '../engine/types';
@@ -238,9 +238,11 @@ function GearGlyph() {
  * wiring and invisible port handles, so neighbours, SQL and the column thread behave as on a column
  * card. The name strip sits under it.
  */
-function TransformNodeBody({ view, nodeTitle, strokeColor, boxShadow, schemaColor }: {
+function TransformNodeBody({ view, nodeTitle, aiHighlight, strokeColor, boxShadow, schemaColor }: {
   view: ColumnTraceNodeData['view'];
   nodeTitle: string;
+  /** AI group of the hub; its label is the title's hover text. */
+  aiHighlight: ColumnTraceNodeData['aiHighlight'];
   /** Circle stroke — the schema colour, or the highlight colour while the node is selected. */
   strokeColor: string;
   /** Selection glow, drawn on the circle; no card box surrounds it. */
@@ -289,9 +291,11 @@ function TransformNodeBody({ view, nodeTitle, strokeColor, boxShadow, schemaColo
           padding: '0 4px',
         }}
       >
-        <span className="text-[10px]" style={{ color: 'var(--ln-fg)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {nodeTitle}
-        </span>
+        <AiHighlightTooltip highlight={aiHighlight}>
+          <span className="text-[10px]" style={{ color: 'var(--ln-fg)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {nodeTitle}
+          </span>
+        </AiHighlightTooltip>
       </div>
       {view.localFacts && <FactSummary facts={view.localFacts} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center' }} />}
     </>
@@ -354,6 +358,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         this unclipped box; the dim sits here too, so an off-thread card's overlays fade with it. */}
     <div
       className="transition duration-300 ease-in-out"
+      {...aiHighlightGroupProps(data.aiHighlight)}
       style={{
         position: 'relative',
         width: view.width || (view.isTransformNode ? COLUMN_TRANSFORM_NODE_WIDTH : COLUMN_NODE_WIDTH),
@@ -373,10 +378,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         height: '100%',
         ...(view.isTransformNode ? {} : {
           borderWidth: COLUMN_NODE_BORDER_WIDTH,
-          borderColor: highlighted ? highlightColor : 'var(--ln-node-border)',
-          borderLeftColor: highlighted ? highlightColor : schemaColor,
-          borderLeftWidth: 6,
-          backgroundColor: 'var(--ln-node-bg)',
+          ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
           boxShadow,
         }),
         display: 'flex',
@@ -384,11 +386,11 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         overflow: 'hidden',
       }}
     >
-      {data.showRemoveButton && <NodeRemoveButton id={id} onRemove={data.onRemoveFromView} />}
       {view.isTransformNode ? (
         <TransformNodeBody
           view={view}
           nodeTitle={nodeTitle}
+          aiHighlight={data.aiHighlight}
           strokeColor={highlighted ? highlightColor : schemaColor}
           boxShadow={boxShadow}
           schemaColor={schemaColor}
@@ -408,9 +410,11 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
             }}
           >
             <span className="text-[11px]" aria-hidden="true" style={{ color: 'var(--ln-fg-muted)', lineHeight: 1 }}>{icon}</span>
-            <span className="text-[10px]" style={{ color: 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
-              {nodeTitle}
-            </span>
+            <AiHighlightTooltip highlight={data.aiHighlight}>
+              <span className="text-[10px]" style={{ color: 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                {nodeTitle}
+              </span>
+            </AiHighlightTooltip>
             <span className="text-[8px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0 }}>{typeLabel}</span>
           </div>
 

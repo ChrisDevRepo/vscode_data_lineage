@@ -24,7 +24,8 @@ export interface ModeCapabilities {
   isTraceActive: boolean;
   /** Whether Delete adds the highlighted node to the exclusion filters (plain graph only). */
   canExcludeHighlightedNode: boolean;
-  canRemoveNodeFromScopedView: boolean;
+  /** Whether an AI preview or saved view stands alone: its objects are fixed, so nothing is removed from it. */
+  isCuratedView: boolean;
   /** Whether direct-neighbor add/prune controls are enabled for the trace. */
   canEditTraceScope: boolean;
   /** Whether a new trace, analysis, or saved scoped mode may be started. */
@@ -47,7 +48,6 @@ export function deriveModeCapabilities(input: ModeCapabilityInput): ModeCapabili
   const isTraceView = input.traceMode === 'applied' || input.traceMode === 'filtered';
   const isPathView = input.traceMode === 'path-applied';
   const hasTraceMode = isTraceView || isPathView || input.traceMode === 'configuring' || input.traceMode === 'pathfinding';
-  const isCuratedView = input.hasAiPreview || input.hasAdvancedView;
   const isTraceActive = isTraceView || isPathView || input.traceMode === 'analysis';
 
   const hasScopedView = hasTraceMode || input.hasAnalysisMode || input.hasAdvancedView;
@@ -56,7 +56,7 @@ export function deriveModeCapabilities(input: ModeCapabilityInput): ModeCapabili
     isModeLocked: hasScopedView,
     isTraceActive,
     canExcludeHighlightedNode: !hasScopedView && !input.hasAiPreview,
-    canRemoveNodeFromScopedView: isCuratedView && !input.hasAnalysisMode && !hasTraceMode,
+    isCuratedView: (input.hasAiPreview || input.hasAdvancedView) && !input.hasAnalysisMode && !hasTraceMode,
     canEditTraceScope: isTraceView,
     canStartNewScopedMode: !hasScopedView && !input.hasAiPreview,
     canSwitchGraphMode: !hasScopedView && !input.hasAiPreview,
@@ -67,7 +67,6 @@ export function deriveModeCapabilities(input: ModeCapabilityInput): ModeCapabili
 export type RemoveAction =
   | { kind: 'exclude' }
   | { kind: 'trace-prune' }
-  | { kind: 'curated-remove' }
   | { kind: 'refuse'; reason: string };
 
 /**
@@ -78,18 +77,18 @@ export type RemoveAction =
  *
  * @param capabilities - The active mode's capability set.
  * @param context - Per-node facts {@link ModeCapabilities} does not carry.
- * @returns The action to perform, or a refusal with a user-facing reason.
+ * @returns The action to perform, a refusal with a user-facing reason, or `null` in a curated view, which offers no remove at all.
  */
 export function resolveRemoveAction(
-  capabilities: Pick<ModeCapabilities, 'isModeLocked' | 'canEditTraceScope' | 'canRemoveNodeFromScopedView'>,
+  capabilities: Pick<ModeCapabilities, 'canExcludeHighlightedNode' | 'canEditTraceScope' | 'isCuratedView'>,
   context: { hasAnalysisMode: boolean; isTraceOrigin: boolean },
-): RemoveAction {
+): RemoveAction | null {
   if (capabilities.canEditTraceScope) {
     if (context.isTraceOrigin) return { kind: 'refuse', reason: 'This is the trace source — it cannot be removed' };
     return { kind: 'trace-prune' };
   }
-  if (capabilities.canRemoveNodeFromScopedView) return { kind: 'curated-remove' };
-  if (!capabilities.isModeLocked) return { kind: 'exclude' };
+  if (capabilities.isCuratedView) return null;
+  if (capabilities.canExcludeHighlightedNode) return { kind: 'exclude' };
   if (context.hasAnalysisMode) return { kind: 'refuse', reason: 'Exit analysis to remove nodes from the view' };
   return { kind: 'refuse', reason: 'Nothing can be removed from this view' };
 }

@@ -1,9 +1,9 @@
 import { memo } from 'react';
 import { Handle, Position, NodeToolbar, useViewportStore } from '@xyflow/react';
 import { TYPE_COLORS, TYPE_LABELS, SHORT_TYPE_LABELS, getSchemaColor, getExternalNodeColor } from '../utils/schemaColors';
-import { resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
+import { cardHighlightStyle, resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
 import { Tooltip } from './ui/Tooltip';
-import { AiBadgeToolbar, AiNoteToolbar } from './AiNodeAnnotations';
+import { AiBadgeToolbar, AiNoteToolbar, aiHighlightGroupProps } from './AiNodeAnnotations';
 import { CloseIcon } from './ui/CloseIcon';
 import { useTraceNeighborPicker, type TraceNeighborAction, type TraceNeighborPicker } from '../hooks/useTraceNeighborPicker';
 import { SIMPLE_NODE_ZOOM_THRESHOLD } from '../engine/nodeDecoration';
@@ -132,22 +132,6 @@ export function TraceNeighborPickerToolbar({
   );
 }
 
-/** Render the × control that removes a node from the active allowlist-backed view. */
-export function NodeRemoveButton({ id, onRemove }: { id: string; onRemove?: (nodeId: string) => void }) {
-  return (
-    <Tooltip content="Remove from view" placement="top" asChild>
-      <button
-        aria-label="Remove from view"
-        className="absolute flex items-center justify-center text-[9px] rounded-sm ln-node-remove-btn"
-        style={{ top: 2, right: 2, width: 14, height: 14, lineHeight: 1, zIndex: 10 }}
-        onClick={(e) => { e.stopPropagation(); onRemove?.(id); }}
-      >
-        ×
-      </button>
-    </Tooltip>
-  );
-}
-
 /**
  * Renders the four add/prune neighbor buttons for a node's in/out trace sides; none without trace
  * controls.
@@ -170,7 +154,7 @@ export function TraceControlsRail({
   );
 }
 
-function CustomNodeComponent({ id, data }: { id: string; data: CustomNodeData }) {
+function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
   const style = TYPE_COLORS[data.objectType] || TYPE_COLORS.table;
   const isExternal = data.objectType === 'external';
   const isVirtual = data.externalType === 'file' || data.externalType === 'db';
@@ -180,7 +164,7 @@ function CustomNodeComponent({ id, data }: { id: string; data: CustomNodeData })
     resolveNodeHighlightStyle(data.highlighted, data.aiHighlight);
   const isSimple = useViewportStore((s) => isZoomBelowSimpleThreshold(s.transform[2]));
 
-  const tooltipLines: string[] = [];
+  const tooltipLines: string[] = data.aiHighlight ? [data.aiHighlight.label] : [];
   if (data.externalType === 'file' && data.externalUrl) tooltipLines.push(data.externalUrl);
   else if (data.externalType === 'db' && data.externalDatabase) tooltipLines.push(`${data.externalDatabase}.${data.label}`);
   else tooltipLines.push(`${data.schema}.${data.label}`);
@@ -198,10 +182,7 @@ function CustomNodeComponent({ id, data }: { id: string; data: CustomNodeData })
         className="rounded-lg border-2 ln-node-card"
         style={{
           position: 'relative',
-          borderColor: highlighted ? highlightColor : 'var(--ln-node-border)',
-          borderLeftColor: highlighted ? highlightColor : schemaColor,
-          borderLeftWidth: 6,
-          backgroundColor: 'var(--ln-node-bg)',
+          ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
           opacity,
           width: 180,
           height: 70,
@@ -224,12 +205,10 @@ function CustomNodeComponent({ id, data }: { id: string; data: CustomNodeData })
       <Tooltip content={tooltipContent} placement="top" multiline maxWidth={300} asChild>
         <div
           className="rounded-lg border-2 transition-all duration-300 ease-in-out ln-node-card"
+          {...aiHighlightGroupProps(data.aiHighlight)}
           style={{
             position: 'relative',
-            borderColor: highlighted ? highlightColor : 'var(--ln-node-border)',
-            borderLeftColor: highlighted ? highlightColor : schemaColor,
-            borderLeftWidth: 6,
-            backgroundColor: 'var(--ln-node-bg)',
+            ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
             opacity,
             width: 180,
             height: 70,
@@ -240,7 +219,6 @@ function CustomNodeComponent({ id, data }: { id: string; data: CustomNodeData })
         >
           {data.aiBadge && <AiBadgeToolbar {...data.aiBadge} />}
           {data.aiNote && <AiNoteToolbar text={data.aiNote.text} />}
-          {data.showRemoveButton && <NodeRemoveButton id={id} onRemove={data.onRemoveFromView} />}
           <TraceControlsRail traceControls={data.traceControls} onAction={applyTraceAction} />
           <Handle type="target" position={Position.Left} className="w-2! h-2! ln-handle" />
           <div className="px-3 pt-1 pb-1 flex flex-col h-full">

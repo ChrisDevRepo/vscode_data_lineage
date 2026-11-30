@@ -28,9 +28,10 @@ import { useVsCode } from '../contexts/VsCodeContext';
 import { CustomNode } from './CustomNode';
 import { Spinner } from './ui/Spinner';
 import { SchemaNode } from './SchemaNode';
-import type { AiBadge, ColumnTraceNodeData, CustomNodeData, SchemaNodeData, GraphMode, TraceAffordanceSnapshot, TraceAffordanceSideSnapshot, TraceNeighborOption, TraceNodeControls, TraceSideControls } from '../engine/types';
+import type { AiBadge, AiHighlight, ColumnTraceNodeData, CustomNodeData, SchemaNodeData, GraphMode, TraceAffordanceSnapshot, TraceAffordanceSideSnapshot, TraceNeighborOption, TraceNodeControls, TraceSideControls } from '../engine/types';
 import { ColumnTraceEdge, type ColumnTraceEdgeData } from './ColumnTraceEdge';
 import { Legend } from './Legend';
+import { parseSectionBadge } from './AiNodeAnnotations';
 import { deriveLegendSchemas, deriveLegendColorMap } from './legendDerivation';
 import { ErrorBoundary } from './ErrorBoundary';
 import { InlineTraceControls } from './InlineTraceControls';
@@ -586,8 +587,6 @@ interface GraphCanvasProps {
   backRequest?: number;
   /** When true, analysis and trace-start are disabled (trace/analysis/bookmark mode active). */
   isModeLocked?: boolean;
-  /** Whether the current scoped view supports removing individual nodes via the node X. */
-  canRemoveNodeFromScopedView?: boolean;
   /** Whether the current trace scope supports manual add/prune controls. */
   canEditTraceScope?: boolean;
   /** Whether a fresh trace/path/analysis mode can be started from the current view. */
@@ -618,8 +617,6 @@ interface GraphCanvasProps {
   aiPreview?: { name: string; nodeIds: Set<string>; aiMetadata: AIViewMetadata } | null;
   onSaveAiBookmark?: (name: string) => void;
   onDiscardAiPreview?: () => void;
-  /** Called when user clicks the "×" remove-from-view button (advanced bookmark mode). */
-  onRemoveFromView?: (nodeId: string) => void;
   /** The active advanced bookmark profile (when allowlist mode is on). */
   activeAdvancedProfile?: FilterProfile | null;
   /** Names of allowlist node IDs that no longer exist in the model. */
@@ -746,7 +743,6 @@ export function GraphCanvas({
   isFilterDirty,
   backRequest,
   isModeLocked = false,
-  canRemoveNodeFromScopedView = false,
   canEditTraceScope = false,
   canStartNewScopedMode = false,
   canSwitchGraphMode = false,
@@ -759,7 +755,6 @@ export function GraphCanvas({
   aiPreview,
   onSaveAiBookmark,
   onDiscardAiPreview,
-  onRemoveFromView,
   activeAdvancedProfile,
   bookmarkStaleNames,
   onExitAdvancedBookmark,
@@ -1007,12 +1002,11 @@ export function GraphCanvas({
     if (!badges?.length) return [];
     const byNumber = new Map<number, AiReportSection>();
     for (const badge of badges) {
-      const match = /^(\d+)\s+(.+)$/.exec(badge.text);
-      if (!match) continue;
-      const n = Number(match[1]);
-      const existing = byNumber.get(n);
+      const section = parseSectionBadge(badge.text);
+      if (!section) continue;
+      const existing = byNumber.get(section.n);
       if (existing) existing.nodeIds.push(badge.nodeId);
-      else byNumber.set(n, { n, label: match[2], nodeIds: [badge.nodeId] });
+      else byNumber.set(section.n, { ...section, nodeIds: [badge.nodeId] });
     }
     return [...byNumber.values()].sort((a, b) => a.n - b.n);
   }, [activeAiMetadata]);
@@ -1511,14 +1505,14 @@ export function GraphCanvas({
 
   const isBookmarkMode = filter.allowlistNodeIds !== undefined;
 
-  const aiHighlightMap = useMemo((): Map<string, { color: string; glow: string; shadow: string }> => {
-    const m = new Map<string, { color: string; glow: string; shadow: string }>();
+  const aiHighlightMap = useMemo((): Map<string, AiHighlight> => {
+    const m = new Map<string, AiHighlight>();
     const groups = activeAiMetadata?.highlightGroups;
     if (!groups) return m;
     for (const g of groups) {
       const code = resolveAiColor(g.color || 'bu');
       const glowEntry = AI_COLOR_GLOW[code] ?? AI_COLOR_GLOW.gy;
-      const entry = { color: AI_COLOR_HEX[code] ?? AI_COLOR_HEX.gy, glow: glowEntry.glow, shadow: glowEntry.shadow };
+      const entry = { label: g.label, color: AI_COLOR_HEX[code] ?? AI_COLOR_HEX.gy, glow: glowEntry.glow, shadow: glowEntry.shadow };
       for (const id of g.nodeIds) m.set(id, entry);
     }
     return m;
@@ -1674,10 +1668,7 @@ export function GraphCanvas({
       level1Neighbors,
       traceMode: trace.mode,
       traceSelectedNodeId: trace.selectedNodeId,
-      isBookmarkMode,
-      canRemoveNodeFromScopedView,
       notesVisible,
-      onRemoveFromView,
       traceControlsByNode,
       aiHighlightMap,
       aiBadgeMap,
@@ -1699,14 +1690,12 @@ export function GraphCanvas({
         aiHighlight: d.aiHighlight,
         aiBadge: d.aiBadge,
         aiNote: d.aiNote,
-        showRemoveButton: d.removable,
-        onRemoveFromView: d.onRemoveFromView,
         traceControls: d.traceControls,
         schemaColor: resolveNodeColor(view.schema, view.objectType),
       });
     }
     return byNode;
-  }, [columnTraceView, notesVisible, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, isBookmarkMode, canRemoveNodeFromScopedView, onRemoveFromView, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
+  }, [columnTraceView, notesVisible, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
 
   const displayNodes = useMemo((): FlowNode[] => {
     if (columnViewActive && columnTraceView) {
@@ -1719,10 +1708,7 @@ export function GraphCanvas({
       litOverride: activeRoute?.nodeIds ?? (isFocusPaths ? trace.tracedNodeIds : undefined),
       traceMode: trace.mode,
       traceSelectedNodeId: trace.selectedNodeId,
-      isBookmarkMode,
-      canRemoveNodeFromScopedView,
       notesVisible,
-      onRemoveFromView,
       traceControlsByNode,
       aiHighlightMap,
       aiBadgeMap,
@@ -1730,7 +1716,7 @@ export function GraphCanvas({
       onExpandSchema: onExpandExpandedSchemaViewSchema,
       onMakeSchemaCenter: onCenterExpandedSchemaViewSchema,
     }, nodeDecorationCache.current);
-  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, isBookmarkMode, canRemoveNodeFromScopedView, onRemoveFromView, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, notesVisible, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, columnNodeData, columnPositions]);
+  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, notesVisible, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, columnNodeData, columnPositions]);
 
   const displayEdges = useMemo(() => {
     if (columnViewActive && columnTraceView) {
