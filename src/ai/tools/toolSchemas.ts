@@ -432,29 +432,37 @@ function directlyBefore(chars: readonly string[], index: number): string {
  * The control-character check of a model-written string: a C0 control character outside `allowed`, such as
  * the TAB a single JSON backslash makes of `\text`, rejects the field and stops its further checks,
  * not the checks of the object around it.
- * An offender is located by the text around it in its canonical JSON escape (a TAB shows as `\t`
- * beside a correctly escaped `\\text`): it is invisible and models cannot count lines or columns.
- * The quote is bounded to the window around the offender.
+ * With `accepted` (a short id) each offender is located by the text around it in its canonical JSON
+ * escape (a TAB shows as `\t` beside a correctly escaped `\\text`), bounded to a window, with the write
+ * the check accepts. Without it (a section body, whose lines and columns models cannot count) the reason
+ * counts the offenders by character and names the JSON escape each comes from; the hint carries the fix.
  */
-function controlCharacterCheck(allowed: string, hint: string, accepted: (char: string) => readonly string[], code?: string) {
+function controlCharacterCheck(allowed: string, hint: string, accepted?: (char: string) => readonly string[], code?: string) {
   return (text: string, ctx: z.RefinementCtx) => {
     const chars = [...text];
     const offenders = chars.flatMap((char, index) => (char < ' ' && !allowed.includes(char) ? [index] : []));
     if (offenders.length === 0) return;
-    // Every offender, as sent and as accepted: the same window with the character written the way the check accepts.
-    const named = offenders.map(index => {
-      const hex = chars[index].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
-      const write = accepted(chars[index]);
-      const fixed = [...chars.slice(0, index), ...write, ...chars.slice(index + 1)];
-      return `U+${hex} in ${quotedWindow(chars, index)} at character ${index + 1} of ${chars.length}${directlyBefore(chars, index)} -> ${quotedWindow(fixed, Math.max(0, index + write.length - 1))}`;
-    });
+    const hexOf = (char: string) => `U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+    const counts = new Map<string, number>();
+    for (const index of offenders) counts.set(chars[index], (counts.get(chars[index]) ?? 0) + 1);
+    const named = accepted
+      // Every offender, as sent and as accepted: the same window with the character written the way the check accepts.
+      ? offenders.map(index => {
+        const write = accepted(chars[index]);
+        const fixed = [...chars.slice(0, index), ...write, ...chars.slice(index + 1)];
+        return `${hexOf(chars[index])} in ${quotedWindow(chars, index)} at character ${index + 1} of ${chars.length}${directlyBefore(chars, index)} -> ${quotedWindow(fixed, Math.max(0, index + write.length - 1))}`;
+      })
+      : [...counts].map(([char, count]) => {
+        const escape = CONTROL_ESCAPES[char];
+        return escape ? `${count} ${escape[1]} (from "\\${escape[0]}" in your JSON text)` : `${count} ${hexOf(char)}`;
+      });
     // Pushed without `continue`: the string's later checks stop (implicit abort) while the object-level
     // checks still run, so one rejection names every fault. `addIssue` always sets `continue`, and an
     // explicit `false` skips even the checks that opt in to run after a fault (`superRefineAll`).
     ctx.issues.push({
       code: 'custom',
       input: text,
-      message: `contains control character${offenders.length > 1 ? 's' : ''} ${named.join('; ')}.`,
+      message: `contains control character${offenders.length > 1 ? 's' : ''}${accepted ? ' ' : ': '}${named.join('; ')}.`,
       params: { hint, ...(code ? { code } : {}) },
     });
   };
@@ -466,8 +474,8 @@ function controlCharacterCheck(allowed: string, hint: string, accepted: (char: s
  */
 const SectionBodySchema = z.string().superRefine(controlCharacterCheck(
   '\n',
-  'Each "->" shows the accepted write of its window.',
-  char => (CONTROL_ESCAPES[char] ? ['\\', CONTROL_ESCAPES[char][0]] : [' ']),
+  'Write each backslash twice (\\text as \\\\text) and indent with spaces.',
+  undefined,
   'control_character',
 ));
 
