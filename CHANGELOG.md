@@ -6,7 +6,7 @@
 - AI: Microsoft deprecated chat participants, so the `@lineage` Copilot participant is replaced by an embedded chat pane in the graph view (`/search`, `/trace`, model picker, approval before hop-by-hop exploration). Copilot is now only a model source: the chat uses the language models VS Code provides (Copilot plan, Language Models editor, provider extensions); **Data Lineage: Add AI Model** optionally adds an OpenAI-compatible endpoint (key in VS Code secret storage; provider presets, connection test, **Manage models…**).
 - Column traces show join and filter columns as indirect sources.
 - AI follow-ups that name a border table bring in its next-level objects.
-- AI: the chat lists the VS Code language models and, with `dataLineageViz.ai.defaultModel` empty, starts on a Copilot model, so an upgraded 1.2.7 user needs no setup; an `ai.models` entry with `apiType` `vscode-lm` and a `selector` pins one.
+- AI: the chat lists the VS Code language models and starts on your last pick, else a Copilot model, so an upgraded 1.2.7 user needs no setup; an `ai.models` entry with `apiType` `vscode-lm` and a `selector` pins one.
 
 ### Fixed
 - Database connect waits for an idle Azure SQL database to resume, with progress, retry and cancel.

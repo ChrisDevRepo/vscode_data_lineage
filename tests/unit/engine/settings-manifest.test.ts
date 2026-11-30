@@ -14,7 +14,7 @@ import {
   DEFAULT_MAX_TRACE_COLUMNS,
 } from '../../../src/ai/support/tokenBudget';
 
-type Setting = { default?: unknown };
+type Setting = { default?: unknown; order?: number; markdownDescription?: string };
 
 const runtimeDefaults: Record<string, unknown> = {
   'dataLineageViz.excludePatterns': DEFAULT_CONFIG.excludePatterns,
@@ -55,9 +55,7 @@ const runtimeDefaults: Record<string, unknown> = {
   'dataLineageViz.ai.discoveryTokenBudget': DEFAULT_DISCOVERY_TOKEN_BUDGET,
   'dataLineageViz.ai.outputTemplateFile': '',
   'dataLineageViz.ai.provider': 'vscode-lm',
-  'dataLineageViz.ai.vscodeLmModels': [],
   'dataLineageViz.ai.models': [],
-  'dataLineageViz.ai.defaultModel': '',
 };
 
 function manifestSettings(): Record<string, Setting> {
@@ -74,6 +72,20 @@ describe('VS Code settings manifest consistency', () => {
     for (const [key, expected] of Object.entries(runtimeDefaults)) {
       expect(settings[key]?.default, `${key} default matches runtime`).toEqual(expected);
     }
+  });
+
+  it('the AI settings run enabled, provider, then the rest, each saying when it applies', () => {
+    const ai = Object.entries(manifestSettings()).filter(([key]) => key.startsWith('dataLineageViz.ai.'));
+    const ordered = ai.sort(([, a], [, b]) => (a.order ?? Infinity) - (b.order ?? Infinity)).map(([key]) => key);
+    expect(ordered.slice(0, 2)).toEqual(['dataLineageViz.ai.enabled', 'dataLineageViz.ai.provider']);
+    expect(ai.map(([, setting]) => setting.order).sort((a, b) => a! - b!)).toEqual(ai.map((_, index) => index + 1));
+    for (const [key, setting] of ai) expect(setting.markdownDescription, `${key} says when it applies`).toMatch(/^Applies /);
+  });
+
+  it('keeps no own copy of the VS Code models and no default-model setting', () => {
+    const keys = Object.keys(manifestSettings());
+    expect(keys).not.toContain('dataLineageViz.ai.vscodeLmModels');
+    expect(keys).not.toContain('dataLineageViz.ai.defaultModel');
   });
 
   it('every contributed setting is pinned to a runtime default', () => {

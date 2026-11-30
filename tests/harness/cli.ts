@@ -256,7 +256,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         const requestId = randomUUID();
         const portOptions: ProviderModelPortOptions = { requestId, budget, traceVerbose: options.verbose, wireLog: record => { void traceWriter!.write(record); } };
         const port = lmEntry
-          ? await createConfiguredModelPort({ models: [lmEntry], defaultModel: lmEntry.id, secrets: { get: async () => undefined }, lmModel: id => findLmModel(lm, id) }, portOptions)
+          ? await createConfiguredModelPort({ models: [lmEntry], secrets: { get: async () => undefined }, lmModel: id => findLmModel(lm, id) }, { ...portOptions, entryId: lmEntry.id })
           : createProviderModelPort(entry as OpenAiModelEntry, process.env.AI_TEST_API_KEY!.trim(), portOptions);
         const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
         answeredCards += turn.gates.length;

@@ -14,7 +14,7 @@ import { NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/pro
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode, type OpenAiModelEntry, type VscodeLmModelEntry } from '../ai/providers/modelEntries';
-import { activeRawModels, createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
+import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import { preferredStartModel, type LmCatalog } from '../ai/providers/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
@@ -51,7 +51,7 @@ export interface ChatView {
 export interface ChatHostDeps {
   readonly runtime: Pick<LineageRuntime, 'run' | 'runSuggestions' | 'resumeGate'>;
   readonly getSession: () => AiSession;
-  /** Current `ai.models`, `ai.defaultModel` and SecretStorage; read afresh per use. */
+  /** Current `ai.models` and SecretStorage; read afresh per use. */
   readonly modelSources: () => ModelPortSources;
   /** The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until first loaded. */
   readonly lmCatalog: () => LmCatalog | undefined;
@@ -124,7 +124,7 @@ export class ChatController {
     this.turn?.abort.abort();
   }
 
-  /** Re-sends the composer state after `ai.models` or `ai.defaultModel` changed. */
+  /** Re-sends the composer state after `ai.models` changed. */
   public refresh(): void {
     this.post(this.stateMsg());
   }
@@ -357,7 +357,7 @@ export class ChatController {
   private choices(): ModelChoice[] {
     const sources = this.deps.modelSources();
     const mode = parseAiProviderMode(sources.provider);
-    const { entries, invalid } = parseModelEntries(activeRawModels(sources));
+    const { entries, invalid } = parseModelEntries(sources.models);
     const catalog = mode === 'api-key' ? undefined : this.deps.lmCatalog();
     const apiEntries = mode === 'vscode-lm' ? [] : entries.filter((entry): entry is OpenAiModelEntry => entry.apiType !== 'vscode-lm');
     const lmEntries = mode === 'api-key' ? [] : entries.filter((entry): entry is VscodeLmModelEntry => entry.apiType === 'vscode-lm');
@@ -390,15 +390,14 @@ export class ChatController {
   }
 
   /**
-   * The model the next turn runs on: the user's pick, else a set `ai.defaultModel`, else the last
+   * The model the next turn runs on: the user's pick, else the last
    * pick kept across sessions, else the catalog's preferred start model (the upgrade default), else the first offered.
    */
   private selectedChoice(choices: readonly ModelChoice[] = this.choices()): ModelChoice | undefined {
     const byId = (id: string | undefined) => choices.find((choice) => choice.id === id);
     const mode = parseAiProviderMode(this.deps.modelSources().provider);
     const start = mode === 'api-key' ? undefined : preferredStartModel(this.deps.lmCatalog()?.live ?? []);
-    return byId(this.selectedModelId) ?? byId(this.deps.modelSources().defaultModel) ?? byId(this.deps.lastPick.get())
-      ?? byId(start?.selectionId) ?? choices[0];
+    return byId(this.selectedModelId) ?? byId(this.deps.lastPick.get()) ?? byId(start?.selectionId) ?? choices[0];
   }
 
   /** Active transport mode for the chat footer (`vscode-lm` vs `api-key`). */
@@ -406,7 +405,7 @@ export class ChatController {
     const explicit = parseAiProviderMode(this.deps.modelSources().provider);
     if (explicit) return explicit;
     if (selected?.id.startsWith(LIVE_MODEL_ID_PREFIX)) return 'vscode-lm';
-    const { entries } = parseModelEntries(activeRawModels(this.deps.modelSources()));
+    const { entries } = parseModelEntries(this.deps.modelSources().models);
     const matched = entries.find((entry) => entry.id === selected?.id);
     if (matched) return matched.apiType === 'vscode-lm' ? 'vscode-lm' : 'api-key';
     return (this.deps.lmCatalog()?.live.length ?? 0) > 0 ? 'vscode-lm' : 'api-key';

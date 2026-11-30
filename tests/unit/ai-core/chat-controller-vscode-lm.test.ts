@@ -1,7 +1,7 @@
 /**
  * The chat host's model list and start model with VS Code language models: the live models the
  * picker offers with no entry, the Copilot start model of an upgraded 1.2.7 user, the kept last
- * pick, a set `ai.defaultModel` winning the start while the live models stay offered, and a `vscode-lm` entry that matches no model.
+ * pick winning the start while the API entries and live models stay offered, and a `vscode-lm` entry that matches no model.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { ModelPort } from '../../../src/ai/model/modelPort';
@@ -21,7 +21,7 @@ const info = (vendor: string, id: string, maxInputTokens = 8_000): LmModelInfo =
 });
 const LIVE = [info('other', 'a'), info('copilot', 'c', 64_000), info('copilot', 'd')];
 
-function setup(options: { provider?: 'vscode-lm' | 'api-key'; models?: unknown[]; vscodeLmModels?: unknown[]; defaultModel?: string; live?: readonly LmModelInfo[]; resolved?: Record<string, LmModelInfo>; lastPick?: string; loaded?: boolean } = {}) {
+function setup(options: { provider?: 'vscode-lm' | 'api-key'; models?: unknown[]; live?: readonly LmModelInfo[]; resolved?: Record<string, LmModelInfo>; lastPick?: string; loaded?: boolean } = {}) {
   const frames: ChatToWebviewMsg[] = [];
   const created: Array<{ entryId?: string; budget?: unknown }> = [];
   const lastPick = { value: options.lastPick, get: vi.fn(() => lastPick.value), update: vi.fn(async (id: string) => { lastPick.value = id; }) };
@@ -30,7 +30,7 @@ function setup(options: { provider?: 'vscode-lm' | 'api-key'; models?: unknown[]
   const controller = new ChatController({
     runtime: { run: vi.fn(async ({ sink }) => { sink.result('ok'); return { outcome: 'ok' as const, modelCalls: 1 }; }), runSuggestions: vi.fn(), resumeGate: vi.fn() },
     getSession: () => new AiSession(),
-    modelSources: () => ({ provider: options.provider, models: options.models, vscodeLmModels: options.vscodeLmModels, defaultModel: options.defaultModel, secrets: { get: async () => undefined }, lmModel: () => undefined }),
+    modelSources: () => ({ provider: options.provider, models: options.models, secrets: { get: async () => undefined }, lmModel: () => undefined }),
     turnSettings: () => SETTINGS,
     lmCatalog: () => catalog,
     lastPick,
@@ -53,7 +53,7 @@ function setup(options: { provider?: 'vscode-lm' | 'api-key'; models?: unknown[]
 }
 
 describe('chat model list with live VS Code models', () => {
-  it('lists the live models and starts on the first Copilot one when ai.defaultModel is empty', async () => {
+  it('lists the live models and starts on the first Copilot one when nothing was picked before', async () => {
     const { state, turn, created } = setup();
     const shown = await state();
     expect(shown.models.map((model) => model.id)).toEqual(['lm:other/a', 'lm:copilot/c', 'lm:copilot/d']);
@@ -74,11 +74,16 @@ describe('chat model list with live VS Code models', () => {
     expect((await state()).selectedModelId).toBe('lm:other/a');
   });
 
-  it('lets a set ai.defaultModel decide the start model while the live models stay offered', async () => {
-    const { state } = setup({ models: [API], defaultModel: 'api' });
+  it('lets the kept last pick decide the start model while the live models stay offered', async () => {
+    const { state } = setup({ models: [API], lastPick: 'api' });
     const shown = await state();
     expect(shown.models.map((model) => model.id)).toEqual(['api', 'lm:other/a', 'lm:copilot/c', 'lm:copilot/d']);
     expect(shown.selectedModelId).toBe('api');
+  });
+
+  it('starts on the Copilot model, not on an API entry, when nothing was picked', async () => {
+    const { state } = setup({ models: [API] });
+    expect((await state()).selectedModelId).toBe('lm:copilot/c');
   });
 
   it('keeps the last pick in the store and starts on it later', async () => {
@@ -120,14 +125,14 @@ describe('chat model list with live VS Code models', () => {
 
 describe('chat vscode-lm entries', () => {
   it('offers a resolved entry between the API entries and the live models', async () => {
-    const { state } = setup({ models: [LM_ENTRY, API], resolved: { mine: LIVE[0] }, defaultModel: 'mine' });
+    const { state } = setup({ models: [LM_ENTRY, API], resolved: { mine: LIVE[0] }, lastPick: 'mine' });
     const shown = await state();
     expect(shown.models.map((model) => [model.id, model.name])).toEqual([['api', 'Api'], ['mine', 'Mine'], ['lm:other/a', 'other a'], ['lm:copilot/c', 'copilot c'], ['lm:copilot/d', 'copilot d']]);
     expect(shown.selectedModelId).toBe('mine');
   });
 
   it('names an unresolved entry in a warning and does not offer it', async () => {
-    const { state, warnings } = setup({ models: [LM_ENTRY], defaultModel: 'mine', live: [] });
+    const { state, warnings } = setup({ models: [LM_ENTRY], live: [] });
     const shown = await state();
     expect(shown.models).toEqual([]);
     expect(warnings).toHaveLength(1);
@@ -139,7 +144,7 @@ describe('chat vscode-lm entries', () => {
     await live.state();
     await live.turn();
     expect(live.created[0].budget).toEqual(calibrateTurnBudget(64_000, SETTINGS));
-    const entry = setup({ models: [LM_ENTRY], resolved: { mine: info('other', 'a', 12_000) }, defaultModel: 'mine' });
+    const entry = setup({ models: [LM_ENTRY], resolved: { mine: info('other', 'a', 12_000) }, lastPick: 'mine' });
     await entry.state();
     await entry.turn();
     expect(entry.created[0]).toMatchObject({ entryId: 'mine', budget: calibrateTurnBudget(12_000, SETTINGS) });
@@ -157,12 +162,12 @@ describe('chat vscode-lm entries', () => {
   });
 
   it('isolates vscode-lm mode and api-key mode via the provider hard switch', async () => {
-    const lmMode = setup({ provider: 'vscode-lm', models: [API], vscodeLmModels: [LM_ENTRY], resolved: { mine: LIVE[0] } });
+    const lmMode = setup({ provider: 'vscode-lm', models: [API, LM_ENTRY], resolved: { mine: LIVE[0] } });
     const lmState = await lmMode.state();
     expect(lmState.provider).toBe('vscode-lm');
     expect(lmState.models.map((m) => m.id)).toEqual(['mine', 'lm:other/a', 'lm:copilot/c', 'lm:copilot/d']);
 
-    const apiMode = setup({ provider: 'api-key', models: [API], vscodeLmModels: [LM_ENTRY], resolved: { mine: LIVE[0] } });
+    const apiMode = setup({ provider: 'api-key', models: [API, LM_ENTRY], resolved: { mine: LIVE[0] } });
     const apiState = await apiMode.state();
     expect(apiState.provider).toBe('api-key');
     expect(apiState.models.map((m) => m.id)).toEqual(['api']);

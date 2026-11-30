@@ -72,21 +72,22 @@ describe('createConfiguredModelPort with a vscode-lm entry', () => {
   it('builds the port without reading a key', async () => {
     const get = vi.fn();
     const port = await createConfiguredModelPort(
-      { models: [LM], defaultModel: 'cp', secrets: { get }, lmModel: (id) => (id === 'cp' ? info() : undefined) },
+      { models: [LM], secrets: { get }, lmModel: (id) => (id === 'cp' ? info() : undefined) },
+      { entryId: 'cp' },
     );
     expect(get).not.toHaveBeenCalled();
     expect(port.identity).toMatchObject({ id: 'cp', name: 'Copilot', vendor: 'copilot', family: 'gpt' });
   });
 
   it('names the entry when no language model matches it', async () => {
-    const attempt = createConfiguredModelPort({ models: [LM], defaultModel: 'cp', secrets: { get: vi.fn() }, lmModel: () => undefined });
+    const attempt = createConfiguredModelPort({ models: [LM], secrets: { get: vi.fn() }, lmModel: () => undefined }, { entryId: 'cp' });
     await expect(attempt).rejects.toBeInstanceOf(ModelPortError);
     await expect(attempt).rejects.toMatchObject({ code: 'model_not_found', message: expect.stringContaining('"cp"') });
   });
 
   it('builds a port for a live selection, with no entry in settings', async () => {
     const port = await createConfiguredModelPort(
-      { models: undefined, defaultModel: '', secrets: { get: vi.fn() }, lmModel: (id) => (id === 'lm:copilot/gpt' ? info() : undefined) },
+      { models: undefined, secrets: { get: vi.fn() }, lmModel: (id) => (id === 'lm:copilot/gpt' ? info() : undefined) },
       { entryId: 'lm:copilot/gpt' },
     );
     expect(port.identity).toMatchObject({ id: 'lm:copilot/gpt', name: 'GPT' });
@@ -94,7 +95,7 @@ describe('createConfiguredModelPort with a vscode-lm entry', () => {
 
   it('names a live selection that is gone', async () => {
     await expect(createConfiguredModelPort(
-      { models: undefined, defaultModel: '', secrets: { get: vi.fn() }, lmModel: () => undefined },
+      { models: undefined, secrets: { get: vi.fn() }, lmModel: () => undefined },
       { entryId: 'lm:copilot/gone' },
     )).rejects.toMatchObject({ code: 'model_not_found' });
   });

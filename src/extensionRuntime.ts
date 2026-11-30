@@ -14,7 +14,6 @@ import { buildAiToolRegistry } from './ai/tools/toolProvider';
 import { readStoredRun } from './ai/session/runStore';
 import { LineageRuntime } from './ai/runtime/lineageRuntime';
 import { parseAiProviderMode, parseModelEntries, type VscodeLmModelEntry } from './ai/providers/modelEntries';
-import { activeRawModels } from './ai/providers/modelPortFactory';
 import { findLmModel, loadLmCatalog, onLmModelsChanged, type LmCatalog } from './ai/providers/vscodeLmTransport';
 import { AiTraceWriter } from './ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './utils/migration';
@@ -110,7 +109,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       chat.refresh();
       return;
     }
-    const { entries } = parseModelEntries(activeRawModels({ provider, models: cfg.get('models'), vscodeLmModels: cfg.get('vscodeLmModels') }));
+    const { entries } = parseModelEntries(cfg.get('models'));
     loadLmCatalog(entries.filter((entry): entry is VscodeLmModelEntry => entry.apiType === 'vscode-lm'))
       .then((catalog) => {
         if (load !== lmLoads) return;
@@ -142,8 +141,6 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
           return {
             provider: parseAiProviderMode(cfg.get('provider')),
             models: cfg.get('models'),
-            vscodeLmModels: cfg.get('vscodeLmModels'),
-            defaultModel: cfg.get<string>('defaultModel'),
             secrets: context.secrets,
             lmModel: (id) => findLmModel(lmCatalog, id),
           };
@@ -259,11 +256,10 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       if (
         e.affectsConfiguration('dataLineageViz.ai.provider')
         || e.affectsConfiguration('dataLineageViz.ai.models')
-        || e.affectsConfiguration('dataLineageViz.ai.vscodeLmModels')
       ) {
         chat?.refresh();
         reloadLmCatalog();
-      } else if (e.affectsConfiguration('dataLineageViz.ai.defaultModel')) chat?.refresh();
+      }
 
       if (e.affectsConfiguration('dataLineageViz.ai.outputTemplateFile')) {
         const t = await loadAiOutputTemplates(outputChannel, context.extensionUri).catch(err => {

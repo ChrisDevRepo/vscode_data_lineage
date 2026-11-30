@@ -55,7 +55,7 @@ function setup(session: AiSession, overrides: { runtime?: ConstructorParameters<
   const controller = new ChatController({
     runtime: overrides.runtime ?? { run: answer('run'), runSuggestions: answer('suggestions'), resumeGate: vi.fn(async () => true) },
     getSession: () => session,
-    modelSources: () => ({ models: [ENTRY], defaultModel: 'm', secrets: { get: async () => undefined }, lmModel: () => undefined }),
+    modelSources: () => ({ models: [ENTRY], secrets: { get: async () => undefined }, lmModel: () => undefined }),
     lmCatalog: () => undefined,
     lastPick: { get: () => undefined, update: async () => {} },
     turnSettings: () => ({ discoveryNodeCap: 100, discoveryTokenBudget: 10_000, maxRounds: 5, maxTraceColumns: 50 }),

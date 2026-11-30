@@ -9,7 +9,6 @@
 import * as vscode from 'vscode';
 import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
 import { apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, parseAiProviderMode, parseModelEntries, type ModelEntry, type OpenAiModelEntry } from '../ai/providers/modelEntries';
-import { activeRawModels } from '../ai/providers/modelPortFactory';
 import { createProviderModelPort } from '../ai/providers/openAiTransport';
 import { loadLmCatalog, type LmModelInfo } from '../ai/providers/vscodeLmTransport';
 import { sanitizeProviderError } from '../ai/support/text';
@@ -86,16 +85,6 @@ interface WizardState {
 
 const AI_CONFIG_SECTION = 'dataLineageViz.ai';
 const MODELS_SETTING = 'models';
-const VSCODE_LM_MODELS_SETTING = 'vscodeLmModels';
-
-/** Setting key (`models` or `vscodeLmModels`) that owns `lm` entries in the current configuration. */
-function targetSettingFor(lm: boolean): string {
-  if (!lm) return MODELS_SETTING;
-  const cfg = vscode.workspace.getConfiguration(AI_CONFIG_SECTION);
-  return parseAiProviderMode(cfg.get('provider')) !== undefined && Array.isArray(cfg.get(VSCODE_LM_MODELS_SETTING))
-    ? VSCODE_LM_MODELS_SETTING
-    : MODELS_SETTING;
-}
 
 /** A readable entry id from the display name, made unique among the ids already in the list. */
 function newEntryId(name: string, taken: readonly unknown[]): string {
@@ -251,8 +240,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
   if (!await runSteps(steps)) return undefined;
   let openSettings = false;
   while (true) {
-    const settingKey = targetSettingFor(state.lm);
-    const models = readRawList(AI_CONFIG_SECTION, settingKey);
+    const models = readRawList(AI_CONFIG_SECTION, MODELS_SETTING);
     const id = existing?.id ?? newEntryId(state.name, models);
     const stored = models.find((entry) => rawId(entry) === id) as Record<string, unknown> | undefined;
     const defaultRequestBody = state.preset ? state.preset.requestBody : (singleOpenAiFlow ? SAMPLING_REQUEST_BODY : undefined);
@@ -281,7 +269,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         openSettings = true;
       }
     }
-    await rewriteRawList(AI_CONFIG_SECTION, settingKey, (entries) => {
+    await rewriteRawList(AI_CONFIG_SECTION, MODELS_SETTING, (entries) => {
       const at = entries.findIndex((item) => rawId(item) === id);
       if (at >= 0) entries[at] = candidate;
       else entries.push(candidate);
@@ -307,13 +295,7 @@ async function offerSettingsJson(): Promise<void> {
 async function entryFromArg(arg: unknown, placeholder: string, logger: Logger, needsKey = false): Promise<ModelEntry | undefined> {
   const cfg = vscode.workspace.getConfiguration(AI_CONFIG_SECTION);
   const mode = parseAiProviderMode(cfg.get('provider'));
-  const rawModels = cfg.get(MODELS_SETTING);
-  const rawLmModels = mode !== undefined ? cfg.get(VSCODE_LM_MODELS_SETTING) : undefined;
-  const { entries: all, invalid } = parseModelEntries(activeRawModels({
-    provider: mode,
-    models: rawModels,
-    vscodeLmModels: rawLmModels !== rawModels ? rawLmModels : undefined,
-  }));
+  const { entries: all, invalid } = parseModelEntries(cfg.get(MODELS_SETTING));
   if (invalid.length > 0) {
     notifyWarning(
       logger,
@@ -359,8 +341,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
     vscode.commands.registerCommand(REMOVE_AI_MODEL_COMMAND, async (arg?: unknown): Promise<void> => {
       const target = await entryFromArg(arg, 'Select a model to remove', logger);
       if (!target) return;
-      const settingKey = targetSettingFor(target.apiType === 'vscode-lm');
-      await rewriteRawList(AI_CONFIG_SECTION, settingKey, (entries) => entries.filter((entry) => rawId(entry) !== target.id));
+      await rewriteRawList(AI_CONFIG_SECTION, MODELS_SETTING, (entries) => entries.filter((entry) => rawId(entry) !== target.id));
       await context.secrets.delete(apiKeySecretName(target.id));
       logger.info('Removed AI model');
       logger.debug(`Removed AI model ${target.id}`);
