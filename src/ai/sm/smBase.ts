@@ -34,7 +34,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, ISSUES, makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { combineToolRejections, ISSUES, jsonPointer, makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -571,12 +571,14 @@ export class NavigationEngine {
     return new Set(this.getCurrentTasks().flatMap(task => task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : [])).size > 1;
   }
 
-  /** The column reference check of one `column_flow` at the focus: routes, entry sides, edges. */
-  private validateFindingColumnFlow(tracer: ColumnTracer, focusId: string, finding: Pick<HopFindingKept, 'column_flow'>) {
+  /** The column reference check of one `column_flow` at the focus: routes, entry sides, edges. `entries` carry the call's own indexes. */
+  private validateFindingColumnFlow(tracer: ColumnTracer, focusId: string, entries: ReadonlyArray<{ readonly index: number; readonly entry: ColumnFlowEntry }>) {
     const mixedSides = this.mixedColumnSides();
     const callerTargets = this.getCurrentTasks().flatMap(task => task.callerContext && task.nodeId && this.validFunctionCallerContext(task.nodeId, task.callerContext) ? [{ node: task.callerContext.node, col: task.callerContext.col }] : []);
-    const validated = tracer.validateColumnFlow(focusId, finding, this.nodeMap, this.model, this.store ?? null, this.log, this.removedSet, this.columnTraceDirection(), this.incomingColumnRefs(mixedSides ? 'upstream' : undefined), this.currentReturnTargets(), callerTargets, mixedSides ? this.incomingColumnRefs('downstream') : [], this.columnRoots(), this.columnContributorIds(focusId));
-    return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes)] };
+    const finding = { column_flow: entries.map(item => item.entry) };
+    const callIndexes = entries.map(item => item.index);
+    const validated = tracer.validateColumnFlow(focusId, finding, this.nodeMap, this.model, this.store ?? null, this.log, this.removedSet, this.columnTraceDirection(), this.incomingColumnRefs(mixedSides ? 'upstream' : undefined), this.currentReturnTargets(), callerTargets, mixedSides ? this.incomingColumnRefs('downstream') : [], this.columnRoots(), this.columnContributorIds(focusId), callIndexes);
+    return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes, callIndexes)] };
   }
 
   /**
@@ -626,20 +628,10 @@ export class NavigationEngine {
     const stagedColumnEdges: ColumnEdge[] = [];
     let entrySides: Array<{ index: number; upstream: boolean; downstream: boolean }> | undefined;
     if (this.tracer && columnFlowEntries !== undefined) {
-      const validated = this.validateFindingColumnFlow(this.tracer, focusId, {
-        column_flow: columnFlowEntries.map(item => item.entry),
-      });
-      const remapPath = (path: string | undefined): string | undefined => {
-        if (!path) return path;
-        return path.replace(/^column_flow\.(\d+)(?=\.|$)/, (_, rawIndex) => {
-          const mapped = columnFlowEntries[Number(rawIndex)]?.index;
-          return mapped === undefined ? `column_flow.${rawIndex}` : `column_flow.${mapped}`;
-        });
-      };
-      for (const route of validated.invalidRoutes) {
-        const path = remapPath(route.path);
-        invalidRoutes.push(path === route.path ? route : { ...route, path });
-      }
+      const validated = this.validateFindingColumnFlow(this.tracer, focusId, columnFlowEntries);
+      // A fault of one entry carries the list's sent size: the feedback shows `[]` only when every sent entry is faulted.
+      const listed = Array.isArray(rawColumnFlow) ? rawColumnFlow.length : columnFlowEntries.length;
+      invalidRoutes.push(...validated.invalidRoutes.map(route => (route.path?.startsWith('column_flow.') && listed > 0 ? { ...route, listed } : route)));
       entrySides = validated.entrySides;
       for (const edge of validated.stagedEdges) edge.hop = this.hopCount;
       stagedColumnEdges.push(...validated.stagedEdges);
@@ -650,7 +642,13 @@ export class NavigationEngine {
       resolved: resolveModelNodeId(prune.id, this.nodeMap, this.model.identifierCaseSensitive),
       path: `prune_neighbors.${prune.index}.id`,
     }));
-    const pruneNeighborIds = new Set(pruneTargets.map(t => t.resolved ?? this.identifierKey(t.raw)));
+    // Every prune entry under its resolved id, with the pointers that name it: a conflict always has a pointer.
+    const prunePointers = new Map<string, string[]>();
+    for (const target of pruneTargets) {
+      const key = target.resolved ?? this.identifierKey(target.raw);
+      prunePointers.set(key, [...(prunePointers.get(key) ?? []), jsonPointer(target.path.split('.'))]);
+    }
+    const pruneNeighborIds = new Set(prunePointers.keys());
 
     const columnEndpoints = this.tracer
       ? new Set([...stagedColumnEdges.flatMap(edge => [edge.from_node, edge.to_node]), ...this.readableColumnFlowEndpoints(rawColumnFlow)])
@@ -708,7 +706,7 @@ export class NavigationEngine {
           kind: 'prune_question_conflict',
           id: nid,
           path: `questions.${q.index}.nodeId`,
-          reason: 'also named in /prune_neighbors; the same submission cannot prune and investigate it.',
+          reason: `also named at ${prunePointers.get(nid)!.join(', ')}; the same submission cannot prune and investigate it.`,
         });
         continue;
       }
@@ -1518,13 +1516,16 @@ export class NavigationEngine {
    * the cause. A reference `prior` already refuses keeps its own refusal; every other reference is
    * still checked.
    */
-  private columnRefsOutOfScope(focusId: string, finding: Pick<HopFindingKept, 'column_flow'>, prior: readonly InvalidRoute[]): InvalidRoute[] {
+  private columnRefsOutOfScope(focusId: string, finding: Pick<HopFindingKept, 'column_flow'>, prior: readonly InvalidRoute[], callIndexes: readonly number[]): InvalidRoute[] {
     const refused = new Set(prior.map(route => /^column_flow\.\d+\.(upstream_columns\.\d+|writes_to)/.exec(route.path ?? '')?.[0]));
     const originWrites = this.originWrittenCarrierIds();
-    const refs = (finding.column_flow ?? []).flatMap((entry, index) => [
-      ...entry.upstream_columns.map((ref, refIndex) => ({ node: ref.node, at: `column_flow.${index}.upstream_columns.${refIndex}` })),
-      ...(entry.writes_to ? [{ node: entry.writes_to.node, at: `column_flow.${index}.writes_to` }] : []),
-    ]).filter(ref => !refused.has(ref.at));
+    const refs = (finding.column_flow ?? []).flatMap((entry, position) => {
+      const index = callIndexes[position] ?? position;
+      return [
+        ...entry.upstream_columns.map((ref, refIndex) => ({ node: ref.node, at: `column_flow.${index}.upstream_columns.${refIndex}` })),
+        ...(entry.writes_to ? [{ node: entry.writes_to.node, at: `column_flow.${index}.writes_to` }] : []),
+      ];
+    }).filter(ref => !refused.has(ref.at));
     return refs.flatMap(({ node: raw, at }) => {
       const id = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
       const node = id ? this.nodeMap.get(id) : undefined;

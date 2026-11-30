@@ -25,6 +25,7 @@ import {
   expandEvidenceRefs,
   evidenceCoverage,
   cappedAcceptedIds,
+  mergedFaults,
   type PresentResultViolation,
   type PresentResultInput,
   type PresentResultRepairPatch,
@@ -36,7 +37,7 @@ import { MergedSectionsSchema, PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { resolveModelNodeId, resolveModelNodeIds } from '../../support/inputNormalization';
-import { combineToolRejections, jsonPointer, makeRejection, rejectionFromZodError, zodFieldRepairHint, type ToolRejection } from '../../support/toolErrorEnvelope';
+import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, zodFieldRepairHint, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { type ToolServices, getModelNodeMap } from './toolServices';
 import type { ResultGraph, PresentationArtifact } from '../../session/types';
@@ -161,20 +162,24 @@ function expandChecked(text: string, fieldPath: string, blocks: Parameters<typeo
 
 /**
  * The violation of the evidence ids that name no captured SQL block, by the fields that carry
- * them.
+ * them. Each carrying text is a fault of its own (`faults`, feedback 3's step); the captured ids
+ * ride the checks (feedback 2).
+ *
+ * @param blocks - The captured blocks by id ({@link assignEvidenceIds}).
  */
-function unknownEvidenceViolation(scan: EvidenceScan): PresentResultViolation[] {
+function unknownEvidenceViolation(scan: EvidenceScan, blocks: ReadonlyMap<string, unknown>): PresentResultViolation[] {
   if (scan.unknown.length === 0) return [];
   const paths = [...new Set(scan.unknown.map(({ path }) => path))];
+  const ids = [...blocks.keys()];
+  const capped = cappedAcceptedIds(ids);
   return [{
     field: 'sections',
-    messages: [
-      `Evidence id(s) in ${paths.map(path => jsonPointer(path.split('.'))).join(', ')} name no captured SQL block. `
-      + 'Use an id shown on a ```sql fence line in detail_slots, or write the SQL inside that fence yourself.',
-    ],
+    messages: [EVIDENCE_ID_TEXT.fault(paths.map(path => jsonPointer(path.split('.'))).join(', '), ids.length > 0)],
     repairFields: ['sections'],
     paths: ['sections'],
     entryIds: [...new Set(scan.unknown.map(({ id }) => id))],
+    faults: paths.map(path => ({ path, code: REJECTION_CODES.evidenceIdUnknown, stated: true as const, ...(ids.length > 0 ? { values: [ids[0]!] } : {}) })),
+    ...(ids.length > 0 ? { checks: paths.map(path => ({ path, available_routes: capped.ids, ...(capped.omitted > 0 ? { routes_omitted: capped.omitted } : {}) })) } : {}),
   }];
 }
 
@@ -196,12 +201,17 @@ function rawEvidenceRejection(input: unknown, sess: AiSession): ToolRejection | 
       if (typeof text === 'string') expandChecked(text, `sections.${index}.text`, blocks, scan);
     });
   }
-  const violations = [...scan.malformed, ...unknownEvidenceViolation(scan)];
+  const violations = [...scan.malformed, ...unknownEvidenceViolation(scan, blocks)];
   if (violations.length === 0) return undefined;
+  const issuePaths = [...new Set(scan.malformed.flatMap(violation => violation.paths).concat(scan.unknown.map(({ path }) => path)))];
+  const errors = mergedFaults(issuePaths, violations.flatMap(violation => violation.faults ?? []));
+  const checks = violations.flatMap(violation => violation.checks ?? []);
   return makeRejection({
     code: REJECTION_CODES.validation,
     reason: violations.flatMap(violation => violation.messages).join('\n'),
-    issuePaths: [...new Set(scan.malformed.flatMap(violation => violation.paths).concat(scan.unknown.map(({ path }) => path)))],
+    issuePaths,
+    ...(errors ? { errors } : {}),
+    ...(checks.length > 0 ? { detail: { checks } } : {}),
   });
 }
 
@@ -654,9 +664,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       const sectionPosition = sectionOrderIdx.map((_, index) => sectionOrderIdx.indexOf(index));
       const notesOrderIdx = callOrderOf(presentInput.notes, (input as PresentResultRepairPatch).notes, note => noteKey(note, model.identifierCaseSensitive === true));
       const scan: EvidenceScan = { unknown: [], malformed: [] };
+      const { blocks: evidenceBlocks } = assignEvidenceIds(sess.memory.getResult().detail_slots);
       let renderInput: PresentResultInput = presentInput;
       if (presentInput.sections?.length) {
-        const { blocks: evidenceBlocks } = assignEvidenceIds(sess.memory.getResult().detail_slots);
         const expand = (text: string, fieldPath: string): string => expandChecked(text, fieldPath, evidenceBlocks, scan);
         const expandOptional = (text: string | undefined, fieldPath: string): string | undefined =>
           text === undefined ? text : expand(text, fieldPath);
@@ -751,7 +761,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           entryIds: unrenderedSlotIds,
         });
       }
-      externalViolations.push(...unknownEvidenceViolation(scan));
+      externalViolations.push(...unknownEvidenceViolation(scan, evidenceBlocks));
 
       let smSnapshot: SmState | null | undefined;
       const nodeIdState: PresentNodeIdStateLookup = (nodeId): PresentNodeIdState => {

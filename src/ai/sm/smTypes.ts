@@ -687,6 +687,8 @@ export interface InvalidRoute {
      * (`question_not_neighbor`, `question_closed`) or prune (`prune_absent`).
      */
     available_routes?: string[];
+    /** Entries the call's `column_flow` held, for a failure at one of its entries. */
+    listed?: number;
 }
 
 /** Discriminated union representing the engine's current aspect mode. */

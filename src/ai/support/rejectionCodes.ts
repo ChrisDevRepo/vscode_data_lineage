@@ -104,6 +104,8 @@ export const REJECTION_CODES = {
   prunedContributor: 'pruned_contributor',
   /** A `column_flow` node outside the approved scope. */
   columnOutOfScope: 'column_out_of_scope',
+  /** An evidence id in authored text names no captured SQL block (`handlers/presentResult.ts`). */
+  evidenceIdUnknown: 'evidence_id_unknown',
   /**
    * The provider emitted the synthetic structured-output/terminal tool call with empty required
    * arguments (`structuredOutput.ts`, `providerModelPort.ts`, `graph.ts`).
