@@ -42,15 +42,31 @@ function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
 }
 
 /**
- * Copilot Auto and VS Code's internal/core-only utility and dictation models are offered nowhere on
- * this source: Auto refuses a request whose last message is tool results, utility-small is a tiny
- * internal helper model, and dictation/luna aliases are restricted to VS Code core.
+ * VS Code's internal/core-only utility and dictation models are offered nowhere on this source:
+ * utility-small is a tiny internal helper model, and dictation/luna aliases are restricted to
+ * VS Code core.
  */
-const INTERNAL_COPILOT_ID = /^(?:auto|copilot-utility|copilot-dictation)|-luna$/i;
+const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;
+
+/** The Copilot CLI agent host lists its models, but VS Code refuses any direct request to them. */
+const AGENT_HOST_VENDOR = 'copilotcli';
 
 function isOffered(model: vscode.LanguageModelChat): boolean {
+  if (model.vendor === AGENT_HOST_VENDOR) return false;
   if (model.vendor !== 'copilot') return true;
   return !INTERNAL_COPILOT_ID.test(model.id) && !INTERNAL_COPILOT_ID.test(model.family);
+}
+
+/**
+ * Copilot "Auto" routes on the text of the last User message and fails a follow-up that ends in
+ * tool results ("Auto mode needs a prompt or a command to route a request."):
+ * https://github.com/microsoft/vscode/issues/340675. Remove once Auto routes a request whose last
+ * message carries only tool results.
+ */
+const COPILOT_AUTO_ROUTING_TEXT = 'Continue.';
+
+function isCopilotAuto(model: { readonly vendor: string; readonly id: string }): boolean {
+  return model.vendor === 'copilot' && model.id === 'auto';
 }
 
 /** Lists the live models and resolves each entry's selector by VS Code's own matching, first offered match. */
@@ -74,9 +90,12 @@ export function onLmModelsChanged(listener: () => void): { dispose(): void } {
   return vscode.lm.onDidChangeChatModels(listener);
 }
 
-/** The model the panel starts on with no entry or pick: the first Copilot model, in the host's order. */
+/**
+ * The model the panel starts on with no entry or pick: the first Copilot model other than Auto,
+ * which needs the tool-result follow-up above, in the host's order.
+ */
 export function preferredStartModel(live: readonly LmModelInfo[]): LmModelInfo | undefined {
-  return live.find((info) => info.vendor === 'copilot');
+  return live.find((info) => info.vendor === 'copilot' && !isCopilotAuto(info));
 }
 
 function toTextParts(content: MessageContent): vscode.LanguageModelTextPart[] {
@@ -138,11 +157,15 @@ function parseUsageData(data: unknown): UsageMetadata | undefined {
 }
 
 const FAILURE_CODES: Readonly<Record<string, ModelPortErrorCode>> = {
-  NoPermissions: 'no_permission',
   Blocked: 'blocked',
 };
 
 const MODEL_UNAVAILABLE_MESSAGE = 'This model is not available to extensions. Pick another model.';
+
+/** VS Code shows this in its language-model access dialog. */
+const ACCESS_JUSTIFICATION = 'Data Lineage Viz uses the selected model to analyse your SQL lineage.';
+
+const NO_PERMISSION_MESSAGE = 'Language model access was not allowed. Allow it in the Accounts menu (Manage Language Model Access) or pick another model.';
 
 /**
  * A model the host lists but refuses to serve to an extension: `NotFound`, or the provider's own
@@ -211,6 +234,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       // Anthropic rejects; Auto is the only choice every provider takes, so a forced request goes as Auto.
       const toolMode = vscode.LanguageModelChatToolMode.Auto;
       const response = await this.model.sendRequest(messages.map(toVscodeMessage), {
+        justification: ACCESS_JUSTIFICATION,
         ...(tools.length > 0 ? { tools: tools.map(({ function: { name, description, parameters } }) => ({ name, description, inputSchema: parameters })), toolMode } : {}),
         ...(Object.keys(this.modelOptions).length > 0 ? { modelOptions: this.modelOptions } : {}),
       }, cancellation.token);
@@ -244,6 +268,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       }));
     } catch (error) {
       if (isModelUnavailable(error)) throw new ModelPortError('model_not_found', MODEL_UNAVAILABLE_MESSAGE, error);
+      if (isRecord(error) && error.code === 'NoPermissions') throw new ModelPortError('no_permission', NO_PERMISSION_MESSAGE, error);
       throw toPortError(error, signal, isRecord(error) && typeof error.code === 'string' ? FAILURE_CODES[error.code] : undefined);
     } finally {
       signal?.removeEventListener('abort', cancel);
@@ -255,7 +280,8 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
 /**
  * `entry` over `model` as a provider chat. `modelOptions` is `max_tokens` from `maxOutputTokens`
  * then the entry's `requestBody` (which names no cap), sent unchanged and left out when empty (a
- * live selection has neither).
+ * live selection has neither). A Copilot Auto request whose last message is a tool result ends with
+ * a User {@link COPILOT_AUTO_ROUTING_TEXT}, sent and traced like any message.
  */
 export function createVscodeLmChat(entry: VscodeLmModelEntry, model: vscode.LanguageModelChat): ProviderChat {
   const chat = new VscodeLmChatModel(model, { ...(entry.maxOutputTokens === undefined ? {} : { max_tokens: entry.maxOutputTokens }), ...entry.requestBody });
@@ -265,7 +291,9 @@ export function createVscodeLmChat(entry: VscodeLmModelEntry, model: vscode.Lang
     wire: { lane: 'vscode-lm', ...(entry.maxOutputTokens === undefined ? {} : { maxOutputTokens: entry.maxOutputTokens }) },
     request: (messages, tools) => ({
       model: tools.length > 0 ? chat.bindTools([...tools], { tool_choice: 'auto' }) : chat,
-      messages: [...messages],
+      messages: isCopilotAuto(model) && ToolMessage.isInstance(messages.at(-1))
+        ? [...messages, new HumanMessage(COPILOT_AUTO_ROUTING_TEXT)]
+        : [...messages],
     }),
   };
 }

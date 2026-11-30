@@ -292,10 +292,10 @@ describe('vscode-lm catalog', () => {
       model({ id: 'c', name: 'C', vendor: 'copilot', family: 'fc', maxInputTokens: 200 }),
     ];
     const catalog = await loadLmCatalog([{ ...ENTRY, id: 'mine', selector: { family: 'fc' } }, { ...ENTRY, id: 'lost', selector: { family: 'none' } }, { ...ENTRY, id: 'auto', selector: { id: 'auto' } }]);
-    expect(catalog.live.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:other/a', 'A', 100], ['lm:copilot/c', 'C', 200]]);
+    expect(catalog.live.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 100], ['lm:other/a', 'A', 100], ['lm:copilot/c', 'C', 200]]);
     expect(catalog.resolved.get('mine')?.id).toBe('c');
     expect(catalog.resolved.has('lost')).toBe(false);
-    expect(catalog.resolved.has('auto')).toBe(false);
+    expect(catalog.resolved.get('auto')?.id).toBe('auto');
     expect(preferredStartModel(catalog.live)?.selectionId).toBe('lm:copilot/c');
     expect(preferredStartModel(catalog.live.slice(0, 1))).toBeUndefined();
   });
@@ -314,7 +314,7 @@ describe('vscode-lm catalog', () => {
     ];
     const catalog = await loadLmCatalog([]);
     expect(catalog.live.map((info) => info.selectionId)).toEqual([
-      'lm:copilot/gpt-4o-mini', 'lm:copilot/gpt-5.3-codex', 'lm:copilot/claude-sonnet-4.5', 'lm:customendpoint/customendpoint/my-model',
+      'lm:copilot/auto', 'lm:copilot/gpt-4o-mini', 'lm:copilot/gpt-5.3-codex', 'lm:copilot/claude-sonnet-4.5', 'lm:customendpoint/customendpoint/my-model',
     ]);
     expect(preferredStartModel(catalog.live)?.selectionId).toBe('lm:copilot/gpt-4o-mini');
   });
@@ -370,7 +370,7 @@ describe('VscodeLmChatModel as a chat model', () => {
       { tool_choice: 'lineage_search' },
     );
     await bound.invoke([new HumanMessage('go')]);
-    expect(sent[0].options).toEqual({ tools: [{ name: 'lineage_search', description: 'd', inputSchema: { type: 'object' } }], toolMode: vscode.LanguageModelChatToolMode.Auto });
+    expect(sent[0].options).toEqual({ justification: expect.any(String), tools: [{ name: 'lineage_search', description: 'd', inputSchema: { type: 'object' } }], toolMode: vscode.LanguageModelChatToolMode.Auto });
   });
 
   it('sends a system message as a User message', async () => {
