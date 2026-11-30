@@ -6,9 +6,11 @@ import { Logger } from '../../../src/utils/log';
 const host = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   models: [] as unknown[],
+  provider: undefined as string | undefined,
   picks: [] as Array<(items: Array<Record<string, any>>) => unknown>,
   inputs: [] as Array<(options: { value?: string; password?: boolean }) => string | undefined>,
   steps: [] as string[],
+  info: vi.fn(async (..._args: unknown[]) => undefined),
 }));
 
 vi.mock('../../../src/host/wizardSteps', async (importActual) => ({
@@ -29,11 +31,11 @@ vi.mock('vscode', async (importActual) => ({
   ...(await importActual<object>()),
   commands: { registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => { host.handlers.set(id, handler); return { dispose: () => {} }; }, executeCommand: vi.fn() },
   window: {
-    showInformationMessage: vi.fn(async () => undefined),
+    showInformationMessage: host.info,
     withProgress: async (_options: unknown, task: (progress: unknown, token: { isCancellationRequested: boolean; onCancellationRequested: () => { dispose: () => void } }) => unknown) =>
       task({}, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => {} }) }),
   },
-  workspace: { getConfiguration: () => ({ get: () => host.models, update: async (_key: string, value: unknown[]) => { host.models = value; } }) },
+  workspace: { getConfiguration: () => ({ get: (key?: string) => (key === 'provider' ? host.provider : host.models), update: async (_key: string, value: unknown[]) => { host.models = value; } }) },
   ConfigurationTarget: { Global: 1 },
   ProgressLocation: { Notification: 15 },
 }));
@@ -49,6 +51,8 @@ beforeEach(() => {
   host.picks = [];
   host.inputs = [];
   host.steps = [];
+  host.provider = undefined;
+  host.info.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -76,5 +80,15 @@ describe('Add AI Model', () => {
     host.inputs = [({ value }) => value, ({ value }) => value, () => '', ({ value }) => value];
     expect(await run('dataLineageViz.editAiModel', 'llama3')).toBe('llama3');
     expect(host.steps).toEqual(['1/4', '2/4', '3/4', '4/4']);
+  });
+
+  it('saves nothing in vscode-lm mode: entries apply only to the api-key provider', async () => {
+    host.provider = 'vscode-lm';
+    const { secrets, run } = register();
+    expect(await run('dataLineageViz.addAiModel')).toBeUndefined();
+    expect(host.models).toEqual([]);
+    expect(host.steps).toEqual([]);
+    expect(secrets.store).not.toHaveBeenCalled();
+    expect(host.info).toHaveBeenCalledWith(expect.stringContaining('api-key'));
   });
 });

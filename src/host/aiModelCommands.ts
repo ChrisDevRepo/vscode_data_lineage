@@ -123,6 +123,10 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
  */
 async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, existing?: OpenAiModelEntry): Promise<string | undefined> {
   const providerMode = parseAiProviderMode(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get('provider'));
+  if (existing === undefined && providerMode === 'vscode-lm') {
+    void vscode.window.showInformationMessage('Model entries are only used when dataLineageViz.ai.provider is set to "api-key". In "vscode-lm" mode VS Code provides the models.');
+    return undefined;
+  }
   const savedKey = existing ? await secrets.get(apiKeySecretName(existing.id)) : undefined;
   const singleOpenAiFlow = existing === undefined && providerMode === 'api-key';
   const state: WizardState = existing
