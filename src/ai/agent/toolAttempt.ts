@@ -18,7 +18,7 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { AIMessage, trimMessages } from '@langchain/core/messages';
+import { AIMessage, ToolMessage, trimMessages } from '@langchain/core/messages';
 import {
   messageContentToText,
   modelToolResultMessage,
@@ -514,7 +514,10 @@ export function recordToolAttempt(
 ): ToolPhaseAttemptState {
   const providerCalls = state.providerCalls + attempt.providerCalls;
   const stored = attempt.observations.some(observation => !observation.refused);
-  const noProgressCalls = stored ? 0 : state.noProgressCalls + attempt.providerCalls;
+  // A reply with no call right after a rejected call is the nudge to call, not a new fault: it takes no level.
+  const nudge = attempt.rejections.length > 0 && attempt.rejections.every(rejection => rejection.callId === '') && callRejectionPending(state);
+  const counted = nudge ? 0 : attempt.providerCalls;
+  const noProgressCalls = stored ? 0 : state.noProgressCalls + counted;
   const observations = [...state.observations, ...attempt.observations];
   const rejections = [...state.rejections, ...attempt.rejections];
   const messages = [...state.messages, ...attempt.messages];
@@ -524,7 +527,7 @@ export function recordToolAttempt(
     || attempt.stop === 'refused'
     || attempt.stop === 'phase_complete';
   const terminalRejected = terminalTool !== undefined && attempt.rejections.some(rejection => rejection.toolName === terminalTool);
-  const rejectedTerminalCalls = acceptedTerminal ? 0 : state.rejectedTerminalCalls + (terminalRejected ? attempt.providerCalls : 0);
+  const rejectedTerminalCalls = acceptedTerminal ? 0 : state.rejectedTerminalCalls + (terminalRejected ? counted : 0);
   const stopReason = attempt.rejections.some(rejection => classifyRejectionCode(rejection.code) === 'backend_fault')
     ? 'backend_fault'
     : !acceptedTerminal && Math.max(noProgressCalls, rejectedTerminalCalls) >= MAX_TOOL_PROVIDER_CALLS
@@ -573,15 +576,18 @@ function messageCountableText(message: ModelMessage): string {
 }
 
 /**
- * The newest attempt's own delta — from its leading `AIMessage` to the end of the transcript —
- * the span {@link renderToolAttemptContext} falls back to when that span alone already exceeds the
- * attempt-context budget. Every attempt appends exactly one leading `AIMessage`, so the last one in
- * the array opens the newest attempt.
+ * Where the newest attempt's own delta opens — the span {@link renderToolAttemptContext} always
+ * keeps, even over the attempt-context budget. A reply with a call opens it with its `AIMessage`;
+ * a reply with no call right after a rejected call is the nudge to call and rides with that call
+ * and its tool results (one of them an error), so the opening is the last `AIMessage` that carries
+ * a call; otherwise it is the last `AIMessage`.
  */
-function newestAttemptGroup(messages: readonly ModelMessage[]): ModelMessage[] {
-  let start = messages.length - 1;
-  while (start > 0 && !AIMessage.isInstance(messages[start])) start -= 1;
-  return [...messages.slice(start)];
+function newestAttemptStart(messages: readonly ModelMessage[]): number {
+  const lastAi = messages.reduce((last, message, index) => AIMessage.isInstance(message) ? index : last, 0);
+  let lastCall = -1;
+  messages.forEach((message, index) => { if (AIMessage.isInstance(message) && (message.tool_calls?.length ?? 0) > 0) lastCall = index; });
+  const rejected = lastCall >= 0 && messages.slice(lastCall).some(message => ToolMessage.isInstance(message) && message.status === 'error');
+  return rejected ? lastCall : lastAi;
 }
 
 /**
@@ -592,9 +598,9 @@ function newestAttemptGroup(messages: readonly ModelMessage[]): ModelMessage[] {
  * tokens and keeps each assistant call with its tool results (`startOn: ['human', 'ai']`,
  * `strategy: 'last'`, newest attempt first); it keeps a suffix or nothing, never a partial group,
  * since {@link assertToolPairingWellFormed} rejects a lone `ToolMessage` as a boundary. When the
- * newest attempt alone exceeds the budget, `trimMessages` would return an empty transcript and the
- * retry would silently lose its rejection context, so that attempt is kept whole, over budget, and
- * the fallback is logged.
+ * newest attempt ({@link newestAttemptStart}) alone exceeds the budget, `trimMessages` would drop it
+ * or return an empty transcript and the retry would silently lose its rejection context, so that
+ * attempt is kept whole, over budget, and the fallback is logged.
  *
  * @param model - The turn's model port, read for its token budget and token counter.
  * @param debugLog - Optional debug sink called only when the newest-attempt fallback fires.
@@ -623,7 +629,8 @@ export async function renderToolAttemptContext(
     startOn: ['human', 'ai'],
     includeSystem: true,
   });
-  if (trimmed.length > 0) {
+  const newest = newestAttemptStart(state.messages);
+  if (trimmed.length > 0 && state.messages.length - trimmed.length <= newest) {
     assertToolPairingWellFormed(trimmed);
     const dropped = state.messages.length - trimmed.length;
     if (dropped > 0) {
@@ -633,7 +640,7 @@ export async function renderToolAttemptContext(
     }
     return trimmed;
   }
-  const fallback = newestAttemptGroup(state.messages);
+  const fallback = state.messages.slice(newest);
   debugLog?.(
     `[AI] tool-attempt-context-oversize-newest-kept phase=${safeLogIdentifier(state.phase, 'unknown')} messages=${fallback.length}`,
   );
@@ -1002,6 +1009,11 @@ function previousReplyRejections(priorState?: ToolPhaseAttemptState): readonly T
   return priorState && count > 0 ? priorState.rejections.slice(-count) : [];
 }
 
+/** Whether the previous reply drew the rejection of a call: a fault pending whose tool result the transcript holds. */
+function callRejectionPending(priorState?: ToolPhaseAttemptState): boolean {
+  return previousReplyRejections(priorState).some(rejection => rejection.callId !== '');
+}
+
 /** The sorted issue codes of a rejection's faults. */
 const issueCodes = (errors: readonly ToolError[]): string[] => [...new Set(errors.map(({ code }) => code))].sort();
 
@@ -1240,10 +1252,11 @@ function emitSynthesizedRejection(
   input.traceSyntheticRejection?.({ toolName: rejection.toolName, code: rejection.code });
   const hasAttemptedTurn = messageContentToText(spec.attempted.content).trim().length > 0
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
+  // Behind a pending call rejection the reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
   const note = modelUserMessage(rejectionText(
     makeRejection({ code: rejection.code, reason: rejection.reason, hint: spec.hint }),
     { toolName: rejection.toolName, noCall: true, ...feedbackStep(input) },
-    input.priorState,
+    callRejectionPending(input.priorState) ? undefined : input.priorState,
   ));
   return hasAttemptedTurn ? [spec.attempted, note] : [note];
 }
