@@ -169,6 +169,8 @@ export type ModelPortErrorCode =
   | 'model_not_found'
   | 'invalid_request'
   | 'unsupported_response'
+  /** The provider cut the reply at the request's output cap. */
+  | 'output_limit'
   | 'provider_error';
 
 /**

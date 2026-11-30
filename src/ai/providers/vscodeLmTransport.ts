@@ -161,8 +161,8 @@ interface VscodeLmCallOptions extends BaseChatModelCallOptions {
 /**
  * One `vscode.lm` model as a LangChain chat model. `modelOptions` go to the host unchanged and
  * are what the trace states as the request body. The reply is streamed as chunks: text, whole tool
- * calls, and a last chunk whose `finish_reason` says the stream was seen to its end and whose
- * `usage_metadata` is the last readable usage data part. A failure is a {@link ModelPortError}.
+ * calls, and a last chunk whose `usage_metadata` is the last readable usage data part and which,
+ * only once a usage part arrived, names a `finish_reason`. A failure is a {@link ModelPortError}.
  */
 export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
   public constructor(
@@ -216,6 +216,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       }, cancellation.token);
       let calls = 0;
       let usage: UsageMetadata | undefined;
+      let ended = false;
       host = response.stream[Symbol.asyncIterator]();
       for (let next = await host.next(); !next.done; next = await host.next()) {
         const part = next.value;
@@ -229,11 +230,18 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
           }));
           calls += 1;
         } else if (isRecord(part) && part.mimeType === 'usage') {
+          ended = true;
           usage = parseUsageData(part.data) ?? usage;
         }
       }
       if (signal?.aborted) throw cancelledError();
-      yield chunk(new AIMessageChunk({ content: '', response_metadata: { finish_reason: calls > 0 ? 'tool_calls' : 'stop' }, ...(usage ? { usage_metadata: usage } : {}) }));
+      // VS Code passes no provider finish reason, and a stream cut at the output cap ends like a
+      // finished one; a usage part is the one sign the provider ended it, so only it names one.
+      yield chunk(new AIMessageChunk({
+        content: '',
+        ...(ended ? { response_metadata: { finish_reason: calls > 0 ? 'tool_calls' : 'stop' } } : {}),
+        ...(usage ? { usage_metadata: usage } : {}),
+      }));
     } catch (error) {
       if (isModelUnavailable(error)) throw new ModelPortError('model_not_found', MODEL_UNAVAILABLE_MESSAGE, error);
       throw toPortError(error, signal, isRecord(error) && typeof error.code === 'string' ? FAILURE_CODES[error.code] : undefined);

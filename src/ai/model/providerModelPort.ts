@@ -411,7 +411,7 @@ export class ProviderModelPort implements ModelPort {
         args: parseStreamedArguments(chunk.args),
       }));
       const providerFinish = message.response_metadata.finish_reason;
-      const finishReason = observedFinishReason(typeof providerFinish === 'string' && providerFinish !== '', toolCalls.length);
+      const finishReason = observedFinishReason(message.response_metadata, toolCalls.length);
       const usage = toUsage(message.usage_metadata);
       emitWire?.({
         type: 'wire-response',
@@ -420,6 +420,9 @@ export class ProviderModelPort implements ModelPort {
         finishReason: typeof providerFinish === 'string' ? providerFinish : undefined,
         usage,
       });
+      if (finishReason === 'length' || (finishReason === 'unknown' && toolCalls.length === 0 && !messageContentToText(message.content).trim())) {
+        throw incompleteReplyError(finishReason, this.chat.wire?.maxOutputTokens);
+      }
       if (!toolCalls.every(hasCallId)) {
         throw new ModelPortError(
           'unsupported_response',
@@ -551,12 +554,28 @@ function toChatTool(name: string, description: string, parameters: Record<string
 }
 
 /**
- * The finish the trace states. A provider that saw a stream to its end reports a `finish_reason`.
- * Without one the stream may have been cut, so the call count alone must not name a finish.
+ * The finish the trace states. A provider that saw a stream to its end reports a `finish_reason`;
+ * LangChain's `normalized_finish_reason` is `length` for a reply cut at the output cap on either
+ * API. Without a finish the stream may have been cut, so the call count alone must not name one.
  */
-function observedFinishReason(finished: boolean, toolCallCount: number): 'tool-calls' | 'stop' | 'unknown' {
-  if (!finished) return 'unknown';
+function observedFinishReason(metadata: Record<string, unknown>, toolCallCount: number): 'tool-calls' | 'stop' | 'length' | 'unknown' {
+  const finish = metadata.finish_reason;
+  if (typeof finish !== 'string' || finish === '') return 'unknown';
+  if (metadata.normalized_finish_reason === 'length') return 'length';
   return toolCallCount > 0 ? 'tool-calls' : 'stop';
+}
+
+/**
+ * The provider error of a reply cut at the output cap, or of one with no text, no call and no
+ * finish, which is how a cut stream ends on a lane that passes no finish reason. `cap` is the
+ * request's output cap; no model reply can correct either, so the turn stops at once.
+ */
+function incompleteReplyError(finish: 'length' | 'unknown', cap: number | undefined): ModelPortError {
+  const limit = cap === undefined ? 'the output limit' : `the output limit of ${cap} tokens`;
+  const advice = 'Pick a model with a larger output limit.';
+  return finish === 'length'
+    ? new ModelPortError('output_limit', `Provider ended the generation at ${limit} (finish_reason length). ${advice}`)
+    : new ModelPortError('provider_error', `Provider ended the generation with no text, no tool call and no finish_reason, as a reply cut at ${limit} does. ${advice}`);
 }
 
 /** The streamed arguments as JSON, the text itself when it is not valid JSON, `{}` when none streamed. */
