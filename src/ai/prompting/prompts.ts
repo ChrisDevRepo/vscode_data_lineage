@@ -272,11 +272,10 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb'): string {
 }
 
 /**
- * Prompt for the Follow-Up phase (`sess.phase.kind === 'completed'`, a later user turn). History
- * replay carries earlier user turns and the assistant's markdown only; the per-node archive and
- * engine-assembled section bodies are not replayed. The protocol therefore points at
- * `lineage_get_object_detail` and `lineage_search_ddl` to re-derive node facts instead of inviting
- * the model to quote an archive it cannot read. It refines the existing answer (text edits, prunes,
+ * Prompt for the Follow-Up phase (`sess.phase.kind === 'completed'`, a later user turn). The request
+ * replays no turn of the finished run, so the protocol points at `lineage_get_screen_state` for the
+ * preview's node ids and section labels and at `lineage_get_object_detail` and `lineage_search_ddl`
+ * to re-derive node facts. It refines the existing answer (text edits, prunes,
  * explicit-node supplements), answers questions beyond the report by walking the graph with the
  * read tools, and sends a fresh proposal, run only after approval, for a different origin,
  * direction or scope.
@@ -289,10 +288,10 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb'): string {
 function buildFollowUpPrompt(): string {
   return [
     '# Follow-Up Protocol',
-    'The exploration is complete and its rendered result is on screen in the graph panel. Your context holds the conversation only — earlier user turns and your own replies; the per-node archive and the rendered section bodies are not replayed here. Re-derive any node fact you need with `lineage_get_object_detail` or `lineage_search_ddl` before quoting it. You can walk the loaded graph or refine the visualization without starting over.',
+    'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels. Re-derive any node fact you need with `lineage_get_object_detail` or `lineage_search_ddl` before quoting it. You can walk the loaded graph or refine the visualization without starting over.',
     '',
     'Adjust the existing graph (default):',
-    '- Re-label or regroup sections: call `lineage_present_result` with `is_update:true` and `sections[]` naming only the sections you change; a rename is a remove plus the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
+    '- Re-label or regroup sections: call `lineage_present_result` with `is_update:true`; a rename is a remove plus the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
     `- Change graph color/role labels such as \`source\`, \`transform\`, or \`target\`: update \`highlight_groups[]\` and call \`lineage_present_result\`. \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}.`,
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
