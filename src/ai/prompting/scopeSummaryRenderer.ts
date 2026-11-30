@@ -15,9 +15,6 @@ import { quoteIdentifier, schemaKey } from '../../utils/sql';
 /** Object names the card lists per type before folding the rest into `+N more`. */
 const NAMES_PER_TYPE = 10;
 
-/** Object names the full plan lists per type before folding the rest into `+N more`. */
-const PLAN_NAMES_PER_TYPE = 20;
-
 /** Schema names the card lists before stating the selection as a count. */
 const CARD_SCHEMA_NAMES = 10;
 
@@ -79,12 +76,12 @@ function objectDisplayName(summary: ScopeSummary, type: string, schema: string, 
 }
 
 /** One `Types (N): names` line per object type of an excluded group, largest type first. */
-function exclusionTypeLines(summary: ScopeSummary, group: ScopeExclusionGroup, cap: number, indent: string): string[] {
+function exclusionTypeLines(summary: ScopeSummary, group: ScopeExclusionGroup, indent: string): string[] {
   return Object.entries(group.byType)
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
     .map(([type, objects]) => {
       const names = objects.map(object => objectDisplayName(summary, type, object.schema, object.name));
-      return `${indent}- ${typeLabel(type, objects.length)} (${objects.length}): ${cappedNames(names, cap)}`;
+      return `${indent}- ${typeLabel(type, objects.length)} (${objects.length}): ${names.map(code).join(', ')}`;
     });
 }
 
@@ -188,8 +185,7 @@ export function renderScopeSummaryMd(
 
 /**
  * The `Read as` lines of the user-facing full plan: the same active filters as
- * {@link renderScopeSummaryMd}, excluded objects grouped by excluding rule with each type capped at
- * {@link PLAN_NAMES_PER_TYPE} names, and the schema filter from its shorter side with every name
+ * {@link renderScopeSummaryMd}, excluded objects grouped by excluding rule with every name, and the schema filter from its shorter side with every name
  * ({@link schemasLine}).
  */
 function fullPlanReadAs(summary: ScopeSummary): string[] {
@@ -199,14 +195,14 @@ function fullPlanReadAs(summary: ScopeSummary): string[] {
   if (exclusions) {
     for (const rule of exclusions.rules) {
       readAs.push(`- Excluded by rule ${code(rule.pattern)} — ${plural(rule.count, 'object')}`);
-      readAs.push(...exclusionTypeLines(summary, rule, PLAN_NAMES_PER_TYPE, '  '));
+      readAs.push(...exclusionTypeLines(summary, rule, '  '));
     }
     if (exclusions.named.count > 0) {
       readAs.push(`- Excluded by name — ${plural(exclusions.named.count, 'object')}`);
-      readAs.push(...exclusionTypeLines(summary, exclusions.named, PLAN_NAMES_PER_TYPE, '  '));
+      readAs.push(...exclusionTypeLines(summary, exclusions.named, '  '));
     }
   } else if (filters.nodeIds.length > 0) {
-    readAs.push(`- Exclude: ${cappedNames(filters.nodeIds, PLAN_NAMES_PER_TYPE)} — removed from the graph`);
+    readAs.push(`- Exclude: ${filters.nodeIds.map(code).join(', ')} — removed from the graph`);
   }
   if (filters.passNodeIds.length > 0) {
     readAs.push(`- Keep but skip: ${filters.passNodeIds.map(code).join(', ')} — stays in the graph, not analysed`);
@@ -220,15 +216,12 @@ function fullPlanReadAs(summary: ScopeSummary): string[] {
 /**
  * Assembles the plan around caller-built `Read as` lines: goal, depth, counts and the in-scope
  * tree.
- *
- * @param namesPerType - Names listed per type line of the tree; the rest fold into `+N more`.
  */
 function renderPlanMd(
   summary: ScopeSummary,
   readAs: readonly string[],
   revision?: number,
   classification?: ClassificationValue,
-  namesPerType = Number.POSITIVE_INFINITY,
 ): string {
   const lines: string[] = [];
   const direction = summary.direction === 'bidirectional' ? 'bidirectional' : summary.direction;
@@ -291,12 +284,11 @@ function renderPlanMd(
       b[1].hops - a[1].hops || b[1].scope - a[1].scope || a[0].localeCompare(b[0]),
     );
     for (const [type, leaf] of types) {
-      const names = leaf.nodeNames.slice(0, namesPerType).map(name => {
+      const names = leaf.nodeNames.map(name => {
         const fq = sourceNodeId(schema, name);
         return passNodes.has(fq) ? `${escapeMarkdownText(name)} _(pass)_` : escapeMarkdownText(name);
       }).join(', ');
-      const more = leaf.omitted + Math.max(0, leaf.nodeNames.length - namesPerType);
-      const omitted = more > 0 ? ` _(+${more} more)_` : '';
+      const omitted = leaf.omitted > 0 ? ` _(+${leaf.omitted} more)_` : '';
       lines.push(`  - ${typeLabel(type, leaf.scope)} (${plural(leaf.scope, 'node')}): ${names}${omitted}`);
     }
   }
@@ -372,7 +364,7 @@ export function renderScopeCardMd(
 export function renderFullPlanMd(
   proposal: Pick<PendingExplorationProposal, 'revision' | 'init' | 'classification' | 'summary' | 'discoverySummary'>,
 ): string {
-  const plan = renderPlanMd(proposal.summary, fullPlanReadAs(proposal.summary), proposal.revision, proposal.classification, PLAN_NAMES_PER_TYPE);
+  const plan = renderPlanMd(proposal.summary, fullPlanReadAs(proposal.summary), proposal.revision, proposal.classification);
   return proposal.discoverySummary ? `${proposal.discoverySummary}\n\n${plan}` : plan;
 }
 
