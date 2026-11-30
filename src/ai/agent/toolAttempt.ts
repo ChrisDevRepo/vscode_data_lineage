@@ -842,6 +842,8 @@ interface RejectedCall {
   readonly offered?: FeedbackContext['offered'];
   /** The tools whose accepted call ends the step. */
   readonly stepEnding: ReadonlySet<string>;
+  /** The reply made no call: `toolName` is the tool it should have called, so every offered tool is listed. */
+  readonly noCall?: true;
 }
 
 /**
@@ -873,8 +875,8 @@ function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?
   if (level === 1) return [...faults, ...hint, ...after].join('\n');
   const stated = [...faults, ...hint, ...after].join('\n');
   const added = (lines: readonly string[]) => lines.filter(line => !stated.includes(line));
-  // The tools to call instead: the one just rejected is not among them.
-  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.offered?.filter(name => name !== call.toolName), endsStep: call.stepEnding.has(call.toolName) };
+  // The tools to call instead: a rejected call's tool is not among them; a reply with no call rejected none.
+  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), endsStep: call.stepEnding.has(call.toolName) };
   const second = [
     ...faults,
     ...added(checkFacts(rejection.detail)),
@@ -1232,7 +1234,7 @@ function emitSynthesizedRejection(
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
   const note = modelUserMessage(rejectionText(
     makeRejection({ code: rejection.code, reason: rejection.reason, hint: spec.hint }),
-    { toolName: rejection.toolName, ...feedbackStep(input) },
+    { toolName: rejection.toolName, noCall: true, ...feedbackStep(input) },
     input.priorState,
   ));
   return hasAttemptedTurn ? [spec.attempted, note] : [note];
