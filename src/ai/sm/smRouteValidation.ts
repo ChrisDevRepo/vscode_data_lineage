@@ -58,7 +58,7 @@ export const ROUTE_REJECTION_DIRECTIVE: Record<InvalidRouteKind, string> = {
   prune_column_conflict:
     'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
   question_closed:
-    'Remove the /questions entries for visited or pruned nodes. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
+    'Delete each /questions entry named above; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
 };
 
 /**
@@ -69,7 +69,7 @@ const DETACHED_LINK_DIRECTIVE =
   'Attach each named tuple to a tracked column, or leave its entry out of /column_flow (send [] when none remains); do not invent a write.';
 
 /** Served kinds whose directive removes a list entry; the retry resends that failed list. */
-const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absent', 'question_not_neighbor', 'prune_question_conflict', 'prune_column_conflict', 'question_closed']);
+const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absent', 'question_not_neighbor', 'prune_question_conflict', 'prune_column_conflict']);
 
 /** How a removal directive's list is sent once it has no entries left. */
 const EMPTIED_LIST_DIRECTIVE = 'Send a list left with no entries as [].';
