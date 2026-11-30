@@ -69,6 +69,8 @@ export interface RunRecallInput {
   readonly onIdNormalized?: (raw: string, canonical: string) => void;
   /** Whether the session holds an exploration proposal awaiting approval or refinement. */
   readonly hasPendingProposal?: boolean;
+  /** Zero-based index of the first of `ids` to serve: the previous result's `next_cursor`; `0` (default) starts at the first id. */
+  readonly offset?: number;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -433,17 +435,43 @@ function recallStale(run: StoredAiRun, getDdl: ((id: string) => string | undefin
   return staleIds(run, getDdl).map(id => ({ id, stored_hash_known: hashes[id] !== UNKNOWN_DDL_HASH }));
 }
 
-function overBudgetHint(input: RunRecallInput, tokens: number, tokenBudget: number): string {
-  if (!input.ids?.length) {
-    return 'That class is too large to return in one response. Ask about specific objects with ids instead.';
-  }
-  const fits = Math.max(1, Math.floor((input.ids.length * tokenBudget) / tokens));
-  return `Narrow ids to at most ${fits} or use a filter instead.`;
+const CLASS_OVER_BUDGET_HINT = 'That class is too large to return in one response. Ask about specific objects with ids instead.';
+
+/** One recall payload measured against the discovery budget: served with its estimate, or refused with `hint`. */
+function admitRecall(input: RunRecallInput, payload: Record<string, unknown>, hint: string): Record<string, unknown> | ToolRejection {
+  const json = JSON.stringify(payload);
+  const estimate = tokenEstimate(json);
+  const admission = checkScopeTokens(input.budget, 0, estimate.estimated_tokens, json.length);
+  return admission ? rejectionWithEstimate({ ...admission, hint }) : withEstimate(payload, estimate);
 }
 
 /**
- * Answers one recall query against the run stored with the applied bookmark. Over-budget responses
- * hard-reject with the discovery over-budget envelope and a narrowing hint; nothing is truncated.
+ * Serves the ids a recall names from `input.offset` on as the longest run of them the discovery budget
+ * admits, with `next_cursor` (the index of the first id left) when ids remain, so a read the served
+ * `ids` schema admits is answered whole, over as many pages as it takes. One object whose own text
+ * exceeds the budget is refused.
+ */
+function presentRecalledIds(input: RunRecallInput, head: Record<string, unknown>, objects: readonly Record<string, unknown>[]): Record<string, unknown> | ToolRejection {
+  const offset = input.offset ?? 0;
+  const rest = objects.slice(offset);
+  const page = (count: number) => admitRecall(
+    input,
+    { ...head, objects: rest.slice(0, count), ...(count < rest.length ? { next_cursor: String(offset + count) } : {}) },
+    `${String(rest[0]?.id)} alone exceeds the budget. Drop it from ids.`,
+  );
+  let served = page(1);
+  for (let count = 2; count <= rest.length && !('code' in served); count += 1) {
+    const longer = page(count);
+    if ('code' in longer) break;
+    served = longer;
+  }
+  return served;
+}
+
+/**
+ * Answers one recall query against the run stored with the applied bookmark. A filter response over
+ * budget hard-rejects with the discovery over-budget envelope and a narrowing hint; an ids response
+ * is paged ({@link presentRecalledIds}); nothing is truncated.
  * An applied AI bookmark's run wins, then the session's completed run; only when neither exists
  * does the call answer `no_run_memory`. Returns the payload or rejection envelope with its token
  * estimate.
@@ -459,18 +487,11 @@ export function presentRunRecall(input: RunRecallInput): Record<string, unknown>
     }));
   }
   const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input)) };
-  const payload: Record<string, unknown> = input.ids
-    ? { ...head, objects: recallIds(run, input) }
-    : input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
+  if (input.ids) return presentRecalledIds(input, head, recallIds(run, input));
+  const payload: Record<string, unknown> = input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
     : input.filter === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
     : { ...head, stale: recallStale(run, input.getDdl) };
-  const json = JSON.stringify(payload);
-  const estimate = tokenEstimate(json);
-  const admission = checkScopeTokens(input.budget, 0, estimate.estimated_tokens, json.length);
-  if (admission) {
-    return rejectionWithEstimate({ ...admission, hint: overBudgetHint(input, estimate.estimated_tokens, admission.detail.limits.token_budget) });
-  }
-  return withEstimate(payload, estimate);
+  return admitRecall(input, payload, CLASS_OVER_BUDGET_HINT);
 }
 
 /**
