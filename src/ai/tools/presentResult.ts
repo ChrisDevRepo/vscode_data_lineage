@@ -1390,3 +1390,47 @@ export function findDisconnectedViewNodes(
   const reachable = new Set(connectedComponents(graph).find(component => component.includes(originNodeId)));
   return nodeIds.filter(id => !reachable.has(id)).sort();
 }
+
+/**
+ * Finds sorted model node ids outside {@link viewNodeIds} along shortest undirected
+ * {@link modelEdges} paths connecting {@link disconnectedIds} back to the connected component
+ * rooted at {@link originNodeId}. Returns empty when none are reachable.
+ */
+export function findConnectingViewNodes(
+  viewNodeIds: ReadonlyArray<string>,
+  disconnectedIds: ReadonlyArray<string>,
+  originNodeId: string,
+  modelEdges: ReadonlyArray<{ readonly source: string; readonly target: string }>,
+): string[] {
+  if (!originNodeId || !viewNodeIds.includes(originNodeId) || disconnectedIds.length === 0) return [];
+  const disconnectedSet = new Set(disconnectedIds);
+  const viewSet = new Set(viewNodeIds);
+  const connectedView = new Set(viewNodeIds.filter(id => !disconnectedSet.has(id)));
+  const adj = new Map<string, Set<string>>();
+  for (const { source, target } of modelEdges) {
+    if (!adj.has(source)) adj.set(source, new Set());
+    if (!adj.has(target)) adj.set(target, new Set());
+    adj.get(source)!.add(target);
+    adj.get(target)!.add(source);
+  }
+  const parent = new Map<string, string | null>();
+  const queue = [...connectedView].sort();
+  for (const id of queue) parent.set(id, null);
+  for (let head = 0; head < queue.length; head++) {
+    const neighbors = [...(adj.get(queue[head]!) ?? [])].sort();
+    for (const neighbor of neighbors) {
+      if (!parent.has(neighbor)) {
+        parent.set(neighbor, queue[head]!);
+        queue.push(neighbor);
+      }
+    }
+  }
+  const connecting = new Set<string>();
+  for (const id of disconnectedIds) {
+    if (!parent.has(id)) continue;
+    for (let cur = parent.get(id) ?? null; cur !== null && !connectedView.has(cur); cur = parent.get(cur) ?? null) {
+      if (!viewSet.has(cur)) connecting.add(cur);
+    }
+  }
+  return [...connecting].sort();
+}
