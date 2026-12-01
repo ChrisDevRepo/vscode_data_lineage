@@ -10,7 +10,7 @@ import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { expandNextQuestionSuggestions } from '../ai/prompting/followupSuggestions';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
-import { NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
+import { expandShowGraphPreviewPrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode } from '../ai/providers/modelEntries';
@@ -282,7 +282,7 @@ export class ChatController {
       const suggestions = trigger === normalizeTrigger(NEXT_QUESTIONS_TRIGGER) && session.phase.kind === 'completed';
       const result = await (suggestions ? this.deps.runtime.runSuggestions : this.deps.runtime.run).call(this.deps.runtime, {
         model: port,
-        request: { id: requestId, ...request, ...(suggestions ? { prompt: expandNextQuestionSuggestions(session) } : {}) },
+        request: { id: requestId, ...request, prompt: suggestions ? expandNextQuestionSuggestions(session) : expandShowGraphPreviewPrompt(request.prompt, session) },
         sink,
         signal: turn.abort.signal,
       });

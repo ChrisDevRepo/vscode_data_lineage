@@ -381,6 +381,39 @@ export const SHOW_FULL_DESCRIPTION_TRIGGER = 'Show the full description';
  */
 export const NEXT_QUESTIONS_TRIGGER = 'What could I explore next?';
 
+/** Post-discovery action that asks the semantic router for a bounded graph preview. */
+export const SHOW_GRAPH_PREVIEW_TRIGGER = 'Show graph preview';
+
+/** Stable host-owned marker: a prompt that starts with it skips entry detection and runs the visual-render entry. */
+export const PREVIEW_REQUEST_MARKER = 'The user clicked the post-discovery "Show graph preview" link.';
+
+/**
+ * The captured discovery context the pill expansion reads.
+ *
+ * @remarks
+ * Structural on purpose — any object carrying the captured fields satisfies it, which is what
+ * lets `AiSession` be passed directly without this module importing it.
+ */
+interface DiscoveryPillContext {
+  /** First node walked during the captured discovery turn; `null` when no walk was captured. */
+  readonly lastDiscoveryOrigin: string | null;
+  /** The user's verbatim discovery question; `null` when none captured. */
+  readonly lastDiscoveryQuestion: string | null;
+}
+
+/**
+ * Expands the preview badge into an explicit visual request grounded in the captured BFS question.
+ */
+export function expandShowGraphPreviewPrompt(prompt: string, ctx: DiscoveryPillContext): string {
+  if (prompt !== SHOW_GRAPH_PREVIEW_TRIGGER) return prompt;
+  if (!ctx.lastDiscoveryOrigin || !ctx.lastDiscoveryQuestion) return prompt;
+  return [
+    PREVIEW_REQUEST_MARKER,
+    `Show a bounded lineage graph preview for ${ctx.lastDiscoveryOrigin}.`,
+    `Preserve the direction and depth requested in this original question: ${JSON.stringify(ctx.lastDiscoveryQuestion)}.`,
+  ].join(' ');
+}
+
 /** Asks SM entry to propose an exploration seeded by the preceding discovery exchange. */
 export function buildRunTracePrompt(question: string, answer: string): string {
   return [
