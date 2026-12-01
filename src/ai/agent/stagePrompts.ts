@@ -6,6 +6,7 @@
  * `templateRenderer` / `buildSmProtocol`; these builders only sequence blocks, never inline
  * output-format prose.
  */
+import type { ClassificationValue } from '../session/classification';
 import type { AiSession } from '../session/session';
 import type { NavigationEngine } from '../sm/smBase';
 import type { HopContext } from '../sm/smTypes';
@@ -22,7 +23,7 @@ import {
   buildRecentRejectionsBlock,
 } from '../prompting/prompts';
 import { buildSmProtocol } from '../prompting/smPrompts';
-import { resolveStagePrompt, type StagePromptResult, type StageRenderScope } from '../prompting/templateRenderer';
+import { resolveDiscoveryPrompt, resolveStagePrompt, type StagePromptResult, type StageRenderScope } from '../prompting/templateRenderer';
 import { escapeDelimitedJson } from '../support/text';
 import { faultLineAppliesToSchema } from '../support/toolErrorEnvelope';
 import { assignEvidenceIds } from '../tools/presentResult';
@@ -60,16 +61,22 @@ function buildWorkerHopMessage(hop: HopContext | null, focusId: string): string 
 type AgentStage = 'discover' | 'active' | 'synthesis';
 
 /**
- * Resolves a stage's YAML template block for the session's classification + memory depth; a thin
- * wrapper over {@link resolveStagePrompt} so the phase builders do not repeat the
- * `sess.outputTemplates` / `classification` / `slotCount` plumbing, keeping every SM render on the
- * YAML tuning surface.
+ * Resolves an active or synthesis YAML template block for the locked classification + memory
+ * depth; a thin wrapper over {@link resolveStagePrompt} so the phase builders do not repeat the
+ * `sess.outputTemplates` / `slotCount` plumbing, keeping every SM render on the YAML tuning
+ * surface.
  */
-function resolveStage(sess: AiSession, stage: AgentStage, isCtMode?: boolean, render?: StageRenderScope): StagePromptResult {
+function resolveStage(
+  sess: AiSession,
+  stage: 'active' | 'synthesis',
+  classification: ClassificationValue,
+  isCtMode?: boolean,
+  render?: StageRenderScope,
+): StagePromptResult {
   return resolveStagePrompt(
     sess.outputTemplates,
     stage,
-    sess.classification,
+    classification,
     sess.memory.slotCount,
     isCtMode,
     render,
@@ -116,7 +123,7 @@ export interface StageSystemInstruction {
  * empty.
  */
 export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
-  const stage = resolveStage(sess, 'discover');
+  const stage = resolveDiscoveryPrompt(sess.outputTemplates);
   return {
     system: assemblePhaseSystem('discover', ctx, [stage.prompt]),
     templateKeys: stage.shippedKeys,
@@ -136,12 +143,12 @@ export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptConte
  */
 export function buildActiveInstruction(sess: AiSession, ctx: StagePromptContext, hopMode: 'bb' | 'ct'): StageSystemInstruction {
   const engine = sess.stateMachine as NavigationEngine;
-  sess.requireLockedClassification();
+  const classification = sess.requireLockedClassification();
   const isCtMode = hopMode === 'ct';
   const smProtocol = buildSmProtocol({
     targetColumns: isCtMode ? engine.columnAspect?.target_columns : undefined,
   });
-  const stageBlock = resolveStage(sess, 'active', isCtMode, { scope: 'stable' });
+  const stageBlock = resolveStage(sess, 'active', classification, isCtMode, { scope: 'stable' });
   const stableContext = buildStableContextBlocks(sess, engine);
   return {
     system: assemblePhaseSystem('active', ctx, [smProtocol, stageBlock.prompt, ...stableContext.blocks], hopMode),
@@ -203,11 +210,12 @@ interface ActiveHopInstruction {
  *   fault line among them is served once, as this hop's.
  */
 export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string, droppedLines: readonly string[]): ActiveHopInstruction {
+  const classification = sess.requireLockedClassification();
   const isCtMode = engine.currentAnalysisMode === 'ct';
   const freshSubmission = (engine.heldFindingFocus ?? null) === null;
   const servedSchema = submitFindingsSchemaForMode(
     isCtMode ? 'ct' : 'bb',
-    sess.classification,
+    classification,
     freshSubmission,
     isCtMode ? engine.hopSubmitColumns : undefined,
     engine.heldFailed ?? null,
@@ -218,7 +226,7 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
     engine.pendingLineageQuestions,
     Boolean(engine.hopSubmitColumns?.outCols),
   );
-  const captureRecipe = resolveStage(sess, 'active', isCtMode, { scope: 'per_focus' });
+  const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
   const focus = buildWorkerHopMessage(hop, focusId);
   const applicableDropped = droppedLines.filter(reason => faultLineAppliesToSchema(reason, servedSchema));
@@ -260,7 +268,7 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
  */
 export function buildSynthesisInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
   const engine = sess.stateMachine as NavigationEngine | null;
-  const stage = resolveStage(sess, 'synthesis');
+  const stage = resolveStage(sess, 'synthesis', sess.requireLockedClassification());
   const stableContext = buildStableContextBlocks(sess, engine);
   const analysisMode: 'bb' | 'ct' = engine?.columnAspect ? 'ct' : 'bb';
   const capturedSql = engine !== null && assignEvidenceIds(engine.getResult().detail_slots).blocks.size > 0;
