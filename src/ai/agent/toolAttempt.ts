@@ -46,6 +46,7 @@ import type {
 import {
   buildToolExecutionError,
   DUPLICATE_CALL_ID_REPAIR_HINT,
+  faultLinePointerPaths,
   makeRejection,
   readToolErrorText,
   renderFaults,
@@ -617,15 +618,30 @@ export async function renderToolAttemptContext(
 const DROPPED_CALLS_SERVED = 2;
 
 /**
+ * Whether `line`'s leading JSON Pointer(s) target at least one top-level schema field listed in
+ * `heldFailed`. Non-pointer lines pass through unchanged.
+ */
+function faultLineMatchesHeldFailed(line: string, heldFailed: readonly string[]): boolean {
+  const paths = faultLinePointerPaths(line);
+  return paths === null || paths.some(path => heldFailed.includes(String(path[0])));
+}
+
+/**
  * The fault lines of the step's rejected calls that the rendered retry context no longer holds, of
  * the newest {@link DROPPED_CALLS_SERVED} such calls, each once and none the newest reply's own
- * rejections carry (its tool result states them).
+ * rejections carry (its tool result states them). When a held draft narrows retries to `heldFailed`,
+ * lines for already-held fields are omitted so retries focus only on still-failing fields.
  */
-export function droppedFaultLines(state: ToolPhaseAttemptState, retryContext: readonly ModelMessage[]): string[] {
+export function droppedFaultLines(
+  state: ToolPhaseAttemptState,
+  retryContext: readonly ModelMessage[],
+  heldFailed: readonly string[] | null = null,
+): string[] {
   const held = new Set(retryContext.flatMap(message => (ToolMessage.isInstance(message) ? [message.tool_call_id] : [])));
   const newest = new Set(previousReplyRejections(state).flatMap(rejection => rejection.faultLines ?? []));
   const dropped = state.rejections.filter(rejection => !held.has(rejection.callId) && rejection.faultLines?.length).slice(-DROPPED_CALLS_SERVED);
-  return [...new Set(dropped.flatMap(rejection => rejection.faultLines ?? []))].filter(line => !newest.has(line));
+  return [...new Set(dropped.flatMap(rejection => rejection.faultLines ?? []))]
+    .filter(line => !newest.has(line) && (heldFailed === null || faultLineMatchesHeldFailed(line, heldFailed)));
 }
 
 /** The one tool whose rejected draft the session holds for repair (`presentResultRepairDraft`). */

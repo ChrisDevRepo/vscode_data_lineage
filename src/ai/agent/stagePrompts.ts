@@ -19,11 +19,14 @@ import {
   buildMemoryBlock,
   buildMissionBriefBlock,
   buildOriginalQuestionBlock,
+  buildRecentRejectionsBlock,
 } from '../prompting/prompts';
 import { buildSmProtocol } from '../prompting/smPrompts';
 import { resolveStagePrompt, type StagePromptResult, type StageRenderScope } from '../prompting/templateRenderer';
 import { escapeDelimitedJson } from '../support/text';
+import { faultLineAppliesToSchema } from '../support/toolErrorEnvelope';
 import { assignEvidenceIds } from '../tools/presentResult';
+import { submitFindingsSchemaForMode } from '../tools/toolSchemas';
 
 /**
  * Serialises the peeked hop context (focus DDL + immediate neighbours) into the worker's single
@@ -201,28 +204,42 @@ interface ActiveHopInstruction {
  */
 export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string, droppedLines: readonly string[]): ActiveHopInstruction {
   const isCtMode = engine.currentAnalysisMode === 'ct';
+  const freshSubmission = (engine.heldFindingFocus ?? null) === null;
+  const servedSchema = submitFindingsSchemaForMode(
+    isCtMode ? 'ct' : 'bb',
+    sess.classification,
+    freshSubmission,
+    isCtMode ? engine.hopSubmitColumns : undefined,
+    engine.heldFailed ?? null,
+  );
   const currentTask = buildCurrentTaskBlock(
     engine.getCurrentTasks(),
     isCtMode ? engine.columnAspect?.active_columns : undefined,
     engine.pendingLineageQuestions,
+    Boolean(engine.hopSubmitColumns?.outCols),
   );
   const captureRecipe = resolveStage(sess, 'active', isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
   const focus = buildWorkerHopMessage(hop, focusId);
+  const applicableDropped = droppedLines.filter(reason => faultLineAppliesToSchema(reason, servedSchema));
   const recentRejections = [
-    ...sess.memory.getRecentRejections().filter(rejection => rejection.atHop < engine.currentHop && (rejection.nodeId !== undefined || !droppedLines.includes(rejection.reason))),
-    ...droppedLines.map(reason => ({ reason })),
+    ...sess.memory.getRecentRejections().filter(rejection =>
+      rejection.atHop < engine.currentHop
+      && (rejection.nodeId !== undefined || (faultLineAppliesToSchema(rejection.reason, servedSchema) && !applicableDropped.includes(rejection.reason))),
+    ),
+    ...applicableDropped.map(reason => ({ reason })),
   ];
+  const rejectionsBlock = buildRecentRejectionsBlock(recentRejections);
   const neighborIds = hop?.neighbors?.map(neighbor => neighbor.id) ?? [];
-  const memory = buildMemoryBlock(sess.memory.getShortTermMemory(neighborIds), recentRejections);
+  const memory = buildMemoryBlock(sess.memory.getShortTermMemory(neighborIds));
   const memorySections: string[] = [];
   if (captureRecipe.prompt) memorySections.push('capture_recipe');
   if (currentTask) memorySections.push('current_task');
+  if (recentRejections.length > 0) memorySections.push('recent_rejections');
   if (focus) memorySections.push('hop_context');
   memorySections.push('short_term_memory');
-  if (recentRejections.length > 0) memorySections.push('recent_rejections');
   return {
-    message: [captureRecipe.prompt, currentTask, focus, memory].filter(Boolean).join('\n\n'),
+    message: [captureRecipe.prompt, currentTask, rejectionsBlock, focus, memory].filter(Boolean).join('\n\n'),
     templateKeys: captureRecipe.shippedKeys,
     memorySections,
     classificationGatedKeys: classificationGatedKeys(captureRecipe),
