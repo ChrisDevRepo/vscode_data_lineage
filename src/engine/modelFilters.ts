@@ -11,7 +11,7 @@ import { filterBySchemas } from './shared/modelFilters';
 
 export { applyIsolationFilter, filterBySchemas } from './shared/modelFilters';
 /** Test seams of the shared filter composition. @internal */
-export { applyAllowlistFilter, externalRefAdmits } from './shared/modelFilters';
+export { applyAllowlistFilter } from './shared/modelFilters';
 
 /**
  * The admit/refuse comparison behind {@link checkObjectLimit}, for a surface with only a count (the

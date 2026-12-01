@@ -373,8 +373,10 @@ export class NavigationEngine {
   /** Direction set by `init`; `enqueueHop` reads it when contracting reference nodes. */
   protected _direction: 'upstream' | 'downstream' | 'bidirectional' = 'bidirectional';
 
-  /** Schemas (lower-cased) in the user's active filter. */
+  /** Schemas (lower-cased) in the user's active filter; empty for a filter that selects none. */
   protected userSchemas: Set<string> = new Set();
+  /** Whether the session mirrors a user filter; an empty {@link userSchemas} under one hides every schema. */
+  protected hasUserFilter = false;
   /**
    * Schemas the approved border admits, as reported in diagnostics and the approved border; the
    * exclusion sets enforce it. Starts as a copy of {@link userSchemas}; `init` adds the origin's
@@ -477,6 +479,7 @@ export class NavigationEngine {
     this.nodeMap = buildNodeMap(model);
     this.memory = config.memory ?? new AiMemoryManager();
     const schemas = config.activeFilter?.schemas?.map(s => this.identifierKey(s)) ?? [];
+    this.hasUserFilter = config.activeFilter != null;
     this.userSchemas = new Set(schemas);
     this.sessionAllowedSchemas = new Set(schemas);
 
@@ -1098,7 +1101,7 @@ export class NavigationEngine {
       depth: this.depthFromOrigin.get(focusId) ?? 0,
       depthBudget: this.depthBudget,
       depthEnforcement: this.depthEnforcement,
-      inSchema: focus ? this.sessionAllowedSchemas.size === 0 || this.sessionAllowedSchemas.has(this.identifierKey(focus.schema)) : true,
+      inSchema: focus ? !this.hasUserFilter || this.sessionAllowedSchemas.has(this.identifierKey(focus.schema)) : true,
       verdict: this.lastHopVerdict,
       detailChars: this.lastHopDetailChars,
       summaryChars: this.lastHopSummaryChars,
@@ -2052,7 +2055,7 @@ export class NavigationEngine {
       this.log('debug', `[Border] origin ${originNode.id} named in excludeNodeIds — kept in scope as the origin`);
     }
     this.passNodeIds = new Set(passIds.resolved.map(s => this.identifierKey(s)));
-    if (this.userSchemas.size > 0) {
+    if (this.hasUserFilter) {
       const openedByProposal = params.excludeSchemas === undefined
         ? []
         : [...this.guiHiddenSchemas].filter(schema => !this.excludedSchemas.has(schema));
