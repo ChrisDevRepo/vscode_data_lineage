@@ -311,9 +311,12 @@ export function createColumnNodeCache(): ColumnNodeCache {
  * changed, so rebuilding the array each render would re-measure the canvas on every hover and drag
  * frame.
  *
- * Width and height are declared from the view box, not measured: a column node's height is
- * `header + rows`, known before layout (the number dagre used), so the minimap can draw it on first
- * render. Entries for ids absent from `views` are dropped.
+ * Width and height are declared from the view box, and `measured` repeats them: a column node's
+ * height is `header + rows`, known before layout (the number dagre used), so the minimap can draw it
+ * on first render. React Flow takes `nodesInitialized` and the fit-readiness bounds from the user
+ * node's `measured`, and the column canvas drops the `dimensions` changes that would copy a DOM
+ * measurement onto it, so without `measured` a re-adopted node is never initialized and no fit
+ * (e.g. after the Detail toggle) can fire. Entries for ids absent from `views` are dropped.
  *
  * @param dataById - Per-node render data by node id; must cover every id in `views`.
  * @param positions - Hand-placed positions by node id, overriding the laid-out position.
@@ -343,6 +346,7 @@ export function projectColumnNodes(
       position,
       width: view.width,
       height: view.height,
+      measured: { width: view.width, height: view.height },
       data,
     };
     cache.set(view.id, { data, x: position.x, y: position.y, result });
