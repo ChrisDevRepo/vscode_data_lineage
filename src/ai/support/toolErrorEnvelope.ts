@@ -442,6 +442,11 @@ const ToolErrorShape = z.object({
   stated: z.literal(true).optional(),
   /** The entries the call's list held, for a fault of one list entry: `[]` shows only when the faults name them all. */
   listed: z.number().int().positive().optional(),
+  /**
+   * The accepted `values` another entry of the list already holds at this field; none is offered
+   * as its repair.
+   */
+  taken: z.array(z.string()).optional(),
 }).strict();
 
 /** One independently decidable fault of a rejection. */
@@ -708,7 +713,7 @@ export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType 
  * A fault the feedback levels answer: its dotted path and issue or rejection code, with the facts
  * a schema fault carries.
  */
-type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed'>>;
+type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
 
 /** The faults of a rejection: its typed errors, else its code at each issue path. */
 function levelFaults(rejection: ToolRejection): LevelFault[] {
@@ -1057,9 +1062,15 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
   const root = jsonSchemaNodeAt(served, []) ?? {};
   // A fact fault that leaves an item out has the exit instead; one the call cannot omit shows the values its check facts give.
   const faults = levelFaults(rejection);
-  for (const { path, code, listed, values } of faults.filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
+  for (const { path, code, listed, values, taken } of faults.filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
     const schemaFault = SCHEMA_ISSUE_CODES.has(code);
     const segments = schemaPath(path);
+    // A value another entry holds is no example: the first accepted one no entry holds, else none.
+    if (taken) {
+      const free = values?.find(value => !taken.includes(value));
+      if (free === undefined) continue;
+      known.set(path, free);
+    }
     // An evidence id: the opening line of a captured block shows the shape.
     if (code === REJECTION_CODES.evidenceIdUnknown) {
       const id = values?.[0];
@@ -1125,7 +1136,7 @@ function entryListOf(served: z.ZodType | undefined, segments: readonly PropertyK
 }
 
 /** The step that repairs one fault, from its code and the served schema. */
-function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string): string | undefined {
+function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, faults: readonly LevelFault[]): string | undefined {
   const segments = schemaPath(fault.path);
   const node = jsonSchemaNodeAt(served, segments);
   const pointer = jsonPointer(segments);
@@ -1149,7 +1160,17 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     }
     case 'enum': {
       const values = fault.values ?? node?.enum?.map(String) ?? [];
-      return values.length > 0 ? `Set ${pointer} to one of ${values.map(value => JSON.stringify(value)).join(', ')}.` : `Correct ${pointer}.`;
+      // A value another entry holds is never offered; with none left, the entry goes where its
+      // list keeps its minimum without the flagged entries.
+      const free = values.filter(value => !fault.taken?.includes(value));
+      if (free.length > 0) return `Set ${pointer} to one of ${free.map(value => JSON.stringify(value)).join(', ')}.`;
+      const list = segments.slice(0, -2);
+      const sameList = (other: LevelFault) => other.code === 'enum' && schemaPath(other.path).slice(0, -2).join('.') === list.join('.');
+      const flagged = new Set(faults.filter(sameList).map(other => schemaPath(other.path).at(-2))).size;
+      if (fault.taken && keepsMinimum(jsonSchemaNodeAt(served, list), fault.listed, flagged)) {
+        return `Delete ${jsonPointer(segments.slice(0, -1))}: other entries already hold every accepted value.`;
+      }
+      return `Correct ${pointer}.`;
     }
     case 'json_text':
       return as('Send', ', not as text');
@@ -1312,7 +1333,7 @@ export function renderFeedbackSteps(
   const byField = new Map<string, Set<string>>();
   for (const fault of faults) {
     if (isFactFault(fault, rejection.detail)) continue;
-    const step = stepOf(fault, served, root, stated);
+    const step = stepOf(fault, served, root, stated, faults);
     if (step === undefined || isStated(fault, step)) continue;
     const field = jsonPointer(schemaPath(fault.path));
     byField.set(field, (byField.get(field) ?? new Set<string>()).add(step));
@@ -1730,22 +1751,32 @@ function invalidValueRepairHint(error: z.ZodError, input: unknown, schema?: z.Zo
     const index = entryDepth(issue.path);
     const arrayPath = index < 0 ? undefined : issue.path.slice(0, index);
     if (arrayPath) flaggedEntries.set(jsonPointer(arrayPath), (flaggedEntries.get(jsonPointer(arrayPath)) ?? new Set()).add(issue.path[index]!));
-    const values = issue.values.map((value) => JSON.stringify(value)).join(', ');
+    // A value another entry already holds is not offered: setting it would repeat that entry.
+    const taken = takenValues(issue.path, issue.values, input) ?? [];
+    const values = issue.values.filter((value) => !taken.includes(String(value))).map((value) => JSON.stringify(value)).join(', ');
     const key = `${arrayPath ? jsonPointer(arrayPath) : ''}|${values}`;
     const clause = clauses.get(key) ?? { fields: [], values, arrayPath };
     clause.fields.push(jsonPointer(issue.path));
     clauses.set(key, clause);
   }
   const hints = [...clauses.values()].map(({ fields, values, arrayPath }) => {
-    const set = `Set ${fields.join(', ')} to one of ${values}`;
+    // No value left to set: the field is corrected, or its entry removed.
+    const set = values ? `Set ${fields.join(', ')} to one of ${values}` : `Correct ${fields.join(', ')}`;
     if (!arrayPath) return `${set}.`;
     const entries = input === undefined ? undefined : (resolveAtPath(input, arrayPath) as unknown[] | undefined)?.length;
-    const arrayNode = jsonSchemaNodeAt(schema, arrayPath);
-    const minItems = (arrayNode ? unwrapNullable(arrayNode) : undefined)?.minItems ?? 0;
-    const removable = entries === undefined || entries - flaggedEntries.get(jsonPointer(arrayPath))!.size >= minItems;
-    return removable ? `${set}, or remove ${fields.length > 1 ? 'those entries' : 'the entry'} from ${jsonPointer(arrayPath)}.` : `${set}.`;
+    if (!keepsMinimum(jsonSchemaNodeAt(schema, arrayPath), entries, flaggedEntries.get(jsonPointer(arrayPath))!.size)) return `${set}.`;
+    const remove = `emove ${fields.length > 1 ? 'those entries' : 'the entry'} from ${jsonPointer(arrayPath)}.`;
+    return values ? `${set}, or r${remove}` : `R${remove}`;
   });
   return hints.length > 0 ? hints.join(' ') : undefined;
+}
+
+/**
+ * Whether a list stays within its served minimum once its `flagged` entries are removed; an
+ * unknown entry count reads as yes.
+ */
+function keepsMinimum(list: JsonSchemaShape | undefined, entries: number | undefined, flagged: number): boolean {
+  return entries === undefined || entries - flagged >= ((list ? unwrapNullable(list) : undefined)?.minItems ?? 0);
 }
 
 /** Whether a schema refinement states the repair of its custom issue on `params.hint`. */
@@ -1857,8 +1888,11 @@ function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
       return [issue.expected === 'never'
         ? { path, code: 'never' }
         : { path, code: absent ? 'missing' : isUnparsedJsonText(issue, resolveAtPath(input, issue.path)) ? 'json_text' : 'type', types: [issue.expected] }];
-    case 'invalid_value':
-      return [absent ? { path, code: 'missing', values: issue.values.map(String) } : { path, code: 'enum', values: issue.values.map(String) }];
+    case 'invalid_value': {
+      const taken = takenValues(issue.path, issue.values, input);
+      const listed = taken ? (resolveAtPath(input, issue.path.slice(0, -2)) as unknown[]).length : undefined;
+      return [absent ? { path, code: 'missing', values: issue.values.map(String) } : { path, code: 'enum', values: issue.values.map(String), ...(taken ? { taken, listed } : {}) }];
+    }
     case 'too_big':
     case 'too_small': {
       const sent = resolveAtPath(input, issue.path);
@@ -1878,6 +1912,19 @@ function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
     default:
       return [{ path, code: 'invalid' }];
   }
+}
+
+/**
+ * The accepted values another entry of the list already holds at the same field, for a field of a
+ * list entry; `undefined` when none does.
+ */
+function takenValues(path: readonly PropertyKey[], values: readonly unknown[], input: unknown): string[] | undefined {
+  const index = path.at(-2);
+  const entries = typeof index === 'number' ? resolveAtPath(input, path.slice(0, -2)) : undefined;
+  if (!Array.isArray(entries)) return undefined;
+  const held = new Set(entries.flatMap((entry, at) => (at !== index && entry && typeof entry === 'object' ? [(entry as Record<PropertyKey, unknown>)[path.at(-1)!]] : [])));
+  const taken = values.filter(value => held.has(value)).map(String);
+  return taken.length > 0 ? taken : undefined;
 }
 
 /**

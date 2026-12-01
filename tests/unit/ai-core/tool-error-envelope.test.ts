@@ -112,9 +112,9 @@ describe("tool-error-envelope", () => {
       return rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema: flowSchema });
     };
 
-    it('an entry inside an optional array names the allowed value and both repairs', () => {
+    it('entries whose every allowed value another entry already holds are offered the removal only', () => {
       const rejection = rejectionFor({ verdict: 'pass', flow: [{ out: 'Qty', src: 'x' }, { out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] });
-      expect(rejection.hint).toContain('Set /flow/1/out, /flow/2/out to one of "Qty", or remove those entries from /flow.');
+      expect(rejection.hint).toContain('Remove those entries from /flow.');
       expect(rejection.hint, 'the resend rule is the feedback\'s, never the hint').not.toMatch(/resend/i);
     });
 
@@ -126,13 +126,13 @@ describe("tool-error-envelope", () => {
 
     it('an entry the array minimum forbids dropping is offered the set repair only', () => {
       const rejection = rejectionFor({ verdict: 'pass', pair: [{ out: 'a' }, { out: 'z' }] });
-      expect(rejection.hint).toContain('Set /pair/1/out to one of "a", "b".');
+      expect(rejection.hint, 'entry 0 holds "a": only the free value is offered').toContain('Set /pair/1/out to one of "b".');
       expect(rejection.hint).not.toContain('remove the entry');
     });
 
     it('flagged entries that cannot all be dropped within the array minimum are offered the set repair only', () => {
       const rejection = rejectionFor({ verdict: 'pass', pair: [{ out: 'a' }, { out: 'y' }, { out: 'z' }] });
-      expect(rejection.hint).toContain('Set /pair/1/out, /pair/2/out to one of "a", "b".');
+      expect(rejection.hint).toContain('Set /pair/1/out, /pair/2/out to one of "b".');
       expect(rejection.hint).not.toContain('remove the entry');
     });
 
@@ -142,7 +142,7 @@ describe("tool-error-envelope", () => {
       const result = schema.safeParse(payload);
       if (result.success) throw new Error('the payload violates an enum');
       const rejection = rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema });
-      expect(rejection.hint).toContain('Set /pair/1/out to one of "a", "b".');
+      expect(rejection.hint, 'entry 0 holds "a": only the free value is offered').toContain('Set /pair/1/out to one of "b".');
       expect(rejection.hint).not.toContain('remove the entry');
     });
 
@@ -152,9 +152,9 @@ describe("tool-error-envelope", () => {
     });
 
     it('the allowed values are stated once: in the hint, not again in the reason line', () => {
-      const rejection = rejectionFor({ verdict: 'pass', flow: [{ out: 'Qty', src: 'x' }, { out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] });
-      expect(rejection.reason).toContain('→ at /flow/1/out');
-      expect(rejection.reason, 'the second offending entry is still named').toContain('(same at /flow/2/out)');
+      const rejection = rejectionFor({ verdict: 'pass', flow: [{ out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] });
+      expect(rejection.reason).toContain('→ at /flow/0/out');
+      expect(rejection.reason, 'the second offending entry is still named').toContain('(same at /flow/1/out)');
       expect(rejection.reason, 'the reason names the defect without the values').not.toContain('"Qty"');
       expect(rejection.hint).toContain('one of "Qty"');
       const enumRejection = rejectionFor({ verdict: 'maybe' });
