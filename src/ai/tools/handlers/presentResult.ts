@@ -296,15 +296,36 @@ function keepTextFault(labels: readonly string[], committed: NonNullable<ResultG
   });
 }
 
-/** The rejection of `remove` entries that name no entry of `source` (the committed report or the held draft): the merge would ignore them. */
-function unknownRemoveFault(field: 'sections' | 'notes', ids: readonly string[], known: readonly string[], source: string, issuePaths: string[]): ToolRejection {
-  const noun = field === 'sections' ? 'label' : 'note';
-  return makeRejection({
+/**
+ * The faults of the `remove` entries the call sent that name no label or note of what holds them: a section needs
+ * a committed report or a held draft, a note a held draft. A source the call has none of builds no fault.
+ */
+function unknownRemoveFaults(
+  sent: { sections?: unknown; notes?: unknown },
+  retainableSections: ReadonlyArray<{ label: string }> | null,
+  held: PresentResultInput | null | undefined,
+  identifierCaseSensitive: boolean,
+): ToolRejection[] {
+  const fault = (field: 'sections' | 'notes', ids: readonly string[], known: readonly string[], source: string, indexes: readonly number[]): ToolRejection => makeRejection({
     code: REJECTION_CODES.validation,
-    reason: `${issuePaths.map(path => jsonPointer(path.split('.'))).join(', ')} remove a ${noun} the ${source} does not have: ${quoteIds(ids)}.`,
+    reason: `${indexes.map(index => jsonPointer([field, String(index)])).join(', ')} remove a ${field === 'sections' ? 'label' : 'note'} the ${source} does not have: ${quoteIds(ids)}.`,
     hint: `Use a ${field === 'sections' ? 'label' : 'node_id'} from the ${source}: ${quoteIds(known)}.`,
-    issuePaths,
+    issuePaths: indexes.map(index => `${field}.${index}`),
   });
+  const faults: ToolRejection[] = [];
+  const sources = [
+    ...retainableSections ? [['committed report', retainableSections] as const] : [],
+    ...held ? [['held draft', held.sections ?? []] as const] : [],
+  ];
+  const sections = unknownRemoveIndexes(sent.sections, retainableSections ?? undefined, held?.sections);
+  if (sections.length > 0 && sources.length > 0) {
+    faults.push(fault('sections', sections.map(index => (sent.sections as Array<{ label: string }>)[index]!.label), sources.flatMap(([, list]) => list.map(sec => sec.label)), sources.map(([name]) => name).join(' or '), sections));
+  }
+  const notes = held ? unknownNoteRemoveIndexes(sent.notes, held.notes, identifierCaseSensitive) : [];
+  if (notes.length > 0) {
+    faults.push(fault('notes', notes.map(index => (sent.notes as Array<{ node_id: string }>)[index]!.node_id), (held?.notes ?? []).map(note => note.node_id), 'held draft', notes));
+  }
+  return faults;
 }
 
 /** The top-level fields the faults name. */
@@ -350,15 +371,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, true, unkept.map(index => `sections.${index}`))]
           : [];
         const heldDraft = sess.presentResultRepairDraft.get();
-        const unknownRemoves = unknownRemoveIndexes(rawSections, retainableSections ?? undefined, heldDraft?.sections);
-        const [knownSections, sectionSource] = retainableSections ? [retainableSections, 'committed report'] as const : [heldDraft?.sections ?? [], 'held draft'] as const;
         const rawNotes = typeof input === 'object' && input !== null ? (input as { notes?: unknown }).notes : undefined;
-        const unknownNoteRemoves = unknownNoteRemoveIndexes(rawNotes, heldDraft?.notes, model.identifierCaseSensitive === true);
-        const unknownRemoveFaults = [
-          ...unknownRemoves.length > 0 ? [unknownRemoveFault('sections', unknownRemoves.map(index => (rawSections as Array<{ label: string }>)[index]!.label), knownSections.map(sec => sec.label), sectionSource, unknownRemoves.map(index => `sections.${index}`))] : [],
-          ...unknownNoteRemoves.length > 0 ? [unknownRemoveFault('notes', unknownNoteRemoves.map(index => (rawNotes as Array<{ node_id: string }>)[index]!.node_id), (heldDraft?.notes ?? []).map(note => note.node_id), 'held draft', unknownNoteRemoves.map(index => `notes.${index}`))] : [],
-        ];
-        const rejection = combineToolRejections([schemaFault, ...unkeptFault, ...unknownRemoveFaults, ...callFaults(input, s, sess, presentResultStage)]);
+        const rejection = combineToolRejections([schemaFault, ...unkeptFault, ...unknownRemoveFaults({ sections: rawSections, notes: rawNotes }, retainableSections, heldDraft, model.identifierCaseSensitive === true), ...callFaults(input, s, sess, presentResultStage)]);
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, rejection.issuePaths ?? [], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
         const authorization = sess.presentResultRepairDraft.getAuthorization();
         const held = sess.presentResultRepairDraft.get();
@@ -556,8 +570,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         ...(violation.checks ? { detail: [...violation.checks] } : {}),
       }));
       /** A fault found after the graph edits joins the call's id faults in one rejection. */
-      const rejectWithCallFaults = (fault: ToolRejection): string => {
-        const faults = [fault, ...callFaults(presentInput, s, sess, presentResultStage, false), ...graphEditFaults()];
+      const rejectWithCallFaults = (...found: ToolRejection[]): string => {
+        const faults = [...found, ...callFaults(presentInput, s, sess, presentResultStage, false), ...graphEditFaults()];
         oweFailedFields(faults);
         return reject(combineToolRejections(faults));
       };
@@ -650,16 +664,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         return mapped?.length ? mapped : undefined;
       };
       // The sent entries, not the merged lists: a held-draft merge has already applied its removes.
-      const sent = input as { sections?: Array<{ label: string }>; notes?: Array<{ node_id: string }> };
-      const unknownSectionRemoves = unknownRemoveIndexes(sent.sections, retainableSections ?? undefined, held?.sections);
-      if (unknownSectionRemoves.length > 0) {
-        const [known, source] = retainableSections ? [retainableSections, 'committed report'] as const : [held?.sections ?? [], 'held draft'] as const;
-        return rejectWithCallFaults(unknownRemoveFault('sections', unknownSectionRemoves.map(index => sent.sections![index]!.label), known.map(sec => sec.label), source, unknownSectionRemoves.map(index => `sections.${index}`)));
-      }
-      const unknownNoteRemoves = unknownNoteRemoveIndexes(sent.notes, held?.notes, model.identifierCaseSensitive === true);
-      if (unknownNoteRemoves.length > 0) {
-        return rejectWithCallFaults(unknownRemoveFault('notes', unknownNoteRemoves.map(index => sent.notes![index]!.node_id), (held?.notes ?? []).map(note => note.node_id), 'held draft', unknownNoteRemoves.map(index => `notes.${index}`)));
-      }
+      const unknownRemoves = unknownRemoveFaults(input as { sections?: unknown; notes?: unknown }, retainableSections, held, model.identifierCaseSensitive === true);
+      if (unknownRemoves.length > 0) return rejectWithCallFaults(...unknownRemoves);
       if (retainableSections) {
         const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
         if (retained.unknownLabels.length > 0) {

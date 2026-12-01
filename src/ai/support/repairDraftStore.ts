@@ -32,10 +32,8 @@ export class RepairDraftStore<TFull, TAuthorization = undefined> {
 
   /**
    * Merges keyed patch entries into held entries: a patch entry overlays the held entry with the
-   * same key in place (clearing a `remove` marker the held entry carries), a new key appends, and
-   * `{ remove: true }` drops the held entry. A remove of a key not held is a no-op here: the caller
-   * rejects it with its pointer before merging. Every held entry the patch does not name is kept
-   * as authored.
+   * same key in place, a new key appends, and `{ remove: true }` drops the held entry (a key not
+   * held is a no-op). Every held entry the patch does not name is kept as authored.
    *
    * @param keyOf - Identity of an entry; the caller owns any key normalization.
    */
@@ -48,11 +46,7 @@ export class RepairDraftStore<TFull, TAuthorization = undefined> {
     for (const { remove, ...entry } of patch) {
       const key = keyOf(entry as Partial<T>);
       if (remove) byKey.delete(key);
-      else {
-        // A held entry's own `remove` marker (a removal held for the ACK) ends when the key is re-added.
-        const { remove: _held, ...heldEntry } = (byKey.get(key) ?? {}) as { remove?: boolean };
-        byKey.set(key, { ...heldEntry, ...entry } as T);
-      }
+      else byKey.set(key, { ...byKey.get(key), ...entry } as T);
     }
     return [...byKey.values()];
   }

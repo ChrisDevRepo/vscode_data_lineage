@@ -580,7 +580,13 @@ export function mergePresentResultRepairPatch(
         return index < 0 ? Number.MAX_SAFE_INTEGER : index;
       };
       const patched = value as PresentSectionPatch[];
-      const kept: Array<PresentSection & { remove?: true }> = RepairDraftStore.mergeByKey<PresentSection>(draft.sections ?? [], patched, sectionKey);
+      // A removal held for the ACK ends when the call re-adds its label.
+      const readded = new Set(patched.filter(entry => !('remove' in entry && entry.remove === true)).map(sectionKey));
+      const held = (draft.sections ?? []).map(section => {
+        const { remove: _ended, ...rest } = section as PresentSection & { remove?: true };
+        return readded.has(sectionKey(section)) ? rest : section;
+      });
+      const kept: Array<PresentSection & { remove?: true }> = RepairDraftStore.mergeByKey<PresentSection>(held, patched, sectionKey);
       const merged = [
         ...kept,
         ...(committedKept ? patched.flatMap(entry => ('remove' in entry && entry.remove === true ? [{ label: entry.label, node_ids: [], text: '', remove: true as const }] : [])) : []),
