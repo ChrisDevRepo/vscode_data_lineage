@@ -5,7 +5,7 @@
  * sampling and platform-specific optimizations such as `APPROX_COUNT_DISTINCT`.
  */
 
-import { ENGINE_EDITION_FABRIC, type ColumnDef } from './types';
+import { ENGINE_EDITION_FABRIC, ENGINE_EDITION_SYNAPSE_DEDICATED, type ColumnDef, type ObjectType } from './types';
 import type { SimpleExecuteResult } from '../types/database';
 import { quoteIdentifier } from '../utils/sql';
 import type { ColumnStats, TableStats } from './shared/bridgeContract';
@@ -145,47 +145,77 @@ export function buildColumnAggregations(
   return result;
 }
 
-/** Result column that carries the number of rows a `TABLESAMPLE` query actually read. @internal */
+/** Result column that carries the number of rows a sampled query actually read. @internal */
 export const SAMPLE_ROWS_ALIAS = '__rows';
 
 /**
- * Assembles the full profiling SELECT with optional sampling.
+ * How a profiling query reads the object, decided once from known facts so the SQL and the stats
+ * label come from the same value. `percent` is the share of the row count the sample targets.
+ */
+export type ProfilingSample =
+  | { kind: 'none' }
+  | { kind: 'top'; rows: number; percent: number }
+  | { kind: 'tablesample'; percent: number };
+
+/** Facts about the profiled object that decide whether `TABLESAMPLE` is valid on it. */
+export interface ProfilingTarget {
+  /** Type in the loaded model; `undefined` when the model does not know the object. */
+  type: ObjectType | undefined;
+  /** `TableIsMemoryOptimized` read with the row count; `false` when unknown. */
+  memoryOptimized: boolean;
+}
+
+/**
+ * Picks the sampling clause. `TABLESAMPLE` is valid only on a known local disk-based table of an
+ * edition that supports it (not Fabric, Synapse, a view, an external or memory-optimized table);
+ * every other case takes the first
+ * `sampleSize` rows (`TOP`), which is valid everywhere.
  *
  * @param engineEdition - SQL Server engine edition for platform-specific sampling.
+ * @param target - Facts about the profiled object.
  * @param rowCount - Known total row count.
- * @param sampleThreshold - Row count above which sampling applies.
+ * @param sampleThreshold - Row count above which sampling applies; negative disables sampling.
  * @param sampleSize - Target row count for the sample.
+ */
+export function planProfilingSample(
+  engineEdition: number,
+  target: ProfilingTarget,
+  rowCount: number,
+  sampleThreshold: number,
+  sampleSize: number,
+): ProfilingSample {
+  if (!(rowCount > sampleThreshold && sampleThreshold >= 0)) return { kind: 'none' };
+  const percent = computeSamplePercent(sampleSize, rowCount);
+  const tablesampleValid = target.type === 'table' && !target.memoryOptimized
+    && engineEdition !== ENGINE_EDITION_FABRIC
+    && engineEdition !== ENGINE_EDITION_SYNAPSE_DEDICATED;
+  return tablesampleValid ? { kind: 'tablesample', percent } : { kind: 'top', rows: sampleSize, percent };
+}
+
+/**
+ * Assembles the full profiling SELECT. A `TOP` sample aggregates over a derived table of the first
+ * rows, because `TOP` on the aggregate query would only limit the single result row. A sampled query
+ * also returns the number of rows it read.
+ *
+ * @param sample - Sampling decision from {@link planProfilingSample}.
  */
 export function buildProfilingQuery(
   schema: string,
   tableName: string,
   aggregations: ColumnAggregation[],
-  engineEdition: number,
-  rowCount: number,
-  sampleThreshold: number,
-  sampleSize: number,
+  sample: ProfilingSample,
 ): string {
   const allFragments = aggregations.flatMap(a => a.fragments);
   if (allFragments.length === 0) return '';
 
   const columnsAgg = allFragments.join(',\n  ');
   const fullTable = `${qi(schema)}.${qi(tableName)}`;
+  const sampleRowsAgg = sample.kind === 'none' ? '' : `COUNT_BIG(*) AS ${qi(SAMPLE_ROWS_ALIAS)},\n  `;
+  const source = sample.kind === 'top'
+    ? `(SELECT TOP ${sample.rows} * FROM ${fullTable}) AS ${qi('sample')}`
+    : `${fullTable}${sample.kind === 'tablesample' ? ` TABLESAMPLE(${sample.percent} PERCENT)` : ''}`;
 
-  const needsSampling = rowCount > sampleThreshold && sampleThreshold >= 0;
-  let topClause = '';
-  let tablesampleClause = '';
-
-  if (needsSampling) {
-    if (engineEdition === ENGINE_EDITION_FABRIC) {
-      topClause = `TOP ${sampleSize} `;
-    } else {
-      const pct = computeSamplePercent(sampleSize, rowCount);
-      tablesampleClause = ` TABLESAMPLE(${pct} PERCENT)`;
-    }
-  }
-  const sampleRowsAgg = tablesampleClause ? `COUNT_BIG(*) AS ${qi(SAMPLE_ROWS_ALIAS)},\n  ` : '';
-
-  return `SELECT ${topClause}${sampleRowsAgg}${columnsAgg}\nFROM ${fullTable}${tablesampleClause}`;
+  return `SELECT ${sampleRowsAgg}${columnsAgg}\nFROM ${source}`;
 }
 
 /** Bracket-quotes and escapes a string for use in dynamic SQL literals. */
@@ -193,15 +223,19 @@ function qiStr(name: string): string {
   return qi(name).replace(/'/g, "''");
 }
 
-/** Row-count query summing `sys.partitions` rows for the heap/clustered index. */
+/**
+ * Row-count query summing `sys.partitions` rows for the heap/clustered index; the second column is
+ * `TableIsMemoryOptimized` (1, 0, or NULL where the platform cannot tell).
+ */
 export function buildRowCountQuery(schema: string, tableName: string): string {
-  return `SELECT SUM(p.rows) AS row_count
+  const objectId = `OBJECT_ID(N'${qiStr(schema)}.${qiStr(tableName)}')`;
+  return `SELECT SUM(p.rows) AS row_count, OBJECTPROPERTY(${objectId}, 'TableIsMemoryOptimized') AS is_memory_optimized
 FROM sys.partitions p
-WHERE p.object_id = OBJECT_ID(N'${qiStr(schema)}.${qiStr(tableName)}')
+WHERE p.object_id = ${objectId}
   AND p.index_id IN (0, 1)`;
 }
 
-/** Sampling percentage for `TABLESAMPLE`, in `[1, 100]`; 100 when the row count is unknown or 0. */
+/** Sampling percentage for `TABLESAMPLE`, in `[1, 100]`; 100 when the row count is unknown or 0. @internal */
 export function computeSamplePercent(sampleSize: number, rowCount: number): number {
   if (rowCount <= 0) return 100;
   return Math.min(100, Math.ceil((sampleSize / rowCount) * 100));

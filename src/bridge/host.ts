@@ -177,3 +177,22 @@ export function summarizeZodError(err: z.ZodError): string {
   const issues = err.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`);
   return `${issues.length} validation issues: ${issues.join(', ')}`;
 }
+
+/**
+ * Logs a rejected webview frame as one error line holding issue paths and codes only; the frame's
+ * `type` comes from the sender before validation, so it is logged at debug only.
+ *
+ * @param log - Sink for the two lines.
+ * @param surface - Which panel sent the frame.
+ */
+export function logRejectedFrame(
+  log: (level: 'error' | 'debug', text: string) => void,
+  surface: 'webview' | 'detail-panel',
+  rawMsg: unknown,
+  error: z.ZodError,
+): void {
+  const issues = error.issues.map(({ path, code }) => `${path.join('.') || '(root)'}:${code}`);
+  log('error', `Rejected malformed ${surface} message — issues=${issues.join(', ')}`);
+  const type = (rawMsg as { type?: unknown } | null | undefined)?.type;
+  log('debug', `Rejected ${surface} message type=${typeof type === 'string' ? type : '?'}`);
+}

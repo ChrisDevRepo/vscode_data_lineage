@@ -5,7 +5,7 @@ import { notifyErrorOnce } from './utils/notifications';
 import { getUri } from './utils/getUri';
 import { getNonce } from './utils/getNonce';
 import { createBridgeHost, type BridgeHost } from './bridge/host';
-import { postToWebview, summarizeZodError } from './bridge/host';
+import { logRejectedFrame, postToWebview } from './bridge/host';
 import { createMessageHandlers, PROJECT_STORE_KEY, type ReportDocumentRef } from './bridge/messageHandlers';
 import type { ChatController } from './bridge/chatHandlers';
 import {
@@ -136,7 +136,7 @@ export function openPanel(
   panel.webview.onDidReceiveMessage(async (rawMsg) => {
     const parsed = MainPanelToExtensionMsgSchema.safeParse(rawMsg);
     if (!parsed.success) {
-      bridgeLogger.error(`Rejected malformed webview message type=${rawMsg?.type ?? '?'}: ${summarizeZodError(parsed.error)}`, undefined);
+      logRejectedFrame((level, text) => level === 'error' ? bridgeLogger.error(text, undefined) : bridgeLogger.debug(text), 'webview', rawMsg, parsed.error);
       return;
     }
     const msg = parsed.data;

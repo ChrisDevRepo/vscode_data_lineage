@@ -30,7 +30,7 @@ import { usesMssqlExtension } from '../engine/db/mssqlRetiring';
 import { connectionFailure, isTransientConnectionError, reportConnectionError } from '../host/connectionErrors';
 import { redactSecrets } from '../utils/redact';
 import { type SimpleExecuteResult } from '../types/database';
-import { buildColumnAggregations, buildProfilingQuery, buildRowCountQuery, parseProfilingResult, computeSamplePercent, profilingRowFromResult } from '../engine/profilingEngine';
+import { buildColumnAggregations, buildProfilingQuery, buildRowCountQuery, parseProfilingResult, planProfilingSample, profilingRowFromResult } from '../engine/profilingEngine';
 import { type StatsMode } from '../engine/profilingEngine';
 import { buildModelFromDmv, buildSchemaPreview, validateQueryResult, type DmvResults } from '../engine/dmvExtractor';
 import {
@@ -57,7 +57,7 @@ import {
   type ScreenStateExtras,
   stripFocusNodeLinks,
 } from '../engine/shared/bridgeContract';
-import { summarizeZodError, postToDetail } from './host';
+import { logRejectedFrame, summarizeZodError, postToDetail } from './host';
 import { readDeclaredNumericSetting } from '../configCore';
 import { quoteIdentifier } from '../utils/sql';
 import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
@@ -514,7 +514,7 @@ export function createMessageHandlers(
         detailPanel.webview.onDidReceiveMessage(async (rawM) => {
           const parsed = DetailPanelToExtensionMsgSchema.safeParse(rawM);
           if (!parsed.success) {
-            host.log('error', 'Bridge', `Rejected malformed detail-panel message type=${rawM?.type ?? '?'}: ${summarizeZodError(parsed.error)}`);
+            logRejectedFrame((level, text) => host.log(level, 'Bridge', text), 'detail-panel', rawM, parsed.error);
             return;
           }
           try {
@@ -1274,7 +1274,8 @@ async function handleTableStatsRequestHost(
   const objectRef = { schema, objectName };
   const cfg = host.getConfiguration();
   const defaults = DEFAULT_CONFIG.tableStatistics;
-  const isExternalTable = model?.nodes.some(n => n.schema === schema && n.name === objectName && n.type === 'external') ?? false;
+  const objectType = model?.nodes.find(n => n.schema === schema && n.name === objectName)?.type;
+  const isExternalTable = objectType === 'external';
   const refusedBy = !cfg.get('tableStatistics.enabled', defaults.enabled) ? 'enabled'
     : mode === 'standard' && !cfg.get('tableStatistics.standardModeEnabled', defaults.standardModeEnabled) ? 'standardModeEnabled'
     : isExternalTable && cfg.get('tableStatistics.excludeExternalTables', defaults.excludeExternalTables) ? 'excludeExternalTables'
@@ -1314,9 +1315,11 @@ async function handleTableStatsRequestHost(
       ms: timeoutMs, message: `Row count query for ${schema}.${objectName} timed out after ${timeoutSec}s.`,
     });
     const rowCount = rowCountResult.rowCount > 0 ? parseInt(rowCountResult.rows[0][0].displayValue, 10) || 0 : 0;
+    const memoryOptimized = rowCountResult.rowCount > 0 && rowCountResult.rows[0][1]?.displayValue === '1';
 
     const aggregations = buildColumnAggregations(cols, useApprox, mode, maxColumns);
-    const profilingSql = buildProfilingQuery(schema, objectName, aggregations, engineEdition, rowCount, sampleThreshold, sampleSize);
+    const sample = planProfilingSample(engineEdition, { type: objectType, memoryOptimized }, rowCount, sampleThreshold, sampleSize);
+    const profilingSql = buildProfilingQuery(schema, objectName, aggregations, sample);
     if (!profilingSql) {
       logger.info('No profileable columns — nothing to query');
       void postToDetail(panel, {
@@ -1327,32 +1330,18 @@ async function handleTableStatsRequestHost(
       return;
     }
 
-    let profilingResult;
-    try {
-      profilingResult = await executeSimpleQuery(session, profilingSql, outputChannel, {
-        ms: timeoutMs, message: `Profiling query for ${schema}.${objectName} timed out after ${timeoutSec}s.`,
-      });
-    } catch (sampleErr) {
-      const needsSampling0 = rowCount > sampleThreshold && sampleThreshold >= 0;
-      if (needsSampling0 && /TABLESAMPLE/i.test(sampleErr instanceof Error ? sampleErr.message : String(sampleErr))) {
-        const retrySql = buildProfilingQuery(schema, objectName, aggregations, engineEdition, rowCount, -1, sampleSize);
-        if (!retrySql) throw sampleErr;
-        profilingResult = await executeSimpleQuery(session, retrySql, outputChannel, {
-          ms: timeoutMs, message: `Profiling query for ${schema}.${objectName} timed out after ${timeoutSec}s.`,
-        });
-      } else {
-        throw sampleErr;
-      }
-    }
+    const profilingResult = await executeSimpleQuery(session, profilingSql, outputChannel, {
+      ms: timeoutMs, message: `Profiling query for ${schema}.${objectName} timed out after ${timeoutSec}s.`,
+    });
     if (!profilingResult.rows.length) {
       throw new Error(`Profiling query returned no rows for ${schema}.${objectName}`);
     }
     const resultRow = profilingRowFromResult(profilingResult);
 
-    const needsSampling = rowCount > sampleThreshold && sampleThreshold >= 0;
-    const samplePercent = needsSampling ? computeSamplePercent(sampleSize, rowCount) : undefined;
-    const stats = parseProfilingResult(resultRow, cols, rowCount, needsSampling, samplePercent);
-    logger.info(`Table statistics ready — rows=${rowCount}${needsSampling ? ` (sampled ${samplePercent}%)` : ''} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
+    const sampled = sample.kind !== 'none';
+    const samplePercent = sampled ? sample.percent : undefined;
+    const stats = parseProfilingResult(resultRow, cols, rowCount, sampled, samplePercent);
+    logger.info(`Table statistics ready — rows=${rowCount}${sampled ? ` (sampled ${samplePercent}%)` : ''} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
     void postToDetail(panel, { type: 'table-stats-result', objectRef, stats, mode }, logger);
   } catch (err) {
     const failure = connectionFailure(err, session);
