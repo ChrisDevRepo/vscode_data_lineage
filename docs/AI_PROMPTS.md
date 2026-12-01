@@ -94,7 +94,7 @@ list of its recipe, so copy the built-in list and insert the new label:
 
 ```yaml
 technical_capture:
-  sections: [Purpose, Rules and branches, Grain, Column mapping, Steps, Loading, Error handling, Operational checks, Gaps]
+  sections: [Purpose, Rules and branches, Grain, Steps, Loading, Error handling, Operational checks, Gaps]
   instruction: "... 6. Error handling: ... 7. Operational checks: rerun safety and locks."
 ```
 
