@@ -85,7 +85,6 @@ const REJECTION_GROUPS: Readonly<Record<string, Exclude<RejectionChatGroup, 'cor
   [REJECTION_CODES.columnSelfLoop]: 'column_mapping',
   [REJECTION_CODES.writesToNamesReader]: 'column_mapping',
   [REJECTION_CODES.prunedContributor]: 'column_mapping',
-  [REJECTION_CODES.columnOutOfScope]: 'column_mapping',
   [REJECTION_CODES.routeValidationFailed]: 'source_selection',
   [REJECTION_CODES.validation]: 'answer_format',
   [REJECTION_CODES.evidenceIdUnknown]: 'answer_format',
@@ -203,9 +202,7 @@ class ToolHandler implements ToolServices {
     const noProject = err instanceof NoProjectLoadedError;
     if (toolName === 'present_result') {
       const sess = this.getSession();
-      sess.recordPresentResultFailure(
-        sanitizeForLog(`${noProject ? 'no_project_loaded' : 'internal_error'}: ${msg}`),
-      );
+      sess.recordPresentResultFailure();
     }
     if (noProject) {
       this.logger.info(`Tool ${toolName} ran with no project loaded`);

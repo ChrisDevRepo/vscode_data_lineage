@@ -136,11 +136,6 @@ export const REJECTION_CODES = {
    */
   focusNodeIdMismatch: 'focus_node_id_mismatch',
   /**
-   * A provider tool call failed its tool's input schema before dispatch; raised by a model port
-   * that validates arguments itself (`modelPort.ts`, `toolAttempt.ts`).
-   */
-  invalidToolInput: 'invalid_tool_input',
-  /**
    * A text value of a provider tool call carries tool-call notation (`toolCallNotation.ts`,
    * `toolAttempt.ts`).
    */

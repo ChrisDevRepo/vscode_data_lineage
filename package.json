@@ -630,7 +630,7 @@
                 "maxOutputTokens": { "type": "integer", "minimum": 1, "description": "Output limit of the model in tokens; sent as the API's output cap (`max_output_tokens` on Responses, `max_tokens` or `max_completion_tokens` on Chat Completions). A cap key in `requestBody` (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) makes the entry invalid." },
                 "supportsReasoningEffort": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Reasoning efforts the model accepts." },
                 "reasoningEffort": { "type": "string", "minLength": 1, "description": "Reasoning effort sent with each request." },
-                "forcedToolChoice": { "type": "boolean", "default": true, "description": "Whether the endpoint accepts a forced tool choice; when off, `auto` is sent." },
+                "forcedToolChoice": { "type": "boolean", "default": true, "description": "Whether the endpoint accepts a forced tool choice (Responses API only; Chat Completions always sends `auto`); when off, `auto` is sent." },
                 "requestBody": { "type": "object", "markdownDescription": "Extra request parameters, sent unchanged. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension." },
                 "requestHeaders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Extra request headers. Never a key." }
               }

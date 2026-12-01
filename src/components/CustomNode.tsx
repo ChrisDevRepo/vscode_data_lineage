@@ -180,7 +180,6 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
     return (
       <div
         className="rounded-lg border-2 ln-node-card"
-        {...aiHighlightGroupProps(data.aiHighlight)}
         style={{
           position: 'relative',
           ...cardHighlightStyle(highlighted, highlightColor, schemaColor),

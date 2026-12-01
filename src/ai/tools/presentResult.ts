@@ -455,7 +455,7 @@ export function holdRejectedPresentResult(
   if (Object.keys(kept).length === 0) return null;
   const sent = heldAuthorization ? leafRepairsSent(kept, heldAuthorization) : {};
   const draft = held && heldAuthorization
-    ? mergePresentResultRepairPatch(held, kept as PresentResultRepairPatch, { ...heldAuthorization, highlightLabelIndexes: sent.highlightLabelIndexes, sectionTextLeaves: sent.sectionTextLeaves }, identifierCaseSensitive)
+    ? mergePresentResultRepairPatch(held, kept as PresentResultRepairPatch, { ...heldAuthorization, highlightLabelIndexes: sent.highlightLabelIndexes, sectionTextLeaves: sent.sectionTextLeaves }, identifierCaseSensitive, committed !== null)
     : kept as PresentResultInput;
   // Under a held draft the retry owes the failed fields and every field the merged draft still lacks.
   const owes = (field: PresentResultRepairField): boolean => failed.includes(field) || (heldAuthorization?.fields.includes(field) === true && (
@@ -510,6 +510,8 @@ export function noteKey(note: Partial<PresentNote>, identifierCaseSensitive: boo
  *
  * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
  *   decides which note ids name one note.
+ * @param committedKept - A committed report supplies the sections the draft omits: a `remove` names
+ *   one of its sections, so the entry stays in the merged list and the ACK still drops the section.
  * @returns The draft with the patch's keys merged in.
  * @throws When `patch` names a key no repair patch defines.
  */
@@ -518,6 +520,7 @@ export function mergePresentResultRepairPatch(
   patch: PresentResultRepairPatch,
   authorization: PresentResultRepairAuthorization,
   identifierCaseSensitive = false,
+  committedKept = false,
 ): PresentResultInput {
   const allowed = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS]);
   const updates: Partial<PresentResultInput> = {};
@@ -563,7 +566,12 @@ export function mergePresentResultRepairPatch(
         const index = authorization.sectionOrder?.indexOf(sectionKey(section)) ?? -1;
         return index < 0 ? Number.MAX_SAFE_INTEGER : index;
       };
-      const merged = RepairDraftStore.mergeByKey<PresentSection>(draft.sections ?? [], value as PresentSectionPatch[], sectionKey)
+      const patched = value as PresentSectionPatch[];
+      const kept: Array<PresentSection & { remove?: true }> = RepairDraftStore.mergeByKey<PresentSection>(draft.sections ?? [], patched, sectionKey);
+      const merged = [
+        ...kept,
+        ...(committedKept ? patched.flatMap(entry => ('remove' in entry && entry.remove === true ? [{ label: entry.label, node_ids: [], text: '', remove: true as const }] : [])) : []),
+      ]
         .map(section => ({ ...section, node_ids: section.node_ids ?? [] }))
         .sort((a, b) => rank(a) - rank(b));
       updates.sections = merged;
@@ -1144,6 +1152,7 @@ export function validatePresentResult(
   stage: PresentResultStage = 'completed',
   nodeIdState?: PresentNodeIdStateLookup,
   committedKept = false,
+  entryIndexes: { readonly sections?: readonly number[]; readonly notes?: readonly number[] } = {},
 ): PresentResultRequest | PresentResultFailure {
   const errors: string[] = [];
   let allRepairable = true;
@@ -1187,6 +1196,9 @@ export function validatePresentResult(
   const sectionLinkedNodeIds = new Set<string>();
 
   const resolvedSet = new Set(resolvedNodeIds);
+  // A list the call sent keeps the call's indexes in every pointer; an entry the call did not send follows its entries.
+  const sectionAt = (index: number): number => entryIndexes.sections?.[index] ?? index;
+  const noteAt = (index: number): number => entryIndexes.notes?.[index] ?? index;
   const nodeIdStateCache = new Map<string, PresentNodeIdState>();
   const stateOf = (nodeId: string): PresentNodeIdState => {
     let state = nodeIdStateCache.get(nodeId);
@@ -1198,8 +1210,8 @@ export function validatePresentResult(
   };
   /** Each sent id the result graph cannot link, at its JSON Pointer. */
   const unlinkable: ReadonlyArray<{ readonly pointer: string; readonly id: string }> = [
-    ...(input.sections ?? []).flatMap((section, s) => (section.node_ids ?? []).map((id, i) => ({ pointer: jsonPointer(['sections', s, 'node_ids', i]), id }))),
-    ...(input.notes ?? []).map((note, n) => ({ pointer: jsonPointer(['notes', n, 'node_id']), id: note.node_id })),
+    ...(input.sections ?? []).flatMap((section, s) => (section.node_ids ?? []).map((id, i) => ({ pointer: jsonPointer(['sections', sectionAt(s), 'node_ids', i]), id }))),
+    ...(input.notes ?? []).map((note, n) => ({ pointer: jsonPointer(['notes', noteAt(n), 'node_id']), id: note.node_id })),
     ...(input.highlight_groups ?? []).flatMap((group, g) => (group.node_ids ?? []).map((id, i) => ({ pointer: jsonPointer(['highlight_groups', g, 'node_ids', i]), id }))),
   ].filter(({ id }) => !resolvedSet.has(id));
   const unlinkableNodeIds = [...new Set(unlinkable.map(({ id }) => id))];
@@ -1239,8 +1251,8 @@ export function validatePresentResult(
   for (const [sectionIndex, sec] of (input.sections ?? []).entries()) {
     const unknownIds = (sec.node_ids ?? []).filter(id => !resolvedSet.has(id));
     if (unknownIds.length > 0) {
-      const sites = unlinkableUnder(jsonPointer(['sections', sectionIndex]));
-      addError('sections', `${jsonPointer(['sections', sectionIndex])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['sections'], [`sections.${sectionIndex}`], unknownIds);
+      const sites = unlinkableUnder(jsonPointer(['sections', sectionAt(sectionIndex)]));
+      addError('sections', `${jsonPointer(['sections', sectionAt(sectionIndex)])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['sections'], [`sections.${sectionAt(sectionIndex)}`], unknownIds);
     }
     for (const nodeId of sec.node_ids ?? []) {
       if (resolvedSet.has(nodeId)) sectionLinkedNodeIds.add(nodeId);
@@ -1253,8 +1265,8 @@ export function validatePresentResult(
       if (resolvedSet.has(note.node_id)) {
         noteNodeIds.add(note.node_id);
       } else {
-        const sites = unlinkableUnder(jsonPointer(['notes', noteIndex]));
-        addError('notes', `${jsonPointer(['notes', noteIndex, 'node_id'])} ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['notes'], [`notes.${noteIndex}.node_id`], [note.node_id]);
+        const sites = unlinkableUnder(jsonPointer(['notes', noteAt(noteIndex)]));
+        addError('notes', `${jsonPointer(['notes', noteAt(noteIndex), 'node_id'])} ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['notes'], [`notes.${noteAt(noteIndex)}.node_id`], [note.node_id]);
       }
     }
   }
@@ -1297,7 +1309,7 @@ export function validatePresentResult(
     ].filter(Boolean).join(' ') || undefined;
     const repairInstruction = repairInstructed
       // A section whose node ids failed is not held, so the held ones are the rest.
-      ? presentResultRepairInstruction(resendList, (input.sections ?? []).some((_, index) => !issuePaths.has(`sections.${index}`)), undefined, undefined, committedKept)
+      ? presentResultRepairInstruction(resendList, (input.sections ?? []).some((_, index) => !issuePaths.has(`sections.${sectionAt(index)}`)), undefined, undefined, committedKept)
       : undefined;
     const hint = [faultHint, repairInstruction].filter(Boolean).join(' ') || undefined;
     const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => {

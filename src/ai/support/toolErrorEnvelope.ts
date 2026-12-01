@@ -273,10 +273,6 @@ export const ISSUES = {
     label: 'not the current object',
     correction: 'Use the id of the current object.',
   },
-  [REJECTION_CODES.invalidToolInput]: {
-    category: 'shape',
-    label: 'call does not match the tool schema',
-  },
   [REJECTION_CODES.toolCallNotation]: {
     category: 'shape',
     label: 'value carries tool-call notation',

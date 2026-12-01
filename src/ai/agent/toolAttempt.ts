@@ -488,8 +488,10 @@ export function recordToolAttempt(
 ): ToolPhaseAttemptState {
   const providerCalls = state.providerCalls + attempt.providerCalls;
   const stored = attempt.observations.some(observation => !observation.refused);
-  // A reply with no call right after a rejected call is the nudge to call, not a new fault: it takes no level.
-  const nudge = attempt.rejections.length > 0 && attempt.rejections.every(rejection => rejection.callId === '') && callRejectionPending(state);
+  // A text-only reply right after a rejected call is the nudge to call, not a new fault: it takes no level. An empty reply is a fault.
+  const nudge = attempt.rejections.length > 0
+    && attempt.rejections.every(rejection => rejection.callId === '' && rejection.code === REJECTION_CODES.missingRequiredToolCall)
+    && callRejectionPending(state);
   const counted = nudge ? 0 : attempt.providerCalls;
   const noProgressCalls = stored ? 0 : state.noProgressCalls + counted;
   const observations = [...state.observations, ...attempt.observations];
@@ -1168,11 +1170,11 @@ function emitSynthesizedRejection(
   input.traceSyntheticRejection?.({ toolName: rejection.toolName, code: rejection.code });
   const hasAttemptedTurn = messageContentToText(spec.attempted.content).trim().length > 0
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
-  // Behind a pending call rejection the reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
+  // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
   const note = modelUserMessage(rejectionText(
     makeRejection({ code: rejection.code, reason: rejection.reason, hint: spec.hint }),
     { toolName: rejection.toolName, noCall: true, ...feedbackStep(input) },
-    callRejectionPending(input.priorState) ? undefined : input.priorState,
+    !spec.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState,
   ));
   return hasAttemptedTurn ? [spec.attempted, note] : [note];
 }

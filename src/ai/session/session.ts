@@ -848,7 +848,7 @@ export class AiSession {
   }
 
   /** Records one failed `present_result` call. */
-  public recordPresentResultFailure(_reason?: string): void {
+  public recordPresentResultFailure(): void {
     this._presentResultFailureCountThisTurn += 1;
   }
 

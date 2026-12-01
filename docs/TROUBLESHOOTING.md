@@ -25,7 +25,7 @@
 - **Internal utility or Copilot CLI models are missing from the model picker.** Internal VS Code utility/dictation models (`copilot-utility*`, `copilot-dictation*`, `*-luna`) and the Copilot CLI agent host's models are not offered: utility models are restricted to VS Code core, and VS Code refuses direct requests to agent-host models. Pick a named chat model.
 - **Switching between Copilot (`vscode.lm`) and your own API key.** Set `dataLineageViz.ai.provider` to `"vscode-lm"` (default) to use VS Code language models, or to `"api-key"` to use only your configured OpenAI-compatible endpoints in `dataLineageViz.ai.models` with keys in VS Code secret storage. The footer at the bottom of the chat pane confirms the active mode.
 - **"No API key is stored".** Run **Data Lineage: Update AI Model Key** and pick the entry.
-- **An endpoint rejects a forced tool call.** Set `forcedToolChoice` to `false` on that entry; the extension then sends `auto`.
+- **A Responses API endpoint rejects a forced tool call.** Set `forcedToolChoice` to `false` on that entry; the extension then sends `auto`. Chat Completions entries always send `auto`, so the setting does not apply to them.
 
 ## Table statistics
 
