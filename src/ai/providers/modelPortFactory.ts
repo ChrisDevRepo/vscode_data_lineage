@@ -9,7 +9,6 @@ import { apiKeySecretName, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModel
 import { createProviderModelPort } from './openAiTransport';
 import { createVscodeLmChat, type LmModelInfo } from './vscodeLmTransport';
 import { NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
-import { calibrateTurnBudget, type TurnTokenBudget } from '../support/tokenBudget';
 
 /** Where the entry list and the keys live; the VS Code API fits it. */
 export interface ModelPortSources {
@@ -27,23 +26,22 @@ export interface ModelPortSources {
  * entry's own `reasoningEffort` for this port's requests.
  *
  * An `entryId` with the live-model prefix names a language model VS Code lists, which needs no
- * entry and sends no `modelOptions`. A port built without a `budget` sizes it from the model's own
- * window (`maxInputTokens`).
+ * entry and sends no `modelOptions`.
  *
  * @throws `ModelPortError` `invalid_request` when no valid entry is selected, `no_permission` when
  * the entry has no stored key, `model_not_found` when no language model matches a live selection.
  */
 export async function createConfiguredModelPort(
   sources: ModelPortSources,
-  options: Omit<ProviderModelPortOptions, 'budget'> & { readonly entryId: string; readonly effort?: string; readonly budget?: TurnTokenBudget },
+  options: ProviderModelPortOptions & { readonly entryId: string; readonly effort?: string },
 ): Promise<ProviderModelPort> {
   const mode = parseAiProviderMode(sources.provider);
-  const { entryId, budget, ...portOptions } = options;
+  const { entryId, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (mode === 'api-key') throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);
     const info = sources.lmModel(entryId);
     if (!info) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entryId}".`);
-    return new ProviderModelPort(createVscodeLmChat(info.model), { ...portOptions, budget: budget ?? calibrateTurnBudget(info.maxInputTokens) });
+    return new ProviderModelPort(createVscodeLmChat(info.model), portOptions);
   }
   const { entries, invalid } = parseModelEntries(sources.models);
   const entry = mode === 'vscode-lm' ? undefined : entries.find((candidate) => candidate.id === entryId);
@@ -60,5 +58,5 @@ export async function createConfiguredModelPort(
       `No API key is stored for model entry "${entry.id}"; run Data Lineage: Update AI Model Key.`,
     );
   }
-  return createProviderModelPort(entry, apiKey, { ...portOptions, budget });
+  return createProviderModelPort(entry, apiKey, portOptions);
 }

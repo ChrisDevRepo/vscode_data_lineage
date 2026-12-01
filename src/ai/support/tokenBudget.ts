@@ -36,7 +36,7 @@ export const DEFAULT_MAX_TRACE_COLUMNS = 10;
 export const DEFAULT_DISCOVERY_TOKEN_BUDGET = 10_000;
 
 
-/** The discovery phase's (nodeCap, tokenBudget) pair, clamped at construction. */
+/** The discovery phase's (nodeCap, tokenBudget) pair, clamped when the turn's budget is built. */
 interface PhaseScopeBudget {
   /** Maximum scope nodes the phase admits. */
   readonly nodeCap: number;
@@ -80,13 +80,12 @@ export class TokenMargin {
 
   /**
    * Records one request's provider-reported input against its `o200k_base` count.
-   * @returns `truncated` when the provider counted under {@link TRUNCATION_SHARE} of the request.
+   * @returns `true` when the provider counted under {@link TRUNCATION_SHARE} of the request.
    */
-  public observe(inputTokens: number, requestTokens: number): 'calibrated' | 'too-small' | 'truncated' {
-    if (inputTokens < requestTokens * TRUNCATION_SHARE) return 'truncated';
-    if (requestTokens < CALIBRATION_MIN_TOKENS) return 'too-small';
-    this.calibrated = Math.max(this.calibrated ?? 0, inputTokens / requestTokens);
-    return 'calibrated';
+  public observe(inputTokens: number, requestTokens: number): boolean {
+    if (inputTokens < requestTokens * TRUNCATION_SHARE) return true;
+    if (requestTokens >= CALIBRATION_MIN_TOKENS) this.calibrated = Math.max(this.calibrated ?? 0, inputTokens / requestTokens);
+    return false;
   }
 }
 
@@ -109,54 +108,11 @@ export interface TurnTokenBudget {
   readonly tokenMargin: TokenMargin;
 }
 
-/** Clamps the discovery pair: at least one node, at least a thousand tokens. */
-function phaseScopeBudget(nodeCap: number, tokenBudget: number): PhaseScopeBudget {
-  return Object.freeze({
-    nodeCap: Math.max(1, nodeCap | 0),
-    tokenBudget: Math.max(1000, tokenBudget | 0),
-  });
-}
-
-/** True when either axis of `budget` is exceeded. */
-function exceedsPhaseBudget(budget: PhaseScopeBudget, nodes: number, tokens: number): boolean {
-  return nodes > budget.nodeCap || tokens > budget.tokenBudget;
-}
-
 /**
  * Input window, in tokens, of a model whose provider reports none (a `maxInputTokens` of 0 or less).
  * The one fallback: large enough for a hop's calls, and a window most current models support.
  */
 export const FALLBACK_WINDOW_TOKENS = 131_072;
-
-const windowOrFallback = (reported: number): number => (reported > 0 ? reported : FALLBACK_WINDOW_TOKENS);
-
-/**
- * Builds one turn's immutable budget from the selected model's window and the workspace settings.
- * Each omitted setting falls back to its shipped default; a non-positive or omitted
- * `modelWindowTokens` means the provider reported none and {@link FALLBACK_WINDOW_TOKENS} applies.
- */
-export function createTurnTokenBudget(settings: {
-  readonly modelWindowTokens?: number;
-  readonly discoveryNodeCap?: number;
-  readonly discoveryTokenBudget?: number;
-  readonly maxRounds?: number;
-  readonly maxTraceColumns?: number;
-  readonly tokenMargin?: TokenMargin;
-} = {}): TurnTokenBudget {
-  return Object.freeze({
-    modelWindowTokens: windowOrFallback(settings.modelWindowTokens ?? 0),
-    discovery: phaseScopeBudget(
-      settings.discoveryNodeCap ?? DEFAULT_DISCOVERY_NODE_CAP,
-      settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET,
-    ),
-    exploration: Object.freeze({
-      maxRounds: Math.max(1, (settings.maxRounds ?? DEFAULT_MAX_ROUNDS) | 0),
-      maxTraceColumns: Math.max(1, (settings.maxTraceColumns ?? DEFAULT_MAX_TRACE_COLUMNS) | 0),
-    }),
-    tokenMargin: settings.tokenMargin ?? new TokenMargin(),
-  });
-}
-
 
 /**
  * Discovery scope budget check, fired per scope-expanding catalog request and run BEFORE the
@@ -181,7 +137,8 @@ export function checkScopeTokens(
   requestedDdlTokens: number,
   requestedDdlBytes: number,
 ): DiscoveryBudgetRejection | null {
-  if (!exceedsPhaseBudget(budget.discovery, requestedNodes, requestedDdlTokens)) return null;
+  const { nodeCap, tokenBudget } = budget.discovery;
+  if (!(requestedNodes > nodeCap || requestedDdlTokens > tokenBudget)) return null;
   return {
     ...makeRejection({
       code: REJECTION_CODES.overDiscoveryBudget,
@@ -190,7 +147,7 @@ export function checkScopeTokens(
     }),
     detail: {
       counts: { nodes: requestedNodes, ddl_bytes: requestedDdlBytes },
-      limits: { node_cap: budget.discovery.nodeCap, token_budget: budget.discovery.tokenBudget },
+      limits: { node_cap: nodeCap, token_budget: tokenBudget },
     },
   };
 }
@@ -209,11 +166,11 @@ export type DiscoveryBudgetRejection = ToolRejection & {
 
 /**
  * Fraction of the selected model's input window one bounded prompt block (retry context, discovery
- * evidence projection, replayed discovery transcript) may claim. The one size rule for prompt
- * blocks: a block scales with the window it is appended to, so a retry block can never exceed that
+ * evidence projection, replayed discovery transcript) and the discovery token budget may each
+ * claim. A block scales with the window it is appended to, so a retry block can never exceed that
  * window.
  */
-const CONTEXT_BLOCK_WINDOW_SHARE = 0.125;
+const WINDOW_SHARE = 0.125;
 
 /** Headroom reserved inside a block for identity fields, so one item never fills the block. */
 const CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS = 1_024;
@@ -224,7 +181,7 @@ const CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS = 1_024;
  * the regex-search worker bundles it), never by its size in bytes.
  */
 export function contextBlockTokens(budget: TurnTokenBudget): number {
-  return Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, Math.floor(budget.modelWindowTokens * CONTEXT_BLOCK_WINDOW_SHARE));
+  return Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, Math.floor(budget.modelWindowTokens * WINDOW_SHARE));
 }
 
 /**
@@ -238,33 +195,39 @@ export function storedEvidenceKindTokens(budget: TurnTokenBudget): number {
   const block = contextBlockTokens(budget);
   return block > CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS
     ? Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, block - CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS)
-    : block - CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS;
+    : 0;
 }
 
 
 /**
- * Fraction of the selected model's input window the discovery budget may claim — the effective
- * budget is the smaller of the setting and this share of the window.
- */
-const DISCOVERY_WINDOW_SHARE = 0.125;
-
-/**
- * One turn's budget for a model of `windowTokens`: the window rides the budget and the discovery
- * token budget is the smaller of the setting and {@link DISCOVERY_WINDOW_SHARE} of the window.
- * A non-positive window means the provider reported none: {@link FALLBACK_WINDOW_TOKENS}.
+ * One turn's immutable budget for a model of `windowTokens` and the workspace settings. Each omitted
+ * setting falls back to its shipped default. A non-positive window means the provider reported none:
+ * {@link FALLBACK_WINDOW_TOKENS}. The window rides the budget and the discovery token budget is the
+ * smaller of the setting and {@link WINDOW_SHARE} of the window.
  */
 export function calibrateTurnBudget(
   windowTokens: number,
-  settings: Omit<NonNullable<Parameters<typeof createTurnTokenBudget>[0]>, 'modelWindowTokens'> = {},
+  settings: {
+    readonly discoveryNodeCap?: number;
+    readonly discoveryTokenBudget?: number;
+    readonly maxRounds?: number;
+    readonly maxTraceColumns?: number;
+    readonly tokenMargin?: TokenMargin;
+  } = {},
 ): TurnTokenBudget {
-  const window = windowOrFallback(windowTokens);
-  return createTurnTokenBudget({
-    ...settings,
+  const window = windowTokens > 0 ? windowTokens : FALLBACK_WINDOW_TOKENS;
+  const discoveryTokenBudget = Math.min(settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET, Math.floor(window * WINDOW_SHARE));
+  return Object.freeze({
     modelWindowTokens: window,
-    discoveryTokenBudget: Math.min(
-      settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET,
-      Math.floor(window * DISCOVERY_WINDOW_SHARE),
-    ),
+    discovery: Object.freeze({
+      nodeCap: Math.max(1, (settings.discoveryNodeCap ?? DEFAULT_DISCOVERY_NODE_CAP) | 0),
+      tokenBudget: Math.max(1000, discoveryTokenBudget | 0),
+    }),
+    exploration: Object.freeze({
+      maxRounds: Math.max(1, (settings.maxRounds ?? DEFAULT_MAX_ROUNDS) | 0),
+      maxTraceColumns: Math.max(1, (settings.maxTraceColumns ?? DEFAULT_MAX_TRACE_COLUMNS) | 0),
+    }),
+    tokenMargin: settings.tokenMargin ?? new TokenMargin(),
   });
 }
 

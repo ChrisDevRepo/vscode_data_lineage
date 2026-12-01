@@ -47,7 +47,7 @@ const AGENT_HOST_VENDOR = 'copilotcli';
 
 /**
  * A model that reports a window below `fixedTokens`, the fixed part of one hop request, is not
- * offered: the host trims an over-window request without error, so no hop could run on it. A model
+ * offered: `maxInputTokens` is the most a request may send (VS Code API), so no hop fits it. A model
  * that reports no window (0) is unknown, as the turn budget treats it, and stays offered.
  */
 function isOffered(model: vscode.LanguageModelChat, fixedTokens: number): boolean {

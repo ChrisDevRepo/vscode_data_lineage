@@ -17,7 +17,7 @@ import type {
   ValidGeneratedToolCall,
 } from '../../src/ai/model/modelPort';
 import { StructuredOutputError } from '../../src/ai/providers/structuredOutput';
-import { createTurnTokenBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
+import { calibrateTurnBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
 import { countTokens } from '../../src/ai/support/tokenCount';
 import { errorToolTurnResult, messageContentToText, ModelPortError, modelToolCallMessage } from '../../src/ai/model/modelPort';
 import type { MessageContent } from '@langchain/core/messages';
@@ -75,7 +75,7 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
     /** Queued parsed payloads for `generateStructured` — structured classification calls. */
     structuredScript: readonly unknown[] = [],
     /** Budget this scripted turn runs under; the shipped defaults unless a case sizes them. */
-    public readonly budget: TurnTokenBudget = createTurnTokenBudget(),
+    public readonly budget: TurnTokenBudget = calibrateTurnBudget(0),
   ) {
     this.structuredScript = structuredScript;
   }
@@ -87,7 +87,7 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
 
   /** The shipped counter, so a test predicts trim boundaries as the transports count them. */
   public async getNumTokens(content: MessageContent): Promise<number> {
-    return countTokens(messageContentToText(content));
+    return countTokens(messageContentToText(content), this.budget.tokenMargin.value);
   }
 
   /** Replays the next queued text-only reply, standing in for `ModelPort.completeText`. */

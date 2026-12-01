@@ -20,7 +20,7 @@ vi.mock('../../../src/ai/support/isolatedRegexSearch', async importOriginal => {
 });
 
 import { REJECTION_CODES } from '../../../src/ai/support/rejectionCodes';
-import { createTurnTokenBudget } from '../../../src/ai/support/tokenBudget';
+import { START_TOKEN_MARGIN, calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { countTokens } from '../../../src/ai/support/tokenCount';
 import { searchDdl } from '../../../src/ai/tools/tools';
 import type { DatabaseModel } from '../../../src/engine/types';
@@ -32,10 +32,10 @@ describe('search_ddl hit-row pricing', () => {
   it('stops the worker and refuses in the main thread at a count the chars/4 guess admits', async () => {
     const budget = Math.ceil((HITS * HIT_ROW.length) / 4);
     expect(budget, 'above the budget floor').toBeGreaterThanOrEqual(1000);
-    expect(HITS * countTokens(HIT_ROW), 'the counted rows exceed what chars/4 admits').toBeGreaterThan(budget);
+    expect(HITS * countTokens(HIT_ROW, START_TOKEN_MARGIN), 'the counted rows exceed what chars/4 admits').toBeGreaterThan(budget);
 
     const nodes = [{ id: 'dbo.Lines', name: 'Lines', schema: 'dbo', type: 'procedure', bodyScript: Array(HITS).fill('Tok').join('\n') }];
-    const reply = await searchDdl({ nodes, edges: [] } as unknown as DatabaseModel, new Set(), 'Tok', createTurnTokenBudget({ discoveryTokenBudget: budget }));
+    const reply = await searchDdl({ nodes, edges: [] } as unknown as DatabaseModel, new Set(), 'Tok', calibrateTurnBudget(0, { discoveryTokenBudget: budget }));
 
     expect(reply).toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget, results_omitted: true });
     const worker = replies.at(-1);

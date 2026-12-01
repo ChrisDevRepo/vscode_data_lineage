@@ -20,7 +20,6 @@ import {
 } from '../model/providerModelPort';
 import { ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
-import { calibrateTurnBudget, type TurnTokenBudget } from '../support/tokenBudget';
 
 /**
  * What the Responses client sends unless the entry's `requestBody` names the key: the response is
@@ -234,15 +233,12 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort
   };
 }
 
-/**
- * The model port over one entry: the connection a turn runs on once the user picked the entry. A
- * port outside a turn (the connection test) takes its budget from the entry's own window.
- */
+/** The model port over one entry: the connection a turn runs on once the user picked the entry. */
 export function createProviderModelPort(
   entry: OpenAiModelEntry,
   apiKey: string,
-  options: Omit<ProviderModelPortOptions, 'budget'> & { readonly effort?: string; readonly budget?: TurnTokenBudget } = {},
+  options: ProviderModelPortOptions & { readonly effort?: string },
 ): ProviderModelPort {
-  const { effort, budget, ...portOptions } = options;
-  return new ProviderModelPort(createOpenAiChat(entry, apiKey, effort), { ...portOptions, budget: budget ?? calibrateTurnBudget(entry.maxInputTokens) });
+  const { effort, ...portOptions } = options;
+  return new ProviderModelPort(createOpenAiChat(entry, apiKey, effort), portOptions);
 }

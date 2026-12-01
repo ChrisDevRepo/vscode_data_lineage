@@ -10,6 +10,7 @@ import * as vscode from 'vscode';
 import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
 import { apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, parseAiProviderMode, parseModelEntries, type OpenAiModelEntry } from '../ai/providers/modelEntries';
 import { createProviderModelPort, DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../ai/providers/openAiTransport';
+import { FALLBACK_WINDOW_TOKENS, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
 import type { Logger } from '../utils/log';
 import { notifyWarning } from '../utils/notifications';
@@ -30,11 +31,11 @@ const WIZARD_TITLE = 'Add AI Model';
 const { askInput } = wizardPrompts(WIZARD_TITLE);
 
 /**
- * The window and output limit a new entry gets; the user edits them in settings.json. 65536 is
- * accepted by most current models and leaves room for the reasoning tokens a call spends inside its
- * cap; a cap the endpoint rejects fails the connection test, so a too-high value shows at setup.
+ * The output limit a new entry gets (its window is the fallback window); the user edits both in
+ * settings.json. 65536 is accepted by most current models and leaves room for the reasoning tokens
+ * a call spends inside its cap; a cap the endpoint rejects fails the connection test, so a too-high
+ * value shows at setup.
  */
-const DEFAULT_MAX_INPUT_TOKENS = 128_000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 65_536;
 
 /** Sampling written into a new entry; edit or clear in settings.json for endpoints that reject it. */
@@ -74,7 +75,7 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
     const abort = new AbortController();
     token.onCancellationRequested(() => abort.abort());
     try {
-      await createProviderModelPort(entry, apiKey).completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal: abort.signal });
+      await createProviderModelPort(entry, apiKey, { budget: calibrateTurnBudget(entry.maxInputTokens) }).completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal: abort.signal });
       return undefined;
     } catch (err) {
       if (abort.signal.aborted) return 'cancelled';
@@ -175,7 +176,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const stored = models.find((entry) => rawId(entry) === id) as Record<string, unknown> | undefined;
     const added = stored ? {} : {
       apiType: 'chat-completions',
-      maxInputTokens: DEFAULT_MAX_INPUT_TOKENS,
+      maxInputTokens: FALLBACK_WINDOW_TOKENS,
       maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
       requestBody: SAMPLING_REQUEST_BODY,
       requestTimeoutSeconds: DEFAULT_REQUEST_TIMEOUT_SECONDS,

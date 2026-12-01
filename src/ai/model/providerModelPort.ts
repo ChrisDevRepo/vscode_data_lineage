@@ -474,7 +474,7 @@ export class ProviderModelPort implements ModelPort {
         );
       }
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
-        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens) === 'truncated';
+        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens);
       if (truncated) {
         this.options.debugLog?.(
           `[AI] input-truncated phase=${phase ?? 'unknown'} call=${generation}`
