@@ -139,10 +139,10 @@ const MemorySnapshotSchema = z.object({
     prune: NonNegativeInt,
   }).strict(),
   recentRejections: z.array(z.object({
-    nodeId: NonEmptyString,
+    nodeId: NonEmptyString.optional(),
     reason: NonEmptyString,
     atHop: NonNegativeInt,
-  }).strict()).max(5),
+  }).strict()).max(8),
 }).strict();
 
 const BbTaskSchema = z.object({

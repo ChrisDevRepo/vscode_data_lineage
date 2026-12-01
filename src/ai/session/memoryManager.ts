@@ -16,11 +16,15 @@ import type { SmState } from '../sm/navigationSnapshotSchema';
 const RECENT_SUMMARY_WINDOW = 3;
 
 /**
- * Depth of the recent-rejection ring replayed to the active worker. Five because the ring serves
- * self-correction on the *current* routing attempt; older rejections describe routes the engine
- * moved past and crowd the prompt.
+ * Depth of the recent-rejection ring replayed to the active worker, per kind. Five engine notices
+ * because they serve self-correction on the *current* routing attempt; older ones describe routes
+ * the engine moved past and crowd the prompt. Three fault lines: the faults of the last calls.
  */
-const MAX_RECENT_REJECTIONS = 5;
+const MAX_RECENT_NOTICES = 5;
+const MAX_RECENT_FAULT_LINES = 3;
+
+/** One ring entry: an engine notice names its node; a fault line of a rejected call names none. */
+export type RecentRejection = { nodeId?: string; reason: string; atHop: number };
 
 
 /**
@@ -101,8 +105,8 @@ export interface WorkingMemory {
     scope_growth: number;
   };
 
-  /** Recent route rejections, so the AI does not repeat an invalid or blocked route; max 5. */
-  recent_rejections: Array<{ nodeId: string; reason: string; atHop: number }>;
+  /** Recent engine notices and fault lines, so the AI does not repeat a refused route or fault. */
+  recent_rejections: RecentRejection[];
   /** Session allowlist schemas: the user filter, grown when an expansion gate is confirmed. */
   active_schemas: string[];
 }
@@ -156,7 +160,7 @@ export class AiMemoryManager {
   private missionBrief = '';
   private scopeNotes: string[] = [];
   private verdictCounts = { analyze: 0, passthrough: 0, prune: 0 };
-  private recentRejections: Array<{ nodeId: string; reason: string; atHop: number }> = [];
+  private recentRejections: RecentRejection[] = [];
 
   /** Clears every field so the manager can be reused across sessions. */
   public reset(): void {
@@ -177,13 +181,18 @@ export class AiMemoryManager {
   }
 
   /**
-   * Appends a route rejection to the ring buffer surfaced back to the model via working memory.
+   * Appends an engine notice (`nodeId` set) or a fault line (no `nodeId`) to the ring surfaced back
+   * to the model, dropping the oldest of its kind past its depth. A fault line already held moves
+   * to the newest place.
    *
-   * @param reason - Short reason string (engine error code + detail).
+   * @param reason - The notice's fact, or the value-free fault line.
    */
-  public recordRejection(nodeId: string, reason: string, atHop: number): void {
+  public recordRejection(nodeId: string | undefined, reason: string, atHop: number): void {
+    const line = nodeId === undefined;
+    if (line) this.recentRejections = this.recentRejections.filter(entry => entry.nodeId !== undefined || entry.reason !== reason);
     this.recentRejections.push({ nodeId, reason, atHop });
-    if (this.recentRejections.length > MAX_RECENT_REJECTIONS) this.recentRejections.shift();
+    const kind = this.recentRejections.filter(entry => (entry.nodeId === undefined) === line);
+    if (kind.length > (line ? MAX_RECENT_FAULT_LINES : MAX_RECENT_NOTICES)) this.recentRejections.splice(this.recentRejections.indexOf(kind[0]), 1);
   }
 
   /** Records the user's original question, echoed verbatim in every working-memory snapshot. */
@@ -390,11 +399,11 @@ export class AiMemoryManager {
   }
 
   /**
-   * Returns the recent-rejection ring (max {@link MAX_RECENT_REJECTIONS}) for the active worker
+   * Returns the recent-rejection ring ({@link recordRejection}) for the active worker
    * prompt. Same ring as `getWorkingMemory().recent_rejections`; exposed separately because the
    * host worker is handed `peekHopContext`, which omits `working_memory`.
    */
-  public getRecentRejections(): Array<{ nodeId: string; reason: string; atHop: number }> {
+  public getRecentRejections(): RecentRejection[] {
     return this.recentRejections.slice();
   }
 }

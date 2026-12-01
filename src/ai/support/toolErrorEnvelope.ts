@@ -41,7 +41,10 @@ interface IssueText {
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
 /** Codes of a schema fault, mapped from Zod issue codes by {@link rejectionFromZodError}. */
-type SchemaIssueCode = 'type' | 'json_text' | 'unknown_key' | 'never' | 'missing' | 'enum' | 'size' | 'invalid' | 'control_character';
+const SCHEMA_CODES = ['type', 'json_text', 'unknown_key', 'never', 'missing', 'enum', 'size', 'invalid', 'control_character'] as const;
+type SchemaIssueCode = (typeof SCHEMA_CODES)[number];
+/** Route checks with a fault row of their own; their rejection keeps the shared registry code. */
+type RouteIssueCode = 'prune_question_conflict' | 'question_closed' | 'prune_column_conflict' | 'bad_return_target' | 'bad_caller_context' | 'question_not_neighbor' | 'prune_absent';
 
 const BACKEND_FAULT = {
   category: 'stage',
@@ -113,6 +116,7 @@ export const ISSUES = {
   control_character: {
     category: 'value',
     label: 'contains a control character',
+    correction: 'Write each backslash twice (\\text as \\\\text) and indent with spaces.',
   },
   [REJECTION_CODES.offPolicy]: {
     category: 'stage',
@@ -202,6 +206,43 @@ export const ISSUES = {
   [REJECTION_CODES.routeValidationFailed]: {
     category: 'reference',
     label: 'reference not valid for this hop',
+  },
+  prune_question_conflict: {
+    category: 'reference',
+    label: 'also named in /prune_neighbors; the same submission cannot prune and investigate it',
+    correction: 'For each neighbor named in both, remove its /prune_neighbors entry to investigate it, or remove its /questions entry to prune it.',
+  },
+  question_closed: {
+    category: 'reference',
+    label: 'already visited or pruned; it cannot receive another investigation in this run',
+    correction: 'Delete each /questions entry named above; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
+  },
+  prune_column_conflict: {
+    category: 'reference',
+    label: 'also named in /column_flow; the same submission cannot map and prune it',
+    correction: 'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
+  },
+  bad_return_target: {
+    category: 'reference',
+    label: 'not one supplied scalar caller destination',
+    correction: 'Supply one column_flow entry for each exact caller_output_targets destination, with returns_to matching that node and column and out_col matching its column. Do not use writes_to on scalar-return tasks; identify real contributors from the supplied caller and function SQL.',
+  },
+  bad_caller_context: {
+    category: 'reference',
+    label: 'caller_context must name an active real output of the current caller, which reads this loaded function',
+    correction: 'Use questions[].caller_context only for a neighboring function with supplied caller SQL and an active real caller output; otherwise omit caller_context and keep the question.',
+  },
+  question_not_neighbor: {
+    category: 'value',
+    fact: 'checked',
+    label: 'not a neighbor of the focus',
+    correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>` for this focus; this node is not adjacent to it. Attach the question to the neighbor it is reached through, or remove the entry from /questions.',
+  },
+  prune_absent: {
+    category: 'value',
+    fact: 'checked',
+    label: 'not an object of the loaded model',
+    correction: 'Name a neighbor of the focus that /prune_neighbors may remove, or remove the entry from /prune_neighbors.',
   },
   [REJECTION_CODES.outColNotOnNode]: {
     category: 'reference',
@@ -357,7 +398,7 @@ export const ISSUES = {
     label: 'both depth sides are 0',
     correction: 'Set at least one depth side above 0.',
   },
-} as const satisfies Record<RegistryCode | SchemaIssueCode, IssueText>;
+} as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode, IssueText>;
 
 /**
  * The one wording of an evidence id no captured SQL block carries: the fault line (feedback 1) and
@@ -383,7 +424,7 @@ const controlCharacterExample = (pointer: string): string => `Example for ${poin
 export type IssueCode = keyof typeof ISSUES;
 const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
 /** The codes of a fault only the served schema decides; every other code is a content check. */
-const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(ISSUE_CODES.filter(code => !(Object.values(REJECTION_CODES) as string[]).includes(code)));
+const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
 
 /**
  * One independently decidable fault: its dotted path and issue code, with the backend facts it
@@ -630,22 +671,36 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
  * every label of that path; paths with the same text share one line. A Zod fault's correction
  * rides its reason line instead (`stated`).
  *
+ * In `pattern` mode the lines carry no value of the call, for a context that no longer holds its
+ * reason: each list index reads `*`, every path has a line (a stated fault with its table
+ * correction, a path without one with its label alone) and an unknown key has one only when the
+ * served schema defines that key.
+ *
  * @param schema - The tool's input schema as served when the rejection renders; names the shape of a
  *   mistyped object and the null exit of a nullable field.
  */
-export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType | undefined): string[] {
-  const byPath = new Map<string, ToolError[]>();
-  for (const error of rejection.errors ?? []) byPath.set(error.path, [...(byPath.get(error.path) ?? []), error]);
+export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType | undefined, mode: { readonly pattern?: true } = {}): string[] {
   const served = schema?.();
+  const root = jsonSchemaNodeAt(served, []);
+  const keyOfSchema = (path: string) => {
+    const at = schemaPath(path);
+    return at.length > 0 && !jsonSchemaNodeAt(served, at) && root !== undefined && definesKey(root, String(at.at(-1)));
+  };
+  const byPath = new Map<string, ToolError[]>();
+  for (const error of rejection.errors ?? []) {
+    if (mode.pattern && error.code === 'unknown_key' && !keyOfSchema(error.path)) continue;
+    byPath.set(error.path, [...(byPath.get(error.path) ?? []), error]);
+  }
   const lines = new Map<string, string[]>();
   for (const [path, errors] of byPath) {
     const labels = [...new Set(errors.map(error => ISSUES[error.code].label))].join('; ');
-    const corrections = [...new Set(errors.filter(error => !error.stated).flatMap(error => faultCorrection(error, served)))];
-    if (corrections.length === 0) continue;
+    const corrections = [...new Set(errors.filter(error => mode.pattern || !error.stated).flatMap(error => faultCorrection(error, served)))];
+    if (corrections.length === 0 && !mode.pattern) continue;
     const text = [`${labels}.`, ...corrections].join(' ');
     lines.set(text, [...(lines.get(text) ?? []), path]);
   }
-  return [...lines].map(([text, paths]) => [paths.filter(Boolean).map(path => jsonPointer(path.split('.'))).join(', '), text].filter(Boolean).join(': '));
+  const pointer = (path: string) => (mode.pattern ? wildcardIndexes(jsonPointer(path.split('.'))) : jsonPointer(path.split('.')));
+  return [...lines].map(([text, paths]) => [[...new Set(paths.filter(Boolean).map(pointer))].join(', '), text].filter(Boolean).join(': '));
 }
 
 /**
@@ -1110,7 +1165,8 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     default: {
       // A rule the reason or hint states has no step of its own; a specific content rule (a pattern that does not compile) states its label.
       const table: Record<string, IssueText | undefined> = ISSUES;
-      if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput) return undefined;
+      if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput
+        || fault.code === 'question_not_neighbor' || fault.code === 'prune_absent') return undefined;
       const row = table[fault.code];
       // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
       if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);

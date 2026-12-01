@@ -3174,7 +3174,6 @@ export class NavigationEngine {
       if (fatalRoutes.length > 0) {
         const routeRejection = this.routeRejection(fatalRoutes);
         this.lastRoutedRejected = fatalRoutes.length;
-        for (const r of fatalRoutes) this.memory.recordRejection(r.id, r.reason, this.hopCount);
         return heldRejection([...faults(), routeRejection]);
       }
       const sectionFaults = faults();

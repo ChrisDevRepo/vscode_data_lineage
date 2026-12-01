@@ -5,7 +5,7 @@ import { MAX_ID_LIST_LENGTH, SCREEN_STATE_MAX_IDS, ColumnTransformClassSchema } 
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
-import { jsonPointer, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { ISSUES, jsonPointer, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { toModelJsonSchema } from './jsonSchema';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
@@ -472,12 +472,7 @@ function controlCharacterCheck(allowed: string, hint: string, accepted?: (char: 
  * One report text body: a `submit_findings` section field and a `present_result` section text,
  * intro or closing. LF is its only allowed C0 control character.
  */
-const SectionBodySchema = z.string().superRefine(controlCharacterCheck(
-  '\n',
-  'Write each backslash twice (\\text as \\\\text) and indent with spaces.',
-  undefined,
-  'control_character',
-));
+const SectionBodySchema = z.string().superRefine(controlCharacterCheck('\n', ISSUES.control_character.correction, undefined, 'control_character'));
 
 /** The section field's own statement of that check, so the first reply meets the constraint the recipe's LaTeX runs into. */
 const sectionBody = (recipe: string) => SectionBodySchema.optional()
@@ -675,7 +670,7 @@ function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementC
     const unsent = kept.filter(field => value[field] === undefined || (typeof value[field] === 'string' && value[field].trim() === ''));
     if (fresh && (classification || unsent.length === kept.length)) {
       for (const field of unsent) {
-        ctx.addIssue({ code: 'custom', path: [field], message: `required with verdict ${value.verdict}.`, params: { hint: `Send ${field}.` } });
+        ctx.addIssue({ code: 'custom', path: [field], message: `required with verdict ${value.verdict}.`, params: { hint: `Send ${field}.`, code: 'missing' } });
       }
     }
   }
@@ -684,7 +679,7 @@ function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementC
       code: 'custom',
       path: ['summary'],
       message: `required${verdictSent ? ` with verdict ${value.verdict}` : ''}.`,
-      params: { hint: 'Send summary: one sentence on what this node does to the data and hands on.' },
+      params: { hint: 'Send summary: one sentence on what this node does to the data and hands on.', code: 'missing' },
     });
   }
 }

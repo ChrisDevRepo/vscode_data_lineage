@@ -68,6 +68,7 @@ import {
   type InstructionPhase,
 } from './instructionPlan';
 import {
+  droppedFaultLines,
   executeToolAttempt,
   initialToolPhaseAttemptState,
   MAX_TOOL_PROVIDER_CALLS,
@@ -421,17 +422,25 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }
   };
 
+  /** The phase's retry context: the one budget trim of its transcript, logged once. */
+  const retryContextOf = (priorState: ToolPhaseAttemptState) =>
+    renderToolAttemptContext(priorState, deps.model, message => deps.logger?.debug(message));
+
   /**
    * Executes one compiled tool plan: one attempt; the calling node decides the disposition of a failure.
    * `presentResultRepairDraftContext` shows held section labels through
    * {@link heldSectionsForRepair}; the rejected call already carries every body.
+   *
+   * @param retryContext - The prior state's retry context when the node rendered it already.
    */
   const runToolAttempt = async (
     plan: ConverseInstructionPlan,
     priorState: ToolPhaseAttemptState,
+    retryContext?: readonly ModelMessage[],
   ): Promise<ToolAttemptResult> => {
     return executeToolAttempt(deps.model, plan, {
       priorState,
+      retryContext: retryContext ?? await retryContextOf(priorState),
       debugLog: message => deps.logger?.debug(message),
       errorLog: message => deps.logger?.error(message, undefined),
       traceSyntheticRejection: deps.traceSyntheticRejection,
@@ -625,9 +634,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const base = state.messages.length > 0
       ? state.messages
       : [modelUserMessage(state.prompt)];
-    const detectorMessages = priorAttempt.providerCalls > 0
-      ? [...base, ...await renderToolAttemptContext(priorAttempt, deps.model, message => deps.logger?.debug(message))]
-      : base;
+    const detectorMessages = [...base, ...await retryContextOf(priorAttempt)];
     const callsBefore = deps.model.modelCalls;
     let entry: z.infer<typeof EntryDetectionSchema>;
     try {
@@ -1004,7 +1011,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       deps.sink.status('scoping', `${hopHeader}${deltaNote}`);
     }
 
-    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId);
+    const retryContext = await retryContextOf(priorAttempt);
+    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId, droppedFaultLines(priorAttempt, retryContext));
     const hopMessage = modelUserMessage(hopInstruction.message);
 
     let submitted = false;
@@ -1046,7 +1054,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
           committedFinding.value = { summary: summary ?? '', verdict: finding.verdict };
         }
       },
-    }), priorAttempt));
+    }), priorAttempt, retryContext));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, `active hop=${engine.currentHop}`, hopStartedAt, 'lineage_submit_findings');
@@ -1079,6 +1087,9 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
     emitHopConvergenceSummary(progress.current, focusId, nextAttempt, 'committed');
     const hop = engine.currentHop;
+    // The hop's corrected faults, value-free, are the next hops' memory under its own hop (the accepted
+    // call already dispatched the next one); its transcript is wiped below.
+    for (const line of nextAttempt.rejections.flatMap(rejection => rejection.faultLines ?? [])) sess.memory.recordRejection(undefined, line, progress.current);
     sess.setHopCount(hop);
     deps.logger?.debug(`[AI] [Hop ${hop}] sliding memory wipe — trigger=submit_ok messagesBefore=${state.messages.length}`);
     if (committedFinding.value && committedFinding.value.summary.trim()) {

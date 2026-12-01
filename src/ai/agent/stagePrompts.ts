@@ -178,8 +178,9 @@ function buildStableContextBlocks(sess: AiSession, engine: NavigationEngine | nu
  * system prompt ({@link buildActiveInstruction}), keeping the prefix byte-identical across hops.
  *
  * Blinkered-worker scope: what to analyse, the node + neighbours, and continuity memory (short-term
- * summaries + `recent_rejections`, earlier hops only, since the current rejection is already the
- * refused call's tool result). No progress chrome, no user-interaction framing.
+ * summaries + `recent_rejections`: earlier hops' ring, then the fault lines of this hop's calls the
+ * retry context no longer holds; a call the context holds is its own tool result). No progress
+ * chrome, no user-interaction framing.
  */
 interface ActiveHopInstruction {
   /** Per-focus user message shipped to the active worker. */
@@ -192,8 +193,13 @@ interface ActiveHopInstruction {
   readonly classificationGatedKeys: readonly string[];
 }
 
-/** Builds the active-hop user message with its focus-sensitive YAML provenance. */
-export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string): ActiveHopInstruction {
+/**
+ * Builds the active-hop user message with its focus-sensitive YAML provenance.
+ *
+ * @param droppedLines - The fault lines of this hop's dropped attempts (`droppedFaultLines`); a ring
+ *   fault line among them is served once, as this hop's.
+ */
+export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string, droppedLines: readonly string[] = []): ActiveHopInstruction {
   const isCtMode = engine.currentAnalysisMode === 'ct';
   const currentTask = buildCurrentTaskBlock(
     engine.getCurrentTasks(),
@@ -203,7 +209,10 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
   const captureRecipe = resolveStage(sess, 'active', isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
   const focus = buildWorkerHopMessage(hop, focusId);
-  const recentRejections = sess.memory.getRecentRejections().filter(rejection => rejection.atHop < engine.currentHop);
+  const recentRejections = [
+    ...sess.memory.getRecentRejections().filter(rejection => rejection.atHop < engine.currentHop && (rejection.nodeId !== undefined || !droppedLines.includes(rejection.reason))),
+    ...droppedLines.map(reason => ({ reason })),
+  ];
   const neighborIds = hop?.neighbors?.map(neighbor => neighbor.id) ?? [];
   const memory = buildMemoryBlock(sess.memory.getShortTermMemory(neighborIds), recentRejections);
   const memorySections: string[] = [];

@@ -596,12 +596,13 @@ export function buildCurrentTaskBlock(
  * message is the only channel carrying the rejection ring, which lets it self-correct from prior
  * rejected hops.
  *
- * @param recentRejections - The engine's recent-rejection ring (max 5); empty renders no block. A
- *   line leads with the node id only when its reason does not already name it.
+ * @param recentRejections - The ring's engine notices and fault lines, then the hop's own fault
+ *   lines (no `atHop`); empty renders no block. A line leads with the node id only when its reason
+ *   does not already name it.
  */
 export function buildMemoryBlock(
   stm: Array<{ nodeId: string; summary: string }>,
-  recentRejections: Array<{ nodeId: string; reason: string; atHop: number }> = [],
+  recentRejections: Array<{ nodeId?: string; reason: string; atHop?: number }> = [],
 ): string {
   const stmText = stm.length > 0
     ? stm.map(s => `- ${s.nodeId}: ${s.summary}`).join('\n')
@@ -614,7 +615,7 @@ export function buildMemoryBlock(
   if (recentRejections.length > 0) {
     blocks.push(
       '<recent_rejections>',
-      ...recentRejections.map(r => `- ${r.reason.includes(`\`${r.nodeId}\``) ? '' : `${r.nodeId} `}(hop ${r.atHop}): ${r.reason}`),
+      ...recentRejections.map(r => `- ${r.nodeId === undefined || r.reason.includes(`\`${r.nodeId}\``) ? '' : `${r.nodeId} `}${r.atHop === undefined ? '' : `(hop ${r.atHop}): `}${r.reason}`),
       '</recent_rejections>',
     );
   }

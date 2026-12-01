@@ -21,7 +21,7 @@ export function isAbsentKind(kind: InvalidRouteKind): boolean {
  * Per-kind corrective order, keyed by {@link InvalidRouteKind} so a new kind is a compile error.
  * Each is a self-contained **verb-led imperative**, positive, with the legitimate alternative built
  * in so the model never guesses the nearest match; used for the content-error hint. A kind with its
- * own registry code states that code's table correction. The offending value is stated in the
+ * own registry code or fault row states that row's table correction. The offending value is stated in the
  * rejection reason; column inventories stay machine-only until the final rejection.
  * @internal
  */
@@ -32,15 +32,12 @@ export const ROUTE_REJECTION_DIRECTIVE: Record<InvalidRouteKind, string> = {
   untracked_out_col: ISSUES[REJECTION_CODES.outColNotTracked].correction,
   bad_contributor_col: ISSUES[REJECTION_CODES.contributorColNotOnSource].correction,
   self_loop_column: ISSUES[REJECTION_CODES.columnSelfLoop].correction,
-  bad_return_target:
-    'Supply one column_flow entry for each exact caller_output_targets destination, with returns_to matching that node and column and out_col matching its column. Do not use writes_to on scalar-return tasks; identify real contributors from the supplied caller and function SQL.',
-  bad_caller_context:
-    'Use questions[].caller_context only for a neighboring function with supplied caller SQL and an active real caller output; otherwise omit caller_context and keep the question.',
+  bad_return_target: ISSUES.bad_return_target.correction,
+  bad_caller_context: ISSUES.bad_caller_context.correction,
   bad_writes_to_target: ISSUES[REJECTION_CODES.writesToNamesReader].correction,
   pruned_contributor: ISSUES[REJECTION_CODES.prunedContributor].correction,
   column_out_of_scope: ISSUES[REJECTION_CODES.columnOutOfScope].correction,
-  prune_absent:
-    'Name a neighbor of the focus that /prune_neighbors may remove, or remove the entry from /prune_neighbors.',
+  prune_absent: ISSUES.prune_absent.correction,
   prune_noop_removed:
     'This node was already pruned on an earlier hop. Remove it from prune_neighbors.',
   prune_noop_visited:
@@ -51,14 +48,10 @@ export const ROUTE_REJECTION_DIRECTIVE: Record<InvalidRouteKind, string> = {
     'This node is already queued for a hop of its own; prune_neighbors does not pull queued work. Remove it from prune_neighbors and let its own hop run.',
   prune_noop_out_of_scope:
     'This node is outside the approved scope (schema, direction, exclusion, or depth) and was never loaded into the graph — there is nothing to prune. Remove it from prune_neighbors.',
-  question_not_neighbor:
-    'An entry of /questions can only name a neighbor listed in `<hop_context>` for this focus; this node is not adjacent to it. Attach the question to the neighbor it is reached through, or remove the entry from /questions.',
-  prune_question_conflict:
-    'For each neighbor named in both, remove its /prune_neighbors entry to investigate it, or remove its /questions entry to prune it.',
-  prune_column_conflict:
-    'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
-  question_closed:
-    'Delete each /questions entry named above; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
+  question_not_neighbor: ISSUES.question_not_neighbor.correction,
+  prune_question_conflict: ISSUES.prune_question_conflict.correction,
+  prune_column_conflict: ISSUES.prune_column_conflict.correction,
+  question_closed: ISSUES.question_closed.correction,
 };
 
 /**
@@ -149,8 +142,8 @@ export function buildRouteValidationRejection(errors: InvalidRoute[]): ToolRejec
       ...(e.available_routes ? { available_routes: e.available_routes } : {}),
     })),
     issuePaths: errors.flatMap(e => (e.path ? [e.path] : [])),
-    // Each fault names its own kind's code, so the feedback levels classify per fault; the reason and hint state each repair.
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: ROUTE_REJECTION_CODE[e.kind] as IssueCode, stated: true as const, ...(e.listed !== undefined ? { listed: e.listed } : {}) }] : [])),
+    // Each fault names its kind's own row, else its kind's code, so the feedback levels classify per fault; the reason and hint state each repair.
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: (e.kind in ISSUES ? e.kind : ROUTE_REJECTION_CODE[e.kind]) as IssueCode, stated: true as const, ...(e.listed !== undefined ? { listed: e.listed } : {}) }] : [])),
   });
 }
 

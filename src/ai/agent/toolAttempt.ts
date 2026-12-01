@@ -180,8 +180,9 @@ function boundStructuredValue(value: unknown, maxBytes: number): unknown | Omitt
 
 /**
  * One compact rejected call retained as phase policy bookkeeping. Raw invalid input is never
- * included, and none of these fields are rendered to the model — the model sees the rejection
- * through its own `ToolMessage` in the phase transcript, appended once, at dispatch.
+ * included. The model sees the rejection through its own `ToolMessage` in the phase transcript,
+ * appended once, at dispatch; only its {@link faultLines} reach the model elsewhere, once that
+ * message is out of the served context.
  */
 interface ToolAttemptRejection {
   readonly callId: string;
@@ -195,6 +196,8 @@ interface ToolAttemptRejection {
   readonly issueCodes?: readonly string[];
   /** Offending entry ids the rejection names (`detail.entry_ids`). */
   readonly entryIds?: readonly string[];
+  /** Its faults as value-free lines ({@link renderFaults} pattern mode), for `<recent_rejections>`. */
+  readonly faultLines?: readonly string[];
 }
 
 type ToolOutcomeIdentity = Pick<GeneratedToolCall, 'callId' | 'toolName'>;
@@ -379,6 +382,8 @@ export type SyntheticRejectionTrace = (rejection: {
 interface ToolAttemptExecutionOptions {
   /** Existing cumulative counters for this logical phase or hop. */
   readonly priorState?: ToolPhaseAttemptState;
+  /** The prior state's retry context ({@link renderToolAttemptContext}), served after the plan's messages. */
+  readonly retryContext?: readonly ModelMessage[];
   /** Secret-safe single-line diagnostic sink for unexpected dispatch errors. */
   readonly debugLog?: (message: string) => void;
   /** Error-level sink for an unexpected dispatch exception: tool and error class, no message. */
@@ -622,6 +627,21 @@ export async function renderToolAttemptContext(
   );
   assertToolPairingWellFormed(fallback);
   return fallback;
+}
+
+/** Dropped calls whose fault lines the hop message serves: with the newest call, the last three. */
+const DROPPED_CALLS_SERVED = 2;
+
+/**
+ * The fault lines of the step's rejected calls that the rendered retry context no longer holds, of
+ * the newest {@link DROPPED_CALLS_SERVED} such calls, each once and none the newest reply's own
+ * rejections carry (its tool result states them).
+ */
+export function droppedFaultLines(state: ToolPhaseAttemptState, retryContext: readonly ModelMessage[]): string[] {
+  const held = new Set(retryContext.flatMap(message => (ToolMessage.isInstance(message) ? [message.tool_call_id] : [])));
+  const newest = new Set(previousReplyRejections(state).flatMap(rejection => rejection.faultLines ?? []));
+  const dropped = state.rejections.filter(rejection => !held.has(rejection.callId) && rejection.faultLines?.length).slice(-DROPPED_CALLS_SERVED);
+  return [...new Set(dropped.flatMap(rejection => rejection.faultLines ?? []))].filter(line => !newest.has(line));
 }
 
 /** The one tool whose rejected draft the session holds for repair (`presentResultRepairDraft`). */
@@ -996,7 +1016,7 @@ function recordToolOutcome(
     return { resultText: renderObservationResultContent(outcome.detail.result), status: 'success' };
   }
   if (outcome.status === 'rejected') {
-    const rejection: ToolAttemptRejection = {
+    const recorded = {
       callId: outcome.callId,
       toolName: outcome.toolName,
       code: outcome.code,
@@ -1008,9 +1028,10 @@ function recordToolOutcome(
       ...(outcome.correction.entryIds ? { entryIds: outcome.correction.entryIds } : {}),
     };
     calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status });
+    const artifact = { ...recorded, ...(outcome.correction.errors ? { errors: outcome.correction.errors } : {}), ...(outcome.correction.held ? { held: outcome.correction.held } : {}) };
+    const rejection: ToolAttemptRejection = { ...recorded, faultLines: renderFaults(artifact, call.schema, { pattern: true }) };
     rejections.push(rejection);
     trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.code });
-    const artifact = { ...rejection, ...(outcome.correction.errors ? { errors: outcome.correction.errors } : {}), ...(outcome.correction.held ? { held: outcome.correction.held } : {}) };
     return { resultText: rejectionText(artifact, call, priorState, outcome.correction.unsent), status: 'error', rejection, artifact };
   }
   calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status, closedByCallId: outcome.closedByCallId });
@@ -1095,12 +1116,9 @@ export async function executeToolAttempt(
   options: ToolAttemptExecutionOptions = {},
 ): Promise<ToolAttemptResult> {
   const priorState = options.priorState;
-  const messages = priorState && priorState.providerCalls > 0
-    ? [...plan.input.messages, ...await renderToolAttemptContext(priorState, model, options.debugLog)]
-    : plan.input.messages;
   return executeToolGenerationAttempt(model, {
     ...plan.input,
-    messages,
+    messages: [...plan.input.messages, ...options.retryContext ?? []],
     phase: plan.frame.phase,
     instructionContext: plan.context,
     debugLog: options.debugLog,
