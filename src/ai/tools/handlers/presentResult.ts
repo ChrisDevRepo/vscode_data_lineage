@@ -306,16 +306,19 @@ function unknownRemoveFaults(
   held: PresentResultInput | null | undefined,
   identifierCaseSensitive: boolean,
 ): ToolRejection[] {
-  const fault = (field: 'sections' | 'notes', ids: readonly string[], known: readonly string[], source: string, indexes: readonly number[]): ToolRejection => makeRejection({
-    code: REJECTION_CODES.validation,
-    reason: `${indexes.map(index => jsonPointer([field, String(index)])).join(', ')} remove a ${field === 'sections' ? 'label' : 'note'} the ${source} does not have: ${quoteIds(ids)}.`,
-    hint: `Use a ${field === 'sections' ? 'label' : 'node_id'} from the ${source}: ${quoteIds(known)}.`,
-    issuePaths: indexes.map(index => `${field}.${index}`),
-  });
+  const fault = (field: 'sections' | 'notes', ids: readonly string[], known: readonly string[], source: string, indexes: readonly number[]): ToolRejection => {
+    const offered = [...new Set(known)];
+    return makeRejection({
+      code: REJECTION_CODES.validation,
+      reason: `${indexes.map(index => jsonPointer([field, String(index)])).join(', ')} remove a ${field === 'sections' ? 'label' : 'note'} the ${source} does not have: ${quoteIds(ids)}.`,
+      hint: offered.length > 0 ? `Use a ${field === 'sections' ? 'label' : 'node_id'} from the ${source}: ${quoteIds(offered)}.` : undefined,
+      issuePaths: indexes.map(index => `${field}.${index}`),
+    });
+  };
   const faults: ToolRejection[] = [];
   const sources = [
     ...retainableSections ? [['committed report', retainableSections] as const] : [],
-    ...held ? [['held draft', held.sections ?? []] as const] : [],
+    ...held ? [['held draft', (held.sections ?? []).filter(sec => !(sec as { remove?: true }).remove)] as const] : [],
   ];
   const sections = unknownRemoveIndexes(sent.sections, retainableSections ?? undefined, held?.sections);
   if (sections.length > 0 && sources.length > 0) {
