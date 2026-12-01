@@ -388,8 +388,8 @@ class ToolHandler implements ToolServices {
   }
 
 
-  public submitFindings(input: unknown) {
-    return executeSubmitFindings(input, this);
+  public submitFindings(input: unknown, servedSchema: z.ZodType) {
+    return executeSubmitFindings(input, this, servedSchema);
   }
 
   public presentResult(input: unknown) {
@@ -496,6 +496,15 @@ type LineageToolOutput = string;
 type ToolExecutor = (input: unknown, context?: ToolCallContext) => LineageToolOutput | Promise<LineageToolOutput>;
 
 /**
+ * The schema the model was served for a call of `name`; a dispatch without one is a runtime
+ * wiring fault.
+ */
+function requireServedSchema(name: ToolName, context?: ToolCallContext): z.ZodType {
+  if (!context?.servedSchema) throw new Error(`${name} dispatched without the schema served for the call`);
+  return context.servedSchema;
+}
+
+/**
  * Builds the shared lineage {@link ToolRegistry}, the single authoritative dispatch surface
  * (`invoke`) for names, handlers, ordering, authorization and labels. The runtime calls this
  * directly.
@@ -523,7 +532,7 @@ export function buildAiToolRegistry(
     lineage_search_objects: (input) => handler.searchObjects(input),
     lineage_get_scope_bundle: (input) => handler.getScopeBundle(input),
     lineage_start_exploration: (input, context) => handler.startExploration(input, context?.servedSchema),
-    lineage_submit_findings: (input) => handler.submitFindings(input),
+    lineage_submit_findings: (input, context) => handler.submitFindings(input, requireServedSchema('lineage_submit_findings', context)),
     lineage_present_result: (input) => handler.presentResult(input),
     lineage_get_object_detail: (input) => handler.getObjectDetail(input),
     lineage_detect_graph_patterns: (input) => handler.runAnalysis(input),

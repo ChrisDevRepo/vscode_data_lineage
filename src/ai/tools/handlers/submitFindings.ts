@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { NavigationEngine } from '../../sm/smBase';
 import { sanitizeForLog } from '../../../utils/log';
-import { toHopFinding, submitFindingsSchemaForMode, heldSubmissionFields } from '../../tools/toolSchemas';
+import { toHopFinding, heldSubmissionFields, type FlatSubmitFindings } from '../../tools/toolSchemas';
 import { buildSmCompletionEnvelope } from '../../prompting/smPrompts';
 import { combineToolRejections, makeRejection, rejectionFromZodError, zodFieldRepairHint, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { routeDirectives } from '../../sm/smRouteValidation';
@@ -106,8 +106,12 @@ export function rejectSubmitFindingsNotation(
 /**
  * Validates and submits findings for the current exploration focus; returns the accepted-hop
  * result, completion envelope or structured rejection.
+ *
+ * @param servedSchema - The schema the model was served for this call (the plan's live resolver);
+ *   the input is parsed against it (its output is the flat {@link FlatSubmitFindings} shape) and a
+ *   rejection names its fields.
  */
-export function executeSubmitFindings(input: unknown, s: ToolServices): string {
+export function executeSubmitFindings(input: unknown, s: ToolServices, servedSchema: z.ZodType): string {
     try {
       const sess = s.getSession();
       const engine = sess.stateMachine as NavigationEngine | null;
@@ -118,10 +122,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices): string {
 
       const model = s.requireModel();
       const modelNodeMap = getModelNodeMap(model);
-      const focus = engine.currentFocus;
-      const fresh = engine.heldFindingFocus === null && (!focus || sess.memory.getArchivedAngles(focus).size === 0);
       const hop = engine.hopSubmitColumns;
-      const schema = submitFindingsSchemaForMode(engine.currentAnalysisMode, sess.classification ?? undefined, fresh, hop, engine.heldFailed);
       const { input: normalizedInput, normalizations } = normalizeSubmitFindingsInput(input, {
         hop,
         nodeMap: modelNodeMap,
@@ -132,9 +133,9 @@ export function executeSubmitFindings(input: unknown, s: ToolServices): string {
           `[Normalize] tool=submit_findings field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`,
         );
       }
-      const parsed = schema.safeParse(normalizedInput);
+      const parsed = servedSchema.safeParse(normalizedInput);
       if (!parsed.success) {
-        const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema });
+        const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema });
         const routes = engine.submissionRouteFaults(normalizedInput);
         // A sent focus_node_id the schema passed is checked as the engine checks it: one rejection names every fault.
         const sentFocus = (normalizedInput as { focus_node_id?: unknown } | null)?.focus_node_id;
@@ -143,12 +144,12 @@ export function executeSubmitFindings(input: unknown, s: ToolServices): string {
         const rejection = combineToolRejections([schemaFault, ...(focus && !focus.ok ? [focus.error] : []), ...(routes.length > 0 ? [engine.routeRejection(routes)] : [])]);
         const held = engine.holdRejectedSubmission(normalizedInput, rejection.issuePaths ?? []);
         if (held) {
-          rejection.hint = [zodFieldRepairHint(parsed.error, normalizedInput, schema), ...routeDirectives(routes)].filter(Boolean).join(' ');
+          rejection.hint = [zodFieldRepairHint(parsed.error, normalizedInput, servedSchema), ...routeDirectives(routes)].filter(Boolean).join(' ');
           rejection.held = heldSubmissionFields(held);
         }
         return s.logAndReturn('lineage_submit_findings', rejection, input);
       }
-      const finding = toHopFinding(parsed.data);
+      const finding = toHopFinding(parsed.data as FlatSubmitFindings);
 
       const result = engine.submitFindings(finding);
       if ('code' in result) {
