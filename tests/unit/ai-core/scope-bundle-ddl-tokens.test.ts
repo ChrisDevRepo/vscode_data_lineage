@@ -65,7 +65,7 @@ const o200kTokens = new Tiktoken(o200kBase).encode(getNodeDdl(origin.id, nodeMap
 /** A window wide enough that the discovery budgets below, not the window's share, bind. */
 const WIDE_WINDOW = 10_000_000_000;
 const bundle = (budget: TurnTokenBudget) =>
-  getScopeBundle(model, graph, { origin: origin.id, direction: 'downstream', depth: 1 }, budget, false) as {
+  getScopeBundle(model, graph, null, { origin: origin.id, direction: 'downstream', depth: 1 }, budget, false) as {
     include_ddl: boolean;
     ddl_withheld?: string;
     scope: { estimated_ddl_chars: number; estimated_ddl_tokens: number };

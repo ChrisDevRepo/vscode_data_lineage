@@ -515,7 +515,11 @@ export function getObjectDetail(
  * budget guard is enforced before the payload is materialized. An omitted `include_ddl` attaches
  * the bodies only when they fit; otherwise the reply carries `ddl_withheld: 'over_budget'`, the
  * only signal that bodies exist but were held back, so the deeper analysis can be offered.
+ * The walk and the count stay within the user filter, or run on the whole model when the origin is
+ * outside it (as {@link getTrace}); each object is marked `in_user_filter`.
  *
+ * @param graph - The whole model's graph.
+ * @param activeFilter - The user's filter, or null when none is set.
  * @param budget - The calling turn's budget the discovery guard is measured against.
  * @param followUp - The caller is a follow-up on a presented result: an over-budget scope is
  *   refused with the edit hint and no `scope_proposal`, since a follow-up never opens an exploration.
@@ -525,6 +529,7 @@ export function getObjectDetail(
 export function getScopeBundle(
   model: DatabaseModel,
   graph: Graph,
+  activeFilter: SerializedFilterState | null,
   input: GetScopeBundleInput,
   budget: TurnTokenBudget,
   followUp: boolean,
@@ -557,6 +562,7 @@ export function getScopeBundle(
     });
   }
 
+  const walkGraph = activeFilter ? resolveBfsGraph(origin, false, buildBareGraph(visibleModel(model, activeFilter)), graph).bfsGraph! : graph;
   const scopeIds = new Set<string>([origin]);
   const upstreamDistance = new Map<string, number>();
   const downstreamDistance = new Map<string, number>();
@@ -568,7 +574,7 @@ export function getScopeBundle(
   ): void => {
     const maxDepth = depthIntent === WHOLE_CHAIN_DEPTH ? Number.POSITIVE_INFINITY : depthIntent;
     if (maxDepth <= 0) return;
-    bfsFromNode(graph, origin, (key, _attr, depth) => {
+    bfsFromNode(walkGraph, origin, (key, _attr, depth) => {
       if (nodeBudgetExceeded || depth > maxDepth) return true;
       const id = String(key);
       scopeIds.add(id);
@@ -628,6 +634,7 @@ export function getScopeBundle(
     .map(e => [e.source, e.target, edgeApiType(e, nodeMap.get(e.source)?.type ?? '')] as [string, string, string]);
 
   const edgeTypeMap = getModelEdgeTypeMap(model);
+  const admits = activeFilter ? userFilterAdmits(model, activeFilter) : null;
   const nodes = [...scopeIds]
     .map(id => nodeMap.get(id))
     .filter((n): n is LineageNode => !!n)
@@ -648,7 +655,7 @@ export function getScopeBundle(
         const cols = getNodeColumns(n.id, nodeMap, store);
         if (cols?.length) payload.cols = cols.map(c => presentColumn(c));
       }
-      return strip(payload);
+      return { ...strip(payload), in_user_filter: admits ? admits(n) : true };
     });
 
   return {
