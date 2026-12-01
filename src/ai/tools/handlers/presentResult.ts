@@ -9,7 +9,7 @@ import { type AiSession } from '../../session/session';
 import { trunc, sanitizeForLog } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
 import {
-  validatePresentResult, orderAndAssemble, buildPreviewMetadata, findDisconnectedViewNodes,
+  validatePresentResult, orderAndAssemble, buildPreviewMetadata, findDisconnectedViewNodes, findConnectingViewNodes,
   findBareNonPrunedNodes, findUnrenderedDetailSlotIds, requiredDetailSlotIds, buildColumnChainPreface,
   mergePresentResultRepairPatch,
   holdRejectedPresentResult,
@@ -591,10 +591,13 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         }
         const disconnected = findDisconnectedViewNodes(resolvedNodeIds, resolvedEdges, resultGraph.originNodeId);
         if (disconnected.length > 0) {
+          const connecting = findConnectingViewNodes(resolvedNodeIds, disconnected, resultGraph.originNodeId, model.edges);
           return rejectWithCallFaults(makeRejection({
             code: REJECTION_CODES.validation,
             reason: `Closed-graph invariant failed: ${quoteIds(disconnected)} ${disconnected.length === 1 ? 'is' : 'are'} disconnected from origin \`${resultGraph.originNodeId}\`.`,
-            hint: 'Adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.',
+            hint: connecting.length > 0
+              ? `Keep or add connecting ${connecting.length === 1 ? 'object' : 'objects'} ${quoteIds(connecting)}, or adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.`
+              : 'Adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.',
           }));
         }
       }
