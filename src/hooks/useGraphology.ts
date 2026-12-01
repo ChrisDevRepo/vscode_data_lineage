@@ -4,7 +4,9 @@ import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { DatabaseModel, FilterState, ExtensionConfig, DEFAULT_CONFIG, type CustomNodeData } from '../engine/types';
 import { buildGraph, buildGraphNoLayout, getGraphMetrics, hasCachedLayout, layoutCacheKey, objectLayoutInputForGraph, seedLayoutCache } from '../engine/graphBuilder';
 import { refuseOverObjectLimit } from '../utils/objectLimitGuard';
-import { filterBySchemas, applyExclusionFilter, applyIsolationFilter, applyAllowlistFilter, externalRefAdmits } from '../engine/modelFilters';
+import { filterBySchemas } from '../engine/modelFilters';
+import { visibleModel } from '../engine/shared/modelFilters';
+import { serializeFilter } from '../engine/projectStore';
 import { createSchemaColorMap, getSchemaColorFromMap } from '../utils/schemaColors';
 import { createLayoutWorkerClient } from '../utils/layoutWorkerClient';
 import LayoutWorker from '../utils/layout.worker?worker&inline';
@@ -70,9 +72,9 @@ interface UseGraphologyReturn {
 }
 
 /**
- * Manages graph filtering, render limits, layout and React Flow projection. Filters run in schema,
- * type, exclusion, isolation, then allowlist order; object layout is skipped for Schema View and
- * withheld when the render limit is exceeded.
+ * Manages graph filtering, render limits, layout and React Flow projection. The user filter is
+ * {@link visibleModel}, the composition the AI's visible count shares; object layout is skipped
+ * for Schema View and withheld when the render limit is exceeded.
  */
 export function useGraphology(): UseGraphologyReturn {
   const [flowNodes, setFlowNodes] = useState<FlowNode<CustomNodeData>[]>([]);
@@ -91,24 +93,13 @@ export function useGraphology(): UseGraphologyReturn {
     const filtered = filterBySchemas(model, filter.schemas);
     if (refuseOverObjectLimit(filtered, config.maxNodes, 'Filter') !== null) return -1;
 
-    const externalAdmits = externalRefAdmits(filter.showExternalRefs, filter.externalRefTypes);
-    const fusedNodes = filtered.nodes.filter((n) => filter.types.has(n.type) && externalAdmits(n));
-    const fusedNodeIds = new Set(fusedNodes.map((n) => n.id));
-    const fusedEdges = filtered.edges.filter((e) => fusedNodeIds.has(e.source) && fusedNodeIds.has(e.target));
+    const visible = visibleModel(model, serializeFilter(filter), (pattern, err) => log(`[Filter] Skipping invalid exclusion pattern "${pattern}": ${errorMessage(err)}`, 'debug'));
 
-    const exclusionFiltered = applyExclusionFilter(
-      { ...filtered, nodes: fusedNodes, edges: fusedEdges },
-      filter.exclusionPatterns,
-      (pattern, err) => log(`[Filter] Skipping invalid exclusion pattern "${pattern}": ${errorMessage(err)}`, 'debug'),
-    );
-    const isolationFiltered = applyIsolationFilter(exclusionFiltered, filter.hideIsolated);
-    const allowlistFiltered = applyAllowlistFilter(isolationFiltered, filter.allowlistNodeIds);
-
-    const count = allowlistFiltered.nodes.length;
+    const count = visible.nodes.length;
     setFilteredCount(count);
 
     const schemas = [...new Set(
-      allowlistFiltered.nodes.map(n => n.schema)
+      visible.nodes.map(n => n.schema)
     )].filter(s => !!s && s.trim().length > 0).sort();
     const schemaColorMap = createSchemaColorMap(schemas, undefined, model.identifierCaseSensitive);
     setRenderedSchemas(schemas);
@@ -127,7 +118,7 @@ export function useGraphology(): UseGraphologyReturn {
 
     if (count > config.renderLimit) {
       log(`[Filter] Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`, 'info');
-      const result = buildGraphNoLayout(allowlistFiltered, config);
+      const result = buildGraphNoLayout(visible, config);
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);
       setGraph(result.graph);
@@ -139,7 +130,7 @@ export function useGraphology(): UseGraphologyReturn {
     setRenderLimitHit(0);
 
     if (skipLayout) {
-      const result = buildGraphNoLayout(allowlistFiltered, config);
+      const result = buildGraphNoLayout(visible, config);
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);
       setGraph(result.graph);
@@ -153,13 +144,13 @@ export function useGraphology(): UseGraphologyReturn {
     let result: ReturnType<typeof buildGraph>;
     let layoutFailed = false;
     try {
-      result = buildGraph(allowlistFiltered, config, annotatedNodeIds);
+      result = buildGraph(visible, config, annotatedNodeIds);
     } catch (e) {
       layoutFailed = true;
       log('[Filter] Layout failed — rendering without positions', 'warn');
       log(`[Filter] Layout failed — ${e instanceof Error ? e.message : String(e)}`);
       try {
-        result = buildGraphNoLayout(allowlistFiltered, config);
+        result = buildGraphNoLayout(visible, config);
       } catch (e2) {
         log('[Filter] Graph build completely failed', 'error');
         log(`[Filter] Graph build failed — ${e2 instanceof Error ? e2.message : String(e2)}`);

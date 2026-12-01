@@ -9,7 +9,9 @@ import { compileExclusionMatcher, schemaKey } from '../utils/sql';
 import { computeSchemas } from './shared/modelSchemas';
 import { filterBySchemas } from './shared/modelFilters';
 
-export { applyIsolationFilter, applyAllowlistFilter, externalRefAdmits, filterBySchemas } from './shared/modelFilters';
+export { applyIsolationFilter, filterBySchemas } from './shared/modelFilters';
+/** Test seams of the shared filter composition. @internal */
+export { applyAllowlistFilter, externalRefAdmits } from './shared/modelFilters';
 
 /**
  * The admit/refuse comparison behind {@link checkObjectLimit}, for a surface with only a count (the

@@ -9,11 +9,11 @@
 import { bfsFromNode } from 'graphology-traversal';
 import type Graph from 'graphology';
 import {
-  DEFAULT_CONFIG,
   type DatabaseModel,
   type LineageNode,
   type ObjectType,
   type AnalysisType,
+  type AnalysisConfig,
   SCRIPT_TYPES,
 } from '../../engine/types';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
@@ -862,29 +862,27 @@ export function getNeighborColumns(
 
 /**
  * Structural graph analysis (hubs, islands, longest paths, cycles) with deterministic engine logic,
- * so the AI can reason about topology and change-risk hotspots without retrieving every node.
+ * so the AI can reason about topology and change-risk hotspots without retrieving every node. The
+ * graph is the user's filtered one and the config the sidebar's, so both report the same groups.
  *
+ * @param model - The loaded model; the user filter selects the objects analyzed.
+ * @param filter - The mirrored user filter; null analyzes the whole model.
  * @param type - Analysis to perform ('hubs', 'islands', 'longest_path', 'cycles').
  * @param budget - The calling turn's budget the discovery guard is measured against.
- * @param minDegree - Minimum degree for a hub.
- * @param maxSize - Maximum component size for an island.
- * @param longestPathMinNodes - Minimum node count for a path to count as "long".
+ * @param analysis - Hub, island and longest-path thresholds.
+ * @param maxNodes - The configured `dataLineageViz.maxNodes`, which bounds island size.
  */
 export function runAnalysis(
-  graph: Graph,
+  model: DatabaseModel,
+  filter: SerializedFilterState | null,
   type: AnalysisType,
   budget: TurnTokenBudget,
-  minDegree?: number,
-  maxSize?: number,
-  longestPathMinNodes?: number,
+  analysis: AnalysisConfig,
+  maxNodes: number,
 ): object {
-  const analysisConfig = {
-    hubMinDegree:         minDegree           ?? DEFAULT_CONFIG.analysis.hubMinDegree,
-    islandMaxSize:        maxSize             ?? DEFAULT_CONFIG.analysis.islandMaxSize,
-    longestPathMinNodes:  longestPathMinNodes ?? DEFAULT_CONFIG.analysis.longestPathMinNodes,
-  };
-
-  const result = runGraphAnalysis(graph, type, analysisConfig, DEFAULT_CONFIG.maxNodes);
+  // The sidebar lists orphans with Hide Isolated off (App.tsx `openAnalysis`).
+  const scope = type === 'orphans' && filter ? { ...filter, hideIsolated: false } : filter;
+  const result = runGraphAnalysis(buildBareGraph(visibleModel(model, scope)), type, analysis, maxNodes);
 
   if (checkScopeText(budget, 0, JSON.stringify(result.groups))) {
     const narrowByType: Partial<Record<AnalysisType, string>> = {

@@ -8,6 +8,9 @@ import type { DatabaseModel, LineageNode } from '../types';
 import type { SerializedFilterState } from './bridgeContract';
 import { compileExclusionMatcher, schemaKey } from '../../utils/sql';
 
+/** Receives each exclusion pattern that does not compile, with its error. */
+export type InvalidPatternHandler = (pattern: string, err: unknown) => void;
+
 /** Removes isolated nodes (total degree zero) when `hideIsolated` is true. */
 export function applyIsolationFilter(model: DatabaseModel, hideIsolated: boolean): DatabaseModel {
   if (!hideIsolated) return model;
@@ -27,7 +30,7 @@ export function applyIsolationFilter(model: DatabaseModel, hideIsolated: boolean
 
 /**
  * Filters the model to the nodes explicitly present in the allowlist; an empty allowlist keeps no
- * node.
+ * node. @internal
  */
 export function applyAllowlistFilter(model: DatabaseModel, allowlist: Set<string> | undefined): DatabaseModel {
   if (!allowlist) return model;
@@ -81,7 +84,7 @@ export function filterBySchemas(
 /**
  * Whether a node survives the External References filter: a real object always, a virtual `file`
  * or `db` reference only when external refs are shown and its kind is selected. The one rule the
- * webview build and {@link userFilterAdmits} share.
+ * webview build and {@link userFilterAdmits} share. @internal
  */
 export function externalRefAdmits(showExternalRefs: boolean, externalRefTypes: ReadonlySet<string>): (n: LineageNode) => boolean {
   return n => (n.externalType !== 'file' && n.externalType !== 'db') || (showExternalRefs && externalRefTypes.has(n.externalType));
@@ -89,13 +92,14 @@ export function externalRefAdmits(showExternalRefs: boolean, externalRefTypes: R
 
 /**
  * The type, External References and name-exclusion parts of the user filter as one node
- * predicate; the schema part is {@link filterBySchemas} (edge-aware).
+ * predicate; the schema part is {@link filterBySchemas} (edge-aware). An empty `types` selects no
+ * type, as the toolbar's type filter does when every type is unchecked.
  */
-function attributeAdmits(activeFilter: SerializedFilterState): (n: LineageNode) => boolean {
-  const types = activeFilter.types?.length ? new Set<string>(activeFilter.types) : null;
-  const isExcluded = compileExclusionMatcher(activeFilter.exclusionPatterns ?? []);
+function attributeAdmits(activeFilter: SerializedFilterState, onInvalidPattern?: InvalidPatternHandler): (n: LineageNode) => boolean {
+  const types = new Set<string>(activeFilter.types);
+  const isExcluded = compileExclusionMatcher(activeFilter.exclusionPatterns ?? [], onInvalidPattern);
   const externalAdmits = externalRefAdmits(activeFilter.showExternalRefs, new Set(activeFilter.externalRefTypes));
-  return n => (!types || types.has(n.type)) && externalAdmits(n) && !isExcluded?.(n);
+  return n => types.has(n.type) && externalAdmits(n) && !isExcluded?.(n);
 }
 
 /**
@@ -105,29 +109,34 @@ function attributeAdmits(activeFilter: SerializedFilterState): (n: LineageNode) 
  * patterns. Hide Isolated is a view-layout rule and stays out.
  */
 export function userFilterAdmits(model: DatabaseModel, activeFilter: SerializedFilterState): (n: LineageNode) => boolean {
-  const inSchemaScope = activeFilter.schemas?.length ? new Set(filterBySchemas(model, new Set(activeFilter.schemas)).nodes.map(n => n.id)) : null;
+  const inSchemaScope = new Set(filterBySchemas(model, new Set(activeFilter.schemas)).nodes.map(n => n.id));
   const allowlist = activeFilter.allowlistNodeIds && new Set(activeFilter.allowlistNodeIds);
   const attributes = attributeAdmits(activeFilter);
-  return n => (!inSchemaScope || inSchemaScope.has(n.id)) && (!allowlist || allowlist.has(n.id)) && attributes(n);
+  return n => inSchemaScope.has(n.id) && (!allowlist || allowlist.has(n.id)) && attributes(n);
 }
 
 /**
- * The objects and edges the graph view shows: the same schema scope and attributes as
- * {@link userFilterAdmits} ({@link filterBySchemas}), with Hide Isolated applied before the
- * allowlist; the whole model when no filter is active.
+ * The objects and edges the graph view shows, and the one composition of the user filter: the
+ * toolbar view (`useGraphology.buildFromModel`) and the AI's visible count and graphs read it. The
+ * schema scope ({@link filterBySchemas}), the type, External References and name-exclusion
+ * attributes, Hide Isolated, then the allowlist; an empty schema or type selection shows nothing.
+ * The whole model when no filter is active. The render limit changes how the view presents this
+ * set, not which objects it holds.
+ *
+ * @param onInvalidPattern - Called per unparseable exclusion pattern; invalid patterns are skipped.
  */
-export function visibleModel(model: DatabaseModel, activeFilter?: SerializedFilterState | null): DatabaseModel {
+export function visibleModel(model: DatabaseModel, activeFilter?: SerializedFilterState | null, onInvalidPattern?: InvalidPatternHandler): DatabaseModel {
   if (!activeFilter) return model;
-  const bySchema = activeFilter.schemas?.length ? filterBySchemas(model, new Set(activeFilter.schemas)) : model;
-  const scoped = bySchema.nodes.filter(attributeAdmits(activeFilter));
+  const bySchema = filterBySchemas(model, new Set(activeFilter.schemas));
+  const scoped = bySchema.nodes.filter(attributeAdmits(activeFilter, onInvalidPattern));
   const scopedIds = new Set(scoped.map(n => n.id));
   const scopedModel = {
-    ...model,
+    ...bySchema,
     nodes: scoped,
     edges: bySchema.edges.filter(e => scopedIds.has(e.source) && scopedIds.has(e.target)),
   };
   const allowlist = activeFilter.allowlistNodeIds && new Set(activeFilter.allowlistNodeIds);
-  return applyAllowlistFilter(applyIsolationFilter(scopedModel, activeFilter.hideIsolated ?? false), allowlist);
+  return applyAllowlistFilter(applyIsolationFilter(scopedModel, activeFilter.hideIsolated), allowlist);
 }
 
 /** Number of objects {@link visibleModel} shows. */

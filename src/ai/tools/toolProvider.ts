@@ -27,7 +27,7 @@ import {
   GetPathInputSchema,
   CreateGraphPreviewInputSchema,
 } from '../tools/toolSchemas';
-import { DEFAULT_CONFIG, type DatabaseModel } from '../../engine/types';
+import type { DatabaseModel, ExtensionConfig } from '../../engine/types';
 import { type SerializedFilterState } from '../../engine/projectStore';
 import { countVisibleNodes } from '../../engine/shared/modelFilters';
 import { getAllowedLmToolNames, activeModeOf, type LmStage } from '../tools/toolPolicy';
@@ -53,7 +53,8 @@ import { RegexSearchExecutionError } from '../support/isolatedRegexSearch';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
 type ResultPanel = WebviewPostTarget & { reveal(): void };
-export type AnalysisSettings = typeof DEFAULT_CONFIG.analysis;
+/** The analysis config the sidebar runs with: thresholds and the `dataLineageViz.maxNodes` island bound. */
+export type AnalysisHostConfig = Pick<ExtensionConfig, 'analysis' | 'maxNodes'>;
 
 /**
  * Retry-messaging group for a rejection code, shared by this module's `[Reject]` debug line and
@@ -117,7 +118,7 @@ class ToolHandler implements ToolServices {
     public readonly getSession: () => AiSession,
     outputChannel: LogChannel,
     private readonly getPanel: () => ResultPanel | undefined,
-    private readonly analysisSettings: () => AnalysisSettings,
+    private readonly analysisConfig: () => AnalysisHostConfig,
     public readonly getStoredRun: StoredRunReader | undefined,
     public readonly textModel: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'> | undefined,
     public readonly signal: AbortSignal | undefined,
@@ -422,8 +423,10 @@ class ToolHandler implements ToolServices {
       const parsed = parseToolInput(DetectGraphPatternsInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_detect_graph_patterns', parsed.error, input);
       const { type, min_degree, max_size } = parsed.data;
-      const configured = this.analysisSettings();
-      return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireGraph(), type, this.budget, min_degree ?? configured.hubMinDegree, max_size ?? configured.islandMaxSize, configured.longestPathMinNodes), input);
+      const sess = this.getSession();
+      const { analysis, maxNodes } = this.analysisConfig();
+      const thresholds = { ...analysis, hubMinDegree: min_degree ?? analysis.hubMinDegree, islandMaxSize: max_size ?? analysis.islandMaxSize };
+      return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireModel(), sess.filter, type, this.budget, thresholds, maxNodes), input);
     } catch (err) { return this.toolError('detect_graph_patterns', err); }
   }
 
@@ -508,7 +511,8 @@ type ToolExecutor = (input: unknown, context?: ToolCallContext) => LineageToolOu
  * directly.
  *
  * @param getPanel - Accessor for the active webview panel (`present_result` posts to it).
- * @param host - Host seam: `analysisSettings` reads the configured analysis thresholds,
+ * @param host - Host seam: `analysisConfig` reads the sidebar's analysis thresholds and the
+ *   `dataLineageViz.maxNodes` island bound,
  *   `getStoredRun` resolves the AI run behind an applied bookmark,
  *   `model`/`signal` supply the text completion `start_exploration` uses for the discovery-handoff
  *   memo on the approval card, `budget` carries the turn's caps and `signal` cancels a dispatch;
@@ -519,9 +523,9 @@ export function buildAiToolRegistry(
   getSession: () => AiSession,
   outputChannel: LogChannel,
   getPanel: () => ResultPanel | undefined,
-  host: { getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisSettings: () => AnalysisSettings; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
+  host: { getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisConfig: () => AnalysisHostConfig; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
 ): ToolRegistry<LineageToolOutput> {
-  const handler = new ToolHandler(getSession, outputChannel, getPanel, host.analysisSettings, host.getStoredRun, host.model, host.signal, host.budget, host.authorName, host.turn);
+  const handler = new ToolHandler(getSession, outputChannel, getPanel, host.analysisConfig, host.getStoredRun, host.model, host.signal, host.budget, host.authorName, host.turn);
 
   const dispatch = {
     lineage_get_context: (input) => handler.getContext(input),

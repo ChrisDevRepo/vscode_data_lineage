@@ -99,7 +99,10 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   const runStoreLogger = Logger.create(outputChannel, 'AI');
   const aiToolHost = {
     getStoredRun: (bookmarkId: string) => readStoredRun(context.globalState, bookmarkId, runStoreLogger),
-    analysisSettings: () => buildExtensionConfig(vscode.workspace.getConfiguration('dataLineageViz')).analysis,
+    analysisConfig: () => {
+      const { analysis, maxNodes } = buildExtensionConfig(vscode.workspace.getConfiguration('dataLineageViz'));
+      return { analysis, maxNodes };
+    },
   };
 
   let lineageRuntime: LineageRuntime | undefined;

@@ -165,7 +165,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
       options.logger as unknown as import('vscode').LogOutputChannel,
       () => undefined,
       {
-        analysisSettings: () => DEFAULT_CONFIG.analysis,
+        analysisConfig: () => DEFAULT_CONFIG,
         model,
         budget: model.budget,
         authorName: model.identity.name,
