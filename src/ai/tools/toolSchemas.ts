@@ -1101,22 +1101,28 @@ const NoteSchema = z.object({
  * `present_result.notes`: an array of declared-key objects, the one object shape every
  * function-calling schema dialect expresses — a map keyed by data (`additionalProperties` with a
  * value schema) is not portable across providers. The parsed value is the shape every consumer
- * reads, so a held draft re-validates unchanged. A node ID given two different captions rejects,
- * since one of them would otherwise be lost; an identical repeat is harmless.
+ * reads, so a held draft re-validates unchanged. A repair patch's removal entry (no caption) counts
+ * as that node's one entry. A node ID given two different entries — two captions, or a caption and
+ * a removal — rejects, since one of them would otherwise be lost; an identical repeat is harmless.
  */
-function notesList<T extends z.ZodType<{ node_id: string; caption: string }>>(item: T) {
+function notesList<T extends z.ZodType<{ node_id: string; caption?: string }>>(item: T) {
   return z.array(item).superRefine((notes, ctx) => {
-    const captionByNode = new Map<string, string>();
+    const captionByNode = new Map<string, string | undefined>();
     for (const [index, note] of notes.entries()) {
-      const first = captionByNode.get(note.node_id);
-      if (first === undefined) captionByNode.set(note.node_id, note.caption);
-      else if (first !== note.caption) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [index, 'caption'],
-          message: `notes gives "${note.node_id}" more than one caption — send one caption per node id.`,
-        });
+      if (!captionByNode.has(note.node_id)) {
+        captionByNode.set(note.node_id, note.caption);
+        continue;
       }
+      const first = captionByNode.get(note.node_id);
+      if (first === note.caption) continue;
+      const mixed = first === undefined || note.caption === undefined;
+      ctx.addIssue({
+        code: 'custom',
+        path: [index, mixed ? 'node_id' : 'caption'],
+        message: mixed
+          ? 'notes gives a node id both a caption and a remove entry — send one entry per node id.'
+          : `notes gives "${note.node_id}" more than one caption — send one caption per node id.`,
+      });
     }
   });
 }
@@ -1287,7 +1293,7 @@ const PresentResultNotePatchSchema = z.union([
  */
 export const PresentResultAuthorizableRepairSchema = PresentResultModelSchema.partial().extend({
   sections: sectionList(PresentResultSectionPatchSchema).optional().describe(REPAIR_SECTIONS_DESCRIPTION),
-  notes: z.array(PresentResultNotePatchSchema).min(1).optional().describe('Notes to add or change, keyed by node_id.'),
+  notes: notesList(PresentResultNotePatchSchema).min(1).optional().describe('Notes to add or change, keyed by node_id.'),
   is_update: z.boolean().optional().describe('Optional — a repair keeps the held draft\'s own value; the value sent here is not applied.'),
 }).strict();
 
