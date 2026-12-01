@@ -381,11 +381,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
         // A textless new label is a fault of the call as much as the schema's: one rejection names both.
         const rawSections = typeof input === 'object' && input !== null ? (input as { sections?: unknown }).sections : undefined;
-        const unkept = retainableSections
+        const unkept = retainableSections && !leaves.sectionTextLeaves
           ? unkeptSectionIndexes(rawSections, sectionBodyKeys(retainableSections, sess.presentResultRepairDraft.get()?.sections))
           : [];
         const unkeptFault = retainableSections && unkept.length > 0
-          ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, true, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
+          ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
           : [];
         const heldDraft = sess.presentResultRepairDraft.get();
         const rawNotes = typeof input === 'object' && input !== null ? (input as { notes?: unknown }).notes : undefined;

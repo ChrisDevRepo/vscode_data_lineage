@@ -1066,19 +1066,22 @@ function acceptedValues(detail: unknown): Map<string, string> {
 
 /** First accepted view node id carried in a rejection's `detail` facts, when any. */
 function acceptedNodeId(detail: unknown): string | undefined {
+  const isNodeIdPath = (path: unknown): boolean => typeof path === 'string' && /(?:^|\.)(?:add_|prune_)?node_ids?(?:\.\d+)?$/.test(path);
   const containers = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? [detail] : [];
   for (const item of containers) {
     if (!item || typeof item !== 'object') continue;
-    const routes = (item as { available_routes?: unknown[] }).available_routes;
-    if (Array.isArray(routes) && typeof routes[0] === 'string') return routes[0];
-    const checks = (item as { checks?: Array<{ available_routes?: unknown[] }> }).checks;
-    if (Array.isArray(checks)) {
-      const first = checks.find(entry => Array.isArray(entry?.available_routes) && typeof entry.available_routes[0] === 'string')?.available_routes?.[0];
-      if (typeof first === 'string') return first;
-    }
     const paths = (item as { paths?: Array<{ accepted_node_ids?: unknown[] }> }).paths;
     if (Array.isArray(paths)) {
       const first = paths.find(entry => Array.isArray(entry?.accepted_node_ids) && typeof entry.accepted_node_ids[0] === 'string')?.accepted_node_ids?.[0];
+      if (typeof first === 'string') return first;
+    }
+    const entry = item as { path?: unknown; available_routes?: unknown[] };
+    if (isNodeIdPath(entry.path) && Array.isArray(entry.available_routes) && typeof entry.available_routes[0] === 'string') {
+      return entry.available_routes[0];
+    }
+    const checks = (item as { checks?: Array<{ path?: unknown; available_routes?: unknown[] }> }).checks;
+    if (Array.isArray(checks)) {
+      const first = checks.find(check => isNodeIdPath(check?.path) && Array.isArray(check?.available_routes) && typeof check.available_routes[0] === 'string')?.available_routes?.[0];
       if (typeof first === 'string') return first;
     }
   }
@@ -1235,7 +1238,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       const row = table[fault.code];
       // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
       if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
-      if (fault.code === REJECTION_CODES.sectionTextRequired) return 'Add a "text" string property to each new section object in /sections (beside "label" and "node_ids"), or use an existing held label.';
+      if (fault.code === REJECTION_CODES.sectionTextRequired) return 'Add a "text" string property to each new section object in /sections (beside "label" and "node_ids").';
       // A list entry whose deletion repairs it: the entries the fault lines name go, and the list is sent empty when it accepts that.
       const entries = row?.deletable ? entryListOf(served, segments) : undefined;
       if (entries) {

@@ -93,7 +93,10 @@ export const REJECTION_CODES = {
   columnOutOfScope: 'column_out_of_scope',
   /** An evidence id in authored text names no captured SQL block (`handlers/presentResult.ts`). */
   evidenceIdUnknown: 'evidence_id_unknown',
-  /** `present_result` retry/update names new section label(s) without their own `text` body (`handlers/presentResult.ts`). */
+  /**
+   * `present_result` retry/update names new section label(s) without their own `text` body
+   * (`handlers/presentResult.ts`).
+   */
   sectionTextRequired: 'section_text_required',
   /**
    * The provider emitted the synthetic structured-output/terminal tool call with empty required

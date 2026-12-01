@@ -1039,7 +1039,7 @@ function recordToolOutcome(
   }
   calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status, closedByCallId: outcome.closedByCallId });
   trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.rejection.code, ...(outcome.traceStatus ? { status: outcome.traceStatus } : {}) });
-  return { resultText: rejectionText(outcome.rejection, { toolName: call.toolName, terminal: call.terminal, offered: call.offered, stepEnding: call.stepEnding }, priorState), status: 'error', artifact: outcome.rejection };
+  return { resultText: rejectionText(outcome.rejection, { toolName: call.toolName, terminal: call.terminal, offered: call.offered, alreadyRead: call.alreadyRead, stepEnding: call.stepEnding }, priorState), status: 'error', artifact: outcome.rejection };
 }
 
 /** Bounds and normalizes a provider-controlled call id for single-line log surfaces. */
