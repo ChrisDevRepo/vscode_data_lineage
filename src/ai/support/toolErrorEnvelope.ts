@@ -115,7 +115,7 @@ export const ISSUES = {
   invalid: {
     category: 'value',
     label: 'breaks the rule of this field',
-    correction: 'Send a value that meets the rule stated above.',
+    correction: 'Send a value that meets that rule.',
   },
   control_character: {
     category: 'value',
@@ -218,7 +218,7 @@ export const ISSUES = {
   question_closed: {
     ...ROUTE_FAULT,
     label: 'already visited or pruned; it cannot receive another investigation in this run',
-    correction: 'Delete each /questions entry named above; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
+    correction: 'Delete each /questions entry for such a node; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
   },
   prune_column_conflict: {
     ...ROUTE_FAULT,
@@ -238,7 +238,7 @@ export const ISSUES = {
   question_not_neighbor: {
     ...CHECKED_INPUT,
     label: 'not a neighbor of the focus',
-    correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>` for this focus; this node is not adjacent to it. Attach the question to the neighbor it is reached through, or remove the entry from /questions.',
+    correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>`. Attach the question to the neighbor it is reached through, or remove the entry from /questions.',
   },
   prune_absent: {
     ...CHECKED_INPUT,
