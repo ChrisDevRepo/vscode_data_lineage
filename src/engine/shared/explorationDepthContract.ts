@@ -25,10 +25,10 @@ export interface DepthSideValue {
  * border: its walk and scope preview cover everything the active filters and the graph's edges
  * admit that way. `levels` is in the caller's encoding of the full chain.
  */
-const depthSideSchema = (levels: z.ZodType<number | 'all'>): z.ZodType<DepthSideValue> => z.object({
+const depthSideSchema = (levels: z.ZodType<number | 'all'>, side: string): z.ZodType<DepthSideValue> => z.object({
   levels,
-  exactness: z.enum(['exact', 'approximate']),
-}).strict();
+  exactness: z.enum(['exact', 'approximate']).describe('"exact": the user stated this count, or the side is closed; a hard border. "approximate": your own estimate, no border.'),
+}).strict().describe(side);
 
 /** True when the two sides carry different verdicts (`levels` or `exactness`). */
 export function depthSidesDiffer(upstream: DepthSideValue, downstream: DepthSideValue): boolean {
@@ -58,8 +58,8 @@ export function directionFromDepth(depth: { upstream: DepthSideValue; downstream
  * `depth` names a level and an exactness for both `upstream` and `downstream`.
  */
 export const explorationDepthSelectionSchema = (levels: z.ZodType<number | 'all'>) => z.object({
-  upstream: depthSideSchema(levels),
-  downstream: depthSideSchema(levels),
+  upstream: depthSideSchema(levels, 'Sources: levels reach the objects that feed the origin.'),
+  downstream: depthSideSchema(levels, 'Consumers: levels reach the objects that read the origin.'),
 }).strict().superRefine((data, ctx) => {
   if (bothSidesClosed(data.upstream, data.downstream)) {
     ctx.addIssue({

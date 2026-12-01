@@ -42,9 +42,10 @@ export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | u
  */
 export function evaluateAlreadyStartedRule(hasLiveEngine: boolean, isRefining: boolean): InteractionRuleResult {
   if (!(hasLiveEngine && !isRefining)) return null;
+  const { label } = ISSUES[REJECTION_CODES.alreadyStarted];
   return makeRejection({
     code: REJECTION_CODES.alreadyStarted,
-    reason: 'An exploration is already running in this turn.',
+    reason: `${label.charAt(0).toUpperCase()}${label.slice(1)}.`,
     hint: 'Send lineage_submit_findings for the current object; each accepted finding serves the next queued object.',
     detail: { next_action: 'submit_findings' },
   });
@@ -61,7 +62,7 @@ export function evaluateParallelStartRule(
   if (priorStartRoundId === null || priorStartRoundId !== currentRoundId) return null;
   return makeRejection({
     code: REJECTION_CODES.parallelCallForbidden,
-    reason: 'lineage_start_exploration was already called in this reply.',
+    reason: `${ISSUES[REJECTION_CODES.parallelCallForbidden].label}.`,
   });
 }
 
