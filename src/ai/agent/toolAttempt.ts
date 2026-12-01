@@ -954,6 +954,12 @@ function callRejectionPending(priorState?: ToolPhaseAttemptState): boolean {
   return previousReplyRejections(priorState).some(rejection => rejection.callId !== '');
 }
 
+/** The step-ending tool whose call the previous reply's rejection left pending, when one did: a rejected read is answered in prose, a rejected ending call is repaired. */
+function pendingRejectedEndingTool(priorState: ToolPhaseAttemptState | undefined, stepEndingTools: ReadonlySet<string>): string | undefined {
+  const pending = previousReplyRejections(priorState).filter(rejection => rejection.callId !== '' && stepEndingTools.has(rejection.toolName));
+  return pending[pending.length - 1]?.toolName;
+}
+
 /** The sorted issue codes of a rejection's faults. */
 const issueCodes = (errors: readonly ToolError[]): string[] => [...new Set(errors.map(({ code }) => code))].sort();
 
@@ -1511,8 +1517,11 @@ async function executeToolGenerationAttempt(
     throw new Error(`Single-generation model-port contract violated: completed generation recorded ${providerCalls} provider calls.`);
   }
 
-  const missingRequiredTool = input.requiredTerminalTool !== undefined
-    && generated.toolCalls.length === 0;
+  // A no-call reply is a nudge to call the step's required tool, or, on a step with none, the step-ending tool whose rejected call is pending.
+  const nudgedTool = generated.toolCalls.length > 0
+    ? undefined
+    : input.requiredTerminalTool ?? (generated.text.trim().length > 0 ? pendingRejectedEndingTool(input.priorState, input.stepEndingTools) : undefined);
+  const missingRequiredTool = nudgedTool !== undefined;
   if (!streamText && generated.toolCalls.length === 0 && generated.text && !missingRequiredTool) {
     input.sink.stream(generated.text);
   }
@@ -1543,15 +1552,15 @@ async function executeToolGenerationAttempt(
     messages.push(transcriptTurn(generated.message, generated.toolCalls), ...toolMessages);
   }
 
-  if (generated.toolCalls.length === 0 && input.requiredTerminalTool) {
+  if (nudgedTool !== undefined) {
     const synthesized = emitSynthesizedRejection(input, rejections, {
-      toolName: input.requiredTerminalTool,
+      toolName: nudgedTool,
       emptyGeneration: generated.text.trim().length === 0,
       emptyCode: REJECTION_CODES.emptyGeneration,
       nonEmptyCode: REJECTION_CODES.missingRequiredToolCall,
       emptyReason: 'The reply carried no text and no call.',
       nonEmptyReason: 'The reply carried no call; its prose is discarded.',
-      hint: `Call ${input.requiredTerminalTool} now, with its content as arguments.`,
+      hint: `Call ${nudgedTool} now, with its content as arguments.`,
       attempted: generated.message,
     });
     messages.push(...synthesized);
@@ -1584,7 +1593,7 @@ async function executeToolGenerationAttempt(
       ? 'reroute'
       : phaseComplete
         ? 'phase_complete'
-        : generated.toolCalls.length === 0 && !input.requiredTerminalTool && !emptyOptionalGeneration
+        : generated.toolCalls.length === 0 && nudgedTool === undefined && !emptyOptionalGeneration
           ? 'final'
           : 'continue';
 
