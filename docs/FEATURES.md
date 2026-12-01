@@ -286,6 +286,8 @@ Database import only; see [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md).
 | `analysis.islandMaxSize` | 500 (2–1000) | Largest connected group reported as an island; lower it to list only small isolated groups. |
 | `analysis.longestPathMinNodes` | 5 (2–50) | Objects a chain needs to appear in longest-path analysis. |
 
+The `analysis.*` settings apply to the sidebar's filtered graph, in the sidebar and in the AI's pattern detection.
+
 #### AI
 
 | Setting | Default | Detail |

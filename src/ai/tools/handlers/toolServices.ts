@@ -49,7 +49,7 @@ export interface ToolServices {
   /** Logs the tool call to the hop log and channel, then returns the result (standard path). */
   logAndReturn(toolName: ToolName, data: object, input?: unknown): string;
   /** Materializes the session's partial filter into a fully-defaulted one for the engine. */
-  buildActiveFilter(sess: AiSession): SerializedFilterState;
+  buildActiveFilter(sess: AiSession): SerializedFilterState | null;
   /** Wraps a thrown error as an `internal_error` result; `present_result` counts the failure. */
   toolError(toolName: string, err: unknown): string;
 }

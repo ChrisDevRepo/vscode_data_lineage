@@ -4,7 +4,8 @@
  * `src/ai/tools/tools.ts` needs it without opening a new `src/ai -> src/engine` coupling the
  * architecture gates forbid. `src/engine/modelFilters.ts` re-exports it.
  */
-import type { DatabaseModel, LineageNode } from '../types';
+import { OBJECT_TYPES, type DatabaseModel, type LineageNode, type ObjectType } from '../types';
+import { computeSchemas } from './modelSchemas';
 import type { SerializedFilterState } from './bridgeContract';
 import { compileExclusionMatcher, schemaKey } from '../../utils/sql';
 
@@ -100,6 +101,18 @@ function attributeAdmits(activeFilter: SerializedFilterState, onInvalidPattern?:
   const isExcluded = compileExclusionMatcher(activeFilter.exclusionPatterns ?? [], onInvalidPattern);
   const externalAdmits = externalRefAdmits(activeFilter.showExternalRefs, new Set(activeFilter.externalRefTypes));
   return n => types.has(n.type) && externalAdmits(n) && !isExcluded?.(n);
+}
+
+/**
+ * The schemas the model lists and the object types the user's selection leaves out. An empty
+ * selection leaves out all of them, as the toolbar then shows nothing.
+ */
+export function filterExclusions(model: DatabaseModel, activeFilter: SerializedFilterState): { schemas: string[]; types: ObjectType[] } {
+  const selectedSchemas = new Set(activeFilter.schemas.map(s => schemaKey(s, model.identifierCaseSensitive)));
+  return {
+    schemas: computeSchemas(model.nodes, model.identifierCaseSensitive).map(s => s.name).filter(s => !selectedSchemas.has(schemaKey(s, model.identifierCaseSensitive))),
+    types: OBJECT_TYPES.filter(t => !activeFilter.types.includes(t)),
+  };
 }
 
 /**

@@ -9,7 +9,7 @@ import { bidirectional } from 'graphology-shortest-path/unweighted';
 import { bfsFromNode } from 'graphology-traversal';
 import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
 import type { ColumnStore } from '../../engine/columnStore';
-import { computeSchemas } from '../../engine/shared/modelSchemas';
+import { filterExclusions } from '../../engine/shared/modelFilters';
 import { bothSidesClosed, directionFromDepth, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import { buildHopFocusNode, buildUnrelatedMap, notInModel } from '../tools/tools';
@@ -480,16 +480,11 @@ export class NavigationEngine {
     this.userSchemas = new Set(schemas);
     this.sessionAllowedSchemas = new Set(schemas);
 
-    const ALL_OBJECT_TYPES = ['table', 'view', 'procedure', 'function', 'external'] as const;
-    const guiActiveTypes = config.activeFilter?.types?.map(t => t.toLowerCase()) ?? [];
-    if (guiActiveTypes.length > 0) {
-      this.guiHiddenTypes = new Set(ALL_OBJECT_TYPES.filter(t => !guiActiveTypes.includes(t)));
-    }
-
-    if (schemas.length > 0) {
+    if (config.activeFilter) {
       // Only the schemas the GUI lists can be filtered out; a cross-database or file external node has no schema.
-      const listedSchemas = computeSchemas(model.nodes, model.identifierCaseSensitive).map(s => this.identifierKey(s.name));
-      this.guiHiddenSchemas = new Set(listedSchemas.filter(s => !schemas.includes(s)));
+      const hidden = filterExclusions(model, config.activeFilter);
+      this.guiHiddenTypes = new Set(hidden.types);
+      this.guiHiddenSchemas = new Set(hidden.schemas.map(s => this.identifierKey(s)));
     }
 
     let invalidPatterns = 0;

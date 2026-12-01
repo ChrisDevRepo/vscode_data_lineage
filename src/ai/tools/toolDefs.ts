@@ -85,7 +85,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_detect_graph_patterns', inputSchema: DetectGraphPatternsInputSchema, effect: 'read',
-    modelDescription: 'Analyzes the entire graph for specific structural patterns such as hubs, islands, orphans, longest paths, cycles, or external references.',
+    modelDescription: 'Analyzes the graph the user sees, under the current filter and sidebar thresholds, for structural patterns such as hubs, islands, orphans, longest paths, cycles, or external references.',
     progressLabel: 'Detecting graph patterns…',
   },
   {

@@ -1036,7 +1036,7 @@ export const GetObjectDetailInputSchema = z.object({
 export const DetectGraphPatternsInputSchema = z.object({
   type: z.enum(['hubs', 'islands', 'orphans', 'longest-path', 'cycles', 'external-refs']).describe('Structural graph pattern to detect.'),
   min_degree: z.number().optional().describe('Minimum node degree for hub detection.'),
-  max_size: z.number().optional().describe('Maximum number of pattern results to return.'),
+  max_size: z.number().optional().describe('Largest island size to report.'),
 }).strict();
 
 /** `lineage_search_ddl` input. */

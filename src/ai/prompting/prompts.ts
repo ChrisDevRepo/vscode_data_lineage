@@ -60,9 +60,9 @@ export interface GeneralPromptContext {
  */
 export function buildGeneralSystemPrompt(ctx: GeneralPromptContext): string {
   const { dbPlatform, filterSchemas, totalSchemaCount, visibleNodes, totalNodes, filterHides, screen } = ctx;
-  const isFiltered = filterSchemas.length > 0 && filterSchemas.length < totalSchemaCount;
+  const isFiltered = filterSchemas.length < totalSchemaCount;
   const schemasLine = isFiltered
-    ? `- Schemas: ${filterSchemas.join(', ')} (${filterSchemas.length} of ${totalSchemaCount} schemas)`
+    ? `- Schemas: ${filterSchemas.join(', ') || 'None'} (${filterSchemas.length} of ${totalSchemaCount} schemas)`
     : `- Schemas: All (${totalSchemaCount} schemas)`;
 
   return [

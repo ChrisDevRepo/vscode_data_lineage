@@ -364,11 +364,11 @@ export async function searchObjects(
   const resolvedIds = (inScopeRows.length > 0 ? inScopeRows : exactNameRows).map(r => String((r as Record<string, unknown>).id));
 
   const visibleNodeCount = countVisibleNodes(model, activeFilter);
-  const filterContext = visibleNodeCount < model.nodes.length ? {
-    active_schemas: activeFilter?.schemas?.length ? activeFilter.schemas : null,
-    active_types: activeFilter?.types?.length ? activeFilter.types : null,
-    focus_schemas: activeFilter?.focusSchemas?.length ? activeFilter.focusSchemas : null,
-    hide_isolated: activeFilter?.hideIsolated ?? false,
+  const filterContext = activeFilter && visibleNodeCount < model.nodes.length ? {
+    active_schemas: activeFilter.schemas,
+    active_types: activeFilter.types,
+    focus_schemas: activeFilter.focusSchemas?.length ? activeFilter.focusSchemas : null,
+    hide_isolated: activeFilter.hideIsolated ?? false,
     visible_node_count: visibleNodeCount,
     total_node_count: model.nodes.length,
     all_schemas: [...new Set(model.nodes.map(n => n.schema))],

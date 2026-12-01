@@ -187,15 +187,17 @@ export function presentNeighbor(
  */
 export function presentFilter(filter: SerializedFilterState): Record<string, unknown> {
   const bookmarkCount = filter.allowlistNodeIds?.length;
-  return strip({
-    schemas:           filter.schemas.length > 0 ? filter.schemas : undefined,
-    types:             filter.types.length > 0 ? filter.types : undefined,
-    searchTerm:        filter.searchTerm        || undefined,
-    hideIsolated:      filter.hideIsolated       || undefined,
-    focusSchemas:      filter.focusSchemas?.length > 0 ? filter.focusSchemas : undefined,
-    showExternalRefs:  filter.showExternalRefs   || undefined,
-    externalRefTypes:  filter.externalRefTypes?.length > 0 ? filter.externalRefTypes : undefined,
-    exclusionPatterns: filter.exclusionPatterns?.length ? filter.exclusionPatterns : undefined,
-    bookmark_nodes:    bookmarkCount && bookmarkCount > 0 ? bookmarkCount : undefined,
-  });
+  return {
+    schemas:           filter.schemas,
+    types:             filter.types,
+    ...strip({
+      searchTerm:        filter.searchTerm        || undefined,
+      hideIsolated:      filter.hideIsolated       || undefined,
+      focusSchemas:      filter.focusSchemas?.length > 0 ? filter.focusSchemas : undefined,
+      showExternalRefs:  filter.showExternalRefs   || undefined,
+      externalRefTypes:  filter.externalRefTypes?.length > 0 ? filter.externalRefTypes : undefined,
+      exclusionPatterns: filter.exclusionPatterns?.length ? filter.exclusionPatterns : undefined,
+      bookmark_nodes:    bookmarkCount && bookmarkCount > 0 ? bookmarkCount : undefined,
+    }),
+  };
 }

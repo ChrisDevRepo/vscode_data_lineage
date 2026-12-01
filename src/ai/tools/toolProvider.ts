@@ -184,18 +184,8 @@ class ToolHandler implements ToolServices {
     return json;
   }
 
-  public buildActiveFilter(sess: AiSession): SerializedFilterState {
-    const filter: Partial<SerializedFilterState> = sess.filter ?? {};
-    return {
-      schemas: filter.schemas || [],
-      types: filter.types || [],
-      searchTerm: filter.searchTerm || '',
-      hideIsolated: !!filter.hideIsolated,
-      focusSchemas: filter.focusSchemas || [],
-      showExternalRefs: !!filter.showExternalRefs,
-      externalRefTypes: filter.externalRefTypes || [],
-      exclusionPatterns: filter.exclusionPatterns || [],
-    };
+  public buildActiveFilter(sess: AiSession): SerializedFilterState | null {
+    return sess.filter;
   }
 
   public toolError(toolName: string, err: unknown): string {

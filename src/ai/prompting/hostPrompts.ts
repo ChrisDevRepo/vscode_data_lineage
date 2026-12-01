@@ -14,8 +14,8 @@ import {
   type GeneralPromptContext,
   type PromptPhase,
 } from './prompts';
-import { OBJECT_TYPES, UNKNOWN_DB_PLATFORM, type DatabaseModel } from '../../engine/types';
-import { countVisibleNodes, userFilterAdmits } from '../../engine/shared/modelFilters';
+import { UNKNOWN_DB_PLATFORM, type DatabaseModel } from '../../engine/types';
+import { countVisibleNodes, filterExclusions, userFilterAdmits } from '../../engine/shared/modelFilters';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import type { AiGateRefine } from '../../engine/shared/bridgeContract';
 import { describeScreen } from '../tools/screenStatePresenter';
@@ -56,13 +56,13 @@ export function deriveStagePromptContext(
   if (!model) {
     return { dbPlatform: UNKNOWN_DB_PLATFORM, filterSchemas: [], totalSchemaCount: 0, visibleNodes: 0, totalNodes: 0, ...(screen ? { screen } : {}) };
   }
-  const filterSchemas = filter?.schemas ?? [];
+  const filterSchemas = filter ? filter.schemas : model.schemas.map((s) => s.name);
   const totalNodes = model.nodes.length;
   const visibleNodes = countVisibleNodes(model, filter);
   const admits = filter ? userFilterAdmits(model, filter) : null;
   const filterHides = filter && admits && model.nodes.some((n) => !admits(n))
     ? {
-      types: filter.types?.length ? OBJECT_TYPES.filter((t) => !filter.types.includes(t)) : [],
+      types: filterExclusions(model, filter).types,
       namePatterns: filter.exclusionPatterns ?? [],
     }
     : undefined;

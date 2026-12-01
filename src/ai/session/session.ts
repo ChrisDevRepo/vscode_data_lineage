@@ -32,7 +32,7 @@ export interface PendingExplorationProposal {
   /** Gate-locked mission-type classification carried with the proposal. */
   readonly classification: ClassificationValue;
   /** Serialized user filter snapshot the proposal's scope was computed against. */
-  readonly activeFilter: SerializedFilterState;
+  readonly activeFilter: SerializedFilterState | null;
   /** Post-filter scope snapshot rendered at the approval gate. */
   readonly summary: ScopeSummary;
   /** The discovery-to-hop handoff memo composed for this exact revision; absent until attached. */
