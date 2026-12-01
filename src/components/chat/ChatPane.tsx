@@ -134,6 +134,9 @@ export function ComposerControls() {
     })),
   })).filter(group => group.models.length > 0), [state.models]);
   const models = useMemo(() => groups.flatMap(group => group.models), [groups]);
+  // A VS Code model's requests drop reasoning_effort (stable vscode.lm has no request configuration).
+  const selectedGroup = state.models.find(model => model.id === state.selectedModelId)?.group;
+  const effortUnavailable = selectedGroup !== undefined && selectedGroup !== 'api-key';
   if (modelsMissing(state)) {
     const isLm = state.provider === 'vscode-lm';
     return (
@@ -156,7 +159,9 @@ export function ComposerControls() {
     >
       <div className="flex min-w-0 flex-wrap items-center">
         <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" />
-        <ModelSelector.Effort label="Reasoning effort" className="border-0 px-1 py-0" />
+        {effortUnavailable
+          ? <span data-slot="model-selector-effort-unavailable" aria-disabled="true" className="text-muted-foreground px-1 text-xs opacity-50">Effort: API key models only</span>
+          : <ModelSelector.Effort label="Reasoning effort" className="border-0 px-1 py-0" />}
       </div>
       <ModelSelector.Content>
         <ModelSelector.List>

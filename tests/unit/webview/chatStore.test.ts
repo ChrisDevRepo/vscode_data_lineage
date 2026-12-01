@@ -85,7 +85,7 @@ describe('chatReducer — turn events to messages', () => {
 
 describe('chatReducer — host state and history', () => {
   it('takes models, selection, effort and turn id from chat.state', () => {
-    const models = [{ id: 'm1', name: 'Local', supportsReasoningEffort: ['low', 'high'] }];
+    const models = [{ id: 'm1', name: 'Local', group: 'api-key' as const, supportsReasoningEffort: ['low', 'high'] }];
     const state = chatReducer(initialChatState, {
       type: 'host-state', models, selectedModelId: 'm1', effort: 'low', turnId: 't9', followups: [],
     });

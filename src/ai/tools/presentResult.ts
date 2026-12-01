@@ -374,19 +374,32 @@ export function unkeptSectionIndexes(rawSections: unknown, bodies: ReadonlySet<s
 export const sectionBodyKeys = (...lists: ReadonlyArray<ReadonlyArray<{ label: string; text?: string }> | undefined>): Set<string> =>
   new Set(lists.flatMap(list => list ?? []).filter(sec => sec.text).map(sectionKey));
 
+/** The indexes of the `remove` entries of a keyed list whose key (by `keyOf`) is not in `known`. */
+function unknownRemoves(raw: unknown, keyOf: (entry: Record<string, unknown>) => string | undefined, known: ReadonlySet<string>): number[] {
+  return Array.isArray(raw)
+    ? raw.flatMap((entry, index) => {
+      const key = typeof entry === 'object' && entry !== null && !Array.isArray(entry) && entry.remove === true ? keyOf(entry) : undefined;
+      return key !== undefined && !known.has(key) ? [index] : [];
+    })
+    : [];
+}
+
 /**
  * The indexes of the `remove` entries that name no section of `known` (the committed report's and
- * the held draft's): the keyed merge ignores them, so the call names them instead.
+ * the held draft's): the call names them, not the merge, which would ignore them.
  */
 export function unknownRemoveIndexes(rawSections: unknown, ...known: ReadonlyArray<ReadonlyArray<{ label: string }> | undefined>): number[] {
   const keys = new Set(known.flatMap(list => list ?? []).map(sectionKey));
-  return Array.isArray(rawSections)
-    ? rawSections.flatMap((sec, index) => (
-      typeof sec === 'object' && sec !== null && !Array.isArray(sec) && sec.remove === true && typeof sec.label === 'string' && !keys.has(sectionKey(sec))
-        ? [index]
-        : []
-    ))
-    : [];
+  return unknownRemoves(rawSections, entry => (typeof entry.label === 'string' ? sectionKey({ label: entry.label }) : undefined), keys);
+}
+
+/** The indexes of the `remove` entries that name no note of the held draft. */
+export function unknownNoteRemoveIndexes(rawNotes: unknown, held: readonly PresentNote[] | undefined, identifierCaseSensitive: boolean): number[] {
+  return unknownRemoves(
+    rawNotes,
+    entry => (typeof entry.node_id === 'string' ? noteKey({ node_id: entry.node_id }, identifierCaseSensitive) : undefined),
+    new Set((held ?? []).map(note => noteKey(note, identifierCaseSensitive))),
+  );
 }
 
 /**
@@ -567,7 +580,13 @@ export function mergePresentResultRepairPatch(
         return index < 0 ? Number.MAX_SAFE_INTEGER : index;
       };
       const patched = value as PresentSectionPatch[];
-      const kept: Array<PresentSection & { remove?: true }> = RepairDraftStore.mergeByKey<PresentSection>(draft.sections ?? [], patched, sectionKey);
+      // A removal held for the ACK ends when the call re-adds its label.
+      const readded = new Set(patched.filter(entry => !('remove' in entry && entry.remove === true)).map(sectionKey));
+      const held = (draft.sections ?? []).map(section => {
+        const { remove: _ended, ...rest } = section as PresentSection & { remove?: true };
+        return readded.has(sectionKey(section)) ? rest : section;
+      });
+      const kept: Array<PresentSection & { remove?: true }> = RepairDraftStore.mergeByKey<PresentSection>(held, patched, sectionKey);
       const merged = [
         ...kept,
         ...(committedKept ? patched.flatMap(entry => ('remove' in entry && entry.remove === true ? [{ label: entry.label, node_ids: [], text: '', remove: true as const }] : [])) : []),
