@@ -276,6 +276,10 @@ export const ISSUES = {
     category: 'value',
     label: 'name no captured SQL block',
   },
+  [REJECTION_CODES.sectionTextRequired]: {
+    category: 'value',
+    label: 'names a new section label without text',
+  },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
     label: 'required call arrived with empty arguments',
@@ -889,10 +893,11 @@ function answerHomes(root: JsonSchemaShape | undefined): string[] {
 
 /**
  * Feedback 2, the read tool that returns facts a check holds but the reply lacks, when the step
- * offers it: the node ids on screen (when a check accepts ids), the columns of the focus's neighbors.
+ * offers it and its zero-arg read is not already visible in context: the node ids on screen (when
+ * a check accepts ids), the columns of the focus's neighbors.
  */
 function factReaders(detail: unknown, context: FeedbackContext): string[] {
-  const offered = (tool: string) => context.offered?.includes(tool) === true;
+  const offered = (tool: string) => context.offered?.includes(tool) === true && !context.alreadyRead?.includes(tool);
   const paths = detail && typeof detail === 'object' && !Array.isArray(detail) ? (detail as { paths?: Array<{ accepted_node_ids?: unknown }> }).paths : undefined;
   const checks = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? (detail as { checks?: unknown[] }).checks : undefined;
   return [
@@ -912,6 +917,8 @@ export interface FeedbackContext {
   readonly terminal?: { readonly tool: string; readonly schema: () => z.ZodType | undefined };
   /** The names of the tools the step offers. */
   readonly offered?: readonly string[];
+  /** Offered tool names whose default zero-arg read observation is already visible in context. */
+  readonly alreadyRead?: readonly string[];
   /** Whether the rejected tool's call ends the step (the tool policy of its stage). */
   readonly endsStep: boolean;
 }
@@ -1057,6 +1064,27 @@ function acceptedValues(detail: unknown): Map<string, string> {
   return entries;
 }
 
+/** First accepted view node id carried in a rejection's `detail` facts, when any. */
+function acceptedNodeId(detail: unknown): string | undefined {
+  const containers = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? [detail] : [];
+  for (const item of containers) {
+    if (!item || typeof item !== 'object') continue;
+    const routes = (item as { available_routes?: unknown[] }).available_routes;
+    if (Array.isArray(routes) && typeof routes[0] === 'string') return routes[0];
+    const checks = (item as { checks?: Array<{ available_routes?: unknown[] }> }).checks;
+    if (Array.isArray(checks)) {
+      const first = checks.find(entry => Array.isArray(entry?.available_routes) && typeof entry.available_routes[0] === 'string')?.available_routes?.[0];
+      if (typeof first === 'string') return first;
+    }
+    const paths = (item as { paths?: Array<{ accepted_node_ids?: unknown[] }> }).paths;
+    if (Array.isArray(paths)) {
+      const first = paths.find(entry => Array.isArray(entry?.accepted_node_ids) && typeof entry.accepted_node_ids[0] === 'string')?.accepted_node_ids?.[0];
+      if (typeof first === 'string') return first;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Feedback 3, the example: a value the check facts accept at the first faulted pointer, the
  * object an unknown key was sent in or the field a keyword failed (never a sent value); for a
@@ -1087,6 +1115,10 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
       const id = values?.[0];
       if (id !== undefined) return [EVIDENCE_ID_TEXT.example(jsonPointer(segments), id)];
       continue;
+    }
+    if (code === REJECTION_CODES.sectionTextRequired) {
+      const id = values?.[0] ?? acceptedNodeId(rejection.detail);
+      return [`Example for /sections: \`[{"label": "<section label>", "node_ids": ${JSON.stringify(id ? [id] : [])}, "text": "<section prose>"}]\`.`];
     }
     if (code === 'control_character') return [controlCharacterExample(jsonPointer(segments))];
     // A list that accepts no entry at all and whose every sent entry is faulted for deletion: `[]` is the example no check fact needs.
@@ -1203,6 +1235,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       const row = table[fault.code];
       // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
       if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
+      if (fault.code === REJECTION_CODES.sectionTextRequired) return 'Add a "text" string property to each new section object in /sections (beside "label" and "node_ids"), or use an existing held label.';
       // A list entry whose deletion repairs it: the entries the fault lines name go, and the list is sent empty when it accepts that.
       const entries = row?.deletable ? entryListOf(served, segments) : undefined;
       if (entries) {

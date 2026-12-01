@@ -677,12 +677,16 @@ function withHeldDraftDetail(
  * What a rejection's feedback reads of the step: the tool the step requires, with its served schema
  * (absent when the step names none), the tools it offers and the tools whose call ends it.
  */
-function feedbackStep(input: Pick<ToolGenerationAttemptInput, 'requiredTerminalTool' | 'registry' | 'stepEndingTools'>): Pick<RejectedCall, 'terminal' | 'offered' | 'stepEnding'> {
+function feedbackStep(
+  input: Pick<ToolGenerationAttemptInput, 'requiredTerminalTool' | 'registry' | 'stepEndingTools'>,
+  alreadyRead?: readonly string[],
+): Pick<RejectedCall, 'terminal' | 'offered' | 'stepEnding' | 'alreadyRead'> {
   const tool = input.requiredTerminalTool;
   return {
     terminal: tool ? { tool, schema: () => input.registry.get(tool)?.inputSchema } : undefined,
     offered: offeredToolNames(input.registry),
     stepEnding: input.stepEndingTools,
+    ...(alreadyRead && alreadyRead.length > 0 ? { alreadyRead } : {}),
   };
 }
 
@@ -788,6 +792,8 @@ interface RejectedCall {
   readonly terminal?: FeedbackContext['terminal'];
   /** The names of the tools the step offers. */
   readonly offered?: FeedbackContext['offered'];
+  /** Offered tool names whose default zero-arg read observation is already visible in context. */
+  readonly alreadyRead?: FeedbackContext['alreadyRead'];
   /** The tools whose accepted call ends the step. */
   readonly stepEnding: ReadonlySet<string>;
   /** The reply made no call: `toolName` is the tool it should have called, so every offered tool is listed. */
@@ -825,7 +831,7 @@ function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?
   const stated = [...faults, ...hint, ...after].join('\n');
   const added = (lines: readonly string[]) => lines.filter(line => !stated.includes(line));
   // The tools to call instead: a rejected call's tool is not among them; a reply with no call rejected none.
-  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), endsStep: call.stepEnding.has(call.toolName) };
+  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
   const second = [
     ...faults,
     ...added(checkFacts(rejection.detail)),
@@ -1172,6 +1178,7 @@ function emitSynthesizedRejection(
   input: Pick<ToolGenerationAttemptInput, 'debugLog' | 'phase' | 'traceSyntheticRejection' | 'priorState' | 'registry' | 'requiredTerminalTool' | 'stepEndingTools'>,
   rejections: ToolAttemptRejection[],
   spec: SynthesizedRejectionSpec,
+  alreadyRead?: readonly string[],
 ): SynthesizedRejectionMessages {
   const rejection: ToolAttemptRejection = {
     callId: '',
@@ -1197,7 +1204,7 @@ function emitSynthesizedRejection(
   // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
   const note = modelUserMessage(rejectionText(
     makeRejection({ code: rejection.code, reason: rejection.reason, hint: spec.hint }),
-    { toolName: rejection.toolName, noCall: true, ...feedbackStep(input) },
+    { toolName: rejection.toolName, noCall: true, ...feedbackStep(input, alreadyRead) },
     !spec.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState,
   ));
   return hasAttemptedTurn ? [spec.attempted, note] : [note];
@@ -1212,18 +1219,22 @@ interface ToolCallDispatchLoopInput {
   /** One provider generation's ordered tool calls, dispatched in this same order. */
   readonly toolCalls: readonly GeneratedToolCall[];
   /**
-   * Earlier entries win on a duplicate key, mirroring the
-   * `[...priorObservations, ...observations].find(...)` scan order: earlier-attempt observations
-   * seed first, then this batch's own accepted reads fold in as they are recorded, and a key
-   * already present is never overwritten.
+   * Latest reusable observation per key; visible results win over evicted ones so any
+   * `duplicate_read` notice cites a call id still present in the context.
    */
   readonly reusableObservations: Map<string, ToolAttemptObservation>;
   /**
-   * Keys already answered by an earlier generation: a resend of one of these is the model asking
-   * again for a result it holds, and is answered with a `duplicate_read` envelope instead of a
-   * silent replay it cannot see. Same-batch siblings stay silently reused.
+   * Keys whose accepted observation's `ToolMessage` is currently visible in `input.messages`:
+   * repeating one is answered with a `duplicate_read` envelope instead of a silent replay.
    */
   readonly priorObservationKeys: ReadonlySet<string>;
+  /**
+   * Keys whose prior accepted observation was trimmed out of `input.messages` (`retryContext`):
+   * re-calling one re-serves its cached observation as progress without re-running the registry.
+   */
+  readonly evictedPriorKeys: Set<string>;
+  /** Offered zero-arg read tools already present in `priorObservationKeys`. */
+  readonly alreadyRead: readonly string[];
   /**
    * Observation tokens already held for this phase/hop, before this batch's own accepted reads. An
    * accepted body is stored whole or not at all, so this running total is what each candidate is
@@ -1262,7 +1273,8 @@ interface ToolCallDispatchLoopResult {
  * exit leaving siblings unanswered; the caller then appends no message group.
  */
 async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<ToolCallDispatchLoopResult> {
-  const { model, input, toolCalls, reusableObservations, priorObservationKeys } = loop;
+  const { model, input, toolCalls, reusableObservations, priorObservationKeys, evictedPriorKeys, alreadyRead } = loop;
+  const feedback = feedbackStep(input, alreadyRead);
   const calls: ToolAttemptCall[] = [];
   const observations: ToolAttemptObservation[] = [];
   const rejections: ToolAttemptRejection[] = [];
@@ -1279,7 +1291,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
 
   for (const emitted of toolCalls) {
     const call = checkToolCallNotation(emitted);
-    const feedbackCall = { ...call, ...feedbackStep(input) };
+    const feedbackCall = { ...call, ...feedback };
     if (input.signal?.aborted) {
       cancelled = true;
       break;
@@ -1334,7 +1346,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
         data = { ...data, correction: { ...data.correction, unsent: handled.unsent } };
       }
       data = withHeldDraftDetail(data, call.toolName, input.presentResultRepairDraftContext);
-      const outcome = recordToolOutcome({ ...call, schema, ...feedbackStep(input) }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
+      const outcome = recordToolOutcome({ ...call, schema, ...feedback }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
       const rejection = outcome.rejection!;
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       input.debugLog?.(
@@ -1356,9 +1368,9 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       : undefined;
     const reused = reusableKey ? reusableObservations.get(reusableKey) : undefined;
     if (reused) {
-      input.onToolResult?.(call.toolName, call.input, false, reused.result);
       if (reusableKey && priorObservationKeys.has(reusableKey)) {
-        const outcome = recordToolOutcome({ ...call, ...feedbackStep(input) }, {
+        input.onToolResult?.(call.toolName, call.input, false, reused.result);
+        const outcome = recordToolOutcome(feedbackCall, {
           status: 'rejected',
           code: REJECTION_CODES.duplicateRead,
           message: `This call repeats an accepted ${call.toolName} call; its result is already in the observations under callId ${reused.callId}.`,
@@ -1370,10 +1382,14 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
           `repeats accepted callId ${reused.callId}`);
         continue;
       }
-      const outcome = recordToolOutcome({ ...call, ...feedbackStep(input) }, {
+      const evicted = Boolean(reusableKey && evictedPriorKeys.delete(reusableKey));
+      input.onToolResult?.(call.toolName, call.input, evicted && Boolean(reused.refused), reused.result);
+      const outcome = recordToolOutcome(feedbackCall, {
         status: 'executed',
-        detail: { result: reused.result, observe: false },
-      }, calls, observations, rejections);
+        detail: evicted
+          ? { result: reused.result, observe: true, ...(reused.refused ? { refused: true } : {}), input: call.input, acceptedCallKey: reusableKey }
+          : { result: reused.result, observe: false },
+      }, calls, observations, rejections, undefined, evicted ? input.priorState : undefined);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       input.debugLog?.(`[AI] tool-result-reused phase=${safeLogIdentifier(input.phase, 'unknown')} tool=${safeLogIdentifier(call.toolName, 'unknown')} callId=${safeCallId(call.callId)}`);
       continue;
@@ -1401,7 +1417,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     if (resultRejection) {
       input.onToolResult?.(call.toolName, call.input, true, resultText);
       const data = withHeldDraftDetail(resultRejection, call.toolName, input.presentResultRepairDraftContext);
-      const outcome = recordToolOutcome({ ...call, schema: () => definition?.inputSchema, ...feedbackStep(input) }, data, calls, observations, rejections, undefined, input.priorState);
+      const outcome = recordToolOutcome({ ...call, schema: () => definition?.inputSchema, ...feedback }, data, calls, observations, rejections, undefined, input.priorState);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       if (classifyRejectionCode(outcome.rejection!.code) === 'backend_fault') closedBy = { callId: call.callId, toolName: call.toolName, accepted: false };
     } else {
@@ -1431,7 +1447,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       }
       input.onToolResult?.(call.toolName, call.input, refused && !controlSuccess, storedResult);
       const outcome = recordToolOutcome(
-        { ...call, ...feedbackStep(input) },
+        feedbackCall,
         {
           status: 'executed',
           detail: {
@@ -1526,16 +1542,31 @@ async function executeToolGenerationAttempt(
     input.sink.stream(generated.text);
   }
 
+  const visibleToolCallIds = new Set(
+    input.messages.flatMap(message => (ToolMessage.isInstance(message) && message.tool_call_id ? [message.tool_call_id] : [])),
+  );
   const reusableObservations = new Map<string, ToolAttemptObservation>();
   const priorObservationKeys = new Set<string>();
+  const evictedPriorKeys = new Set<string>();
   let heldObservationTokens = 0;
   for (const observation of input.priorObservations ?? []) {
-    heldObservationTokens += await model.getNumTokens(observation.result);
     const key = observation.acceptedCallKey;
-    if (key === undefined || reusableObservations.has(key)) continue;
-    reusableObservations.set(key, observation);
-    priorObservationKeys.add(key);
+    if (key === undefined || !reusableObservations.has(key)) {
+      heldObservationTokens += await model.getNumTokens(observation.result);
+    }
+    if (key === undefined) continue;
+    const visible = visibleToolCallIds.has(observation.callId);
+    if (!reusableObservations.has(key)) {
+      reusableObservations.set(key, observation);
+      if (visible) priorObservationKeys.add(key);
+      else evictedPriorKeys.add(key);
+    } else if (visible) {
+      reusableObservations.set(key, observation);
+      priorObservationKeys.add(key);
+      evictedPriorKeys.delete(key);
+    }
   }
+  const alreadyRead = offeredToolNames(input.registry).filter(name => priorObservationKeys.has(acceptedCallKey(name, {})));
 
   const batch = await dispatchToolCallBatch({
     model,
@@ -1543,6 +1574,8 @@ async function executeToolGenerationAttempt(
     toolCalls: generated.toolCalls,
     reusableObservations,
     priorObservationKeys,
+    evictedPriorKeys,
+    alreadyRead,
     heldObservationTokens,
   });
   const { calls, observations, gate, reroute, refusal, phaseComplete, cancelled, toolMessages } = batch;
@@ -1562,7 +1595,7 @@ async function executeToolGenerationAttempt(
       nonEmptyReason: 'The reply carried no call; its prose is discarded.',
       hint: `Call ${nudgedTool} now, with its content as arguments.`,
       attempted: generated.message,
-    });
+    }, alreadyRead);
     messages.push(...synthesized);
   }
 
@@ -1579,7 +1612,7 @@ async function executeToolGenerationAttempt(
       nonEmptyReason: 'The reply carried no text and no call.',
       hint: 'Answer the user in plain text, or call a tool if more evidence is needed.',
       attempted: generated.message,
-    });
+    }, alreadyRead);
     messages.push(...synthesized);
   }
 
