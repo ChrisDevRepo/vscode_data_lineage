@@ -1,6 +1,6 @@
 /** Optional service runners; no question registry, scoring, campaign scheduling, or default service calls. */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type * as vscode from 'vscode';
 import { z } from 'zod';
@@ -14,6 +14,8 @@ import { findLmModel, loadLmCatalog } from '../../src/ai/providers/vscodeLmTrans
 import type { ProviderModelPortOptions } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
 import { followupButtons, runTraceRequest } from '../../src/bridge/followupButtons';
+import { MainPanelToExtensionMsgSchema } from '../../src/engine/shared/bridgeContract';
+import { readStoredRun, type StoredAiRun } from '../../src/ai/session/runStore';
 import { BuiltInConnectionSchema } from '../../src/engine/db/connectionSettings';
 import { openBuiltInSession } from '../../src/engine/db/builtInProvider';
 import { loadDmvQueries } from '../../src/host/dbHost';
@@ -30,6 +32,7 @@ const DEFAULT_PROMPT = 'Summarize the loaded database and its main dependencies.
 const HELP = `Optional testing toolset (no scoring):
   npm run test:ai:headless -- [--dacpac FILE] [--prompt TEXT] [--followup TEXT|click:LABEL ...]
                             [--gate JSON] [--cards open|closed]
+                            [--ui-state FILE] [--stored-run FILE]
                             [--timeout-ms N] [--trace-verbose]
   npm run test:db:smoke -- [--timeout-ms N]
 AI runs one model entry on the product provider port: AI_TEST_ENDPOINT (the entry url),
@@ -47,6 +50,8 @@ a card past the list is held open (run.json turns[].unansweredCard). A round is
 approves; a card that misses expect is answered once with the onMismatch Change, then the revised
 card is approved and the miss recorded. Others: {"kind":"deny"} and
 {"kind":"refine","instruction":"..."}. Without --gate every card is approved.
+--ui-state FILE is the screen the user has open: the filter-changed buffer the webview posts (JSON, checked by the bridge
+schema); --stored-run FILE is the run a bookmark of that screen holds (JSON, checked by the run-store schema).
 --cards closed (default) stops before the next --followup once a card is held open (run.json
 stoppedAfterTurn, stopReason unanswered_card); --cards open continues with it.
 --followup click:LABEL is the user's click on the chat panel's follow-up button LABEL: the session must
@@ -64,13 +69,16 @@ export function parseOptions(kind: string, args: readonly string[]) {
   let gate: GateRoundPolicy[] | undefined;
   let cards: 'open' | 'closed' = 'closed';
   const followups: string[] = [];
+  let uiState: unknown;
+  let storedRun: StoredAiRun | undefined;
+  const fixture = (path: string): unknown => JSON.parse(readFileSync(resolve(path), 'utf8'));
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (kind === 'ai' && flag === '--trace-verbose') {
       verbose = true;
       continue;
     }
-    if (!(flag === '--timeout-ms' || kind === 'ai' && ['--dacpac', '--prompt', '--followup', '--gate', '--cards'].includes(flag))) {
+    if (!(flag === '--timeout-ms' || kind === 'ai' && ['--dacpac', '--prompt', '--followup', '--gate', '--cards', '--ui-state', '--stored-run'].includes(flag))) {
       throw new Error(`Unknown option ${flag}. Use --help.`);
     }
     const value = args[++i];
@@ -80,6 +88,14 @@ export function parseOptions(kind: string, args: readonly string[]) {
     if (flag === '--prompt') prompt = value;
     if (flag === '--followup') followups.push(value);
     if (flag === '--cards') cards = z.enum(['open', 'closed']).parse(value);
+    if (flag === '--ui-state') {
+      const message = MainPanelToExtensionMsgSchema.parse({ type: 'filter-changed', uiState: fixture(value) });
+      if (message.type === 'filter-changed') uiState = message.uiState;
+    }
+    if (flag === '--stored-run') {
+      storedRun = readStoredRun({ get: <T>() => fixture(value) as T }, 'fixture');
+      if (!storedRun) throw new Error('--stored-run is not a stored run.');
+    }
     if (flag === '--gate') {
       try {
         gate = z.array(GateRoundSchema).parse(JSON.parse(value));
@@ -88,7 +104,7 @@ export function parseOptions(kind: string, args: readonly string[]) {
       }
     }
   }
-  return { dacpac, prompt, followups, gate, cards, timeoutMs, verbose };
+  return { dacpac, prompt, followups, gate, cards, timeoutMs, verbose, uiState, storedRun };
 }
 
 /** Resolves a typed follow-up or the request for an offered `click:LABEL` action. */
@@ -263,7 +279,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         const port = lmInfo
           ? await createConfiguredModelPort({ models: [], secrets: { get: async () => undefined }, lmModel: id => findLmModel(lm, id) }, { ...portOptions, entryId: lmInfo.selectionId })
           : createProviderModelPort(entry!, process.env.AI_TEST_API_KEY!.trim(), portOptions);
-        const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
+        const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.uiState === undefined ? {} : { uiState: options.uiState }), ...(options.storedRun ? { storedRun: options.storedRun } : {}), ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
         answeredCards += turn.gates.length;
         turns.push({ outcome: turn.outcome.outcome, modelCalls: turn.outcome.modelCalls, gates: turn.gates, ...(turn.unansweredCard ? { unansweredCard: true as const } : {}) });
         if (turn.outcome.outcome !== 'ok') break;
