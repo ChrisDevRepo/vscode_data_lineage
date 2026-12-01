@@ -512,7 +512,7 @@ const ColumnFlowEntrySchema = z.object({
     'List each source column that determines out_col, of two kinds. ' +
     'Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, caller-bound value inputs). ' +
     'Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. ' +
-    'Exclude the entry’s own writes_to column and unused expressions. Resolve parameters and computed aliases to their source columns. ' +
+    'Exclude unused expressions. The entry’s own writes_to column is never a source, even when a predicate compares incoming rows with its existing values; state that comparison in the section fields. Every other join or filter column stays listed. Resolve parameters and computed aliases to their source columns. ' +
     '[] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope.',
   ),
 }).strict();
