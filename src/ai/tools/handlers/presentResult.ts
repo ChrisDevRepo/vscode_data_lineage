@@ -349,10 +349,15 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         const unkeptFault = retainableSections && unkept.length > 0
           ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, true, unkept.map(index => `sections.${index}`))]
           : [];
-        const unknownRemoves = retainableSections ? unknownRemoveIndexes(rawSections, retainableSections, sess.presentResultRepairDraft.get()?.sections) : [];
-        const unknownRemoveFaults = retainableSections && unknownRemoves.length > 0
-          ? [unknownRemoveFault('sections', unknownRemoves.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections.map(sec => sec.label), 'committed report', unknownRemoves.map(index => `sections.${index}`))]
-          : [];
+        const heldDraft = sess.presentResultRepairDraft.get();
+        const unknownRemoves = unknownRemoveIndexes(rawSections, retainableSections ?? undefined, heldDraft?.sections);
+        const [knownSections, sectionSource] = retainableSections ? [retainableSections, 'committed report'] as const : [heldDraft?.sections ?? [], 'held draft'] as const;
+        const rawNotes = typeof input === 'object' && input !== null ? (input as { notes?: unknown }).notes : undefined;
+        const unknownNoteRemoves = unknownNoteRemoveIndexes(rawNotes, heldDraft?.notes, model.identifierCaseSensitive === true);
+        const unknownRemoveFaults = [
+          ...unknownRemoves.length > 0 ? [unknownRemoveFault('sections', unknownRemoves.map(index => (rawSections as Array<{ label: string }>)[index]!.label), knownSections.map(sec => sec.label), sectionSource, unknownRemoves.map(index => `sections.${index}`))] : [],
+          ...unknownNoteRemoves.length > 0 ? [unknownRemoveFault('notes', unknownNoteRemoves.map(index => (rawNotes as Array<{ node_id: string }>)[index]!.node_id), (heldDraft?.notes ?? []).map(note => note.node_id), 'held draft', unknownNoteRemoves.map(index => `notes.${index}`))] : [],
+        ];
         const rejection = combineToolRejections([schemaFault, ...unkeptFault, ...unknownRemoveFaults, ...callFaults(input, s, sess, presentResultStage)]);
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, rejection.issuePaths ?? [], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
         const authorization = sess.presentResultRepairDraft.getAuthorization();
