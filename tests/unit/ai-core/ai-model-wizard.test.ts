@@ -1,4 +1,4 @@
-/** The Add / Edit AI Model wizard: the step numbering of an OpenAI-compatible entry. */
+/** The Add / Edit AI Model wizard: step numbering, the request defaults Add writes, and the saved key Edit keeps or deletes. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerAiModelCommands } from '../../../src/host/aiModelCommands';
 import { Logger } from '../../../src/utils/log';
@@ -46,28 +46,57 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Add AI Model', () => {
-  it('numbers OpenAI add and edit steps 1/4..4/4 without overflowing totalSteps', async () => {
-    const { secrets, run } = register();
-    // The connection test is a plain request: one JSON body, not a stream.
-    const ok = () => new Response(
-      JSON.stringify({ id: 'c', object: 'chat.completion', model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] }),
-      { status: 200, headers: { 'content-type': 'application/json' } },
-    );
-    vi.stubGlobal('fetch', vi.fn(async () => ok()));
-    host.inputs = [
-      () => 'http://localhost:11434/v1/',
-      () => 'llama3',
-      () => 'dummy-key',
-      ({ value }) => value,
-    ];
-    expect(await run('dataLineageViz.addAiModel')).toBe('llama3');
-    expect(host.steps).toEqual(['1/4', '2/4', '3/4', '4/4']);
+/** The connection test is a plain request: one JSON body, not a stream. */
+const ok = () => new Response(
+  JSON.stringify({ id: 'c', object: 'chat.completion', model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] }),
+  { status: 200, headers: { 'content-type': 'application/json' } },
+);
 
-    host.steps = [];
-    secrets.get.mockResolvedValue('dummy-key');
-    host.inputs = [({ value }) => value, ({ value }) => value, () => '', ({ value }) => value];
-    expect(await run('dataLineageViz.editAiModel', 'llama3')).toBe('llama3');
+const keep = ({ value }: { value?: string }) => value;
+
+describe('Add AI Model', () => {
+  it('asks URL, model, key and name (1/4..4/4) and writes every request default into the entry', async () => {
+    const { run } = register();
+    vi.stubGlobal('fetch', vi.fn(async () => ok()));
+    host.inputs = [() => 'https://api.example.com/v1', () => 'some-model', () => 'dummy-key', keep];
+    expect(await run('dataLineageViz.addAiModel')).toBe('some-model');
     expect(host.steps).toEqual(['1/4', '2/4', '3/4', '4/4']);
+    const [written] = host.models as Array<Record<string, unknown>>;
+    expect(written).toMatchObject({ requestBody: { temperature: 0.1, top_p: 1 }, maxInputTokens: 131072, maxOutputTokens: 65536, requestTimeoutSeconds: 600 });
+    expect(written).not.toHaveProperty('forcedToolChoice');
+    expect(written).toMatchObject({ id: 'some-model', apiType: 'chat-completions' });
+  });
+});
+
+describe('Edit AI Model', () => {
+  const saved = { id: 'm1', name: 'M1', url: 'https://old.example.com/v1', model: 'm', apiType: 'chat-completions', maxInputTokens: 1000, maxOutputTokens: 100 };
+
+  it('asks URL, model and name only (1/3..3/3) and keeps the saved key when the URL is unchanged', async () => {
+    const { secrets, run } = register();
+    host.models = [saved];
+    secrets.get.mockResolvedValue('saved-key');
+    const fetchMock = vi.fn(async () => ok());
+    vi.stubGlobal('fetch', fetchMock);
+    host.inputs = [keep, keep, keep];
+    expect(await run('dataLineageViz.editAiModel', 'm1')).toBe('m1');
+    expect(host.steps).toEqual(['1/3', '2/3', '3/3']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(secrets.store).not.toHaveBeenCalled();
+    expect(secrets.delete).not.toHaveBeenCalled();
+  });
+
+  it('clears the saved key and sends it to no host when the base URL changes', async () => {
+    const { secrets, run } = register();
+    host.models = [saved];
+    secrets.get.mockResolvedValue('saved-key');
+    const fetchMock = vi.fn(async () => ok());
+    vi.stubGlobal('fetch', fetchMock);
+    host.inputs = [() => 'https://new.example.com/v1', keep, keep];
+    expect(await run('dataLineageViz.editAiModel', 'm1')).toBe('m1');
+    expect(host.steps).toEqual(['1/3', '2/3', '3/3']);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(secrets.delete).toHaveBeenCalledWith('dataLineageViz.ai.apiKey.m1');
+    expect(secrets.store).not.toHaveBeenCalled();
+    expect((host.models as Array<{ url: string }>)[0].url).toBe('https://new.example.com/v1');
   });
 });
