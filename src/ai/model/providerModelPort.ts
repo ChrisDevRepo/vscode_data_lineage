@@ -33,7 +33,7 @@ import {
   sanitizeProviderError,
   sanitizeProviderErrorDiagnostic,
 } from '../support/text';
-import { TOKEN_COUNT_MARGIN, countTokens, rawTokens } from '../support/tokenCount';
+import { TokenMargin, countTokens, rawTokens } from '../support/tokenCount';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_TURN_TOKEN_BUDGET, type TurnTokenBudget } from '../support/tokenBudget';
 import { coerceStringifiedArguments, parseJson } from '../support/inputNormalization';
@@ -144,6 +144,11 @@ export interface ProviderModelPortOptions {
    * and ceilings in force.
    */
   readonly budget?: TurnTokenBudget;
+  /**
+   * The model's token margin, kept by the caller across this model's turns so a later turn starts
+   * from the usage an earlier one reported; absent, the port calibrates a margin of its own.
+   */
+  readonly tokenMargin?: TokenMargin;
 }
 
 /**
@@ -163,14 +168,15 @@ export class ProviderModelPort implements ModelPort {
   /** {@inheritDoc SingleGenerationModelPort.budget} */
   public readonly budget: TurnTokenBudget;
 
-  /** Safety margin on {@link countTokens}; starts at 1.2 and calibrates from usage. */
-  private tokenMargin = TOKEN_COUNT_MARGIN;
+  /** Factor on {@link countTokens}, calibrated from the provider's reported input usage. */
+  private readonly tokenMargin: TokenMargin;
 
   public constructor(
     private readonly chat: ProviderChat,
     private readonly options: ProviderModelPortOptions = {},
   ) {
     this.budget = options.budget ?? DEFAULT_TURN_TOKEN_BUDGET;
+    this.tokenMargin = options.tokenMargin ?? new TokenMargin();
     this.id = chat.id;
     this.identity = chat.identity;
     const { id, vendor, family, version } = this.identity;
@@ -183,7 +189,7 @@ export class ProviderModelPort implements ModelPort {
    * outside any generation.
    */
   public getNumTokens(content: MessageContent): Promise<number> {
-    return Promise.resolve(countTokens(messageContentToText(content), this.tokenMargin));
+    return Promise.resolve(countTokens(messageContentToText(content), this.tokenMargin.value));
   }
 
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
@@ -205,7 +211,7 @@ export class ProviderModelPort implements ModelPort {
     const startedAt = Date.now();
     try {
       this.modelCalls += 1;
-      const { message, toolCalls: emittedCalls, finishReason, usage } = await this.collectGeneration(
+      const { message, toolCalls: emittedCalls, finishReason, usage, fitFields } = await this.collectGeneration(
         input.messages,
         input.system,
         definitions.map((definition) => toChatTool(definition.name, definition.description, toModelJsonSchema(definition.inputSchema))),
@@ -262,7 +268,7 @@ export class ProviderModelPort implements ModelPort {
         `[AI] usage phase=${input.phase} outcome=${finishReason} call=${this.modelCalls}`
         + ` observed_parts=${content.length} observed_text_chars=${text.length}`
         + ` tool_calls=${toolCalls.length} duration_ms=${Date.now() - startedAt}`
-        + usageFields(usage),
+        + fitFields + usageFields(usage),
       );
       return {
         status: 'completed',
@@ -371,6 +377,8 @@ export class ProviderModelPort implements ModelPort {
     finishReason: 'tool-calls' | 'stop' | 'unknown';
     /** Provider-reported usage of the generation; absent when none. */
     usage?: TokenUsage;
+    /** The request's window fit as the `[AI] usage` line states it. */
+    fitFields: string;
   }> {
     const wireLog = this.options.wireLog;
     const generation = this.modelCalls;
@@ -386,7 +394,7 @@ export class ProviderModelPort implements ModelPort {
     const emitWire = wireLog && ((event: WireEvent) => {
       if (event.type === 'wire-request') requestEmitted = true;
       wireLog({
-        ...(event.type === 'wire-request' ? { ...event, ...modelFacts, ...systemFields } : event),
+        ...(event.type === 'wire-request' ? { ...event, ...modelFacts, ...fit, ...systemFields } : event),
         requestId: this.options.requestId ?? 'unknown',
         generation,
         phase,
@@ -394,6 +402,21 @@ export class ProviderModelPort implements ModelPort {
     });
     const startedAt = Date.now();
     let message = new AIMessageChunk({ content: '' });
+    const sentMessages = system ? [new SystemMessage(system), ...history] : history;
+    // Counted as the block budgets count (message text and call arguments), so the margin's ratio
+    // scales those counts to the provider's tokens.
+    const requestTokens = rawTokens(
+      sentMessages.map(countableText).join('\n')
+      + (structured ? JSON.stringify(structured) : tools.length > 0 ? JSON.stringify(tools) : ''),
+    );
+    const window = this.budget.modelWindowTokens;
+    const fit = {
+      ...(Number.isFinite(window) ? { maxInputTokens: window } : {}),
+      estimatedInputTokens: Math.ceil(requestTokens * this.tokenMargin.value),
+      tokenMargin: this.tokenMargin.value,
+    };
+    const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens ?? 'n/a'}`
+      + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
     try {
       const requiresTool = choice === 'required' || typeof choice === 'object';
       if (typeof choice === 'object' && !tools.some((tool) => tool.function.name === choice.toolName)) {
@@ -402,7 +425,6 @@ export class ProviderModelPort implements ModelPort {
       if (requiresTool && tools.length === 0) {
         throw new ModelPortError('invalid_request', 'Required tool mode requires at least one tool.');
       }
-      const sentMessages = system ? [new SystemMessage(system), ...history] : history;
       const request = this.chat.request(
         sentMessages,
         tools,
@@ -461,23 +483,23 @@ export class ProviderModelPort implements ModelPort {
           'Language model returned an incomplete tool call.',
         );
       }
+      const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
+        && this.tokenMargin.observe(usage.inputTokens, requestTokens) === 'truncated';
+      if (truncated) {
+        this.options.debugLog?.(
+          `[AI] input-truncated phase=${phase ?? 'unknown'} call=${generation}`
+          + ` input_tokens=${usage.inputTokens} request_o200k_tokens=${requestTokens}${fitFields}`,
+        );
+      }
       emitWire?.({
         type: 'generation',
         modelId: this.identity.id,
         finishReason,
         latencyMs: Date.now() - startedAt,
         ...(usage ? { usage } : {}),
+        ...(truncated ? { inputTruncated: true } : {}),
       });
-      if (usage?.inputTokens !== undefined && usage.inputTokens > 0) {
-        const rawSent = rawTokens(
-          sentMessages.map((item) => JSON.stringify(toWireMessage(item))).join('')
-          + (structured ? JSON.stringify(structured) : tools.length > 0 ? JSON.stringify(tools) : ''),
-        );
-        if (rawSent > 0) {
-          this.tokenMargin = Math.max(TOKEN_COUNT_MARGIN, usage.inputTokens / rawSent);
-        }
-      }
-      return { message, toolCalls, finishReason, usage };
+      return { message, toolCalls, finishReason, usage, fitFields };
     } catch (error) {
       const failure = toPortError(error, signal);
       if (!signal?.aborted && !isCancellation(failure)) {
@@ -485,7 +507,7 @@ export class ProviderModelPort implements ModelPort {
         this.options.debugLog?.(
           `[AI] usage phase=${phase ?? 'unknown'} outcome=failed call=${generation} code=${failure.code}`
           + ` finish=${typeof finish === 'string' && finish !== '' ? safeIdentifier(finish, { extraChars: '.:-', replacement: '_', maxLength: 40, fallback: 'unknown' }) : 'none'}`
-          + ` duration_ms=${Date.now() - startedAt}${usageFields(toUsage(message.usage_metadata))}`,
+          + ` duration_ms=${Date.now() - startedAt}${fitFields}${usageFields(toUsage(message.usage_metadata))}`,
         );
       }
       if (emitWire && requestEmitted && !signal?.aborted && !isCancellation(failure)) {
@@ -527,6 +549,15 @@ function toReplyChunk(reply: ProviderReply): AIMessageChunk {
     additional_kwargs,
     id,
   });
+}
+
+/** A sent message as the block budgets count it: its text, then each tool call with its arguments. */
+function countableText(message: BaseMessage): string {
+  const text = messageContentToText(message.content);
+  const calls = AIMessage.isInstance(message) ? message.tool_calls ?? [] : [];
+  return calls.length === 0
+    ? text
+    : `${text}\n${calls.map((call) => `${call.name}(${JSON.stringify(call.args ?? {})})`).join('\n')}`;
 }
 
 /** The provider-reported token counts as the `[AI] usage` line states them. */

@@ -82,6 +82,12 @@ export type WireEvent =
       readonly system?: string;
       /** SHA-256 of the system instruction; present whenever one was sent. */
       readonly systemHash?: string;
+      /** Input window the request must fit (the turn's `maxInputTokens`); absent when unknown. */
+      readonly maxInputTokens?: number;
+      /** The request's `o200k_base` count times {@link tokenMargin}, rounded up. */
+      readonly estimatedInputTokens?: number;
+      /** The model's token margin the estimate used, start value or calibrated from usage. */
+      readonly tokenMargin?: number;
     } & Partial<WireModelFacts>)
   | {
       readonly type: 'wire-response';
@@ -110,6 +116,8 @@ export type WireEvent =
       readonly finishReason: string;
       readonly latencyMs: number;
       readonly usage?: TokenUsage;
+      /** True when the provider counted under 0.9 x the request's `o200k_base` count: it trimmed the request. */
+      readonly inputTruncated?: true;
     }
   | {
       /** One verbatim provider HTTP body, verbose only; request headers are never captured. */

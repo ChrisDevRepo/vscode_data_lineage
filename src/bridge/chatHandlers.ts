@@ -1,8 +1,8 @@
 /**
  * Host side of the own chat panel. The controller handles the validated frames of the docked chat
  * view, runs each user turn through `LineageRuntime` on the `ai.models` entry the user picked, and
- * posts the turn's events to the view. It holds no model state beyond the selection; cross-turn
- * memory is the session's own transcript.
+ * posts the turn's events to the view. It holds no model state beyond the selection and each model's
+ * token margin; cross-turn memory is the session's own transcript.
  */
 import { randomUUID } from 'node:crypto';
 import { NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
@@ -21,6 +21,7 @@ import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
 import { calibrateTurnBudget } from '../ai/support/tokenBudget';
+import { TokenMargin } from '../ai/support/tokenCount';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
 import { followupButtons, runTraceRequest } from './followupButtons';
@@ -100,6 +101,8 @@ export class ChatController {
   private selectedModelId: string | undefined;
   private selectedEffort: string | undefined;
   private turn: ActiveTurn | undefined;
+  /** Each model entry's token margin, calibrated from its usage and kept for the session. */
+  private readonly tokenMargins = new Map<string, TokenMargin>();
 
   public constructor(private readonly deps: ChatHostDeps) {}
 
@@ -272,6 +275,7 @@ export class ChatController {
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, this.deps.turnSettings()),
+        tokenMargin: this.tokenMargin(entry.id),
       });
       // Next questions read compact facts on the tool-free suggestion path.
       const suggestions = trigger === normalizeTrigger(NEXT_QUESTIONS_TRIGGER) && session.phase.kind === 'completed';
@@ -401,6 +405,13 @@ export class ChatController {
     const mode = parseAiProviderMode(this.deps.modelSources().provider);
     const start = mode === 'api-key' ? undefined : preferredStartModel(this.deps.lmCatalog() ?? []);
     return byId(this.selectedModelId) ?? byId(this.deps.lastPick.get()) ?? byId(start?.selectionId) ?? choices[0];
+  }
+
+  /** The token margin of model entry `id`, created at the start value on its first turn. */
+  private tokenMargin(id: string): TokenMargin {
+    let margin = this.tokenMargins.get(id);
+    if (!margin) this.tokenMargins.set(id, margin = new TokenMargin());
+    return margin;
   }
 
   /** Active transport mode for the chat footer (`vscode-lm` vs `api-key`). */
