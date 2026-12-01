@@ -9,7 +9,7 @@
 import * as vscode from 'vscode';
 import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
 import { apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, parseAiProviderMode, parseModelEntries, type OpenAiModelEntry } from '../ai/providers/modelEntries';
-import { createProviderModelPort } from '../ai/providers/openAiTransport';
+import { createProviderModelPort, DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../ai/providers/openAiTransport';
 import { sanitizeProviderError } from '../ai/support/text';
 import type { Logger } from '../utils/log';
 import { notifyWarning } from '../utils/notifications';
@@ -29,9 +29,13 @@ const SAVE_AND_OPEN = 'Save and open settings.json';
 const WIZARD_TITLE = 'Add AI Model';
 const { askInput } = wizardPrompts(WIZARD_TITLE);
 
-/** The window and output limit a new entry gets; the user edits them in settings.json. */
+/**
+ * The window and output limit a new entry gets; the user edits them in settings.json. 65536 is
+ * accepted by most current models and leaves room for the reasoning tokens a call spends inside its
+ * cap; a cap the endpoint rejects fails the connection test, so a too-high value shows at setup.
+ */
 const DEFAULT_MAX_INPUT_TOKENS = 128_000;
-const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
+const DEFAULT_MAX_OUTPUT_TOKENS = 65_536;
 
 /** Sampling written into a new entry; edit or clear in settings.json for endpoints that reject it. */
 const SAMPLING_REQUEST_BODY = { temperature: 0.1, top_p: 1 };
@@ -77,7 +81,9 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
       if (err instanceof ModelPortError) {
         // The user sees this message in the wizard's dialog; the error line keeps it too, redacted.
         logger.error(`Test AI model connection — message="${sanitizeProviderError(err.message)}"`, err);
-        return err.message;
+        return err.code === 'provider_error'
+          ? `${err.message} The test sent maxOutputTokens ${entry.maxOutputTokens} for entry "${entry.id}"; lower it in ai.models if the endpoint rejects that cap.`
+          : err.message;
       }
       logger.error('Test AI model connection', err);
       return 'The endpoint could not be reached.';
@@ -89,8 +95,8 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
  * Runs the add (or, with `existing`, edit) wizard and saves the result. Four steps (base URL,
  * model name, API key, display name), each with a Back button after the first; the entry is
  * test-connected before it is written, which reports a wrong URL, key or model name. A new entry
- * gets `chat-completions`, the default limits and sampling defaults; the user tunes `apiType`,
- * limits, `requestBody` and the rest in the settings JSON.
+ * gets `chat-completions`, the default limits, request timeout and sampling defaults; the user
+ * tunes `apiType`, limits, `requestBody` and the rest in the settings JSON.
  *
  * @param existing - Entry to edit; its id, every field the wizard does not ask and its saved key
  *   are kept. A changed base URL requires the key again, so a saved key never goes to another host.
@@ -172,6 +178,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       maxInputTokens: DEFAULT_MAX_INPUT_TOKENS,
       maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
       requestBody: SAMPLING_REQUEST_BODY,
+      requestTimeoutSeconds: DEFAULT_REQUEST_TIMEOUT_SECONDS,
     };
     const candidate = { ...stored, id, name: state.name, url: state.url, model: state.model, ...added };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);

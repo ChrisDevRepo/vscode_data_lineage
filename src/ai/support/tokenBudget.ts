@@ -96,7 +96,7 @@ export class TokenMargin {
  * `tokenMargin` is the model entry's session margin, which the port calibrates.
  */
 export interface TurnTokenBudget {
-  /** Input window of the model the turn selected; `Infinity` when the provider reports none. */
+  /** Input window of the model the turn selected; {@link FALLBACK_WINDOW_TOKENS} when the provider reports none. */
   readonly modelWindowTokens: number;
   /** Pre-consent catalog-request caps. */
   readonly discovery: PhaseScopeBudget;
@@ -123,9 +123,17 @@ function exceedsPhaseBudget(budget: PhaseScopeBudget, nodes: number, tokens: num
 }
 
 /**
+ * Input window, in tokens, of a model whose provider reports none (a `maxInputTokens` of 0 or less).
+ * The one fallback: large enough for a hop's calls, and a window most current models support.
+ */
+export const FALLBACK_WINDOW_TOKENS = 131_072;
+
+const windowOrFallback = (reported: number): number => (reported > 0 ? reported : FALLBACK_WINDOW_TOKENS);
+
+/**
  * Builds one turn's immutable budget from the selected model's window and the workspace settings.
- * Each omitted setting falls back to its shipped default; a non-positive `modelWindowTokens` means
- * the window is unknown and the fallback window applies.
+ * Each omitted setting falls back to its shipped default; a non-positive or omitted
+ * `modelWindowTokens` means the provider reported none and {@link FALLBACK_WINDOW_TOKENS} applies.
  */
 export function createTurnTokenBudget(settings: {
   readonly modelWindowTokens?: number;
@@ -135,9 +143,8 @@ export function createTurnTokenBudget(settings: {
   readonly maxTraceColumns?: number;
   readonly tokenMargin?: TokenMargin;
 } = {}): TurnTokenBudget {
-  const window = settings.modelWindowTokens ?? 0;
   return Object.freeze({
-    modelWindowTokens: window > 0 ? window : Number.POSITIVE_INFINITY,
+    modelWindowTokens: windowOrFallback(settings.modelWindowTokens ?? 0),
     discovery: phaseScopeBudget(
       settings.discoveryNodeCap ?? DEFAULT_DISCOVERY_NODE_CAP,
       settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET,
@@ -149,11 +156,6 @@ export function createTurnTokenBudget(settings: {
     tokenMargin: settings.tokenMargin ?? new TokenMargin(),
   });
 }
-
-/**
- * The budget where no turn selected one: shipped defaults, no model window.
- */
-export const DEFAULT_TURN_TOKEN_BUDGET: TurnTokenBudget = createTurnTokenBudget();
 
 
 /**
@@ -213,21 +215,16 @@ export type DiscoveryBudgetRejection = ToolRejection & {
  */
 const CONTEXT_BLOCK_WINDOW_SHARE = 0.125;
 
-/** Window, in tokens, assumed when the model reports none. */
-const UNKNOWN_WINDOW_TOKENS = 131_072;
-
 /** Headroom reserved inside a block for identity fields, so one item never fills the block. */
 const CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS = 1_024;
 
 /**
- * Tokens one bounded prompt block may hold on the turn's model: the window share, or the same
- * share of {@link UNKNOWN_WINDOW_TOKENS} when the model reports no window. A block is measured
+ * Tokens one bounded prompt block may hold on the turn's model: its share of the window. A block is measured
  * with the one token counter (`countTokens` in `tokenCount.ts`, which this module cannot import:
  * the regex-search worker bundles it), never by its size in bytes.
  */
 export function contextBlockTokens(budget: TurnTokenBudget): number {
-  const window = Number.isFinite(budget.modelWindowTokens) ? budget.modelWindowTokens : UNKNOWN_WINDOW_TOKENS;
-  return Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, Math.floor(window * CONTEXT_BLOCK_WINDOW_SHARE));
+  return Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, Math.floor(budget.modelWindowTokens * CONTEXT_BLOCK_WINDOW_SHARE));
 }
 
 /**
@@ -254,13 +251,13 @@ const DISCOVERY_WINDOW_SHARE = 0.125;
 /**
  * One turn's budget for a model of `windowTokens`: the window rides the budget and the discovery
  * token budget is the smaller of the setting and {@link DISCOVERY_WINDOW_SHARE} of the window.
- * A non-positive window means unknown: no window cap.
+ * A non-positive window means the provider reported none: {@link FALLBACK_WINDOW_TOKENS}.
  */
 export function calibrateTurnBudget(
   windowTokens: number,
   settings: Omit<NonNullable<Parameters<typeof createTurnTokenBudget>[0]>, 'modelWindowTokens'> = {},
 ): TurnTokenBudget {
-  const window = windowTokens > 0 ? windowTokens : Number.POSITIVE_INFINITY;
+  const window = windowOrFallback(windowTokens);
   return createTurnTokenBudget({
     ...settings,
     modelWindowTokens: window,

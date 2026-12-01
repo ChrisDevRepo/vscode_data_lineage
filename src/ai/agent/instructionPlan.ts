@@ -279,6 +279,68 @@ function buildContext(
   return Object.freeze(context);
 }
 
+/** The part of a converse draft that decides which tools a stage serves and with which schemas. */
+export type ServedRegistryDraft = Pick<ConversePlanDraft,
+  | 'stage' | 'registry' | 'facts' | 'toolSchemaOverrides'
+  | 'presentResultRepairFields' | 'presentResultRepairHighlightLabelIndexes' | 'presentResultRepairSectionTextLeaves'
+  | 'presentResultRepairSectionsHeld' | 'presentResultRetainableSections'
+  | 'freshSubmission' | 'heldFailed' | 'hopColumns'>;
+
+/**
+ * The registry a stage serves: its policy tools, each with the schema variant the stage binds (the
+ * live resolvers read at each provider step). The one source of the served tool set and schemas:
+ * the compiled plan sends it and the model picker counts the fixed request from it.
+ */
+export function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry<string> {
+  const {
+    stage,
+    registry: sourceRegistry,
+    toolSchemaOverrides,
+    presentResultRepairFields,
+    presentResultRepairHighlightLabelIndexes,
+    presentResultRepairSectionTextLeaves,
+    presentResultRepairSectionsHeld,
+    presentResultRetainableSections,
+    freshSubmission,
+    heldFailed,
+    hopColumns,
+  } = draft;
+  const classification = draft.facts?.classification;
+  const allowed = getAllowedLmToolNames(stage);
+  const filteredRegistry = filterRegistry(sourceRegistry, allowed);
+  const schemaOverrides = new Map(toolSchemaOverrides ?? []);
+  const liveResolvers = new Map<string, () => z.ZodType>();
+  if (stage.kind === 'active') {
+    const submitMode = stage.mode === 'sm_ct' ? 'ct' : 'bb';
+    liveResolvers.set(
+      'lineage_submit_findings',
+      () => submitFindingsSchemaForMode(submitMode, classification, freshSubmission?.() ?? true, hopColumns?.(), heldFailed?.() ?? null),
+    );
+  }
+  const liveRepairResolver = stageSupportsPresentResultRepair(stage) && presentResultRepairFields;
+  if (stageSupportsPresentResultRepair(stage) && !liveRepairResolver) {
+    schemaOverrides.set('lineage_present_result', presentResultSchemaForPhase(stage.kind, null, presentResultRetainableSections?.() ?? false));
+  }
+  let registry = schemaOverrides.size
+    ? overrideRegistrySchemas(filteredRegistry, schemaOverrides)
+    : filteredRegistry;
+  if (liveRepairResolver) {
+    liveResolvers.set(
+      'lineage_present_result',
+      () => presentResultSchemaForPhase(
+        stage.kind,
+        presentResultRepairFields(),
+        presentResultRetainableSections?.() ?? false,
+        presentResultRepairHighlightLabelIndexes?.() ?? undefined,
+        presentResultRepairSectionTextLeaves?.() ?? undefined,
+        presentResultRepairSectionsHeld?.(),
+      ),
+    );
+  }
+  if (liveResolvers.size) registry = resolveRegistrySchemas(registry, liveResolvers);
+  return registry;
+}
+
 export function compileInstructionPlan<T>(draft: StructuredPlanDraft<T>): StructuredInstructionPlan<T>;
 export function compileInstructionPlan(draft: ConversePlanDraft): ConverseInstructionPlan;
 export function compileInstructionPlan(draft: TextPlanDraft): TextInstructionPlan;
@@ -312,17 +374,17 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
   const {
     kind: _kind,
     stage,
-    registry: sourceRegistry,
+    registry: _sourceRegistry,
     facts,
-    toolSchemaOverrides,
+    toolSchemaOverrides: _toolSchemaOverrides,
     presentResultRepairFields,
-    presentResultRepairHighlightLabelIndexes,
-    presentResultRepairSectionTextLeaves,
-    presentResultRepairSectionsHeld,
-    freshSubmission,
-    heldFailed,
-    hopColumns,
-    presentResultRetainableSections,
+    presentResultRepairHighlightLabelIndexes: _repairHighlightLabelIndexes,
+    presentResultRepairSectionTextLeaves: _repairSectionTextLeaves,
+    presentResultRepairSectionsHeld: _repairSectionsHeld,
+    freshSubmission: _freshSubmission,
+    heldFailed: _heldFailed,
+    hopColumns: _hopColumns,
+    presentResultRetainableSections: _retainableSections,
     ...input
   } = draft;
   const phase = phaseOf(stage);
@@ -337,38 +399,7 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
   if (presentResultRepairFields && !stageSupportsPresentResultRepair(stage)) {
     throw new Error('InstructionPlan: present_result repair authorization is valid only in synthesis or completed.');
   }
-  const allowed = getAllowedLmToolNames(stage);
-  const filteredRegistry = filterRegistry(sourceRegistry, allowed);
-  const schemaOverrides = new Map(toolSchemaOverrides ?? []);
-  const liveResolvers = new Map<string, () => z.ZodType>();
-  if (stage.kind === 'active') {
-    const submitMode = stage.mode === 'sm_ct' ? 'ct' : 'bb';
-    liveResolvers.set(
-      'lineage_submit_findings',
-      () => submitFindingsSchemaForMode(submitMode, frozenFacts?.classification, freshSubmission?.() ?? true, hopColumns?.(), heldFailed?.() ?? null),
-    );
-  }
-  const liveRepairResolver = stageSupportsPresentResultRepair(stage) && presentResultRepairFields;
-  if (stageSupportsPresentResultRepair(stage) && !liveRepairResolver) {
-    schemaOverrides.set('lineage_present_result', presentResultSchemaForPhase(stage.kind, null, presentResultRetainableSections?.() ?? false));
-  }
-  let registry = schemaOverrides.size
-    ? overrideRegistrySchemas(filteredRegistry, schemaOverrides)
-    : filteredRegistry;
-  if (liveRepairResolver) {
-    liveResolvers.set(
-      'lineage_present_result',
-      () => presentResultSchemaForPhase(
-        stage.kind,
-        presentResultRepairFields(),
-        presentResultRetainableSections?.() ?? false,
-        presentResultRepairHighlightLabelIndexes?.() ?? undefined,
-        presentResultRepairSectionTextLeaves?.() ?? undefined,
-        presentResultRepairSectionsHeld?.(),
-      ),
-    );
-  }
-  if (liveResolvers.size) registry = resolveRegistrySchemas(registry, liveResolvers);
+  const registry = servedStageRegistry(draft);
   const toolNames = registry.getTools().map(tool => tool.name);
   if (input.requiredTerminalTool && !registry.has(input.requiredTerminalTool)) {
     throw new Error(`InstructionPlan: required terminal tool ${input.requiredTerminalTool} is not available in ${phase}.`);

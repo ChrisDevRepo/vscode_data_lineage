@@ -20,7 +20,7 @@ import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/linea
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
-import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
+import { FALLBACK_WINDOW_TOKENS, TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
 import { followupButtons, runTraceRequest } from './followupButtons';
@@ -265,6 +265,9 @@ export class ChatController {
         return;
       }
       if (!entry) throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);
+      if (entry.maxInputTokens <= 0 && !this.tokenMargins.has(entry.id)) {
+        this.deps.logger.info(`[Chat] a model reports no input window; sized from the fallback of ${FALLBACK_WINDOW_TOKENS} tokens`);
+      }
       const trace = this.deps.traceWriter?.isEnabled() ? this.deps.traceWriter : undefined;
       const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.deps.modelSources(), {
         entryId: entry.id,

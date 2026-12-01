@@ -631,7 +631,8 @@
                 "supportsReasoningEffort": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Reasoning efforts the model accepts." },
                 "reasoningEffort": { "type": "string", "minLength": 1, "description": "Reasoning effort sent with each request." },
                 "forcedToolChoice": { "type": "boolean", "default": true, "description": "Whether the endpoint accepts a forced tool choice (Responses API only; Chat Completions always sends `auto`); when off, `auto` is sent." },
-                "requestBody": { "type": "object", "markdownDescription": "Extra request parameters, sent unchanged. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension." },
+                "requestBody": { "type": "object", "markdownDescription": "Extra request parameters, sent unchanged. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension. On `responses` the request also sends `store` (`true`) and `include` (`[\"reasoning.encrypted_content\"]`); a key named here replaces that default." },
+                "requestTimeoutSeconds": { "type": "integer", "minimum": 1, "markdownDescription": "Seconds one request may take before the client gives up and sends it again (twice at most). A tool or structured call is one response, so this bounds the whole generation: raise it for a slow local model. Default 600." },
                 "requestHeaders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Extra request headers. Never a key." }
               }
             }

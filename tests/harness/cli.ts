@@ -9,6 +9,7 @@ import { AiTraceWriter } from '../../src/ai/observability/aiTraceWriter';
 import { parseModelEntries, type OpenAiModelEntry } from '../../src/ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../../src/ai/providers/modelPortFactory';
 import { createProviderModelPort } from '../../src/ai/providers/openAiTransport';
+import { fixedRequestTokens } from '../../src/ai/agent/fixedRequest';
 import { findLmModel, loadLmCatalog } from '../../src/ai/providers/vscodeLmTransport';
 import type { ProviderModelPortOptions } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
@@ -247,7 +248,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
       traceWriter = new AiTraceWriter();
       await traceWriter.enable(runDir, { origin: 'headless-harness', verbose: options.verbose });
       // A language model takes its window from the host (the first listed model that fits the selector); an OpenAI entry runs on its key.
-      const lm = lmSelector ? await loadLmCatalog() : undefined;
+      const lm = lmSelector ? await loadLmCatalog(fixedRequestTokens()) : undefined;
       const lmInfo = lmSelector ? lm!.find(info => Object.entries(lmSelector).every(([key, value]) => info[key as keyof typeof lmSelector] === value)) : undefined;
       if (lmSelector && !lmInfo) throw new Error('No VS Code language model matches AI_TEST_VSCODE_LM_SELECTOR.');
       const { session, budget } = await createHarnessSession({ dacpacPath: options.dacpac, contextWindow: lmInfo ? lmInfo.maxInputTokens : entry!.maxInputTokens });

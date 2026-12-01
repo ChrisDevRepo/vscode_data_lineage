@@ -7,6 +7,7 @@ import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { parseModelEntries, type OpenAiModelEntry } from '../../../src/ai/providers/modelEntries';
 import { createProviderModelPort } from '../../../src/ai/providers/openAiTransport';
+import { createTurnTokenBudget } from '../../../src/ai/support/tokenBudget';
 import { describeTurnStop } from '../../../src/ai/support/text';
 import { scriptedChat } from './helpers/scriptedChat';
 import { asksStream, replyTo } from '../../harness/providerReply';
@@ -35,7 +36,7 @@ async function history(own = false) {
     }),
     new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
   ]);
-  const result = await new ProviderModelPort(source).generateToolTurn({ messages: [], tools, phase: 'test' });
+  const result = await new ProviderModelPort(source, { budget: createTurnTokenBudget() }).generateToolTurn({ messages: [], tools, phase: 'test' });
   if (result.status !== 'completed') throw new Error('turn failed');
   if (own) result.message.response_metadata = { ...result.message.response_metadata, entryId: 'e' };
   return [

@@ -45,8 +45,14 @@ const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;
 /** The Copilot CLI agent host lists its models, but VS Code refuses any direct request to them. */
 const AGENT_HOST_VENDOR = 'copilotcli';
 
-function isOffered(model: vscode.LanguageModelChat): boolean {
+/**
+ * A model that reports a window below `fixedTokens`, the fixed part of one hop request, is not
+ * offered: the host trims an over-window request without error, so no hop could run on it. A model
+ * that reports no window (0) is unknown, as the turn budget treats it, and stays offered.
+ */
+function isOffered(model: vscode.LanguageModelChat, fixedTokens: number): boolean {
   if (model.vendor === AGENT_HOST_VENDOR) return false;
+  if (model.maxInputTokens > 0 && model.maxInputTokens < fixedTokens) return false;
   if (model.vendor !== 'copilot') return true;
   return !INTERNAL_COPILOT_ID.test(model.id) && !INTERNAL_COPILOT_ID.test(model.family);
 }
@@ -63,9 +69,12 @@ function isCopilotAuto(model: { readonly vendor: string; readonly id: string }):
   return model.vendor === 'copilot' && model.id === 'auto';
 }
 
-/** The models the host lists to this extension, VS Code's internal ones left out. */
-export async function loadLmCatalog(): Promise<readonly LmModelInfo[]> {
-  return (await vscode.lm.selectChatModels()).filter(isOffered).map(toInfo);
+/**
+ * The models the host lists to this extension, VS Code's internal ones and those whose window is
+ * below `fixedTokens` (the fixed part of one hop request, supplied by the caller) left out.
+ */
+export async function loadLmCatalog(fixedTokens: number): Promise<readonly LmModelInfo[]> {
+  return (await vscode.lm.selectChatModels()).filter((model) => isOffered(model, fixedTokens)).map(toInfo);
 }
 
 /** The model a live selection id names, if the catalog has it. */

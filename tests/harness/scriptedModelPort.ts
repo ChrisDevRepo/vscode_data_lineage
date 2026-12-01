@@ -17,7 +17,7 @@ import type {
   ValidGeneratedToolCall,
 } from '../../src/ai/model/modelPort';
 import { StructuredOutputError } from '../../src/ai/providers/structuredOutput';
-import { DEFAULT_TURN_TOKEN_BUDGET, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
+import { createTurnTokenBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
 import { countTokens } from '../../src/ai/support/tokenCount';
 import { errorToolTurnResult, messageContentToText, ModelPortError, modelToolCallMessage } from '../../src/ai/model/modelPort';
 import type { MessageContent } from '@langchain/core/messages';
@@ -75,7 +75,7 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
     /** Queued parsed payloads for `generateStructured` — structured classification calls. */
     structuredScript: readonly unknown[] = [],
     /** Budget this scripted turn runs under; the shipped defaults unless a case sizes them. */
-    public readonly budget: TurnTokenBudget = DEFAULT_TURN_TOKEN_BUDGET,
+    public readonly budget: TurnTokenBudget = createTurnTokenBudget(),
   ) {
     this.structuredScript = structuredScript;
   }

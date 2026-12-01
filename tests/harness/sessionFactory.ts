@@ -27,8 +27,8 @@ export interface HarnessSessionOptions {
    *
    * @remarks
    * Drives the calibration the chat host performs from the model's `maxInputTokens`.
-   * A lane that does not know its window passes `Number.POSITIVE_INFINITY`, which leaves both
-   * configured ceilings untouched — the chat host's behaviour for a model that reports none.
+   * A lane that does not know its window passes 0: the budget takes the named fallback window,
+   * the chat host's behaviour for a model that reports none.
    */
   readonly contextWindow: number;
   /**

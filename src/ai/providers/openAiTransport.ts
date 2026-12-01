@@ -3,8 +3,8 @@
  * `ChatOpenAI` client over Chat Completions or Responses. Azure is a `/openai/v1/` base URL and
  * Anthropic its `/v1/` chat-completions URL; nothing here branches on a vendor. The client uses
  * the host's `globalThis.fetch` (VS Code patches it for proxy support; the plain client wraps it
- * with `validatedFetch` to reject non-JSON bodies), so no agent or timeout is injected; the retry
- * is the SDK's (see `createChatModel`). The key reaches only the client's `Authorization` header.
+ * with `validatedFetch` to reject non-JSON bodies), so no agent is injected; the retry is the SDK's
+ * and the request timeout the entry's (see `createChatModel`). The key reaches only the client's `Authorization` header.
  */
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
@@ -20,6 +20,18 @@ import {
 } from '../model/providerModelPort';
 import { ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
+import { calibrateTurnBudget, type TurnTokenBudget } from '../support/tokenBudget';
+
+/**
+ * What the Responses client sends unless the entry's `requestBody` names the key: the response is
+ * stored (a request continues from it by id) and carries its encrypted reasoning. The settings
+ * schema names both for the user.
+ * @internal test seam: a test holds the schema's description to these values.
+ */
+export const RESPONSES_REQUEST_DEFAULTS = { store: true, include: ['reasoning.encrypted_content'] } as const;
+
+/** Seconds one request may take when the entry sets no `requestTimeoutSeconds`: the OpenAI SDK's own default. */
+export const DEFAULT_REQUEST_TIMEOUT_SECONDS = 600;
 
 /** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
 function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
@@ -56,9 +68,11 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
 }
 
 /**
- * The client for one entry. Its retry is the OpenAI SDK's own (`configuration.maxRetries`, the SDK
- * default of 2): connection errors, timeouts and 408/409/429/5xx, with backoff, `retry-after`, and
- * the turn's signal ending a pending wait. `maxRetries: 0` turns off LangChain's second layer,
+ * The client for one entry. Its retry is the OpenAI SDK's own (`configuration.maxRetries`, set to 2
+ * here, the SDK's default): connection errors, timeouts and 408/409/429/5xx, with backoff,
+ * `retry-after`, and the turn's signal ending a pending wait. A request lasts at most the entry's
+ * `requestTimeoutSeconds` ({@link DEFAULT_REQUEST_TIMEOUT_SECONDS} when absent): a plain request
+ * is one response, so the timeout bounds the whole generation, and a timeout is retried. `maxRetries: 0` turns off LangChain's second layer,
  * which would also retry other 4xx. `organization` and `project` are `null` so ambient OpenAI env
  * vars never attach headers to another endpoint unless named in `requestHeaders`. The output cap is
  * the entry's `maxOutputTokens` alone: the client writes the cap key (`max_tokens`, or
@@ -74,6 +88,7 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     configuration: {
       baseURL: entry.url,
       maxRetries: 2,
+      timeout: (entry.requestTimeoutSeconds ?? DEFAULT_REQUEST_TIMEOUT_SECONDS) * 1000,
       organization: null,
       project: null,
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
@@ -86,7 +101,7 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     ...(entry.apiType === 'responses' ? { supportsStrictToolCalling: false } : {}),
     maxTokens: entry.maxOutputTokens,
     modelKwargs: {
-      ...(entry.apiType === 'responses' ? { store: true, include: ['reasoning.encrypted_content'] } : {}),
+      ...(entry.apiType === 'responses' ? RESPONSES_REQUEST_DEFAULTS : {}),
       ...requestBody,
     },
   });
@@ -219,12 +234,15 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort
   };
 }
 
-/** The model port over one entry: the connection a turn runs on once the user picked the entry. */
+/**
+ * The model port over one entry: the connection a turn runs on once the user picked the entry. A
+ * port outside a turn (the connection test) takes its budget from the entry's own window.
+ */
 export function createProviderModelPort(
   entry: OpenAiModelEntry,
   apiKey: string,
-  options: ProviderModelPortOptions & { readonly effort?: string } = {},
+  options: Omit<ProviderModelPortOptions, 'budget'> & { readonly effort?: string; readonly budget?: TurnTokenBudget } = {},
 ): ProviderModelPort {
-  const { effort, ...portOptions } = options;
-  return new ProviderModelPort(createOpenAiChat(entry, apiKey, effort), portOptions);
+  const { effort, budget, ...portOptions } = options;
+  return new ProviderModelPort(createOpenAiChat(entry, apiKey, effort), { ...portOptions, budget: budget ?? calibrateTurnBudget(entry.maxInputTokens) });
 }
