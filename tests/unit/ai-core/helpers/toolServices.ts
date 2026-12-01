@@ -3,7 +3,7 @@
  * registry: a silent logger, the shipped turn budget, and a `logAndReturn` that records the payload.
  */
 import type { ToolServices } from '../../../../src/ai/tools/handlers/toolServices';
-import { DEFAULT_TURN_TOKEN_BUDGET, type TurnTokenBudget } from '../../../../src/ai/support/tokenBudget';
+import { calibrateTurnBudget, type TurnTokenBudget } from '../../../../src/ai/support/tokenBudget';
 import type { SerializedFilterState } from '../../../../src/engine/shared/bridgeContract';
 
 export interface StubToolServicesOptions {
@@ -24,7 +24,7 @@ export function stubToolServices(options: StubToolServicesOptions): {
   const services = {
     getSession: () => options.session,
     logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
-    budget: options.budget ?? DEFAULT_TURN_TOKEN_BUDGET,
+    budget: options.budget ?? calibrateTurnBudget(0),
     textModel: options.textModel,
     requireModel: () => options.model,
     requireGraph: () => options.graph,

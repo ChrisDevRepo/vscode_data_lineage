@@ -549,6 +549,9 @@ export interface ExtensionConfig {
 /** Fabric Data Warehouse engineEditionId — used for platform-specific query branching. */
 export const ENGINE_EDITION_FABRIC = 11;
 
+/** Azure Synapse dedicated SQL pool engineEditionId; like Fabric it has no `TABLESAMPLE`. */
+export const ENGINE_EDITION_SYNAPSE_DEDICATED = 6;
+
 export const DEFAULT_CONFIG = {
   excludePatterns: [],
   maxNodes: 2000,

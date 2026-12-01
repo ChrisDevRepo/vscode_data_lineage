@@ -1,7 +1,9 @@
-import { buildRunTracePrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
+import { buildRunTracePrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER, SHOW_GRAPH_PREVIEW_TRIGGER } from '../ai/prompting/prompts';
 import type { AiSession } from '../ai/session/session';
 import type { ChatFollowup } from '../engine/shared/chatContract';
 
+/** A fresh discovery answer serves no preview tool; this click asks for one on demand. The chat host expands the trigger into a visual request. */
+const GRAPH_PREVIEW_BUTTON = { label: 'Show graph preview', prompt: SHOW_GRAPH_PREVIEW_TRIGGER };
 const RUN_TRACE_BUTTON = { label: 'Start deeper hop-by-hop analysis', prompt: 'Run trace' };
 const runTraceOfferId = (session: AiSession): string => `${session.id}:${session.currentRoundId}`;
 
@@ -11,6 +13,7 @@ export function followupButtons(session: AiSession): ChatFollowup[] {
   return [
     ...(session.phase.kind === 'completed' ? [{ label: 'Next questions and related objects', prompt: NEXT_QUESTIONS_TRIGGER }] : []),
     ...(session.lastPresentResultDescription ? [{ label: 'Show full description', prompt: SHOW_FULL_DESCRIPTION_TRIGGER }] : []),
+    ...(session.previewOfferAvailable() ? [GRAPH_PREVIEW_BUTTON] : []),
     ...(session.smOfferAvailable() ? [{ ...RUN_TRACE_BUTTON, offerId: runTraceOfferId(session) }] : []),
   ];
 }

@@ -8,6 +8,7 @@ import {
   type ModelIdentity,
   ModelPortError,
   type ModelToolChoice,
+  type ModelToolDefinition,
   type ToolGenerationContent,
   type ToolGenerationInput,
   type ToolGenerationResult,
@@ -35,7 +36,7 @@ import {
 } from '../support/text';
 import { countTokens, countableText, rawTokens } from '../support/tokenCount';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { createTurnTokenBudget, type TurnTokenBudget } from '../support/tokenBudget';
+import type { TurnTokenBudget } from '../support/tokenBudget';
 import { coerceStringifiedArguments, parseJson } from '../support/inputNormalization';
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { isRecord } from '../../utils/isRecord';
@@ -139,12 +140,10 @@ export interface ProviderModelPortOptions {
    */
   readonly traceVerbose?: boolean;
   /**
-   * Token budget the owning turn resolved from this model's window and the workspace settings.
+   * Token budget resolved from this model's window and the workspace settings.
    * Its `tokenMargin` is the port's one margin: counts read it and each reply's usage calibrates it.
-   * Absent only where a caller builds a port outside a turn: shipped defaults and ceilings, and a
-   * margin of the port's own.
    */
-  readonly budget?: TurnTokenBudget;
+  readonly budget: TurnTokenBudget;
 }
 
 /**
@@ -166,9 +165,9 @@ export class ProviderModelPort implements ModelPort {
 
   public constructor(
     private readonly chat: ProviderChat,
-    private readonly options: ProviderModelPortOptions = {},
+    private readonly options: ProviderModelPortOptions,
   ) {
-    this.budget = options.budget ?? createTurnTokenBudget();
+    this.budget = options.budget;
     this.id = chat.id;
     this.identity = chat.identity;
     const { id, vendor, family, version } = this.identity;
@@ -206,7 +205,7 @@ export class ProviderModelPort implements ModelPort {
       const { message, toolCalls: emittedCalls, finishReason, usage, fitFields } = await this.collectGeneration(
         input.messages,
         input.system,
-        definitions.map((definition) => toChatTool(definition.name, definition.description, toModelJsonSchema(definition.inputSchema))),
+        toChatTools(definitions),
         input.toolChoice,
         input.signal,
         input.onTextDelta,
@@ -401,13 +400,12 @@ export class ProviderModelPort implements ModelPort {
       sentMessages.map(countableText).join('\n')
       + (structured ? JSON.stringify(structured) : tools.length > 0 ? JSON.stringify(tools) : ''),
     );
-    const window = this.budget.modelWindowTokens;
     const fit = {
-      ...(Number.isFinite(window) ? { maxInputTokens: window } : {}),
+      maxInputTokens: this.budget.modelWindowTokens,
       estimatedInputTokens: Math.ceil(requestTokens * this.budget.tokenMargin.value),
       tokenMargin: this.budget.tokenMargin.value,
     };
-    const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens ?? 'n/a'}`
+    const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens}`
       + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
     try {
       const requiresTool = choice === 'required' || typeof choice === 'object';
@@ -476,7 +474,7 @@ export class ProviderModelPort implements ModelPort {
         );
       }
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
-        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens) === 'truncated';
+        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens);
       if (truncated) {
         this.options.debugLog?.(
           `[AI] input-truncated phase=${phase ?? 'unknown'} call=${generation}`
@@ -633,9 +631,9 @@ function toUsage(usage: AIMessageChunk['usage_metadata']): TokenUsage | undefine
   return present.length > 0 ? Object.fromEntries(present) as TokenUsage : undefined;
 }
 
-/** One tool in the form a chat model takes. */
-function toChatTool(name: string, description: string, parameters: Record<string, unknown>): ChatTool {
-  return { type: 'function', function: { name, description, parameters } };
+/** The tools in the form a chat model takes; the request's fixed size is counted from this form. */
+export function toChatTools(definitions: readonly ModelToolDefinition[]): ChatTool[] {
+  return definitions.map(({ name, description, inputSchema }) => ({ type: 'function', function: { name, description, parameters: toModelJsonSchema(inputSchema) } }));
 }
 
 /**

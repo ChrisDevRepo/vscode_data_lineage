@@ -1,6 +1,6 @@
 /** Stage-scoped prompt assembly for the synthesis / active / discover phases. */
 
-import { AI_SECTION_KEY_BY_ANGLE, SECTIONS_PLACEHOLDER, type AiOutputSections, type AiOutputTemplates, type AiSectionAngle } from '../session/types';
+import { SECTIONS_PLACEHOLDER, type AiOutputSections, type AiOutputTemplates } from '../session/types';
 import type { ClassificationValue } from '../session/classification';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField } from '../session/classification';
 
@@ -11,6 +11,9 @@ import { CLASSIFICATION_KEPT_ANGLES, sectionField } from '../session/classificat
  * capture and are lifted as written, synthesis only assembles, groups and frames).
  */
 type TemplateStage = 'discover' | 'active' | 'synthesis';
+
+/** Stages rendered under the locked classification: every stage but `discover`. */
+type ClassifiedStage = Exclude<TemplateStage, 'discover'>;
 
 /**
  * Canonical, code-owned routing of YAML keys to stages. Authoritative: a `stages:` field in the
@@ -42,10 +45,8 @@ const STAGE_BY_KEY: Readonly<Record<keyof AiOutputTemplates, readonly TemplateSt
 };
 
 /**
- * Classification-gated keys fire only when the session classification matches a listed value;
- * absent keys are always on. A fresh exploration locks classification before the approval gate, so
- * `undefined` is a defensive case for pre-gate/legacy callers: every gated capture key fires rather
- * than silently dropping an evidence angle.
+ * Classification-gated keys fire only when the locked session classification matches a listed
+ * value; absent keys are always on.
  */
 const CLASSIFICATION_GATED: Readonly<Record<string, readonly ClassificationValue[]>> = {
   business_capture:     ['business', 'both'],
@@ -90,9 +91,8 @@ const CAPTURE_FIELD: Readonly<Partial<Record<keyof AiOutputTemplates, string>>> 
  * {@link CLASSIFICATION_KEPT_ANGLES}, so prompt and schema never name different fields (a locked
  * mission told both would guess the excluded one and be rejected).
  */
-function servedSectionFields(classification: ClassificationValue | undefined): string {
-  const kept = classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both;
-  return kept.map(angle => `\`${sectionField(angle)}\``).join(' and ');
+function servedSectionFields(classification: ClassificationValue): string {
+  return CLASSIFICATION_KEPT_ANGLES[classification].map(angle => `\`${sectionField(angle)}\``).join(' and ');
 }
 
 /**
@@ -100,8 +100,8 @@ function servedSectionFields(classification: ClassificationValue | undefined): s
  * one-field-per-angle rule, the exact-substring quoting rule and the `not established` wording, so
  * no capture key restates them.
  */
-function captureRecipeHeader(classification: ClassificationValue | undefined): string {
-  const target = classification && classification !== 'both' ? "that field's" : "each field's";
+function captureRecipeHeader(classification: ClassificationValue): string {
+  const target = classification !== 'both' ? "that field's" : "each field's";
   return [
     '### Capture recipe',
     `Submit ${servedSectionFields(classification)}, and put every applicable item from the active capture instructions inside ${target} string value. Markdown without headings. Back each evidence-supported ⚠️ line with one short \`\`\`sql fence of its deciding expression, copied from \`bb_ddl\`; other SQL follows the SQL snippet rule; what the SQL does not establish reads \`not established from the available SQL\`. Skip an item the SQL lacks.`,
@@ -113,14 +113,11 @@ function captureRecipeHeader(classification: ClassificationValue | undefined): s
  * The ordered bold section labels the active angle(s) write, as one list for the synthesis
  * `general` instruction. Reads the `sections` each capture recipe declares for the angles
  * {@link CLASSIFICATION_KEPT_ANGLES} keeps: one angle gives its list, `both` the ordered union
- * (first occurrence wins), unlocked keeps every angle. A label declared only by an angle the
+ * (first occurrence wins). A label declared only by an angle the
  * mission did not fire is never served.
  */
-function activeSectionLabels(sections: AiOutputSections, classification: ClassificationValue | undefined): string {
-  const angles: readonly AiSectionAngle[] = classification
-    ? CLASSIFICATION_KEPT_ANGLES[classification]
-    : (Object.keys(AI_SECTION_KEY_BY_ANGLE) as AiSectionAngle[]);
-  const labels = new Set(angles.flatMap(angle => sections[angle] ?? []));
+function activeSectionLabels(sections: AiOutputSections, classification: ClassificationValue): string {
+  const labels = new Set(CLASSIFICATION_KEPT_ANGLES[classification].flatMap(angle => sections[angle] ?? []));
   return [...labels].map(label => `**${label}**`).join(', ');
 }
 
@@ -145,10 +142,11 @@ export interface StagePromptResult {
  * field instead (`CAPTURE_FIELD`); a per-focus recipe key with no angle of its own (e.g.
  * `structural_callouts`) folds into whichever angle fired, per {@link captureRecipeHeader}, never
  * its own line; `shared_capture` precedes the recipes once, unlabelled. One heading
- * hierarchy, no per-key `####` wrappers. At synthesis a known `classification` adds a
- * code-resolved `**Mission type:** <value>` line before the list.
+ * hierarchy, no per-key `####` wrappers. At synthesis the locked `classification` adds a
+ * code-resolved `**Mission type:** <value>` line before the list. Discovery has no classification
+ * and renders through {@link resolveDiscoveryPrompt}.
  *
- * @param classification - Optional mission-type signal; gates active-phase capture firing.
+ * @param classification - The locked mission type; gates active-phase capture firing.
  * @param slotCount - Detail slots collected so far; suppresses the `closing` template at synthesis
  *   below `CLOSING_MIN_SLOTS` (3).
  * @param sections - Section labels declared by the capture recipes; at synthesis they replace
@@ -159,8 +157,8 @@ export interface StagePromptResult {
  */
 export function resolveStagePrompt(
   templates: AiOutputTemplates,
-  phase: TemplateStage,
-  classification: ClassificationValue | undefined,
+  phase: ClassifiedStage,
+  classification: ClassificationValue,
   slotCount: number | undefined,
   isCtMode: boolean | undefined,
   /**
@@ -183,7 +181,7 @@ export function resolveStagePrompt(
       continue;
     }
     const gate = CLASSIFICATION_GATED[key];
-    if (gate && classification && !gate.includes(classification)) {
+    if (gate && !gate.includes(classification)) {
       gatedOut.push({ key, reason: 'classification' });
       continue;
     }
@@ -225,7 +223,7 @@ export function resolveStagePrompt(
     return `- ${key}: ${templates[key].trim()}`;
   });
 
-  const missionLine = phase === 'synthesis' && classification
+  const missionLine = phase === 'synthesis'
     ? `**Mission type:** ${classification}`
     : undefined;
 
@@ -233,8 +231,7 @@ export function resolveStagePrompt(
     return { prompt: '', shippedKeys: passing, gatedOut };
   }
 
-  const headerByPhase: Record<TemplateStage, string> = {
-    discover:  '### Output templates (discovery)',
+  const headerByPhase: Record<ClassifiedStage, string> = {
     active:    render.scope === 'per_focus'
       ? captureRecipeHeader(classification)
       : '### Active-phase templates',
@@ -246,4 +243,20 @@ export function resolveStagePrompt(
   parts.push(headerByPhase[phase]);
   parts.push(...blocks);
   return { prompt: parts.join('\n\n'), shippedKeys: passing, gatedOut };
+}
+
+/**
+ * Assembles the discovery template block: `discovery_chat` alone, the only `discover` key.
+ * Discovery runs before a mission type exists, so it takes no classification. Empty when the
+ * template is empty.
+ */
+export function resolveDiscoveryPrompt(templates: AiOutputTemplates): StagePromptResult {
+  const gatedOut: StagePromptResult['gatedOut'] = (Object.keys(STAGE_BY_KEY) as (keyof AiOutputTemplates)[])
+    .filter(key => !STAGE_BY_KEY[key].includes('discover'))
+    .map(key => ({ key, reason: 'stage' }));
+  const instruction = templates.discovery_chat.trim();
+  if (!instruction) {
+    return { prompt: '', shippedKeys: [], gatedOut: [...gatedOut, { key: 'discovery_chat', reason: 'empty_template' }] };
+  }
+  return { prompt: ['### Output templates (discovery)', `- discovery_chat: ${instruction}`].join('\n\n'), shippedKeys: ['discovery_chat'], gatedOut };
 }

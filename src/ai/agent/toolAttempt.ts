@@ -41,7 +41,6 @@ import type {
   InstructionContext,
   SingleGenerationModelPort,
   ModelToolChoice,
-  ModelToolDefinition,
 } from '../model/modelPort';
 import {
   buildToolExecutionError,
@@ -72,7 +71,7 @@ import {
   storedEvidenceKindTokens,
 } from '../support/tokenBudget';
 import { sensitiveTraceReason } from '../providers/traceSecurity';
-import type { IToolRegistry } from '../tools/registry';
+import { modelToolDefinitions, type IToolRegistry } from '../tools/registry';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
 import { classifyRejectionCode } from '../tools/toolProvider';
 import { sanitizeForLog } from '../../utils/log';
@@ -693,14 +692,6 @@ function feedbackStep(
 /** The names of the tools the step offers. */
 function offeredToolNames(registry: IToolRegistry<string>): string[] {
   return registry.getTools().map(tool => tool.name);
-}
-
-function modelToolDefinitions(registry: IToolRegistry<string>): ModelToolDefinition[] {
-  return registry.getTools().map((tool) => ({
-    name: tool.name,
-    description: tool.modelDescription || tool.name,
-    inputSchema: tool.inputSchema,
-  }));
 }
 
 /**

@@ -5,11 +5,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { detectOverBudgetFromResult, queueDiscoveryBudgetNotice } from '../../../src/ai/agent/discoveryCapture';
 import { REJECTION_CODES } from '../../../src/ai/support/rejectionCodes';
-import { checkScopeTokens, createTurnTokenBudget } from '../../../src/ai/support/tokenBudget';
+import { checkScopeTokens, calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { searchDdl } from '../../../src/ai/tools/tools';
 import type { DatabaseModel } from '../../../src/engine/types';
 
-const budget = createTurnTokenBudget();
+const budget = calibrateTurnBudget(0);
 const envelope = JSON.stringify(checkScopeTokens(budget, 1_000_000, 0, 0));
 
 describe('over-budget refusal readers', () => {
@@ -25,7 +25,7 @@ describe('over-budget refusal readers', () => {
 
   it('reads search_ddl\'s partial reply by its code', async () => {
     const nodes = [{ id: 'dbo.Lines', name: 'Lines', schema: 'dbo', type: 'procedure', bodyScript: Array(120).fill('Tok').join('\n') }];
-    const reply = await searchDdl({ nodes, edges: [] } as unknown as DatabaseModel, new Set(), 'Tok', createTurnTokenBudget({ discoveryTokenBudget: 1 }));
+    const reply = await searchDdl({ nodes, edges: [] } as unknown as DatabaseModel, new Set(), 'Tok', calibrateTurnBudget(0, { discoveryTokenBudget: 1 }));
     expect(reply).toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget, results_omitted: true });
     const queueClosingNotice = vi.fn();
     queueDiscoveryBudgetNotice({ queueClosingNotice }, false, 'lineage_search_ddl', JSON.stringify(reply));

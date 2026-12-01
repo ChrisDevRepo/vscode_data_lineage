@@ -15,10 +15,11 @@ import { ChatController } from '../../../src/bridge/chatHandlers';
 import { followupButtons } from '../../../src/bridge/followupButtons';
 import type { ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
 import { Logger } from '../../../src/utils/log';
-import { ScriptedModelPort } from '../../harness/scriptedModelPort';
+import { ScriptedModelPort, scriptedRegistry } from '../../harness/scriptedModelPort';
 
 const NEXT_QUESTIONS = { label: 'Next questions and related objects', prompt: NEXT_QUESTIONS_TRIGGER };
 const FULL_DESCRIPTION = { label: 'Show full description', prompt: SHOW_FULL_DESCRIPTION_TRIGGER };
+const GRAPH_PREVIEW = { label: 'Show graph preview', prompt: 'Show graph preview' };
 const DEEPER_ANALYSIS = { label: 'Start deeper hop-by-hop analysis', prompt: 'Run trace', offerId: expect.any(String) };
 const NO_PREVIEW_DESCRIPTION = '_No AI preview description is currently cached for this session._';
 
@@ -38,6 +39,13 @@ function walkedSession(): AiSession {
   session.lastDiscoveryWalkCount = 2;
   session.lastDiscoveryQuestion = 'Where does dbo.Orders come from?';
   session.lastDiscoveryAnswer = 'It comes from dbo.Raw.';
+  return session;
+}
+
+/** A walked session whose turn also captured the bounded scope a graph preview shows (a scope-bundle turn). */
+function scopedSession(): AiSession {
+  const session = walkedSession();
+  session.storeDiscoveryScope({ roundId: session.currentRoundId, origin: 'dbo.Orders', direction: 'upstream', nodeIds: ['dbo.Orders', 'dbo.Raw'], edges: [['dbo.Raw', 'dbo.Orders', 'read']] });
   return session;
 }
 
@@ -112,7 +120,21 @@ describe('chat.state followups', () => {
     expect(followups()).toEqual([DEEPER_ANALYSIS]);
   });
 
-  it('lists next questions, description and deeper analysis in that order, never a graph preview', async () => {
+  it('offers the graph preview before the deeper analysis when the discovery turn captured a scope', async () => {
+    const { controller, followups } = setup(scopedSession());
+    await controller.receive({ type: 'chat.ready' });
+    expect(followups()).toEqual([GRAPH_PREVIEW, DEEPER_ANALYSIS]);
+  });
+
+  it('offers no graph preview once present_result committed this turn', async () => {
+    const session = scopedSession();
+    session.commitPresentResultSuccess(artifact('d'));
+    const { controller, followups } = setup(session);
+    await controller.receive({ type: 'chat.ready' });
+    expect(followups()).toEqual([FULL_DESCRIPTION, DEEPER_ANALYSIS]);
+  });
+
+  it('lists next questions, description and deeper analysis in that order, no graph preview without a scope', async () => {
     const session = walkedSession();
     session.phase = { kind: 'completed' };
     session.presentationArtifact = artifact('d');
@@ -164,6 +186,37 @@ describe('a followup click', () => {
     expect(runs[0].kind).toBe('run');
     expect(runs[0].executionTrigger).toBe('run_trace');
     expect(runs[0].prompt).toContain('Where does dbo.Orders come from?');
+  });
+
+  it('runs the graph preview click on the visual-render entry with no entry-detector call, a served preview tool and no turn prompt', async () => {
+    const session = scopedSession();
+    const { registry } = scriptedRegistry([{ name: 'lineage_search_objects', result: '{}' }, { name: 'lineage_create_graph_preview', result: '{}' }]);
+    // No structured reply is scripted: an entry-detector call would fail the turn.
+    const port = new ScriptedModelPort([{ status: 'cancelled' }]);
+    const runtime = new LineageRuntime({ getSession: () => session, createRegistry: () => registry });
+    const { controller, send } = setup(session, { port, runtime });
+    await controller.receive({ type: 'chat.ready' });
+    await send(GRAPH_PREVIEW.prompt);
+    const expanded = 'The user clicked the post-discovery "Show graph preview" link. Show a bounded lineage graph preview for dbo.Orders. '
+      + 'Preserve the direction and depth requested in this original question: "Where does dbo.Orders come from?".';
+    expect(port.requests).toHaveLength(1);
+    expect(port.requests[0]?.phase).toBe('discover');
+    expect(port.requests[0]?.messages.at(-1)?.content).toBe(expanded);
+    expect(port.requests[0]?.tools.map(tool => tool.name)).toContain('lineage_create_graph_preview');
+    expect(session.currentTurnPrompt).toBeNull();
+  });
+
+  it('cancels a held proposal when the graph preview is clicked', async () => {
+    const session = scopedSession();
+    const port = new ScriptedModelPort([{ status: 'cancelled' }]);
+    const runtime = new LineageRuntime({ getSession: () => session, createRegistry: () => new ToolRegistry<string>() });
+    const { controller, send } = setup(session, { port, runtime });
+    await controller.receive({ type: 'chat.ready' });
+    session.pendingExploration = { revision: 1, summary: { scopeCount: 2 } } as never;
+    session.phase = { kind: 'awaiting_gate', gate: { gate: 'confirm_sm_start', classes: [], nodeIds: [], detail: '' } };
+    await send('The user clicked the post-discovery "Show graph preview" link. Show a bounded lineage graph preview for x.');
+    expect(port.requests).toHaveLength(1);
+    expect(session.phase.kind).not.toBe('awaiting_gate');
   });
 
   it('runs next questions on the read-only suggestion path with the expanded facts', async () => {

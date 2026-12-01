@@ -84,6 +84,8 @@ const ModelEntrySchema = z.strictObject({
   forcedToolChoice: z.boolean().default(true),
   /** Extra request parameters, sent unchanged. */
   requestBody: z.record(z.string().min(1), z.unknown()).optional(),
+  /** Seconds one request may take before the client gives up and retries; absent: the transport's default. */
+  requestTimeoutSeconds: z.number().int().positive().optional(),
   /** Extra request headers; never a credential. */
   requestHeaders: z.record(z.string().min(1), z.string()).optional(),
 }).superRefine((entry, ctx) => {

@@ -5,6 +5,7 @@ import { assertToolPairingWellFormed } from '../../../src/ai/model/messageWellFo
 import { transcriptTurn } from '../../../src/ai/model/modelPort';
 import { STRUCTURED_OUTPUT_TOOL, StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
 import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
+import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { scriptedChat } from './helpers/scriptedChat';
 import { rejectionFromZodError } from '../../../src/ai/support/toolErrorEnvelope';
 
@@ -22,7 +23,7 @@ function portStreaming(argChunks: string[], toolName = 'lineage_present_result')
       tool_call_chunks: [{ type: 'tool_call_chunk', index: 0, id: index === 0 ? 'call_1' : undefined, name: index === 0 ? toolName : undefined, args }],
     })),
     new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
-  ]));
+  ]), { budget: calibrateTurnBudget(0) });
 }
 
 const turn = (port: ProviderModelPort) => port.generateToolTurn({
@@ -86,7 +87,7 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
         ],
       }),
       new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
-    ]));
+    ]), { budget: calibrateTurnBudget(0) });
     const result = await turn(port);
     if (result.status !== 'completed') throw new Error('turn failed');
     expect(result.toolCalls).toHaveLength(2);
@@ -128,7 +129,7 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
         ],
       }),
       new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
-    ]));
+    ]), { budget: calibrateTurnBudget(0) });
     const result = await turn(port);
     if (result.status !== 'completed') throw new Error('turn failed');
     const ids = result.toolCalls.map((call) => call.callId);

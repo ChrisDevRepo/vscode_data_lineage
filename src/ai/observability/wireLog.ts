@@ -82,7 +82,7 @@ export type WireEvent =
       readonly system?: string;
       /** SHA-256 of the system instruction; present whenever one was sent. */
       readonly systemHash?: string;
-      /** Input window the request must fit (the turn's `maxInputTokens`); absent when unknown. */
+      /** Input window the request must fit (the turn's `maxInputTokens`, or the named fallback when the model reports none). */
       readonly maxInputTokens?: number;
       /** The request's `o200k_base` count times {@link tokenMargin}, rounded up. */
       readonly estimatedInputTokens?: number;

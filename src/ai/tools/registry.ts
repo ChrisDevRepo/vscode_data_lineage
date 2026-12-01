@@ -6,6 +6,7 @@
  * model transport or a LangGraph node; generic over the result `O`.
  */
 import type { z } from 'zod';
+import type { ModelToolDefinition } from '../model/modelPort';
 
 /**
  * The VS Code-free registry shape for a tool. Canonical entries come from the richer `ToolContract`
@@ -154,4 +155,13 @@ export function resolveRegistrySchemas<O>(
     },
     has: (name) => reg.has(name),
   };
+}
+
+/** The registry's tools as the model port takes them: name, selection guidance (the name when none) and input schema. */
+export function modelToolDefinitions(registry: IToolRegistry<unknown>): ModelToolDefinition[] {
+  return registry.getTools().map((tool) => ({
+    name: tool.name,
+    description: tool.modelDescription || tool.name,
+    inputSchema: tool.inputSchema,
+  }));
 }

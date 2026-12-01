@@ -10,7 +10,7 @@ import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { expandNextQuestionSuggestions } from '../ai/prompting/followupSuggestions';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
-import { NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
+import { expandShowGraphPreviewPrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode } from '../ai/providers/modelEntries';
@@ -20,7 +20,7 @@ import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/linea
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
-import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
+import { FALLBACK_WINDOW_TOKENS, TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
 import { followupButtons, runTraceRequest } from './followupButtons';
@@ -265,6 +265,9 @@ export class ChatController {
         return;
       }
       if (!entry) throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);
+      if (entry.maxInputTokens <= 0 && !this.tokenMargins.has(entry.id)) {
+        this.deps.logger.info(`[Chat] a model reports no input window; sized from the fallback of ${FALLBACK_WINDOW_TOKENS} tokens`);
+      }
       const trace = this.deps.traceWriter?.isEnabled() ? this.deps.traceWriter : undefined;
       const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.deps.modelSources(), {
         entryId: entry.id,
@@ -279,7 +282,7 @@ export class ChatController {
       const suggestions = trigger === normalizeTrigger(NEXT_QUESTIONS_TRIGGER) && session.phase.kind === 'completed';
       const result = await (suggestions ? this.deps.runtime.runSuggestions : this.deps.runtime.run).call(this.deps.runtime, {
         model: port,
-        request: { id: requestId, ...request, ...(suggestions ? { prompt: expandNextQuestionSuggestions(session) } : {}) },
+        request: { id: requestId, ...request, prompt: suggestions ? expandNextQuestionSuggestions(session) : expandShowGraphPreviewPrompt(request.prompt, session) },
         sink,
         signal: turn.abort.signal,
       });

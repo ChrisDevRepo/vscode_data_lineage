@@ -537,9 +537,10 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
    * column edge, no port bridge, no row for the traced column, so it never continues a thread. The
    * step is the hop node, or the target when the hop is not on the canvas. A transform hub has no
    * column rows, so its key only reaches the line. A fact with no row to sit on, a hub's or one
-   * naming an object that is not drawn, is kept on the step for its summary line.
+   * naming an object that is not drawn, is kept on the step for its summary line. `ownEdge`: the
+   * relation's own solid edge is drawn and carries every class, so no line is added.
    */
-  function recordIndirect(relation: ColumnTraceRelation, sourceObj: ColumnTraceViewObject | undefined, stepObj: ColumnTraceViewObject | undefined): void {
+  function recordIndirect(relation: ColumnTraceRelation, sourceObj: ColumnTraceViewObject | undefined, stepObj: ColumnTraceViewObject | undefined, ownEdge: boolean): void {
     if (!stepObj) return;
     const sourceAcc = sourceObj && getAcc(sourceObj);
     const stepAcc = getAcc(stepObj);
@@ -566,7 +567,7 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
       sourceAcc.indirect.set(rowKey, use);
       addIndirectFact(use);
     }
-    if (sourceAcc === stepAcc) return;
+    if (sourceAcc === stepAcc || ownEdge) return;
     const pair = JSON.stringify([schemaKey(sourceAcc.object.id, input.identifierCaseSensitive), schemaKey(stepObj.id, input.identifierCaseSensitive)]);
     const use = indirectUses.get(pair) ?? { source: sourceAcc, step: stepAcc, columns: new Map<string, string>(), classes: new Set<ColumnTransformClass>(), notes: [] };
     indirectUses.set(pair, use);
@@ -578,11 +579,11 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
     const sourceObj = input.objects.get(schemaKey(relation.fromNode, input.identifierCaseSensitive));
     const targetObj = input.objects.get(schemaKey(relation.toNode, input.identifierCaseSensitive));
     const indirectEdge = isIndirectEdge(relation);
+    const ownEdge = !indirectEdge && !!sourceObj && !!targetObj;
     if (indirectEdge || relation.transforms?.some(c => COLUMN_TRANSFORM_DIRECTION[c] === 'INDIRECT')) {
-      recordIndirect(relation, sourceObj, input.objects.get(schemaKey(relation.hopNode, input.identifierCaseSensitive)) ?? targetObj);
-      if (indirectEdge) return;
+      recordIndirect(relation, sourceObj, input.objects.get(schemaKey(relation.hopNode, input.identifierCaseSensitive)) ?? targetObj, ownEdge);
     }
-    if (!sourceObj || !targetObj) return;
+    if (indirectEdge || !sourceObj || !targetObj) return;
 
     const sourceKey = schemaKey(sourceObj.id, input.identifierCaseSensitive);
     const targetKey = schemaKey(targetObj.id, input.identifierCaseSensitive);

@@ -7,6 +7,7 @@ import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { parseModelEntries, type OpenAiModelEntry } from '../../../src/ai/providers/modelEntries';
 import { createProviderModelPort } from '../../../src/ai/providers/openAiTransport';
+import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { describeTurnStop } from '../../../src/ai/support/text';
 import { scriptedChat } from './helpers/scriptedChat';
 import { asksStream, replyTo } from '../../harness/providerReply';
@@ -35,7 +36,7 @@ async function history(own = false) {
     }),
     new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
   ]);
-  const result = await new ProviderModelPort(source).generateToolTurn({ messages: [], tools, phase: 'test' });
+  const result = await new ProviderModelPort(source, { budget: calibrateTurnBudget(0) }).generateToolTurn({ messages: [], tools, phase: 'test' });
   if (result.status !== 'completed') throw new Error('turn failed');
   if (own) result.message.response_metadata = { ...result.message.response_metadata, entryId: 'e' };
   return [
@@ -53,7 +54,7 @@ async function sentBody(apiType: 'chat-completions' | 'responses', own = false):
     body = JSON.parse(init.body) as Record<string, unknown>;
     return new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
   }));
-  await createProviderModelPort(entry, 'key').generateToolTurn({ messages: await history(own), tools, phase: 'test' });
+  await createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens) }).generateToolTurn({ messages: await history(own), tools, phase: 'test' });
   return body;
 }
 
@@ -96,7 +97,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
       return new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
     const records: WireRecord[] = [];
-    await createProviderModelPort(entry, 'key', { wireLog: (record) => records.push(record) }).generateToolTurn({
+    await createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens), wireLog: (record) => records.push(record) }).generateToolTurn({
       messages: [new HumanMessage('go'), own, new ToolMessage({ tool_call_id: 'call_ok', content: 'ok' })],
       tools,
       phase: 'test',
@@ -122,7 +123,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     ].map((frame) => ({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame }));
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => replyTo(asksStream(init), [...frames, '[DONE]'])));
     const records: WireRecord[] = [];
-    await createProviderModelPort(entry, 'key', { wireLog: (record) => records.push(record) })
+    await createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens), wireLog: (record) => records.push(record) })
       .generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test', ...(streamed ? { onTextDelta: () => undefined } : {}) });
     const response = records.find((record) => record.type === 'wire-response');
     expect(response?.type === 'wire-response' ? response.toolCalls : []).toEqual([
@@ -150,7 +151,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     )));
     const deltas: string[] = [];
     const records: WireRecord[] = [];
-    await createProviderModelPort(entry, 'key', { wireLog: (record) => records.push(record) })
+    await createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens), wireLog: (record) => records.push(record) })
       .generateToolTurn({ messages: [new HumanMessage('go')], tools: [], phase: 'test', onTextDelta: (text) => deltas.push(text) });
     expect(deltas.join('')).toBe('hello world');
     const wire = records.find((record) => record.type === 'wire-response');
@@ -171,7 +172,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     const fetchMock = vi.fn(async (_url: unknown, init: RequestInit) => replyTo(asksStream(init), apiType === 'responses' ? responseEvents : [...chatFrames, '[DONE]']));
     vi.stubGlobal('fetch', fetchMock);
     const records: WireRecord[] = [];
-    const result = await createProviderModelPort(entry, 'key', { wireLog: (record) => records.push(record) })
+    const result = await createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens), wireLog: (record) => records.push(record) })
       .generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test', ...(streamed ? { onTextDelta: () => undefined } : {}) });
     expect(result.status).toBe('error');
     expect(result.status === 'error' ? result.turnStop : undefined).toMatchObject({ source: 'provider', code: 'blocked' });
@@ -214,7 +215,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
         ? replyTo(asksStream(init), streamEvents)
         : new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
-    const port = createProviderModelPort(entry, 'key');
+    const port = createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens) });
     const first = await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     if (first.status !== 'completed') throw new Error('first turn failed');
     await port.generateToolTurn({
@@ -248,8 +249,8 @@ describe('OpenAI transport replay of a malformed tool call', () => {
       seenHeaders.push(new Headers(init.headers));
       return new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
-    await createProviderModelPort(plain, 'key').generateToolTurn({ messages: [new HumanMessage('go')], tools: [], phase: 'test' });
-    await createProviderModelPort(explicit, 'key').generateToolTurn({ messages: [new HumanMessage('go')], tools: [], phase: 'test' });
+    await createProviderModelPort(plain, 'key', { budget: calibrateTurnBudget(plain.maxInputTokens) }).generateToolTurn({ messages: [new HumanMessage('go')], tools: [], phase: 'test' });
+    await createProviderModelPort(explicit, 'key', { budget: calibrateTurnBudget(explicit.maxInputTokens) }).generateToolTurn({ messages: [new HumanMessage('go')], tools: [], phase: 'test' });
     expect(seenHeaders[0]?.get('openai-organization')).toBeNull();
     expect(seenHeaders[0]?.get('openai-project')).toBeNull();
     expect(seenHeaders[1]?.get('openai-organization')).toBe('org-explicit');
@@ -283,7 +284,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
         ? replyTo(asksStream(init), [...duplicateFrames, '[DONE]'])
         : new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
-    const port = createProviderModelPort(entry, 'key');
+    const port = createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens) });
     const first = await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     if (first.status !== 'completed') throw new Error('first turn failed');
     const dupId = first.toolCalls[1].callId;
@@ -343,7 +344,7 @@ describe('OpenAI transport replay of a malformed tool call', () => {
         ? replyTo(asksStream(init), streamEvents)
         : new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
     }));
-    const port = createProviderModelPort(entry, 'key');
+    const port = createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens) });
     const first = await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     if (first.status !== 'completed') throw new Error('first turn failed');
     const dupId = first.toolCalls[1].callId;

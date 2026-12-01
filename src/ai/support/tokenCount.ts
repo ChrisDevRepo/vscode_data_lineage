@@ -8,7 +8,7 @@ import { AIMessage } from '@langchain/core/messages';
 import { Tiktoken } from 'js-tiktoken/lite';
 import o200kBase from 'js-tiktoken/ranks/o200k_base';
 import { messageContentToText, type ModelMessage } from '../model/modelPort';
-import { START_TOKEN_MARGIN, checkScopeTokens, type DiscoveryBudgetRejection, type TurnTokenBudget } from './tokenBudget';
+import { checkScopeTokens, type DiscoveryBudgetRejection, type TurnTokenBudget } from './tokenBudget';
 
 let encoder: Tiktoken | undefined;
 
@@ -18,11 +18,8 @@ export function rawTokens(text: string): number {
   return encoder.encode(text).length;
 }
 
-/**
- * Tokens `text` takes: the `o200k_base` count times `margin` (defaults to
- * {@link START_TOKEN_MARGIN}), rounded up.
- */
-export function countTokens(text: string, margin = START_TOKEN_MARGIN): number {
+/** Tokens `text` takes: the `o200k_base` count times `margin`, rounded up. */
+export function countTokens(text: string, margin: number): number {
   return Math.ceil(rawTokens(text) * margin);
 }
 

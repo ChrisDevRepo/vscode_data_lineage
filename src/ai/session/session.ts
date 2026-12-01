@@ -519,6 +519,13 @@ export class AiSession {
       && Boolean(this.lastDiscoveryAnswer);
   }
 
+  /** Whether the idle discovery offer can also render the on-demand graph preview: a scope the turn walked and no present_result this turn. */
+  public previewOfferAvailable(): boolean {
+    return this.smOfferAvailable()
+      && this.discoveryScopeArtifact !== null
+      && !this.presentResultCalledThisTurn;
+  }
+
   /**
    * Appends canonical conversation text and bounded accepted discovery evidence. Provider-native
    * tool calls and `tool` messages are never retained; evidence is accepted only as valid JSON from

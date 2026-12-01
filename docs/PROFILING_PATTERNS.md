@@ -41,10 +41,13 @@ shown as not profiled.
 
 ## Query shapes
 
-Row count, from the catalog (`index_id` 0 is a heap, 1 the clustered index):
+Row count, from the catalog (`index_id` 0 is a heap, 1 the clustered index), with
+the table's `TableIsMemoryOptimized` flag (1, 0, or NULL where the platform
+cannot tell):
 
 ```sql
-SELECT SUM(p.rows) AS row_count
+SELECT SUM(p.rows) AS row_count,
+  OBJECTPROPERTY(OBJECT_ID(N'[schema].[table]'), 'TableIsMemoryOptimized') AS is_memory_optimized
 FROM sys.partitions p
 WHERE p.object_id = OBJECT_ID(N'[schema].[table]')
   AND p.index_id IN (0, 1)
@@ -61,32 +64,36 @@ adds the fragments for its type:
 | Standard, string | Quick, plus `MIN` and `MAX` of `LEN`; empty-string count |
 
 ```sql
-SELECT [TOP n] [COUNT_BIG(*) AS __rows,]
+SELECT [COUNT_BIG(*) AS __rows,]
   APPROX_COUNT_DISTINCT([col]) AS c0_d,
   SUM(CASE WHEN [col] IS NULL THEN 1 ELSE 0 END) AS c0_n
   -- more fragments per column
 FROM [schema].[table] [TABLESAMPLE(n PERCENT)]
+-- or, for a TOP sample:
+FROM (SELECT TOP n * FROM [schema].[table]) AS [sample]
 ```
 
 
 ## Sampling
 
-Tables above the configured threshold use a platform-specific sampling clause:
+Tables above the configured threshold are sampled. The clause is chosen from the
+object type in the loaded model and the `engine_edition`, before the query runs:
 
-- Fabric Data Warehouse uses a `TOP` clause, which in practice scans the whole
-  table (see the limitation below).
-- Other detected editions use `TABLESAMPLE`.
-- A sampled query that fails with a `TABLESAMPLE` error is retried once as a
-  full scan.
+- `TABLESAMPLE` is used only for a known disk-based table on an edition that
+  supports it.
+- Views, external tables, memory-optimized tables, objects the model does not
+  know, Fabric Data Warehouse and Azure Synapse dedicated pools read the first
+  `sampleSize` rows with a `TOP` derived table, because `TABLESAMPLE` is not
+  valid there. `TOP` takes the first rows the engine returns, not a random
+  sample.
+- A failed query is reported as a failure; it is not retried as a full scan.
 
 With `TABLESAMPLE`, the target sample size is converted to a whole percent of
 the table: `ceil(sampleSize / rowCount * 100)`, at least 1 and at most 100. The
 sample is therefore approximate and can read more rows than `sampleSize`.
-On a `TABLESAMPLE` run the query also returns the number of rows it read, and
-NULL %, completeness and uniqueness are computed against that number.
-
-Limitation: on Fabric the `TOP` clause limits result rows rather than the
-aggregate input, so the query scans the full table.
+Every sampled query also returns the number of rows it read, and NULL %,
+completeness and uniqueness are computed against that number. The "Sampled n%"
+label uses the same percent as the query.
 
 ## Settings
 

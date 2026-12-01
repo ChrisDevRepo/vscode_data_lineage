@@ -15,6 +15,7 @@ import { buildAiToolRegistry } from './ai/tools/toolProvider';
 import { readStoredRun } from './ai/session/runStore';
 import { LineageRuntime } from './ai/runtime/lineageRuntime';
 import { parseAiProviderMode } from './ai/providers/modelEntries';
+import { fixedRequestTokens } from './ai/agent/fixedRequest';
 import { findLmModel, loadLmCatalog, onLmModelsChanged, type LmModelInfo } from './ai/providers/vscodeLmTransport';
 import { AiTraceWriter } from './ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './utils/migration';
@@ -120,7 +121,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       chat.refresh();
       return;
     }
-    loadLmCatalog()
+    loadLmCatalog(fixedRequestTokens())
       .then((catalog) => {
         if (load !== lmLoads) return;
         lmCatalog = catalog;

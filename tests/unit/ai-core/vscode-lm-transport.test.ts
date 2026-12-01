@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { countTokens } from '../../../src/ai/support/tokenCount';
+import { START_TOKEN_MARGIN, calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
 import { createVscodeLmChat, loadLmCatalog, onLmModelsChanged, preferredStartModel, VscodeLmChatModel } from '../../../src/ai/providers/vscodeLmTransport';
 
@@ -36,7 +37,7 @@ const replying = (...parts: Part[]) => () => (async function* () { for (const pa
 
 function portOver(reply: (token: vscode.CancellationToken) => AsyncIterable<Part>, wires?: WireRecord[]) {
   const fake = fakeModel(reply);
-  const port = new ProviderModelPort(createVscodeLmChat(fake.model), wires ? { wireLog: (record) => { wires.push(record); }, requestId: 'r' } : {});
+  const port = new ProviderModelPort(createVscodeLmChat(fake.model), { budget: calibrateTurnBudget(0), ...(wires ? { wireLog: (record: WireRecord) => { wires.push(record); }, requestId: 'r' } : {}) });
   return { ...fake, port };
 }
 
@@ -126,7 +127,7 @@ describe('VscodeLmChatModel tool mode', () => {
 
     const claude = fakeModel(replying(new vscode.LanguageModelTextPart('x')));
     claude.raw.family = 'claude-sonnet-4';
-    const claudePort = new ProviderModelPort(createVscodeLmChat(claude.model), {});
+    const claudePort = new ProviderModelPort(createVscodeLmChat(claude.model), { budget: calibrateTurnBudget(0) });
     await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: 'required', phase: 't' });
     expect(claude.sent[0].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
     await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: { type: 'tool', toolName: 'lineage_search' }, phase: 't' });
@@ -182,7 +183,7 @@ describe('VscodeLmChatModel identity and counting', () => {
   it('takes the identity from the model and counts with the one shared counter', async () => {
     const { port, raw } = portOver(replying());
     expect(port.identity).toEqual({ id: 'lm:v/m', name: 'M', vendor: 'v', family: 'f', version: '1' });
-    expect(await port.getNumTokens('abcd')).toBe(countTokens('abcd'));
+    expect(await port.getNumTokens('abcd')).toBe(countTokens('abcd', START_TOKEN_MARGIN));
     expect(raw.countTokens).not.toHaveBeenCalled();
   });
 });
@@ -269,7 +270,7 @@ describe('vscode-lm catalog', () => {
       model({}),
       model({ id: 'c', name: 'C', vendor: 'copilot', family: 'fc', maxInputTokens: 200 }),
     ];
-    const catalog = await loadLmCatalog();
+    const catalog = await loadLmCatalog(1);
     expect(catalog.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 100], ['lm:other/a', 'A', 100], ['lm:copilot/c', 'C', 200]]);
     expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/c');
     expect(preferredStartModel(catalog.slice(0, 1))).toBeUndefined();
@@ -287,7 +288,7 @@ describe('vscode-lm catalog', () => {
       model({ id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', vendor: 'copilot', family: 'claude-sonnet-4.5' }),
       model(byok),
     ];
-    const catalog = await loadLmCatalog();
+    const catalog = await loadLmCatalog(1);
     expect(catalog.map((info) => info.selectionId)).toEqual([
       'lm:copilot/auto', 'lm:copilot/gpt-4o-mini', 'lm:copilot/gpt-5.3-codex', 'lm:copilot/claude-sonnet-4.5', 'lm:customendpoint/customendpoint/my-model',
     ]);

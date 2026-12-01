@@ -9,7 +9,8 @@
 import * as vscode from 'vscode';
 import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
 import { apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, parseAiProviderMode, parseModelEntries, type OpenAiModelEntry } from '../ai/providers/modelEntries';
-import { createProviderModelPort } from '../ai/providers/openAiTransport';
+import { createProviderModelPort, DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../ai/providers/openAiTransport';
+import { FALLBACK_WINDOW_TOKENS, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
 import type { Logger } from '../utils/log';
 import { notifyWarning } from '../utils/notifications';
@@ -29,9 +30,13 @@ const SAVE_AND_OPEN = 'Save and open settings.json';
 const WIZARD_TITLE = 'Add AI Model';
 const { askInput } = wizardPrompts(WIZARD_TITLE);
 
-/** The window and output limit a new entry gets; the user edits them in settings.json. */
-const DEFAULT_MAX_INPUT_TOKENS = 128_000;
-const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
+/**
+ * The output limit a new entry gets (its window is the fallback window); the user edits both in
+ * settings.json. 65536 is accepted by most current models and leaves room for the reasoning tokens
+ * a call spends inside its cap; a cap the endpoint rejects fails the connection test, so a too-high
+ * value shows at setup.
+ */
+const DEFAULT_MAX_OUTPUT_TOKENS = 65_536;
 
 /** Sampling written into a new entry; edit or clear in settings.json for endpoints that reject it. */
 const SAMPLING_REQUEST_BODY = { temperature: 0.1, top_p: 1 };
@@ -42,7 +47,7 @@ const TEST_PROMPT = 'Reply with the single word OK.';
 interface WizardState {
   url: string;
   model: string;
-  /** The key to test with and save: the saved one of an edited entry until another is typed. */
+  /** The key to test with and save; an edit never asks for one (see {@link runModelWizard}). */
   key?: string;
   name: string;
 }
@@ -70,14 +75,16 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
     const abort = new AbortController();
     token.onCancellationRequested(() => abort.abort());
     try {
-      await createProviderModelPort(entry, apiKey).completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal: abort.signal });
+      await createProviderModelPort(entry, apiKey, { budget: calibrateTurnBudget(entry.maxInputTokens) }).completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal: abort.signal });
       return undefined;
     } catch (err) {
       if (abort.signal.aborted) return 'cancelled';
       if (err instanceof ModelPortError) {
         // The user sees this message in the wizard's dialog; the error line keeps it too, redacted.
         logger.error(`Test AI model connection — message="${sanitizeProviderError(err.message)}"`, err);
-        return err.message;
+        return err.code === 'provider_error'
+          ? `${err.message} The test sent maxOutputTokens ${entry.maxOutputTokens} for entry "${entry.id}"; lower it in ai.models if the endpoint rejects that cap.`
+          : err.message;
       }
       logger.error('Test AI model connection', err);
       return 'The endpoint could not be reached.';
@@ -86,14 +93,16 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
 }
 
 /**
- * Runs the add (or, with `existing`, edit) wizard and saves the result. Four steps (base URL,
- * model name, API key, display name), each with a Back button after the first; the entry is
- * test-connected before it is written, which reports a wrong URL, key or model name. A new entry
- * gets `chat-completions`, the default limits and sampling defaults; the user tunes `apiType`,
- * limits, `requestBody` and the rest in the settings JSON.
+ * Runs the add (or, with `existing`, edit) wizard and saves the result. Add asks four steps (base
+ * URL, model name, API key, display name), edit three (no key), each with a Back button after the
+ * first; the entry is test-connected before it is written, which reports a wrong URL, key or model
+ * name. A new entry gets `chat-completions`, the default limits, request timeout and sampling
+ * defaults, all visible in the entry; nothing probes what a model supports, so the user tunes
+ * `apiType`, limits, `requestBody` and the rest in the settings JSON when an endpoint rejects one.
  *
  * @param existing - Entry to edit; its id, every field the wizard does not ask and its saved key
- *   are kept. A changed base URL requires the key again, so a saved key never goes to another host.
+ *   are kept. A changed base URL deletes the saved key, so it never goes to another host; only
+ *   Update AI Model Key sets a key for the new URL, and that edit is saved without a connection test.
  * @returns The saved entry id, or `undefined` when the user cancelled.
  */
 async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, existing?: OpenAiModelEntry): Promise<string | undefined> {
@@ -104,7 +113,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
   }
   const savedKey = existing ? await secrets.get(apiKeySecretName(existing.id)) : undefined;
   const state: WizardState = existing
-    ? { url: existing.url, model: existing.model, name: existing.name, key: savedKey }
+    ? { url: existing.url, model: existing.model, name: existing.name }
     : { url: '', model: '', name: '' };
 
   const steps: WizardStep[] = [
@@ -134,17 +143,14 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       },
     },
     {
-      applies: () => true,
+      applies: () => existing === undefined,
       run: async (step, totalSteps) => {
-        const keepSaved = savedKey !== undefined && existing?.url === state.url;
         const answer = await askInput({
           step, totalSteps, canGoBack: true, password: true,
-          prompt: keepSaved
-            ? 'API key — leave empty to keep the saved key'
-            : 'API key — stored in the VS Code secret store',
-          validate: (v) => (v.trim() || keepSaved ? undefined : 'An API key is required.'),
+          prompt: 'API key — stored in the VS Code secret store',
+          validate: required('An API key'),
         });
-        if (typeof answer === 'string') state.key = answer.trim() || savedKey;
+        if (typeof answer === 'string') state.key = answer.trim();
         return outcome(answer);
       },
     },
@@ -169,14 +175,17 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const stored = models.find((entry) => rawId(entry) === id) as Record<string, unknown> | undefined;
     const added = stored ? {} : {
       apiType: 'chat-completions',
-      maxInputTokens: DEFAULT_MAX_INPUT_TOKENS,
+      maxInputTokens: FALLBACK_WINDOW_TOKENS,
       maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
       requestBody: SAMPLING_REQUEST_BODY,
+      requestTimeoutSeconds: DEFAULT_REQUEST_TIMEOUT_SECONDS,
     };
     const candidate = { ...stored, id, name: state.name, url: state.url, model: state.model, ...added };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);
     if (!entry) throw new Error(`Invalid AI model: ${invalid.flatMap((item) => item.issues).join('; ')}`);
-    const failure = await testConnection(entry, state.key!, logger);
+    // An edit keeps the saved key only for the host it was saved for; the key of another host is never sent.
+    const key = existing ? (existing.url === state.url ? savedKey : undefined) : state.key;
+    const failure = key === undefined ? undefined : await testConnection(entry, key, logger);
     if (failure === 'cancelled') return undefined;
     if (failure) {
       const choice = await vscode.window.showErrorMessage(failure, 'Edit', SAVE_AND_OPEN, 'Cancel');
@@ -193,9 +202,12 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       else entries.push(candidate);
       return entries;
     });
-    if (state.key !== savedKey) await secrets.store(apiKeySecretName(id), state.key!);
+    const keyCleared = existing !== undefined && savedKey !== undefined && key === undefined;
+    if (!existing) await secrets.store(apiKeySecretName(id), key!);
+    else if (keyCleared) await secrets.delete(apiKeySecretName(id));
     logger.info('Saved AI model');
     logger.debug(`Saved AI model ${id}`);
+    if (keyCleared) void vscode.window.showInformationMessage(`AI model saved. Its base URL changed, so the saved key was removed; run "Data Lineage: Update AI Model Key" to set one for ${state.url}.`);
     void (openSettings ? vscode.commands.executeCommand(OPEN_SETTINGS_JSON) : offerSettingsJson());
     return id;
   }

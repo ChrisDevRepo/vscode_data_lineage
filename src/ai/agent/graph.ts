@@ -33,7 +33,7 @@ import {
   deriveStagePromptContext,
   type StagePromptContext,
 } from '../prompting/hostPrompts';
-import { STALE_GATE_TRIGGER_REPLY, buildGateReplySystemPrompt, buildGateReplyUserPrompt, parseGateTrigger } from '../prompting/prompts';
+import { PREVIEW_REQUEST_MARKER, STALE_GATE_TRIGGER_REPLY, buildGateReplySystemPrompt, buildGateReplyUserPrompt, parseGateTrigger } from '../prompting/prompts';
 import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSummaryRenderer';
 import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
@@ -543,13 +543,17 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       : [modelUserMessage(state.prompt)];
 
     const runTrace = state.executionTrigger === 'run_trace';
+    const preview = !runTrace && state.prompt.startsWith(PREVIEW_REQUEST_MARKER);
     const slash = runTrace ? null : detectSlashRoute(state.prompt);
     const held = sess.phase.kind === 'awaiting_gate' && sess.pendingExploration
       ? { gate: sess.phase.gate, revision: sess.pendingExploration.revision }
       : null;
-    if (held && (slash || runTrace)) sess.cancelPendingExploration();
+    if (held && (slash || runTrace || preview)) sess.cancelPendingExploration();
     if (runTrace) {
       return { ctx, messages, entry: 'discovery', targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
+    }
+    if (preview) {
+      return { ctx, messages, entry: 'visual_render', targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
     }
     if (slash) {
       const resolvedOrigin = resolveTraceOrigin(slash.origins, sess.model);
@@ -1518,7 +1522,7 @@ export function buildSynthesisEnvelopeMessage(envelope: ReturnType<typeof buildS
 /**
  * Chat text for the committed `lineage_present_result`, chosen by how its preview was delivered: a
  * render-degraded mark from the present handler means the post failed or threw (`post_failed`);
- * otherwise the auto-dispatch flag separates `delivered` from the deferred `no_panel`
+ * otherwise the auto-dispatch flag separates `delivered` from `no_panel` (no panel open; the preview was not shown)
  * ({@link buildChatAnswer}). The description passes through {@link sanitizeDescriptionForChat}
  * because its object links resolve only in the webview.
  *

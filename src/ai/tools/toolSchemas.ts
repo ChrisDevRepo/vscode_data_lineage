@@ -16,7 +16,7 @@ import type { HeldSubmissionParts, HopFinding, HopFindingKept, HopSubmission } f
  * wildcard target column locks an unwinnable CT session because no real column can match it.
  */
 export const ColumnIdentifierSchema = z.string().trim().min(1).regex(/^[^*%?]+$/, 'wildcards are not column identifiers').describe(
-  'A field of a table or view that the user named verbatim; a column trace starts only when at least one such column is named. Wildcards are rejected at the boundary.',
+  'A column name as the user wrote it; a wildcard is not a column name.',
 );
 
 const MissionBriefValueSchema = z.string()
@@ -52,16 +52,16 @@ const ScopeDepthSchema = z.number().int().min(WHOLE_CHAIN_DEPTH);
 /**
  * Single source for the `depth` describe text of {@link StartExplorationInputSchema} and every
  * provider branch spread through `StartPatchFields`. Required for a fresh proposal; a refine may
- * omit it to keep the reviewed depth. The per-side `0` clause matches
- * {@link explorationDepthSelectionSchema} (`explorationDepthContract.ts`) and
- * `isReachableInApprovedDirection`: 0 is a permanent border for the session, not a one-time seed
- * skip.
+ * omit it to keep the reviewed depth. It holds only the rules that span fields; each property's
+ * own meaning (a side, `levels`, `exactness`, the permanent `0` border) is described once on that
+ * property in {@link explorationDepthSelectionSchema} (`explorationDepthContract.ts`; see
+ * `isReachableInApprovedDirection`).
  */
 const DEPTH_DESCRIPTION =
-  'Starting scope: {upstream, downstream}, each {levels, exactness}; upstream levels reach the sources, downstream levels reach the consumers that read the origin. levels is a positive integer, -1 for the whole chain, or 0 to close that side permanently for the session. exactness is "exact" when the user stated that level count or the side is closed at levels 0 (enforced as a border), "approximate" when the count is your own estimate — an approximate count above 0 does not bound the scope, which runs until the filters or the border stop it. A side the user leaves unnamed while naming the other is levels 0 and exactness "exact". A request for the complete chain sets levels -1 and exactness "exact"; "direct" is a stated level count of 1. When the user states no depth, set levels 3 and exactness "approximate" on each side the user named, and on both sides when the user named neither. Omit on a refine to keep the reviewed depth.';
+  'Starting scope. A side the user leaves unnamed while naming the other is levels 0, exact; the complete chain is levels -1, exact; "direct" is levels 1, exact. With no stated depth, each named side is levels 3, approximate (both when none is named). Omit on a refine to keep the reviewed depth.';
 
 /** `lineage_start_exploration` depth, per-side levels in the {@link ScopeDepthSchema} encoding. */
-const StartDepthSelectionSchema = explorationDepthSelectionSchema(ScopeDepthSchema);
+const StartDepthSelectionSchema = explorationDepthSelectionSchema(ScopeDepthSchema.describe('A count, -1 for the whole chain, or 0 to close this side permanently.'));
 const StartDepthSchema = StartDepthSelectionSchema.nullish().describe(DEPTH_DESCRIPTION);
 
 const ANALYSIS_MODE_DESCRIPTION =
@@ -76,7 +76,7 @@ const CT_TARGET_COLUMNS_RECOVERY =
 
 /** `targetColumns` on every exploration phase: column trace names them; blackboard forbids it. */
 const TARGET_COLUMNS_PHASE_DESCRIPTION =
-  'CT only: name each column to trace. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB forbids this property.';
+  'CT only: name each column to trace; a column trace starts only when at least one is named. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB forbids this property.';
 
 const StartExcludeTypesSchema = z.array(z.string().min(1)).optional().describe('Object types excluded from the approved scope. Omit to keep the current list (on a fresh proposal, the types the GUI filter hides); a sent list adds to it on a fresh proposal, replaces it on a refine.');
 const StartExcludeSchemasSchema = z.array(z.string().min(1)).optional().describe('Schema names excluded from the approved scope. Omit to keep the current list (on a fresh proposal, the schemas the GUI filter hides); a sent list adds to it on a fresh proposal, replaces it on a refine, so repeat those you keep.');
@@ -409,8 +409,8 @@ const SectionBodySchema = z.string().superRefine(controlCharacterCheck('\n', ISS
 const sectionBody = (recipe: string) => SectionBodySchema.optional()
   .describe(`Pre-formatted section body for the \`${recipe}\` recipe. In JSON, write each backslash twice and indent with spaces; line breaks are the only control characters.`);
 
-/** One `column_flow` node id: no C0 control character, which no node id holds. */
-const ColumnNodeIdSchema = z.string().superRefine(controlCharacterCheck('', 'A node id holds no control characters: send it exactly as served.', () => []));
+/** One model-written node id: no C0 control character, which no node id holds. */
+const ModelNodeIdSchema = z.string().superRefine(controlCharacterCheck('', 'A node id holds no control characters: send it exactly as served.', () => []));
 
 /**
  * One top-level string field per fired `*_capture` template ({@link sectionField}), written per
@@ -442,7 +442,7 @@ const NEIGHBOR_ID_DESCRIPTION = 'A neighbor id from `<hop_context>`.';
 
 /** One `prune_neighbors[]` entry: the neighbour and why this node's SQL shows it is off-answer. */
 export const PruneNeighborSchema = z.object({
-  id: z.string().min(1).describe(NEIGHBOR_ID_DESCRIPTION),
+  id: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
   reason: z.string().min(1).describe('What in this node\'s SQL shows the neighbor is off the answer.'),
 }).strict();
 
@@ -455,12 +455,15 @@ const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column contin
 
 /** One `questions[]` entry, attached to that neighbour's queued hop. */
 const NeighborQuestionSchema = z.object({
-  nodeId: z.string().min(1).describe(NEIGHBOR_ID_DESCRIPTION),
+  nodeId: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
   question: z.string().min(1).describe('Name the neighbor and what to establish there.'),
 }).strict();
 
 const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
-  caller_context: z.object({ node: z.string().min(1), col: z.string().min(1) }).strict().optional().describe('For a column-trace function investigation, declare the real current caller output whose contribution its supplied SQL must establish. The caller SQL is supplied at the function hop to bind actual arguments; this declaration creates no column edge or function column.'),
+  caller_context: z.object({
+    node: ModelNodeIdSchema.min(1).describe('The current object, the caller whose output the function supplies.'),
+    col: z.string().min(1).describe('The tracked output column of that object the function contributes to.'),
+  }).strict().optional().describe('For a column-trace function investigation, declare the real current caller output whose contribution its supplied SQL must establish. The caller SQL is supplied at the function hop to bind actual arguments; this declaration creates no column edge or function column.'),
 }).strict();
 
 /** Hard cap on `badge_label`, a schema bound. */
@@ -478,8 +481,8 @@ const BADGE_LABEL_DESCRIPTION = KEPT_VERDICT_ONLY + '2-4 word label for this nod
 const COLUMN_FLOW_NOTE_MAX = 200;
 
 const ColumnRefSchema = z.object({
-  node: ColumnNodeIdSchema,
-  col: z.string(),
+  node: ModelNodeIdSchema.describe('The neighbor that supplies the source column.'),
+  col: z.string().describe('The source column on that neighbor.'),
   transforms: z.array(ColumnTransformClassSchema).optional().describe(
     'Classify this source column’s own role for out_col, end to end; omit when SQL does not determine it. ' +
     'pass_through: out_col takes this column’s value unchanged. compute: input of the expression that yields out_col, including a CASE condition operand. aggregate: argument of the aggregate that yields out_col. ' +
@@ -494,8 +497,8 @@ const ColumnRefSchema = z.object({
 }).strict();
 
 const ColumnFlowWritesToObject = z.object({
-  node: ColumnNodeIdSchema,
-  col: z.string(),
+  node: ModelNodeIdSchema.describe('The destination object.'),
+  col: z.string().describe('The destination column on that object.'),
 }).strict();
 
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
@@ -507,7 +510,7 @@ const ColumnFlowEntrySchema = z.object({
   returns_to: ColumnFlowWritesToObject.optional().describe('Real caller output supplied in caller_output_targets for this scalar-return task; never a table write.'),
   upstream_columns: z.array(ColumnRefSchema).describe(
     'List each source column that determines out_col, of two kinds. ' +
-    'Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, each set-operation branch’s column at that position, caller-bound value inputs). ' +
+    'Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, caller-bound value inputs). ' +
     'Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. ' +
     'Exclude the entry’s own writes_to column and unused expressions. Resolve parameters and computed aliases to their source columns. ' +
     '[] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope.',
@@ -528,7 +531,7 @@ const HopVerdictSchema = z.enum(['analyze', 'passthrough']).describe(
   + 'The focus stays.',
 );
 
-const COLUMN_FLOW_DESCRIPTION = 'One entry per output column a tracked column reaches at this node: a copy and a calculation from one input are two entries, each listing only its in-scope sources and leaving out-of-scope operands unlisted; [] when none. `upstream_columns` names what each neighbor carries.';
+const COLUMN_FLOW_DESCRIPTION = 'One entry per output column a tracked column reaches at this node: a copy and a calculation from one input are two entries, each listing only its in-scope sources and leaving out-of-scope operands unlisted; [] when none.';
 
 const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).describe(COLUMN_FLOW_DESCRIPTION);
 
@@ -542,7 +545,7 @@ const SUMMARY_DESCRIPTION =
  * and enforced by {@link refineSubmitFindingsShape} at parse.
  */
 const HopFindingBaseSchema = z.object({
-  focus_node_id: z.string().describe('`focus_node.id` from `<hop_context>`.'),
+  focus_node_id: ModelNodeIdSchema.describe('`focus_node.id` from `<hop_context>`.'),
   verdict: HopVerdictSchema,
   summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
   badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
@@ -732,7 +735,7 @@ export interface SubmitFindingsHopColumns {
  */
 function columnSourceNodeSchema(sources: readonly string[], offered: readonly string[]) {
   const admitted = new Set(sources);
-  const node = ColumnNodeIdSchema.refine(
+  const node = ModelNodeIdSchema.refine(
     value => admitted.has(value),
     { message: offered.length ? `This node must be one of ${offered.map(id => JSON.stringify(id)).join(', ')}.` : 'This hop serves no column source; send upstream_columns as [].' },
   );
@@ -754,7 +757,7 @@ function columnFlowSchemaForHop(hop: SubmitFindingsHopColumns) {
     : z.enum([first, ...rest]).describe(OUT_COL_DESCRIPTION);
   const sources = hop.columnSourceNodeIds;
   const offered = sources?.filter(id => !hop.outOfScopeNodeIds?.includes(id)) ?? [];
-  const sourceRefs = sources && z.array(ColumnRefSchema.extend({ node: columnSourceNodeSchema(sources, offered) }).strict());
+  const sourceRefs = sources && z.array(ColumnRefSchema.extend({ node: columnSourceNodeSchema(sources, offered).describe(ColumnRefSchema.shape.node.description ?? '') }).strict());
   const upstreamColumns = sourceRefs
     ? (offered.length ? sourceRefs : sourceRefs.meta({ maxItems: 0 })).describe(ColumnFlowEntrySchema.shape.upstream_columns.description ?? '')
     : ColumnFlowEntrySchema.shape.upstream_columns;
@@ -770,8 +773,11 @@ function columnFlowSchemaForHop(hop: SubmitFindingsHopColumns) {
   };
   if (hop.returnTargets?.length) {
     const destinations = hop.returnTargets.map(target => z.object({
-      out_col: z.literal(target.col),
-      returns_to: z.object({ node: z.literal(target.node), col: z.literal(target.col) }).strict(),
+      out_col: z.literal(target.col).describe(OUT_COL_DESCRIPTION),
+      returns_to: z.object({
+        node: z.literal(target.node).describe('The caller output object named in caller_output_targets.'),
+        col: z.literal(target.col).describe('The caller output column named in caller_output_targets.'),
+      }).strict().describe(ColumnFlowEntrySchema.shape.returns_to.description ?? ''),
       upstream_columns: shape.upstream_columns,
     }).strict());
     const entry = destinations.length === 1 ? destinations[0]! : z.union(destinations as [typeof destinations[number], typeof destinations[number], ...Array<typeof destinations[number]>]);
@@ -920,7 +926,7 @@ export function heldSubmissionFields(held: HeldSubmissionParts): string[] {
  * produce a structured validation error instead of crashing the handler.
  */
 export const GetNeighborColumnsInputSchema = z.object({
-  ids: z.array(z.string().min(1)).min(1).describe('Neighbor ids, not the focus.'),
+  ids: z.array(ModelNodeIdSchema.min(1)).min(1).describe('Neighbor ids, not the focus.'),
 }).strict();
 
 /** `lineage_get_context` takes no input. */
@@ -966,8 +972,8 @@ export const GetObjectDetailInputSchema = z.object({
 /** `lineage_detect_graph_patterns` input. */
 export const DetectGraphPatternsInputSchema = z.object({
   type: z.enum(['hubs', 'islands', 'orphans', 'longest-path', 'cycles', 'external-refs']).describe('Structural graph pattern to detect.'),
-  min_degree: z.number().optional().describe('Minimum node degree for hub detection.'),
-  max_size: z.number().optional().describe('Largest island size to report.'),
+  min_degree: z.number().int().min(1).optional().describe('Minimum node degree for hub detection.'),
+  max_size: z.number().int().min(2).optional().describe('Largest island size to report.'),
 }).strict();
 
 /** `lineage_search_ddl` input. */
@@ -1084,7 +1090,7 @@ const HighlightSchemeSchema = z.enum(['source', 'transform', 'target', 'good', '
  * index, a path a repair can act on. Invisible-character stripping belongs to `resolveModelNodeId`
  * (`nodeIdResolution.ts`).
  */
-const NodeIdSchema = z.string()
+const NodeIdSchema = ModelNodeIdSchema
   .trim()
   .min(1, 'Node ID must not be blank.');
 
@@ -1101,22 +1107,28 @@ const NoteSchema = z.object({
  * `present_result.notes`: an array of declared-key objects, the one object shape every
  * function-calling schema dialect expresses — a map keyed by data (`additionalProperties` with a
  * value schema) is not portable across providers. The parsed value is the shape every consumer
- * reads, so a held draft re-validates unchanged. A node ID given two different captions rejects,
- * since one of them would otherwise be lost; an identical repeat is harmless.
+ * reads, so a held draft re-validates unchanged. A repair patch's removal entry (no caption) counts
+ * as that node's one entry. A node ID given two different entries — two captions, or a caption and
+ * a removal — rejects, since one of them would otherwise be lost; an identical repeat is harmless.
  */
-function notesList<T extends z.ZodType<{ node_id: string; caption: string }>>(item: T) {
+function notesList<T extends z.ZodType<{ node_id: string; caption?: string }>>(item: T) {
   return z.array(item).superRefine((notes, ctx) => {
-    const captionByNode = new Map<string, string>();
+    const captionByNode = new Map<string, string | undefined>();
     for (const [index, note] of notes.entries()) {
-      const first = captionByNode.get(note.node_id);
-      if (first === undefined) captionByNode.set(note.node_id, note.caption);
-      else if (first !== note.caption) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [index, 'caption'],
-          message: `notes gives "${note.node_id}" more than one caption — send one caption per node id.`,
-        });
+      if (!captionByNode.has(note.node_id)) {
+        captionByNode.set(note.node_id, note.caption);
+        continue;
       }
+      const first = captionByNode.get(note.node_id);
+      if (first === note.caption) continue;
+      const mixed = first === undefined || note.caption === undefined;
+      ctx.addIssue({
+        code: 'custom',
+        path: [index, mixed ? 'node_id' : 'caption'],
+        message: mixed
+          ? 'notes gives a node id both a caption and a remove entry — send one entry per node id.'
+          : `notes gives "${note.node_id}" more than one caption — send one caption per node id.`,
+      });
     }
   });
 }
@@ -1287,7 +1299,7 @@ const PresentResultNotePatchSchema = z.union([
  */
 export const PresentResultAuthorizableRepairSchema = PresentResultModelSchema.partial().extend({
   sections: sectionList(PresentResultSectionPatchSchema).optional().describe(REPAIR_SECTIONS_DESCRIPTION),
-  notes: z.array(PresentResultNotePatchSchema).min(1).optional().describe('Notes to add or change, keyed by node_id.'),
+  notes: notesList(PresentResultNotePatchSchema).min(1).optional().describe('Notes to add or change, keyed by node_id.'),
   is_update: z.boolean().optional().describe('Optional — a repair keeps the held draft\'s own value; the value sent here is not applied.'),
 }).strict();
 
@@ -1468,7 +1480,7 @@ const PresentResultRetainingModelSchema = withRetainableSections(PresentResultMo
  * is dispatched internally and not registered with VS Code.
  */
 export const SubmitFindingsModelSchema = z.object({
-  focus_node_id: z.string().describe('`focus_node.id` from `<hop_context>`.'),
+  focus_node_id: ModelNodeIdSchema.describe('`focus_node.id` from `<hop_context>`.'),
   verdict: HopVerdictSchema,
   summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
