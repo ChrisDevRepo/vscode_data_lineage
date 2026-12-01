@@ -55,9 +55,17 @@ const TurnEventSchema = z.discriminatedUnion('type', [
 /** One output event of a graph-owned turn. */
 export type TurnEvent = z.infer<typeof TurnEventSchema>;
 
+/**
+ * Where a picker model comes from: GitHub Copilot (vendor `copilot` on `vscode.lm`), another
+ * `vscode.lm` provider VS Code manages (BYOK), or an `ai.models` API-key entry.
+ */
+const ChatModelGroupSchema = z.enum(['copilot', 'vscode-byok', 'api-key']);
+export type ChatModelGroup = z.infer<typeof ChatModelGroupSchema>;
+
 const ChatModelSchema = z.object({
   id: z.string(),
   name: z.string(),
+  group: ChatModelGroupSchema,
   supportsReasoningEffort: z.array(z.string()).optional(),
   reasoningEffort: z.string().optional(),
 });
@@ -118,8 +126,8 @@ export const ChatToExtensionMsgSchemas = [
     message: 'A refine decision needs the requested change as text.',
   }),
   z.object({ type: z.literal('chat.newChat') }),
-  /** Opens the host's guided model commands: Add AI Model, or the Manage AI Models menu. */
-  z.object({ type: z.literal('chat.modelCommand'), command: z.enum(['add', 'manage']) }),
+  /** Opens the host's guided model commands: Add AI Model, the Manage AI Models menu, or VS Code's language models editor. */
+  z.object({ type: z.literal('chat.modelCommand'), command: z.enum(['add', 'manage', 'manage-vscode']) }),
   z.object({ type: z.literal('chat.selectModel'), modelId: ChatIdSchema }),
   z.object({ type: z.literal('chat.selectEffort'), effort: ChatIdSchema }),
   z.object({ type: z.literal('chat.ready') }),

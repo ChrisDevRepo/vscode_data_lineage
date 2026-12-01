@@ -17,6 +17,7 @@ describe('chat frames from the webview', () => {
     { type: 'chat.selectEffort', effort: 'high' },
     { type: 'chat.modelCommand', command: 'add' },
     { type: 'chat.modelCommand', command: 'manage' },
+    { type: 'chat.modelCommand', command: 'manage-vscode' },
     { type: 'chat.ready' },
   ])('accepts %j', (msg) => {
     expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(true);
@@ -43,11 +44,20 @@ describe('chat frames to the webview', () => {
     const frames: unknown[] = [
       { type: 'chat.event', turnId: 't', event: { type: 'text', delta: 'a' } },
       { type: 'chat.event', turnId: 't', event: { type: 'gate', gateId: 'g', gate: 'confirm_sm_start', summary: 's', classes: ['x'], fullPlan: { markdown: 'p', objects: 2 } }, replacesAnalysis: true },
-      { type: 'chat.state', models: [{ id: 'a', name: 'A', supportsReasoningEffort: ['low'], reasoningEffort: 'low' }], selectedModelId: 'a', effort: 'low', busy: false, followups: [] },
+      { type: 'chat.state', models: [{ id: 'a', name: 'A', group: 'api-key', supportsReasoningEffort: ['low'], reasoningEffort: 'low' }], selectedModelId: 'a', effort: 'low', busy: false, followups: [] },
       { type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] },
     ];
     for (const frame of frames) expect(ExtensionToWebviewMsgSchema.safeParse(frame).success).toBe(true);
     expect(ExtensionToWebviewMsgSchema.safeParse({ type: 'chat.event', turnId: 't', event: { type: 'bogus' } }).success).toBe(false);
+  });
+
+  it('requires a known group on every picker model', () => {
+    const state = (model: object) => ({ type: 'chat.state', models: [model], selectedModelId: 'a', busy: false, followups: [] });
+    for (const group of ['copilot', 'vscode-byok', 'api-key']) {
+      expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group })).success).toBe(true);
+    }
+    expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A' })).success).toBe(false);
+    expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group: 'other' })).success).toBe(false);
   });
 
   it('requires the state followups and keeps the ones sent', () => {

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useReducer } from 'react';
 import { useVsCode } from '../../contexts/VsCodeContext';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../../engine/shared/bridgeContract';
+import type { ChatToExtensionMsg } from '../../engine/shared/chatContract';
 import { chatReducer, initialChatState, type ChatState, type GateDecision } from './chatStore';
+
+/** A guided model command the view can ask the host to run. */
+type ModelCommand = Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command'];
 
 /** What a chat view does with the transcript: every action posts to the host and updates local state. */
 export interface ChatActions {
@@ -10,7 +14,7 @@ export interface ChatActions {
   cancel: () => void;
   decideGate: (turnId: string, gateId: string, decision: GateDecision, text?: string) => void;
   newChat: () => void;
-  modelCommand: (command: 'add' | 'manage') => void;
+  modelCommand: (command: ModelCommand) => void;
   selectModel: (modelId: string) => void;
   selectEffort: (effort: string) => void;
 }
@@ -72,7 +76,7 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
       dispatch({ type: 'clear-followups' });
       vscodeApi.postMessage({ type: 'chat.newChat' });
     }, [vscodeApi]),
-    modelCommand: useCallback((command: 'add' | 'manage') => vscodeApi.postMessage({ type: 'chat.modelCommand', command }), [vscodeApi]),
+    modelCommand: useCallback((command: ModelCommand) => vscodeApi.postMessage({ type: 'chat.modelCommand', command }), [vscodeApi]),
     selectModel: useCallback((modelId: string) => vscodeApi.postMessage({ type: 'chat.selectModel', modelId }), [vscodeApi]),
     selectEffort: useCallback((effort: string) => vscodeApi.postMessage({ type: 'chat.selectEffort', effort }), [vscodeApi]),
   };

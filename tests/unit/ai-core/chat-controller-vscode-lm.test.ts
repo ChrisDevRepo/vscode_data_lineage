@@ -129,6 +129,15 @@ describe('chat model list with live VS Code models', () => {
   });
 });
 
+describe('chat model groups', () => {
+  it('puts an API entry in the api-key group, Copilot models in copilot and every other vscode.lm vendor in vscode-byok', async () => {
+    const { state } = setup({ models: [API] });
+    expect((await state()).models.map((m) => [m.id, m.group])).toEqual([
+      ['api', 'api-key'], ['lm:other/a', 'vscode-byok'], ['lm:copilot/c', 'copilot'], ['lm:copilot/d', 'copilot'],
+    ]);
+  });
+});
+
 describe('chat live models', () => {
   it('sizes the turn budget from the catalog window of a live model', async () => {
     const live = setup();

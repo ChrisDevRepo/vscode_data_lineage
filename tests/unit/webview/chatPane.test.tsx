@@ -86,7 +86,7 @@ describe('no configured model', () => {
   });
 
   it('is not missing when the host lists a model', () => {
-    expect(modelsMissing({ ...noModels, models: [{ id: 'm', name: 'M' }], selectedModelId: 'm' })).toBe(false);
+    expect(modelsMissing({ ...noModels, models: [{ id: 'm', name: 'M', group: 'api-key' }], selectedModelId: 'm' })).toBe(false);
   });
 });
 
@@ -110,7 +110,7 @@ describe('follow-up suggestions', () => {
       const post = (data: unknown) => act(() => { window.dispatchEvent(new MessageEvent('message', { data: { protocolVersion: BRIDGE_PROTOCOL_VERSION, ...(data as object) } })); });
       post({ type: 'chat.history', messages: hasHistory ? [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] : [] });
       post({
-        type: 'chat.state', models: [{ id: 'm', name: 'M' }], selectedModelId: 'm', busy: false,
+        type: 'chat.state', models: [{ id: 'm', name: 'M', group: 'api-key' }], selectedModelId: 'm', busy: false,
         followups: [{ label: 'Start deeper hop-by-hop analysis', prompt: 'Run trace', offerId: 's:1' }],
       });
       const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Start deeper hop-by-hop analysis');
@@ -132,16 +132,53 @@ describe('follow-up suggestions', () => {
       const post = (data: unknown) => act(() => { window.dispatchEvent(new MessageEvent('message', { data: { protocolVersion: BRIDGE_PROTOCOL_VERSION, ...(data as object) } })); });
       const stop = () => host?.querySelector('.aui-composer-cancel');
       post({ type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] });
-      post({ type: 'chat.state', models: [{ id: 'm', name: 'M' }], selectedModelId: 'm', busy: false, followups: [{ label: 'Go', prompt: 'Go on' }] });
+      post({ type: 'chat.state', models: [{ id: 'm', name: 'M', group: 'api-key' }], selectedModelId: 'm', busy: false, followups: [{ label: 'Go', prompt: 'Go on' }] });
       expect(stop()).toBeNull();
       // A send before the host reports its turn offers no Stop that could only be dropped.
       await act(async () => { [...(host?.querySelectorAll('button') ?? [])].find((el) => el.textContent === 'Go')?.click(); });
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.send', text: 'Go on' });
       expect(stop()).toBeNull();
-      post({ type: 'chat.state', provider: 'api-key', models: [{ id: 'm', name: 'M' }], selectedModelId: 'm', busy: true, turnId: 's:r1', followups: [] });
+      post({ type: 'chat.state', provider: 'api-key', models: [{ id: 'm', name: 'M', group: 'api-key' }], selectedModelId: 'm', busy: true, turnId: 's:r1', followups: [] });
       expect(host.querySelector('[data-slot="chat-transport-footer"]')?.textContent).toBe('Mode: Direct API key');
       await act(async () => { (stop() as HTMLElement | null)?.click(); });
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.cancel', turnId: 's:r1' });
+    });
+
+    it('groups the picker by source; the VS Code groups have Manage models disabled and a Manage in VS Code row, the API key group keeps Manage models', async () => {
+      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+      (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => undefined;
+      const postMessage = vi.fn();
+      const api = { postMessage, getState: () => undefined, setState: () => undefined } as unknown as VsCodeAPI;
+      host = document.createElement('div');
+      document.body.append(host);
+      root = createRoot(host);
+      act(() => root?.render(<VsCodeProvider api={api}><ChatPane /></VsCodeProvider>));
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', { data: {
+          protocolVersion: BRIDGE_PROTOCOL_VERSION, type: 'chat.state', models: [
+            { id: 'mine', name: 'Mine', group: 'api-key' },
+            { id: 'lm:other/b', name: 'Byok', group: 'vscode-byok' },
+            { id: 'lm:copilot/a', name: 'Auto', group: 'copilot' },
+          ], selectedModelId: 'lm:copilot/a', busy: false, followups: [],
+        } }));
+      });
+      await act(async () => { host?.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
+      const groups = [...document.querySelectorAll('[data-slot="model-selector-group"]')];
+      expect(groups.map((group) => group.getAttribute('data-group'))).toEqual(['copilot', 'vscode-byok', 'api-key']);
+      expect(groups.map((group) => group.querySelector('[cmdk-group-heading]')?.textContent)).toEqual(['GitHub Copilot', 'VS Code BYOK', 'API key']);
+      const rows = (group: Element) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].map((row) => [row.textContent, row.getAttribute('aria-disabled')]);
+      expect(rows(groups[0])).toEqual([['Auto', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
+      expect(rows(groups[1])).toEqual([['Byok', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
+      expect(rows(groups[2])).toEqual([['Mine', 'false'], ['Manage models…', 'false']]);
+
+      const row = (group: Element, text: string) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].find((item) => item.textContent === text);
+      await act(async () => { row(groups[0], 'Manage models…')?.click(); });
+      expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'chat.modelCommand' }));
+      await act(async () => { row(groups[0], 'Manage in VS Code')?.click(); });
+      expect(postMessage).toHaveBeenLastCalledWith({ type: 'chat.modelCommand', command: 'manage-vscode' });
+      await act(async () => { host?.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
+      await act(async () => { row(document.querySelector('[data-group="api-key"]')!, 'Manage models…')?.click(); });
+      expect(postMessage).toHaveBeenLastCalledWith({ type: 'chat.modelCommand', command: 'manage' });
     });
   });
 });

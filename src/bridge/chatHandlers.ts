@@ -5,7 +5,7 @@
  * memory is the session's own transcript.
  */
 import { randomUUID } from 'node:crypto';
-import { NO_MODEL_MESSAGE, type ChatFollowup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
+import { NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { expandNextQuestionSuggestions } from '../ai/prompting/followupSuggestions';
@@ -35,6 +35,8 @@ const normalizeTrigger = (value: string): string => value.trim().toLocaleLowerCa
 interface ModelChoice {
   readonly id: string;
   readonly name: string;
+  /** The picker group: the source the model comes from. */
+  readonly group: ChatModelGroup;
   /** The input window the turn budget is sized from; an API entry's own, else the model's. */
   readonly maxInputTokens: number;
   readonly supportsReasoningEffort?: string[];
@@ -380,10 +382,11 @@ export class ChatController {
     const liveNameCounts = new Map<string, number>();
     for (const info of live) liveNameCounts.set(info.name, (liveNameCounts.get(info.name) ?? 0) + 1);
     return [
-      ...(mode === 'vscode-lm' ? [] : entries),
-      ...live.map(({ selectionId, id, name, maxInputTokens }) => ({
+      ...(mode === 'vscode-lm' ? [] : entries.map((entry) => ({ ...entry, group: 'api-key' as const }))),
+      ...live.map(({ selectionId, id, name, vendor, maxInputTokens }) => ({
         id: selectionId,
         name: (liveNameCounts.get(name) ?? 0) > 1 ? `${name} [${id}]` : name,
+        group: vendor === 'copilot' ? 'copilot' as const : 'vscode-byok' as const,
         maxInputTokens,
       })),
     ];
@@ -426,8 +429,8 @@ export class ChatController {
     return {
       type: 'chat.state',
       provider: this.activeProvider(selected),
-      models: choices.map(({ id, name, supportsReasoningEffort, reasoningEffort }) => (
-        { id, name, supportsReasoningEffort, reasoningEffort }
+      models: choices.map(({ id, name, group, supportsReasoningEffort, reasoningEffort }) => (
+        { id, name, group, supportsReasoningEffort, reasoningEffort }
       )),
       selectedModelId: selected?.id ?? '',
       effort: this.explicitEffort(selected) ?? selected?.reasoningEffort,

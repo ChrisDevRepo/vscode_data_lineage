@@ -6,6 +6,7 @@ import { openPanel, getActivePanel, PROJECT_STORE_KEY, buildDebugDump } from './
 import { ChatController } from './bridge/chatHandlers';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND } from './host/aiModelCommands';
 import { postToWebview } from './bridge/host';
+import type { ChatToExtensionMsg } from './engine/shared/chatContract';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from './utils/log';
 import { clearOnceToasts, notifyErrorOnce, notifyWarning, notifyWarningOnce } from './utils/notifications';
 import { migrateProjectStore, type ProjectStore, type ProjectStoreDropReport } from './engine/projectStore';
@@ -26,6 +27,13 @@ declare const __BUILD_TIMESTAMP__: string;
 
 /** globalState key of the model the user picked last in the chat panel. */
 const LAST_MODEL_KEY = 'dataLineageViz.ai.lastModel';
+
+/** The command each chat model action runs; `workbench.action.chat.manage` is VS Code's "Manage Language Models" editor. */
+const MODEL_COMMAND_IDS: Record<Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command'], string> = {
+  add: ADD_AI_MODEL_COMMAND,
+  manage: MANAGE_AI_MODELS_COMMAND,
+  'manage-vscode': 'workbench.action.chat.manage',
+};
 
 let outputChannel: vscode.LogOutputChannel;
 let activeTraceWriter: AiTraceWriter | undefined;
@@ -158,7 +166,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
             maxTraceColumns: readDeclaredNumericSetting(cfg, 'ai.maxTraceColumns'),
           };
         },
-        runModelCommand: (command) => vscode.commands.executeCommand(command === 'add' ? ADD_AI_MODEL_COMMAND : MANAGE_AI_MODELS_COMMAND),
+        runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]),
         logger: aiLogger,
         showErrorMessage: (message) => vscode.window.showErrorMessage(message),
         showWarningMessage: (message) => vscode.window.showWarningMessage(message),

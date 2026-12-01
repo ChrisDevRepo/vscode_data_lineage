@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import {
   AssistantRuntimeProvider,
   AuiConfig,
@@ -17,7 +17,7 @@ import { ModelSelector } from '@/components/assistant-ui/elements/model-selector
 import { useModelSelectorContext } from '@/components/assistant-ui/elements/model-selector';
 import { CommandItem } from '@/components/ui/command';
 import type { ModelOption } from '@/components/assistant-ui/utils/model-selection';
-import { CHAT_COMMANDS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE } from '../../engine/shared/chatContract';
+import { CHAT_COMMANDS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE, type ChatModelGroup } from '../../engine/shared/chatContract';
 import { ChatContext, useChatContext } from './ChatContext';
 import { GateCard, type GateArgs } from './GateCard';
 import { StatusPart } from './StatusPart';
@@ -93,28 +93,47 @@ export function modelsMissing(state: ChatState): boolean {
   return state.ready && state.models.length === 0;
 }
 
-/** The picker's last row: opens the host's Manage AI Models menu and closes the picker. */
-function ManageModelsItem() {
+/** The picker's groups in display order; VS Code manages the models of the first two, the API-key group is ours. */
+const MODEL_GROUPS: readonly { readonly id: ChatModelGroup; readonly heading: string }[] = [
+  { id: 'copilot', heading: 'GitHub Copilot' },
+  { id: 'vscode-byok', heading: 'VS Code BYOK' },
+  { id: 'api-key', heading: 'API key' },
+];
+
+/**
+ * A group's management rows. API key: opens the host's Manage AI Models menu. A VS Code group:
+ * "Manage models" is disabled and "Manage in VS Code" opens VS Code's language models editor.
+ */
+function ManageRows({ group }: { group: ChatModelGroup }) {
   const { actions } = useChatContext();
   const { setOpen } = useModelSelectorContext();
+  const run = (command: 'manage' | 'manage-vscode') => { setOpen(false); actions.modelCommand(command); };
+  if (group === 'api-key') {
+    return <CommandItem value="manage-models" onSelect={() => run('manage')}>Manage models…</CommandItem>;
+  }
   return (
-    <CommandItem value="manage-models" onSelect={() => { setOpen(false); actions.modelCommand('manage'); }}>
-      Manage models…
-    </CommandItem>
+    <>
+      <CommandItem value={`manage-models-${group}`} disabled>Manage models…</CommandItem>
+      <CommandItem value={`manage-in-vscode-${group}`} onSelect={() => run('manage-vscode')}>Manage in VS Code</CommandItem>
+    </>
   );
 }
 
 /**
- * Model picker (with the effort levels of the selected model and a Manage models… row) in the
+ * Model picker (grouped by source, with the effort levels of the selected model and each group's manage rows) in the
  * composer's action row; with no model configured, the notice and the Add model button instead.
  */
 export function ComposerControls() {
   const { state, actions } = useChatContext();
-  const models = useMemo<ModelOption[]>(() => state.models.map(model => ({
-    id: model.id,
-    name: model.name,
-    ...(model.supportsReasoningEffort ? { efforts: model.supportsReasoningEffort.map(id => ({ id, name: id })) } : {}),
-  })), [state.models]);
+  const groups = useMemo(() => MODEL_GROUPS.map(group => ({
+    ...group,
+    models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({
+      id: model.id,
+      name: model.name,
+      ...(model.supportsReasoningEffort ? { efforts: model.supportsReasoningEffort.map(id => ({ id, name: id })) } : {}),
+    })),
+  })).filter(group => group.models.length > 0), [state.models]);
+  const models = useMemo(() => groups.flatMap(group => group.models), [groups]);
   if (modelsMissing(state)) {
     const isLm = state.provider === 'vscode-lm';
     return (
@@ -141,13 +160,15 @@ export function ComposerControls() {
       </div>
       <ModelSelector.Content>
         <ModelSelector.List>
-          <ModelSelector.Group>
-            {models.map(model => <ModelSelector.Item key={model.id} model={model} />)}
-          </ModelSelector.Group>
-          <ModelSelector.Separator />
-          <ModelSelector.Group>
-            <ManageModelsItem />
-          </ModelSelector.Group>
+          {groups.map(({ id, heading, models: inGroup }, index) => (
+            <Fragment key={id}>
+              {index > 0 && <ModelSelector.Separator />}
+              <ModelSelector.Group heading={heading} data-group={id}>
+                {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} />)}
+                <ManageRows group={id} />
+              </ModelSelector.Group>
+            </Fragment>
+          ))}
         </ModelSelector.List>
       </ModelSelector.Content>
     </ModelSelector.Root>
