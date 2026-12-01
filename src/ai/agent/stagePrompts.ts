@@ -199,7 +199,7 @@ interface ActiveHopInstruction {
  * @param droppedLines - The fault lines of this hop's dropped attempts (`droppedFaultLines`); a ring
  *   fault line among them is served once, as this hop's.
  */
-export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string, droppedLines: readonly string[] = []): ActiveHopInstruction {
+export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string, droppedLines: readonly string[]): ActiveHopInstruction {
   const isCtMode = engine.currentAnalysisMode === 'ct';
   const currentTask = buildCurrentTaskBlock(
     engine.getCurrentTasks(),

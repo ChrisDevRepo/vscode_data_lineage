@@ -431,16 +431,16 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
    * `presentResultRepairDraftContext` shows held section labels through
    * {@link heldSectionsForRepair}; the rejected call already carries every body.
    *
-   * @param retryContext - The prior state's retry context when the node rendered it already.
+   * @param retryContext - The prior state's retry context ({@link retryContextOf}).
    */
   const runToolAttempt = async (
     plan: ConverseInstructionPlan,
     priorState: ToolPhaseAttemptState,
-    retryContext?: readonly ModelMessage[],
+    retryContext: readonly ModelMessage[],
   ): Promise<ToolAttemptResult> => {
     return executeToolAttempt(deps.model, plan, {
       priorState,
-      retryContext: retryContext ?? await retryContextOf(priorState),
+      retryContext,
       debugLog: message => deps.logger?.debug(message),
       errorLog: message => deps.logger?.error(message, undefined),
       traceSyntheticRejection: deps.traceSyntheticRejection,
@@ -523,7 +523,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       },
     });
     const startedAt = Date.now();
-    const result = await withLmStage(draft.stage, () => runToolAttempt(plan, priorAttempt));
+    const result = await withLmStage(draft.stage, async () => runToolAttempt(plan, priorAttempt, await retryContextOf(priorAttempt)));
     if (result.stop === 'cancelled') {
       const terminal: AgentStateUpdate = { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
       return { terminal, nextAttempt: priorAttempt };
@@ -756,7 +756,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const priorAttempt = attemptStateFor(state, 'sm_entry');
     const messages = state.messages;
     const startedAt = Date.now();
-    const res = await withLmStage({ kind: 'sm_entry' }, () => runToolAttempt(compileInstructionPlan({
+    const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(compileInstructionPlan({
         kind: 'converse',
         stage: { kind: 'sm_entry' },
         registry: deps.registry,
@@ -771,7 +771,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         proseGate: 'buffer-until-tool',
         // The budget reroute promises one approval card: a text-only reply is repaired toward it.
         ...(requiredTerminalTool ? { requiredTerminalTool } : {}),
-    }), priorAttempt));
+    }), priorAttempt, await retryContextOf(priorAttempt)));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, 'sm_entry', startedAt, requiredTerminalTool);
@@ -849,7 +849,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       modelUserMessage(buildGateRefinePrompt(scopeMd, refine, proposal.revision)),
     ];
     const refineStartedAt = Date.now();
-    const res = await withLmStage({ kind: 'sm_entry' }, () => runToolAttempt(compileInstructionPlan({
+    const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(compileInstructionPlan({
       kind: 'converse',
       stage: { kind: 'sm_entry' },
       registry: deps.registry,
@@ -862,7 +862,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       detectGate: detectGateFromToolResult,
       detectRefusal: detectRefusalFromToolResult,
       proseGate: 'buffer-until-tool',
-    }), priorAttempt));
+    }), priorAttempt, await retryContextOf(priorAttempt)));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, 'gate_refine', refineStartedAt);

@@ -50,6 +50,10 @@ const BACKEND_FAULT = {
   category: 'stage',
   label: 'extension fault',
 } as const;
+/** The class of a route check's fault: a node the hop does not accept where the call names it. */
+const ROUTE_FAULT = { category: 'reference' } as const;
+/** The class of a value the backend checked against the loaded facts. */
+const CHECKED_INPUT = { category: 'value', fact: 'checked' } as const;
 
 /**
  * Standing repair instruction for a call naming a tool the step does not offer, one sentence for
@@ -144,8 +148,7 @@ export const ISSUES = {
     label: 'no stored run for the applied view',
   },
   [REJECTION_CODES.invalidInput]: {
-    category: 'value',
-    fact: 'checked',
+    ...CHECKED_INPUT,
     label: 'breaks the input contract of this tool',
   },
   [REJECTION_CODES.notFound]: {
@@ -204,43 +207,41 @@ export const ISSUES = {
     label: 'not the revision the approval card shows',
   },
   [REJECTION_CODES.routeValidationFailed]: {
-    category: 'reference',
+    ...ROUTE_FAULT,
     label: 'reference not valid for this hop',
   },
   prune_question_conflict: {
-    category: 'reference',
+    ...ROUTE_FAULT,
     label: 'also named in /prune_neighbors; the same submission cannot prune and investigate it',
     correction: 'For each neighbor named in both, remove its /prune_neighbors entry to investigate it, or remove its /questions entry to prune it.',
   },
   question_closed: {
-    category: 'reference',
+    ...ROUTE_FAULT,
     label: 'already visited or pruned; it cannot receive another investigation in this run',
     correction: 'Delete each /questions entry named above; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
   },
   prune_column_conflict: {
-    category: 'reference',
+    ...ROUTE_FAULT,
     label: 'also named in /column_flow; the same submission cannot map and prune it',
     correction: 'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
   },
   bad_return_target: {
-    category: 'reference',
+    ...ROUTE_FAULT,
     label: 'not one supplied scalar caller destination',
     correction: 'Supply one column_flow entry for each exact caller_output_targets destination, with returns_to matching that node and column and out_col matching its column. Do not use writes_to on scalar-return tasks; identify real contributors from the supplied caller and function SQL.',
   },
   bad_caller_context: {
-    category: 'reference',
+    ...ROUTE_FAULT,
     label: 'caller_context must name an active real output of the current caller, which reads this loaded function',
     correction: 'Use questions[].caller_context only for a neighboring function with supplied caller SQL and an active real caller output; otherwise omit caller_context and keep the question.',
   },
   question_not_neighbor: {
-    category: 'value',
-    fact: 'checked',
+    ...CHECKED_INPUT,
     label: 'not a neighbor of the focus',
     correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>` for this focus; this node is not adjacent to it. Attach the question to the neighbor it is reached through, or remove the entry from /questions.',
   },
   prune_absent: {
-    category: 'value',
-    fact: 'checked',
+    ...CHECKED_INPUT,
     label: 'not an object of the loaded model',
     correction: 'Name a neighbor of the focus that /prune_neighbors may remove, or remove the entry from /prune_neighbors.',
   },

@@ -378,12 +378,12 @@ export type SyntheticRejectionTrace = (rejection: {
   status?: 'rejected' | 'closed';
 }) => void;
 
-/** Optional graph-owned state and diagnostics supplied when executing a compiled plan. */
+/** Graph-owned state, retry context and diagnostics supplied when executing a compiled plan. */
 interface ToolAttemptExecutionOptions {
   /** Existing cumulative counters for this logical phase or hop. */
   readonly priorState?: ToolPhaseAttemptState;
   /** The prior state's retry context ({@link renderToolAttemptContext}), served after the plan's messages. */
-  readonly retryContext?: readonly ModelMessage[];
+  readonly retryContext: readonly ModelMessage[];
   /** Secret-safe single-line diagnostic sink for unexpected dispatch errors. */
   readonly debugLog?: (message: string) => void;
   /** Error-level sink for an unexpected dispatch exception: tool and error class, no message. */
@@ -1107,18 +1107,18 @@ async function dispatchRegistryTool(
  * Executes one provider generation and dispatches its valid calls in provider order.
  *
  * @param plan - Immutable phase-filtered tool-generation plan compiled by LangGraph.
- * @param options - Existing phase counters and optional secret-safe debug sink.
+ * @param options - The rendered retry context, existing phase counters and optional secret-safe debug sink.
  * @returns Compact attempt evidence; never a provider transcript or a retry decision.
  */
 export async function executeToolAttempt(
   model: SingleGenerationModelPort,
   plan: ConverseInstructionPlan,
-  options: ToolAttemptExecutionOptions = {},
+  options: ToolAttemptExecutionOptions,
 ): Promise<ToolAttemptResult> {
   const priorState = options.priorState;
   return executeToolGenerationAttempt(model, {
     ...plan.input,
-    messages: [...plan.input.messages, ...options.retryContext ?? []],
+    messages: [...plan.input.messages, ...options.retryContext],
     phase: plan.frame.phase,
     instructionContext: plan.context,
     debugLog: options.debugLog,
