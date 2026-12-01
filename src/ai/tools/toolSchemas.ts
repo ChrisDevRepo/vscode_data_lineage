@@ -507,7 +507,7 @@ const ColumnFlowEntrySchema = z.object({
   returns_to: ColumnFlowWritesToObject.optional().describe('Real caller output supplied in caller_output_targets for this scalar-return task; never a table write.'),
   upstream_columns: z.array(ColumnRefSchema).describe(
     'List each source column that determines out_col, of two kinds. ' +
-    'Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, each set-operation branch’s column at that position, caller-bound value inputs). ' +
+    'Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, caller-bound value inputs). ' +
     'Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. ' +
     'Exclude the entry’s own writes_to column and unused expressions. Resolve parameters and computed aliases to their source columns. ' +
     '[] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope.',
