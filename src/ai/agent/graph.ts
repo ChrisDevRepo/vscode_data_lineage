@@ -1012,7 +1012,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }
 
     const retryContext = await retryContextOf(priorAttempt);
-    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId, droppedFaultLines(priorAttempt, retryContext));
+    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId, droppedFaultLines(priorAttempt, retryContext, engine.heldFailed));
     const hopMessage = modelUserMessage(hopInstruction.message);
 
     let submitted = false;

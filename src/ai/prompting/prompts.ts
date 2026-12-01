@@ -183,10 +183,10 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
     'This hop reads one SQL object, `focus_node` in `<hop_context>`, against `<current_task>`. Read its `bb_ddl`, where present. Neighbors carry no SQL; a question about a neighbor\'s logic belongs to its own hop. `<short_term_memory>` is neighbor summaries only, not evidence for this one.',
     'Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence.',
     '',
-    'Deliver one `lineage_submit_findings` call; judge `verdict` from the focus itself.',
+    'Deliver one `lineage_submit_findings` call with `summary` and judge `verdict` from the focus itself. When `<recent_rejections>` appears, obey every rule listed there to avoid repeating recent rejections.',
     '',
     'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned. `can_question` permits a subquestion in approved scope or an optional deferred follow-up outside it, including `out_of_direction`; it never widens scope.'
-      + (analysisMode === 'ct' ? ' A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),
+      + (analysisMode === 'ct' ? ' On procedure hops only, each `column_flow` entry includes `writes_to` (send `null` when it writes to no in-scope table); other objects have no `writes_to` field. A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),
   ].join('\n');
 }
 
@@ -550,6 +550,9 @@ export function buildMissionBriefBlock(brief: string, question: string, scopeNot
  * @param columnTraceColumns - Active CT target columns for this hop; omit when none.
  * @param columnLineageQuestions - This focus's own lineage sub-questions from its AgendaEntry (CT
  *   only).
+ * @param narrowOutCol - Whether this hop's served schema restricts `column_flow[].out_col` to
+ *   `columnTraceColumns` (upstream-only CT hops); downstream hops leave `out_col` open so renamed
+ *   or derived outputs still record in `column_flow`.
  * @returns The block; a task with a blank question renders no element, and the result is empty when
  *   no element would render.
  */
@@ -557,6 +560,7 @@ export function buildCurrentTaskBlock(
   currentTasks: ReadonlyArray<Pick<InvestigationTask, 'kind' | 'question'>>,
   columnTraceColumns?: string[],
   columnLineageQuestions?: string[],
+  narrowOutCol = false,
 ): string {
   if (currentTasks.length === 0) return '';
   const lines = ['<current_task>'];
@@ -567,10 +571,13 @@ export function buildCurrentTaskBlock(
     lines.push(`  <${tag}>${escapePromptText(question)}</${tag}>`);
   }
   if (columnTraceColumns && columnTraceColumns.length > 0) {
+    const instruction = narrowOutCol
+      ? 'These are the incoming column tasks. Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated column analysis in the section fields.'
+      : 'These are the incoming column tasks. Record their in-scope contributors and resolved outputs in `column_flow`, including downstream renames proved by the SQL; keep out-of-scope sources and unrelated column analysis in the section fields.';
     lines.push(
       `  <column_trace>`,
       `    Active columns: [${columnTraceColumns.map(escapePromptText).join(', ')}]`,
-      `    These are the incoming column tasks. Record their in-scope contributors and resolved outputs in \`column_flow\`, including downstream renames proved by the SQL; keep out-of-scope sources and unrelated column analysis in the section fields.`,
+      `    ${instruction}`,
       `  </column_trace>`,
     );
   }
@@ -585,6 +592,21 @@ export function buildCurrentTaskBlock(
   if (lines.length === 1) return '';
   lines.push('</current_task>');
   return lines.join('\n');
+}
+
+/**
+ * Formats a non-empty `<recent_rejections>` block (the engine's rejection notices and schema fault
+ * lines). Returns `''` when empty so callers can omit the block cleanly.
+ */
+export function buildRecentRejectionsBlock(
+  recentRejections: Array<{ nodeId?: string; reason: string; atHop?: number }>,
+): string {
+  if (recentRejections.length === 0) return '';
+  return [
+    '<recent_rejections>',
+    ...recentRejections.map(r => `- ${r.nodeId === undefined || r.reason.includes(`\`${r.nodeId}\``) ? '' : `${r.nodeId} `}${r.atHop === undefined ? '' : `(hop ${r.atHop}): `}${r.reason}`),
+    '</recent_rejections>',
+  ].join('\n');
 }
 
 /**
@@ -610,12 +632,7 @@ export function buildMemoryBlock(
     stmText,
     '</short_term_memory>',
   ];
-  if (recentRejections.length > 0) {
-    blocks.push(
-      '<recent_rejections>',
-      ...recentRejections.map(r => `- ${r.nodeId === undefined || r.reason.includes(`\`${r.nodeId}\``) ? '' : `${r.nodeId} `}${r.atHop === undefined ? '' : `(hop ${r.atHop}): `}${r.reason}`),
-      '</recent_rejections>',
-    );
-  }
+  const rejections = buildRecentRejectionsBlock(recentRejections);
+  if (rejections) blocks.push(rejections);
   return blocks.join('\n');
 }

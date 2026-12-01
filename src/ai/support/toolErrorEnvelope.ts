@@ -628,6 +628,40 @@ export function combineToolRejections(rejections: readonly ToolRejection[]): Too
 /** The exit a missing or mistyped field that accepts `null` adds to its correction. */
 const NULL_EXIT = 'Send null when it does not apply.';
 
+/**
+ * Parses leading comma-joined pattern JSON Pointers (where `*` indexes array items as `0`) from
+ * a fault line; returns `null` when the line carries no leading pointer header.
+ */
+export function faultLinePointerPaths(line: string): PropertyKey[][] | null {
+  const match = /^(\/[^:]+):(?:\s|$)/.exec(line);
+  if (!match) return null;
+  const pointers = match[1]!.split(', ').map(token => token.trim());
+  if (!pointers.every(token => token.startsWith('/'))) return null;
+  return pointers.map(pointer =>
+    pointer.slice(1).split('/').map(segment => {
+      const unescaped = segment.replace(/~1/g, '/').replace(/~0/g, '~');
+      return /^(\d+|\*)$/.test(unescaped) ? Number(unescaped === '*' ? 0 : unescaped) : unescaped;
+    }),
+  );
+}
+
+/**
+ * Whether at least one JSON Pointer named by `line` exists in `schema` (e.g. drops procedure-only
+ * `writes_to` fault lines from a view or BB hop). Non-pointer lines and lines checked without a
+ * `schema` pass through unchanged.
+ */
+export function faultLineAppliesToSchema(line: string, schema: z.ZodType | undefined): boolean {
+  if (!schema) return true;
+  const paths = faultLinePointerPaths(line);
+  if (paths === null) return true;
+  if (line.includes(ISSUES.unknown_key.label)) {
+    const root = jsonSchemaNodeAt(schema, []);
+    return root !== undefined && paths.some(path =>
+      path.length > 0 && jsonSchemaNodeAt(schema, path.slice(0, -1)) !== undefined && definesKey(root, String(path.at(-1))));
+  }
+  return paths.some(path => jsonSchemaNodeAt(schema, path) !== undefined);
+}
+
 /** The served schema path of a dotted fault path: an index segment addresses list items. */
 function schemaPath(path: string): PropertyKey[] {
   return path.split('.').filter(Boolean).map(key => (/^\d+$/.test(key) ? Number(key) : key));
