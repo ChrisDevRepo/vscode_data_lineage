@@ -65,12 +65,3 @@ export function evaluateParallelStartRule(
   });
 }
 
-/** A supplement needs a completed engine archive; an error when incomplete, else null. */
-export function evaluateSupplementPrereqRule(engineStatus: string | null): InteractionRuleResult {
-  if (engineStatus === 'complete') return null;
-  return makeRejection({
-    code: REJECTION_CODES.supplementRequiresCompleteEngine,
-    reason: `A supplement needs a completed prior exploration; the engine status is ${engineStatus ?? 'none'}.`,
-    hint: 'Start a fresh exploration instead: omit /supplement and send /origin.',
-  });
-}

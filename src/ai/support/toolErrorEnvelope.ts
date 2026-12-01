@@ -156,19 +156,6 @@ export const ISSUES = {
     fact: true,
     label: 'not an object in the loaded model',
   },
-  [REJECTION_CODES.supplementRequiresCompleteEngine]: {
-    category: 'stage',
-    label: 'no completed exploration to supplement',
-  },
-  [REJECTION_CODES.supplementEmpty]: {
-    category: 'value',
-    label: 'supplement names no object',
-  },
-  [REJECTION_CODES.supplementAllRefused]: {
-    category: 'reference',
-    fact: true,
-    label: 'every supplement id was refused',
-  },
   [REJECTION_CODES.invalidRegex]: {
     category: 'value',
     label: 'pattern does not compile within the length and time limits',
@@ -327,19 +314,9 @@ export const ISSUES = {
     category: 'shape',
     label: 'required call missing, repeated or schema-invalid',
   },
-  [REJECTION_CODES.notConnectedToTrace]: {
-    category: 'reference',
-    fact: true,
-    label: 'no dependency path to the traced graph',
-  },
   [REJECTION_CODES.extraCallNotEvaluated]: {
     category: 'protocol',
     label: 'not evaluated: one commit call per reply',
-  },
-  [REJECTION_CODES.invalidPendingLead]: {
-    category: 'reference',
-    fact: true,
-    label: 'not an unresolved pending lead',
   },
   [REJECTION_CODES.missingResultGraph]: {
     category: 'stage',

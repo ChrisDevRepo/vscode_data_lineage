@@ -289,10 +289,9 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
  * Prompt for the Follow-Up phase (`sess.phase.kind === 'completed'`, a later user turn). The request
  * replays no turn of the finished run, so the protocol points at `lineage_get_screen_state` for the
  * preview's node ids and section labels and at `lineage_get_object_detail` and `lineage_search_ddl`
- * to re-derive node facts. It refines the existing answer (text edits, prunes,
- * explicit-node supplements), answers questions beyond the report by walking the graph with the
- * read tools, and sends a fresh proposal, run only after approval, for a different origin,
- * direction or scope.
+ * to re-derive node facts. It edits the existing answer (text edits, node adds and prunes, no hop
+ * walk), answers questions beyond the report by walking the graph with the read tools,
+ * and sends a fresh proposal, run only after approval, for anything that needs new SQL analysis.
  *
  * It receives {@link buildPresentationDetailContract} like every `present_result` stage (same
  * linking, labels, colors and `is_update` rules as `validatePresentResult`); depth differs: with no
@@ -306,15 +305,14 @@ function buildFollowUpPrompt(): string {
     '',
     'Adjust the existing graph (default):',
     '- Re-label or regroup sections: call `lineage_present_result` with `is_update:true`; a rename is a remove plus the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
-    `- Change graph color/role labels such as \`source\`, \`transform\`, or \`target\`: update \`highlight_groups[]\` and call \`lineage_present_result\`. \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}.`,
+    '- Change graph color/role labels such as `source`, `transform`, or `target`: update `highlight_groups[]` and call `lineage_present_result`.',
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
-    '- Prune nodes from the current graph: use `prune_node_ids` in `lineage_present_result`.',
-    '- Suggest what to explore next when the user asks what to investigate or add: list the candidates in chat — the run\'s open leads from `lineage_get_screen_state` with `filter:"open_leads"` first — each with one line on why, marking an `on_graph` lead as a deeper look at an object already shown, and end by asking which to add. The graph stays as it is until the user picks; the pick is a supplement.',
-    '- Add deferred or nearby nodes the user asked for that need new per-node analysis while staying on the same topic: call `lineage_start_exploration` with `supplement` (`supplement.chain` when the user asks to follow them further), then re-render with `lineage_present_result`. Do this only for analysis expansion, not for label/color/note/text edits.',
-    '- A different origin, direction or scope is a new trace: send a fresh `lineage_start_exploration` proposal (origin and scope, no `supplement`); it runs only after the user approves it.',
+    `- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`,
+    '- Suggest what to explore next when the user asks what to investigate or add: list the candidates in chat — the run\'s open leads from `lineage_get_screen_state` with `filter:"open_leads"` first — each with one line on why, marking an `on_graph` lead as a deeper look at an object already shown, and end by asking which to add. The graph stays as it is until the user picks.',
+    '- An object that needs new analysis, or a different origin, direction or scope, is a new trace: send a fresh `lineage_start_exploration` proposal (origin and scope); it runs only after the user approves it.',
     '',
-    'Answer a question beyond the report — another object, a wider neighbourhood — in chat by walking the loaded graph with the read tools (`lineage_get_scope_bundle` for sources, consumers and neighbours); the rendered graph changes only through `lineage_present_result` edits or an approved `lineage_start_exploration` supplement.',
+    'Answer a question beyond the report — another object, a wider neighbourhood — in chat by walking the loaded graph with the read tools (`lineage_get_scope_bundle` for sources, consumers and neighbours); the rendered graph changes only through `lineage_present_result` edits.',
     '',
     '## Chat response format',
     '',

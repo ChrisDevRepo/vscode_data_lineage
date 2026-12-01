@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';
 import { NavigationEngine } from '../../../src/ai/sm/smBase';
 import type { DepthIntent } from '../../../src/ai/sm/smTypes';
-import { executeStartExploration } from '../../../src/ai/tools/handlers/startExploration';
 import { executePresentResult } from '../../../src/ai/tools/handlers/presentResult';
 import { Logger } from '../../../src/utils/log';
 import { directionFromDepth } from '../../../src/engine/shared/explorationDepthContract';
@@ -15,7 +14,6 @@ import { stubToolServices } from './helpers/toolServices';
 
 const BOTH: DepthIntent = { upstream: { levels: 'all', exactness: 'approximate' }, downstream: { levels: 'all', exactness: 'approximate' } };
 const node = (id: string, type: 'table' | 'view') => ({ id, type, columns: [] as string[] });
-const edge = (source: string, target: string) => ({ source, target, type: 'body' as const });
 
 function channel() {
   return { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(), trace: vi.fn() };
@@ -25,14 +23,13 @@ const SECRET = 'hunter2-Zk93';
 
 function completedWorld() {
   const built = buildModel({
-    nodes: [node('dbo.O', 'view'), node('dbo.TA', 'view'), node('dbo.VA', 'view'), node('dbo.ISLAND', 'view')],
-    edges: [edge('dbo.TA', 'dbo.O'), edge('dbo.VA', 'dbo.TA')], origin: 'dbo.O',
+    nodes: [node('dbo.O', 'view')], edges: [], origin: 'dbo.O',
   });
   const engine = new NavigationEngine(built.model, built.graph, () => {}, {});
   expect(engine.init({ question: 'q', origin: 'dbo.O', analysisMode: 'bb', direction: directionFromDepth(BOTH), depthIntent: BOTH })).toMatchObject({ ok: true });
   engine.getHopContext();
-  expect(engine.submitFindings({ focus_node_id: 'dbo.O', verdict: 'analyze', summary: 'S', sections: [{ angle: 'technical', text: 'a' }],
-    prune_neighbors: [{ id: 'dbo.TA', reason: 'off the answer' }] })).toMatchObject({ ok: true });
+  expect(engine.submitFindings({ focus_node_id: 'dbo.O', verdict: 'analyze', summary: 'S', sections: [{ angle: 'technical', text: 'a' }] }))
+    .toMatchObject({ ok: true });
   expect(engine.getHopContext().done).toBe(true);
   const session = new AiSession();
   session.model = built.model; session.graph = built.graph;
@@ -47,25 +44,6 @@ function completedWorld() {
 }
 
 describe('tool handler info-log redaction', () => {
-  it('logs only counts at info when a supplement is refused, with skipped ids at debug', async () => {
-    const { services, lines } = completedWorld();
-    const result = JSON.parse(await executeStartExploration({ supplement: { nodeIds: ['dbo.ISLAND'] } }, services));
-    expect(result).toMatchObject({ code: 'supplement_all_refused' });
-    expect(lines.info).toEqual([expect.stringContaining('skipped=1')]);
-    expect(lines.info.join('\n')).not.toContain('dbo.ISLAND');
-    expect(lines.debug.join('\n')).toContain('dbo.ISLAND');
-  });
-
-  it('logs only counts at info when a supplement is partly admitted, with skipped ids at debug', async () => {
-    const { services, lines } = completedWorld();
-    const result = JSON.parse(await executeStartExploration({ supplement: { nodeIds: ['dbo.VA', 'dbo.ISLAND'] } }, services));
-    expect(result).toMatchObject({ ok: true });
-    const phase = lines.info.filter(line => line.includes('[Phase]'));
-    expect(phase).toEqual([expect.stringContaining('skipped=1')]);
-    expect(lines.info.join('\n')).not.toContain('dbo.ISLAND');
-    expect(lines.debug.join('\n')).toContain('dbo.ISLAND');
-  });
-
   it('keeps the model-authored view name and title off info lines of a present_result', async () => {
     const { session, services, lines } = completedWorld();
     session.resultGraph = { nodeIds: ['dbo.O'], edges: [], source: 'blackboard', originNodeId: 'dbo.O' };

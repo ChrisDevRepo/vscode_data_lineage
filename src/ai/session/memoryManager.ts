@@ -232,7 +232,7 @@ export class AiMemoryManager {
 
   /**
    * Stores the technical findings for a single node in the detail archive. Sections are stored
-   * verbatim. A revisit (a `supplementAgenda` follow-up re-enqueues a visited node) appends its
+   * verbatim. A revisit of a stored node appends its
    * sections after the earlier visit's; summary and metadata take the latest visit, and
    * {@link appendUniqueSections} drops re-emitted text. Column-flow notes remain on their
    * structural records.
@@ -276,7 +276,7 @@ export class AiMemoryManager {
 
   /**
    * Capture angles already archived for `nodeId` from an earlier visit, read before this
-   * submission's sections are merged by {@link storeDetail}. A `supplementAgenda` revisit appends
+   * submission's sections are merged by {@link storeDetail}. A revisit appends
    * to the archive, so it need not re-carry an angle already held; callers credit the archive when
    * checking classification-locked angle coverage. Empty for a first visit.
    */

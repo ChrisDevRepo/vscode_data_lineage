@@ -280,49 +280,6 @@ export type SettledRouteReason = 'already_visited' | 'already_pruned';
 /** Per-node enqueue disposition: settled by an earlier hop, or not enqueued for scope/depth. */
 export type RouteSkipDisposition = SettledRouteReason | 'not_enqueued';
 
-/** Supplement chain extension: from each named id, `depth` steps or to the end (`'all'`). */
-export interface SupplementChain {
-  /** Direction to walk from each named id. */
-  direction: 'upstream' | 'downstream';
-  /** Steps to walk, or `'all'` to walk to the end of the chain. */
-  depth: number | 'all';
-}
-
-/**
- * Per-node drop notice from `supplementAgenda`, reported with the aggregate `skipped` count so a
- * caller can surface which id was refused and why (the drop-with-notice shape of
- * {@link RouteOutcome}).
- */
-export interface SupplementSkip {
-  /** Node id as supplied in the supplement request (verbatim, not lowercased). */
-  nodeId: string;
-  /**
-   * Reason for the drop:
-   * - `unresolved`: id absent from the loaded model.
-   * - `excluded`: outside the user's own exclusions (`excludedNodeIds` / `excludedTypes` / a schema
-   * the user typed that the GUI does not hide).
-   * - `out_of_allowlist`: schema unticked in the GUI schema filter, including one the user also
-   * typed; `hint` accompanies it.
-   * - `not_connected_to_trace`: exists and not excluded but has no dependency path to the traced
-   * graph (wire form of `REJECTION_CODES.notConnectedToTrace`); `hint` accompanies it.
-   * - `past_exact_depth`: a node that would need a new hop past a depth ceiling the user fixed
-   * (the router would defer it); a non-bodied node proved by an analysed neighbour is admitted
-   * instead; `hint` accompanies it.
-   *
-   * `excluded` and `out_of_allowlist` are a hard wall for every supplement id, named or
-   * chain-reached: a follow-up for an out-of-filter object reopens approval for it instead of
-   * widening the border.
-   */
-  reason: 'excluded' | 'out_of_allowlist' | 'unresolved' | 'not_connected_to_trace' | 'past_exact_depth';
-  /**
-   * Recovery text for the model, populated for `not_connected_to_trace` — a separate exploration on
-   * the id directly is the repair. Also populated for `out_of_allowlist` — starting a new
-   * `lineage_start_exploration` proposal that names it reopens the `confirm_sm_start` gate for the
-   * user's approval.
-   */
-  hint?: string;
-}
-
 /**
  * Outcome of `submitFindings`: a discriminated ack | reject union, the engine's only two responses
  * to a hop submission. `{ ok: true }` is ack (recorded, advance); a {@link ToolRejection} is a

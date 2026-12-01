@@ -285,6 +285,7 @@ const EngineInternalsSchema = z.object({
   qualityGuards: _legacyQualityGuards,
   extendedDepthCap: _legacyExtendedDepthCap,
   sessionAllowedNodeIds: _legacySessionAllowedNodeIds,
+  supplementNodeIds: _legacySupplementNodeIds,
   ...internals
 }) => internals);
 

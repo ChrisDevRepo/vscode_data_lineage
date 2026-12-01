@@ -1227,7 +1227,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       messages,
       system: buildHostStageSystemPrompt('completed', getCtx(state)),
       detectGate: detectGateFromToolResult,
-      detectReroute: () => sess.phase.kind === 'exploring',
       detectRefusal: detectRefusalFromToolResult,
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
       proseGate: 'buffer-until-tool',
@@ -1236,15 +1235,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const { result: res, nextAttempt } = attempt;
     if (res.stop === 'gate') return { gate: PendingGateSchema.parse(res.gate), toolAttempt: null, phase: 'gate' };
     if (res.stop === 'refused') return refusedTerminal(res.refusal);
-    if (res.stop === 'reroute') {
-      const live = sess.stateMachine as NavigationEngine | null;
-      return {
-        activeHopCount: live ? live.submittedHopCount : state.activeHopCount,
-        messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), modelUserMessage(buildActiveContinuationAnchor())],
-        toolAttempt: null,
-        phase: 'active_coordinator',
-      };
-    }
     if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'follow_up' };
     if (res.stop !== 'final' && res.stop !== 'phase_complete') {
       return { ...fail(repliesStop(nextAttempt, res, 'Follow-up', 'accepted answer or action')), toolAttempt: nextAttempt };
@@ -1367,7 +1357,6 @@ function compileAgentGraph(nodes: AgentGraphNodes) {
     .addConditionalEdges(AGENT_NODES.followUp, routeAfterFollowUp, [
       AGENT_NODES.followUp,
       AGENT_NODES.gate,
-      AGENT_NODES.activeCoordinator,
       END,
     ])
     .addEdge(AGENT_NODES.holdGate, END)
@@ -1424,8 +1413,7 @@ function routeAfterDiscovery(state: AgentStateType): string {
 function routeAfterFollowUp(state: AgentStateType): string {
   if (state.outcome) return END;
   if (state.phase === 'follow_up' && state.toolAttempt?.phase === 'completed') return AGENT_NODES.followUp;
-  if (state.gate) return AGENT_NODES.gate;                              // Route B (divergent): gated fresh trace
-  if (state.phase === 'active_coordinator') return AGENT_NODES.activeCoordinator; // Route B (retrace/supplement)
+  if (state.gate) return AGENT_NODES.gate;                              // Route B: gated fresh trace
   return END;                                                            // Route A (adjust) or chat answer
 }
 

@@ -25,7 +25,7 @@ import { RepairDraftStore } from '../support/repairDraftStore';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { isRecord } from '../../utils/isRecord';
 import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
-import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult, SupplementChain, SupplementSkip } from '../sm/smTypes';
+import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
 import { ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
@@ -126,10 +126,11 @@ type HeldDraftAuthorization = {
 
 /**
  * The write path a border test serves. Every purpose tests the exclusion sets; `route` and
- * `contraction` also test approved-direction reachability, while `supplement` (an already-surfaced
- * lead) and `seed_bfs` (the walk that defines the direction) do not.
+ * `contraction` also test approved-direction reachability, while `follow_up` (a node a follow-up
+ * edit adds, and a table the origin writes, {@link outsideAdmission}) and `seed_bfs` (the walk
+ * that defines the direction) do not.
  */
-type BorderPurpose = 'route' | 'contraction' | 'supplement' | 'seed_bfs';
+type BorderPurpose = 'route' | 'contraction' | 'follow_up' | 'seed_bfs';
 
 /**
  * First failing border axis for a candidate node, or `in_border` when it clears every
@@ -283,8 +284,6 @@ export class NavigationEngine {
   protected nodeStates = new Map<string, SmNodeState>();
   /** List representing the current navigation agenda. */
   protected _agenda: AgendaManager;
-  /** Explicit user follow-up targets admitted after a completed exploration. */
-  private supplementNodeIds = new Set<string>();
   /** Structured source of truth for questions and follow-up leads. */
   private readonly taskLedger: TaskLedger;
   protected currentFocusNodeId: string | null = null;
@@ -1456,7 +1455,7 @@ export class NavigationEngine {
 
   /**
    * Whether an `excluded` verdict traces to the GUI schema filter (node's schema unticked) rather
-   * than a user-authored exclusion, so a supplement skip or route deferral can name the
+   * than a user-authored exclusion, so a route deferral can name the
    * `confirm_sm_start` repair.
    */
   private isGuiHiddenSchemaBorder(border: BorderVerdict, node: LineageNode): boolean {
@@ -1496,7 +1495,7 @@ export class NavigationEngine {
    */
   private outsideAdmission(id: string, node: LineageNode, focusId: string, originWrites: ReadonlySet<string>): RouteAdmission | null {
     if (id === focusId || this.scopeNodeIds.has(id) || this.visited.has(id)
-      || (originWrites.has(id) && this.checkBorder(id, node, 'supplement').kind === 'in_border')) return null;
+      || (originWrites.has(id) && this.checkBorder(id, node, 'follow_up').kind === 'in_border')) return null;
     return this.admitsRoute(id, node, focusId);
   }
 
@@ -1847,21 +1846,10 @@ export class NavigationEngine {
 
   /** Applies the shared graph removal policy with this session's scope, anchors and legs. */
   private removalSupport(removedBefore: ReadonlySet<string>, removedAfter: ReadonlySet<string>): RemovalAnalysis {
-    const analysis = analyzeRemoval(this.graph, {
+    return analyzeRemoval(this.graph, {
       originId: this.originNodeId ?? '', scope: this.scopeNodeIds, removedBefore, removedAfter,
       visited: new Set([...this.visited, ...(this.tracer?.committedNodeIds() ?? [])]), currentNodeId: this.currentFocusNodeId ?? undefined, sides: this.allowedNoteSides(),
     });
-    if (analysis.rejection || !this.originNodeId || this.supplementNodeIds.size === 0) return analysis;
-    const connectedBefore = bfsReachable(this.graph, this.originNodeId, removedBefore, undefined, this.scopeNodeIds);
-    const connectedAfter = bfsReachable(this.graph, this.originNodeId, removedAfter, undefined, this.scopeNodeIds);
-    for (const id of this.supplementNodeIds) {
-      if (!this.visited.has(id)) continue;
-      if (connectedBefore.has(id)) analysis.before.add(id);
-      if (connectedAfter.has(id)) analysis.after.add(id);
-      if (!removedAfter.has(id) && connectedBefore.has(id) && !connectedAfter.has(id)
-        && !analysis.disconnectedVisited.includes(id)) analysis.disconnectedVisited.push(id);
-    }
-    return analysis;
   }
 
   /**
@@ -2024,7 +2012,6 @@ export class NavigationEngine {
     this.removedSet.clear();
     this.pruneBallots.clear();
     this.renderDroppedIds.clear();
-    this.supplementNodeIds.clear();
     this._agenda.clear();
     this.taskLedger.clear();
     this.currentFocusNodeId = null;
@@ -2164,88 +2151,13 @@ export class NavigationEngine {
   }
 
   /**
-   * Nodes connected to the traced graph, plus every batch id reachable from it directly or through
-   * another batch id.
-   *
-   * Multi-source BFS seeded from `scopeNodeIds ∪ visited` minus `removedSet` (the support
-   * {@link removalSupport} requires of every visited node), entering only seeded or `batchIds`
-   * nodes. A batch id whose only path runs through a pruned object or one outside both sets is not
-   * found here; {@link prunedConnectorsTo} bridges the pruned case.
-   *
-   * @param batchIds - Candidates from one `supplement` call, so a chain in the same request can
-   *   connect through itself before any member is admitted.
+   * Whether a follow-up `add_node_ids` edit may add `nodeId` outside the approved scope:
+   * a simple node an analysed neighbour proves needs no hop, past an exact depth too; a user
+   * exclusion stays a wall. Anything else needs new analysis, so a fresh proposal.
    */
-  private tracedGraphReachable(batchIds: ReadonlySet<string>): Set<string> {
-    const reachable = new Set<string>([...this.scopeNodeIds, ...this.visited].filter(id => !this.removedSet.has(id)));
-    const allowed = new Set<string>([...reachable, ...batchIds]);
-    const queue = [...reachable];
-    let idx = 0;
-    while (idx < queue.length) {
-      const id = queue[idx++];
-      for (const nid of this.graph.neighbors(id)) {
-        if (reachable.has(nid) || !allowed.has(nid)) continue;
-        reachable.add(nid);
-        queue.push(nid);
-      }
-    }
-    return reachable;
-  }
-
-  /**
-   * Finds follow-up targets that clear the border but have no dependency path to the traced graph.
-   * Unresolvable and excluded ids are left to the caller, which reports them with their own
-   * reasons. A target past an exact depth is refused by the router's own depth check
-   * ({@link admitsRoute}), so the AI never widens a fixed depth; a non-bodied node an analysed
-   * SQL neighbour proves ({@link provedByAnalysedNeighbour}) needs no hop and is not past it. A
-   * target is connected when the retained trace reaches it ({@link tracedGraphReachable}) or pruned connectors bridge it
-   * ({@link prunedConnectorsTo}): a target the user names wins over the AI's earlier prune,
-   * and its connectors come back with it. A
-   * resolved, non-excluded id with no path even through pruned objects is refused, since
-   * `present_result`'s closed-graph invariant could never close on it.
-   *
-   * @returns The connected ids, the pruned connectors to restore with them, and one
-   *   {@link SupplementSkip} per unconnected id.
-   */
-  private admitSupplementTargets(nodeIds: readonly string[]): { admitted: string[]; connectors: string[]; skipped: SupplementSkip[] } {
-    const admitted: string[] = [];
-    const connectors = new Set<string>();
-    const skipped: SupplementSkip[] = [];
-    const candidates: Array<{ raw: string; node: LineageNode }> = [];
-    for (const raw of nodeIds) {
-      const id = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
-      const node = id ? this.nodeMap.get(id) : undefined;
-      if (!node) continue;
-      const border = this.checkBorder(node.id, node, 'supplement');
-      if (border.kind === 'excluded') continue;
-      if (this.admitsRoute(node.id, node, this.originNodeId!).depthBreach !== null && !this.provedByAnalysedNeighbour(node)) {
-        skipped.push({
-          nodeId: node.id,
-          reason: 'past_exact_depth',
-          hint: `${node.id} lies past an exact depth the user approved; to analyse it, start a new lineage_start_exploration proposal (origin + scope, no supplement) whose depth reaches it, for the user to approve at the confirm_sm_start gate.`,
-        });
-        this.log('debug', `[Border] supplement refuse hop=${this.hopCount} id=${node.id} reason=past_exact_depth`);
-        continue;
-      }
-      candidates.push({ raw, node });
-    }
-    const batchIds = new Set(candidates.map(c => c.node.id));
-    const tracedReachable = this.tracedGraphReachable(batchIds);
-    for (const { node } of candidates) {
-      const bridge = tracedReachable.has(node.id) ? [] : this.prunedConnectorsTo(node.id, batchIds);
-      if (!bridge) {
-        skipped.push({
-          nodeId: node.id,
-          reason: REJECTION_CODES.notConnectedToTrace,
-          hint: `${node.id} is not connected to this trace; trace it on its own with lineage_start_exploration origin=${node.id}.`,
-        });
-        this.log('debug', `[Border] supplement refuse hop=${this.hopCount} id=${node.id} reason=${REJECTION_CODES.notConnectedToTrace}`);
-        continue;
-      }
-      for (const id of bridge) connectors.add(id);
-      admitted.push(node.id);
-    }
-    if (admitted.length > 0) this.log('info', `[Border] supplement admit ids=[${admitted.join(',')}]`);
-    return { admitted, connectors: [...connectors], skipped };
+  public provesFollowUpNode(nodeId: string): boolean {
+    const node = this.nodeMap.get(nodeId);
+    return !!node && this.checkBorder(nodeId, node, 'follow_up').kind === 'in_border' && this.provedByAnalysedNeighbour(node);
   }
 
   /**
@@ -2268,65 +2180,6 @@ export class NavigationEngine {
     });
   }
 
-  /**
-   * The pruned objects on the shortest scope-bounded path between a supplement target and the
-   * retained trace, or null when none exists. Reuses {@link scopeBoundedPathToOrigin}: approved
-   * legs first (the target keeps the directed support exploration requires), else undirected (a
-   * follow-up crossing the initial direction). Every connector must clear the border, so a user
-   * exclusion stays a wall; objects named in the same batch are admitted on their own.
-   */
-  private prunedConnectorsTo(nodeId: string, batchIds: ReadonlySet<string>): string[] | null {
-    const path = this.scopeBoundedPathToOrigin(nodeId, this.allowedNoteSides()) ?? this.scopeBoundedPathToOrigin(nodeId);
-    if (!path) return null;
-    const towardTrace = path.slice(0, -1).reverse();
-    const nearestRetained = towardTrace.findIndex(id => !this.removedSet.has(id) && (this.scopeNodeIds.has(id) || this.visited.has(id)));
-    if (nearestRetained < 0) return null;
-    const connectors = towardTrace.slice(0, nearestRetained).filter(id => !batchIds.has(id));
-    return connectors.every(id => {
-      const node = this.nodeMap.get(id);
-      return !!node && this.checkBorder(id, node, 'supplement').kind === 'in_border';
-    }) ? connectors : null;
-  }
-
-  /**
-   * The pruned SQL nodes a supplemented table hands its question to: a table has no hop, so the
-   * fold ({@link getHopContext}) forwards the task to the SQL neighbours on its side, and skips a
-   * pruned one. Empty for a SQL node, which is dispatched itself.
-   *
-   * @param side - The side the task continues on; the approved direction when absent.
-   */
-  private prunedSqlNeighboursOf(tableId: string, side: 'upstream' | 'downstream' | undefined): string[] {
-    const table = this.nodeMap.get(tableId);
-    if (!table || SCRIPT_TYPES.has(table.type)) return [];
-    return this.directionalNeighbors(tableId, side ?? this._direction).filter(nid => {
-      const next = this.nodeMap.get(nid);
-      return !!next && SCRIPT_TYPES.has(next.type) && this.removedSet.has(nid) && this.checkBorder(nid, next, 'supplement').kind === 'in_border';
-    });
-  }
-
-  /**
-   * Admits the SQL nodes behind a table a follow-up names: an exact depth border holds for tables,
-   * and only a follow-up naming the table goes one level further. The fold ({@link getHopContext})
-   * forwards the table's task to the same neighbours and drops one outside the scope, so each
-   * admissible one joins the scope here and its pending leads are scheduled like a named object's.
-   * A table itself past the border is added as a simple node with no new hop, so nothing behind it
-   * is admitted.
-   */
-  private admitNextSqlOf(tableId: string): void {
-    const table = this.nodeMap.get(tableId);
-    if (!table || SCRIPT_TYPES.has(table.type)) return;
-    const tableDepth = this.depthFromOrigin.get(tableId);
-    if (this.depthBorderBreach(tableId, tableDepth) !== null) return;
-    for (const nid of this.directionalNeighbors(tableId, this._direction)) {
-      if (this.scopeNodeIds.has(nid) || !this.canAdmitSqlNode(nid, 'supplement')) continue;
-      const depth = this.directedDepthFromOrigin(nid)?.depth ?? (tableDepth ?? 0) + 1;
-      this.admitToScope(nid, depth);
-      this._totalNodes++;
-      this.scheduleLeadsOf(nid);
-      this.log('debug', `[Supplement] admit next SQL node id=${nid} depth=${depth} behind table ${tableId}`);
-    }
-  }
-
   /** Whether `nodeId` is an unvisited, unpruned SQL node the border `purpose` lets in. */
   private canAdmitSqlNode(nodeId: string, purpose: BorderPurpose): boolean {
     const node = this.nodeMap.get(nodeId);
@@ -2340,288 +2193,6 @@ export class NavigationEngine {
     this.bodiedScopeSize++;
     this.depthFromOrigin.set(nodeId, depth);
     this.budgetExpansions.push({ nodeId, depth, atHop: this.hopCount });
-  }
-
-  /** Schedules every pending lead on `nodeId`. */
-  private scheduleLeadsOf(nodeId: string): void {
-    for (const lead of this.taskLedger.pendingLeads) {
-      if (lead.status === 'pending' && this.identifierKey(lead.nodeId) === this.identifierKey(nodeId)) this.taskLedger.scheduleLead(lead.id);
-    }
-  }
-
-  /** Returns pruned objects to the kept set, so a named target arrives with what it needs; `why` names the reason in the log. */
-  private restoreConnectors(ids: readonly string[], why: string): void {
-    const restored = ids.filter(id => this.removedSet.has(id));
-    for (const id of restored) this.unprune(id);
-    if (restored.length > 0) this.log('info', `[Supplement] restore pruned connector(s) ids=[${restored.join(', ')}] — ${why}; state prune → kept`);
-  }
-
-  /**
-   * Returns a pruned node to the analysable set for a follow-up. `removedSet` is no standing veto:
-   * adding only introduces edges, so it cannot orphan a committed node. `_totalNodes` is credited
-   * back only when it was debited, so a focus prune is not double-counted.
-   */
-  private unprune(id: string): void {
-    if (!this.removedSet.delete(id)) return;
-    const node = this.nodeMap.get(id);
-    if (node && !this.visited.has(id) && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(id)) {
-      this._totalNodes++;
-    }
-    this.nodeStates.delete(id);
-    this.log('debug', `[Supplement] unprune hop=${this.hopCount} id=${id} (total → ${this._totalNodes})`);
-  }
-
-  /**
-   * Walks a chain add from each named id; returns the named ids, then reached ids in breadth-first
-   * order, without duplicates. The walk stops at an object the border refuses (a user exclusion or
-   * the GUI schema filter), so the branch behind it stays out; the refused object itself is still
-   * reported by `admitSupplementTargets`. Already-analysed objects are not re-queued; only named
-   * ids are re-analysed.
-   */
-  private expandSupplementChain(nodeIds: readonly string[], chain: SupplementChain): string[] {
-    const maxDepth = chain.depth === 'all' ? Number.POSITIVE_INFINITY : chain.depth;
-    const mode = chain.direction === 'upstream' ? 'inbound' : 'outbound';
-    const result: string[] = [...nodeIds];
-    const seen = new Set(nodeIds.map(id => this.identifierKey(id)));
-    for (const raw of nodeIds) {
-      const start = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
-      if (!start || !this.graph.hasNode(start)) continue;
-      bfsFromNode(this.graph, start, (key, _attr, depth) => {
-        if (key === start) return false;
-        const node = this.nodeMap.get(key);
-        if (!node) return true;
-        if (this.checkBorder(key, node, 'supplement').kind === 'excluded') {
-          if (!seen.has(this.identifierKey(key))) {
-            seen.add(this.identifierKey(key));
-            result.push(key);
-          }
-          return true;
-        }
-        if (!seen.has(this.identifierKey(key)) && !this.visited.has(key)) {
-          seen.add(this.identifierKey(key));
-          result.push(key);
-        }
-        return depth >= maxDepth;
-      }, { mode });
-    }
-    this.log('info', `[Supplement] chain dir=${chain.direction} depth=${String(chain.depth)} named=${nodeIds.length} → added=${result.length - nodeIds.length}`);
-    return result;
-  }
-
-  /**
-   * The qualified continuation a follow-up starts from, without inferring new callers or columns. A
-   * selected task keeps its own context; a follow-up named by object continues from the committed
-   * endpoints that object owns on the traced spine ({@link ColumnTracer.spineEndpointsFor}), or is
-   * a CT hop with no traced column when it has none. Scalar obligations come from the task ledger.
-   *
-   * @returns The carry and qualified leg, or `null` when a recorded scalar binding no longer
-   *   resolves.
-   */
-  private supplementCarryFor(nodeId: string, selectedTask?: InvestigationTask): { carry: ColumnCarry; leg?: ContinuationLeg } | null {
-    if (!this.tracer) return { carry: { kind: 'carry', columns: [] } };
-    const scalar = this.supplementScalarCarryFor(nodeId, selectedTask);
-    if (scalar === 'unbound') return null;
-    if (scalar) return { carry: scalar };
-    if (selectedTask?.kind === 'column_lineage' && (selectedTask.callerContext || this.qualifiedTaskRefs(selectedTask)?.length)) {
-      return { carry: { kind: 'carry', columns: selectedTask.activeColumns } };
-    }
-    if (selectedTask) return { carry: { kind: 'carry', columns: [] } };
-    const side = this.columnTraceDirection();
-    // A delete-only write supplies no column end of its target, so that target adds none here.
-    const carriers = new Set([...this.writtenCarrierIds(nodeId)].filter(id => !this.isDeleteOnlyWrite(nodeId, id)));
-    const refs = this.tracer.spineEndpointsFor(nodeId, carriers, side, this.columnRoots(), this.columnClosureDirection());
-    if (refs.length === 0) return { carry: { kind: 'carry', columns: [] } };
-    return {
-      carry: { kind: 'carry', columns: [...new Map(refs.map(ref => [this.columnKey(ref.col), ref.col])).values()] },
-      leg: { sourceRefs: refs, traversalSide: side },
-    };
-  }
-
-  /**
-   * Recovers established scalar obligations for a follow-up without inferring new callers.
-   *
-   * @returns The scalar carry or a carry of no column, `null` when the function has no scalar
-   *   obligation, or `'unbound'` when a recorded caller binding no longer resolves in the loaded
-   *   model.
-   */
-  private supplementScalarCarryFor(nodeId: string, selectedTask?: InvestigationTask): ColumnCarry | 'unbound' | null {
-    if (!this.tracer || this.nodeMap.get(nodeId)?.type !== 'function') return null;
-    const targets = uniqueScalarReturnTargets(
-      selectedTask?.kind === 'column_lineage' && selectedTask.returnTargets
-        ? selectedTask.returnTargets
-        : this.taskLedger.investigationTasks.flatMap(task =>
-          task.nodeId === nodeId && task.kind === 'column_lineage' ? task.returnTargets ?? [] : []), this.model.identifierCaseSensitive);
-    if (targets.length) {
-      const outputs = targets.flatMap(target => {
-        const bound = this.resolveReturnTarget(nodeId, target);
-        return bound && this.scopeNodeIds.has(bound.node) ? [bound] : [];
-      });
-      return outputs.length === targets.length ? { kind: 'scalar_return', outputs } : 'unbound';
-    }
-    return getNodeColumns(nodeId, this.nodeMap, this.store ?? undefined)?.length
-      ? null
-      : { kind: 'carry', columns: [] };
-  }
-
-  /**
-   * Extends a completed exploration with more nodes. Only when `status === 'complete'`. A prune
-   * this run made is no veto (see {@link unprune}); the exclusion sets, a GUI-hidden schema
-   * included, stay a hard wall whether the id is named directly or reached by a chain walk. Status
-   * moves to `awaiting_findings` only when at least one id was agendaed, so an all-refused call
-   * leaves `complete` and a fresh {@link NavigationInitParams} proposal is not blocked.
-   *
-   * @param leadIds - Host-selected pending leads; never taken from a model tool payload.
-   * @returns Counts for agendaed, contracted and skipped ids, plus per-node `skippedDetails`
-   *   (`excluded` | `out_of_allowlist` | `unresolved` | `not_connected_to_trace`, the last two with
-   *   a `hint`), or a structured error. A partial admit is always `{ ok: true, ... }`; every skip
-   *   is named.
-   */
-  public supplementAgenda(nodeIds: string[], leadIds: string[] = [], chain?: SupplementChain): { ok: true; agendaed: number; contracted: number; skipped: number; skippedDetails: SupplementSkip[] } | ToolRejection {
-    if (this._status !== 'complete') {
-      return makeRejection({
-        code: REJECTION_CODES.supplementRequiresCompleteEngine,
-        reason: `A supplement needs a completed prior exploration; the engine status is ${this._status}.`,
-        hint: 'Start a fresh exploration instead: omit /supplement and send /origin.',
-      });
-    }
-    if ((!Array.isArray(nodeIds) || nodeIds.length === 0) && (!Array.isArray(leadIds) || leadIds.length === 0)) {
-      return makeRejection({
-        code: REJECTION_CODES.supplementEmpty,
-        reason: '/supplement/nodeIds is empty.',
-        hint: 'Pending leads are host-selected and cannot be supplied here. Name the ids from the completed exploration you want extended; if no node is left to extend, answer from the completed exploration, or start a fresh exploration with /origin instead of /supplement.',
-      });
-    }
-
-    const leadEntries = leadIds.map(leadId => {
-      const lead = this.taskLedger.pendingLeads.find(item => item.id === leadId && item.status === 'pending');
-      const task = lead ? this.taskLedger.getTask(lead.taskId) : undefined;
-      return lead && task ? { lead, task } : null;
-    });
-    if (leadEntries.some(entry => !entry)) {
-      return makeRejection({
-        code: REJECTION_CODES.invalidPendingLead,
-        reason: 'A named pending lead is not an unresolved pending lead of the completed exploration.',
-        hint: 'Use an unresolved pending lead id from the completed exploration, or provide explicit supplement nodeIds.',
-      });
-    }
-
-    if (chain) nodeIds = this.expandSupplementChain(nodeIds, chain);
-    const requested = [
-      ...nodeIds.flatMap(nodeId => {
-        const id = resolveModelNodeId(nodeId, this.nodeMap, this.model.identifierCaseSensitive);
-        const contexts = this.taskLedger.investigationTasks.filter(task => task.nodeId === id && task.callerContext);
-        return contexts.length ? contexts.map(task => ({ nodeId, question: task.question, taskId: task.id as string | undefined, leadId: undefined as string | undefined }))
-          : [{ nodeId, question: '', taskId: undefined as string | undefined, leadId: undefined as string | undefined }];
-      }),
-      ...leadEntries.map(entry => ({ nodeId: entry!.lead.nodeId, question: entry!.task.question, taskId: entry!.task.id, leadId: entry!.lead.id })),
-    ];
-
-    const admission = this.admitSupplementTargets(requested.map(request => request.nodeId));
-    const unconnectedIds = new Set(admission.skipped.map(skip => this.identifierKey(skip.nodeId)));
-    const admittedIds = new Set(admission.admitted);
-    // Validate every recovered binding before any target is unpruned or queued.
-    const unbound: string[] = [];
-    const prepared = requested.map(request => {
-      const id = resolveModelNodeId(request.nodeId, this.nodeMap, this.model.identifierCaseSensitive);
-      const selectedTask = request.taskId ? this.taskLedger.getTask(request.taskId) : undefined;
-      const recovered = id && admittedIds.has(id)
-        ? this.supplementCarryFor(id, selectedTask)
-        : { carry: { kind: 'carry', columns: [] } as ColumnCarry, leg: undefined };
-      if (!recovered) unbound.push(id!);
-      const { carry, leg } = recovered ?? { carry: { kind: 'carry', columns: [] } as ColumnCarry, leg: undefined };
-      const replaceTask = !!selectedTask && ((!!this.tracer && carry.kind === 'carry' && carry.columns.length === 0)
-        || (carry.kind === 'scalar_return' && !(selectedTask.kind === 'column_lineage' && selectedTask.returnTargets)));
-      return {
-        ...request,
-        carry,
-        leg,
-        existingTaskId: replaceTask ? undefined : request.taskId,
-        parentTaskId: replaceTask ? request.taskId : undefined,
-      };
-    });
-
-    if (unbound.length > 0) {
-      this.log('debug', `[Supplement] refuse hop=${this.hopCount} ids=[${unbound.join(',')}] reason=scalar_binding_unresolved`);
-      return makeRejection({
-        code: REJECTION_CODES.routeValidationFailed,
-        reason: `The recorded scalar caller binding of ${unbound.join(', ')} no longer resolves in the loaded model, so this follow-up cannot continue it.`,
-        hint: 'Start a new exploration for that function.',
-      });
-    }
-    this.restoreConnectors(admission.connectors, 'on the path joining the named target to the trace');
-    this.restoreConnectors(
-      prepared.flatMap(request => {
-        const id = resolveModelNodeId(request.nodeId, this.nodeMap, this.model.identifierCaseSensitive);
-        return id && admittedIds.has(id) ? this.prunedSqlNeighboursOf(id, request.leg?.traversalSide) : [];
-      }),
-      'the SQL nodes a named table hands its question to',
-    );
-    for (const request of prepared) {
-      const id = resolveModelNodeId(request.nodeId, this.nodeMap, this.model.identifierCaseSensitive);
-      if (id && admittedIds.has(id)) this.admitNextSqlOf(id);
-    }
-    const agendaBefore = this._agenda.length;
-    let skipped = admission.skipped.length;
-    const skippedDetails: SupplementSkip[] = [...admission.skipped];
-    for (const request of prepared) {
-      const raw = request.nodeId;
-      const id = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
-      if (!id) {
-        this.log('debug', `[Supplement] refuse hop=${this.hopCount} id=${raw} reason=unresolved`);
-        skippedDetails.push({ nodeId: raw, reason: 'unresolved' });
-        skipped++;
-        continue;
-      }
-      if (unconnectedIds.has(this.identifierKey(id))) continue;
-      const supNode = this.nodeMap.get(id);
-      const supBorder = supNode ? this.checkBorder(id, supNode, 'supplement') : null;
-      if (supBorder && supBorder.kind !== 'in_border') {
-        const isAllowlistBoundary = !!supNode && this.isGuiHiddenSchemaBorder(supBorder, supNode);
-        const reason = isAllowlistBoundary ? 'out_of_allowlist' as const : 'excluded' as const;
-        this.log('debug', `[Supplement] refuse hop=${this.hopCount} id=${id} reason=${reason}`);
-        const guiFilterHint = isAllowlistBoundary
-          ? `${id} is outside the GUI schema filter (schema '${supNode!.schema}' is unticked), not a user-authored exclusion; start a new lineage_start_exploration proposal naming ${id}, with excludeSchemas sent and omitting '${supNode!.schema}' (a fresh proposal defaults excludeSchemas back to the GUI-hidden list, so omitting the field re-excludes it), for the user to approve at the confirm_sm_start gate.`
-          : undefined;
-        skippedDetails.push(guiFilterHint
-          ? { nodeId: id, reason, hint: guiFilterHint }
-          : { nodeId: id, reason });
-        skipped++;
-        continue;
-      }
-      this.unprune(id);
-      const wasNewToScope = !this.scopeNodeIds.has(id);
-      const wasVisited = this.visited.has(id);
-      if (wasNewToScope) {
-        this.scopeNodeIds.add(id);
-        const node = this.nodeMap.get(id);
-        if (node && SCRIPT_TYPES.has(node.type)) this.bodiedScopeSize++;
-      }
-      if (wasVisited) this.visited.delete(id);
-      const existingDepth = this.depthFromOrigin.get(id);
-      const depth = typeof existingDepth === 'number' ? existingDepth : 0;
-      if (request.leadId) this.taskLedger.scheduleLead(request.leadId);
-      this.scheduleLeadsOf(id);
-      this.enqueueHop(id, request.question, depth, 3, {
-        carry: request.carry,
-        sourceRefs: request.leg?.sourceRefs,
-        traversalSide: request.leg?.traversalSide,
-        freshScopeExpansion: wasNewToScope,
-        reactivated: wasVisited,
-        existingTaskId: request.existingTaskId,
-        parentTaskId: request.parentTaskId,
-      });
-      this.supplementNodeIds.add(id);
-    }
-
-    const agendaed = this._agenda.length - agendaBefore;
-    const contracted = requested.length - agendaed - skipped;
-
-    if (agendaed > 0) this._status = 'awaiting_findings';
-
-    const modeLabel = this.mode.kind === 'ct' ? 'sm (ct)' : 'sm';
-    this.log('info', `[Supplement] added ${requested.length} requested tasks → agendaed=${agendaed} contracted=${contracted} skipped=${skipped}; mode=${modeLabel}, status=${this._status}`);
-
-    return { ok: true, agendaed, contracted, skipped, skippedDetails };
   }
 
   /**
@@ -2793,8 +2364,7 @@ export class NavigationEngine {
    * route to now: the open neighbours a kept submit enqueues unless it prunes them, in both modes.
    * Single source for the submit path and the per-hop envelope render, so the list cannot drift
    * from what is enqueued. Scope membership is an outcome of routing, not a precondition.
-   * Budget-blind: the scope budget is checked only at admission (proposal, scope change,
-   * supplement).
+   * Budget-blind: the scope budget is checked only at admission (proposal, scope change).
    *
    * @returns Neighbor ids that must be routed or accounted for before the walk advances.
    */
@@ -2872,8 +2442,8 @@ export class NavigationEngine {
    * and what only they reach are cut ({@link cutUnreachable}). In CT each neighbour's carry derives
    * from this submit's own `column_flow`.
    *
-   * Round and starting-column limits are checked only at admission (proposal, scope change,
-   * supplement); nothing here stops or defers a route for scope size once the run is approved.
+   * Round and starting-column limits are checked only at admission (proposal, scope change);
+   * nothing here stops or defers a route for scope size once the run is approved.
    */
   public submitFindings(params: HopSubmission): SubmitResult {
     if (this._status === 'complete') {
@@ -3388,34 +2958,18 @@ export class NavigationEngine {
   /**
    * Measures the scope for the exploration admission check: total nodes, rounds and distinct
    * starting trace columns. Rounds are the hops the run takes: those already taken, one per
-   * unvisited procedure, view or function, one per queued table, and one per supplement target (a
-   * table or visited node takes a fresh hop).
-   *
-   * @param extraIds - Node ids a pending supplement would add; measured with the scope so the check
-   *   is cumulative.
+   * unvisited procedure, view or function, and one per queued table.
    */
-  public measureAdmissionScope(extraIds: readonly string[] = []): ProposedScope {
-    const extra = new Set(extraIds);
-    const ids = new Set(this.scopeNodeIds);
-    for (const id of extra) ids.add(id);
+  public measureAdmissionScope(): ProposedScope {
+    const ids = this.scopeNodeIds;
     let rounds = this.hopCount;
     for (const nid of ids) {
       const n = this.nodeMap.get(nid);
       if (!n) continue;
-      const takesHop = extra.has(nid)
-        || (SCRIPT_TYPES.has(n.type) ? !this.visited.has(nid) && !this.removedSet.has(nid) : this._agenda.has(nid));
+      const takesHop = SCRIPT_TYPES.has(n.type) ? !this.visited.has(nid) && !this.removedSet.has(nid) : this._agenda.has(nid);
       if (takesHop) rounds++;
     }
     return { nodes: ids.size, rounds, columns: new Set(this.currentTargetColumns ?? []).size };
-  }
-
-  /**
-   * Measures the scope a supplement would produce — the existing scope plus every object the
-   * supplement would admit — without changing the engine. A supplement selects no starting columns.
-   */
-  public measureSupplementScope(nodeIds: readonly string[], chain?: SupplementChain): ProposedScope {
-    const named = chain ? this.expandSupplementChain(nodeIds, chain) : nodeIds;
-    return { ...this.measureAdmissionScope(this.admitSupplementTargets(named).admitted), columns: 0 };
   }
 
   /**
@@ -3581,9 +3135,8 @@ export class NavigationEngine {
    */
   private resolveKept(nodeId: string): void {
     const focusId = this.currentFocusNodeId;
-    // Only a hop being committed is a sender's decision. Initial scheduling, reactivated work and
-    // supplement scheduling run with the last focus left set by the completed run, so the status is
-    // the evidence that a sender is deciding; the focus alone is not.
+    // Only a hop being committed is a sender's decision; scheduling outside a commit is not, so the
+    // status is the evidence that a sender is deciding; the focus alone is not.
     if (!focusId || this._status !== 'awaiting_findings' || !this.visited.has(focusId)) return;
     this.castBallot(nodeId, focusId, 'keep');
   }
@@ -3745,11 +3298,6 @@ export class NavigationEngine {
        * live default only holds for callers that never touch scope themselves).
        */
       readonly freshScopeExpansion?: boolean;
-      /**
-       * Whether `targetId` was previously visited and had its visited flag reset (a
-       * `supplementAgenda` re-analysis), so it consumes a brand-new hop despite being in scope.
-       */
-      readonly reactivated?: boolean;
       /** Existing task to attach instead of creating a new task. */
       readonly callerContext?: FunctionCallerContext;
       /** Source-qualified input context retained without asserting a local output mapping. */
@@ -3785,7 +3333,6 @@ export class NavigationEngine {
       visitedRefs = new Set<string>(),
       contractedContexts = new Map<string, number>(),
       freshScopeExpansion = !this.scopeNodeIds.has(targetId),
-      reactivated = false,
       existingTaskId,
       callerContext,
       sourceRefs,
@@ -3852,10 +3399,9 @@ export class NavigationEngine {
       const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
       const alreadyQueued = this._agenda.has(targetId);
       this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
-      if (!alreadyQueued && (freshScopeExpansion || reactivated)) {
+      if (!alreadyQueued && freshScopeExpansion) {
         this._totalNodes++;
-        const agendaReason = freshScopeExpansion ? 'out-of-scope expansion' : 'reactivated';
-        this.log('debug', `[Agenda] enqueue ${targetId} — ${agendaReason} (total +1 → ${this._totalNodes})`);
+        this.log('debug', `[Agenda] enqueue ${targetId} — out-of-scope expansion (total +1 → ${this._totalNodes})`);
       }
       return;
     }
@@ -4190,45 +3736,6 @@ export class NavigationEngine {
   }
 
   /**
-   * Shortest node chain from origin to a node, ignoring `removedSet` but bounded to `scopeNodeIds`
-   * (plus the target) so a chain never crosses ground the run did not explore.
-   *
-   * @param sides - Approved legs the path may walk, each in its own direction from the origin;
-   *   omitted, undirected.
-   * @returns Path ids inclusive of both ends, or null when none exists.
-   */
-  private scopeBoundedPathToOrigin(targetId: string, sides?: ReadonlyArray<'upstream' | 'downstream'>): string[] | null {
-    const origin = this.originNodeId;
-    if (!origin || !this.graph.hasNode(targetId)) return null;
-    if (targetId === origin) return [origin];
-    const parent = new Map<string, string>();
-    const seen = new Set<string>([origin]);
-    const queue = [origin];
-    for (let idx = 0; idx < queue.length; idx++) {
-      const id = queue[idx];
-      if (id === targetId) break;
-      const next = sides
-        ? sides.flatMap(side => side === 'upstream' ? this.graph.inNeighbors(id) : this.graph.outNeighbors(id))
-        : this.graph.neighbors(id);
-      for (const nid of next) {
-        if (seen.has(nid) || (nid !== targetId && !this.scopeNodeIds.has(nid))) continue;
-        seen.add(nid);
-        parent.set(nid, id);
-        queue.push(nid);
-      }
-    }
-    if (!seen.has(targetId)) return null;
-    const path: string[] = [targetId];
-    for (let cur = targetId; cur !== origin;) {
-      const p = parent.get(cur);
-      if (!p) return null; // defensive; unreachable given the seen check above
-      path.push(p);
-      cur = p;
-    }
-    return path.reverse();
-  }
-
-  /**
    * Packages exploration records into the final presentation topology.
    *
    * @throws When the exploration is not `complete`: a result exists only once no agenda entry and
@@ -4389,7 +3896,6 @@ export class NavigationEngine {
       pendingLeads: this.taskLedger.pendingLeads.map(lead => ({ ...lead })),
       initSnapshot: this.initSnapshot,
       continuationVersion: 1,
-      supplementNodeIds: [...this.supplementNodeIds],
       pruneBallots: [...this.pruneBallots].map(([nodeId, votes]) => ({ nodeId, votes: [...votes].map(([senderId, vote]) => ({ senderId, vote })) })),
       heldFinding: heldFinding && heldAuth ? {
         focusId: heldAuth.focusId, hop: heldAuth.hop, mode: heldAuth.mode,

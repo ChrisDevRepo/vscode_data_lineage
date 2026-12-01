@@ -66,7 +66,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_start_exploration', inputSchema: StartExplorationProviderInputSchema, effect: 'session_start',
-    modelDescription: 'Proposes a hop-by-hop exploration for the user to approve: a fresh one from origin, or a supplement of named objects after a completed exploration.',
+    modelDescription: 'Proposes a hop-by-hop exploration from origin for the user to approve.',
     progressLabel: 'Starting exploration…',
   },
   {

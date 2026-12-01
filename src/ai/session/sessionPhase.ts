@@ -35,7 +35,7 @@ export type PendingGate = z.infer<typeof PendingGateSchema>;
  *   / no / redirect).
  * - `exploring`: engine running hops; the next turn continues or completes.
  * - `completed`: synthesis finished, archive kept on the session. The next turn runs the follow-up
- *   protocol: a refinement (text edit, node prune, explicit-node supplement), an answer from a
+ *   protocol: a refinement (text edit, node prune), an answer from a
  *   graph walk, or a fresh proposal opening a new approval card.
  */
 export type SessionPhase =

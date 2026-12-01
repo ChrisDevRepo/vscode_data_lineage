@@ -69,7 +69,7 @@ const PRESENT_NODE_ID_STATE_TEXT: Readonly<Record<PresentNodeIdState, string>> =
 export type PresentNodeIdStateLookup = (nodeId: string) => PresentNodeIdState;
 
 /** What `add_node_ids` reveals; the follow-up instruction and unknown-id route state it alike. */
-export const ADD_NODE_IDS_REVEALS = 'reveals any object in the approved exploration scope';
+export const ADD_NODE_IDS_REVEALS = 'reveals any object in the approved exploration scope, or a table an analysed object reads or writes';
 
 /**
  * Route back for a real id the render does not carry, per stage, limited to what the tool accepts.

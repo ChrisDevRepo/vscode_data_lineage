@@ -41,41 +41,13 @@ export const ClassificationValueSchema = z.enum(['business', 'technical', 'both'
     + 'Use "both" only when the user explicitly asks for both perspectives (business meaning/rules and technical review).',
   );
 
-const SupplementNodeIdsSchema = z.array(z.string().min(1)).min(1).max(MAX_ID_LIST_LENGTH).describe(
-  'Resolved object IDs that require new per-node analysis in the completed exploration; use present_result add_node_ids for presentation-only additions.',
-);
 /** The depth or level count that walks the whole chain on its side. */
 export const WHOLE_CHAIN_DEPTH = -1;
 /**
- * A `get_scope_bundle` depth or `get_trace` / `lineage_start_exploration` / supplement chain level count, one JSON
+ * A `get_scope_bundle` depth or `get_trace` / `lineage_start_exploration` level count, one JSON
  * type: a level count, 0 to exclude the side, or {@link WHOLE_CHAIN_DEPTH}.
  */
 const ScopeDepthSchema = z.number().int().min(WHOLE_CHAIN_DEPTH);
-
-/**
- * Chain extension of a supplement: the named objects plus everything reachable from them. The
- * approve gate covers only the first run; a later request is the user's own and not bounded by it.
- * A chain is walked from each named id in the one stated direction; user exclusions and the
- * approved GUI schema selection stay a wall.
- */
-const SupplementChainSchema = z.object({
-  direction: z.enum(['upstream', 'downstream']).describe('"upstream" walks toward the sources, "downstream" toward the consumers.'),
-  depth: ScopeDepthSchema
-    .refine(depth => depth !== 0, { message: 'Depth must be a positive integer or -1 for the whole chain.' })
-    .describe('Steps to walk from each named object: a positive integer, or -1 for the whole chain.'),
-}).strict();
-
-const SupplementSchema = z.object({
-  nodeIds: SupplementNodeIdsSchema,
-  chain: SupplementChainSchema.optional().describe(
-    'Set when the user asks to follow the named objects further, e.g. "all the way to the source": every object '
-    + 'reachable in that direction inside the approved schema selection is analysed and joins the same graph. Omit to add the named objects only.',
-  ),
-}).strict().describe(
-  'Completed-session analysis extension, sent alone: a supplement call carries no other field — it runs in the '
-  + "approved trace's mode, columns and scope. nodeIds lie inside the approved schema selection; an object outside it "
-  + 'needs a fresh proposal (origin, no supplement).',
-);
 
 /**
  * Single source for the `depth` describe text of {@link StartExplorationInputSchema} and every
@@ -95,8 +67,8 @@ const StartDepthSchema = StartDepthSelectionSchema.nullish().describe(DEPTH_DESC
 const ANALYSIS_MODE_DESCRIPTION =
   '"bb" traces whole objects; "ct" traces named columns. Default to "bb" when unclear.';
 
-/** Issue text when a start_exploration call carries neither an origin nor a supplement. */
-const START_SHAPE_REQUIRED_MESSAGE = "Either 'origin' (fresh proposal) or 'supplement' with nodeIds must be provided.";
+/** Issue text when a start_exploration call carries no origin. */
+const START_SHAPE_REQUIRED_MESSAGE = "'origin' must be provided for a fresh proposal.";
 
 /** Recovery for a column trace without named columns; schema issue and hint are one string. */
 const CT_TARGET_COLUMNS_RECOVERY =
@@ -113,10 +85,8 @@ const StartPassNodeIdsSchema = z.array(z.string()).optional().describe('Resolved
 
 /**
  * Strict domain boundary for fresh, refine and completed-session exploration requests. Parsed here
- * so a malformed payload (e.g. missing `origin`) yields one rejection naming every fault. Either
- * `origin` (fresh) or a `supplement` with explicit node ids must be present; a supplement reuses
- * the existing `NavigationEngine` and archive, appending ids to the agenda and merging new
- * `DetailSlot` entries.
+ * so a malformed payload (e.g. missing `origin`) yields one rejection naming every fault. A fresh
+ * proposal needs `origin`; a refine names the pending `proposalRevision`.
  */
 export const StartExplorationInputSchema = z.object({
   origin: z.string().min(1).optional().describe('Canonical object ID that anchors a fresh exploration.'),
@@ -155,30 +125,13 @@ export const StartExplorationInputSchema = z.object({
   scopeNotes: ScopeNotesValueSchema.optional(),
   mission_brief: MissionBriefValueSchema.optional(),
   classification: ClassificationValueSchema.optional(),
-  /**
-   * Post-synthesis supplement: extend the existing archive with explicit nodes. Runs through the SM
-   * hop loop; slots merge into the existing `AiMemoryManager`. No `origin` needed — the existing
-   * exploration is the origin. Fails if no completed engine is attached to the session.
-   */
-  supplement: SupplementSchema.optional(),
 }).strict().superRefine((data, ctx) => {
   const isProposalRefine = data.proposalRevision !== undefined;
-  if (!data.origin && !data.supplement && !isProposalRefine) {
+  if (!data.origin && !isProposalRefine) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: START_SHAPE_REQUIRED_MESSAGE,
       params: { code: REJECTION_CODES.missingField },
-    });
-  }
-  if (isProposalRefine && data.supplement) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['supplement'], message: 'A proposal refinement cannot be a completed-session supplement.' });
-  }
-  if (data.origin && data.supplement) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['supplement'],
-      message: 'origin and supplement cannot be sent together.',
-      params: { hint: 'Send supplement alone to add objects to the completed analysis, or origin without supplement to start a new exploration.' },
     });
   }
   if (data.origin && !isProposalRefine && !data.analysisMode) {
@@ -239,7 +192,7 @@ const StartPatchFields = {
   classification: ClassificationValueSchema.optional(),
 };
 
-/** Fresh BB proposal branch. It cannot encode refine or supplement fields. */
+/** Fresh BB proposal branch. It cannot encode refine fields. */
 const StartFreshBbProviderSchema = z.object({
   ...StartPatchFields,
   origin: StartOriginSchema,
@@ -250,7 +203,7 @@ const StartFreshBbProviderSchema = z.object({
   depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
 }).strict();
 
-/** Fresh CT proposal branch. It cannot encode refine or supplement fields. */
+/** Fresh CT proposal branch. It cannot encode refine fields. */
 const StartFreshCtProviderSchema = z.object({
   ...StartPatchFields,
   origin: StartOriginSchema,
@@ -285,11 +238,6 @@ const StartRefineProviderSchema = z.object({
   }
 });
 
-/** Completed-session supplement branch. `nodeIds` is always required and non-empty. */
-const StartSupplementProviderSchema = z.object({
-  supplement: SupplementSchema,
-}).strict();
-
 /**
  * Fresh-entry model contract for `sm_entry` before the first approval gate: one flat object, not a
  * BB/CT union. Mode discrimination (BB forbids `targetColumns`, CT requires it) stays at the
@@ -313,16 +261,14 @@ export const StartExplorationFreshProviderInputSchema = z.object({
 export const StartExplorationRefineProviderInputSchema = StartRefineProviderSchema;
 
 /**
- * Completed-session (follow-up) model contract: one flat object admitting an explicit supplement or
- * a fresh re-proposal, never a top-level `anyOf`/`oneOf`. A follow-up naming objects the border
- * refused (e.g. a GUI-hidden schema) cannot be a supplement; the repair is a fresh origin-anchored
- * proposal, so both shapes are carried, and a supplement still admits no other key. The dispatcher
- * ({@link StartExplorationInputSchema}) resolves the shape and a fresh proposal reopens the
+ * Completed-session (follow-up) model contract: a fresh re-proposal only (a follow-up
+ * that needs new SQL reads goes back to approval; graph edits are `present_result` edits). The
+ * dispatcher ({@link StartExplorationInputSchema}) checks the proposal and reopens the
  * `confirm_sm_start` gate.
  */
 export const StartExplorationCompletedProviderInputSchema = z.object({
   ...StartPatchFields,
-  origin: StartOriginSchema.optional(),
+  origin: StartOriginSchema,
   analysisMode: z.enum(['bb', 'ct']).optional().describe(
     ANALYSIS_MODE_DESCRIPTION,
   ),
@@ -330,21 +276,7 @@ export const StartExplorationCompletedProviderInputSchema = z.object({
   targetColumns: z.array(ColumnIdentifierSchema).optional().describe(
     TARGET_COLUMNS_PHASE_DESCRIPTION,
   ),
-  supplement: SupplementSchema.optional(),
-}).strict().superRefine((data, ctx) => {
-  const proposalKeys = Object.keys(data).filter(key => key !== 'supplement' && data[key as keyof typeof data] !== undefined);
-  if (data.supplement && proposalKeys.length > 0) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['supplement'],
-      message: 'A supplement carries only `supplement`.',
-      params: { hint: `Remove ${proposalKeys.map(key => `\`${key}\``).join(', ')}.` },
-    });
-  }
-  if (!data.supplement && !data.origin) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['origin'], message: START_SHAPE_REQUIRED_MESSAGE });
-  }
-});
+}).strict();
 
 /**
  * Canonical all-phase contract of the tool registration.
@@ -354,7 +286,6 @@ export const StartExplorationProviderInputSchema = z.union([
   StartFreshBbProviderSchema,
   StartFreshCtProviderSchema,
   StartRefineProviderSchema,
-  StartSupplementProviderSchema,
 ]);
 const ScopeOriginSchema = z.string().min(1).describe('Canonical object ID at the center of the requested lineage scope.');
 const ScopeIncludeDdlSchema = z.boolean().optional().describe('Whether to include SQL bodies for nodes in the returned scope. Omit to attach them when they fit the discovery budget; over it the reply carries `ddl_withheld`. `true` requires them (refused over budget); `false` excludes them.');
@@ -1527,8 +1458,8 @@ const PresentResultSynthesisModelSchema = PresentResultModelSchema.omit({
 
 /**
  * Stage projections for a render that amends a committed report, built once per process. Declared
- * here because {@link PresentResultSynthesisModelSchema} is the last source to exist. A supplement
- * round exits through synthesis, not the completed stage, so both stages have one.
+ * here because {@link PresentResultSynthesisModelSchema} is the last source to exist; each stage
+ * that serves `present_result` has one ({@link presentResultSchemaForPhase}).
  */
 const PresentResultRetainingModelSchema = withRetainableSections(PresentResultModelSchema);
 const PresentResultRetainingSynthesisModelSchema = withRetainableSections(PresentResultSynthesisModelSchema);

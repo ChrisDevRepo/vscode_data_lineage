@@ -867,7 +867,7 @@ export class AiSession {
    * Maps state-machine output to the `ResultGraph` contract consumed by `present_result` and the
    * webview; `source` reflects the engine's `columnAspect` flag at call time. Body fields
    * (`description`/`summary`/`title`) carry forward from the prior `resultGraph` until a new
-   * `present_result` overwrites them, so a supplement round never blanks a rendered result.
+   * `present_result` overwrites them, so a re-store never blanks a rendered result.
    */
   public storeSmResult(fullResult: SmResult): void {
     const sourceMode = this.stateMachine?.columnAspect ? 'column_trace' : 'blackboard';

@@ -9,7 +9,7 @@ import type { CapturedSection } from '../../session/memoryManager';
  * angle that is missing, not a surplus one.
  *
  * @param archivedAngles - Angles already archived for this focus node from an earlier visit
- *   (`AiMemoryManager.getArchivedAngles`). A `supplementAgenda` follow-up revisits a node whose
+ *   (`AiMemoryManager.getArchivedAngles`). A revisit of a stored node whose
  *   earlier sections `storeDetail` appended (never replaced), so an angle present there satisfies
  *   the lock though this submission does not re-carry it.
  * @returns The reason and the missing fields, or `null` when the lock is met.

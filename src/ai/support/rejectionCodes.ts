@@ -33,25 +33,12 @@ export const REJECTION_CODES = {
   invalidInput: 'invalid_input',
   /** A node id, origin or detail lookup resolved to nothing in the loaded model. */
   notFound: 'not_found',
-  /** `supplement` was requested without a prior exploration in `complete` status to extend. */
-  supplementRequiresCompleteEngine: 'supplement_requires_complete_engine',
-  /**
-   * `supplement` named no node to extend; the repair is to answer, never to resend an empty list.
-   */
-  supplementEmpty: 'supplement_empty',
-  /**
-   * Every id named in a `supplement` request was refused: unresolved (no such object) or stopped by
-   * the border (excluded, out-of-allowlist, or not connected to the trace). Distinct from
-   * {@link supplementEmpty}, whose id list was empty. The repair is a corrective tool call (a new
-   * `lineage_start_exploration` proposal for a border refusal), never a resend of this supplement.
-   */
-  supplementAllRefused: 'supplement_all_refused',
   /** A regex search/grep pattern failed to compile or exceeded the length/complexity budget. */
   invalidRegex: 'invalid_regex',
   /** A discovery-phase scope-expanding catalog request exceeded the turn's node/token budget. */
   overDiscoveryBudget: 'over_discovery_budget',
   /**
-   * A proposal, scope change or supplement over `ai.maxRounds` or `ai.maxTraceColumns`; no approval
+   * A proposal or scope change over `ai.maxRounds` or `ai.maxTraceColumns`; no approval
    * card opens.
    */
   overActiveScopeBudget: 'over_active_scope_budget',
@@ -147,16 +134,8 @@ export const REJECTION_CODES = {
   unknownTool: 'unknown_tool',
   /** The synthetic structured-output call was missing, duplicated or schema-invalid. */
   invalidStructuredOutput: 'invalid_structured_output',
-  /**
-   * A `supplement`/`start_exploration` id resolves to a real node with no dependency path (in
-   * either direction) to the traced graph — refused, never silently admitted (`smBase.ts`
-   * `admitSupplementTargets`).
-   */
-  notConnectedToTrace: 'not_connected_to_trace',
   /** A second call to a once-per-reply tool in one provider reply; only the first is evaluated. */
   extraCallNotEvaluated: 'extra_call_not_evaluated',
-  /** A `supplement` lead id names no unresolved pending lead of the completed exploration. */
-  invalidPendingLead: 'invalid_pending_lead',
   /** `lineage_present_result` ran with no completed exploration (`handlers/presentResult.ts`). */
   missingResultGraph: 'missing_result_graph',
   /** A refine proposal identical to the reviewed pending proposal (`startExploration.ts`). */

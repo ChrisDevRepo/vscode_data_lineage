@@ -8,9 +8,8 @@
  *   start), start_exploration (resolves the origin and opens the consent gate).
  * - `active` (sm_bb): submit_findings. `active` (sm_ct): submit_findings, get_neighbor_columns.
  * - `synthesis`: present_result.
- * - `completed`: present_result, start_exploration (a supplement on the completed engine, or a
- *   fresh proposal), and every discovery read tool (no graph preview: `present_result` owns the
- *   rendered graph).
+ * - `completed`: present_result, start_exploration (a fresh proposal only), and every discovery
+ *   read tool (no graph preview: `present_result` owns the rendered graph).
  *
  * SM keeps `present_result` synthesis-only because the agenda drains across many hops.
  */
@@ -31,7 +30,7 @@ export type LmStage =
   | { kind: 'active'; mode: ActiveMode }
   /** Post-agenda-drain report authoring. */
   | { kind: 'synthesis' }
-  /** Post-synthesis follow-up: refinement, explicit-node supplements, or a fresh proposal. */
+  /** Post-synthesis follow-up: graph and text edits, or a fresh proposal. */
   | { kind: 'completed' };
 
 /** Tools visible when the session is idle or answering ad-hoc questions. */
@@ -67,10 +66,9 @@ const SYNTHESIS_TOOLS: readonly string[] = [
 ];
 
 /**
- * Tools visible in the post-synthesis follow-up phase, which refines the report: text edits and
- * prunes re-render via `present_result`; explicit node additions go through `start_exploration`'s
- * `supplement` field (see {@link StartExplorationInputSchema}); a different origin or scope is a
- * fresh `start_exploration` proposal opening a new approval card. Every discovery read tool stays
+ * Tools visible in the post-synthesis follow-up phase, which edits the report with no hop walk:
+ * text edits, node adds and prunes re-render via `present_result`; anything that
+ * needs new analysis is a fresh `start_exploration` proposal opening a new approval card. Every discovery read tool stays
  * available, so a question beyond the report is answered by walking the loaded graph instead of
  * starting over.
  */

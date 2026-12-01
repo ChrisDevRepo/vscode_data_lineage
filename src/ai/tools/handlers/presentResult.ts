@@ -528,17 +528,18 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         const currentSet = new Set(resolvedNodeIds);
         const addResolution = resolveModelNodeIds(presentInput.add_node_ids, modelNodeMap, model.identifierCaseSensitive);
         const toAdd = addResolution.resolved.filter(id => !currentSet.has(id));
-        const scopeSnapshot = sess.stateMachine?.toJSON() ?? null;
-        const outOfScope = scopeSnapshot
-          ? toAdd.filter(id => !scopeSnapshot.scopeNodeIds.includes(id))
+        const engine = sess.stateMachine;
+        const scope = engine ? new Set(engine.toJSON().scopeNodeIds) : null;
+        const outOfScope = engine && scope
+          ? toAdd.filter(id => !scope.has(id) && !engine.provesFollowUpNode(id))
           : [];
         if (addResolution.unresolved.length > 0) {
           graphEditViolations.push(unknownEdit('add_node_ids', presentInput.add_node_ids));
         } else if (outOfScope.length > 0) {
           graphEditViolations.push({
             field: 'add_node_ids',
-            messages: [`/add_node_ids names ${outOfScope.length} object(s) outside the approved exploration scope.`],
-            hint: 'If the user asked to add these objects, call lineage_start_exploration {"supplement":{"nodeIds":[...]}} — that analyses them into this graph — then render. Otherwise do not render them: name them in your chat answer and ask which to add.',
+            messages: [`/add_node_ids names ${outOfScope.length} object(s) outside the approved exploration scope that need new analysis.`],
+            hint: 'If the user asked to add these objects, send a fresh lineage_start_exploration proposal for the user to approve. Otherwise do not render them: name them in your chat answer and ask which to add.',
             repairFields: ['add_node_ids'],
             paths: ['add_node_ids'],
           });
