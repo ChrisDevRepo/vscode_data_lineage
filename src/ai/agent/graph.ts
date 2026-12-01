@@ -1518,7 +1518,7 @@ export function buildSynthesisEnvelopeMessage(envelope: ReturnType<typeof buildS
 /**
  * Chat text for the committed `lineage_present_result`, chosen by how its preview was delivered: a
  * render-degraded mark from the present handler means the post failed or threw (`post_failed`);
- * otherwise the auto-dispatch flag separates `delivered` from the deferred `no_panel`
+ * otherwise the auto-dispatch flag separates `delivered` from `no_panel` (no panel open; the preview was not shown)
  * ({@link buildChatAnswer}). The description passes through {@link sanitizeDescriptionForChat}
  * because its object links resolve only in the webview.
  *
