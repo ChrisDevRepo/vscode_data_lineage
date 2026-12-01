@@ -35,6 +35,7 @@ import {
   sanitizeProviderErrorDiagnostic,
   type TurnStop,
 } from '../support/text';
+import { countableText } from '../support/tokenCount';
 import type {
   GeneratedToolCall,
   InstructionContext,
@@ -540,23 +541,6 @@ function renderObservationResultContent(result: string): string {
 }
 
 /**
- * One message's countable text: its own content plus every tool call it carries (name and
- * serialized arguments), since an `AIMessage` can hold a large tool-call payload — a
- * `present_result` draft, a search query — in `tool_calls` while `content` stays short or empty.
- * Counting `content` alone would leave that payload out of the trim budget entirely.
- */
-function messageCountableText(message: ModelMessage): string {
-  const text = messageContentToText(message.content);
-  if (!AIMessage.isInstance(message) || !message.tool_calls || message.tool_calls.length === 0) {
-    return text;
-  }
-  const callsText = message.tool_calls
-    .map((call) => `${call.name}(${JSON.stringify(call.args ?? {})})`)
-    .join('\n');
-  return `${text}\n${callsText}`;
-}
-
-/**
  * Where the newest attempt's own delta opens — the span {@link renderToolAttemptContext} always
  * keeps, even over the attempt-context budget. A reply with a call opens it with its `AIMessage`;
  * a reply with no call right after a rejected call is the nudge to call and rides with that call
@@ -596,7 +580,7 @@ export async function renderToolAttemptContext(
   const countMessageTokens = async (message: ModelMessage): Promise<number> => {
     const cached = tokenCountCache.get(message);
     if (cached !== undefined) return cached;
-    const count = await model.getNumTokens(messageCountableText(message));
+    const count = await model.getNumTokens(countableText(message));
     tokenCountCache.set(message, count);
     return count;
   };

@@ -33,9 +33,9 @@ import {
   sanitizeProviderError,
   sanitizeProviderErrorDiagnostic,
 } from '../support/text';
-import { TokenMargin, countTokens, rawTokens } from '../support/tokenCount';
+import { countTokens, countableText, rawTokens } from '../support/tokenCount';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { DEFAULT_TURN_TOKEN_BUDGET, type TurnTokenBudget } from '../support/tokenBudget';
+import { createTurnTokenBudget, type TurnTokenBudget } from '../support/tokenBudget';
 import { coerceStringifiedArguments, parseJson } from '../support/inputNormalization';
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { isRecord } from '../../utils/isRecord';
@@ -140,15 +140,11 @@ export interface ProviderModelPortOptions {
   readonly traceVerbose?: boolean;
   /**
    * Token budget the owning turn resolved from this model's window and the workspace settings.
-   * Absent only where a caller builds a port outside a turn, which leaves the shipped defaults
-   * and ceilings in force.
+   * Its `tokenMargin` is the port's one margin: counts read it and each reply's usage calibrates it.
+   * Absent only where a caller builds a port outside a turn: shipped defaults and ceilings, and a
+   * margin of the port's own.
    */
   readonly budget?: TurnTokenBudget;
-  /**
-   * The model's token margin, kept by the caller across this model's turns so a later turn starts
-   * from the usage an earlier one reported; absent, the port calibrates a margin of its own.
-   */
-  readonly tokenMargin?: TokenMargin;
 }
 
 /**
@@ -168,15 +164,11 @@ export class ProviderModelPort implements ModelPort {
   /** {@inheritDoc SingleGenerationModelPort.budget} */
   public readonly budget: TurnTokenBudget;
 
-  /** Factor on {@link countTokens}, calibrated from the provider's reported input usage. */
-  private readonly tokenMargin: TokenMargin;
-
   public constructor(
     private readonly chat: ProviderChat,
     private readonly options: ProviderModelPortOptions = {},
   ) {
-    this.budget = options.budget ?? DEFAULT_TURN_TOKEN_BUDGET;
-    this.tokenMargin = options.tokenMargin ?? new TokenMargin();
+    this.budget = options.budget ?? createTurnTokenBudget();
     this.id = chat.id;
     this.identity = chat.identity;
     const { id, vendor, family, version } = this.identity;
@@ -189,7 +181,7 @@ export class ProviderModelPort implements ModelPort {
    * outside any generation.
    */
   public getNumTokens(content: MessageContent): Promise<number> {
-    return Promise.resolve(countTokens(messageContentToText(content), this.tokenMargin.value));
+    return Promise.resolve(countTokens(messageContentToText(content), this.budget.tokenMargin.value));
   }
 
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
@@ -412,8 +404,8 @@ export class ProviderModelPort implements ModelPort {
     const window = this.budget.modelWindowTokens;
     const fit = {
       ...(Number.isFinite(window) ? { maxInputTokens: window } : {}),
-      estimatedInputTokens: Math.ceil(requestTokens * this.tokenMargin.value),
-      tokenMargin: this.tokenMargin.value,
+      estimatedInputTokens: Math.ceil(requestTokens * this.budget.tokenMargin.value),
+      tokenMargin: this.budget.tokenMargin.value,
     };
     const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens ?? 'n/a'}`
       + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
@@ -484,7 +476,7 @@ export class ProviderModelPort implements ModelPort {
         );
       }
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
-        && this.tokenMargin.observe(usage.inputTokens, requestTokens) === 'truncated';
+        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens) === 'truncated';
       if (truncated) {
         this.options.debugLog?.(
           `[AI] input-truncated phase=${phase ?? 'unknown'} call=${generation}`
@@ -549,15 +541,6 @@ function toReplyChunk(reply: ProviderReply): AIMessageChunk {
     additional_kwargs,
     id,
   });
-}
-
-/** A sent message as the block budgets count it: its text, then each tool call with its arguments. */
-function countableText(message: BaseMessage): string {
-  const text = messageContentToText(message.content);
-  const calls = AIMessage.isInstance(message) ? message.tool_calls ?? [] : [];
-  return calls.length === 0
-    ? text
-    : `${text}\n${calls.map((call) => `${call.name}(${JSON.stringify(call.args ?? {})})`).join('\n')}`;
 }
 
 /** The provider-reported token counts as the `[AI] usage` line states them. */

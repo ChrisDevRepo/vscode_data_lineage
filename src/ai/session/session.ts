@@ -533,7 +533,7 @@ export class AiSession {
    * @param debugLog - Debug sink for a normalized eviction/drop; the session holds no logger of its
    *   own.
    * @param countTextTokens - Token counter for the turn's model (defaults to {@link countTokens}
-   *   when omitted by direct callers).
+   *   at `budget`'s margin when omitted by direct callers).
    */
   public appendDiscoveryTurn(
     budget: TurnTokenBudget,
@@ -567,7 +567,7 @@ export class AiSession {
     turnMessages: readonly ModelMessage[],
     observations: readonly DiscoveryEvidenceObservation[] = [],
     debugLog?: (message: string) => void,
-    countTextTokens: (text: string) => number | Promise<number> = countTokens,
+    countTextTokens: (text: string) => number | Promise<number> = (text) => countTokens(text, budget.tokenMargin.value),
   ): void | Promise<void> {
     let user: string | null = null;
     let assistant: string | null = null;

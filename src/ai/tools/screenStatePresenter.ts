@@ -44,6 +44,8 @@ export interface ScreenStateInput {
   readonly getDdl?: (id: string) => string | undefined;
   /** Zero-based offset of the id-list page to serve; `0` (default) is the first page. */
   readonly offset?: number;
+  /** The calling turn's budget, whose session margin sizes the payload's token estimate. */
+  readonly budget: TurnTokenBudget;
 }
 
 /** Inputs of one stored-run recall query. */
@@ -278,25 +280,25 @@ export function presentScreenState(input: ScreenStateInput): {
     },
     ...(page.more ? { next_cursor: String(page.offset + SCREEN_STATE_MAX_IDS) } : {}),
   };
-  return { screen, _token_estimate: tokenEstimate(JSON.stringify(screen)) };
+  return { screen, _token_estimate: tokenEstimate(input.budget, JSON.stringify(screen)) };
 }
 
 /** The size of a serialized reply: its characters and its tokens in the budget's own counter. */
-function tokenEstimate(json: string): { chars: number; estimated_tokens: number } {
-  return { chars: json.length, estimated_tokens: countTokens(json) };
+function tokenEstimate(budget: TurnTokenBudget, json: string): { chars: number; estimated_tokens: number } {
+  return { chars: json.length, estimated_tokens: countTokens(json, budget.tokenMargin.value) };
 }
 
 function withEstimate(
   payload: Record<string, unknown>,
-  estimate = tokenEstimate(JSON.stringify(payload)),
+  estimate: { chars: number; estimated_tokens: number },
 ): Record<string, unknown> {
   return { ...payload, _token_estimate: estimate };
 }
 
 /** The rejection with its own token estimate riding in `detail`, beside any facts already there. */
-function rejectionWithEstimate(rejection: ToolRejection): ToolRejection {
+function rejectionWithEstimate(budget: TurnTokenBudget, rejection: ToolRejection): ToolRejection {
   const detail = rejection.detail !== null && typeof rejection.detail === 'object' ? rejection.detail : {};
-  return { ...rejection, detail: { ...detail, _token_estimate: tokenEstimate(JSON.stringify(rejection)) } };
+  return { ...rejection, detail: { ...detail, _token_estimate: tokenEstimate(budget, JSON.stringify(rejection)) } };
 }
 
 function definedOnly(entry: Record<string, unknown>): Record<string, unknown> {
@@ -446,9 +448,9 @@ const CLASS_OVER_BUDGET_HINT = 'That class is too large to return in one respons
 /** One recall payload measured against the discovery budget: served with its estimate, or refused with `hint`. */
 function admitRecall(input: RunRecallInput, payload: Record<string, unknown>, hint: string): Record<string, unknown> | ToolRejection {
   const json = JSON.stringify(payload);
-  const estimate = tokenEstimate(json);
+  const estimate = tokenEstimate(input.budget, json);
   const admission = checkScopeTokens(input.budget, 0, estimate.estimated_tokens, json.length);
-  return admission ? rejectionWithEstimate({ ...admission, hint }) : withEstimate(payload, estimate);
+  return admission ? rejectionWithEstimate(input.budget, { ...admission, hint }) : withEstimate(payload, estimate);
 }
 
 const CURSOR_CHECK_DIGITS = 6;
@@ -515,7 +517,7 @@ function presentRecalledIds(
 export function presentRunRecall(input: RunRecallInput): Record<string, unknown> | ToolRejection {
   const run = resolveAppliedRun(input);
   if (!run) {
-    return rejectionWithEstimate(makeRejection({
+    return rejectionWithEstimate(input.budget, makeRejection({
       code: REJECTION_CODES.noRunMemory,
       reason: input.hasPendingProposal
         ? 'No AI run is stored yet — the held proposal is still awaiting approval or refinement.'

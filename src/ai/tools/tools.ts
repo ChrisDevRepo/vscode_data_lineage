@@ -612,7 +612,7 @@ export function getScopeBundle(
     const ddl = getNodeDdl(id, nodeMap, store);
     if (!ddl) continue;
     ddlChars += ddl.length;
-    ddlTokens += countTokens(ddl);
+    ddlTokens += countTokens(ddl, budget.tokenMargin.value);
   }
   const ddlFits = checkScopeTokens(budget, 0, ddlTokens, ddlChars) === null;
   if (includeDdl && !ddlFits) {
@@ -1004,7 +1004,7 @@ export async function searchDdl(
     ...n,
     bodyScript: store?.getDdl(n.id) ?? n.bodyScript,
   }));
-  const rowTokens = countTokens(MIN_SEARCH_DDL_HIT_ROW);
+  const rowTokens = countTokens(MIN_SEARCH_DDL_HIT_ROW, budget.tokenMargin.value);
   const hitAdmission = (count: number) => checkScopeTokens(budget, 0, count * rowTokens, count * MIN_SEARCH_DDL_HIT_CHARS);
   let scanned: import('../../utils/modelSearch').BodyScanResult;
   try {
@@ -1121,7 +1121,7 @@ export async function searchDdl(
     searched,
   }));
   const resultJson = JSON.stringify(payload);
-  const resultTokens = countTokens(resultJson);
+  const resultTokens = countTokens(resultJson, budget.tokenMargin.value);
   const admission = checkScopeTokens(budget, 0, resultTokens, resultJson.length);
   if (admission) {
     onDebug?.(`searchDdl: ${matches.length} matches in ${objects} objects exceed the discovery token budget (${resultTokens} > ${admission.detail.limits.token_budget} tokens) — matches omitted, pattern="${query}"`);

@@ -53,9 +53,47 @@ interface ExplorationLimits {
 }
 
 /**
- * Every token budget one turn runs under, fixed when the turn starts. Immutable and carried by the
- * turn's own objects (the request-scoped model port and the turn's tool services). Nothing here
- * is process state.
+ * Start factor from `o200k_base` tokens to a provider's tokens, until the model's own usage
+ * calibrates its margin. The counter is OpenAI's `o200k_base`; other models tokenize SQL and
+ * identifiers into more tokens, and a 32k window has no room for the difference.
+ */
+export const START_TOKEN_MARGIN = 1.2;
+
+/** Smallest request, in `o200k_base` tokens, whose usage calibrates: below it fixed overhead dominates. */
+const CALIBRATION_MIN_TOKENS = 5_000;
+
+/** Provider input below this share of the request's `o200k_base` count: the provider dropped part of it. */
+const TRUNCATION_SHARE = 0.9;
+
+/**
+ * One model's factor from `o200k_base` tokens to its provider's tokens:
+ * {@link START_TOKEN_MARGIN} until a request of at least {@link CALIBRATION_MIN_TOKENS} reports its
+ * input usage, then the largest provider-to-`o200k_base` ratio observed. A truncated request
+ * measures the provider's trim, not its tokenizer, so it calibrates nothing.
+ */
+export class TokenMargin {
+  private calibrated: number | undefined;
+
+  public get value(): number {
+    return this.calibrated ?? START_TOKEN_MARGIN;
+  }
+
+  /**
+   * Records one request's provider-reported input against its `o200k_base` count.
+   * @returns `truncated` when the provider counted under {@link TRUNCATION_SHARE} of the request.
+   */
+  public observe(inputTokens: number, requestTokens: number): 'calibrated' | 'too-small' | 'truncated' {
+    if (inputTokens < requestTokens * TRUNCATION_SHARE) return 'truncated';
+    if (requestTokens < CALIBRATION_MIN_TOKENS) return 'too-small';
+    this.calibrated = Math.max(this.calibrated ?? 0, inputTokens / requestTokens);
+    return 'calibrated';
+  }
+}
+
+/**
+ * Every token budget one turn runs under, carried by the turn's own objects (the request-scoped
+ * model port and the turn's tool services). Every limit is fixed when the turn starts;
+ * `tokenMargin` is the model entry's session margin, which the port calibrates.
  */
 export interface TurnTokenBudget {
   /** Input window of the model the turn selected; `Infinity` when the provider reports none. */
@@ -64,6 +102,11 @@ export interface TurnTokenBudget {
   readonly discovery: PhaseScopeBudget;
   /** Limits an exploration proposal is admitted under, read once per turn. */
   readonly exploration: ExplorationLimits;
+  /**
+   * The selected model entry's {@link TokenMargin}: the one margin every count of the turn reads
+   * and the model port calibrates from the provider's reported usage.
+   */
+  readonly tokenMargin: TokenMargin;
 }
 
 /** Clamps the discovery pair: at least one node, at least a thousand tokens. */
@@ -90,6 +133,7 @@ export function createTurnTokenBudget(settings: {
   readonly discoveryTokenBudget?: number;
   readonly maxRounds?: number;
   readonly maxTraceColumns?: number;
+  readonly tokenMargin?: TokenMargin;
 } = {}): TurnTokenBudget {
   const window = settings.modelWindowTokens ?? 0;
   return Object.freeze({
@@ -102,6 +146,7 @@ export function createTurnTokenBudget(settings: {
       maxRounds: Math.max(1, (settings.maxRounds ?? DEFAULT_MAX_ROUNDS) | 0),
       maxTraceColumns: Math.max(1, (settings.maxTraceColumns ?? DEFAULT_MAX_TRACE_COLUMNS) | 0),
     }),
+    tokenMargin: settings.tokenMargin ?? new TokenMargin(),
   });
 }
 

@@ -20,8 +20,7 @@ import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/linea
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
-import { calibrateTurnBudget } from '../ai/support/tokenBudget';
-import { TokenMargin } from '../ai/support/tokenCount';
+import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
 import { followupButtons, runTraceRequest } from './followupButtons';
@@ -274,8 +273,7 @@ export class ChatController {
         debugLog: (message) => turnLogger.debug(message),
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
         traceVerbose: trace?.isVerbose(),
-        budget: calibrateTurnBudget(entry.maxInputTokens, this.deps.turnSettings()),
-        tokenMargin: this.tokenMargin(entry.id),
+        budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),
       });
       // Next questions read compact facts on the tool-free suggestion path.
       const suggestions = trigger === normalizeTrigger(NEXT_QUESTIONS_TRIGGER) && session.phase.kind === 'completed';

@@ -288,6 +288,7 @@ class ToolHandler implements ToolServices {
         previewIds,
         getDdl,
         offset: cursorOffset(cursor),
+        budget: this.budget,
       });
       return this.logAndReturn('lineage_get_screen_state', screen, input);
     } catch (err) { return this.toolError('get_screen_state', err); }

@@ -8,7 +8,7 @@ import { Tiktoken } from 'js-tiktoken/lite';
 import o200kBase from 'js-tiktoken/ranks/o200k_base';
 import { describe, expect, it } from 'vitest';
 import { getNodeDdl } from '../../../src/ai/support/graphUtils';
-import { createTurnTokenBudget } from '../../../src/ai/support/tokenBudget';
+import { TokenMargin, createTurnTokenBudget } from '../../../src/ai/support/tokenBudget';
 import { getScopeBundle, searchDdl } from '../../../src/ai/tools/tools';
 import { countTokens } from '../../../src/ai/support/tokenCount';
 import { REJECTION_CODES } from '../../../src/ai/support/rejectionCodes';
@@ -81,6 +81,34 @@ describe('scope bundle DDL token estimate', () => {
     const { scope, ...reply } = bundle(createTurnTokenBudget({ discoveryTokenBudget: o200kTokens - 1 }));
     expect(Math.ceil(scope.estimated_ddl_chars / 4)).toBeLessThanOrEqual(o200kTokens - 1);
     expect(reply).toMatchObject({ include_ddl: false, ddl_withheld: 'over_budget' });
+  });
+});
+
+/** A session margin calibrated to `ratio` by one request large enough to count. */
+function marginOf(ratio: number): TokenMargin {
+  const margin = new TokenMargin();
+  margin.observe(5_000 * ratio, 5_000);
+  return margin;
+}
+
+describe('the budget\'s session margin', () => {
+  it('sizes the scope bundle\'s definition estimate', () => {
+    const { scope } = bundle(createTurnTokenBudget({ discoveryTokenBudget: 100_000, tokenMargin: marginOf(2) }));
+    expect(scope.estimated_ddl_tokens).toBe(Math.ceil(o200kTokens * 2));
+  });
+
+  it('admits a definition a lower margin fits and refuses it at a higher one', () => {
+    const limit = Math.ceil(o200kTokens * 1.2);
+    expect(bundle(createTurnTokenBudget({ discoveryTokenBudget: limit, tokenMargin: marginOf(1) })).include_ddl).toBe(true);
+    expect(bundle(createTurnTokenBudget({ discoveryTokenBudget: limit, tokenMargin: marginOf(3) })).ddl_withheld).toBe('over_budget');
+  });
+
+  it('sizes the search reply admission', async () => {
+    const open = createTurnTokenBudget({ discoveryNodeCap: 1_000_000, discoveryTokenBudget: 1_000_000_000 });
+    const reply = JSON.stringify(await searchDdl(model, new Set(), 'Production', open));
+    const budget = countTokens(reply, 1.2) + 1;
+    expect(await searchDdl(model, new Set(), 'Production', createTurnTokenBudget({ discoveryTokenBudget: budget }))).not.toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget });
+    expect(await searchDdl(model, new Set(), 'Production', createTurnTokenBudget({ discoveryTokenBudget: budget, tokenMargin: marginOf(2) }))).toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget });
   });
 });
 

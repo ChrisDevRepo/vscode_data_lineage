@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ModelPort } from '../../../src/ai/model/modelPort';
 import type { LmModelInfo } from '../../../src/ai/providers/vscodeLmTransport';
-import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
+import { calibrateTurnBudget, type TurnTokenBudget } from '../../../src/ai/support/tokenBudget';
 import { AiSession } from '../../../src/ai/session/session';
 import { ChatController } from '../../../src/bridge/chatHandlers';
 import { NO_MODEL_MESSAGE, type ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
@@ -22,7 +22,7 @@ const LIVE = [info('other', 'a'), info('copilot', 'c', 64_000), info('copilot', 
 
 function setup(options: { provider?: 'vscode-lm' | 'api-key'; models?: unknown[]; live?: readonly LmModelInfo[]; lastPick?: string; loaded?: boolean } = {}) {
   const frames: ChatToWebviewMsg[] = [];
-  const created: Array<{ entryId?: string; budget?: unknown }> = [];
+  const created: Array<{ entryId?: string; budget?: TurnTokenBudget }> = [];
   const lastPick = { value: options.lastPick, get: vi.fn(() => lastPick.value), update: vi.fn(async (id: string) => { lastPick.value = id; }) };
   const warnings: string[] = [];
   const catalog = options.loaded === false ? undefined : options.live ?? LIVE;
@@ -143,7 +143,8 @@ describe('chat live models', () => {
     const live = setup();
     await live.state();
     await live.turn();
-    expect(live.created[0].budget).toEqual(calibrateTurnBudget(64_000, SETTINGS));
+    const budget = live.created[0].budget;
+    expect(budget).toEqual(calibrateTurnBudget(64_000, { ...SETTINGS, tokenMargin: budget?.tokenMargin }));
   });
 
   it('disambiguates duplicate live model display names with bracketed ids', async () => {
