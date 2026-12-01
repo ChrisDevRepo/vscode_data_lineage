@@ -916,9 +916,11 @@ export interface FeedbackContext {
   readonly endsStep: boolean;
 }
 
+const OFFERED_TOOLS_PREFIX = 'Tools this step offers:';
+
 /** The tools this step offers, by name. */
 function offeredTools(context: FeedbackContext): string[] {
-  return context.offered && context.offered.length > 0 ? [`Tools this step offers: ${context.offered.map(name => `\`${name}\``).join(', ')}.`] : [];
+  return context.offered && context.offered.length > 0 ? [`${OFFERED_TOOLS_PREFIX} ${context.offered.map(name => `\`${name}\``).join(', ')}.`] : [];
 }
 
 /** The tool that ends the step and its required fields by pointer; empty if it requires none. */
@@ -1218,11 +1220,14 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
 /**
  * The way out of the loop other than repairing the call: end the step with the tool it requires,
  * else (a step that takes a text answer) call another tool or answer without a tool call; the
- * rejected tool is no way out, even when the step requires it.
+ * rejected tool is no way out, even when the step requires it. A line an earlier level already
+ * holds is not served again: the required tool named anywhere in `stated` but the tools list.
  */
-function wayOut(context: FeedbackContext): string {
-  if (!context.terminal) return 'Alternative: call another tool this step offers, or answer without a tool call.';
-  return context.terminal.tool === context.toolName ? 'Alternative: call another tool this step offers.' : `Alternative: end the step with ${context.terminal.tool}.`;
+function wayOut(context: FeedbackContext, stated = ''): string[] {
+  if (!context.terminal) return ['Alternative: call another tool this step offers, or answer without a tool call.'];
+  if (context.terminal.tool === context.toolName) return ['Alternative: call another tool this step offers.'];
+  const named = stated.split('\n').some(line => line.includes(context.terminal!.tool) && !line.startsWith(OFFERED_TOOLS_PREFIX));
+  return named ? [] : [`Alternative: end the step with ${context.terminal.tool}.`];
 }
 
 /** The call-out under which a left-out item is recorded in the answer text. */
@@ -1308,7 +1313,7 @@ export function renderFeedbackExit(
   return [
     ...(items.size + emptied.size > 0 ? [`If the loaded model lacks ${many ? 'them' : 'it'}, ${action}${where ? ` and record ${many ? 'them' : 'it'} in ${where} under the call-out ${NOT_IN_MODEL_CALL_OUT}` : ''}.`] : []),
     ...(required.size > 0 ? [`${[...required].join(', ')} cannot be left out: the call requires ${required.size > 1 ? 'them' : 'it'}.`] : []),
-    ...(items.size + emptied.size === 0 && !context.terminal ? [wayOut(context)] : []),
+    ...(items.size + emptied.size === 0 && !context.terminal ? wayOut(context) : []),
   ];
 }
 
@@ -1331,7 +1336,7 @@ export function renderFeedbackSteps(
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []) ?? {};
   const faults = levelFaults(rejection);
-  if (faults.length === 0) return [wayOut(context)];
+  if (faults.length === 0) return wayOut(context, stated);
   const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A fault of the call itself (no field) has no step of its own: the example shows the call.
   const isStated = (fault: LevelFault, step: string): boolean => {
