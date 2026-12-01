@@ -117,40 +117,6 @@ export type MemoryStateSnapshot = SmState['memory'];
 
 
 /**
- * Appends `incoming` sections the archived `earlier` ones do not already carry verbatim. Identity
- * is exact equality of trimmed body text, angle ignored; first occurrence wins. A first write (no
- * `earlier`) passes through untouched. A section that merely contains, or is contained by, an
- * earlier one is distinct evidence and is kept. A dropped duplicate is NORMALIZE-WITH-LOG when
- * `debugLog` is supplied.
- *
- * @param debugLog - Optional debug sink; {@link AiMemoryManager.storeDetail} passes the logger it
- *   holds.
- */
-function appendUniqueSections(
-  earlier: readonly CapturedSection[],
-  incoming: readonly CapturedSection[],
-  nodeId?: string,
-  debugLog?: (message: string) => void,
-): CapturedSection[] {
-  if (earlier.length === 0) return [...incoming];
-  const seenTexts = new Set(earlier.map(s => s.text.trim()));
-  const merged = [...earlier];
-  let droppedCount = 0;
-  for (const section of incoming) {
-    const text = section.text.trim();
-    if (text && seenTexts.has(text)) {
-      droppedCount++;
-      continue;
-    }
-    merged.push(section);
-  }
-  if (droppedCount > 0) {
-    debugLog?.(`[Memory] duplicate section(s) dropped on revisit — node=${nodeId ?? '(unknown)'} count=${droppedCount}`);
-  }
-  return merged;
-}
-
-/**
  * In-session store for the per-hop working memory and full detail archive. Storage, delivery and
  * execution only: no ranking, truncation or content decisions; the model decides relevance.
  */
@@ -232,56 +198,27 @@ export class AiMemoryManager {
 
   /**
    * Stores the technical findings for a single node in the detail archive. Sections are stored
-   * verbatim. A revisit of a stored node appends its
-   * sections after the earlier visit's; summary and metadata take the latest visit, and
-   * {@link appendUniqueSections} drops re-emitted text. Column-flow notes remain on their
-   * structural records.
+   * verbatim. Column-flow notes remain on their structural records.
    *
    * @param summary - One-line digest of the whole node, shared across hops via `short_term_memory`.
    * @param meta - Optional synthesis metadata: `badge_label`, `reason_for_visit`.
-   * @param debugLog - Optional debug sink for the NORMALIZE-WITH-LOG lines: a revisit section
-   *   dropped as an exact repeat, and each `summary` / `badge_label` / `reason_for_visit` a revisit
-   *   replaced.
    */
   public storeDetail(
     node: LineageNode,
     sections: CapturedSection[],
     summary: string,
     meta?: { badge_label?: string; reason_for_visit?: string },
-    debugLog?: (message: string) => void,
   ): void {
-    const previous = this.detailSlots.get(node.id);
-    const earlier = previous?.sections ?? [];
-    if (previous) {
-      const replaced = ([
-        ['summary', previous.summary, summary],
-        ['badge_label', previous.badge_label, meta?.badge_label],
-        ['reason_for_visit', previous.reason_for_visit, meta?.reason_for_visit],
-      ] as const).filter(([, before, after]) => before !== after).map(([field]) => field);
-      if (replaced.length > 0) {
-        debugLog?.(`[Memory] revisit replaced ${replaced.join(',')} — node=${node.id}`);
-      }
-    }
     this.detailSlots.set(node.id, {
       nodeId: node.id,
       schema: node.schema,
       name: node.name,
       type: node.type,
-      sections: appendUniqueSections(earlier, sections, node.id, debugLog),
+      sections: [...sections],
       summary,
       badge_label: meta?.badge_label,
       reason_for_visit: meta?.reason_for_visit,
     });
-  }
-
-  /**
-   * Capture angles already archived for `nodeId` from an earlier visit, read before this
-   * submission's sections are merged by {@link storeDetail}. A revisit appends
-   * to the archive, so it need not re-carry an angle already held; callers credit the archive when
-   * checking classification-locked angle coverage. Empty for a first visit.
-   */
-  public getArchivedAngles(nodeId: string): Set<CaptureAngle> {
-    return new Set(this.detailSlots.get(nodeId)?.sections.map(s => s.angle) ?? []);
   }
 
   /**

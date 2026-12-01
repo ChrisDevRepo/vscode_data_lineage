@@ -146,7 +146,7 @@ export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionCo
   readonly presentResultRepairSectionsHeld?: () => boolean;
   /** Whether a committed report from this run exists for `present_result` to amend; read live. */
   readonly presentResultRetainableSections?: () => boolean;
-  /** Whether the next `submit_findings` is fresh (no held draft or archived angle); read live. */
+  /** Whether the next `submit_findings` is fresh (no held draft); read live. */
   readonly freshSubmission?: () => boolean;
   /** The fields a held draft of the focus failed, which a retry must send; `null` without one; read live. */
   readonly heldFailed?: () => readonly string[] | null;

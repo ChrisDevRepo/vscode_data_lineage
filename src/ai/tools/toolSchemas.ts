@@ -1240,8 +1240,8 @@ function withRetainableSections<T extends z.ZodObject<z.ZodRawShape>>(schema: T)
  * Selects the model-facing `present_result` schema from the phase and held-draft authorization.
  * Synthesis uses the full new-render contract; either phase projects the strict patch schema while
  * a repairable draft is held. An unrecognized key rejects through `.strict()`, naming key and path.
- * `retainable` is a live session fact: a render amends a committed report only while the run that
- * authored it is still rendering.
+ * `retainable` is a live session fact: the completed stage amends a committed report only while
+ * the run that authored it is still rendering; a synthesis render never retains.
  *
  * @param repairFields - Fields a held draft authorizes for repair, when one is held.
  * @param highlightLabelIndexes - Held highlight entries whose labels alone may be replaced.
@@ -1258,10 +1258,8 @@ export function presentResultSchemaForPhase(
 ): z.ZodType {
   const synthesis = phase === 'synthesis';
   if (repairFields) return presentResultRepairPatchSchemaForFields(repairFields, highlightLabelIndexes, sectionTextLeaves, retainable, sectionsHeld, !synthesis);
-  const schema = retainable
-    ? (synthesis ? PresentResultRetainingSynthesisModelSchema : PresentResultRetainingModelSchema)
-    : (synthesis ? PresentResultSynthesisModelSchema : PresentResultModelSchema);
-  return schema;
+  if (synthesis) return PresentResultSynthesisModelSchema;
+  return retainable ? PresentResultRetainingModelSchema : PresentResultModelSchema;
 }
 
 /** How a resent `sections` list merges into the held draft is stated once, by the rejection. */
@@ -1457,12 +1455,10 @@ const PresentResultSynthesisModelSchema = PresentResultModelSchema.omit({
 }).strict();
 
 /**
- * Stage projections for a render that amends a committed report, built once per process. Declared
- * here because {@link PresentResultSynthesisModelSchema} is the last source to exist; each stage
- * that serves `present_result` has one ({@link presentResultSchemaForPhase}).
+ * Completed-stage projection for a render that amends a committed report, built once per process
+ * ({@link presentResultSchemaForPhase}). Synthesis renders a new report and has none.
  */
 const PresentResultRetainingModelSchema = withRetainableSections(PresentResultModelSchema);
-const PresentResultRetainingSynthesisModelSchema = withRetainableSections(PresentResultSynthesisModelSchema);
 
 /**
  * Model-facing `lineage_submit_findings` input (the permissive BB∪CT superset): verdict

@@ -1042,7 +1042,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       toolChoice: 'required',
       requiredTerminalTool: 'lineage_submit_findings',
       proseGate: 'buffer-until-tool',
-      freshSubmission: () => engine.heldFindingFocus === null && sess.memory.getArchivedAngles(focusId).size === 0,
+      freshSubmission: () => engine.heldFindingFocus === null,
       heldFailed: () => engine.heldFailed,
       hopColumns: () => engine.hopSubmitColumns,
       isPhaseComplete: () => submitted,
@@ -1168,7 +1168,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       presentResultRepairHighlightLabelIndexes: () => sess.presentResultRepairHighlightLabelIndexes,
       presentResultRepairSectionTextLeaves: () => sess.presentResultRepairSectionTextLeaves,
       presentResultRepairSectionsHeld: () => sess.presentResultRepairSectionsHeld,
-      presentResultRetainableSections: () => sess.retainableReportSections() !== null,
       facts: explorationFacts(engine.currentAnalysisMode, engine.currentTargetColumns ?? undefined, {
         classification,
         templateKeys: synthesisInstruction.templateKeys,

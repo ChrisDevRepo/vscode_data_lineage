@@ -8,16 +8,11 @@ import type { CapturedSection } from '../../session/memoryManager';
  * off-lock field fails that schema before this validator runs, so this rule only catches a locked
  * angle that is missing, not a surplus one.
  *
- * @param archivedAngles - Angles already archived for this focus node from an earlier visit
- *   (`AiMemoryManager.getArchivedAngles`). A revisit of a stored node whose
- *   earlier sections `storeDetail` appended (never replaced), so an angle present there satisfies
- *   the lock though this submission does not re-carry it.
  * @returns The reason and the missing fields, or `null` when the lock is met.
  */
 export function validateSectionsAgainstClassification(
   sections: CapturedSection[] | undefined,
   classification: ClassificationValue | undefined,
-  archivedAngles?: ReadonlySet<'business' | 'technical'>,
 ): { readonly reason: string; readonly fields: string[] } | null {
   const angles = new Set((sections ?? []).map(s => s.angle));
   if (!classification) {
@@ -25,7 +20,7 @@ export function validateSectionsAgainstClassification(
     return angles.size === 0 ? { reason: `At least one of ${fields.join(' or ')} is required when verdict is analyze or passthrough.`, fields } : null;
   }
   const required = CLASSIFICATION_KEPT_ANGLES[classification];
-  const fields = required.filter(angle => !angles.has(angle) && !archivedAngles?.has(angle)).map(sectionField);
+  const fields = required.filter(angle => !angles.has(angle)).map(sectionField);
   if (fields.length === 0) return null;
   return { reason: `classification=${classification} requires ${required.map(sectionField).join(' and ')}. This submission is missing ${fields.join(' and ')}.`, fields };
 }

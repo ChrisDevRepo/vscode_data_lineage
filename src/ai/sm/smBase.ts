@@ -270,7 +270,7 @@ export class NavigationEngine {
   /**
    * Unresolved neighbor prune: nodeId to each sender's vote on its edge into the node (`'prune'`
    * from `prune_neighbors`, `'keep'` from a route, question or CT `column_flow` reference). One
-   * ballot per sender, keyed by its focus id, so a reactivated sender replaces its earlier vote.
+   * ballot per sender, keyed by its focus id, so a sender's later vote replaces its earlier one.
    * {@link tryResolvePrunes} removes the node only when every live sender has finished and all
    * ballots read `'prune'`, or when the agenda empties. Checkpoints keep accepted ballots.
    */
@@ -2462,10 +2462,9 @@ export class NavigationEngine {
       });
     }
 
-    const archivedAngles = this.memory.getArchivedAngles(this.currentFocusNodeId ?? '');
     const merged = this.applyHeldContent(params);
     const shape = validateHopSubmissionShape(merged, this.currentAnalysisMode, this.classification,
-      this.heldFindingFocus !== this.currentFocusNodeId && archivedAngles.size === 0);
+      this.heldFindingFocus !== this.currentFocusNodeId);
     if (!shape.ok) {
       const routes = this.submissionRouteFaults(merged);
       if (routes.length === 0) return shape.error;
@@ -2473,8 +2472,7 @@ export class NavigationEngine {
     }
     params = shape.data;
     // Independent faults collect into one rejection; a focus or caller fault leaves routes unchecked.
-    const classViolation = validateSectionsAgainstClassification(params.sections,
-      this.classification, archivedAngles);
+    const classViolation = validateSectionsAgainstClassification(params.sections, this.classification);
     const faults = (): ToolRejection[] => {
       if (!classViolation) return [];
       return [makeRejection({
@@ -2850,7 +2848,6 @@ export class NavigationEngine {
         badge_label: finding.badge_label,
         reason_for_visit: this.currentFocusQuestion || undefined,
       },
-      message => this.log('debug', message),
     );
     this.lastHopDetailChars = stagedDetailChars;
     this.lastHopSummaryChars = stagedSummaryChars;
@@ -3110,7 +3107,7 @@ export class NavigationEngine {
 
   /**
    * Records `focusId`'s ballot on the edge into `nodeId` and attempts resolution. One ballot per
-   * sender: a repeat from a reactivated hop replaces its earlier vote. A vote is not a removal;
+   * sender: a later vote from the same sender replaces its earlier one. A vote is not a removal;
    * `nodeId` is cut only once {@link tryResolvePrunes} finds no live sender left that could still
    * name it.
    */
@@ -3130,7 +3127,7 @@ export class NavigationEngine {
 
   /**
    * Records the current focus's keep on `nodeId` ({@link castBallot}). It supersedes that sender's
-   * own earlier prune vote from a reactivated hop, never a different sender's standing vote, which
+   * own earlier prune vote, never a different sender's standing vote, which
    * `tryResolvePrunes` reads fresh from every ballot.
    */
   private resolveKept(nodeId: string): void {
