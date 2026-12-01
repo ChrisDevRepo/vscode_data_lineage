@@ -23,6 +23,7 @@ import {
 import { buildSmProtocol } from '../prompting/smPrompts';
 import { resolveStagePrompt, type StagePromptResult, type StageRenderScope } from '../prompting/templateRenderer';
 import { escapeDelimitedJson } from '../support/text';
+import { assignEvidenceIds } from '../tools/presentResult';
 
 /**
  * Serialises the peeked hop context (focus DDL + immediate neighbours) into the worker's single
@@ -227,14 +228,18 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
  * AI authors the full `present_result` content from the completion envelope and the engine only
  * validates and assembles. The user message is the {@link buildSmCompletionEnvelope} archive, never
  * composed here.
+ *
+ * The prompt cites captured SQL by id only when the envelope shows a block: `capturedSql` comes from
+ * the slots `engine.getResult()` hands the envelope builder, the same {@link assignEvidenceIds} ids.
  */
 export function buildSynthesisInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
   const engine = sess.stateMachine as NavigationEngine | null;
   const stage = resolveStage(sess, 'synthesis');
   const stableContext = buildStableContextBlocks(sess, engine);
   const analysisMode: 'bb' | 'ct' = engine?.columnAspect ? 'ct' : 'bb';
+  const capturedSql = engine !== null && assignEvidenceIds(engine.getResult().detail_slots).blocks.size > 0;
   return {
-    system: assemblePhaseSystem('synthesis', ctx, [stage.prompt, ...stableContext.blocks], analysisMode),
+    system: assemblePhaseSystem('synthesis', { ...ctx, capturedSql }, [stage.prompt, ...stableContext.blocks], analysisMode),
     templateKeys: stage.shippedKeys,
     memorySections: stableContext.memorySections,
     classificationGatedKeys: classificationGatedKeys(stage),

@@ -122,15 +122,18 @@ export function buildScreenStateSlot(screen: string): string[] {
  *   a column rider; the active protocol adds the CT scope rule for out-of-scope neighbors (its
  *   column aspect renders in `buildSmProtocol`).
  * @param filterHidesObjects - The view's filters hide an object (discovery only).
+ * @param capturedSql - `detail_slots` carries a captured SQL block (synthesis only); `false` drops
+ *   the sentences that cite a block by its id.
  */
 export function buildPhasePrompt(
   phase: PromptPhase,
   analysisMode: 'bb' | 'ct' = 'bb',
   filterHidesObjects = false,
+  capturedSql = true,
 ): string {
   if (phase === 'discover') return buildDiscoveryPrompt(filterHidesObjects);
   if (phase === 'active') return buildActivePhasePrompt(analysisMode);
-  if (phase === 'synthesis') return buildSynthesisPrompt(analysisMode);
+  if (phase === 'synthesis') return buildSynthesisPrompt(analysisMode, capturedSql);
   return buildFollowUpPrompt();
 }
 
@@ -203,10 +206,13 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
  *   stages whose own block names it. First parameter because existing callers pass it positionally.
  * @param mode - Which stage receives the contract; selects the depth line. Defaults to
  *   `'synthesis'`.
+ * @param capturedSql - Whether `detail_slots` carries a captured SQL block; without one the
+ *   synthesis depth line omits the clause that cites a block by its id.
  */
 function buildPresentationDetailContract(
   evidence?: string,
   mode: PresentationStage = 'synthesis',
+  capturedSql = true,
 ): string {
   const headingRule =
     '- Inside a section body use bold labels, never `#` headings; the engine owns the title, the section headings and the object headers.';
@@ -216,7 +222,7 @@ function buildPresentationDetailContract(
       headingRule,
     ]
     : [
-      '- `sections[].text` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees. Where a captured SQL block supports an item in this report, keep it at the item\'s end by its id.',
+      `- \`sections[].text\` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees.${capturedSql ? ' Where a captured SQL block supports an item in this report, keep it at the item\'s end by its id.' : ''}`,
       '- Preserve captured evidence-supported warnings; do not create new ⚠️ callouts from defaults, normal behavior, unresolved gaps or SQL comments during synthesis.',
       '- Resolve node-local gaps against the completed archive: a fact established by another analyzed node is no longer an unresolved gap in the final report.',
       headingRule,
@@ -239,8 +245,14 @@ function buildPresentationDetailContract(
  *
  * CT is BB plus the column-chain rider: the shared block always ships and a CT session adds the
  * Column Trace Chain surface and its coverage rule. Depth is mode-independent.
+ *
+ * The two sentences that cite a captured SQL block by its id ship only when `detail_slots` carries
+ * one: with none, no id exists to cite and the model would reuse an id that is not served.
+ *
+ * @param capturedSql - Whether `detail_slots` carries a captured SQL block. Defaults to `true`
+ *   (the sentences ship) for a caller that does not know.
  */
-function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb'): string {
+function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = true): string {
   const isCt = analysisMode === 'ct';
   const evidence =
     'Evidence, in the last tool result: `detail_slots[]` — what each analyzed node does; `node_states[]` — each node\'s verdict and why; `synthesis_reminder` — engine facts: flow roles, edge direction, kept nodes without a detail slot and captured formulas' +
@@ -264,10 +276,12 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb'): string {
     '- When business and technical were both captured, state each fact once, under the angle whose question it answers.',
     '- Ground claims in supplied evidence; explain a calculation only from its supplied defining expression.',
     '- Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.',
-    '- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.',
+    ...(capturedSql
+      ? ['- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.']
+      : []),
     '- Deferred-questions, if present, are objects skipped during BFS — surface them once at the end if material.',
     '',
-    buildPresentationDetailContract(undefined, 'synthesis'),
+    buildPresentationDetailContract(undefined, 'synthesis', capturedSql),
   ].join('\n');
 }
 

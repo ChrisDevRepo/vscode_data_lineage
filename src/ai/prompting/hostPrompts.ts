@@ -24,9 +24,17 @@ import { escapePromptText } from '../support/text';
 /**
  * The grounding context surfaced in the system prompt's `## Context` block, derived from the loaded
  * model and active filter so every phase gets the same counts and platform metadata. Same shape as
- * `GeneralPromptContext` in `./prompts`, the one-directional source.
+ * `GeneralPromptContext` in `./prompts`, the one-directional source, plus the synthesis-only
+ * `capturedSql`.
  */
-export type StagePromptContext = GeneralPromptContext;
+export type StagePromptContext = GeneralPromptContext & {
+  /**
+   * Synthesis only: whether `detail_slots` carries a captured SQL block, set by the caller that
+   * holds the captured slots. `false` drops the sentences that cite a block by its id; absent means
+   * not known and they ship.
+   */
+  readonly capturedSql?: boolean;
+};
 
 /**
  * Derives the {@link StagePromptContext} from the loaded model + active filter. `visibleNodes`
@@ -82,7 +90,7 @@ export function buildHostStageSystemPrompt(
   analysisMode: 'bb' | 'ct' = 'bb',
 ): string {
   const base = buildGeneralSystemPrompt(ctx);
-  const phaseSpecific = buildPhasePrompt(phase, analysisMode, ctx.filterHides !== undefined);
+  const phaseSpecific = buildPhasePrompt(phase, analysisMode, ctx.filterHides !== undefined, ctx.capturedSql !== false);
   return [base, phaseSpecific].filter(Boolean).join('\n\n');
 }
 
