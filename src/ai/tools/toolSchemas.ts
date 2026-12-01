@@ -803,7 +803,7 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
   const admitted = new Set(sources);
   const node = ColumnNodeIdSchema.refine(
     value => admitted.has(value),
-    { message: 'This node must name a served column-carrying source; a scalar function without stored columns is named in questions, not as a column source.' },
+    { message: offered.length ? `This node must be one of ${offered.map(id => JSON.stringify(id)).join(', ')}.` : 'This hop serves no column source; send upstream_columns as [].' },
   );
   return offered.length ? node.meta({ enum: [...offered] }) : node;
 }
