@@ -517,7 +517,6 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
   }
 
   const normalized: NormalizedRelation[] = [];
-  const seenRelations = new Set<string>();
   const portBridges: ColumnTracePortBridge[] = [];
   const seenBridges = new Set<string>();
 
@@ -588,10 +587,6 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
     const sourceKey = schemaKey(sourceObj.id, input.identifierCaseSensitive);
     const targetKey = schemaKey(targetObj.id, input.identifierCaseSensitive);
     const hopKey = schemaKey(relation.hopNode, input.identifierCaseSensitive);
-
-    const identity = JSON.stringify([sourceKey, normalizeColName(relation.fromCol, input.identifierCaseSensitive), targetKey, normalizeColName(relation.toCol, input.identifierCaseSensitive), hopKey]);
-    if (seenRelations.has(identity)) return;
-    seenRelations.add(identity);
 
     touchRow(getAcc(sourceObj), relation.fromCol, input.identifierCaseSensitive);
     touchRow(getAcc(targetObj), relation.toCol, input.identifierCaseSensitive);
