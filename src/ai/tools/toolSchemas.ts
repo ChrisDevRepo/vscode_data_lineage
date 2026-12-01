@@ -905,7 +905,7 @@ export function submitFindingsSchemaForMode(
   heldFailed: readonly string[] | null = null,
 ): z.ZodType<FlatSubmitFindings> {
   const hopKey = mode === 'ct' && hop ? `${hop.writesTo}:${JSON.stringify(hop.outCols)}:${JSON.stringify(hop.returnTargets ?? [])}:${JSON.stringify(hop.callerContextNodeIds ?? null)}:${JSON.stringify(hop.columnSourceNodeIds ?? null)}:${JSON.stringify(hop.outOfScopeNodeIds ?? null)}:${JSON.stringify(hop.writesToNodeIds ?? null)}` : '';
-  if (!classification && !hopKey && freshSubmission) {
+  if (!classification && !hopKey && freshSubmission && heldFailed === null) {
     return mode === 'ct' ? SubmitFindingsCtInputSchema : SubmitFindingsBbInputSchema;
   }
   const cacheKey = `${mode}:${classification ?? ''}:${freshSubmission}:${JSON.stringify(heldFailed)}:${hopKey}`;
@@ -1144,9 +1144,6 @@ function sectionListWithHint<T extends z.ZodType<{ label: string }>>(item: T, hi
 function sectionList<T extends z.ZodType<{ label: string }>>(item: T) {
   return sectionListWithHint(item, 'Send one entry per section label. To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.');
 }
-
-/** The merged held-draft `sections` field, held to the same bound as the served section arrays. */
-export const MergedSectionsSchema = z.object({ sections: sectionList(z.looseObject({ label: z.string() })) });
 
 /**
  * The Lineage color-scheme enum shared by every colored surface. Declared once so

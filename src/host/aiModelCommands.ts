@@ -27,44 +27,19 @@ const OPEN_SETTINGS = 'Open settings.json';
 const SAVE_AND_OPEN = 'Save and open settings.json';
 
 const WIZARD_TITLE = 'Add AI Model';
-const { askInput, askPick } = wizardPrompts(WIZARD_TITLE);
-
-type ApiType = OpenAiModelEntry['apiType'];
+const { askInput } = wizardPrompts(WIZARD_TITLE);
 
 /** The window and output limit a new entry gets; the user edits them in settings.json. */
 const DEFAULT_MAX_INPUT_TOKENS = 128_000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
 
-/** Sampling written into a new chat-completions entry; the Responses preset has none (reasoning
- * models reject it). */
+/** Sampling written into a new entry; edit or clear in settings.json for endpoints that reject it. */
 const SAMPLING_REQUEST_BODY = { temperature: 0.1, top_p: 1 };
-
-/** A provider the wizard starts from: its base URL and wire format, so the user types the rest. */
-interface ModelPreset {
-  readonly id: string;
-  readonly label: string;
-  readonly description: string;
-  readonly url: string;
-  readonly apiType: ApiType;
-  /** The `requestBody` a new entry is written with; the user tunes it in the settings JSON. */
-  readonly requestBody?: Readonly<Record<string, unknown>>;
-  /** A local server that ignores the key. */
-  readonly local?: true;
-}
-
-const PRESETS: readonly ModelPreset[] = [
-  { id: 'openai', label: 'OpenAI', description: 'api.openai.com', url: 'https://api.openai.com/v1/', apiType: 'responses' },
-  { id: 'openrouter', label: 'OpenRouter', description: 'openrouter.ai', url: 'https://openrouter.ai/api/v1/', apiType: 'chat-completions', requestBody: SAMPLING_REQUEST_BODY },
-  { id: 'ollama', label: 'Ollama', description: 'Local server', url: 'http://localhost:11434/v1/', apiType: 'chat-completions', requestBody: SAMPLING_REQUEST_BODY, local: true },
-  { id: 'lmstudio', label: 'LM Studio', description: 'Local server', url: 'http://localhost:1234/v1/', apiType: 'chat-completions', requestBody: SAMPLING_REQUEST_BODY, local: true },
-  { id: 'custom', label: 'Other OpenAI-compatible endpoint', description: 'Azure OpenAI, a gateway or any server', url: '', apiType: 'chat-completions', requestBody: SAMPLING_REQUEST_BODY },
-];
 
 /** What the connection test asks the endpoint; any reply shows URL, key and model are accepted. */
 const TEST_PROMPT = 'Reply with the single word OK.';
 
 interface WizardState {
-  preset?: ModelPreset;
   url: string;
   model: string;
   /** The key to test with and save: the saved one of an edited entry until another is typed. */
@@ -111,11 +86,11 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
 }
 
 /**
- * Runs the add (or, with `existing`, edit) wizard and saves the result. Five steps (provider
- * preset, base URL, model name, API key, display name), each with a Back button after the first;
- * the entry is test-connected before it is written, which reports a wrong URL, key or model name.
- * A new entry gets the preset's wire format and the default limits; the user tunes them, and adds
- * `requestBody` and the rest, in the settings JSON.
+ * Runs the add (or, with `existing`, edit) wizard and saves the result. Four steps (base URL,
+ * model name, API key, display name), each with a Back button after the first; the entry is
+ * test-connected before it is written, which reports a wrong URL, key or model name. A new entry
+ * gets `chat-completions`, the default limits and sampling defaults; the user tunes `apiType`,
+ * limits, `requestBody` and the rest in the settings JSON.
  *
  * @param existing - Entry to edit; its id, every field the wizard does not ask and its saved key
  *   are kept. A changed base URL requires the key again, so a saved key never goes to another host.
@@ -128,32 +103,16 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     return undefined;
   }
   const savedKey = existing ? await secrets.get(apiKeySecretName(existing.id)) : undefined;
-  const singleOpenAiFlow = existing === undefined && providerMode === 'api-key';
   const state: WizardState = existing
     ? { url: existing.url, model: existing.model, name: existing.name, key: savedKey }
     : { url: '', model: '', name: '' };
 
   const steps: WizardStep[] = [
     {
-      applies: () => existing === undefined && !singleOpenAiFlow,
-      run: async (step, totalSteps) => {
-        const items = PRESETS.map((preset) => ({ label: preset.label, description: preset.description, preset }));
-        const answer = await askPick({
-          step, totalSteps, canGoBack: false, placeholder: 'Provider', items,
-          active: items.find((item) => item.preset === state.preset),
-        });
-        if (typeof answer === 'object' && answer.preset !== state.preset) {
-          state.preset = answer.preset;
-          state.url = answer.preset.url;
-        }
-        return outcome(answer);
-      },
-    },
-    {
       applies: () => true,
       run: async (step, totalSteps) => {
         const answer = await askInput({
-          step, totalSteps, canGoBack: existing === undefined && !singleOpenAiFlow, value: state.url,
+          step, totalSteps, canGoBack: false, value: state.url,
           prompt: 'Base URL of the OpenAI-compatible API, e.g. https://host/v1/',
           validate: (v) => {
             const fault = v.trim() ? baseUrlFault(v.trim()) : 'is required';
@@ -182,7 +141,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
           step, totalSteps, canGoBack: true, password: true,
           prompt: keepSaved
             ? 'API key — leave empty to keep the saved key'
-            : state.preset?.local ? 'API key — a local server ignores it, enter any text; stored in the VS Code secret store' : 'API key — stored in the VS Code secret store',
+            : 'API key — stored in the VS Code secret store',
           validate: (v) => (v.trim() || keepSaved ? undefined : 'An API key is required.'),
         });
         if (typeof answer === 'string') state.key = answer.trim() || savedKey;
@@ -208,12 +167,11 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const models = readRawList(AI_CONFIG_SECTION, MODELS_SETTING);
     const id = existing?.id ?? newEntryId(state.name, models);
     const stored = models.find((entry) => rawId(entry) === id) as Record<string, unknown> | undefined;
-    const defaultRequestBody = state.preset ? state.preset.requestBody : (singleOpenAiFlow ? SAMPLING_REQUEST_BODY : undefined);
     const added = stored ? {} : {
-      apiType: state.preset?.apiType ?? 'chat-completions',
+      apiType: 'chat-completions',
       maxInputTokens: DEFAULT_MAX_INPUT_TOKENS,
       maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-      ...(defaultRequestBody ? { requestBody: defaultRequestBody } : {}),
+      requestBody: SAMPLING_REQUEST_BODY,
     };
     const candidate = { ...stored, id, name: state.name, url: state.url, model: state.model, ...added };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);
@@ -323,7 +281,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
     vscode.commands.registerCommand(MANAGE_AI_MODELS_COMMAND, async (): Promise<void> => {
       const mode = parseAiProviderMode(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get('provider'));
       const commands = [
-        { label: 'Add AI Model', command: ADD_AI_MODEL_COMMAND },
+        ...(mode === 'vscode-lm' ? [] : [{ label: 'Add AI Model', command: ADD_AI_MODEL_COMMAND }]),
         { label: 'Edit AI Model', command: EDIT_AI_MODEL_COMMAND },
         { label: 'Remove AI Model', command: REMOVE_AI_MODEL_COMMAND },
         ...(mode === 'vscode-lm' ? [] : [{ label: 'Update AI Model Key', command: UPDATE_AI_MODEL_KEY_COMMAND }]),

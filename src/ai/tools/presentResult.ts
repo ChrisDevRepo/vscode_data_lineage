@@ -202,6 +202,8 @@ type PresentResultRequest = {
 export type PresentResultFailure = {
   success: false;
   rejection: ToolRejection;
+  /** Non-repair-instruction portion of `rejection.hint`, kept so narrow leaf repairs do not erase fault hints. */
+  faultHint?: string;
   repairable: boolean;
   repairFields: PresentResultRepairField[];
 };
@@ -246,12 +248,13 @@ export const sectionKey = (section: { label?: string }): string => normalizePres
  * rather than let the non-repairable "missing text" error discard the draft over a mistyped label.
  */
 export function findTextlessNewSectionLabels(
-  held: readonly PresentSection[] | undefined,
+  held: readonly { label: string; text?: string }[] | undefined,
   resent: readonly PresentSectionPatch[],
+  committed?: readonly { label: string; text?: string }[] | null,
 ): string[] {
-  const heldKeys = new Set((held ?? []).map(sectionKey));
+  const knownBodies = sectionBodyKeys(held, committed ?? undefined);
   return resent
-    .filter(section => !('remove' in section && section.remove) && !heldKeys.has(sectionKey(section)) && !('text' in section && section.text?.trim()))
+    .filter(section => !('remove' in section && section.remove) && !knownBodies.has(sectionKey(section)) && !('text' in section && section.text?.trim()))
     .map(section => section.label);
 }
 
@@ -1287,13 +1290,16 @@ export function validatePresentResult(
     const resendList = [...repairFields];
     const repairInstructed = allRepairable && resendList.length > 0;
     const fieldFault = failedFields.size > 0;
-    const hint = [
+    const faultHint = [
       ...new Set(externalViolations.flatMap(violation => violation.hint ?? [])),
       repairInstructed || !fieldFault ? undefined : `Fix ${[...failedFields].join(', ')}.`,
       nodeIdHintNeeded ? PRESENT_NODE_ID_HINT : undefined,
-      // A section whose node ids failed is not held, so the held ones are the rest.
-      repairInstructed ? presentResultRepairInstruction(resendList, (input.sections ?? []).some((_, index) => !issuePaths.has(`sections.${index}`)), undefined, undefined, committedKept) : undefined,
     ].filter(Boolean).join(' ') || undefined;
+    const repairInstruction = repairInstructed
+      // A section whose node ids failed is not held, so the held ones are the rest.
+      ? presentResultRepairInstruction(resendList, (input.sections ?? []).some((_, index) => !issuePaths.has(`sections.${index}`)), undefined, undefined, committedKept)
+      : undefined;
+    const hint = [faultHint, repairInstruction].filter(Boolean).join(' ') || undefined;
     const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => {
       const accepted = index === 0 ? cappedAcceptedIds(resolvedNodeIds, ids[0]) : undefined;
       return {
@@ -1314,6 +1320,7 @@ export function validatePresentResult(
         ...(typedFaults ? { errors: typedFaults } : {}),
         ...(unlinkable.length > 0 || checks.length > 0 ? { detail: { ...(unlinkable.length > 0 ? { paths: unlinkable } : {}), ...(checks.length > 0 ? { checks } : {}) } } : {}),
       }),
+      ...(faultHint ? { faultHint } : {}),
       repairable: allRepairable,
       repairFields: resendList,
     };

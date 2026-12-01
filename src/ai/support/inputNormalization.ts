@@ -14,30 +14,32 @@ import type { SubmitFindingsHopColumns } from '../tools/toolSchemas';
  */
 export { resolveModelNodeId };
 
-/** Raw object-like `submit_findings` payload before strict BB/CT schema validation. */
-export type SubmitFindingsInputObject = Record<string, unknown> & {
-  focus_node_id?: unknown;
-  prune_neighbors?: unknown;
-  questions?: unknown;
-  column_flow?: unknown;
-};
-
-/** One field-level ID canonicalization applied to a cloned `submit_findings` payload. */
+/** One field-level ID or column canonicalization applied to a cloned `submit_findings` payload. */
 interface SubmitFindingsIdNormalization {
   /** Dot-path of the normalized field in the cloned input. */
   readonly field: string;
-  /** Original model-supplied ID spelling. */
+  /** Original model-supplied spelling. */
   readonly from: string;
-  /** Canonical model ID used for validation and dispatch. */
+  /** Canonical model ID or served value used for validation and dispatch. */
   readonly to: string;
 }
 
-/** Result of cloned `submit_findings` ID normalization. */
+/** Result of pre-parse `submit_findings` boundary normalization. */
 export interface SubmitFindingsNormalizationResult {
-  /** Cloned payload passed to strict mode-specific Zod validation. */
-  readonly input: SubmitFindingsInputObject;
+  /** Cloned payload passed to strict mode-specific Zod validation (unchanged if non-object). */
+  readonly input: unknown;
   /** Canonicalization events emitted for debug logging. */
   readonly normalizations: SubmitFindingsIdNormalization[];
+}
+
+/** Context for pre-parse `submit_findings` ID and column canonicalization. */
+export interface SubmitFindingsNormalizationOptions {
+  /** Hop-served column and node sets for `column_flow` canonicalization. */
+  readonly hop?: SubmitFindingsHopColumns;
+  /** Loaded model node map for `focus_node_id`, `prune_neighbors`, and `questions` resolution. */
+  readonly nodeMap?: Map<string, unknown>;
+  /** Proven source identifier policy; true never rewrites letter case. */
+  readonly identifierCaseSensitive?: boolean;
 }
 
 /**
@@ -69,107 +71,91 @@ export function resolveModelNodeIds(
 }
 
 /**
- * Normalizes submit_findings node-id encodings into a cloned input object. Deliberately narrow:
- * canonicalizes bracket/case/name encodings only and never removes unknown fields or changes the
- * model's raw object. Source case sensitivity preserves spelling and never substitutes a distinct
- * object. The caller must still run the clone through the strict BB/CT Zod schema.
+ * One pre-parse boundary normalization for `submit_findings` payloads before strict BB/CT Zod
+ * validation:
+ * - Resolves `focus_node_id`, `prune_neighbors[].id`, and `questions[].nodeId` against `nodeMap`.
+ * - Canonicalizes `column_flow` ids and column names (`out_col`, `writes_to.node`,
+ *   `returns_to.node`, `returns_to.col`, `upstream_columns[].node`) to the single served spelling
+ *   they denote in `hop`.
  *
- * @returns The cloned input and a list of field-level normalization events.
+ * Deliberately narrow: canonicalizes bracket/delimiter encodings (and letter case only under a
+ * case-insensitive source), never mutates `rawInput`, never removes unknown fields, and never
+ * coerces invalid types into acceptance. Anything ambiguous or non-matching stays as sent so the
+ * strict parse names it.
+ *
+ * @returns The cloned input (or original value if non-object) and field-level normalization events.
  */
-export function normalizeSubmitFindingsInputIds(
-  rawInput: SubmitFindingsInputObject,
-  nodeMap: Map<string, unknown>,
-  identifierCaseSensitive = false,
+export function normalizeSubmitFindingsInput(
+  rawInput: unknown,
+  options: SubmitFindingsNormalizationOptions,
 ): SubmitFindingsNormalizationResult {
-  const input: SubmitFindingsInputObject = { ...rawInput };
   const normalizations: SubmitFindingsIdNormalization[] = [];
+  if (!isRecord(rawInput)) return { input: rawInput, normalizations };
+
+  const cs = options.identifierCaseSensitive ?? false;
+  const input: Record<string, unknown> = { ...rawInput };
   const note = (field: string, from: string, to: string): void => {
     if (from !== to) normalizations.push({ field, from, to });
   };
 
-  if (typeof rawInput.focus_node_id === 'string') {
-    const resolved = resolveModelNodeId(rawInput.focus_node_id, nodeMap, identifierCaseSensitive);
-    if (resolved) {
-      input.focus_node_id = resolved;
-      note('focus_node_id', rawInput.focus_node_id, resolved);
+  if (options.nodeMap) {
+    const nodeMap = options.nodeMap;
+    if (typeof rawInput.focus_node_id === 'string') {
+      const resolved = resolveModelNodeId(rawInput.focus_node_id, nodeMap, cs);
+      if (resolved) {
+        input.focus_node_id = resolved;
+        note('focus_node_id', rawInput.focus_node_id, resolved);
+      }
+    }
+
+    const normalizeEntryIds = (list: unknown[], listName: string, key: string): unknown[] => list.map((entry, index) => {
+      if (!isRecord(entry)) return entry;
+      const value = entry[key];
+      if (typeof value !== 'string') return entry;
+      const resolved = resolveModelNodeId(value, nodeMap, cs) ?? value;
+      note(`${listName}.${index}.${key}`, value, resolved);
+      return { ...entry, [key]: resolved };
+    });
+    if (Array.isArray(rawInput.prune_neighbors)) {
+      input.prune_neighbors = normalizeEntryIds(rawInput.prune_neighbors, 'prune_neighbors', 'id');
+    }
+    if (Array.isArray(rawInput.questions)) {
+      input.questions = normalizeEntryIds(rawInput.questions, 'questions', 'nodeId');
     }
   }
 
-  const normalizeEntryIds = (list: unknown[], listName: string, key: string): unknown[] => list.map((entry, index) => {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
-    const value = (entry as Record<string, unknown>)[key];
-    if (typeof value !== 'string') return entry;
-    const resolved = resolveModelNodeId(value, nodeMap, identifierCaseSensitive) ?? value;
-    note(`${listName}.${index}.${key}`, value, resolved);
-    return { ...(entry as Record<string, unknown>), [key]: resolved };
-  });
-  if (Array.isArray(rawInput.prune_neighbors)) {
-    input.prune_neighbors = normalizeEntryIds(rawInput.prune_neighbors, 'prune_neighbors', 'id');
-  }
-  if (Array.isArray(rawInput.questions)) {
-    input.questions = normalizeEntryIds(rawInput.questions, 'questions', 'nodeId');
+  if (options.hop && Array.isArray(rawInput.column_flow)) {
+    const hop = options.hop;
+    const nodeDenotes = (raw: string, id: string): boolean => resolveModelNodeId(raw, new Map([[id, null]]), cs) === id;
+    const columnDenotes = (raw: string, col: string): boolean => normalizeColName(raw, cs) === normalizeColName(col, cs);
+    const served = (...lists: Array<readonly string[] | undefined>): string[] => [...new Set(lists.flatMap(list => list ?? []))];
+    const withKey = (object: Record<string, unknown>, key: string, set: readonly string[], denotes: (raw: string, value: string) => boolean, path: string): Record<string, unknown> => {
+      const value = object[key];
+      if (typeof value !== 'string' || set.length === 0 || set.includes(value)) return object;
+      const meant = set.filter(candidate => denotes(value, candidate));
+      if (meant.length !== 1) return object;
+      note(`${path}.${key}`, value, meant[0]!);
+      return { ...object, [key]: meant[0] };
+    };
+    const eachEntry = (value: unknown, path: string, edit: (entry: Record<string, unknown>, at: string) => Record<string, unknown>): unknown =>
+      Array.isArray(value) ? value.map((entry, index) => (isRecord(entry) ? edit(entry, `${path}.${index}`) : entry)) : value;
+
+    const targets = hop.returnTargets ?? [];
+    const outCols = targets.length ? served(targets.map(target => target.col)) : served(hop.outCols ?? undefined);
+    input.column_flow = eachEntry(rawInput.column_flow, 'column_flow', (flow, at) => {
+      const entry = withKey(flow, 'out_col', outCols, columnDenotes, at);
+      const nested = (key: string, edit: (object: Record<string, unknown>, path: string) => Record<string, unknown>) =>
+        isRecord(entry[key]) ? { [key]: edit(entry[key], `${at}.${key}`) } : {};
+      return {
+        ...entry,
+        ...nested('writes_to', (object, path) => withKey(object, 'node', served(hop.writesToNodeIds), nodeDenotes, path)),
+        ...nested('returns_to', (object, path) => withKey(withKey(object, 'node', served(targets.map(target => target.node)), nodeDenotes, path), 'col', outCols, columnDenotes, path)),
+        ...(Array.isArray(entry.upstream_columns) ? { upstream_columns: eachEntry(entry.upstream_columns, `${at}.upstream_columns`, (ref, refAt) => withKey(ref, 'node', served(hop.columnSourceNodeIds), nodeDenotes, refAt)) } : {}),
+      };
+    });
   }
 
   return { input, normalizations };
-}
-
-/** One served column or node id a spelling was rewritten to, for the debug log. */
-export interface SubmitFindingsIdRewrite {
-  /** Dot-path of the rewritten field in the payload. */
-  readonly field: string;
-  /** The model-supplied spelling. */
-  readonly from: string;
-  /** The served value it denotes. */
-  readonly to: string;
-}
-
-/**
- * The boundary canonicalization of the `column_flow` ids and column names of `submit_findings`,
- * before its single strict parse: a value the model sent in another spelling than the one the hop
- * serves is rewritten to that served value when the source's identifier policy makes the two the
- * same identifier (a delimiter or quote encoding; letter case only under a case-insensitive
- * source) and exactly one served value is meant. Anything else, an ambiguous match included,
- * stays as sent so the parse names it. The input is never mutated; `upstream_columns[].node` is
- * matched against every id the parse admits, so an out-of-scope source reaches its scope refusal.
- *
- * @param identifierCaseSensitive - Checked source catalog policy; true never rewrites letter case.
- */
-export function canonicalizeColumnFlowIds(
-  rawInput: unknown,
-  hop: SubmitFindingsHopColumns,
-  identifierCaseSensitive: boolean,
-): { input: unknown; rewrites: SubmitFindingsIdRewrite[] } {
-  const rewrites: SubmitFindingsIdRewrite[] = [];
-  if (!isRecord(rawInput) || !Array.isArray(rawInput.column_flow)) return { input: rawInput, rewrites };
-  const cs = identifierCaseSensitive;
-  const nodeDenotes = (raw: string, id: string): boolean => resolveModelNodeId(raw, new Map([[id, null]]), cs) === id;
-  const columnDenotes = (raw: string, col: string): boolean => normalizeColName(raw, cs) === normalizeColName(col, cs);
-  const served = (...lists: Array<readonly string[] | undefined>): string[] => [...new Set(lists.flatMap(list => list ?? []))];
-  const withKey = (object: Record<string, unknown>, key: string, set: readonly string[], denotes: (raw: string, value: string) => boolean, path: string): Record<string, unknown> => {
-    const value = object[key];
-    if (typeof value !== 'string' || set.length === 0 || set.includes(value)) return object;
-    const meant = set.filter(candidate => denotes(value, candidate));
-    if (meant.length !== 1) return object;
-    rewrites.push({ field: `${path}.${key}`, from: value, to: meant[0]! });
-    return { ...object, [key]: meant[0] };
-  };
-  const eachEntry = (value: unknown, path: string, edit: (entry: Record<string, unknown>, at: string) => Record<string, unknown>): unknown =>
-    Array.isArray(value) ? value.map((entry, index) => (isRecord(entry) ? edit(entry, `${path}.${index}`) : entry)) : value;
-
-  const targets = hop.returnTargets ?? [];
-  const outCols = targets.length ? served(targets.map(target => target.col)) : served(hop.outCols ?? undefined);
-  const column_flow = eachEntry(rawInput.column_flow, 'column_flow', (flow, at) => {
-    const entry = withKey(flow, 'out_col', outCols, columnDenotes, at);
-    const nested = (key: string, edit: (object: Record<string, unknown>, path: string) => Record<string, unknown>) =>
-      isRecord(entry[key]) ? { [key]: edit(entry[key], `${at}.${key}`) } : {};
-    return {
-      ...entry,
-      ...nested('writes_to', (object, path) => withKey(object, 'node', served(hop.writesToNodeIds), nodeDenotes, path)),
-      ...nested('returns_to', (object, path) => withKey(withKey(object, 'node', served(targets.map(target => target.node)), nodeDenotes, path), 'col', outCols, columnDenotes, path)),
-      ...(Array.isArray(entry.upstream_columns) ? { upstream_columns: eachEntry(entry.upstream_columns, `${at}.upstream_columns`, (ref, refAt) => withKey(ref, 'node', served(hop.columnSourceNodeIds), nodeDenotes, refAt)) } : {}),
-    };
-  });
-  return { input: { ...rawInput, column_flow }, rewrites };
 }
 
 /** Catalog facts {@link normalizeSearchQueryInput} uses to confirm a reading of a dotted name. */

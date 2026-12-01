@@ -808,7 +808,6 @@ export function createMessageHandlers(
       const prevHit = sess.renderLimitHit;
       sess.uiState = uiState;
       sess.filter = uiState.filter;
-      sess.traceState = uiState.trace;
       sess.graphMode = uiState.graphMode;
       sess.renderLimitHit = uiState.renderLimitHit;
       getUiDiagnostics(sess).lastUiSyncAt = Date.now();

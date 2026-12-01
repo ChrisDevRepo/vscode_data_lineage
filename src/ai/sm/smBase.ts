@@ -1167,9 +1167,6 @@ export class NavigationEngine {
     return this.tracer?.state ?? null;
   }
 
-  /** Engine code for a CT target list naming objects, not columns; emitted by {@link init}. */
-  private static readonly TARGET_COLUMNS_NAME_OBJECTS = 'target_columns_name_objects';
-
   /**
    * CT target entries that resolve to loaded-model node ids: object references, never columns. An
    * object id adopted as a tracked column would lock an unwinnable CT session (every real column is
@@ -1185,9 +1182,9 @@ export class NavigationEngine {
    * legitimate alternatives built in so the model never has to guess: BB for the object, real
    * columns for CT.
    */
-  private rejectNodeRefColumnTargets(_nodeRefs: string[]): ToolRejection {
+  private rejectNodeRefColumnTargets(): ToolRejection {
     return makeRejection({
-      code: NavigationEngine.TARGET_COLUMNS_NAME_OBJECTS,
+      code: REJECTION_CODES.targetColumnsNameObjects,
       reason: '/targetColumns names objects in the loaded model, not columns.',
       hint: 'To trace an object, omit /targetColumns and set /analysisMode to "bb". To trace columns, name the user-named columns of the origin instead.',
       issuePaths: ['targetColumns'],
@@ -2004,7 +2001,7 @@ export class NavigationEngine {
       const nodeRefs = this.nodeRefColumnTargets(effectiveTargetColumns);
       if (nodeRefs.length > 0) {
         this.log('debug', `[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
-        return this.rejectNodeRefColumnTargets(nodeRefs);
+        return this.rejectNodeRefColumnTargets();
       }
       const declared = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined) ?? [];
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, effectiveTargetColumns);

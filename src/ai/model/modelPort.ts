@@ -283,9 +283,8 @@ export interface InvalidGeneratedToolCall {
    * unproductive resend. Never dispatched, replayed or logged raw.
    */
   readonly input?: unknown;
-  /** Rejection category: invalid schema, tool-call notation in text, unknown tool, duplicate id. */
+  /** Rejection category: tool-call notation in text, unknown tool, or duplicate call id. */
   readonly code:
-    | typeof REJECTION_CODES.invalidToolInput
     | typeof REJECTION_CODES.toolCallNotation
     | typeof REJECTION_CODES.unknownTool
     | typeof REJECTION_CODES.duplicateCallId;
@@ -293,14 +292,11 @@ export interface InvalidGeneratedToolCall {
   readonly reason: string;
   /**
    * Repair instruction naming the fix for this rejection, when the producer derived one from the
-   * issue shape (e.g. an `unrecognized_keys` issue names removal, not the standing resend-unchanged
-   * instruction). Absent otherwise; the dispatcher then applies its own fixed per-code hint.
+   * fault shape. Absent otherwise; the dispatcher then applies its own fixed per-code hint.
    */
   readonly hint?: string;
-  /** Paths of the schema issues that rejected the input, when known. */
+  /** Paths of the offending fields that rejected the input, when known. */
   readonly issuePaths?: readonly string[];
-  /** Offending key(s) when the rejection carries a Zod `unrecognized_keys` issue. */
-  readonly unrecognizedKeys?: readonly string[];
 }
 
 /** Validation result for a provider-emitted tool call. */

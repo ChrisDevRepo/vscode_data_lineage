@@ -11,6 +11,9 @@ const CHAT_TEXT_MAX_CHARS = 50_000;
 /** What the host's turn error and the composer notice both say when no `ai.models` entry exists. */
 export const NO_MODEL_MESSAGE = 'No model is configured. Run Data Lineage: Add AI Model, or use Add model in the chat.';
 
+/** Composer notice when `vscode-lm` mode is active and VS Code lists no language model. */
+export const NO_VSCODE_LM_MODEL_MESSAGE = 'No VS Code language model is available. Sign in to a provider in VS Code, or switch dataLineageViz.ai.provider to "api-key".';
+
 /**
  * The commands the composer lists when the user types `/`. `trace` and `search` pin the entry
  * route, `clear` and `new` start a new chat; the host recognizes exactly these

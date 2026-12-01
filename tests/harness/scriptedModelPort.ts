@@ -169,7 +169,6 @@ export function invalidCall(
   issuePaths?: readonly string[],
   input?: unknown,
   hint?: string,
-  unrecognizedKeys?: readonly string[],
 ): InvalidGeneratedToolCall {
   return {
     valid: false,
@@ -178,7 +177,6 @@ export function invalidCall(
     code,
     reason,
     ...(issuePaths ? { issuePaths } : {}),
-    ...(unrecognizedKeys ? { unrecognizedKeys } : {}),
     ...(input !== undefined ? { input } : {}),
     ...(hint !== undefined ? { hint } : {}),
   };

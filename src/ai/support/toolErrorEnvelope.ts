@@ -346,6 +346,11 @@ export const ISSUES = {
     fact: true,
     label: 'not a declared column of the origin',
   },
+  [REJECTION_CODES.targetColumnsNameObjects]: {
+    category: 'value',
+    label: 'names objects in the loaded model, not columns',
+    correction: 'To trace an object, omit /targetColumns and set /analysisMode to "bb". To trace columns, name the user-named columns of the origin instead.',
+  },
   [REJECTION_CODES.unknownNodeIds]: {
     category: 'reference',
     fact: true,
@@ -735,12 +740,11 @@ export function renderFeedbackFacts(
   context: FeedbackContext,
 ): string[] {
   const faults = levelFaults(rejection);
-  const lines: string[] = [];
   // The rejected tool is no way out, even when it ends the step.
-  if (faults.length === 0) return [...lines, ...(context.terminal && context.terminal.tool !== context.toolName ? stepTerminal(context.terminal) : []), ...offeredTools(context)];
+  if (faults.length === 0) return [...(context.terminal && context.terminal.tool !== context.toolName ? stepTerminal(context.terminal) : []), ...offeredTools(context)];
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []);
-  if (!root) return lines;
+  if (!root) return [];
   const homes = new Set<string>();
   const shapes = new Map<string, string>();
   const meanings = new Map<string, string[]>();
@@ -780,7 +784,6 @@ export function renderFeedbackFacts(
   // A shape inside another listed shape is already served by it.
   const outermost = [...shapes].filter(([at]) => ![...shapes.keys()].some(other => other !== '' && other !== at && at.startsWith(`${other}/`)));
   return [
-    ...lines,
     ...homes,
     ...(prose ? [prose] : []),
     ...mergeIndexed(outermost.map(([at, shape]) => [at, shape] as const))
@@ -1002,12 +1005,12 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
   const root = jsonSchemaNodeAt(served, []) ?? {};
   // A fact fault that leaves an item out has the exit instead; one the call cannot omit shows the values its check facts give.
   const faults = levelFaults(rejection);
-  for (const { path, code, listed } of faults.filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
+  for (const { path, code, listed, values } of faults.filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
     const schemaFault = SCHEMA_ISSUE_CODES.has(code);
     const segments = schemaPath(path);
     // An evidence id: the opening line of a captured block shows the shape.
     if (code === REJECTION_CODES.evidenceIdUnknown) {
-      const id = faults.find(fault => fault.path === path)?.values?.[0];
+      const id = values?.[0];
       if (id !== undefined) return [EVIDENCE_ID_TEXT.example(jsonPointer(segments), id)];
       continue;
     }

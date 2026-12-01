@@ -185,6 +185,8 @@ export const REJECTION_CODES = {
   resultTooLarge: 'result_too_large',
   /** `start_exploration.targetColumns` names columns the origin does not carry (`smBase.ts`). */
   unknownColumns: 'unknown_columns',
+  /** `start_exploration.targetColumns` names loaded-model objects instead of columns (`smBase.ts`). */
+  targetColumnsNameObjects: 'target_columns_name_objects',
   /** `excludeNodeIds`/`passNodeIds` name nodes absent from the loaded model (`smBase.ts`). */
   unknownNodeIds: 'unknown_node_ids',
   /** A depth with both sides at 0 levels, which would seed an empty scope (`tools.ts`, `smBase.ts`). */

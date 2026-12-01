@@ -173,7 +173,7 @@ function toHostTool({ function: { name, description, parameters } }: ChatTool): 
   return { name, description, inputSchema: root === description ? rest : parameters };
 }
 
-/** The call options: the OpenAI-form tools and the choice the port binds with {@link VscodeLmChatModel.bindTools}. */
+/** The call options: the OpenAI-form tools the port binds with {@link VscodeLmChatModel.bindTools}. */
 interface VscodeLmCallOptions extends BaseChatModelCallOptions {
   tools?: ChatTool[];
 }

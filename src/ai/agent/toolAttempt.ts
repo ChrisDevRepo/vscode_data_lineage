@@ -28,8 +28,6 @@ import {
 } from '../model/modelPort';
 import { assertToolPairingWellFormed } from '../model/messageWellFormed';
 import type { TurnEventSink } from '../runtime/turnEventSink';
-import type { HeldSubmissionParts, InvalidRoute } from '../sm/smTypes';
-import { routeDirectives } from '../sm/smRouteValidation';
 import {
   escapePromptText,
   formatProviderErrorDiagnostic,
@@ -46,11 +44,9 @@ import type {
 } from '../model/modelPort';
 import {
   buildToolExecutionError,
-  combineToolRejections,
   DUPLICATE_CALL_ID_REPAIR_HINT,
   makeRejection,
   readToolErrorText,
-  rejectionFromZodError,
   renderFaults,
   renderFeedbackExample,
   faultClasses,
@@ -63,14 +59,12 @@ import {
   type FeedbackContext,
   jsonPointer,
   unsentRequiredFields,
-  zodFieldRepairHint,
   type ToolError,
   type ToolRejection,
   UNKNOWN_TOOL_REPAIR_HINT,
 } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
-import { heldSubmissionFields } from '../tools/toolSchemas';
 import {
   contextBlockTokens,
   storedEvidenceKindTokens,
@@ -298,20 +292,15 @@ interface ToolAttemptBody {
   readonly refusal?: string;
 }
 
-/** Holds the valid parts of a rejected `lineage_submit_findings` payload; `null` if none. */
-type HoldRejectedSubmission = (input: unknown, issuePaths: readonly string[]) => HeldSubmissionParts | null;
-
-/** Fatal route faults of an argument-rejected `lineage_submit_findings` payload, with their rejection. */
-type SubmissionRouteFaults = (input: unknown) => {
-  readonly routes: readonly InvalidRoute[];
-  readonly rejection: ToolRejection;
-} | null;
-
 /**
- * Holds the valid fields of a rejected `lineage_present_result` payload; returns the repair
- * sentence.
+ * Optional tool-owned handler for a pre-dispatch `tool_call_notation` rejection. Returns the
+ * structured rejection (and optional `unsent` required fields from any held draft), or `null` to
+ * use the default notation rejection.
  */
-type HoldRejectedPresentResult = (input: unknown, issuePaths: readonly string[]) => string | null;
+type NotationRejectionHandler = (
+  call: Extract<GeneratedToolCall, { valid: false }>,
+  schema: z.ZodType | undefined,
+) => { readonly rejection: ToolRejection; readonly unsent?: readonly string[] } | null;
 
 const SUBMIT_FINDINGS_TOOL = 'lineage_submit_findings';
 
@@ -366,12 +355,8 @@ interface ToolGenerationAttemptInput {
   readonly traceSyntheticRejection?: SyntheticRejectionTrace;
   /** See {@link ToolAttemptExecutionOptions.presentResultRepairDraftContext}. */
   readonly presentResultRepairDraftContext?: () => HeldDraftRepairContent | null | undefined;
-  /** See {@link ToolAttemptExecutionOptions.holdRejectedSubmission}. */
-  readonly holdRejectedSubmission?: HoldRejectedSubmission;
-  /** See {@link ToolAttemptExecutionOptions.submissionRouteFaults}. */
-  readonly submissionRouteFaults?: SubmissionRouteFaults;
-  /** See {@link ToolAttemptExecutionOptions.holdRejectedPresentResult}. */
-  readonly holdRejectedPresentResult?: HoldRejectedPresentResult;
+  /** See {@link ToolAttemptExecutionOptions.onToolCallNotation}. */
+  readonly onToolCallNotation?: Readonly<Record<string, NotationRejectionHandler>>;
 }
 
 /**
@@ -415,22 +400,11 @@ interface ToolAttemptExecutionOptions {
    */
   readonly presentResultRepairDraftContext?: () => HeldDraftRepairContent | null | undefined;
   /**
-   * Holds the valid parts of an argument-rejected `lineage_submit_findings` call (schema or
-   * tool-call notation) in the session's held finding draft and names them, so the retry may omit
-   * them. Returns `null` when nothing is held.
+   * Optional per-tool handlers invoked when a call is rejected before dispatch for carrying
+   * tool-call notation, keyed by tool name. A tool without a handler receives the default notation
+   * rejection.
    */
-  readonly holdRejectedSubmission?: HoldRejectedSubmission;
-  /**
-   * Fatal column, prune and question route faults of an argument-rejected `lineage_submit_findings`
-   * call against the current focus, so the first rejection reports them and keeps their fields out
-   * of the held draft.
-   */
-  readonly submissionRouteFaults?: SubmissionRouteFaults;
-  /**
-   * Holds the valid fields of a schema-rejected `lineage_present_result` call in the session's held
-   * draft and returns the repair sentence for the rejection hint, or `null` when nothing was held.
-   */
-  readonly holdRejectedPresentResult?: HoldRejectedPresentResult;
+  readonly onToolCallNotation?: Readonly<Record<string, NotationRejectionHandler>>;
 }
 
 /** Serializable cumulative attempt state for one graph-owned logical phase or active hop. */
@@ -690,55 +664,6 @@ function feedbackStep(input: Pick<ToolGenerationAttemptInput, 'requiredTerminalT
   };
 }
 
-function withRepairHint(data: ToolOutcomeData, sentence: string): ToolOutcomeData {
-  if (data.status !== 'rejected') return data;
-  const hint = data.correction?.hint;
-  return { ...data, correction: { ...data.correction, hint: hint ? `${hint} ${sentence}` : sentence } };
-}
-
-/**
- * A notation rejection united with the served schema's faults and any route faults of the same
- * reply, so the retry learns every fault: the schema and route faults carry their field repair as
- * the submit handler states it. A fault at or under a notation path is the notation's own and stays
- * unstated.
- *
- * @returns The united rejection, or `null` when every schema fault is the notation's own and no
- *   route fault exists.
- */
-function notationWithSchemaFaults(
-  call: Extract<GeneratedToolCall, { valid: false }>,
-  error: z.ZodError | undefined,
-  schema: z.ZodType | undefined,
-  routeFaults?: { readonly routes: readonly InvalidRoute[]; readonly rejection: ToolRejection } | null,
-): ToolOutcomeData | null {
-  const notation = call.issuePaths ?? [];
-  const own = (path: string) => notation.some(at => path === at || path.startsWith(`${at}.`));
-  const issues = (error?.issues ?? []).flatMap((issue): z.core.$ZodIssue[] => {
-    if (issue.code !== 'unrecognized_keys') return own(issue.path.join('.')) ? [] : [issue];
-    const keys = issue.keys.filter(key => !own([...issue.path, key].join('.')));
-    return keys.length > 0 ? [{ ...issue, keys }] : [];
-  });
-  if (issues.length === 0 && !routeFaults) return null;
-  const faults = issues.length > 0 ? new z.ZodError(issues) : null;
-  const combined = combineToolRejections([
-    makeRejection({
-      code: call.code,
-      reason: call.reason,
-      hint: call.hint,
-      errors: notation.map(path => ({ path, code: REJECTION_CODES.toolCallNotation, stated: true })),
-    }),
-    ...(faults ? [{
-      ...rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input: call.input, schema }),
-      hint: zodFieldRepairHint(faults, call.input, schema),
-    }] : []),
-    ...(routeFaults ? [{
-      ...routeFaults.rejection,
-      hint: routeDirectives(routeFaults.routes).join(' '),
-    }] : []),
-  ]);
-  return outcomeOfRejection(combined);
-}
-
 /** The names of the tools the step offers. */
 function offeredToolNames(registry: IToolRegistry<string>): string[] {
   return registry.getTools().map(tool => tool.name);
@@ -750,13 +675,6 @@ function modelToolDefinitions(registry: IToolRegistry<string>): ModelToolDefinit
     description: tool.modelDescription || tool.name,
     inputSchema: tool.inputSchema,
   }));
-}
-
-/**
- * Whether an invalid call was rejected for its arguments, so the rejection carries a field repair.
- */
-function isArgumentRejection(code: string): boolean {
-  return code === REJECTION_CODES.invalidToolInput || code === REJECTION_CODES.toolCallNotation;
 }
 
 /**
@@ -790,7 +708,7 @@ function rejectionFromInvalid(
     code: call.code,
     message: call.reason,
     correction: {
-      ...(isArgumentRejection(call.code) && call.hint !== undefined ? { hint: call.hint } : {}),
+      ...(call.code === REJECTION_CODES.toolCallNotation && call.hint !== undefined ? { hint: call.hint } : {}),
       ...(call.code === REJECTION_CODES.unknownTool ? { hint: UNKNOWN_TOOL_REPAIR_HINT } : {}),
       ...(call.code === REJECTION_CODES.duplicateCallId ? { hint: DUPLICATE_CALL_ID_REPAIR_HINT } : {}),
       ...(issuePaths.length > 0 ? { issuePaths: [...issuePaths] } : {}),
@@ -1187,9 +1105,7 @@ export async function executeToolAttempt(
     errorLog: options.errorLog,
     traceSyntheticRejection: options.traceSyntheticRejection,
     presentResultRepairDraftContext: options.presentResultRepairDraftContext,
-    holdRejectedSubmission: options.holdRejectedSubmission,
-    submissionRouteFaults: options.submissionRouteFaults,
-    holdRejectedPresentResult: options.holdRejectedPresentResult,
+    onToolCallNotation: options.onToolCallNotation,
     priorObservations: priorState?.observations,
     priorState,
   });
@@ -1313,9 +1229,8 @@ interface ToolCallDispatchLoopResult {
  * A second call of a {@link ONE_CALL_PER_REPLY_TOOLS} tool is recorded the same way, so it can
  * neither be held as the repair draft nor answer the first call's rejection within one reply. A
  * call whose argument names or text values carry tool-call notation ({@link toolCallNotationFault})
- * is rejected before dispatch and none of its fields is held (no schema checked them); a draft
- * already held stays as it is and the repair names its fields. A backend-fault
- * rejection closes the batch like a phase completion. Every call, dispatched or synthetically
+ * is rejected before dispatch; a draft already held stays as it is and the repair names its fields.
+ * A backend-fault rejection closes the batch like a phase completion. Every call, dispatched or synthetically
  * closed, appends exactly one `ToolMessage` to {@link ToolCallDispatchLoopResult.toolMessages}, so
  * the caller's leading `AIMessage` pairs with as many results as calls. A cancellation is the one
  * exit leaving siblings unanswered; the caller then appends no message group.
@@ -1379,41 +1294,25 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     }
     if (ONE_CALL_PER_REPLY_TOOLS.has(call.toolName)) evaluatedOncePerReply.set(call.toolName, call.callId);
     if (!call.valid) {
-      let rejected = rejectionFromInvalid(call, input.registry);
-      const argumentRejected = isArgumentRejection(call.code);
-      const schemaRejected = call.code === REJECTION_CODES.invalidToolInput;
       const schema = () => input.registry.get(call.toolName)?.inputSchema;
-      let resend: string | undefined;
-      let held: HeldSubmissionParts | null | undefined;
-      if (argumentRejected && call.toolName === SUBMIT_FINDINGS_TOOL) {
-        // The call's valid parts are held. Notation is found before the schema check, so the
-        // served schema's own faults and route faults fail their fields too and are stated with the notation.
-        const servedSchema = schema();
-        const served = servedSchema?.safeParse(call.input);
-        const schemaPaths = served && !served.success ? served.error.issues.map(issue => issue.path.join('.')) : [];
-        const routeFaults = input.submissionRouteFaults?.(call.input) ?? null;
-        const routePaths = routeFaults?.rejection.issuePaths ?? [];
-        held = input.holdRejectedSubmission?.(call.input, [...(call.issuePaths ?? []), ...schemaPaths, ...routePaths]);
-        if (call.code === REJECTION_CODES.toolCallNotation) {
-          rejected = notationWithSchemaFaults(call, served && !served.success ? served.error : undefined, servedSchema, routeFaults) ?? rejected;
-        }
-      } else if (schemaRejected && call.toolName === PRESENT_RESULT_TOOL && input.holdRejectedPresentResult) {
-        resend = input.holdRejectedPresentResult(call.input, call.issuePaths ?? []) ?? undefined;
-      }
-      let data = resend ? withRepairHint(rejected, resend) : rejected;
+      const isNotation = call.code === REJECTION_CODES.toolCallNotation;
+      const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, schema()) ?? null : null;
+      let data = handled ? outcomeOfRejection(handled.rejection) : rejectionFromInvalid(call, input.registry);
       // Notation in a key is found before the schema check: the key is no field to send, the
       // required fields it left unsent are.
-      if (call.code === REJECTION_CODES.toolCallNotation && data.status === 'rejected' && (call.issuePaths ?? []).some(path => !isServedField(schema, path.split('.')[0]))) {
+      if (isNotation && data.status === 'rejected' && (call.issuePaths ?? []).some(path => !isServedField(schema, path.split('.')[0]))) {
         data = { ...data, correction: { ...data.correction, unsent: unsentRequiredFields(schema, call.input) } };
       }
       // A held draft's retry sends exactly its failed fields.
-      if (held && data.status === 'rejected') data = { ...data, correction: { ...data.correction, held: heldSubmissionFields(held), unsent: held.failed } };
+      if (handled?.unsent && data.status === 'rejected') {
+        data = { ...data, correction: { ...data.correction, unsent: handled.unsent } };
+      }
       data = withHeldDraftDetail(data, call.toolName, input.presentResultRepairDraftContext);
       const outcome = recordToolOutcome({ ...call, schema, ...feedbackStep(input) }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
       const rejection = outcome.rejection!;
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       input.debugLog?.(
-        `[Reject] source=${argumentRejected ? 'provider_prevalidation' : 'provider_generation'}`
+        `[Reject] source=${isNotation ? 'provider_prevalidation' : 'provider_generation'}`
         + ` phase=${safeLogIdentifier(input.phase, 'unknown')}`
         + ` tool=${safeLogIdentifier(call.toolName, 'unknown')}`
         + ` callId=${safeCallId(call.callId)}`

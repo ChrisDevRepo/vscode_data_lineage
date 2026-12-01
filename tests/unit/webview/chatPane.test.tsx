@@ -62,7 +62,7 @@ describe('toThreadMessage', () => {
 });
 
 describe('no configured model', () => {
-  const noModels: ChatState = { ...initialChatState, ready: true };
+  const noModels: ChatState = { ...initialChatState, ready: true, provider: 'api-key' };
   const actions = {} as ChatActions;
   const markup = (state: ChatState): string => renderToStaticMarkup(
     <ChatContext.Provider value={{ state, actions }}><ComposerControls /></ChatContext.Provider>,

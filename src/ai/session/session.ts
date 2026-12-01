@@ -56,18 +56,6 @@ export function sameExplorationProposal(
   return canonicalJson(left) === canonicalJson(rightRest);
 }
 
-/** One recorded sliding-memory wipe: what fired it, at which hop, how much history it dropped. */
-interface MemoryWipeEvent {
-  /**
-   * Only `sliding` exists: the graph swaps history for a continuation anchor after an accepted hop.
-   */
-  kind: 'sliding';
-  trigger: string;
-  hop: number;
-  /** Threaded message count discarded by the wipe. */
-  messagesBefore: number;
-}
-
 /** Outcome of attempting to start or resume a navigation engine session. */
 export type ExplorationActivationOutcome =
   | { kind: 'accepted'; engine: NavigationEngine }
@@ -179,8 +167,6 @@ export class AiSession {
    * non-bridge writers may seed it.
    */
   public uiState: unknown = null;
-  /** Trace-mode snapshot lifted from `uiState.trace`; no host consumer beyond debug dumps. */
-  public traceState: unknown = null;
   /**
    * Render-state snapshot from the webview's `render-state` message, validated at the bridge
    * against `RenderStateSnapshotSchema` and consumed by the screen-state presenter.
@@ -252,9 +238,6 @@ export class AiSession {
   private _presentResultFailureCountThisTurn = 0;
   /** Count of failed `present_result` invocations in the current turn. */
   public get presentResultFailureCountThisTurn(): number { return this._presentResultFailureCountThisTurn; }
-  private _presentResultLastFailureReasonThisTurn: string | null = null;
-  /** Last `present_result` failure reason captured in the current turn; `null` when none failed. */
-  public get presentResultLastFailureReasonThisTurn(): string | null { return this._presentResultLastFailureReasonThisTurn; }
   /** Held full `present_result` draft for narrow patch-only synthesis repair. */
   public readonly presentResultRepairDraft = new RepairDraftStore<
     PresentResultInput,
@@ -383,15 +366,6 @@ export class AiSession {
 
   /** Sequential log of tool calls and results for the current exploration. */
   public hopLog: HopLogEntry[] = [];
-  /**
-   * Per-wipe detail for this turn — the memory-leak waste basis the analytics layer needs.
-   * Each entry records WHY a wipe fired and how many threaded messages it discarded, so a
-   * regression in the sliding-wipe model (history growing instead of being replaced) is visible
-   * per-wipe in telemetry, not just as an aggregate count.
-   */
-  private _memoryWipeEventsThisTurn: MemoryWipeEvent[] = [];
-  /** Read-only per-wipe memory diagnostics recorded in the current turn. */
-  public get memoryWipeEventsThisTurn(): ReadonlyArray<MemoryWipeEvent> { return this._memoryWipeEventsThisTurn; }
 
   /** Unix timestamp of session creation. Pinned at creation; used for result-graft windowing. */
   public startTime: number;
@@ -441,13 +415,8 @@ export class AiSession {
     this._presentResultAutoDispatched = false;
     this._presentResultAttemptCountThisTurn = 0;
     this._presentResultFailureCountThisTurn = 0;
-    this._presentResultLastFailureReasonThisTurn = null;
     this.presentResultRepairDraft.clear();
     this._synthesisRenderDegradedReason = null;
-  }
-
-  private resetMemoryWipeDiagnostics(): void {
-    this._memoryWipeEventsThisTurn = [];
   }
 
   /**
@@ -467,7 +436,6 @@ export class AiSession {
     this.resetPresentResultLifecycle();
     this.hopCount = 0;
     this.hopLog = [];
-    this.resetMemoryWipeDiagnostics();
     this.startExplorationRoundId = null;
     this.enterIdle();
     this.classification = undefined;
@@ -479,13 +447,12 @@ export class AiSession {
 
   /**
    * Resets per-turn bookkeeping at the start of every chat turn: a held `present_result` repair
-   * draft, its single-shot flags and the per-turn wipe counters must not outlive a turn.
+   * draft and its single-shot flags must not outlive a turn.
    * {@link resetExploration} does not run on every exit path (a synthesis abort's bare `fail()` in
    * `graph.ts` skips it), so this is the guaranteed turn-boundary clear `LineageRuntime.run` calls
    * once.
    */
   public beginTurnState(): void {
-    this.resetMemoryWipeDiagnostics();
     this.resetPresentResultTurnState();
     this._closingNotices.clear();
   }
@@ -751,7 +718,7 @@ export class AiSession {
   /**
    * Transitions into `awaiting_gate`: the engine paused on a consent gate and the next user turn
    * must resolve it (yes / no / redirect). Discovery context (`lastDiscoveryOrigin` and siblings)
-   * is left intact because the post-approval summary composition reads it; on cancel
+   * is left intact because the post-approval summary composition reads it.
    */
   public enterGate(gate: PendingGate): void {
     this.phase = { kind: 'awaiting_gate', gate };
@@ -832,9 +799,7 @@ export class AiSession {
     this.presentResultRepairDraft.clear();
   }
 
-  /**
-   * Transitions into `idle`: no exploration active, the next turn enters discovery. Use
-   */
+  /** Transitions into `idle`: no exploration active, the next turn enters discovery. */
   public enterIdle(): void {
     this.phase = { kind: 'idle' };
   }
@@ -877,23 +842,17 @@ export class AiSession {
     this._presentResultAutoDispatched = false;
   }
 
-  /** Counts one `present_result` call at handler entry, if the calling turn owns the session. */
+  /** Counts one `present_result` call at handler entry. */
   public beginPresentResultAttempt(): void {
     this._presentResultAttemptCountThisTurn += 1;
   }
 
-  /**
-   * Records one failed `present_result` call and its reason, if the calling turn owns the session.
-   */
-  public recordPresentResultFailure(reason: string): void {
+  /** Records one failed `present_result` call. */
+  public recordPresentResultFailure(_reason?: string): void {
     this._presentResultFailureCountThisTurn += 1;
-    this._presentResultLastFailureReasonThisTurn = reason;
   }
 
-  /**
-   * Commits a validated presentation (artifact, single-shot success flags) if the turn owns the
-   * session.
-   */
+  /** Commits a validated presentation (artifact and single-shot success flags). */
   public commitPresentResultSuccess(
     artifact: PresentationArtifact,
     autoDispatched = false,
@@ -955,16 +914,6 @@ export class AiSession {
    */
   public setHopCount(count: number): void {
     this.hopCount = count;
-  }
-
-  /**
-   * Records one per-turn memory wipe and updates its aggregate counter, feeding the analytics
-   * per-wipe waste basis ({@link memoryWipeEventsThisTurn}).
-   */
-  public recordMemoryWipeEvent(
-    event: MemoryWipeEvent,
-  ): void {
-    this._memoryWipeEventsThisTurn.push(event);
   }
 }
 

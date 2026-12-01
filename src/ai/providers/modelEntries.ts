@@ -77,7 +77,10 @@ const ModelEntrySchema = z.strictObject({
   supportsReasoningEffort: z.array(z.string().min(1)).min(1).optional(),
   /** The effort a request sends unless the caller picks another. */
   reasoningEffort: z.string().min(1).optional(),
-  /** False for an endpoint that rejects a forced tool choice; the port then sends `auto`. */
+  /**
+   * False for a Responses endpoint that rejects a forced tool choice (sends `auto`);
+   * Chat Completions always sends `auto`.
+   */
   forcedToolChoice: z.boolean().default(true),
   /** Extra request parameters, sent unchanged. */
   requestBody: z.record(z.string().min(1), z.unknown()).optional(),

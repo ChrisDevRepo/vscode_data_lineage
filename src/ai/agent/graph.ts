@@ -45,7 +45,9 @@ import { buildNodeMap } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { selectInitialAgentStage } from './entryRouting';
 import { captureDiscoveryWalkFromObservations, detectOverBudgetFromResult, queueDiscoveryBudgetNotice } from './discoveryCapture';
-import { orderAndAssemble, heldSectionsForRepair, holdRejectedPresentResult } from '../tools/presentResult';
+import { orderAndAssemble, heldSectionsForRepair } from '../tools/presentResult';
+import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
+import { getModelNodeMap } from '../tools/handlers/toolServices';
 import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, OUTPUT_POINTER, type Logger } from '../../utils/log';
 import { escapeDelimitedJson, escapeMarkdownText, escapePromptText, truncAtWordBoundary, describeTurnStop, hopProgressBlock, sanitizeDescriptionForChat, sanitizeProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../support/text';
 import {
@@ -437,16 +439,13 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         const held = deps.getSession().presentResultRepairDraft.get();
         return held ? { sections: heldSectionsForRepair(held.sections) } : null;
       },
-      holdRejectedPresentResult: (input, issuePaths) => {
-        const sess = deps.getSession();
-        return holdRejectedPresentResult(sess.presentResultRepairDraft, input, issuePaths, sess.retainableReportSections(), sess.phase.kind === 'completed', sess.model?.identifierCaseSensitive);
-      },
-      holdRejectedSubmission: (input, issuePaths) => (deps.getSession().stateMachine as NavigationEngine | null)?.holdRejectedSubmission(input, issuePaths) ?? null,
-      submissionRouteFaults: (input) => {
-        const engine = deps.getSession().stateMachine as NavigationEngine | null;
-        if (!engine) return null;
-        const routes = engine.submissionRouteFaults(input);
-        return routes.length > 0 ? { routes, rejection: engine.routeRejection(routes) } : null;
+      onToolCallNotation: {
+        lineage_submit_findings: (call, schema) => {
+          const sess = deps.getSession();
+          const engine = sess.stateMachine as NavigationEngine | null;
+          if (!engine) return null;
+          return rejectSubmitFindingsNotation(call, schema, engine, sess.model ? getModelNodeMap(sess.model) : undefined);
+        },
       },
     });
   };
@@ -1081,14 +1080,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     emitHopConvergenceSummary(progress.current, focusId, nextAttempt, 'committed');
     const hop = engine.currentHop;
     sess.setHopCount(hop);
-    const wipeTrigger = 'submit_ok';
-    sess.recordMemoryWipeEvent({
-      kind: 'sliding',
-      trigger: wipeTrigger,
-      hop,
-      messagesBefore: state.messages.length,
-    });
-    deps.logger?.debug(`[AI] [Hop ${hop}] sliding memory wipe — trigger=${wipeTrigger} messagesBefore=${state.messages.length}`);
+    deps.logger?.debug(`[AI] [Hop ${hop}] sliding memory wipe — trigger=submit_ok messagesBefore=${state.messages.length}`);
     if (committedFinding.value && committedFinding.value.summary.trim()) {
       // Escape only the display copy: formulas and identifiers are literal summary text.
       const display = truncAtWordBoundary(committedFinding.value.summary.replace(/\s+/g, ' ').trim(), 135);
@@ -1365,7 +1357,6 @@ function compileAgentGraph(nodes: AgentGraphNodes) {
       AGENT_NODES.followUp,
       AGENT_NODES.gate,
       AGENT_NODES.activeCoordinator,
-      AGENT_NODES.smEntry,
       END,
     ])
     .addEdge(AGENT_NODES.holdGate, END)
@@ -1424,7 +1415,6 @@ function routeAfterFollowUp(state: AgentStateType): string {
   if (state.phase === 'follow_up' && state.toolAttempt?.phase === 'completed') return AGENT_NODES.followUp;
   if (state.gate) return AGENT_NODES.gate;                              // Route B (divergent): gated fresh trace
   if (state.phase === 'active_coordinator') return AGENT_NODES.activeCoordinator; // Route B (retrace/supplement)
-  if (state.phase === 'sm_entry') return AGENT_NODES.smEntry;
   return END;                                                            // Route A (adjust) or chat answer
 }
 

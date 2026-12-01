@@ -17,7 +17,7 @@ import { ModelSelector } from '@/components/assistant-ui/elements/model-selector
 import { useModelSelectorContext } from '@/components/assistant-ui/elements/model-selector';
 import { CommandItem } from '@/components/ui/command';
 import type { ModelOption } from '@/components/assistant-ui/utils/model-selection';
-import { CHAT_COMMANDS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
+import { CHAT_COMMANDS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 import { ChatContext, useChatContext } from './ChatContext';
 import { GateCard, type GateArgs } from './GateCard';
 import { StatusPart } from './StatusPart';
@@ -116,10 +116,13 @@ export function ComposerControls() {
     ...(model.supportsReasoningEffort ? { efforts: model.supportsReasoningEffort.map(id => ({ id, name: id })) } : {}),
   })), [state.models]);
   if (modelsMissing(state)) {
+    const isLm = state.provider === 'vscode-lm';
     return (
       <div className="flex flex-col items-start gap-1">
-        <p className="text-muted-foreground text-xs">{NO_MODEL_MESSAGE}</p>
-        <button type="button" className="ln-btn-ghost rounded-sm px-2 py-1 text-xs" onClick={() => actions.modelCommand('add')}>Add model</button>
+        <p className="text-muted-foreground text-xs">{isLm ? NO_VSCODE_LM_MODEL_MESSAGE : NO_MODEL_MESSAGE}</p>
+        {!isLm && (
+          <button type="button" className="ln-btn-ghost rounded-sm px-2 py-1 text-xs" onClick={() => actions.modelCommand('add')}>Add model</button>
+        )}
       </div>
     );
   }
@@ -244,7 +247,7 @@ export default function ChatPane() {
             </ComposerPrimitive.TriggerPopoverRoot>
           </div>
           <div className="text-muted-foreground flex items-center justify-between px-3 py-1 text-xs" data-slot="chat-transport-footer">
-            <span>{state.provider === 'api-key' ? 'Mode: Direct API key' : 'Mode: VS Code LM (Copilot)'}</span>
+            <span>{state.provider === 'api-key' ? 'Mode: Direct API key' : 'Mode: VS Code LM'}</span>
           </div>
         </div>
       </AssistantRuntimeProvider>

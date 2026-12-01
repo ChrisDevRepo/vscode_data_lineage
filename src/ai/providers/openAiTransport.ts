@@ -1,10 +1,10 @@
 /**
  * The one provider kind: an OpenAI-compatible endpoint, spoken to by `@langchain/openai`'s standard
  * `ChatOpenAI` client over Chat Completions or Responses. Azure is a `/openai/v1/` base URL and
- * Anthropic its `/v1/` chat-completions URL; nothing here branches on a vendor. The client takes
- * the host's `fetch` (VS Code patches the global one for proxy support), so no `fetch`, agent or
- * timeout is injected; the retry is the SDK's (see `createChatModel`). The key reaches only the
- * client's `Authorization` header.
+ * Anthropic its `/v1/` chat-completions URL; nothing here branches on a vendor. The client uses
+ * the host's `globalThis.fetch` (VS Code patches it for proxy support; the plain client wraps it
+ * with `validatedFetch` to reject non-JSON bodies), so no agent or timeout is injected; the retry
+ * is the SDK's (see `createChatModel`). The key reaches only the client's `Authorization` header.
  */
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
@@ -155,20 +155,17 @@ function isContentFilter(metadata: Record<string, unknown> | undefined): boolean
 type WireToolChoice = NonNullable<Parameters<ChatOpenAI['bindTools']>[1]>['tool_choice'];
 
 /**
- * The choice as the entry's API takes it. The Responses client drops a string choice, so a
- * required call goes as `allowed_tools` with mode `required`. Chat Completions leaves `'any'`,
- * which that client serializes as the string `required`.
+ * Maps a non-suppressed tool choice to its wire form. Only Responses entries reach this with a
+ * forced choice (`'any'` or a tool name); the Responses client drops string `'any'`, so a
+ * required call goes as `allowed_tools` with mode `required`.
  */
-function wireToolChoice(entry: OpenAiModelEntry, choice: string | undefined, tools: readonly ChatTool[]): WireToolChoice {
+function wireToolChoice(choice: string | undefined, tools: readonly ChatTool[]): WireToolChoice {
   if (choice !== 'any') return choice;
-  if (entry.apiType === 'responses') {
-    return {
-      type: 'allowed_tools',
-      mode: 'required',
-      tools: tools.map((tool) => ({ type: 'function', name: tool.function.name })),
-    } as unknown as WireToolChoice;
-  }
-  return choice;
+  return {
+    type: 'allowed_tools',
+    mode: 'required',
+    tools: tools.map((tool) => ({ type: 'function', name: tool.function.name })),
+  } as unknown as WireToolChoice;
 }
 
 /**
@@ -187,13 +184,12 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort
     request(messages, tools, toolChoice, { streamed, structured }) {
       const chat = streamed ? models.streamed : models.plain;
       const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
-      // Chat Completions has no forced form every endpoint takes: the string `required`, `any` and a
-      // named function are all rejected by Anthropic's compatible endpoint. A forced request goes as
-      // `auto` there and the graph's feedback handles a turn that returns no call. Responses keeps its
-      // `allowed_tools` form, and an entry that opts out of forcing sends `auto` on either API.
+      // Chat Completions has no forced form every compatible endpoint accepts, so forced requests
+      // go as `auto` and graph feedback handles a turn without a call. Responses keeps its
+      // `allowed_tools` form unless `forcedToolChoice` is false.
       const sentChoice = forced && (entry.apiType === 'chat-completions' || !entry.forcedToolChoice)
         ? 'auto'
-        : wireToolChoice(entry, toolChoice, tools);
+        : wireToolChoice(toolChoice, tools);
       const request = projectMessages(messages, entry);
       const model = structured
         ? chat.withStructuredOutput(

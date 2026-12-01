@@ -32,8 +32,7 @@ const NodeCountsView = z.object({ nodes: z.number() }).loose();
 
 /**
  * The over-budget refusal as any catalog tool serves it: the rejection (`detail.counts`,
- * `detail.scope_proposal`) or `lineage_search_ddl`'s partial reply (top-level `counts`), plus a
- * `result_too_large` stand-in on `lineage_get_scope_bundle`.
+ * `detail.scope_proposal`) or `lineage_search_ddl`'s partial reply (top-level `counts`).
  */
 const OverBudgetResultView = z.object({
   code: z.literal(REJECTION_CODES.overDiscoveryBudget),
@@ -45,6 +44,7 @@ const OverBudgetResultView = z.object({
   }).loose().optional(),
 }).loose();
 
+/** Includes the `result_too_large` stand-in on `lineage_get_scope_bundle`. */
 const ScopeRerouteResultView = z.object({
   code: z.enum([REJECTION_CODES.overDiscoveryBudget, REJECTION_CODES.resultTooLarge]),
 }).loose();

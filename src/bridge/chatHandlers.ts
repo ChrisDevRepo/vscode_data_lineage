@@ -31,7 +31,7 @@ const TEXT_BATCH_MS = 75;
 /** A trigger as the user may type it: case and spacing do not matter. */
 const normalizeTrigger = (value: string): string => value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
 
-/** One model the picker offers and a turn runs on: an API entry, a resolved `vscode-lm` entry or a live VS Code model. */
+/** One model the picker offers and a turn runs on: an API entry or a live VS Code model. */
 interface ModelChoice {
   readonly id: string;
   readonly name: string;

@@ -214,7 +214,7 @@ export class LineageRuntime {
     } finally {
       eventObserver.dispose();
       completeRun();
-      this.activeRun = undefined;
+      if (this.activeRun === activeRun) this.activeRun = undefined;
     }
   }
 

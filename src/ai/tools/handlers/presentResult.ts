@@ -36,7 +36,7 @@ import {
   type PresentNodeIdState,
   type PresentNodeIdStateLookup,
 } from '../../tools/presentResult';
-import { MergedSectionsSchema, PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, type PresentResultRepairField } from '../../tools/toolSchemas';
+import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, type PresentResultRepairField } from '../../tools/toolSchemas';
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { resolveModelNodeId, resolveModelNodeIds } from '../../support/inputNormalization';
@@ -405,6 +405,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           : findTextlessNewSectionLabels(
             held.sections,
             (patch.sections ?? []) as Parameters<typeof findTextlessNewSectionLabels>[1],
+            retainableSections,
           );
         if (textlessNewLabels.length > 0) {
           // The call's id faults are named with it, and the retry owes every field it names.
@@ -422,28 +423,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           }), ...others]));
         }
         presentInput = mergePresentResultRepairPatch(held, patch, { ...authorization, highlightLabelIndexes: leaves.highlightLabelIndexes, sectionTextLeaves: leaves.sectionTextLeaves }, model.identifierCaseSensitive);
-        const merged = presentInput.sections === undefined && retainableSections
-          ? { success: true as const }
-          : MergedSectionsSchema.safeParse({ sections: presentInput.sections });
-        if (!merged.success) {
-          // The call's id faults are named with it; a field that failed is owed, not held (a
-          // leaf-repaired sections list stays held, its failed leaves named).
-          const others = callFaults(input, s, sess, presentResultStage);
-          const failed = faultFields(others);
-          const owed = new Set<string>(['sections', ...failed, ...authorization.fields.filter(field => presentInput[field] === undefined)]);
-          const fields = REPAIRABLE_FIELDS.filter(field => owed.has(field));
-          const sectionTextLeaves = (presentInput.sections?.length ?? 0) > 0
-            ? sectionTextLeavesFromIssues(merged.error.issues)
-            : undefined;
-          const draft = { ...presentInput };
-          for (const field of failed) if (field !== 'sections' || !sectionTextLeaves) delete draft[field as keyof PresentResultInput];
-          const sectionsHeld = (draft.sections?.length ?? 0) > 0;
-          sess.presentResultRepairDraft.hold(draft, { fields, ...(sectionTextLeaves ? { sectionTextLeaves } : {}) });
-          return reject(combineToolRejections([rejectionFromZodError(merged.error, {
-            code: REJECTION_CODES.validation,
-            hint: presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves, retainableSections !== null),
-          }), ...others]));
-        }
       } else {
         presentInput = input as PresentResultInput;
       }
@@ -639,19 +618,25 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       const heldLeaves = (leaves: PresentResultRepairAuthorization['sectionTextLeaves'], listed: readonly { label?: string }[] | undefined, draft: PresentResultInput) => {
         const keys = (draft.sections ?? []).map(sectionKey);
         const mapped = leaves?.flatMap(leaf => {
-          const index = keys.indexOf(sectionKey(listed?.[leaf.index] ?? {}));
+          const key = sectionKey(listed?.[leaf.index] ?? {});
+          const index = keys[leaf.index] === key ? leaf.index : keys.indexOf(key);
           return index < 0 ? [] : [{ ...leaf, index }];
         });
         return mapped?.length ? mapped : undefined;
       };
       if (retainableSections) {
         // The sent entries, not the merged list: a held-draft merge has already applied its removes.
-        const sent = (input as { sections?: Array<{ label: string }> }).sections;
+        const sent = (input as { sections?: Array<{ label: string; remove?: boolean }> }).sections;
         const unknownRemoves = unknownRemoveIndexes(sent, retainableSections, held?.sections);
         if (unknownRemoves.length > 0) {
           return rejectWithCallFaults(unknownRemoveFault(unknownRemoves.map(index => sent![index]!.label), retainableSections, unknownRemoves.map(index => `sections.${index}`)));
         }
-        const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
+        const removedSent = held && authorization ? (sent ?? []).filter(sec => sec.remove === true) : [];
+        const retained = resolveRetainedSections(
+          removedSent.length > 0 ? [...(presentInput.sections ?? []), ...removedSent] : presentInput.sections,
+          retainableSections,
+          new Set(resolvedNodeIds),
+        );
         if (retained.unknownLabels.length > 0) {
           return rejectWithCallFaults(keepTextFault(retained.unknownLabels, retainableSections, !leaves.sectionTextLeaves));
         }
@@ -673,11 +658,10 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             ...failed,
             ...authorization.fields.filter(field => presentInput[field] === undefined),
           ]);
-          // The node-id faults of the call join the schema faults, at the call's own pointers: no fault waits for the next reply.
-          const idFaults = [rawNodeIdRejection(input, s, sess, presentResultStage, false), ...graphEditFaults()]
-            .filter((fault): fault is ToolRejection => fault !== undefined);
-          const failedEntries = nodeIdFaultEntries(idFaults.flatMap(fault => fault.issuePaths ?? []), input as PresentResultRepairPatch);
-          for (const field of faultFields(idFaults)) owed.add(field);
+          // The call's evidence and node-id faults join the schema faults, at the call's own pointers: no fault waits for the next reply.
+          const otherFaults = [...callFaults(input, s, sess, presentResultStage, false), ...graphEditFaults()];
+          const failedEntries = nodeIdFaultEntries(otherFaults.flatMap(fault => fault.issuePaths ?? []), input as PresentResultRepairPatch);
+          for (const field of faultFields(otherFaults)) owed.add(field);
           const fields = REPAIRABLE_FIELDS.filter(field => owed.has(field));
           const draft = heldDraft(failedEntries);
           const sectionsHeld = (draft.sections?.length ?? 0) > 0;
@@ -696,7 +680,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
               presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves, retainableSections !== null),
             ].filter(Boolean).join(' '),
           });
-          return reject(idFaults.length > 0 ? combineToolRejections([schemaFault, ...idFaults]) : schemaFault);
+          return reject(otherFaults.length > 0 ? combineToolRejections([schemaFault, ...otherFaults]) : schemaFault);
         }
       }
 
@@ -822,10 +806,17 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           const paths = validation.rejection.issuePaths ?? [];
           // Under a held draft `presentInput` is the merged draft, not a call's own fields; the paths index the call's order.
           const scopedHint = scan.malformed.length > 0 && !held
-            ? holdRejectedPresentResult(sess.presentResultRepairDraft, { ...presentInput, sections: inOrder(presentInput.sections, sectionOrderIdx) }, paths, null, presentResultStage === 'completed')
+            ? holdRejectedPresentResult(
+              sess.presentResultRepairDraft,
+              { ...presentInput, sections: inOrder(presentInput.sections, sectionOrderIdx) },
+              paths,
+              retainableSections,
+              presentResultStage === 'completed',
+              model.identifierCaseSensitive,
+            )
             : null;
           if (scopedHint) {
-            validation.rejection.hint = scopedHint;
+            validation.rejection.hint = [validation.faultHint, scopedHint].filter(Boolean).join(' ');
           } else {
             const narrowLeaves = held
               ? leafRepairsFromPaths(
@@ -845,12 +836,14 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
               ...(sectionTextLeaves ? { sectionTextLeaves } : {}),
             });
             if (highlightLabelIndexes || sectionTextLeaves) {
-              validation.rejection.hint = presentResultRepairInstruction(
+              const leafHint = presentResultRepairInstruction(
                 validation.repairFields,
                 (draft.sections?.length ?? 0) > 0,
                 highlightLabelIndexes,
                 sectionTextLeaves,
+                retainableSections !== null,
               );
+              validation.rejection.hint = [validation.faultHint, leafHint].filter(Boolean).join(' ');
             }
           }
         }
