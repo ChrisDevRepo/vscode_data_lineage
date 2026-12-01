@@ -286,13 +286,27 @@ function callFaults(input: unknown, s: ToolServices, sess: AiSession, stage: Pre
  * The rejection of a section that keeps text for a label the committed report has no body for. It
  * offers the text route only when the served `sections` schema takes text (`textServed`).
  */
-function keepTextFault(labels: readonly string[], committed: NonNullable<ResultGraph['sections']>, textServed: boolean, issuePaths: string[] = ['sections']): ToolRejection {
+function keepTextFault(
+  labels: readonly string[],
+  committed: NonNullable<ResultGraph['sections']>,
+  textServed: boolean,
+  issuePaths: string[] = ['sections'],
+  acceptedNodeId?: string,
+): ToolRejection {
   const route = `use a label from the committed report: ${quoteIds(committed.map(sec => sec.label))}.`;
   return makeRejection({
     code: REJECTION_CODES.validation,
     reason: `sections[] asks to keep text for ${quoteIds(labels)}, which the committed report has no body for.`,
     hint: textServed ? `Send that section with its own text, or ${route}` : `${route[0]!.toUpperCase()}${route.slice(1)}`,
     issuePaths,
+    ...(textServed ? {
+      errors: issuePaths.map(path => ({
+        path,
+        code: REJECTION_CODES.sectionTextRequired,
+        stated: true as const,
+        ...(acceptedNodeId ? { values: [acceptedNodeId] } : {}),
+      })),
+    } : {}),
   });
 }
 
@@ -367,11 +381,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
         // A textless new label is a fault of the call as much as the schema's: one rejection names both.
         const rawSections = typeof input === 'object' && input !== null ? (input as { sections?: unknown }).sections : undefined;
-        const unkept = retainableSections
+        const unkept = retainableSections && !leaves.sectionTextLeaves
           ? unkeptSectionIndexes(rawSections, sectionBodyKeys(retainableSections, sess.presentResultRepairDraft.get()?.sections))
           : [];
         const unkeptFault = retainableSections && unkept.length > 0
-          ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, true, unkept.map(index => `sections.${index}`))]
+          ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
           : [];
         const heldDraft = sess.presentResultRepairDraft.get();
         const rawNotes = typeof input === 'object' && input !== null ? (input as { notes?: unknown }).notes : undefined;
@@ -437,6 +451,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           // The call's id faults are named with it, and the retry owes every field it names.
           const others = callFaults(input, s, sess, presentResultStage);
           const { fields, repair } = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
+          const acceptedNodeId = sess.resultGraph?.nodeIds[0];
           return reject(combineToolRejections([makeRejection({
             code: REJECTION_CODES.validation,
             reason: `sections[] names label(s) not on file with no text: ${quoteIds(textlessNewLabels)}.`,
@@ -446,6 +461,12 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
                 (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, undefined, retainableSections !== null),
             ].join(' '),
             issuePaths: ['sections'],
+            errors: [{
+              path: 'sections',
+              code: REJECTION_CODES.sectionTextRequired,
+              stated: true as const,
+              ...(acceptedNodeId ? { values: [acceptedNodeId] } : {}),
+            }],
           }), ...others]));
         }
         presentInput = mergePresentResultRepairPatch(held, patch, { ...authorization, highlightLabelIndexes: leaves.highlightLabelIndexes, sectionTextLeaves: leaves.sectionTextLeaves }, model.identifierCaseSensitive, retainableSections !== null);
@@ -676,7 +697,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (retainableSections) {
         const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
         if (retained.unknownLabels.length > 0) {
-          return rejectWithCallFaults(keepTextFault(retained.unknownLabels, retainableSections, !leaves.sectionTextLeaves));
+          return rejectWithCallFaults(keepTextFault(retained.unknownLabels, retainableSections, !leaves.sectionTextLeaves, ['sections'], resolvedNodeIds[0]));
         }
         const keptCount = retained.sections.length - (presentInput.sections ?? []).filter(sec => typeof sec.text === 'string' && sec.text.trim().length > 0).length;
         if (keptCount > 0) {
