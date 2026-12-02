@@ -57,18 +57,6 @@ const ROUTE_FAULT = { category: 'reference' } as const;
 /** The class of a value the backend checked against the loaded facts. */
 const CHECKED_INPUT = { category: 'value', fact: 'checked' } as const;
 
-/**
- * Standing repair instruction for a call naming a tool the step does not offer, one sentence for
- * every such call; the names are the next feedback's ({@link renderFeedbackFacts}).
- */
-export const UNKNOWN_TOOL_REPAIR_HINT = 'Call one of the offered tools.';
-
-/**
- * Standing repair instruction for a provider-emitted duplicate tool-call id. The duplicate is a
- * transport artifact, not a content mistake, so the repair is a fresh id rather than a resend.
- */
-export const DUPLICATE_CALL_ID_REPAIR_HINT = 'Use a new, unique call id for this tool call.';
-
 /** How a repair text points at the answer's prose fields; feedback 2 names them ({@link renderFeedbackFacts}). */
 const SECTION_FIELDS = 'the section fields';
 
@@ -141,6 +129,7 @@ export const ISSUES = {
   [REJECTION_CODES.duplicateCallId]: {
     category: 'protocol',
     label: 'call id already used in this reply',
+    correction: 'Use a new, unique call id for this tool call.',
   },
   [REJECTION_CODES.emptyGeneration]: {
     category: 'stage',
@@ -321,6 +310,7 @@ export const ISSUES = {
   [REJECTION_CODES.unknownTool]: {
     category: 'stage',
     label: 'not a tool of this step',
+    correction: 'Call one of the offered tools.',
   },
   [REJECTION_CODES.invalidStructuredOutput]: {
     category: 'shape',

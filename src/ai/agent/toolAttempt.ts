@@ -44,8 +44,8 @@ import type {
 } from '../model/modelPort';
 import {
   buildToolExecutionError,
-  DUPLICATE_CALL_ID_REPAIR_HINT,
   faultLinePointerPaths,
+  ISSUES,
   makeRejection,
   readToolErrorText,
   renderFaults,
@@ -62,7 +62,6 @@ import {
   unsentRequiredFields,
   type ToolError,
   type ToolRejection,
-  UNKNOWN_TOOL_REPAIR_HINT,
 } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
@@ -715,27 +714,6 @@ function checkToolCallNotation(call: GeneratedToolCall): GeneratedToolCall {
   };
 }
 
-function rejectionFromInvalid(
-  call: Extract<GeneratedToolCall, { valid: false }>,
-  registry: IToolRegistry<string>,
-): ToolOutcomeData {
-  const issuePaths = call.issuePaths ?? [];
-  return {
-    status: 'rejected',
-    code: call.code,
-    message: call.reason,
-    correction: {
-      ...(call.code === REJECTION_CODES.toolCallNotation && call.hint !== undefined ? { hint: call.hint } : {}),
-      ...(call.code === REJECTION_CODES.unknownTool ? { hint: UNKNOWN_TOOL_REPAIR_HINT } : {}),
-      ...(call.code === REJECTION_CODES.duplicateCallId ? { hint: DUPLICATE_CALL_ID_REPAIR_HINT } : {}),
-      ...(issuePaths.length > 0 ? { issuePaths: [...issuePaths] } : {}),
-    },
-    ...(call.code === REJECTION_CODES.unknownTool
-      ? { detail: { allowedTools: registry.getTools().map((tool) => tool.name) } }
-      : {}),
-  };
-}
-
 function rejectionFromResult(resultText: string): ToolOutcomeData | null {
   const rejection = readToolErrorText(resultText);
   return rejection ? outcomeOfRejection(rejection) : null;
@@ -1326,7 +1304,11 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       const schema = () => input.registry.get(call.toolName)?.inputSchema;
       const isNotation = call.code === REJECTION_CODES.toolCallNotation;
       const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, schema()) ?? null : null;
-      let data = handled ? outcomeOfRejection(handled.rejection) : rejectionFromInvalid(call, input.registry);
+      // The check's own repair, else its code's fixed one.
+      const row: { readonly label: string; readonly correction?: string } = ISSUES[call.code];
+      let data = outcomeOfRejection(handled?.rejection ?? makeRejection({
+        code: call.code, reason: call.reason, hint: call.hint ?? row.correction, issuePaths: call.issuePaths,
+      }));
       // Notation in a key is found before the schema check: the key is no field to send, the
       // required fields it left unsent are.
       if (isNotation && data.status === 'rejected' && (call.issuePaths ?? []).some(path => !isServedField(schema, path.split('.')[0]))) {

@@ -1,6 +1,6 @@
 import { EngineAspectMode, InvalidRoute, type DepthIntent, type HeldSubmissionParts } from './smTypes';
 import { buildRouteValidationRejection, isAbsentKind, ROUTE_REJECTION_CODE } from './smRouteValidation';
-import { activeSubmitFindingsRecoveryHint, extractRawSectionAngles, validateSectionsAgainstClassification } from '../interaction/rules/submitFindingsRules';
+import { extractRawSectionAngles, validateSectionsAgainstClassification } from '../interaction/rules/submitFindingsRules';
 import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeighborSchema, validateHopSubmissionShape, type SubmitFindingsHopColumns } from '../tools/toolSchemas';
 
 import type Graph from 'graphology';
@@ -2417,7 +2417,7 @@ export class NavigationEngine {
       return { ok: false, error: makeRejection({
         code: REJECTION_CODES.invalidInput,
         reason: '/focus_node_id: not an object of the loaded model.',
-        hint: activeSubmitFindingsRecoveryHint(this.currentFocusNodeId ?? undefined),
+        hint: ISSUES[REJECTION_CODES.focusNodeIdMismatch].correction,
         issuePaths: ['focus_node_id'],
         ...(this.currentFocusNodeId ? { detail: [{ path: 'focus_node_id', available_routes: [this.currentFocusNodeId] }] } : {}),
       }) };
