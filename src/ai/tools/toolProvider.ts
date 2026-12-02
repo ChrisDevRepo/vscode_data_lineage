@@ -35,7 +35,6 @@ import type { z } from 'zod';
 import { ToolRegistry, type ToolCallContext } from '../tools/registry';
 import { TOOL_DEFS, type ToolName } from '../tools/toolDefs';
 import { readToolError, isConsentGateRejection, makeRejection, NoProjectLoadedError, buildNoProjectLoadedError } from '../support/toolErrorEnvelope';
-import { evaluateToolPhaseRule } from '../interaction/rules/toolPhaseRules';
 import { type TurnTokenBudget } from '../support/tokenBudget';
 import { buildLiveRun, type StoredRunReader } from '../session/runStore';
 import { presentRunRecall, presentScreenState } from './screenStatePresenter';
@@ -198,18 +197,6 @@ class ToolHandler implements ToolServices {
     }
     this.logger.error(`Tool ${toolName} failed unexpectedly`, err);
     return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.internalError, echo: { message: msg, tool: toolName } }, detail: { tool: toolName } }));
-  }
-
-  /**
-   * Mechanical phase guard: enforces the per-phase tool policy at the shared registry boundary, not
-   * just at the LM `tools[]` parameter.
-   *
-   * @returns Provider-neutral JSON text carrying an `off_policy` error when the tool is not allowed
-   *   in the current phase, else `null`.
-   */
-  public authorizeTool(toolName: ToolName, input: unknown): string | null {
-    const violation = evaluateToolPhaseRule(toolName, this.offeredTools());
-    return violation ? this.logAndReturn(toolName, violation, input) : null;
   }
 
   /** The tools a result's hints may name: the chat stage's. */
@@ -492,7 +479,7 @@ function requireServedSchema(name: ToolName, context?: ToolCallContext): z.ZodTy
 
 /**
  * Builds the shared lineage {@link ToolRegistry}, the single authoritative dispatch surface
- * (`invoke`) for names, handlers, ordering, authorization and labels. The runtime calls this
+ * (`invoke`) for names, handlers, ordering and labels. The runtime calls this
  * directly.
  *
  * @param getPanel - Accessor for the active webview panel (`present_result` posts to it).
@@ -538,8 +525,6 @@ export function buildAiToolRegistry(
       execute: async (input: unknown, context?: ToolCallContext) => {
         const invoke = async (): Promise<LineageToolOutput> => {
           host.signal?.throwIfAborted();
-          const offPolicy = handler.authorizeTool(def.name, input);
-          if (offPolicy) return offPolicy;
           const result = await execute(input, context);
           host.signal?.throwIfAborted();
           return result;

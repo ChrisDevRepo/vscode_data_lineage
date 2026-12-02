@@ -7,8 +7,6 @@ import { ASYMMETRIC_DEPTH_BOTH_ZERO } from '../../engine/shared/explorationDepth
  * Most codes live only where they are emitted.
  */
 export const REJECTION_CODES = {
-  /** Tool called outside the current phase's `toolPolicy` allow-list. */
-  offPolicy: 'off_policy',
   /** `start_exploration` while the session's exploration is already live (one-shot per turn). */
   alreadyStarted: 'already_started',
   /**

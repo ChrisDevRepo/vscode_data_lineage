@@ -23,7 +23,7 @@ type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closin
 /**
  * Stage `lineage_present_result` is called from, as classified by the caller. Drives stage-aware
  * wording in {@link PRESENT_REAL_ID_ROUTE}: `synthesis` never has `lineage_search_objects` on its
- * tool policy (`toolPolicy.ts`), so a hint naming it there is a guaranteed off-policy retry; only
+ * tool policy (`toolPolicy.ts`), so a hint naming it there is a guaranteed `unknown_tool` retry; only
  * `completed` exposes it.
  */
 export type PresentResultStage = 'synthesis' | 'completed';

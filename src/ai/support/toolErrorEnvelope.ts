@@ -199,12 +199,6 @@ export const ISSUES = {
     correction: BACKSLASH_REPAIR,
     texts: { counts: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'}: ${e.named}.`, hint: BACKSLASH_REPAIR } },
   },
-  [REJECTION_CODES.offPolicy]: {
-    category: 'stage',
-    label: 'tool not offered in this step',
-    correction: OFFERED_TOOLS,
-    text: (_p, _f, e) => `Tool ${e.tool} is not offered in this step.`,
-  },
   [REJECTION_CODES.alreadyStarted]: {
     category: 'protocol',
     label: 'an exploration is already running',
