@@ -212,8 +212,7 @@ class ToolHandler implements ToolServices {
    *   in the current phase, else `null`.
    */
   public authorizeTool(toolName: ToolName, input: unknown): string | null {
-    const stage = this.deriveLmStage(this.getSession());
-    const violation = evaluateToolPhaseRule(toolName, stage, this.offeredTools());
+    const violation = evaluateToolPhaseRule(toolName, this.offeredTools());
     return violation ? this.logAndReturn(toolName, violation, input) : null;
   }
 

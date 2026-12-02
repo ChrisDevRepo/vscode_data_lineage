@@ -121,6 +121,7 @@ export const ISSUES = {
   [REJECTION_CODES.offPolicy]: {
     category: 'stage',
     label: 'tool not offered in this step',
+    correction: 'Call one of the offered tools.',
   },
   [REJECTION_CODES.alreadyStarted]: {
     category: 'protocol',

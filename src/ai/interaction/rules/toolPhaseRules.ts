@@ -1,27 +1,6 @@
-import type { LmStage } from '../../tools/toolPolicy';
 import type { InteractionRuleResult } from '../types';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
-import { makeRejection } from '../../support/toolErrorEnvelope';
-
-function offPolicyHint(toolName: string, stage: LmStage): string {
-  if (stage.kind !== 'active') return 'Call one of the offered tools.';
-  switch (toolName) {
-    case 'lineage_search_objects':
-    case 'lineage_search_ddl':
-    case 'lineage_get_object_detail':
-    case 'lineage_get_scope_bundle':
-    case 'lineage_get_context':
-    case 'lineage_get_screen_state':
-    case 'lineage_detect_graph_patterns':
-      return 'Submit findings with lineage_submit_findings for the current focus: every open neighbor you do not prune is visited next, so the agenda is delivered explicitly - searching mid-hop is unnecessary.';
-    case 'lineage_start_exploration':
-      return 'Exploration is already in progress. Continue the agenda via lineage_submit_findings.';
-    case 'lineage_present_result':
-      return 'lineage_present_result is the synthesis-phase tool. Drain the agenda first; the engine emits the synthesis trigger when ready.';
-    default:
-      return 'Continue with lineage_submit_findings on the current focus node.';
-  }
-}
+import { ISSUES, makeRejection } from '../../support/toolErrorEnvelope';
 
 /**
  * Evaluates phase policy for a requested tool call.
@@ -30,13 +9,12 @@ function offPolicyHint(toolName: string, stage: LmStage): string {
  */
 export function evaluateToolPhaseRule(
   toolName: string,
-  stage: LmStage,
   allowed: ReadonlySet<string>,
 ): InteractionRuleResult {
   if (allowed.has(toolName)) return null;
   return makeRejection({
     code: REJECTION_CODES.offPolicy,
     reason: `Tool ${toolName} is not offered in this step.`,
-    hint: offPolicyHint(toolName, stage),
+    hint: ISSUES[REJECTION_CODES.offPolicy].correction,
   });
 }

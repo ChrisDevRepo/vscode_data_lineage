@@ -2423,13 +2423,13 @@ export class NavigationEngine {
       }) };
     }
     if (focusId !== this.currentFocusNodeId) {
-      const expected = this.currentFocusNodeId ?? '';
+      const { label, correction } = ISSUES[REJECTION_CODES.focusNodeIdMismatch];
       return { ok: false, error: makeRejection({
         code: REJECTION_CODES.focusNodeIdMismatch,
-        reason: `focus_node_id names \`${focusId}\`; the current object is \`${expected}\`.`,
-        hint: `Resend with focus_node_id \`${expected}\`.`,
+        reason: `/focus_node_id: ${label}.`,
+        hint: correction,
         issuePaths: ['focus_node_id'],
-        detail: { expected, got: focusId },
+        ...(this.currentFocusNodeId ? { detail: [{ path: 'focus_node_id', available_routes: [this.currentFocusNodeId] }] } : {}),
       }) };
     }
     return { ok: true, focusId };
