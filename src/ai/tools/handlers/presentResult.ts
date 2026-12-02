@@ -320,11 +320,11 @@ function unknownRemoveFaults(
   held: PresentResultInput | null | undefined,
   identifierCaseSensitive: boolean,
 ): ToolRejection[] {
-  const fault = (field: 'sections' | 'notes', ids: readonly string[], known: readonly string[], source: string, indexes: readonly number[]): ToolRejection => {
+  const fault = (field: 'sections' | 'notes', known: readonly string[], source: string, indexes: readonly number[]): ToolRejection => {
     const offered = [...new Set(known)];
     return makeRejection({
       code: REJECTION_CODES.validation,
-      reason: `${indexes.map(index => jsonPointer([field, String(index)])).join(', ')} remove a ${field === 'sections' ? 'label' : 'note'} the ${source} does not have: ${quoteIds(ids)}.`,
+      reason: `${indexes.map(index => jsonPointer([field, String(index)])).join(', ')} remove a ${field === 'sections' ? 'label' : 'note'} the ${source} does not have.`,
       hint: offered.length > 0 ? `Use a ${field === 'sections' ? 'label' : 'node_id'} from the ${source}: ${quoteIds(offered)}.` : undefined,
       issuePaths: indexes.map(index => `${field}.${index}`),
     });
@@ -336,11 +336,11 @@ function unknownRemoveFaults(
   ];
   const sections = unknownRemoveIndexes(sent.sections, retainableSections ?? undefined, held?.sections);
   if (sections.length > 0 && sources.length > 0) {
-    faults.push(fault('sections', sections.map(index => (sent.sections as Array<{ label: string }>)[index]!.label), sources.flatMap(([, list]) => list.map(sec => sec.label)), sources.map(([name]) => name).join(' or '), sections));
+    faults.push(fault('sections', sources.flatMap(([, list]) => list.map(sec => sec.label)), sources.map(([name]) => name).join(' or '), sections));
   }
   const notes = held ? unknownNoteRemoveIndexes(sent.notes, held.notes, identifierCaseSensitive) : [];
   if (notes.length > 0) {
-    faults.push(fault('notes', notes.map(index => (sent.notes as Array<{ node_id: string }>)[index]!.node_id), (held?.notes ?? []).map(note => note.node_id), 'held draft', notes));
+    faults.push(fault('notes', (held?.notes ?? []).map(note => note.node_id), 'held draft', notes));
   }
   return faults;
 }

@@ -45,6 +45,8 @@ const SCHEMA_CODES = ['type', 'json_text', 'unknown_key', 'never', 'missing', 'e
 type SchemaIssueCode = (typeof SCHEMA_CODES)[number];
 /** Route checks with a fault row of their own; their rejection keeps the shared registry code. */
 type RouteIssueCode = 'prune_question_conflict' | 'question_closed' | 'prune_column_conflict' | 'bad_return_target' | 'bad_caller_context' | 'question_not_neighbor' | 'prune_absent';
+/** Schema refinements with a fault row of their own (`params.code`); their rejection keeps the schema fault's code. */
+type RefinementIssueCode = 'repeated_node_id';
 
 const BACKEND_FAULT = {
   category: 'stage',
@@ -116,6 +118,12 @@ export const ISSUES = {
     category: 'value',
     label: 'breaks the rule of this field',
     correction: 'Send a value that meets that rule.',
+  },
+  repeated_node_id: {
+    category: 'value',
+    deletable: true,
+    label: 'node_id of an earlier entry',
+    correction: 'Send one entry per node_id.',
   },
   control_character: {
     category: 'value',
@@ -380,7 +388,7 @@ export const ISSUES = {
     label: 'both depth sides are 0',
     correction: 'Set at least one depth side above 0.',
   },
-} as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode, IssueText>;
+} as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode | RefinementIssueCode, IssueText>;
 
 /**
  * The one wording of an evidence id no captured SQL block carries: the fault line (feedback 1) and

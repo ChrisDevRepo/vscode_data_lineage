@@ -1113,22 +1113,15 @@ const NoteSchema = z.object({
  */
 function notesList<T extends z.ZodType<{ node_id: string; caption?: string }>>(item: T) {
   return z.array(item).superRefine((notes, ctx) => {
-    const captionByNode = new Map<string, string | undefined>();
+    const firstByNode = new Map<string, number>();
     for (const [index, note] of notes.entries()) {
-      if (!captionByNode.has(note.node_id)) {
-        captionByNode.set(note.node_id, note.caption);
+      const first = firstByNode.get(note.node_id);
+      if (first === undefined) {
+        firstByNode.set(note.node_id, index);
         continue;
       }
-      const first = captionByNode.get(note.node_id);
-      if (first === note.caption) continue;
-      const mixed = first === undefined || note.caption === undefined;
-      ctx.addIssue({
-        code: 'custom',
-        path: [index, mixed ? 'node_id' : 'caption'],
-        message: mixed
-          ? 'notes gives a node id both a caption and a remove entry — send one entry per node id.'
-          : `notes gives "${note.node_id}" more than one caption — send one caption per node id.`,
-      });
+      if (notes[first]!.caption === note.caption) continue;
+      ctx.addIssue({ code: 'custom', path: [index, 'node_id'], message: 'repeats the node_id of an earlier /notes entry', params: { code: 'repeated_node_id' } });
     }
   });
 }
