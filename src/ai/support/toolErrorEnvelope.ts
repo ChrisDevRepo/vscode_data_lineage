@@ -44,6 +44,7 @@ interface IssueText {
   readonly deletable?: true;
   /** Feedback 3's step, where one fixed action repairs the fault ({@link renderFeedbackSteps}). */
   readonly step?: string;
+  readonly texts?: FaultTexts;
 }
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
@@ -417,6 +418,7 @@ const controlCharacterExample = (pointer: string): string => `Example for ${poin
 
 export type IssueCode = keyof typeof ISSUES;
 const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
+const ROWS: Readonly<Record<IssueCode, IssueText>> = ISSUES;
 /** The codes of a fault only the served schema decides; every other code is a content check. */
 const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
 
@@ -444,6 +446,24 @@ const ToolErrorShape = z.object({
 
 /** One independently decidable fault of a rejection. */
 export type ToolError = z.infer<typeof ToolErrorShape>;
+
+/** What a check, the loaded model or the served schema states about a fault; never a sent value. */
+type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
+
+type FaultTemplate = (pointer: string, facts: FaultFacts, echo: Readonly<Record<string, string>>) => string;
+/** A row's texts per fault `variant`; `default` serves a fault without one. */
+type FaultTexts = Readonly<Record<string, { readonly reason?: FaultTemplate; readonly hint?: FaultTemplate }>>;
+
+/** One fault, shaped like a Zod 4 issue; `echo` holds a value its row text still repeats. */
+interface Fault {
+  readonly code: IssueCode;
+  readonly variant?: string;
+  readonly path?: readonly PropertyKey[];
+  readonly facts?: FaultFacts;
+  readonly echo?: Readonly<Record<string, string>>;
+  readonly stated?: true;
+  readonly typed?: false;
+}
 
 /** The one rejection shape: what was wrong (`reason`), how to repair it (`hint`), machine facts. */
 export interface ToolRejection {
@@ -581,33 +601,62 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
   return [...merged.values()];
 }
 
+const faultText = (fault: Fault, part: 'reason' | 'hint'): string | undefined =>
+  ROWS[fault.code].texts?.[fault.variant ?? 'default']?.[part]?.(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {});
+
+/** `pointer: text` per fault, one line per text its pointers share, or the text alone. */
+type ReasonGroup = 'lines' | 'shared' | 'plain';
+
+function renderReason(group: ReasonGroup, faults: readonly Fault[]): string {
+  const lines: Array<{ text: string; pointers: string[] }> = [];
+  for (const fault of faults) {
+    const text = faultText(fault, 'reason');
+    if (text === undefined) continue;
+    const pointer = group === 'plain' ? '' : jsonPointer(fault.path ?? []);
+    const shared = group === 'shared' ? lines.find(line => line.text === text) : undefined;
+    if (shared) shared.pointers.push(pointer);
+    else lines.push({ text, pointers: [pointer] });
+  }
+  return lines.map(({ text, pointers }) => [pointers.filter(Boolean).join(', '), text].filter(Boolean).join(': ')).join('\n');
+}
+
 /**
- * The one producer of a {@link ToolRejection}. Trims `reason` (default: the `code`) and throws when
- * it is empty: a rejection the model cannot read is indistinguishable from a silent hang, so an
- * empty-reason reject is unrepresentable. `errors` merge per path and code; a path outside the
- * dotted grammar becomes the call itself (`''`). `issuePaths` default to the error paths and keep
- * only dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a
- * record that forbids prose.
+ * The one producer of a {@link ToolRejection}. Reason and hint come from the `faults`' row texts
+ * unless given as text. Trims `reason` (default: the `code`) and throws when it is empty: a
+ * rejection the model cannot read is indistinguishable from a silent hang, so an empty-reason
+ * reject is unrepresentable. A located fault becomes an `errors` entry at its dotted path, or only
+ * an issue path when untyped. `errors` merge per path and code; a path outside the dotted grammar
+ * becomes the call itself (`''`). `issuePaths` default to the fault paths and keep only
+ * dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a record
+ * that forbids prose.
  */
 export function makeRejection(input: {
   code: string;
   reason?: string;
   hint?: string;
+  faults?: readonly Fault[];
+  reasonGroup?: ReasonGroup;
   detail?: unknown;
   issuePaths?: readonly string[];
   entryIds?: readonly string[];
   errors?: readonly ToolError[];
 }): ToolRejection {
-  const reason = (input.reason ?? input.code).trim();
+  const faults = input.faults ?? [];
+  const reason = (input.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : input.code)).trim();
   if (!reason) throw new Error('makeRejection: reason must not be empty');
-  const errors = mergeToolErrors((input.errors ?? []).map(error =>
+  const typed = faults.flatMap(({ code, path, facts, stated, typed: isTyped }) =>
+    (path && isTyped !== false ? [{ path: path.join('.'), code, ...facts, ...(stated ? { stated } : {}) }] : []));
+  const errors = mergeToolErrors([...(input.errors ?? []), ...typed].map(error =>
     (error.path === '' || ISSUE_PATH_GRAMMAR.test(error.path) ? error : { ...error, path: '' })));
-  const issuePaths = [...new Set(input.issuePaths ?? errors.map(error => error.path))]
+  const located = faults.flatMap(fault => (fault.path && fault.typed === false ? [fault.path.join('.')] : []));
+  const issuePaths = [...new Set(input.issuePaths ?? [...errors.map(error => error.path), ...located])]
     .filter((path) => ISSUE_PATH_GRAMMAR.test(path));
+  const hints = [...new Set(faults.flatMap(fault => faultText(fault, 'hint') ?? []))];
+  const hint = input.hint ?? (hints.length > 0 ? hints.join(' ') : undefined);
   return {
     code: input.code,
     reason,
-    ...(input.hint !== undefined ? { hint: input.hint } : {}),
+    ...(hint !== undefined ? { hint } : {}),
     ...(input.detail !== undefined ? { detail: input.detail } : {}),
     ...(issuePaths.length > 0 ? { issuePaths } : {}),
     ...(input.entryIds?.length ? { entryIds: [...input.entryIds] } : {}),
