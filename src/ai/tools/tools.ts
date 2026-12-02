@@ -536,7 +536,8 @@ export function getScopeBundle(
   const singleDepth = input.depth ?? 3;
 
   if (direction === 'bidirectional' && upstreamDepth === 0 && downstreamDepth === 0) {
-    return makeRejection({ fault: { code: REJECTION_CODES.asymmetricDepthBothZero, variant: 'bundle' }, issuePaths: ['upstream_depth', 'downstream_depth'] });
+    const code = REJECTION_CODES.asymmetricDepthBothZero;
+    return makeRejection({ code, faults: ['upstream_depth', 'downstream_depth'].map(field => ({ code, variant: 'scope' as const, path: [field], typed: false })) });
   }
 
   const walkGraph = activeFilter ? resolveBfsGraph(origin, false, buildBareGraph(visibleModel(model, activeFilter)), graph).bfsGraph! : graph;
@@ -690,7 +691,7 @@ function resolveGraphIds(model: DatabaseModel, raw: readonly string[], pointers:
   const nodeMap = getModelNodeMap(model);
   const resolved = raw.map(id => resolveModelNodeId(id, nodeMap, model.identifierCaseSensitive));
   const unknown = pointers.filter((_, index) => !resolved[index]);
-  if (unknown.length > 0) return makeRejection({ code: REJECTION_CODES.notFound, faults: unknown.map(pointer => ({ code: REJECTION_CODES.notFound, path: pointer.slice(1).split('/'), typed: false })), reasonGroup: 'shared' });
+  if (unknown.length > 0) return makeRejection({ code: REJECTION_CODES.notFound, faults: unknown.map(pointer => ({ code: REJECTION_CODES.notFound, path: pointer.slice(1).split('/'), typed: false })) });
   return resolved as string[];
 }
 

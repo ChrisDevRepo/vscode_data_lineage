@@ -262,7 +262,6 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
   return makeRejection({
     code: REJECTION_CODES.validation,
     faults: unknown.map(({ path }) => ({ code: REJECTION_CODES.validation, variant: path.startsWith('add_node_ids') ? 'unknown_add' : 'unknown_id', path: path.split('.'), typed: false })),
-    reasonGroup: 'shared',
     ...(checks.length > 0 ? { detail: checks } : {}),
   });
 }
@@ -815,7 +814,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           field: 'sections',
           messages: [
             `/sections or /notes: CT column-chain node(s) missing from final presentation: ${quoteIds(uncoveredCtNodes)}.`,
-            'For each one: add its id to a sections[].node_ids, or give it one grounded notes[] entry. Tables carry their column-chain columns, direct or indirect, even when they have no detail slot.',
+            'For each one: add the id to /sections/*/node_ids or to one grounded /notes entry. Tables carry their column-chain columns, direct or indirect, even when they have no detail slot.',
           ],
           repairFields: ['sections', 'notes'],
           paths: ['sections', 'notes'],

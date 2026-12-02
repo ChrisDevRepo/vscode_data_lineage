@@ -119,6 +119,12 @@ const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (
 /** The repair of a control character in a section body: the JSON escape and the indent. */
 const BACKSLASH_REPAIR = 'Write each backslash twice (\\text as \\\\text) and indent with spaces.';
 
+/** The fault of a depth with both sides closed, on the start depth and the scope depths. */
+const BOTH_DEPTH_SIDES = 'both depth sides are 0';
+
+/** The repair of an origin the loaded model lacks, shared by its table rows. */
+const ORIGIN_REPAIR = 'Resolve /origin with lineage_search_objects.';
+
 /** The sections exit of a column fault, shared by its table rows. */
 const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
 
@@ -147,13 +153,7 @@ export const ISSUES = {
   missing: {
     category: 'required',
     label: 'required field',
-    texts: {
-      section: { reason: (_p, f) => `required with verdict ${f.verdict}.`, hint: (_p, f) => `Send ${f.field}.` },
-      summary: {
-        reason: (_p, f) => `required${f.verdict ? ` with verdict ${f.verdict}` : ''}.`,
-        hint: 'Send summary: one sentence on what this node does to the data and hands on.',
-      },
-    },
+    texts: { verdict: (_p, f) => `required${f.verdict ? ` with verdict ${f.verdict}` : ''}.` },
   },
   enum: {
     category: 'value',
@@ -251,16 +251,16 @@ export const ISSUES = {
     label: 'not an object in the loaded model',
     text: { reason: NOT_IN_MODEL, hint: 'Call lineage_search_objects to find the exact object ID.' },
     texts: {
-      origin: { reason: NOT_IN_MODEL, hint: 'Call lineage_search_objects to resolve the canonical origin ID.' },
+      origin: { reason: NOT_IN_MODEL, hint: ORIGIN_REPAIR },
     },
   },
   [REJECTION_CODES.invalidRegex]: {
     category: 'value',
     label: 'pattern does not compile within the length and time limits',
     texts: {
-      too_long: { reason: (_p, f) => `Query exceeds maximum length of ${f.limit} characters.`, hint: 'Shorten the query.' },
+      too_long: { reason: (_p, f) => `Query exceeds maximum length of ${f.limit} characters.`, hint: 'Shorten /query.' },
       deadline: { reason: 'The isolated regex search did not finish before its execution deadline; no results were returned.', hint: 'Simplify the pattern or narrow the search filters.' },
-      not_compiled: { reason: 'The query is not a valid regular expression.', hint: (_p, f) => passThrough(f.hint) },
+      not_compiled: { reason: '/query is not a valid regular expression.', hint: (_p, f) => passThrough(f.hint) },
     },
   },
   [REJECTION_CODES.overDiscoveryBudget]: {
@@ -440,7 +440,7 @@ export const ISSUES = {
     category: 'reference',
     prose: true,
     label: 'column outside the approved scope',
-    correction: `column_flow names only in-scope objects. Drop the outside entry from upstream_columns, or set writes_to to null; use column_flow: [] if no entry remains. State the fact about the outside object ${SECTIONS_EXIT}`,
+    correction: `/column_flow names only in-scope objects. Drop the outside entry from /column_flow/*/upstream_columns, or set /column_flow/*/writes_to to null; use /column_flow: [] if no entry remains. State the fact about the outside object ${SECTIONS_EXIT}`,
     texts: {
       excluded: (_p, f) => `The object is out of scope (excluded ${f.axis === 'node_id' ? 'object' : f.axis}).`,
       out_of_direction: 'The object is out of scope (out of direction).',
@@ -586,7 +586,7 @@ export const ISSUES = {
     category: 'reference',
     fact: true,
     label: 'not an object in the loaded model',
-    text: { reason: NOT_IN_MODEL, hint: 'Verify the origin node id with lineage_search_objects first. Use the exact id it returns.' },
+    text: { reason: NOT_IN_MODEL, hint: ORIGIN_REPAIR },
   },
   [REJECTION_CODES.outOfScopeOrNotNeighbor]: {
     category: 'reference',
@@ -606,7 +606,7 @@ export const ISSUES = {
   [REJECTION_CODES.queryNotAName]: {
     category: 'value',
     label: 'punctuation only, which matches no name',
-    text: { reason: 'In substring mode the query is punctuation only; no object name contains it.', hint: `Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}` },
+    text: { reason: '/query is punctuation only; no object name contains it.', hint: `Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}` },
   },
   [REJECTION_CODES.queryTooShort]: {
     category: 'value',
@@ -645,12 +645,11 @@ export const ISSUES = {
   },
   [REJECTION_CODES.asymmetricDepthBothZero]: {
     category: 'value',
-    label: 'both depth sides are 0',
-    correction: 'Set at least one depth side above 0.',
-    texts: {
-      depth: { reason: 'Both sides of /depth are 0, so nothing would be traced.', hint: 'At least one side of /depth must not be 0.' },
-      bundle: { reason: '/upstream_depth and /downstream_depth are both 0, which would return only the origin node with no neighbors.', hint: 'Set at least one side above 0, or call lineage_get_object_detail for a single object.' },
-    },
+    label: 'both sides are 0',
+    correction: 'Set one side above 0.',
+    step: 'Give one side 1 or more levels, or -1 for the whole chain.',
+    text: { reason: BOTH_DEPTH_SIDES, hint: 'Set /depth/upstream/levels or /depth/downstream/levels above 0.' },
+    texts: { scope: BOTH_DEPTH_SIDES },
   },
 } as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode | RefinementIssueCode, IssueText>;
 
@@ -950,17 +949,17 @@ export const repairHint = (variant: VariantOf<typeof REJECTION_CODES.validation>
 export const joinRepair = (sentences: ReadonlyArray<Resend | undefined>): Resend => sentences.filter(Boolean).join(' ') as Resend;
 
 /**
- * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` as its message, its
+ * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` (else its label) as its message, its
  * hint where the variant states one on `params.hint`, and the row's code on `params.code`.
  */
-export const rowIssue = <C extends IssueCode>(code: C, variant: VariantOf<C>, path: readonly PropertyKey[] = [], facts: TextFacts = {}) => {
+export const rowIssue = <C extends IssueCode>(code: C, variant?: VariantOf<C>, path: readonly PropertyKey[] = [], facts: TextFacts = {}) => {
   const fault = { code, variant, path, facts };
   const hint = variantText(fault, 'hint');
   return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(hint === undefined ? {} : { hint }) } };
 };
 
-/** `pointer: text` per fault, one line per text its pointers share, or the text alone. */
-type ReasonGroup = 'lines' | 'shared' | 'plain';
+/** `p1, p2: text`, one line per distinct text and its pointers (`shared`), or the text alone. */
+type ReasonGroup = 'shared' | 'plain';
 /** The hints of the faults, each text once (`distinct`) or one per fault (`each`). */
 type HintGroup = 'distinct' | 'each';
 
@@ -970,7 +969,7 @@ function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]
     const text = faultText(fault, 'reason');
     if (text === undefined) continue;
     const pointer = group === 'plain' ? '' : jsonPointer(fault.path ?? []);
-    const shared = group === 'shared' ? lines.find(line => line.text === text) : undefined;
+    const shared = lines.find(line => line.text === text);
     if (shared) shared.pointers.push(pointer);
     else lines.push({ text, pointers: [pointer] });
   }
@@ -1044,7 +1043,7 @@ export function makeRejection<C extends IssueCode>(input: (
   const { group, held } = input;
   // Every variant of the input names its code: the `code`, the single `fault`'s, or the group's.
   const code = (group?.code ?? input.fault?.code ?? input.code) as string;
-  const reason = (group?.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : code)).trim();
+  const reason = (group?.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'shared', faults) : code)).trim();
   if (!reason) throw new Error('makeRejection: reason must not be empty');
   const typed = faults.flatMap(({ code, path, facts, stated, typed: isTyped }) =>
     (path && isTyped !== false ? [{ path: path.join('.'), code, ...facts, ...(stated ? { stated } : {}) }] : []));

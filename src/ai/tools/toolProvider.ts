@@ -450,7 +450,6 @@ class ToolHandler implements ToolServices {
         return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({
           code: REJECTION_CODES.outOfScopeOrNotNeighbor,
           faults: invalidAt.map(index => ({ code: REJECTION_CODES.outOfScopeOrNotNeighbor, path: ['ids', index], typed: false })),
-          reasonGroup: 'shared',
           detail: { invalid_ids: invalidIds, checks: [acceptedIds(`ids.${invalidAt[0]}`)].flatMap(check => check ?? []) },
         }), input);
       }

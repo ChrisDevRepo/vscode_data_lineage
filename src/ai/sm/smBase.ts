@@ -1827,7 +1827,7 @@ export class NavigationEngine {
   public init(params: NavigationInitParams): { ok: true; scopeSize: number; agendaSize: number; scopeSchemas: string[] } | ToolRejection {
     const depthIntent: DepthIntent = params.depthIntent;
     if (bothSidesClosed(depthIntent.upstream, depthIntent.downstream)) {
-      return startFault(REJECTION_CODES.asymmetricDepthBothZero, 'depth', { variant: 'depth' });
+      return makeRejection({ fault: { code: REJECTION_CODES.asymmetricDepthBothZero, path: ['depth'], typed: false } });
     }
     if (params.analysisMode === 'ct' && (!params.targetColumns || params.targetColumns.length === 0)) {
       return startFault(REJECTION_CODES.missingField, 'targetColumns', { variant: 'ct_columns' });
@@ -1859,7 +1859,6 @@ export class NavigationEngine {
       return makeRejection({
         code: REJECTION_CODES.unknownNodeIds,
         faults: issuePaths.map(path => ({ code: REJECTION_CODES.unknownNodeIds, path: [path], typed: false })),
-        reasonGroup: 'shared',
         detail: { unresolved_excludeNodeIds: excludeIds.unresolved, unresolved_passNodeIds: passIds.unresolved },
       });
     }

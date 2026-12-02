@@ -61,7 +61,10 @@ const DEPTH_DESCRIPTION =
   'Starting scope. A side the user leaves unnamed while naming the other is levels 0, exact; the complete chain is levels -1, exact; "direct" is levels 1, exact. With no stated depth, each named side is levels 3, approximate (both when none is named). Omit on a refine to keep the reviewed depth.';
 
 /** `lineage_start_exploration` depth, per-side levels in the {@link ScopeDepthSchema} encoding. */
-const StartDepthSelectionSchema = explorationDepthSelectionSchema(ScopeDepthSchema.describe('A count, -1 for the whole chain, or 0 to close this side permanently.'));
+const StartDepthSelectionSchema = explorationDepthSelectionSchema(
+  ScopeDepthSchema.describe('A count, -1 for the whole chain, or 0 to close this side permanently.'),
+  rowIssue(REJECTION_CODES.asymmetricDepthBothZero),
+);
 const StartDepthSchema = StartDepthSelectionSchema.nullish().describe(DEPTH_DESCRIPTION);
 
 const ANALYSIS_MODE_DESCRIPTION =
@@ -556,12 +559,12 @@ function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementC
     const unsent = kept.filter(field => value[field] === undefined || (typeof value[field] === 'string' && value[field].trim() === ''));
     if (fresh && (classification || unsent.length === kept.length)) {
       for (const field of unsent) {
-        ctx.addIssue(rowIssue('missing', 'section', [field], { verdict: value.verdict, field }));
+        ctx.addIssue(rowIssue('missing', 'verdict', [field], { verdict: value.verdict }));
       }
     }
   }
   if (summaryRequired && (value.summary === undefined || (typeof value.summary === 'string' && value.summary.trim() === ''))) {
-    ctx.addIssue(rowIssue('missing', 'summary', ['summary'], verdictSent ? { verdict: value.verdict } : {}));
+    ctx.addIssue(rowIssue('missing', 'verdict', ['summary'], verdictSent ? { verdict: value.verdict } : {}));
   }
 }
 

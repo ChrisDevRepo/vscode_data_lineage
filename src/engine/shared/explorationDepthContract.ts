@@ -55,20 +55,20 @@ export function directionFromDepth(depth: { upstream: DepthSideValue; downstream
 /**
  * Required starting depth for `lineage_start_exploration`, one verdict per side, with `levels` in
  * the given encoding. There is no "unstated" side and no backend default: every call carrying
- * `depth` names a level and an exactness for both `upstream` and `downstream`.
+ * `depth` names a level and an exactness for both `upstream` and `downstream`. `bothClosed` is the
+ * issue both sides at 0 raise: the approval card's own, a tool schema its rejection row's.
  */
-export const explorationDepthSelectionSchema = (levels: z.ZodType<number | 'all'>) => z.object({
+export const explorationDepthSelectionSchema = (levels: z.ZodType<number | 'all'>, bothClosed: { message: string; params: Record<string, unknown> }) => z.object({
   upstream: depthSideSchema(levels, 'Sources: levels reach the objects that feed the origin.'),
   downstream: depthSideSchema(levels, 'Consumers: levels reach the objects that read the origin.'),
 }).strict().superRefine((data, ctx) => {
   if (bothSidesClosed(data.upstream, data.downstream)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'Depth cannot be 0 in both directions.',
-      params: { code: ASYMMETRIC_DEPTH_BOTH_ZERO, hint: 'At least one side must not be 0; both 0 would create an empty scope.' },
-    });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, ...bothClosed });
   }
 });
 
 /** The approval card's depth: `levels` a count or `'all'` for the full chain. */
-export const ExplorationDepthSelectionSchema = explorationDepthSelectionSchema(z.union([z.number().int().min(0), z.literal('all')]));
+export const ExplorationDepthSelectionSchema = explorationDepthSelectionSchema(z.union([z.number().int().min(0), z.literal('all')]), {
+  message: 'Depth cannot be 0 in both directions.',
+  params: { code: ASYMMETRIC_DEPTH_BOTH_ZERO, hint: 'At least one side must not be 0; both 0 would create an empty scope.' },
+});
