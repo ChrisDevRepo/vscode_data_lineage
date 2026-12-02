@@ -395,11 +395,11 @@ export class ProviderModelPort implements ModelPort {
     let message = new AIMessageChunk({ content: '' });
     const sentMessages = system ? [new SystemMessage(system), ...history] : history;
     // Counted as the block budgets count (message text and call arguments), so the margin's ratio
-    // scales those counts to the provider's tokens.
-    const requestTokens = rawTokens(
-      sentMessages.map(countableText).join('\n')
-      + (structured ? JSON.stringify(structured) : tools.length > 0 ? JSON.stringify(tools) : ''),
-    );
+    // scales those counts to the provider's tokens. Each message is counted alone (a held text is
+    // encoded once, never again per request) plus one token per join; the session margin absorbs the
+    // few tokens a join can merge or split.
+    const requestTokens = sentMessages.reduce((sum, sent) => sum + rawTokens(countableText(sent)), Math.max(0, sentMessages.length - 1))
+      + (structured || tools.length > 0 ? rawTokens(JSON.stringify(structured ?? tools)) : 0);
     const fit = {
       maxInputTokens: this.budget.modelWindowTokens,
       estimatedInputTokens: Math.ceil(requestTokens * this.budget.tokenMargin.value),
