@@ -115,9 +115,9 @@ if (constantVersion < baselineVersion) {
 
 if (changes.length > 0 && baselineVersion === constantVersion) {
   console.error(
-    `FAIL  ${ASSET} changed structure since ${baselineLabel} but AI_TEMPLATE_SCHEMA_VERSION is still ${constantVersion}:\n` +
+    `FAIL  ${ASSET} removed or retyped a field since ${baselineLabel} but AI_TEMPLATE_SCHEMA_VERSION is still ${constantVersion}:\n` +
     `${formattedChanges}\n` +
-    `      Any added, removed, renamed or retyped template key or field needs a new version. A ${baselineLabel} ` +
+    `      Removing, renaming or retyping a template field needs a new version; adding or removing a whole template or adding a field does not. A ${baselineLabel} ` +
     `custom overlay would match this version, be accepted, and be read against a shape it\n` +
     `      no longer fits, with no warning and no fallback. Bump the constant in ${TYPES} and\n` +
     `      schemaVersion in ${ASSET}, then record the change in CHANGELOG.md.`,
@@ -134,4 +134,4 @@ if (baselineVersion !== constantVersion) {
   process.exit(0);
 }
 
-console.log(`PASS  ${ASSET} wording changed since ${baselineLabel}; template structure unchanged, schemaVersion ${assetVersion} stays.`);
+console.log(`PASS  ${ASSET} changed since ${baselineLabel}; no field removed or retyped, schemaVersion ${assetVersion} stays.`);

@@ -38,22 +38,23 @@ export function templateStructure(text) {
 }
 
 /**
- * Human-readable list of structural differences, one line per changed template or field.
+ * Structural differences that break a custom overlay and so need a `schemaVersion` bump, one line
+ * per removed or retyped field. A template added or removed, or a field added, is not listed: the
+ * runtime falls back to the built-in for an added template, warns on an unknown one, and reads a
+ * field the overlay lacks from the built-in.
  *
  * @param {Record<string, Record<string, string>>} before
  * @param {Record<string, Record<string, string>>} after
- * @returns {string[]} Empty when the structures are identical.
+ * @returns {string[]} Empty when no field was removed or retyped.
  */
 export function structureDiff(before, after) {
   const lines = [];
-  for (const key of new Set([...Object.keys(before), ...Object.keys(after)].sort())) {
-    if (!(key in before)) { lines.push(`+ ${key} (new template)`); continue; }
-    if (!(key in after)) { lines.push(`- ${key} (template removed)`); continue; }
+  for (const key of Object.keys(before).sort()) {
+    if (!(key in after)) continue;
     const b = before[key];
     const a = after[key];
-    for (const field of new Set([...Object.keys(b), ...Object.keys(a)].sort())) {
-      if (!(field in b)) lines.push(`+ ${key}.${field}: ${a[field]}`);
-      else if (!(field in a)) lines.push(`- ${key}.${field}: ${b[field]}`);
+    for (const field of Object.keys(b).sort()) {
+      if (!(field in a)) lines.push(`- ${key}.${field}: ${b[field]}`);
       else if (b[field] !== a[field]) lines.push(`~ ${key}.${field}: ${b[field]} → ${a[field]}`);
     }
   }
