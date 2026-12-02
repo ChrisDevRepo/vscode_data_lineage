@@ -76,24 +76,22 @@ FROM (SELECT TOP n * FROM [schema].[table]) AS [sample]
 
 ## Sampling
 
-Tables above the configured threshold are sampled. The clause is chosen from the
-object type in the loaded model and the `engine_edition`, before the query runs:
+Tables above the configured threshold are sampled. The clause depends on the
+object type and the `engine_edition`:
 
 - `TABLESAMPLE` is used only for a known disk-based table on an edition that
   supports it.
 - Views, external tables, memory-optimized tables, objects the model does not
   know, Fabric Data Warehouse and Azure Synapse dedicated pools read the first
-  `sampleSize` rows with a `TOP` derived table, because `TABLESAMPLE` is not
-  valid there. `TOP` takes the first rows the engine returns, not a random
-  sample.
+  `sampleSize` rows with a `TOP` derived table. `TOP` takes the first rows the
+  engine returns, not a random sample.
 - A failed query is reported as a failure; it is not retried as a full scan.
 
 With `TABLESAMPLE`, the target sample size is converted to a whole percent of
 the table: `ceil(sampleSize / rowCount * 100)`, at least 1 and at most 100. The
 sample is therefore approximate and can read more rows than `sampleSize`.
-Every sampled query also returns the number of rows it read, and NULL %,
-completeness and uniqueness are computed against that number. The "Sampled n%"
-label uses the same percent as the query.
+NULL %, completeness and uniqueness are computed against the rows read. The
+"Sampled n%" label uses the same percent as the query.
 
 ## Settings
 
