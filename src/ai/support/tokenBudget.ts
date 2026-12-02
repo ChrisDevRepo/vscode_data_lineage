@@ -9,7 +9,7 @@
  */
 import { DEFAULT_MAX_ROUNDS } from '../core/agentCore';
 import { REJECTION_CODES } from './rejectionCodes';
-import { makeRejection, type Fault, type ToolRejection } from './toolErrorEnvelope';
+import { makeRejection, type TextFault, type ToolRejection } from './toolErrorEnvelope';
 
 /**
  * Default node cap for discovery-phase catalog requests — overridden via VS Code
@@ -119,7 +119,7 @@ export const FALLBACK_WINDOW_TOKENS = 131_072;
  * @param requestedNodes - Nodes the request would load (e.g. BFS result size).
  * @param requestedDdlTokens - Tokens the request's DDL takes.
  * @param requestedDdlBytes - The same DDL's length, reported in the rejection's counts.
- * @param refusal - The refusal's variant of the over-budget row, and its echo.
+ * @param refusal - The refusal's variant of the over-budget row, and its text facts.
  * @param extra - Facts the caller adds to `detail` after the counts and limits.
  * @returns `null` when the request fits both caps; otherwise the rejection carrying counts and
  *   limits in `detail` and the AI-facing hint.
@@ -129,7 +129,7 @@ export function checkScopeTokens(
   requestedNodes: number,
   requestedDdlTokens: number,
   requestedDdlBytes: number,
-  refusal: Omit<Fault<typeof REJECTION_CODES.overDiscoveryBudget>, 'code'> = {},
+  refusal: Partial<Pick<TextFault<typeof REJECTION_CODES.overDiscoveryBudget>, 'variant' | 'facts'>> = {},
   extra: Readonly<Record<string, unknown>> = {},
 ): DiscoveryBudgetRejection | null {
   const { nodeCap, tokenBudget } = budget.discovery;
@@ -139,7 +139,7 @@ export function checkScopeTokens(
     limits: { node_cap: nodeCap, token_budget: tokenBudget },
     ...extra,
   };
-  return makeRejection({ fault: { ...refusal, code: REJECTION_CODES.overDiscoveryBudget }, detail }) as DiscoveryBudgetRejection;
+  return makeRejection({ fault: { facts: {}, ...refusal, code: REJECTION_CODES.overDiscoveryBudget, typed: false }, detail }) as DiscoveryBudgetRejection;
 }
 
 /**

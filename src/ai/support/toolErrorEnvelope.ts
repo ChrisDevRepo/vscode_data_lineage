@@ -84,7 +84,7 @@ export const UNKNOWN_ID_TEXT = {
 } as const;
 
 /** The reason of a section kept by label that the committed report has no body for. */
-const keepTexts = { reason: (_p: string, _f: TextFacts, e: Readonly<Record<string, string>>): string => `sections[] asks to keep text for ${e.labels}, which the committed report has no body for.` };
+const keepTexts = { reason: 'sections[] asks to keep text for a label the committed report has no body for.' };
 
 /** The texts of a `remove` entry the source has nothing to drop: what the entry is, and the key of the entries offered instead. */
 const removalTexts = (what: string, key: string): Variant => ({
@@ -107,11 +107,13 @@ const OFFERED_TOOLS = 'Call one of the offered tools.';
 /** The entry-detection repair of a structured-output rejection that states none of its own. */
 const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
 const NO_REPLY = 'The reply carried no text and no call.';
-const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fields}.`;
+const CALL_NOW: FaultTemplate = (_p, f) => `Call ${f.tool} now, with ${f.fields}.`;
 const ONE_PER_LABEL = 'Send one entry per section label.';
 /** The one resend rule of a held draft's keyed list, so no tool teaches a second merge contract. */
 const KEYED_RESEND = (field: string, key: string) => `${field}: resend only the entries you add or change, each under its held ${key}; a held entry left unnamed is kept as authored.`;
-const DUPLICATE_LABEL: FaultTemplate = (_p, _f, e) => `Duplicate section label "${e.label}" — each final label must map to exactly one section text`;
+const DUPLICATE_LABEL = 'Duplicate section label — each final label must map to exactly one section text';
+/** A whole text a producer wrote outside this table (a validator's messages, a gate's detail); absent states nothing. */
+const passThrough = (text: TextFacts['hint']): string | undefined => (text === undefined || text === null ? undefined : String(text));
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
 /** The repair of a control character in a section body: the JSON escape and the indent. */
@@ -146,9 +148,9 @@ export const ISSUES = {
     category: 'required',
     label: 'required field',
     texts: {
-      section: { reason: (_p, _f, e) => `required with verdict ${e.verdict}.`, hint: (_p, _f, e) => `Send ${e.field}.` },
+      section: { reason: (_p, f) => `required with verdict ${f.verdict}.`, hint: (_p, f) => `Send ${f.field}.` },
       summary: {
-        reason: (_p, _f, e) => `required${e.verdict ? ` with verdict ${e.verdict}` : ''}.`,
+        reason: (_p, f) => `required${f.verdict ? ` with verdict ${f.verdict}` : ''}.`,
         hint: 'Send summary: one sentence on what this node does to the data and hands on.',
       },
     },
@@ -172,12 +174,12 @@ export const ISSUES = {
       depth_pair: 'Provide both upstream_depth and downstream_depth.',
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
       angle_once: 'Each capture angle occurs once.',
-      node_id_control: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
+      node_id_control: { reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
       ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
       badge_label: 'badge_label must contain non-whitespace text',
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source; send upstream_columns as [].',
-      index_once: (_p, f, e) => `${f.entry} index ${e.index} is duplicated. Send each index once.`,
+      index_once: (_p, f) => `${f.entry} index is duplicated. Send each index once.`,
       patch_field: (_p, f) => `Repair patch named no authorized field; send at least one of: ${f.named}.`,
       duplicate_label: { reason: DUPLICATE_LABEL, hint: ONE_PER_LABEL },
       duplicate_label_held: {
@@ -197,7 +199,7 @@ export const ISSUES = {
     category: 'value',
     label: 'contains a control character',
     correction: BACKSLASH_REPAIR,
-    texts: { counts: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'}: ${e.named}.`, hint: BACKSLASH_REPAIR } },
+    texts: { counts: { reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'}: ${f.named}.`, hint: BACKSLASH_REPAIR } },
   },
   [REJECTION_CODES.alreadyStarted]: {
     category: 'protocol',
@@ -223,8 +225,8 @@ export const ISSUES = {
     label: 'read already answered in this step',
     correction: 'Answer from the result already in the conversation, or call a different read.',
     text: {
-      reason: (_p, _f, e) => `This call repeats an accepted ${e.tool} call; its result is already in the observations under callId ${e.callId}.`,
-      hint: (_p, _f, e) => (e.held ? `The held result for callId ${e.callId} is an error envelope (${e.heldCode}): ${e.held}` : 'Answer from it, or call a different tool.'),
+      reason: 'This call repeats an accepted call; its result is already in the observations.',
+      hint: (_p, f) => (f.held ? `The accepted result of that call is itself a rejection (${f.heldCode}): ${f.held}` : 'Answer from it, or call a different tool.'),
     },
   },
   [REJECTION_CODES.noRunMemory]: {
@@ -259,7 +261,7 @@ export const ISSUES = {
     texts: {
       too_long: { reason: (_p, f) => `Query exceeds maximum length of ${f.limit} characters.`, hint: 'Shorten the query.' },
       deadline: { reason: 'The isolated regex search did not finish before its execution deadline; no results were returned.', hint: 'Simplify the pattern or narrow the search filters.' },
-      not_compiled: { reason: 'The query is not a valid regular expression.', hint: (_p, _f, e) => e.hint },
+      not_compiled: { reason: 'The query is not a valid regular expression.', hint: (_p, f) => passThrough(f.hint) },
     },
   },
   [REJECTION_CODES.overDiscoveryBudget]: {
@@ -273,7 +275,7 @@ export const ISSUES = {
         hint: 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.',
       },
       class: { reason: OVER_BUDGET, hint: 'That class is too large to return in one response. Ask about specific objects with ids instead.' },
-      id: { reason: OVER_BUDGET, hint: (_p, _f, e) => `${e.id} alone exceeds the budget. Drop it from ids.` },
+      id: { reason: OVER_BUDGET, hint: (_p, f) => `${f.id} alone exceeds the budget. Drop it from ids.` },
     },
   },
   [REJECTION_CODES.overActiveScopeBudget]: {
@@ -288,7 +290,7 @@ export const ISSUES = {
     category: 'stage',
     label: 'waiting for the user decision on the card',
     text: {
-      reason: (_p, _f, e) => e.detail,
+      reason: (_p, f) => passThrough(f.detail),
       hint: (_p, f) => (f.refine ? 'Refine round — gate re-emitted. Wait for the user to Approve, Cancel, or Refine again.' : 'Tool paused — awaiting user confirmation before first hop. Hop context delivered for use after approval.')
         + (f.cleared ? ' mission_brief from the previous revision was not kept because the scope changed; send mission_brief to restate it.' : ''),
     },
@@ -397,8 +399,8 @@ export const ISSUES = {
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list, or send /column_flow as [] when this object carries no tracked column.',
     texts: {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
-      detached: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" links ${e.links}, which attach to no tracked endpoint [${f.tracked}].`,
-      disconnected: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" is disconnected from the tracked endpoints [${f.tracked}].`,
+      detached: 'attaches to no tracked column of this hop.',
+      disconnected: 'is disconnected from the tracked columns of this hop.',
     },
   },
   [REJECTION_CODES.contributorColNotOnSource]: {
@@ -480,7 +482,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.toolExecutionError]: {
     ...BACKEND_FAULT,
-    text: (_p, _f, e) => `${e.tool} failed inside the extension.`,
+    text: 'The tool failed inside the extension.',
     texts: {
       preview_refused: 'The graph view refused the preview.',
     },
@@ -492,7 +494,7 @@ export const ISSUES = {
     fact: 'checked',
     label: 'breaks the rule of this field',
     texts: {
-      messages: { reason: (_p, _f, e) => e.reason, hint: (_p, _f, e) => e.hint },
+      messages: { reason: (_p, f) => passThrough(f.reason), hint: (_p, f) => passThrough(f.hint) },
       unknown_id: UNKNOWN_ID_TEXT.reason,
       unknown_add: { reason: UNKNOWN_ID_TEXT.reason, hint: UNKNOWN_ID_TEXT.hint },
       keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
@@ -500,21 +502,21 @@ export const ISSUES = {
       remove_section: removalTexts('label', 'label'),
       remove_note: removalTexts('note', 'node_id'),
       textless_new: {
-        reason: (_p, _f, e) => `sections[] names label(s) not on file with no text: ${e.labels}.`,
-        hint: (_p, f, e) => `To fix: add text: under the offending label, or move its node_ids into an exact held label.${f.kept ? '' : ' Nothing from the rejected call was stored.'} ${e.repair}`,
+        reason: 'sections[] names label(s) not on file with no text.',
+        hint: (_p, f) => `To fix: add text: under the offending label, or move its node_ids into an exact held label.${f.kept ? '' : ' Nothing from the rejected call was stored.'} ${f.repair}`,
       },
       origin_missing: {
-        reason: (_p, _f, e) => `Closed-graph invariant failed: origin \`${e.origin}\` is missing from the result view.`,
+        reason: (_p, f) => `Closed-graph invariant failed: origin \`${f.origin}\` is missing from the result view.`,
         hint: 'Keep the starting node in the view; remove it from prune_node_ids.',
       },
       disconnected: {
-        reason: (_p, f, e) => `Closed-graph invariant failed: ${e.ids} ${f.count === 1 ? 'is' : 'are'} disconnected from origin \`${e.origin}\`.`,
-        hint: (_p, f, e) => (f.connecting
-          ? `Keep or add connecting ${f.connecting === 1 ? 'object' : 'objects'} ${e.connecting}, or adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.`
+        reason: (_p, f) => `Closed-graph invariant failed: ${f.ids} ${f.count === 1 ? 'is' : 'are'} disconnected from origin \`${f.origin}\`.`,
+        hint: (_p, f) => (f.connecting
+          ? `Keep or add connecting ${f.connecting === 1 ? 'object' : 'objects'} ${f.connectors}, or adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.`
           : 'Adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.'),
       },
-      not_in_ids: { reason: (_p, _f, e) => `${quoteIds([e.id])} is not in ids.`, hint: PREVIEW_HINT },
-      two_sections: { reason: (_p, f, e) => `${quoteIds([e.id])} is already in /sections/${f.section}; a node is in one section.`, hint: PREVIEW_HINT },
+      not_in_ids: { reason: (_p, f) => `${quoteIds([`${f.id}`])} is not in ids.`, hint: PREVIEW_HINT },
+      two_sections: { reason: (_p, f) => `${quoteIds([`${f.id}`])} is already in /sections/${f.section}; a node is in one section.`, hint: PREVIEW_HINT },
       // A held present_result draft's retry instruction, one sentence each ({@link repairHint}).
       held_leaf: { hint: 'Held from this call: every valid report field and the complete affected lists; only the offending text is replaceable.' },
       held_except: { hint: (_p, f) => `Held from this call: every field except ${f.named}.` },
@@ -534,7 +536,7 @@ export const ISSUES = {
       whole_list: { hint: (_p, f) => `${f.named}: a resend replaces the held list whole, so send every entry, corrected.` },
     },
   },
-  [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, text: (_p, _f, e) => `Findings arrived while the engine is in status '${e.status}', not 'awaiting_findings'.` },
+  [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, text: 'Findings arrived while the engine is not awaiting findings.' },
   [REJECTION_CODES.explorationComplete]: {
     category: 'stage',
     label: 'exploration complete',
@@ -545,7 +547,7 @@ export const ISSUES = {
     label: 'value carries tool-call notation',
     texts: {
       key: { reason: NOTATION_REASON, hint: 'Send each argument under its own field name, without the notation.' },
-      attached: { reason: NOTATION_REASON, hint: (p, _f, e) => `End \`${p}\` before the notation and send \`${e.attached}\` as its own argument.` },
+      attached: { reason: NOTATION_REASON, hint: p => `End \`${p}\` before the notation and send the argument after it under its own field name.` },
       value: { reason: NOTATION_REASON, hint: p => `Send \`${p}\` as its own value only, without the notation.` },
     },
   },
@@ -562,15 +564,15 @@ export const ISSUES = {
     texts: {
       missing: `missing ${STRUCTURED_OUTPUT_TOOL} tool call`,
       multiple: `multiple ${STRUCTURED_OUTPUT_TOOL} tool calls`,
-      fields: { reason: (_p, _f, e) => `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${e.reason}`, hint: (_p, _f, e) => e.hint },
+      fields: { reason: (_p, f) => `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${passThrough(f.reason)}`, hint: (_p, f) => passThrough(f.hint) },
     },
   },
   [REJECTION_CODES.extraCallNotEvaluated]: {
     category: 'protocol',
     label: 'not evaluated: one commit call per reply',
     text: {
-      reason: (_p, _f, e) => `Not evaluated: a reply carries one ${e.tool} call, and an earlier call in this reply was evaluated.`,
-      hint: (_p, _f, e) => `Send one ${e.tool} call per reply; the evaluated call's result is above.`,
+      reason: 'Not evaluated: a reply carries one call of this tool, and an earlier call in this reply was evaluated.',
+      hint: "Send one call of this tool per reply; the evaluated call's result is above.",
     },
   },
   [REJECTION_CODES.missingResultGraph]: {
@@ -659,34 +661,34 @@ export const ISSUES = {
 export const NOTICES = {
   absent_contributor: {
     texts: {
-      writes_to: (_p, _f, e) => `writes_to target "${e.node}" is absent from the loaded model.`,
-      upstream: (_p, _f, e) => `Upstream node "${e.node}" is absent from the loaded model.`,
+      writes_to: 'writes_to target is absent from the loaded model.',
+      upstream: 'Upstream node is absent from the loaded model.',
       caller: 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.',
-      neighbor: (_p, f, e) => `Upstream node "${e.node}" has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.`,
+      neighbor: (_p, f) => `Upstream node has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.`,
     },
   },
   prune_noop_visited: {
-    text: (_p, _f, e) => `\`${e.id}\` was already visited on an earlier hop and stays on the answer path.`,
+    text: 'already visited on an earlier hop; it stays on the answer path.',
     texts: {
-      origin: (_p, _f, e) => `\`${e.id}\` is the origin node and anchors the lineage; a prune cannot remove it.`,
+      origin: 'the origin; a prune cannot remove it.',
     },
   },
-  prune_noop_removed: { text: (_p, _f, e) => `\`${e.id}\` was already pruned on an earlier hop.` },
-  prune_noop_analyzed: { text: (_p, _f, e) => `\`${e.id}\` is already recorded as an analyzed node.` },
-  prune_noop_queued: { text: (_p, _f, e) => `\`${e.id}\` is already queued for a hop of its own; prune_neighbors does not pull queued work.` },
-  prune_noop_out_of_scope: { text: (_p, _f, e) => `\`${e.id}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.` },
+  prune_noop_removed: { text: 'already pruned on an earlier hop.' },
+  prune_noop_analyzed: { text: 'already recorded as analyzed.' },
+  prune_noop_queued: { text: 'queued for its own hop.' },
+  prune_noop_out_of_scope: { text: 'outside the approved scope and never loaded into the graph — there is nothing to prune.' },
   /** A prune the removal analysis refuses, per refusal; `support`: the cut disconnects visits. */
   prune_refused: {
     texts: {
-      origin: (_p, _f, e) => `\`${e.id}\`: not removed — the origin is never pruned.`,
-      'invalid-scope': (_p, _f, e) => `\`${e.id}\`: not removed — it is outside the approved scope, so there is nothing to prune.`,
-      'unknown-node': (_p, _f, e) => `\`${e.id}\`: not removed — it is not in the loaded model, so there is nothing to prune.`,
-      visited: (_p, _f, e) => `\`${e.id}\`: not removed — it was already visited on an earlier hop and is retained.`,
-      support: (_p, f, e) => `\`${e.id}\`: retained because removing it would disconnect previously visited analysis or saved column endpoints: ${f.visited}.`,
+      origin: 'not removed — the origin is never pruned.',
+      'invalid-scope': 'not removed — it is outside the approved scope, so there is nothing to prune.',
+      'unknown-node': 'not removed — it is not in the loaded model, so there is nothing to prune.',
+      visited: 'not removed — it was already visited on an earlier hop and is retained.',
+      support: (_p, f) => `retained because removing it would disconnect previously visited analysis or saved column endpoints: ${f.visited}.`,
     },
   },
   /** A prune vote another sender's kept route outvotes. */
-  prune_kept: { text: (_p, _f, e) => `\`${e.id}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.` },
+  prune_kept: { text: "prune_neighbors could not remove it — another sender's route still keeps it in the answer." },
 } as const satisfies Record<string, RowTexts>;
 export type NoticeCode = keyof typeof NOTICES;
 
@@ -748,9 +750,9 @@ export type ToolError = z.infer<typeof ToolErrorShape>;
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
 type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
 /** Facts only a text states ({@link routeText}, {@link TextFault}); never an `errors` entry. */
-type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers', string | number | boolean | null>>>;
+type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers' | 'tool' | 'fields' | 'verdict' | 'field' | 'heldCode' | 'held' | 'reason' | 'hint' | 'detail' | 'repair' | 'id' | 'ids' | 'connectors', string | number | boolean | null>>>;
 
-type FaultTemplate = (pointer: string, facts: TextFacts, echo: Readonly<Record<string, string>>) => string | undefined;
+type FaultTemplate = (pointer: string, facts: TextFacts) => string | undefined;
 /** The text of a reason or a hint: fixed, or a template over the fault's own facts. */
 type Text = string | FaultTemplate;
 /** One variant's texts: its reason alone, or its reason and hint. */
@@ -763,13 +765,12 @@ export type VariantOf<C extends IssueCode | NoticeCode> = {
   [K in C]: (typeof ISSUES & typeof NOTICES)[K] extends { texts: infer T } ? keyof T & string : never;
 }[C];
 
-/** One fault, shaped like a Zod 4 issue; `echo` holds a value its row text still repeats. */
+/** One fault, shaped like a Zod 4 issue. */
 export interface Fault<C extends IssueCode = IssueCode> {
   readonly code: C;
   readonly variant?: VariantOf<C>;
   readonly path?: readonly PropertyKey[];
   readonly facts?: FaultFacts;
-  readonly echo?: Readonly<Record<string, string>>;
   readonly stated?: true;
   readonly typed?: false;
 }
@@ -838,11 +839,10 @@ const RejectionShape = z.object({
  * Write-side builder for the one tool-execution failure envelope both LM lanes record when a
  * handler throws; the run ends on it. Owning it here keeps the graph-owned dispatch result
  * provider-neutral.
- * @param toolName - Canonical tool name whose handler threw.
  * @returns Generic JSON rejection safe to project into graph attempt state.
  */
-export function buildToolExecutionError(toolName: string): string {
-  return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError, echo: { tool: toolName } } }));
+export function buildToolExecutionError(): string {
+  return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError } }));
 }
 
 /**
@@ -913,13 +913,12 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
   return [...merged.values()];
 }
 
-/** What a text template reads of a fault: its code and variant, path, facts and echo. */
+/** What a text template reads of a fault: its code and variant, path and facts. */
 interface FaultRef {
   readonly code: IssueCode | NoticeCode;
   readonly variant?: string;
   readonly path?: readonly PropertyKey[];
   readonly facts?: FaultFacts & TextFacts;
-  readonly echo?: Readonly<Record<string, string>>;
 }
 
 /** The row of a fault or notice code. */
@@ -930,7 +929,7 @@ const variantText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefin
   const row = rowOf(fault.code);
   const variant = fault.variant ? row.texts?.[fault.variant] : row.text;
   const wording = typeof variant === 'object' ? variant[part] : part === 'reason' ? variant : undefined;
-  return typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {}) : wording;
+  return typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}) : wording;
 };
 
 /** The text of the fault's variant, else its row's label (reason) or correction (hint). */
@@ -957,8 +956,8 @@ export const joinRepair = (sentences: ReadonlyArray<Resend | undefined>): Resend
  * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` as its message, its
  * hint where the variant states one on `params.hint`, and the row's code on `params.code`.
  */
-export const rowIssue = <C extends IssueCode>(code: C, variant: VariantOf<C>, path: readonly PropertyKey[] = [], echo: Readonly<Record<string, string>> = {}, facts: TextFacts = {}) => {
-  const fault = { code, variant, path, echo, facts };
+export const rowIssue = <C extends IssueCode>(code: C, variant: VariantOf<C>, path: readonly PropertyKey[] = [], facts: TextFacts = {}) => {
+  const fault = { code, variant, path, facts };
   const hint = variantText(fault, 'hint');
   return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(hint === undefined ? {} : { hint }) } };
 };
@@ -2542,7 +2541,6 @@ export interface RouteText<K extends InvalidRouteKind | NoticeCode> {
   readonly kind: K;
   readonly variant?: VariantOf<RouteRow<K> & (IssueCode | NoticeCode)>;
   readonly facts?: TextFacts;
-  readonly echo?: Readonly<Record<string, string>>;
 }
 
 /** The reason a route check or ring notice states: its kind's row text ({@link ROUTE_ROW}). */
@@ -2556,11 +2554,11 @@ function routeCode(errors: readonly FatalRoute[]): string {
 }
 
 /**
- * Repair order for an `untracked_out_col` whose reason names detached links (path
+ * Repair order for an `untracked_out_col` whose links attach to no tracked column (path
  * `.upstream_columns`).
  */
 const DETACHED_LINK_DIRECTIVE =
-  'Attach each named tuple to a tracked column, or leave its entry out of /column_flow (send [] when none remains); do not invent a write.';
+  'Attach each link to a tracked column, or leave its entry out of /column_flow (send [] when none remains); do not invent a write.';
 
 /** Served kinds whose directive removes a list entry; the retry resends that failed list. */
 const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absent', 'question_not_neighbor', 'prune_question_conflict', 'prune_column_conflict']);
@@ -2858,11 +2856,11 @@ export function structuredFault(
   error: z.ZodError | undefined,
   input?: unknown,
   schema?: z.ZodType,
-): Fault<typeof REJECTION_CODES.invalidStructuredOutput> {
+): Fault<typeof REJECTION_CODES.invalidStructuredOutput> | TextFault<typeof REJECTION_CODES.invalidStructuredOutput> {
   const code = REJECTION_CODES.invalidStructuredOutput;
   if (!error) return { code, variant: 'missing' };
   const rejection = rejectionFromZodError(error, { code, input, schema });
-  return { code, variant: 'fields', echo: { reason: rejection.reason, hint: [...renderFaults(rejection, () => schema), rejection.hint].filter(Boolean).join('\n') } };
+  return { code, variant: 'fields', facts: { reason: rejection.reason, hint: [...renderFaults(rejection, () => schema), rejection.hint].filter(Boolean).join('\n') }, typed: false };
 }
 
 /** The correction a rejected entry-detection output is answered with: its reason, then its hint. */

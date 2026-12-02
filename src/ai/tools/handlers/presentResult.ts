@@ -215,7 +215,7 @@ function rawEvidenceRejection(input: unknown, sess: AiSession): ToolRejection | 
   const errors = mergedFaults(issuePaths, violations.flatMap(violation => violation.faults ?? []));
   const checks = violations.flatMap(violation => violation.checks ?? []);
   return makeRejection({
-    fault: { code: REJECTION_CODES.validation, variant: 'messages', echo: { reason: violations.flatMap(violation => violation.messages).join('\n') } },
+    fault: { code: REJECTION_CODES.validation, variant: 'messages', facts: { reason: violations.flatMap(violation => violation.messages).join('\n') }, typed: false },
     issuePaths,
     ...(errors ? { errors } : {}),
     ...(checks.length > 0 ? { detail: { checks } } : {}),
@@ -282,7 +282,6 @@ function callFaults(input: unknown, s: ToolServices, sess: AiSession, stage: Pre
  * offers the text route only when the served `sections` schema takes text (`textServed`).
  */
 function keepTextFault(
-  labels: readonly string[],
   committed: NonNullable<ResultGraph['sections']>,
   textServed: boolean,
   issuePaths: string[] = ['sections'],
@@ -293,7 +292,6 @@ function keepTextFault(
       code: REJECTION_CODES.validation,
       variant: textServed ? 'keep_text' : 'keep_label',
       facts: { committed: quoteIds(committed.map(sec => sec.label)) },
-      echo: { labels: quoteIds(labels) },
       typed: false,
     },
     issuePaths,
@@ -385,7 +383,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           ? unkeptSectionIndexes(rawSections, sectionBodyKeys(retainableSections, sess.presentResultRepairDraft.get()?.sections))
           : [];
         const unkeptFault = retainableSections && unkept.length > 0
-          ? [keepTextFault(unkept.map(index => (rawSections as Array<{ label: string }>)[index]!.label), retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
+          ? [keepTextFault(retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
           : [];
         const heldDraft = sess.presentResultRepairDraft.get();
         const rawNotes = typeof input === 'object' && input !== null ? (input as { notes?: unknown }).notes : undefined;
@@ -451,9 +449,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             fault: {
               code: REJECTION_CODES.validation,
               variant: 'textless_new',
-              facts: { kept: Boolean(repair) },
-              echo: {
-                labels: quoteIds(textlessNewLabels),
+              facts: {
+                kept: Boolean(repair),
                 repair: repair ?? presentResultRepairInstruction(fields,
                   (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, undefined, retainableSections !== null),
               },
@@ -586,7 +583,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         fault: {
           code: REJECTION_CODES.validation,
           variant: 'messages',
-          echo: { reason: violation.messages.join('\n'), ...(violation.hint ? { hint: violation.hint } : {}) },
+          facts: { reason: violation.messages.join('\n'), ...(violation.hint ? { hint: violation.hint } : {}) },
+          typed: false,
         },
         issuePaths: [...violation.paths],
         ...(violation.checks ? { detail: [...violation.checks] } : {}),
@@ -601,7 +599,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (resultGraph.originNodeId) {
         if (!resolvedNodeIds.includes(resultGraph.originNodeId)) {
           return rejectWithCallFaults(makeRejection({
-            fault: { code: REJECTION_CODES.validation, variant: 'origin_missing', path: ['prune_node_ids'], echo: { origin: resultGraph.originNodeId }, typed: false },
+            fault: { code: REJECTION_CODES.validation, variant: 'origin_missing', path: ['prune_node_ids'], facts: { origin: resultGraph.originNodeId }, typed: false },
             reasonGroup: 'plain',
           }));
         }
@@ -612,8 +610,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             fault: {
               code: REJECTION_CODES.validation,
               variant: 'disconnected',
-              facts: { count: disconnected.length, connecting: connecting.length },
-              echo: { ids: quoteIds(disconnected), origin: resultGraph.originNodeId, connecting: quoteIds(connecting) },
+              facts: { count: disconnected.length, connecting: connecting.length, ids: quoteIds(disconnected), origin: resultGraph.originNodeId, connectors: quoteIds(connecting) },
               typed: false,
             },
           }));
@@ -694,7 +691,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (retainableSections) {
         const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
         if (retained.unknownLabels.length > 0) {
-          return rejectWithCallFaults(keepTextFault(retained.unknownLabels, retainableSections, !leaves.sectionTextLeaves, ['sections'], resolvedNodeIds[0]));
+          return rejectWithCallFaults(keepTextFault(retainableSections, !leaves.sectionTextLeaves, ['sections'], resolvedNodeIds[0]));
         }
         const keptCount = retained.sections.length - (presentInput.sections ?? []).filter(sec => typeof sec.text === 'string' && sec.text.trim().length > 0).length;
         if (keptCount > 0) {

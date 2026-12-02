@@ -313,10 +313,9 @@ export class ColumnTracer {
       { node: edge.from_node, col: edge.from_col },
       { node: edge.to_node, col: edge.to_col },
     ]);
-    const anchors = new Map((incomingRefs ?? committedRefs)
-      .map(ref => [endpointKey(ref.node, ref.col), `${resolveModelNodeId(ref.node, nodeMap, model.identifierCaseSensitive) ?? ref.node}.${ref.col}`]));
+    const anchors = new Set((incomingRefs ?? committedRefs).map(ref => endpointKey(ref.node, ref.col)));
     if (incomingRefs === undefined && committedRefs.length === 0) {
-      for (const col of this.aspect.active_columns) anchors.set(endpointKey(focusId, col), `${focusId}.${col}`);
+      for (const col of this.aspect.active_columns) anchors.add(endpointKey(focusId, col));
     }
 
     for (let entryIndex = 0; entryIndex < columnFlow.length; entryIndex++) {
@@ -360,7 +359,7 @@ export class ColumnTracer {
       const toNodeId = resolvedTarget?.attributionTo ?? null;
       const toNodeObj = toNodeId ? nodeMap.get(toNodeId) : null;
       if (entry.writes_to && !toNodeObj) {
-        invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: entry.writes_to.node, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: 'writes_to', echo: { node: entry.writes_to.node } }));
+        invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: entry.writes_to.node, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: 'writes_to' }));
         continue;
       }
       const verbs = new Set<string>();
@@ -407,7 +406,7 @@ export class ColumnTracer {
         const neighborId = resolveModelNodeId(cont.node, nodeMap, model.identifierCaseSensitive);
         const neighbor = neighborId ? nodeMap.get(neighborId) : null;
         if (!neighbor) {
-          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: cont.node, path: `${at}.node`, variant: 'upstream', echo: { node: cont.node } }));
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: cont.node, path: `${at}.node`, variant: 'upstream' }));
           continue;
         }
 
@@ -463,7 +462,7 @@ export class ColumnTracer {
         // Adjacency is judged last so a nonexistent column or a literal keeps its own refusal
         // wherever the object sits.
         if (contributorIds && neighbor.id !== focusId && !contributorIds.has(neighbor.id)) {
-          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: neighbor.id, path: `${at}.node`, variant: 'neighbor', facts: { focus: focusId }, echo: { node: cont.node } }));
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: neighbor.id, path: `${at}.node`, variant: 'neighbor', facts: { focus: focusId } }));
           continue;
         }
 
@@ -524,8 +523,6 @@ export class ColumnTracer {
         id: focusId,
         path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
         variant: detached.length > 0 ? 'detached' : 'disconnected',
-        facts: { entry: callIndex(entryIndex), tracked: [...anchors.values()].join(', ') },
-        echo: { out_col: columnFlow[entryIndex].out_col, links: [...new Set(detached.map(edge => `${edge.from_node}.${edge.from_col} -> ${edge.to_node}.${edge.to_col}`))].join(', ') },
         available_columns: [...this.aspect.active_columns],
       }));
     };

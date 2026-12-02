@@ -227,7 +227,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
           proposalRevision,
         });
         return s.logAndReturn('lineage_start_exploration', makeRejection({
-          fault: { code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange }, echo: { detail: gate.detail }, typed: false },
+          fault: { code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange, detail: gate.detail }, typed: false },
           detail: gate,
         }), loggedInput);
       }

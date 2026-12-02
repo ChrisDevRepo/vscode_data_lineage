@@ -355,7 +355,7 @@ function controlCharacterCheck(allowed: string, accepted?: (char: string) => rea
     // checks still run, so one rejection names every fault. `addIssue` always sets `continue`, and an
     // explicit `false` skips even the checks that opt in to run after a fault (`superRefineAll`).
     const [code, variant] = accepted ? ['invalid', 'node_id_control'] as const : ['control_character', 'counts'] as const;
-    ctx.issues.push({ ...rowIssue(code, variant, [], { named: named.join('; ') }, { count: offenders.length }), input: text });
+    ctx.issues.push({ ...rowIssue(code, variant, [], { named: named.join('; '), count: offenders.length }), input: text });
   };
 }
 
@@ -683,7 +683,7 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
   const admitted = new Set(sources);
   const node = ModelNodeIdSchema.refine(
     value => admitted.has(value),
-    offered.length ? rowIssue('invalid', 'column_source', [], {}, { offered: offered.map(id => JSON.stringify(id)).join(', ') }) : rowIssue('invalid', 'no_column_source'),
+    offered.length ? rowIssue('invalid', 'column_source', [], { offered: offered.map(id => JSON.stringify(id)).join(', ') }) : rowIssue('invalid', 'no_column_source'),
   );
   return offered.length ? node.meta({ enum: [...offered] }) : node;
 }
@@ -1009,7 +1009,7 @@ function rejectDuplicateSectionLabels(variant: 'duplicate_label' | 'duplicate_la
       if (typeof label !== 'string') continue;
       const key = normalizePresentSectionLabel(label);
       if (seen.has(key)) {
-        ctx.addIssue(rowIssue('invalid', variant, [index, 'label'], { label }));
+        ctx.addIssue(rowIssue('invalid', variant, [index, 'label']));
       } else {
         seen.add(key);
       }
@@ -1286,7 +1286,7 @@ function indexedLeafList<T extends z.ZodType<{ index: number }>>(entries: readon
     const seen = new Set<number>();
     for (const [entryIndex, entry] of items.entries()) {
       if (seen.has(entry.index)) {
-        ctx.addIssue(rowIssue('invalid', 'index_once', [entryIndex, 'index'], { index: String(entry.index) }, { entry: kind }));
+        ctx.addIssue(rowIssue('invalid', 'index_once', [entryIndex, 'index'], { entry: kind }));
       }
       seen.add(entry.index);
     }
@@ -1386,7 +1386,7 @@ export function presentResultRepairPatchSchemaForFields(
       key => (data as Record<string, unknown>)[key] !== undefined,
     );
     if (touchesAuthorizedField) return;
-    for (const key of keys) ctx.addIssue(rowIssue('invalid', 'patch_field', [key], {}, { named: keys.join(', ') }));
+    for (const key of keys) ctx.addIssue(rowIssue('invalid', 'patch_field', [key], { named: keys.join(', ') }));
   });
   const schema = strict as z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>>;
   repairPatchSchemaCache.set(cacheKey, schema);

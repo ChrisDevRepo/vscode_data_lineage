@@ -513,7 +513,7 @@ function presentRecalledIds(
   const page = (count: number) => admitRecall(
     input,
     { ...head, objects: rest.slice(0, count), ...(count < rest.length ? { next_cursor: idsCursor(ids, offset + count) } : {}) },
-    { variant: 'id', echo: { id: String(rest[0].id) } },
+    { variant: 'id', facts: { id: String(rest[0].id) } },
   );
   let served = page(1);
   for (let count = 2; count <= rest.length && !('code' in served); count += 1) {

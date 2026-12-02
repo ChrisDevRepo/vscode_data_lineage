@@ -1332,7 +1332,7 @@ export function validatePresentResult(
     const rejectionWith = (repair = repairInstruction): ToolRejection => {
       const hint = [faultHint, repair].filter(Boolean).join(' ');
       return makeRejection({
-        fault: { code: REJECTION_CODES.validation, variant: 'messages', echo: { reason: errors.join('\n'), ...(hint ? { hint } : {}) } },
+        fault: { code: REJECTION_CODES.validation, variant: 'messages', facts: { reason: errors.join('\n'), ...(hint ? { hint } : {}) }, typed: false },
         issuePaths: [...issuePaths],
         entryIds: [...new Set([...pathEntryIds.values()].flat())],
         ...(typedFaults ? { errors: typedFaults } : {}),

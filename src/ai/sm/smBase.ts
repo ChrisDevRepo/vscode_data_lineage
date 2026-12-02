@@ -2311,7 +2311,7 @@ export class NavigationEngine {
       return makeRejection({ fault: { code: REJECTION_CODES.explorationComplete }, detail: { next_action: 'present_result' } });
     }
     if (this._status !== 'awaiting_findings') {
-      return makeRejection({ fault: { code: REJECTION_CODES.invalidStatus, echo: { status: this._status } }, detail: { current_status: this._status } });
+      return makeRejection({ fault: { code: REJECTION_CODES.invalidStatus }, detail: { current_status: this._status } });
     }
 
     const merged = this.applyHeldContent(params);
@@ -2476,7 +2476,7 @@ export class NavigationEngine {
         if (border.kind === 'excluded' || border.kind === 'out_of_direction'
           || depthBreach !== null) {
           outOfScopePruneIds.add(target.resolved);
-          invalidRoutes.push(routeFault({ kind: 'prune_noop_out_of_scope', id: target.resolved, path: target.path, echo: { id: target.resolved } }));
+          invalidRoutes.push(routeFault({ kind: 'prune_noop_out_of_scope', id: target.resolved, path: target.path }));
         }
       }
       const actionPolicy = evaluateCurrentHopActionPolicy({
@@ -3001,14 +3001,14 @@ export class NavigationEngine {
       if (pruneVoters.length < voters.length) {
         if (pruneVoters.length > 0) {
           this.log('debug', `[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
-          this.memory.recordRejection(nodeId, routeText({ kind: 'prune_kept', echo: { id: nodeId } }), this.hopCount);
+          this.memory.recordRejection(nodeId, routeText({ kind: 'prune_kept' }), this.hopCount);
         }
         continue;
       }
       ready.push({ nodeId, voters });
     }
     const retain = (nodeId: string, analysis: RemovalAnalysis): void => {
-      this.memory.recordRejection(nodeId, routeText({ kind: 'prune_refused', variant: analysis.rejection ?? 'support', facts: { visited: analysis.disconnectedVisited.join(', ') }, echo: { id: nodeId } }), this.hopCount);
+      this.memory.recordRejection(nodeId, routeText({ kind: 'prune_refused', variant: analysis.rejection ?? 'support', facts: { visited: analysis.disconnectedVisited.join(', ') } }), this.hopCount);
       this.log('debug', `[Prune] reject id=${nodeId} reason=${analysis.rejection ?? 'visited_support'} count=${analysis.disconnectedVisited.length}`);
       // A refused prune leaves the object in scope: it is routed like any other kept neighbour
       // (visit-once and scope checks stay in enqueueHop); in CT it names no question, so it is a

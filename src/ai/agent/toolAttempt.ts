@@ -860,7 +860,7 @@ async function dispatchRegistryTool(
     const diagnostic = sanitizeProviderErrorDiagnostic(error, input.phase);
     input.errorLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} class=${diagnostic.name}`);
     input.debugLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} callId=${safeCallId(call.callId)} ${formatProviderErrorDiagnostic(diagnostic)}`);
-    return { resultText: buildToolExecutionError(call.toolName), cancelled: false, failed: true };
+    return { resultText: buildToolExecutionError(), cancelled: false, failed: true };
   }
 }
 
@@ -927,7 +927,7 @@ function emitSynthesizedRejection(
   spec: SynthesizedRejectionSpec,
   alreadyRead?: readonly string[],
 ): SynthesizedRejectionMessages {
-  const built = makeRejection({ fault: { code: spec.code, variant: spec.variant, echo: { tool: spec.toolName, ...(spec.fields === undefined ? {} : { fields: spec.fields }) } } });
+  const built = makeRejection({ fault: { code: spec.code, variant: spec.variant, facts: { tool: spec.toolName, ...(spec.fields === undefined ? {} : { fields: spec.fields }) }, typed: false } });
   const rejection: ToolAttemptRejection = { callId: '', toolName: spec.toolName, code: built.code, reason: built.reason, hint: built.hint };
   rejections.push(rejection);
   input.debugLog?.(
@@ -1063,7 +1063,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
         closedByCallId: evaluatedCallId,
         rejection: makeRejection({
           code: REJECTION_CODES.extraCallNotEvaluated,
-          faults: [{ code: REJECTION_CODES.extraCallNotEvaluated, echo: { tool: call.toolName } }],
+          faults: [{ code: REJECTION_CODES.extraCallNotEvaluated }],
           detail: { evaluatedCallId },
         }),
       }, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
@@ -1118,7 +1118,8 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
           code: REJECTION_CODES.duplicateRead,
           faults: [{
             code: REJECTION_CODES.duplicateRead,
-            echo: { tool: call.toolName, callId: reused.callId, ...(held ? { heldCode: held.code, held: [held.reason, held.hint].filter(Boolean).join(' ') } : {}) },
+            facts: held ? { heldCode: held.code, held: [held.reason, held.hint].filter(Boolean).join(' ') } : {},
+            typed: false,
           }],
           detail: { acceptedCallId: reused.callId },
         })), calls, observations, rejections, input.traceSyntheticRejection, input.priorState);

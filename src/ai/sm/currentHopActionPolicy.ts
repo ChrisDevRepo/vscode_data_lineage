@@ -53,7 +53,7 @@ export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInpu
           : input.notedIds.has(id) ? 'prune_noop_analyzed'
             : input.agendaIds.has(id) ? 'prune_noop_queued' : undefined;
     const variant = id === input.originId ? 'origin' : undefined;
-    if (kind) notices.push(routeFault({ kind, id, path: target.path, variant, echo: { id } }));
+    if (kind) notices.push(routeFault({ kind, id, path: target.path, variant }));
     else acceptedPruneIds.push(id);
   }
 

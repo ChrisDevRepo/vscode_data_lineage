@@ -49,7 +49,7 @@ import {
   StructuredOutputError,
   type StructuredOutputErrorCode,
 } from '../providers/structuredOutput';
-import { makeRejection, structuredFault, type Fault } from '../support/toolErrorEnvelope';
+import { makeRejection, structuredFault, type Fault, type TextFault } from '../support/toolErrorEnvelope';
 
 /** One tool offered on a generation, in the OpenAI function form every chat model takes. */
 export interface ChatTool {
@@ -669,7 +669,7 @@ function rejectedCall(code: typeof REJECTION_CODES.unknownTool | typeof REJECTIO
 }
 
 /** The failure of a structured-output generation: the reason and repair its fault's row states. */
-function structuredError(fault: Fault<StructuredOutputErrorCode>): StructuredOutputError {
+function structuredError(fault: Fault<StructuredOutputErrorCode> | TextFault<StructuredOutputErrorCode>): StructuredOutputError {
   const { reason, hint } = makeRejection({ fault });
   return new StructuredOutputError(reason, fault.code, hint!);
 }

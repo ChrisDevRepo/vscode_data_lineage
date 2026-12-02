@@ -48,8 +48,8 @@ function notationIn(text: string): Notation | undefined {
 }
 
 /**
- * The fault of one argument name (`inKey`) or text value that carries notation: a value's repair
- * names the argument attached after its text, if any.
+ * The fault of one argument name (`inKey`) or text value that carries notation: a value with an
+ * argument attached after its text takes the `attached` variant.
  */
 function notationFault(path: readonly PropertyKey[], text: string, notation: Notation, inKey: boolean): TextFault<typeof REJECTION_CODES.toolCallNotation> {
   const attached = inKey || text.slice(0, notation.pattern.exec(text)!.index).trim() === '' ? undefined : notation.attached.exec(text)?.[1];
@@ -59,7 +59,6 @@ function notationFault(path: readonly PropertyKey[], text: string, notation: Not
     path,
     facts: { markers: notation.markers },
     typed: false,
-    ...(attached ? { echo: { attached } } : {}),
   };
 }
 

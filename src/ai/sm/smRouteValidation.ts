@@ -18,8 +18,8 @@ export function isFatalRoute(route: InvalidRoute): route is FatalRoute {
 }
 
 /** A route check's fault whose reason is its kind's row text for `variant` ({@link routeText}). */
-export const routeFault = <K extends InvalidRouteKind>({ variant, facts, echo, ...route }: Omit<InvalidRoute, 'reason' | 'kind'> & RouteText<K>): InvalidRoute =>
-  ({ ...route, reason: routeText({ kind: route.kind, variant, facts, echo }) });
+export const routeFault = <K extends InvalidRouteKind>({ variant, facts, ...route }: Omit<InvalidRoute, 'reason' | 'kind'> & RouteText<K>): InvalidRoute =>
+  ({ ...route, reason: routeText({ kind: route.kind, variant, facts }) });
 
 /**
  * Builds the content/action rejection envelope after nonfatal notices were removed, from the route

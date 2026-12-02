@@ -174,7 +174,7 @@ export function getContext(
 
 /** The `invalid_regex` rejection of both regex searches; `hint` is the repair of a pattern that does not compile. */
 const invalidQuery = (variant: 'too_long' | 'deadline' | 'not_compiled', hint?: string): ToolRejection => makeRejection({
-  fault: { code: REJECTION_CODES.invalidRegex, variant, path: ['query'], facts: { limit: REGEX_MAX_LENGTH }, ...(hint ? { echo: { hint } } : {}), typed: false },
+  fault: { code: REJECTION_CODES.invalidRegex, variant, path: ['query'], facts: { limit: REGEX_MAX_LENGTH, ...(hint ? { hint } : {}) }, typed: false },
   reasonGroup: 'plain',
 });
 
@@ -783,8 +783,7 @@ export function getGraphPreviewScope(model: DatabaseModel, activeFilter: Seriali
         code: REJECTION_CODES.validation,
         variant: section === undefined ? 'not_in_ids' : 'two_sections',
         path: path.slice(1).split('/'),
-        facts: { section },
-        echo: { id },
+        facts: { section, id },
         typed: false,
       })),
       detail: { ids: [...new Set(faults.map(fault => fault.id))] },
