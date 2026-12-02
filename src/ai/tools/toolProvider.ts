@@ -189,14 +189,13 @@ class ToolHandler implements ToolServices {
   }
 
   public toolError(toolName: string, err: unknown): string {
-    const msg = err instanceof Error ? err.message : String(err);
     const noProject = err instanceof NoProjectLoadedError;
     if (noProject) {
       this.logger.info(`Tool ${toolName} ran with no project loaded`);
       return buildNoProjectLoadedError();
     }
     this.logger.error(`Tool ${toolName} failed unexpectedly`, err);
-    return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.internalError, echo: { message: msg, tool: toolName } }, detail: { tool: toolName } }));
+    return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.internalError }, detail: { tool: toolName } }));
   }
 
   /** The tools a result's hints may name: the chat stage's. */

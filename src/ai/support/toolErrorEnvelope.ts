@@ -485,8 +485,8 @@ export const ISSUES = {
       preview_refused: 'The graph view refused the preview.',
     },
   },
-  [REJECTION_CODES.internalError]: { ...BACKEND_FAULT, text: (_p, _f, e) => e.message || `Unexpected internal error running ${e.tool}.` },
-  [REJECTION_CODES.engineCrash]: { ...BACKEND_FAULT, text: (_p, _f, e) => e.message || 'The engine failed while applying findings.' },
+  [REJECTION_CODES.internalError]: { ...BACKEND_FAULT, text: 'Internal error.' },
+  [REJECTION_CODES.engineCrash]: { ...BACKEND_FAULT, text: 'The engine failed while applying findings.' },
   [REJECTION_CODES.validation]: {
     category: 'value',
     fact: 'checked',

@@ -2594,8 +2594,7 @@ export class NavigationEngine {
     } catch (err: unknown) {
       this.log('error', '[Engine] Exception in submitFindings', err);
       this._status = 'error';
-      const message = err instanceof Error ? err.message : String(err);
-      return makeRejection({ fault: { code: REJECTION_CODES.engineCrash, echo: { message } } });
+      return makeRejection({ fault: { code: REJECTION_CODES.engineCrash } });
     }
   }
 
