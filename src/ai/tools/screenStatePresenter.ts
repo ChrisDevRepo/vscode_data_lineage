@@ -512,7 +512,7 @@ function presentRecalledIds(
 export function presentRunRecall(input: RunRecallInput): Record<string, unknown> | ToolRejection {
   const run = resolveAppliedRun(input);
   if (!run) {
-    return rejectionWithEstimate(input.budget, makeRejection({ fault: { code: REJECTION_CODES.noRunMemory, variant: input.hasPendingProposal ? 'pending' : 'default' } }));
+    return rejectionWithEstimate(input.budget, makeRejection({ fault: { code: REJECTION_CODES.noRunMemory, variant: input.hasPendingProposal ? 'pending' : undefined } }));
   }
   const start = recallStart(input);
   if (typeof start !== 'number') return start;
