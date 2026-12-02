@@ -2456,9 +2456,10 @@ function issueOwnedRepairHint(error: z.ZodError): string | undefined {
 }
 
 /**
- * The fault row of each fatal route kind: its own, or the registry code it is named by. The row's
- * `correction` is the kind's verb-led repair order in the hint ({@link routeDirectives}), its texts
- * the check's reasons ({@link routeText}), its `wire` the rejection's code ({@link routeCode}).
+ * The registry code of each fatal route kind a registry code names; any other kind is its own row
+ * ({@link routeRow}). The row's `correction` is the kind's verb-led repair order in the hint
+ * ({@link routeDirectives}), its texts the check's reasons ({@link routeText}), its `wire` the
+ * rejection's code ({@link routeCode}).
  */
 export const ROUTE_ROW = {
   bad_out_col: REJECTION_CODES.outColNotOnNode,
@@ -2468,14 +2469,11 @@ export const ROUTE_ROW = {
   bad_writes_to_target: REJECTION_CODES.writesToNamesReader,
   pruned_contributor: REJECTION_CODES.prunedContributor,
   column_out_of_scope: REJECTION_CODES.columnOutOfScope,
-  bad_return_target: 'bad_return_target',
-  bad_caller_context: 'bad_caller_context',
-  prune_absent: 'prune_absent',
-  question_not_neighbor: 'question_not_neighbor',
-  prune_question_conflict: 'prune_question_conflict',
-  prune_column_conflict: 'prune_column_conflict',
-  question_closed: 'question_closed',
-} as const satisfies Record<FatalRoute['kind'], IssueCode>;
+} as const;
+
+/** The row of a route kind: the code `ROUTE_ROW` names, else the kind itself. */
+export const routeRow = <K extends FatalRoute['kind'] | NoticeCode>(kind: K) =>
+  (kind in ROUTE_ROW ? ROUTE_ROW[kind as keyof typeof ROUTE_ROW] : kind) as K extends keyof typeof ROUTE_ROW ? (typeof ROUTE_ROW)[K] : K;
 
 /** A route check's or ring notice's text: the `variant` (default `default`) of its kind's row. */
 export interface RouteText {
@@ -2487,11 +2485,11 @@ export interface RouteText {
 
 /** The reason a route check or ring notice states: its kind's row text ({@link ROUTE_ROW}). */
 export const routeText = ({ kind, ...fault }: RouteText): string =>
-  faultText({ ...fault, code: (ROUTE_ROW as Partial<Record<string, IssueCode>>)[kind] ?? kind as NoticeCode }, 'reason')!;
+  faultText({ ...fault, code: routeRow(kind) }, 'reason')!;
 
 /** A route rejection's code: its one row's `wire`, else that row; several rows: the route code. */
 export function routeCode(errors: readonly FatalRoute[]): string {
-  const rows = [...new Set(errors.map(error => ROUTE_ROW[error.kind]))];
+  const rows = [...new Set(errors.map(error => routeRow(error.kind)))];
   return rows.length === 1 ? ROWS[rows[0]]?.wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
 }
 
@@ -2514,7 +2512,7 @@ export function routeDirectives(errors: readonly FatalRoute[]): string[] {
   return [
     ...kinds.filter(kind => kind !== 'untracked_out_col'
       || errors.some(error => error.kind === kind && error.path?.endsWith('.out_col')))
-      .map(kind => ISSUES[ROUTE_ROW[kind]].correction),
+      .flatMap(kind => ROWS[routeRow(kind)]?.correction ?? []),
     errors.some(error => error.kind === 'untracked_out_col' && error.path?.endsWith('.upstream_columns')) ? DETACHED_LINK_DIRECTIVE : '',
     kinds.some(kind => ENTRY_REMOVAL_KINDS.has(kind)) ? EMPTIED_LIST_DIRECTIVE : '',
   ].filter(Boolean);

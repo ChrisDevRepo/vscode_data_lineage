@@ -7,14 +7,14 @@
  */
 
 import type { InvalidRouteKind, InvalidRoute } from './smTypes';
-import { jsonPointer, makeRejection, routeCode, routeDirectives, routeText, ROUTE_ROW, type NoticeCode, type RouteText, type ToolRejection } from '../support/toolErrorEnvelope';
+import { jsonPointer, makeRejection, routeCode, routeDirectives, routeRow, routeText, NOTICES, type NoticeCode, type RouteText, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /** A route failure that rejects the submission. */
 export type FatalRoute = InvalidRoute & { kind: Exclude<InvalidRouteKind, NoticeCode> };
 
 /** True for a fatal route failure: its kind has a fault row; a notice kind has a notice row. */
 export function isFatalRoute(route: InvalidRoute): route is FatalRoute {
-  return route.kind in ROUTE_ROW;
+  return !(route.kind in NOTICES);
 }
 
 /** A route check's fault whose reason is its kind's row text for `variant` ({@link routeText}). */
@@ -52,7 +52,7 @@ export function buildRouteValidationRejection(errors: FatalRoute[]): ToolRejecti
       ...(e.available_routes ? { available_routes: e.available_routes } : {}),
     })),
     // Each fault names its kind's row: levels classify per fault; reason and hint state repairs.
-    faults: errors.map(e => ({ code: ROUTE_ROW[e.kind], path: e.path?.split('.'), facts: e.listed !== undefined ? { listed: e.listed } : {}, stated: true })),
+    faults: errors.map(e => ({ code: routeRow(e.kind), path: e.path?.split('.'), facts: e.listed !== undefined ? { listed: e.listed } : {}, stated: true })),
   });
 }
 
