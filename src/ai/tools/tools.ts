@@ -21,7 +21,7 @@ import { schemaKey } from '../../utils/sql';
 import { sanitizeForLog } from '../../utils/log';
 import { runAnalysis as runGraphAnalysis } from '../../engine/graphAnalysis';
 import { ColumnStore } from '../../engine/columnStore';
-import { countVisibleNodes, userFilterAdmits, visibleModel } from '../../engine/shared/modelFilters';
+import { countShownNodes, countVisibleNodes, userFilterAdmits, visibleModel } from '../../engine/shared/modelFilters';
 import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../../engine/shared/lineageTrace';
 import { TRACE_ALL_LEVELS } from '../../engine/shared/bridgeContract';
 import { searchCatalog, searchColumns, compileSearchRegex, regexRejectHint, SEARCH_LINE_MAX_CHARS, type SearchableNode } from '../../utils/modelSearch';
@@ -147,13 +147,17 @@ export function buildHopFocusNode(
  * filter). The object catalog is `lineage_search_objects`' or `lineage_get_scope_bundle`'s job;
  * inlining it here duplicated those tools rather than orienting toward them, so no per-node list is
  * returned.
+ *
+ * @param bookmark - The objects of the bookmark applied on screen; its count is carried in the
+ *   filter block as `filter.bookmark_nodes`, not as a filter member.
  */
 export function getContext(
   model: DatabaseModel,
   activeFilter: SerializedFilterState | null,
   projectName: string | null,
+  bookmark?: ReadonlySet<string>,
 ) {
-  const visibleNodes = countVisibleNodes(model, activeFilter);
+  const visibleNodes = countShownNodes(model, activeFilter, bookmark);
 
   return {
     project_name:  projectName,
@@ -163,7 +167,7 @@ export function getContext(
     model_stats:   { nodes: model.nodes.length, edges: model.edges.length },
     schemas:       model.schemas.map(s => presentSchema(s)),
     visible_nodes: visibleNodes,
-    filter:        activeFilter ? presentFilter(activeFilter) : null,
+    filter:        activeFilter ? presentFilter(activeFilter, bookmark?.size) : null,
   };
 }
 
@@ -653,6 +657,14 @@ function edgeRows(model: DatabaseModel, graph: Graph, edgeIds: Iterable<string>)
   });
 }
 
+/** `[source, target, type]` of every model edge, of any type, with both ends in `ids`. */
+export function edgesAmong(model: DatabaseModel, ids: ReadonlySet<string>): Array<[string, string, string]> {
+  const types = getModelEdgeTypeMap(model);
+  return model.edges
+    .filter(e => ids.has(e.source) && ids.has(e.target))
+    .map(e => [e.source, e.target, types.get(`${e.source}→${e.target}`)!]);
+}
+
 /** The model a trace or path walks: every edge, or without the write, delete and exec edges. */
 function walkedModel(model: DatabaseModel, includeDml: boolean): DatabaseModel {
   if (includeDml) return model;
@@ -779,13 +791,10 @@ export function getGraphPreviewScope(model: DatabaseModel, activeFilter: Seriali
     });
   }
 
-  const types = getModelEdgeTypeMap(model);
   return {
     nodeIds: [...inScope],
     nodes: graphNodeRows(model, activeFilter, inScope),
-    edges: model.edges
-      .filter(e => inScope.has(e.source) && inScope.has(e.target))
-      .map(e => [e.source, e.target, types.get(`${e.source}→${e.target}`)!]),
+    edges: edgesAmong(model, inScope),
     view: {
       highlight_groups: highlights.map(group => ({ ...group, node_ids: group.node_ids.map(canon) })),
       sections: sections.map(section => ({ ...section, node_ids: section.node_ids.map(canon) })),

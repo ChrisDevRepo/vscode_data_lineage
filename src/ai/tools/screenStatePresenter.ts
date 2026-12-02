@@ -42,6 +42,11 @@ export interface ScreenStateInput {
   readonly previewIds?: readonly string[];
   /** Resolver for an object's current DDL text; drives the staleness comparison. */
   readonly getDdl?: (id: string) => string | undefined;
+  /**
+   * Model edges among the applied bookmark's objects, as `[source, target, type]`;
+   * `undefined` when no bookmark is applied.
+   */
+  readonly bookmarkEdges: readonly (readonly [string, string, string])[] | undefined;
   /** Zero-based offset of the id-list page to serve; `0` (default) is the first page. */
   readonly offset?: number;
   /** The calling turn's budget, whose session margin sizes the payload's token estimate. */
@@ -239,7 +244,11 @@ function presentAnalysis(page: ListPage, analytics: ScreenStateExtras['analytics
   };
 }
 
-function presentBookmark(page: ListPage, bookmark: ScreenStateExtras['bookmark']): Record<string, unknown> | null {
+function presentBookmark(
+  page: ListPage,
+  bookmark: ScreenStateExtras['bookmark'],
+  edges: readonly (readonly [string, string, string])[] | undefined,
+): Record<string, unknown> | null {
   const entry = asRecord(bookmark);
   const name = asString(entry?.name);
   if (!entry || name === null) return null;
@@ -249,7 +258,18 @@ function presentBookmark(page: ListPage, bookmark: ScreenStateExtras['bookmark']
     source: asString(entry.source),
     nodes: nodeIds.length,
     ...spreadPaged(page, 'node_ids', nodeIds),
+    ...(edges && { edges: pageOf(page, edges) }),
   };
+}
+
+/**
+ * The objects of the bookmark applied on screen, or `undefined` when none is. The bookmark is what
+ * the user sees, not their filter: the tools mark each object in or out of the user's filter
+ * (`in_user_filter`) and no tool limits a walk to the bookmark.
+ */
+export function appliedBookmarkNodeIds(uiState: unknown): ReadonlySet<string> | undefined {
+  const entry = asRecord(screenStateParts(uiState).extras?.bookmark);
+  return entry ? new Set(asStringList(entry.allowlistNodeIds)) : undefined;
 }
 
 /**
@@ -271,7 +291,7 @@ export function presentScreenState(input: ScreenStateInput): {
       asRecord(renderState?.traceScope) as RenderStateSnapshot['traceScope'],
     ),
     analysis: presentAnalysis(page, asRecord(extras?.analytics) as ScreenStateExtras['analytics']),
-    bookmark: presentBookmark(page, asRecord(extras?.bookmark) as ScreenStateExtras['bookmark']),
+    bookmark: presentBookmark(page, asRecord(extras?.bookmark) as ScreenStateExtras['bookmark'], input.bookmarkEdges),
     ai_run: presentAiRun(page, resolveAppliedRun(input), input.getDdl, livePreviewIds(input)),
     view: {
       level: input.graphMode === 'overview' ? 'overview' : 'object',

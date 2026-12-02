@@ -179,15 +179,18 @@ export function filterAfterAiPreviewDiscard(filter: FilterState): FilterState {
 }
 
 /**
- * The filter the extension host treats as the user's selection. While the AI preview is shown it is
- * the selection saved in the view snapshot at run start, so prompt context and follow-ups keep the
- * schemas and types the run started with; an edit made meanwhile reaches the host once the preview
- * is discarded.
+ * The filter the extension host treats as the user's selection. While the AI preview is shown or an
+ * advanced bookmark is applied it is the selection saved in the view snapshot on entry: the view
+ * is displayed with a widened filter (every schema and type, plus the allowlist), which is not
+ * what the user selected and not a limit on what the AI may read. Prompt context, tools and
+ * follow-ups keep the schemas and types the user chose; an edit made meanwhile reaches the host
+ * once the preview or bookmark is left.
  *
+ * @param scopedViewShown - An AI preview is shown or an advanced bookmark is applied.
  * @param snapshot - The view saved on entry to the locked mode, if any.
  */
-export function userFilterForHost(filter: FilterState, aiPreviewActive: boolean, snapshot: ViewSnapshot | null): FilterState {
-  return aiPreviewActive && snapshot ? snapshot.filter : filter;
+export function userFilterForHost(filter: FilterState, scopedViewShown: boolean, snapshot: ViewSnapshot | null): FilterState {
+  return scopedViewShown && snapshot ? snapshot.filter : filter;
 }
 
 /**

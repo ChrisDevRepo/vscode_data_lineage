@@ -182,11 +182,13 @@ export function presentNeighbor(
 }
 
 /**
- * Compresses the current UI filter state for AI consumption: large ID allow-lists become counts,
- * saving tokens while still showing the user's focus.
+ * Compresses the current UI filter state for AI consumption, saving tokens while still showing the
+ * user's focus. The applied bookmark is not a filter member: its object count rides in this block
+ * as `bookmark_nodes`, as awareness.
+ *
+ * @param bookmarkCount - Objects of the bookmark applied on screen, if any.
  */
-export function presentFilter(filter: SerializedFilterState): Record<string, unknown> {
-  const bookmarkCount = filter.allowlistNodeIds?.length;
+export function presentFilter(filter: SerializedFilterState, bookmarkCount?: number): Record<string, unknown> {
   return {
     schemas:           filter.schemas,
     types:             filter.types,

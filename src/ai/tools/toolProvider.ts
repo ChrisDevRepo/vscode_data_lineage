@@ -11,7 +11,7 @@ import { Logger, trunc, sanitizeForLog, LOG_TRUNC_JSON, LOG_TRUNC_REJECTION, typ
 import {
   getContext, searchObjects, getObjectDetail,
   runAnalysis, searchDdl, getScopeBundle,
-  getNeighborColumns, getTrace, getPath, getGraphPreviewScope,
+  getNeighborColumns, getTrace, getPath, getGraphPreviewScope, edgesAmong,
 } from '../tools/tools';
 import {
   parseToolInput,
@@ -29,7 +29,7 @@ import {
 } from '../tools/toolSchemas';
 import type { DatabaseModel, ExtensionConfig } from '../../engine/types';
 import { type SerializedFilterState } from '../../engine/projectStore';
-import { countVisibleNodes } from '../../engine/shared/modelFilters';
+import { countShownNodes } from '../../engine/shared/modelFilters';
 import { getAllowedLmToolNames, activeModeOf, type LmStage } from '../tools/toolPolicy';
 import type { z } from 'zod';
 import { ToolRegistry, type ToolCallContext } from '../tools/registry';
@@ -37,7 +37,7 @@ import { TOOL_DEFS, type ToolName } from '../tools/toolDefs';
 import { readToolError, isConsentGateRejection, makeRejection, NoProjectLoadedError, buildNoProjectLoadedError } from '../support/toolErrorEnvelope';
 import { type TurnTokenBudget } from '../support/tokenBudget';
 import { buildLiveRun, type StoredRunReader } from '../session/runStore';
-import { presentRunRecall, presentScreenState } from './screenStatePresenter';
+import { appliedBookmarkNodeIds, presentRunRecall, presentScreenState } from './screenStatePresenter';
 import { postToWebview, type WebviewPostTarget } from '../../bridge/host';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { cursorOffset } from '../support/text';
@@ -222,7 +222,7 @@ class ToolHandler implements ToolServices {
       const parsed = parseToolInput(GetContextInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_get_context', parsed.error, input);
       const sess = this.getSession();
-      const ctx = getContext(this.requireModel(), sess.filter, sess.projectName);
+      const ctx = getContext(this.requireModel(), sess.filter, sess.projectName, appliedBookmarkNodeIds(sess.uiState));
       return this.logAndReturn('lineage_get_context', ctx, input);
     } catch (err) { return this.toolError('get_context', err); }
   }
@@ -256,11 +256,13 @@ class ToolHandler implements ToolServices {
           hasPendingProposal: sess.pendingExploration !== null,
         }), input);
       }
+      const bookmarkIds = appliedBookmarkNodeIds(sess.uiState);
       const screen = presentScreenState({
         uiState: sess.uiState,
         renderState: sess.renderState,
         graphMode: sess.graphMode,
-        visibleNodes: countVisibleNodes(model, sess.filter),
+        visibleNodes: countShownNodes(model, sess.filter, bookmarkIds),
+        bookmarkEdges: bookmarkIds && edgesAmong(model, bookmarkIds),
         totalNodes: model.nodes.length,
         getStoredRun: this.getStoredRun,
         liveRun,

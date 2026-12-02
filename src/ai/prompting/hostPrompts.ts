@@ -15,10 +15,10 @@ import {
   type PromptPhase,
 } from './prompts';
 import { UNKNOWN_DB_PLATFORM, type DatabaseModel } from '../../engine/types';
-import { countVisibleNodes, filterExclusions, userFilterAdmits } from '../../engine/shared/modelFilters';
+import { countShownNodes, filterExclusions, userFilterAdmits } from '../../engine/shared/modelFilters';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import type { AiGateRefine } from '../../engine/shared/bridgeContract';
-import { describeScreen } from '../tools/screenStatePresenter';
+import { appliedBookmarkNodeIds, describeScreen } from '../tools/screenStatePresenter';
 import { escapePromptText } from '../support/text';
 
 /**
@@ -58,7 +58,7 @@ export function deriveStagePromptContext(
   }
   const filterSchemas = filter ? filter.schemas : model.schemas.map((s) => s.name);
   const totalNodes = model.nodes.length;
-  const visibleNodes = countVisibleNodes(model, filter);
+  const visibleNodes = countShownNodes(model, filter, appliedBookmarkNodeIds(uiState));
   const admits = filter ? userFilterAdmits(model, filter) : null;
   const filterHides = filter && admits && model.nodes.some((n) => !admits(n))
     ? {

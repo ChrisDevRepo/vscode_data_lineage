@@ -118,14 +118,14 @@ export function filterExclusions(model: DatabaseModel, activeFilter: SerializedF
 /**
  * The graph view's user filter as one per-node predicate over the scope {@link countVisibleNodes}
  * counts: the schema scope ({@link filterBySchemas}, with the external references it touches),
- * the allowlist, the object-type filter, the External References filter and the name-exclusion
- * patterns. Hide Isolated is a view-layout rule and stays out.
+ * the object-type filter, the External References filter and the name-exclusion patterns. Hide
+ * Isolated is a view-layout rule and stays out, and so is a bookmark's allowlist: it is what the
+ * view shows ({@link visibleModel}), not part of the user's filter.
  */
 export function userFilterAdmits(model: DatabaseModel, activeFilter: SerializedFilterState): (n: LineageNode) => boolean {
   const inSchemaScope = new Set(filterBySchemas(model, new Set(activeFilter.schemas)).nodes.map(n => n.id));
-  const allowlist = activeFilter.allowlistNodeIds && new Set(activeFilter.allowlistNodeIds);
   const attributes = attributeAdmits(activeFilter);
-  return n => inSchemaScope.has(n.id) && (!allowlist || allowlist.has(n.id)) && attributes(n);
+  return n => inSchemaScope.has(n.id) && attributes(n);
 }
 
 /**
@@ -155,4 +155,13 @@ export function visibleModel(model: DatabaseModel, activeFilter?: SerializedFilt
 /** Number of objects {@link visibleModel} shows. */
 export function countVisibleNodes(model: DatabaseModel, activeFilter?: SerializedFilterState | null): number {
   return visibleModel(model, activeFilter).nodes.length;
+}
+
+/**
+ * Number of objects the screen shows: the applied bookmark's objects in the model, else
+ * {@link countVisibleNodes} of the user filter. A bookmark is what the user sees, not a limit, so
+ * the user filter still limits what the AI walks.
+ */
+export function countShownNodes(model: DatabaseModel, activeFilter: SerializedFilterState | null, bookmark?: ReadonlySet<string>): number {
+  return bookmark ? model.nodes.filter(n => bookmark.has(n.id)).length : countVisibleNodes(model, activeFilter);
 }

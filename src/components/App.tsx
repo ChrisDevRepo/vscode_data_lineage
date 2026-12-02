@@ -1299,13 +1299,14 @@ export function App() {
   const activeProject = projects.find(p => p.id === activeProjectId);
   const filterProfiles = activeProject?.filterProfiles ?? [];
 
+  const scopedViewShown = !!aiPreview || !!activeAdvancedProfile;
   const filterKeyForHost = useMemo(() => {
-    const { searchTerm: _, ...rest } = serializeFilter(userFilterForHost(filter, !!aiPreview, viewSnapshotRef.current));
+    const { searchTerm: _, ...rest } = serializeFilter(userFilterForHost(filter, scopedViewShown, viewSnapshotRef.current));
     return JSON.stringify(rest);
-  }, [filter, aiPreview]);
+  }, [filter, scopedViewShown]);
   useEffect(() => {
     if (!model) return;
-    const { searchTerm: _, ...filterForHost } = serializeFilter(userFilterForHost(filter, !!aiPreview, viewSnapshotRef.current));
+    const { searchTerm: _, ...filterForHost } = serializeFilter(userFilterForHost(filter, scopedViewShown, viewSnapshotRef.current));
     const uiState = {
       filter: filterForHost,
       expandedSchemaView: expandedSchemaView
@@ -1343,7 +1344,7 @@ export function App() {
       },
     };
     vscodeApi.postMessage({ type: 'filter-changed', uiState });
-  }, [filterKeyForHost, aiPreview, filterProfiles, model, vscodeApi, expandedSchemaView, trace.mode, trace.selectedNodeId, trace.targetNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.analysisType, trace.autoPromoted, graphMode, filteredCount, renderLimitHit, analysisMode, activeAdvancedProfile, isDetailOpen]);
+  }, [filterKeyForHost, scopedViewShown, filterProfiles, model, vscodeApi, expandedSchemaView, trace.mode, trace.selectedNodeId, trace.targetNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.analysisType, trace.autoPromoted, graphMode, filteredCount, renderLimitHit, analysisMode, activeAdvancedProfile, isDetailOpen]);
 
   const isViewModified = useMemo(
     () => activeView !== null && JSON.stringify(serializeFilter(filter)) !== JSON.stringify(activeView.filter),
