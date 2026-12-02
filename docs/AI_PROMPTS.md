@@ -44,15 +44,14 @@ Keys by step:
 | Step | Keys |
 | --- | --- |
 | First reply, no exploration | `discovery_chat` |
-| Analysis of each object | `business_capture`, `technical_capture`, `shared_capture`, `structural_callouts`, `structural_summary`, `column_trace_capture` |
+| Analysis of each object | `business_capture`, `technical_capture`, `shared_capture`, `structural_callouts`, `column_trace_capture` |
 | Final document | `summary`, `title`, `intro`, `closing`, `highlights`, `notes`, `general`, `loading_pattern` |
 
 Each key is used only at its own step:
 
 - `business_capture` and `technical_capture` apply to an object that has a SQL
   body, according to whether the question is business, technical or both.
-  `structural_summary` is used instead for an object without a SQL body, such
-  as a table.
+  An object without a SQL body, such as a table, is never visited by the AI.
 - `column_trace_capture` applies only to a column trace.
 - `loading_pattern` applies only to technical or combined answers.
 - `closing` is omitted for small results.
@@ -106,8 +105,9 @@ the built-in list stays.
 ## Upgrading a custom overlay
 
 A custom file is applied only when its `schemaVersion` equals the version the
-installed release expects. The version changes whenever the shipped file adds,
-removes, renames or retypes a key or field; a wording change does not.
+installed release expects. The version changes only when a key or field is
+retyped or a field is removed; adding or removing a key, or changing wording,
+does not. A key the release no longer reads is skipped with a log line.
 Version 3 adds `shared_capture` and moves the grain and plan-evidence coverage
 into it, so a version 2 file is rejected with the warning.
 

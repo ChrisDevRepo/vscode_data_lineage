@@ -80,8 +80,8 @@ export interface ResultGraph {
 
 /**
  * Schema version of the AI output-templates contract (`aiOutputTemplates.yaml`). A custom overlay
- * (`ai.outputTemplateFile`) is honoured only when its `schemaVersion` equals this. Bump whenever the
- * shipped file adds, removes, renames or retypes a key or field; a wording change never bumps. On
+ * (`ai.outputTemplateFile`) is honoured only when its `schemaVersion` equals this. Bump only when a key
+ * or field is retyped or a field removed; a removed or added key and a wording change never bump. On
  * mismatch the overlay is skipped with an Output-channel warning; there is no migration code.
  */
 export const AI_TEMPLATE_SCHEMA_VERSION = 3;
@@ -126,8 +126,6 @@ export interface AiOutputTemplates {
    * recipes so classification `both` does not repeat it per angle.
    */
   shared_capture: string;
-  /** Reduced active-phase template for non-bodied origin nodes (Purpose/Columns/Upstream/...). */
-  structural_summary: string;
   /**
    * Cross-section depth floor at SYNTHESIS: conditional rendering directives (column-rename tables,
    * LaTeX formulas, code-fenced source guards, numbered state transitions) lifted across every
@@ -190,7 +188,6 @@ export const EMPTY_AI_TEMPLATES: AiOutputTemplates = {
   technical_capture: '',
   structural_callouts: '',
   shared_capture: '',
-  structural_summary: '',
   general: '',
   loading_pattern: '',
   column_trace_capture: '',
