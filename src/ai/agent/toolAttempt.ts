@@ -50,6 +50,8 @@ import {
   renderFaults,
   renderRejection,
   isServedField,
+  jsonPointer,
+  requiredFields,
   unsentRequiredFields,
   type HeldDraftRepairContent,
   type RejectedCall,
@@ -646,6 +648,11 @@ function feedbackStep(
   };
 }
 
+/** What the nudged call carries: the required fields of its served schema by JSON Pointer (a nudged tool is a registered one). */
+function nudgeFields(registry: IToolRegistry<string>, tool: string): string {
+  return requiredFields(registry.get(tool)!.inputSchema).map(field => jsonPointer([field])).join(', ');
+}
+
 /** The names of the tools the step offers. */
 function offeredToolNames(registry: IToolRegistry<string>): string[] {
   return registry.getTools().map(tool => tool.name);
@@ -888,6 +895,8 @@ export async function executeToolAttempt(
 /** The varying half of one synthesized rejection; everything else follows the shared contract. */
 interface SynthesizedRejectionSpec {
   readonly toolName: string;
+  /** The fields the nudge names ({@link nudgeFields}); only the call nudge states them. */
+  readonly fields?: string;
   /** `empty_generation` when the generation carried neither a tool call nor any text; its row states the rest. */
   readonly code: typeof REJECTION_CODES.emptyGeneration | typeof REJECTION_CODES.missingRequiredToolCall;
   readonly variant?: string;
@@ -918,7 +927,7 @@ function emitSynthesizedRejection(
   spec: SynthesizedRejectionSpec,
   alreadyRead?: readonly string[],
 ): SynthesizedRejectionMessages {
-  const built = makeRejection({ code: spec.code, faults: [{ code: spec.code, variant: spec.variant, echo: { tool: spec.toolName } }] });
+  const built = makeRejection({ code: spec.code, faults: [{ code: spec.code, variant: spec.variant, echo: { tool: spec.toolName, ...(spec.fields === undefined ? {} : { fields: spec.fields }) } }] });
   const rejection: ToolAttemptRejection = { callId: '', toolName: spec.toolName, code: built.code, reason: built.reason, hint: built.hint };
   rejections.push(rejection);
   input.debugLog?.(
@@ -1326,6 +1335,7 @@ async function executeToolGenerationAttempt(
   if (nudgedTool !== undefined) {
     const synthesized = emitSynthesizedRejection(input, rejections, {
       toolName: nudgedTool,
+      fields: nudgeFields(input.registry, nudgedTool),
       code: generated.text.trim().length === 0 ? REJECTION_CODES.emptyGeneration : REJECTION_CODES.missingRequiredToolCall,
       attempted: generated.message,
     }, alreadyRead);

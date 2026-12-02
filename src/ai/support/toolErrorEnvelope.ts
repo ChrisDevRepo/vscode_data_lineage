@@ -109,7 +109,7 @@ const OFFERED_TOOLS = 'Call one of the offered tools.';
 /** The entry-detection repair of a structured-output rejection that states none of its own. */
 const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
 const NO_REPLY: FaultTemplate = () => 'The reply carried no text and no call.';
-const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with its content as arguments.`;
+const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fields}.`;
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
 /** The sections exit of a column fault, shared by its table rows. */
@@ -2158,10 +2158,15 @@ export function isServedField(schema: () => z.ZodType | undefined, path: string)
   return jsonSchemaNodeAt(schema(), path.split('.')) !== undefined;
 }
 
+/** The top-level fields the served schema requires, in schema order. */
+export function requiredFields(schema: z.ZodType | undefined): string[] {
+  return jsonSchemaNodeAt(schema, [])?.required ?? [];
+}
+
 /** The top-level fields the served schema requires that `input` does not send. */
 export function unsentRequiredFields(schema: () => z.ZodType | undefined, input: unknown): string[] {
   const sent = input !== null && typeof input === 'object' ? input as Record<string, unknown> : {};
-  return (jsonSchemaNodeAt(schema(), [])?.required ?? []).filter(field => sent[field] === undefined);
+  return requiredFields(schema()).filter(field => sent[field] === undefined);
 }
 
 /** Whether the served top-level `field` is a list with no `minItems`: `[]` is a valid value. */
