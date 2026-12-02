@@ -311,7 +311,11 @@ class ToolHandler implements ToolServices {
     try {
       const parsed = parseToolInput(GetTraceInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_get_trace', parsed.error, input);
-      return this.logAndReturn('lineage_get_trace', getTrace(this.requireModel(), this.getSession().filter, parsed.data), input);
+      const sess = this.getSession();
+      const trace = getTrace(this.requireModel(), sess.filter, parsed.data) as Record<string, unknown>;
+      const { upstream_levels: up, downstream_levels: down } = parsed.data;
+      this.storeScopeWhenDiscovering(sess, trace, up !== 0 && down === 0 ? 'upstream' : up === 0 && down !== 0 ? 'downstream' : 'bidirectional');
+      return this.logAndReturn('lineage_get_trace', trace, input);
     } catch (err) { return this.toolError('get_trace', err); }
   }
 
@@ -352,6 +356,19 @@ class ToolHandler implements ToolServices {
     } catch (err) { return this.toolError('create_graph_preview', err); }
   }
 
+  /** Stores a walked scope (`origin`, `nodes`, `edges`) as the turn's discovery scope, in the discover stage only. */
+  private storeScopeWhenDiscovering(sess: AiSession, scope: Record<string, unknown>, direction: 'upstream' | 'downstream' | 'bidirectional'): void {
+    if (!Array.isArray(scope.nodes) || !Array.isArray(scope.edges) || typeof scope.origin !== 'string' || this.deriveLmStage(sess).kind !== 'discover') return;
+    const nodeIds = scope.nodes.flatMap((node) => {
+      if (!node || typeof node !== 'object') return [];
+      const id = (node as { id?: unknown }).id;
+      return typeof id === 'string' ? [id] : [];
+    });
+    const edges = scope.edges.filter((edge): edge is [string, string, string] =>
+      Array.isArray(edge) && edge.length === 3 && edge.every(value => typeof value === 'string'));
+    sess.storeDiscoveryScope({ roundId: sess.currentRoundId, origin: scope.origin, direction, nodeIds, edges });
+  }
+
   public getScopeBundle(input: unknown) {
     try {
       const parsed = parseToolInput(GetScopeBundleInputSchema, input);
@@ -361,26 +378,7 @@ class ToolHandler implements ToolServices {
       if (parsed.data.include_ddl === undefined && bundle.include_ddl === true) {
         this.logger.debug(`get_scope_bundle include_ddl omitted — auto-attached (origin=${trunc(String(bundle.origin), LOG_TRUNC_JSON)})`);
       }
-      if (
-        !Array.isArray(bundle.nodes) || !Array.isArray(bundle.edges) || typeof bundle.origin !== 'string'
-        || this.deriveLmStage(sess).kind !== 'discover'
-      ) {
-        return this.logAndReturn('lineage_get_scope_bundle', bundle, input);
-      }
-      const nodeIds = bundle.nodes.flatMap((node) => {
-        if (!node || typeof node !== 'object') return [];
-        const id = (node as { id?: unknown }).id;
-        return typeof id === 'string' ? [id] : [];
-      });
-      const edges = bundle.edges.filter((edge): edge is [string, string, string] =>
-        Array.isArray(edge) && edge.length === 3 && edge.every(value => typeof value === 'string'));
-      sess.storeDiscoveryScope({
-        roundId: sess.currentRoundId,
-        origin: bundle.origin,
-        direction: (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional',
-        nodeIds,
-        edges,
-      });
+      this.storeScopeWhenDiscovering(sess, bundle, (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional');
       return this.logAndReturn('lineage_get_scope_bundle', bundle, input);
     } catch (err) { return this.toolError('get_scope_bundle', err); }
   }

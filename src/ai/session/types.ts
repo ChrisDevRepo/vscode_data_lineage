@@ -2,7 +2,7 @@ import type { ColumnEdge } from '../sm/smTypes';
 import type { SmNodeState, SmState } from '../sm/navigationSnapshotSchema';
 import type { AIViewMetadata } from '../../engine/projectStore';
 
-/** Canonical bounded BFS captured by `lineage_get_scope_bundle` for one host turn. */
+/** Canonical bounded walk captured by `lineage_get_scope_bundle` or `lineage_get_trace` for one host turn. */
 export interface DiscoveryScopeArtifact {
   /** `currentRoundId` of the turn that captured this scope; discovery tells its own walk from an earlier one. */
   readonly roundId: number;
