@@ -199,8 +199,11 @@ type PresentResultRequest = {
 export type PresentResultFailure = {
   success: false;
   rejection: ToolRejection;
-  /** Non-repair-instruction portion of `rejection.hint`, kept so narrow leaf repairs do not erase fault hints. */
-  faultHint?: string;
+  /**
+   * The rejection with another repair sentence in place of the default one, the fault hints kept: a
+   * narrower repair of a held draft.
+   */
+  rejectionWith: (repair?: string) => ToolRejection;
   repairable: boolean;
   repairFields: PresentResultRepairField[];
 };
@@ -1321,7 +1324,6 @@ export function validatePresentResult(
       // A section whose node ids failed is not held, so the held ones are the rest.
       ? presentResultRepairInstruction(resendList, (input.sections ?? []).some((_, index) => !issuePaths.has(`sections.${sectionAt(index)}`)), undefined, undefined, committedKept)
       : undefined;
-    const hint = [faultHint, repairInstruction].filter(Boolean).join(' ') || undefined;
     const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => {
       const accepted = index === 0 ? cappedAcceptedIds(resolvedNodeIds, ids[0]) : undefined;
       return {
@@ -1331,16 +1333,20 @@ export function validatePresentResult(
       };
     });
     const typedFaults = mergedFaults(issuePaths, externalViolations.flatMap(violation => violation.faults ?? []));
-    return {
-      success: false,
-      rejection: makeRejection({
+    const rejectionWith = (repair = repairInstruction): ToolRejection => {
+      const hint = [faultHint, repair].filter(Boolean).join(' ');
+      return makeRejection({
         fault: { code: REJECTION_CODES.validation, variant: 'messages', echo: { reason: errors.join('\n'), ...(hint ? { hint } : {}) } },
         issuePaths: [...issuePaths],
         entryIds: [...new Set([...pathEntryIds.values()].flat())],
         ...(typedFaults ? { errors: typedFaults } : {}),
         ...(unlinkable.length > 0 || checks.length > 0 ? { detail: { ...(unlinkable.length > 0 ? { paths: unlinkable } : {}), ...(checks.length > 0 ? { checks } : {}) } } : {}),
-      }),
-      ...(faultHint ? { faultHint } : {}),
+      });
+    };
+    return {
+      success: false,
+      rejection: rejectionWith(),
+      rejectionWith,
       repairable: allRepairable,
       repairFields: resendList,
     };

@@ -110,15 +110,11 @@ const OFFERED_TOOLS = 'Call one of the offered tools.';
 const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
 const NO_REPLY: FaultTemplate = () => 'The reply carried no text and no call.';
 const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fields}.`;
+const DUPLICATE_LABEL: FaultTemplate = (_p, _f, e) => `Duplicate section label "${e.label}" — each final label must map to exactly one section text`;
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
 /** The sections exit of a column fault, shared by its table rows. */
 const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
-
-/** Stable message shared by {@link NoProjectLoadedError} and {@link buildNoProjectLoadedError}. */
-const NO_PROJECT_LOADED_REASON = 'No project is loaded in the Data Lineage panel (closed or not opened yet).';
-const NO_PROJECT_LOADED_HINT = 'Open the project and ask again.';
-const NO_PROJECT_LOADED_MESSAGE = `${NO_PROJECT_LOADED_REASON} ${NO_PROJECT_LOADED_HINT}`;
 
 /**
  * Every issue code's fixed category and fault/correction text: each registry code and each schema
@@ -145,6 +141,13 @@ export const ISSUES = {
   missing: {
     category: 'required',
     label: 'required field',
+    texts: {
+      section: { reason: (_p, _f, e) => `required with verdict ${e.verdict}.`, hint: (_p, _f, e) => `Send ${e.field}.` },
+      summary: {
+        reason: (_p, _f, e) => `required${e.verdict ? ` with verdict ${e.verdict}` : ''}.`,
+        hint: () => 'Send summary: one sentence on what this node does to the data and hands on.',
+      },
+    },
   },
   enum: {
     category: 'value',
@@ -158,17 +161,36 @@ export const ISSUES = {
     category: 'value',
     label: 'breaks the rule of this field',
     correction: 'Send a value that meets that rule.',
+    texts: {
+      refine_bb: { reason: () => 'BB refinement cannot name target columns.' },
+      refine_ct: { reason: () => 'A BB-to-CT refinement requires named target columns.' },
+      depth_both: { reason: () => 'Use either depth or the asymmetric depth fields, not both.' },
+      depth_pair: { reason: () => 'Provide both upstream_depth and downstream_depth.' },
+      depth_direction: { reason: () => 'Asymmetric depths are valid only for bidirectional scope retrieval.' },
+      angle_once: { reason: () => 'Each capture angle occurs once.' },
+      ids_or_filter: { reason: () => 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.' },
+      duplicate_label: { reason: DUPLICATE_LABEL, hint: () => 'Send one entry per section label.' },
+      duplicate_label_held: {
+        reason: DUPLICATE_LABEL,
+        hint: () => 'Send one entry per section label. To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.',
+      },
+    },
   },
   repeated_node_id: {
     category: 'value',
     deletable: true,
     label: 'node_id of an earlier entry',
     correction: 'Send one entry per node_id.',
+    texts: { notes: { reason: () => 'repeats the node_id of an earlier /notes entry' } },
   },
   control_character: {
     category: 'value',
     label: 'contains a control character',
     correction: 'Write each backslash twice (\\text as \\\\text) and indent with spaces.',
+    texts: {
+      counts: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'}: ${e.named}.` },
+      windows: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: () => 'A node id holds no control characters: send it exactly as served.' },
+    },
   },
   [REJECTION_CODES.offPolicy]: {
     category: 'stage',
@@ -268,12 +290,20 @@ export const ISSUES = {
   [REJECTION_CODES.missingField]: {
     category: 'required',
     label: 'required field',
-    texts: { ct_columns: { reason: () => '/analysisMode "ct" has no /targetColumns value.', hint: () => 'Name at least one /targetColumns value, or set /analysisMode to "bb".' } },
+    texts: {
+      ct_columns: { reason: () => '/analysisMode "ct" has no /targetColumns value.', hint: () => 'Name at least one /targetColumns value, or set /analysisMode to "bb".' },
+      origin: { reason: () => "'origin' must be provided for a fresh proposal." },
+      analysis_mode: { reason: () => 'analysisMode is required for fresh exploration. Use "bb" when unclear; use "ct" only for explicit column tracing.' },
+      classification: { reason: () => 'classification is required for a fresh exploration proposal.' },
+      ct_recovery: { reason: () => 'Name the columns to trace; for all columns, read them with lineage_get_object_detail and send each one. Then resubmit CT.' },
+      depth: { reason: () => 'depth is required for a fresh exploration proposal: send levels and exactness for both upstream and downstream.' },
+    },
   },
   [REJECTION_CODES.ctFieldForbiddenInBb]: {
     category: 'value',
     label: '/targetColumns sent with /analysisMode "bb"',
     correction: 'Omit /targetColumns.',
+    texts: { schema: { reason: () => 'analysisMode "bb" is whole-object lineage and does not accept targetColumns.' } },
   },
   [REJECTION_CODES.noActiveSession]: {
     category: 'stage',
@@ -283,6 +313,7 @@ export const ISSUES = {
   [REJECTION_CODES.noProjectLoaded]: {
     category: 'stage',
     label: 'no project is loaded in the Data Lineage panel',
+    texts: { default: { reason: () => 'No project is loaded in the Data Lineage panel (closed or not opened yet).', hint: () => 'Open the project and ask again.' } },
   },
   [REJECTION_CODES.staleProposalRevision]: {
     category: 'protocol',
@@ -441,7 +472,13 @@ export const ISSUES = {
     label: 'reply carried no call of the required tool',
     texts: { default: { reason: () => 'The reply carried no call; its prose is discarded.', hint: CALL_NOW } },
   },
-  [REJECTION_CODES.toolExecutionError]: { ...BACKEND_FAULT, texts: { preview_refused: { reason: () => 'The graph view refused the preview.' } } },
+  [REJECTION_CODES.toolExecutionError]: {
+    ...BACKEND_FAULT,
+    texts: {
+      default: { reason: (_p, _f, e) => `${e.tool} failed inside the extension.` },
+      preview_refused: { reason: () => 'The graph view refused the preview.' },
+    },
+  },
   [REJECTION_CODES.internalError]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || `Unexpected internal error running ${e.tool}.` } } },
   [REJECTION_CODES.engineCrash]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || 'The engine failed while applying findings.' } } },
   [REJECTION_CODES.validation]: {
@@ -773,10 +810,7 @@ const RejectionShape = z.object({
  * @returns Generic JSON rejection safe to project into graph attempt state.
  */
 export function buildToolExecutionError(toolName: string): string {
-  return JSON.stringify(makeRejection({
-    code: REJECTION_CODES.toolExecutionError,
-    reason: `${toolName} failed inside the extension.`,
-  }));
+  return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError, echo: { tool: toolName } } }));
 }
 
 /**
@@ -789,7 +823,8 @@ export function buildToolExecutionError(toolName: string): string {
  */
 export class NoProjectLoadedError extends Error {
   constructor() {
-    super(NO_PROJECT_LOADED_MESSAGE);
+    const { reason, hint } = makeRejection({ fault: { code: REJECTION_CODES.noProjectLoaded } });
+    super(`${reason} ${hint}`);
     this.name = 'NoProjectLoadedError';
   }
 }
@@ -799,7 +834,7 @@ export class NoProjectLoadedError extends Error {
  * @returns JSON rejection carrying {@link REJECTION_CODES.noProjectLoaded} and the stable hint.
  */
 export function buildNoProjectLoadedError(): string {
-  return JSON.stringify(makeRejection({ code: REJECTION_CODES.noProjectLoaded, reason: NO_PROJECT_LOADED_REASON, hint: NO_PROJECT_LOADED_HINT }));
+  return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.noProjectLoaded } }));
 }
 
 /**
@@ -853,6 +888,10 @@ const faultText = (fault: Omit<Fault, 'code' | 'facts'> & { readonly code: Issue
   return text ?? ('label' in row ? (part === 'reason' ? `${row.label}.` : row.correction) : undefined);
 };
 
+/** The reason or hint of a row's variant, for a schema refinement's message and `params.hint`. */
+export const issueText = (code: IssueCode, variant: string, part: 'reason' | 'hint' = 'reason', echo: Readonly<Record<string, string>> = {}, facts: TextFacts = {}): string =>
+  faultText({ code, variant, echo, facts }, part)!;
+
 /** `pointer: text` per fault, one line per text its pointers share, or the text alone. */
 type ReasonGroup = 'lines' | 'shared' | 'plain';
 /** The hints of the faults, each text once (`distinct`) or one per fault (`each`). */
@@ -872,14 +911,47 @@ function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]
 }
 
 /**
- * The one producer of a {@link ToolRejection}. Reason and hint come from the `faults`' row texts
- * unless given as text; its `code` is the `code` given, or that of the single `fault`. Trims `reason` (default: the `code`) and throws when it is empty: a
- * rejection the model cannot read is indistinguishable from a silent hang, so an empty-reason
- * reject is unrepresentable. A located fault becomes an `errors` entry at its dotted path, or only
- * an issue path when untyped. `errors` merge per path and code; a path outside the dotted grammar
- * becomes the call itself (`''`). `issuePaths` default to the fault paths and keep only
- * dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a record
- * that forbids prose.
+ * The code, texts and facts a reason group derives from its source: the rejections it unions, or
+ * the Zod failure it reads.
+ */
+type GroupSource = Pick<ToolRejection, 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'> & { readonly code?: string };
+
+/**
+ * The `merge` group: the rejections' reasons one per line, distinct hints, every path, entry id,
+ * detail and fault. An `invalid_input` rejection owns the code, else the first does; a rejection
+ * without typed faults is its own code at each issue path, which its reason and hint state. With
+ * `resend` (a held draft's retry instruction) the hint is the first rejection's own and the
+ * instruction. One rejection is its own union.
+ */
+function joinRejections(parts: readonly ToolRejection[], resend?: string): GroupSource {
+  const own = [parts[0].hint, resend].filter(Boolean).join(' ') || undefined;
+  if (parts.length === 1) return { ...parts[0], ...(resend !== undefined ? { hint: own } : {}) };
+  const details = parts.flatMap(part => (part.detail === undefined ? [] : Array.isArray(part.detail) ? part.detail : [part.detail]));
+  const hints = [...new Set(parts.flatMap(part => part.hint ?? []))];
+  return {
+    code: parts.some(part => part.code === REJECTION_CODES.invalidInput) ? REJECTION_CODES.invalidInput : parts[0].code,
+    reason: [...new Set(parts.map(part => part.reason))].join('\n'),
+    hint: resend !== undefined ? own : hints.length > 0 ? hints.join(' ') : undefined,
+    issuePaths: [...new Set(parts.flatMap(part => part.issuePaths ?? []))],
+    entryIds: parts.flatMap(part => part.entryIds ?? []),
+    detail: details.length > 0 ? [...new Map(details.map(detail => [JSON.stringify(detail), detail])).values()] : undefined,
+    errors: parts.flatMap(part => part.errors
+      ?? (part.code in ISSUES ? (part.issuePaths ?? []).map(path => ({ path, code: part.code as IssueCode, stated: true as const })) : [])),
+  };
+}
+
+/**
+ * The one producer of a {@link ToolRejection}. Reason and hint come from the `faults`' row texts,
+ * or from a group over a source: the `merge` of rejections ({@link joinRejections}) or the Zod
+ * `failure` ({@link renderZod}). A group's text, paths, entry ids, detail and faults replace the
+ * ones the input would give, so the input states none beside it. Its `code` is the `code` given,
+ * that of the single `fault`, or the group's. Trims `reason` (default: the `code`) and throws when
+ * it is empty: a rejection the model cannot read is indistinguishable from a silent hang, so an
+ * empty-reason reject is unrepresentable. A located fault becomes an `errors` entry at its dotted
+ * path, or only an issue path when untyped. `errors` merge per path and code; a path outside the
+ * dotted grammar becomes the call itself (`''`). `issuePaths` default to the fault paths and keep
+ * only dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a
+ * record that forbids prose.
  */
 export function makeRejection(input: {
   reason?: string;
@@ -890,56 +962,48 @@ export function makeRejection(input: {
   issuePaths?: readonly string[];
   entryIds?: readonly string[];
   errors?: readonly ToolError[];
-} & ({ code: string; faults?: readonly (Fault | TextFault)[]; fault?: undefined } | { fault: Fault | TextFault; code?: undefined; faults?: undefined })): ToolRejection {
+} & (
+  | { code: string; faults?: readonly (Fault | TextFault)[]; fault?: undefined; merge?: undefined; zod?: undefined }
+  | { fault: Fault | TextFault; code?: undefined; faults?: undefined; merge?: undefined; zod?: undefined }
+  | { merge: readonly ToolRejection[]; resend?: string; code?: undefined; faults?: undefined; fault?: undefined; zod?: undefined; reason?: undefined; hint?: undefined; reasonGroup?: undefined; hintGroup?: undefined; detail?: undefined; issuePaths?: undefined; entryIds?: undefined; errors?: undefined }
+  | { zod: ZodSource; code: string; faults?: undefined; fault?: undefined; merge?: undefined; reason?: undefined; hint?: undefined; reasonGroup?: undefined; hintGroup?: undefined; detail?: undefined; issuePaths?: undefined; entryIds?: undefined; errors?: undefined }
+)): ToolRejection {
   const faults = input.fault ? [input.fault] : input.faults ?? [];
-  const code = input.fault ? input.fault.code : input.code;
-  const reason = (input.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : code)).trim();
+  const group: GroupSource | undefined = input.merge ? joinRejections(input.merge, input.resend) : input.zod ? renderZod(input.zod) : undefined;
+  // Every variant of the input names its code: the `code`, the single `fault`'s, or the group's.
+  const code = (group?.code ?? input.fault?.code ?? input.code) as string;
+  const reason = (group?.reason ?? input.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : code)).trim();
   if (!reason) throw new Error('makeRejection: reason must not be empty');
   const typed = faults.flatMap(({ code, path, facts, stated, typed: isTyped }) =>
     (path && isTyped !== false ? [{ path: path.join('.'), code, ...facts, ...(stated ? { stated } : {}) }] : []));
-  const errors = mergeToolErrors([...(input.errors ?? []), ...typed].map(error =>
+  const errors = mergeToolErrors([...(group?.errors ?? input.errors ?? []), ...typed].map(error =>
     (error.path === '' || ISSUE_PATH_GRAMMAR.test(error.path) ? error : { ...error, path: '' })));
   const located = faults.flatMap(fault => (fault.path && fault.typed === false ? [fault.path.join('.')] : []));
-  const issuePaths = [...new Set(input.issuePaths ?? [...errors.map(error => error.path), ...located])]
+  const issuePaths = [...new Set(group?.issuePaths ?? input.issuePaths ?? [...errors.map(error => error.path), ...located])]
     .filter((path) => ISSUE_PATH_GRAMMAR.test(path));
   const texts = faults.flatMap(fault => faultText(fault, 'hint') ?? []);
   const hints = input.hintGroup === 'each' ? texts : [...new Set(texts)];
-  const hint = input.hint ?? (hints.length > 0 ? hints.join(' ') : undefined);
+  const hint = group ? group.hint : input.hint ?? (hints.length > 0 ? hints.join(' ') : undefined);
+  const detail = group?.detail ?? input.detail;
+  const entryIds = group?.entryIds ?? input.entryIds;
   return {
     code,
     reason,
     ...(hint !== undefined ? { hint } : {}),
-    ...(input.detail !== undefined ? { detail: input.detail } : {}),
+    ...(detail !== undefined ? { detail } : {}),
     ...(issuePaths.length > 0 ? { issuePaths } : {}),
-    ...(input.entryIds?.length ? { entryIds: [...input.entryIds] } : {}),
+    ...(entryIds?.length ? { entryIds: [...entryIds] } : {}),
     ...(errors.length > 0 ? { errors } : {}),
   };
 }
 
 /**
- * Unions independently assessed faults into one rejection (one rejection is its own union): reasons
- * one per line, distinct hints, every path, entry id, detail and fault. An `invalid_input` fault owns the outcome code, else the
- * first rejection's code does. A rejection without typed faults is its own code at each issue path,
- * which its reason and hint state.
+ * Unions independently assessed rejections into one ({@link joinRejections}); one rejection is its
+ * own union.
  */
-export function combineToolRejections(rejections: readonly ToolRejection[]): ToolRejection {
+export function combineToolRejections(rejections: readonly ToolRejection[], resend?: string): ToolRejection {
   if (rejections.length === 0) throw new Error('Cannot combine an empty rejection set.');
-  if (rejections.length === 1) return rejections[0];
-  const details = rejections.flatMap(rejection =>
-    (rejection.detail === undefined ? [] : Array.isArray(rejection.detail) ? rejection.detail : [rejection.detail]));
-  const hints = [...new Set(rejections.flatMap(rejection => rejection.hint ?? []))];
-  return makeRejection({
-    code: rejections.some(rejection => rejection.code === REJECTION_CODES.invalidInput)
-      ? REJECTION_CODES.invalidInput
-      : rejections[0].code,
-    reason: [...new Set(rejections.map(rejection => rejection.reason))].join('\n'),
-    ...(hints.length > 0 ? { hint: hints.join(' ') } : {}),
-    issuePaths: [...new Set(rejections.flatMap(rejection => rejection.issuePaths ?? []))],
-    entryIds: rejections.flatMap(rejection => rejection.entryIds ?? []),
-    ...(details.length > 0 ? { detail: [...new Map(details.map(detail => [JSON.stringify(detail), detail])).values()] } : {}),
-    errors: rejections.flatMap(rejection => rejection.errors
-      ?? (rejection.code in ISSUES ? (rejection.issuePaths ?? []).map(path => ({ path, code: rejection.code as IssueCode, stated: true as const })) : [])),
-  });
+  return rejections.length === 1 && resend === undefined ? rejections[0] : makeRejection({ merge: rejections, resend });
 }
 
 /** The exit a missing or mistyped field that accepts `null` adds to its correction. */
@@ -2606,7 +2670,26 @@ export function rejectionFromZodError(
   failure: z.ZodError,
   opts: { code: string; hint?: string; input?: unknown; schema?: z.ZodType },
 ): ToolRejection {
-  const error = withClosestVariants(failure, opts.input);
+  return makeRejection({ code: opts.code, zod: { failure, input: opts.input, schema: opts.schema, hint: opts.hint } });
+}
+
+/**
+ * The Zod failure the `zod` group of {@link makeRejection} reads; `hint` replaces its default
+ * repair hint.
+ */
+interface ZodSource {
+  readonly failure: z.ZodError;
+  readonly input?: unknown;
+  readonly schema?: z.ZodType;
+  readonly hint?: string;
+}
+
+/**
+ * The `zod` group: the reason lines, hint, paths and typed faults of one parse failure ({@link
+ * rejectionFromZodError}).
+ */
+function renderZod({ failure, input, schema, hint }: ZodSource): GroupSource {
+  const error = withClosestVariants(failure, input);
   const issuePaths: string[] = [];
   const errors: ToolError[] = [];
   const shown = new Map<string, { issue: z.core.$ZodIssue; message: string; corrections: string[]; others: string[] }>();
@@ -2614,12 +2697,12 @@ export function rejectionFromZodError(
   for (const issue of error.issues) {
     if ((issue.code === 'too_big' || issue.code === 'too_small') && mistyped.has(jsonPointer(issue.path))) continue;
     // The fix of each fault rides its own reason line, so the fault is served once.
-    const faults = issueErrors(issue, opts.input);
-    const corrections = [...new Set(faults.filter(fault => !fault.stated).flatMap(fault => faultCorrection(fault, opts.schema)))];
+    const faults = issueErrors(issue, input);
+    const corrections = [...new Set(faults.filter(fault => !fault.stated).flatMap(fault => faultCorrection(fault, schema)))];
     errors.push(...faults.map(fault => (corrections.length > 0 ? { ...fault, stated: true as const } : fault)));
     let message: string;
     if (issue.code === 'invalid_union') {
-      const { line, paths } = describeInvalidUnion(issue, opts.input);
+      const { line, paths } = describeInvalidUnion(issue, input);
       issuePaths.push(...paths);
       message = line;
     } else {
@@ -2627,11 +2710,11 @@ export function rejectionFromZodError(
       if (issue.code === 'unrecognized_keys') issuePaths.push(...unrecognizedKeyPaths(issue));
       else if (path) issuePaths.push(path);
       message = faults.some(fault => fault.code === 'missing') && (issue.code === 'invalid_type' || issue.code === 'invalid_value')
-        ? `Required field${issue.code === 'invalid_value' ? `, expected one of ${issue.values.map(value => JSON.stringify(value)).join(', ')}` : expectedType(issue, opts.schema)}`
-        : opts.hint === undefined && isPresentInvalidValue(issue, opts.input)
+        ? `Required field${issue.code === 'invalid_value' ? `, expected one of ${issue.values.map(value => JSON.stringify(value)).join(', ')}` : expectedType(issue, schema)}`
+        : hint === undefined && isPresentInvalidValue(issue, input)
           ? INVALID_VALUE_REASON
-          : opts.input !== undefined
-            ? enrichedIssueMessage(issue, resolveAtPath(opts.input, issue.path))
+          : input !== undefined
+            ? enrichedIssueMessage(issue, resolveAtPath(input, issue.path))
             : baseIssueMessage(issue);
     }
     const shape = `${issue.code}|${message}|${issue.path.map(key => (typeof key === 'number' ? '*' : String(key))).join('.')}`;
@@ -2648,13 +2731,7 @@ export function rejectionFromZodError(
       : jsonPointer(issue.path);
     return `✖ ${fixed}${at ? `\n  → at ${at}` : ''}`;
   });
-  return makeRejection({
-    code: opts.code,
-    reason: lines.join('\n'),
-    hint: opts.hint ?? zodFieldRepairHint(failure, opts.input, opts.schema),
-    issuePaths,
-    errors,
-  });
+  return { reason: lines.join('\n'), hint: hint ?? zodFieldRepairHint(failure, input, schema), issuePaths, errors };
 }
 
 /**

@@ -5,7 +5,7 @@ import { MAX_ID_LIST_LENGTH, SCREEN_STATE_MAX_IDS, ColumnTransformClassSchema } 
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
-import { ISSUES, jsonPointer, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { ISSUES, issueText, jsonPointer, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { toModelJsonSchema } from './jsonSchema';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
@@ -67,13 +67,6 @@ const StartDepthSchema = StartDepthSelectionSchema.nullish().describe(DEPTH_DESC
 const ANALYSIS_MODE_DESCRIPTION =
   '"bb" traces whole objects; "ct" traces named columns. Default to "bb" when unclear.';
 
-/** Issue text when a start_exploration call carries no origin. */
-const START_SHAPE_REQUIRED_MESSAGE = "'origin' must be provided for a fresh proposal.";
-
-/** Recovery for a column trace without named columns; schema issue and hint are one string. */
-const CT_TARGET_COLUMNS_RECOVERY =
-  'Name the columns to trace; for all columns, read them with lineage_get_object_detail and send each one. Then resubmit CT.';
-
 /** `targetColumns` on every exploration phase: column trace names them; blackboard forbids it. */
 const TARGET_COLUMNS_PHASE_DESCRIPTION =
   'CT only: name each column to trace; a column trace starts only when at least one is named. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB forbids this property.';
@@ -130,7 +123,7 @@ export const StartExplorationInputSchema = z.object({
   if (!data.origin && !isProposalRefine) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: START_SHAPE_REQUIRED_MESSAGE,
+      message: issueText(REJECTION_CODES.missingField, 'origin'),
       params: { code: REJECTION_CODES.missingField },
     });
   }
@@ -138,7 +131,7 @@ export const StartExplorationInputSchema = z.object({
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['analysisMode'],
-      message: 'analysisMode is required for fresh exploration. Use "bb" when unclear; use "ct" only for explicit column tracing.',
+      message: issueText(REJECTION_CODES.missingField, 'analysis_mode'),
       params: { code: REJECTION_CODES.missingField },
     });
   }
@@ -146,7 +139,7 @@ export const StartExplorationInputSchema = z.object({
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['classification'],
-      message: 'classification is required for a fresh exploration proposal.',
+      message: issueText(REJECTION_CODES.missingField, 'classification'),
       params: { code: REJECTION_CODES.missingField },
     });
   }
@@ -154,7 +147,7 @@ export const StartExplorationInputSchema = z.object({
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['targetColumns'],
-      message: CT_TARGET_COLUMNS_RECOVERY,
+      message: issueText(REJECTION_CODES.missingField, 'ct_recovery'),
       params: { code: REJECTION_CODES.missingField },
     });
   }
@@ -162,7 +155,7 @@ export const StartExplorationInputSchema = z.object({
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['targetColumns'],
-      message: 'analysisMode "bb" is whole-object lineage and does not accept targetColumns.',
+      message: issueText(REJECTION_CODES.ctFieldForbiddenInBb, 'schema'),
       params: { code: REJECTION_CODES.ctFieldForbiddenInBb },
     });
   }
@@ -170,7 +163,7 @@ export const StartExplorationInputSchema = z.object({
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['depth'],
-      message: 'depth is required for a fresh exploration proposal: send levels and exactness for both upstream and downstream.',
+      message: issueText(REJECTION_CODES.missingField, 'depth'),
       params: { code: REJECTION_CODES.missingField },
     });
   }
@@ -231,10 +224,10 @@ const StartRefineProviderSchema = z.object({
   ),
 }).strict().superRefine((data, ctx) => {
   if (data.analysisMode === 'bb' && data.targetColumns && data.targetColumns.length > 0) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: 'BB refinement cannot name target columns.' });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: issueText('invalid', 'refine_bb') });
   }
   if (data.analysisMode === 'ct' && (!data.targetColumns || data.targetColumns.length === 0)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: 'A BB-to-CT refinement requires named target columns.' });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: issueText('invalid', 'refine_ct') });
   }
 });
 
@@ -308,13 +301,13 @@ export const GetScopeBundleInputSchema = z.object({
     const symmetric = input.depth !== undefined;
     const asymmetric = input.upstream_depth !== undefined && input.downstream_depth !== undefined;
     if (symmetric && (input.upstream_depth !== undefined || input.downstream_depth !== undefined)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['depth'], message: 'Use either depth or the asymmetric depth fields, not both.' });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['depth'], message: issueText('invalid', 'depth_both') });
     }
     if (!symmetric && !asymmetric && (input.upstream_depth !== undefined || input.downstream_depth !== undefined)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['upstream_depth'], message: 'Provide both upstream_depth and downstream_depth.' });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['upstream_depth'], message: issueText('invalid', 'depth_pair') });
     }
   } else if (input.upstream_depth !== undefined || input.downstream_depth !== undefined) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['direction'], message: 'Asymmetric depths are valid only for bidirectional scope retrieval.' });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['direction'], message: issueText('invalid', 'depth_direction') });
   }
 });
 
@@ -393,7 +386,7 @@ function controlCharacterCheck(allowed: string, hint: string, accepted?: (char: 
     ctx.issues.push({
       code: 'custom',
       input: text,
-      message: `contains control character${offenders.length > 1 ? 's' : ''}${accepted ? ' ' : ': '}${named.join('; ')}.`,
+      message: issueText('control_character', accepted ? 'windows' : 'counts', 'reason', { named: named.join('; ') }, { count: offenders.length }),
       params: { hint, ...(code ? { code } : {}) },
     });
   };
@@ -410,7 +403,7 @@ const sectionBody = (recipe: string) => SectionBodySchema.optional()
   .describe(`Pre-formatted section body for the \`${recipe}\` recipe. In JSON, write each backslash twice and indent with spaces; line breaks are the only control characters.`);
 
 /** One model-written node id: no C0 control character, which no node id holds. */
-const ModelNodeIdSchema = z.string().superRefine(controlCharacterCheck('', 'A node id holds no control characters: send it exactly as served.', () => []));
+const ModelNodeIdSchema = z.string().superRefine(controlCharacterCheck('', issueText('control_character', 'windows', 'hint'), () => []));
 
 /**
  * One top-level string field per fired `*_capture` template ({@link sectionField}), written per
@@ -597,7 +590,7 @@ function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementC
     const unsent = kept.filter(field => value[field] === undefined || (typeof value[field] === 'string' && value[field].trim() === ''));
     if (fresh && (classification || unsent.length === kept.length)) {
       for (const field of unsent) {
-        ctx.addIssue({ code: 'custom', path: [field], message: `required with verdict ${value.verdict}.`, params: { hint: `Send ${field}.`, code: 'missing' } });
+        ctx.addIssue({ code: 'custom', path: [field], message: issueText('missing', 'section', 'reason', { verdict: value.verdict }), params: { hint: issueText('missing', 'section', 'hint', { field }), code: 'missing' } });
       }
     }
   }
@@ -605,8 +598,8 @@ function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementC
     ctx.addIssue({
       code: 'custom',
       path: ['summary'],
-      message: `required${verdictSent ? ` with verdict ${value.verdict}` : ''}.`,
-      params: { hint: 'Send summary: one sentence on what this node does to the data and hands on.', code: 'missing' },
+      message: issueText('missing', 'summary', 'reason', verdictSent ? { verdict: value.verdict } : {}),
+      params: { hint: issueText('missing', 'summary', 'hint'), code: 'missing' },
     });
   }
 }
@@ -877,7 +870,7 @@ function internalKeptFindingSchema(
   }).strict().superRefine((value, ctx) => {
     const seen = new Set<string>();
     value.sections.forEach((entry, index) => {
-      if (seen.has(entry.angle)) ctx.addIssue({ code: 'custom', path: ['sections', index, 'angle'], message: 'Each capture angle occurs once.' });
+      if (seen.has(entry.angle)) ctx.addIssue({ code: 'custom', path: ['sections', index, 'angle'], message: issueText('invalid', 'angle_once') });
       seen.add(entry.angle);
     });
     refineSubmitFindingsShape({ ...value, ...Object.fromEntries(value.sections.map(entry => [sectionField(entry.angle), entry.text])) } as FlatSubmitFindings, ctx, freshSubmission, classification);
@@ -945,7 +938,7 @@ export const GetScreenStateInputSchema = z.object({
   cursor: CursorSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.ids && value.filter) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['filter'], message: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.' });
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['filter'], message: issueText('invalid', 'ids_or_filter') });
   }
 });
 
@@ -1041,8 +1034,11 @@ function superRefineAll<T>(fn: (value: T, ctx: z.core.$RefinementCtx<T>) => void
   return z.superRefine<T>(fn, { when: () => true });
 }
 
-/** Refinement for a `sections` list: each final label maps to one section text; `hint` repairs. */
-function rejectDuplicateSectionLabels(hint: string) {
+/**
+ * Refinement for a `sections` list: each final label maps to one section text; the `invalid` row's
+ * `variant` states the fault and its repair.
+ */
+function rejectDuplicateSectionLabels(variant: string) {
   return (sections: ReadonlyArray<{ label: string }>, ctx: z.core.$RefinementCtx): void => {
     if (!Array.isArray(sections)) return;
     const seen = new Set<string>();
@@ -1054,8 +1050,8 @@ function rejectDuplicateSectionLabels(hint: string) {
         ctx.addIssue({
           code: 'custom',
           path: [index, 'label'],
-          message: `Duplicate section label "${label}" — each final label must map to exactly one section text`,
-          params: { hint },
+          message: issueText('invalid', variant, 'reason', { label }),
+          params: { hint: issueText('invalid', variant, 'hint') },
         });
       } else {
         seen.add(key);
@@ -1063,13 +1059,16 @@ function rejectDuplicateSectionLabels(hint: string) {
     }
   };
 }
-/** A non-empty `sections` list with unique labels; a duplicate is rejected with `hint`. */
-function sectionListWithHint<T extends z.ZodType<{ label: string }>>(item: T, hint: string) {
-  return z.array(item).min(1).check(superRefineAll(rejectDuplicateSectionLabels(hint)));
+/**
+ * A non-empty `sections` list with unique labels; a duplicate is rejected with its `variant`'s
+ * repair.
+ */
+function sectionListWithHint<T extends z.ZodType<{ label: string }>>(item: T, variant = 'duplicate_label') {
+  return z.array(item).min(1).check(superRefineAll(rejectDuplicateSectionLabels(variant)));
 }
 /** The `sections` list of every `present_result` stage: the one bound they share. */
 function sectionList<T extends z.ZodType<{ label: string }>>(item: T) {
-  return sectionListWithHint(item, 'Send one entry per section label. To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.');
+  return sectionListWithHint(item, 'duplicate_label_held');
 }
 
 /**
@@ -1116,7 +1115,7 @@ function notesList<T extends z.ZodType<{ node_id: string; caption?: string }>>(i
         continue;
       }
       if (notes[first]!.caption === note.caption) continue;
-      ctx.addIssue({ code: 'custom', path: [index, 'node_id'], message: 'repeats the node_id of an earlier /notes entry', params: { code: 'repeated_node_id' } });
+      ctx.addIssue({ code: 'custom', path: [index, 'node_id'], message: issueText('repeated_node_id', 'notes'), params: { code: 'repeated_node_id' } });
     }
   });
 }
@@ -1202,7 +1201,7 @@ export const CreateGraphPreviewInputSchema = PresentResultModelSchema.pick({
 }).partial({ summary: true }).extend({
   ids: z.array(z.string()).min(1).max(DEFAULT_DISCOVERY_NODE_CAP).describe('Canonical object IDs the preview shows; highlight_groups, sections and notes reference only these.'),
   highlight_groups: z.array(PreviewHighlightGroupSchema).min(1).optional().describe('Color groups: each colors its nodes by role or status.'),
-  sections: sectionListWithHint(PreviewSectionSchema, 'Send one entry per section label.').optional()
+  sections: sectionListWithHint(PreviewSectionSchema).optional()
     .describe('Labelled sections: each label is a numbered badge on its nodes and a heading in the preview summary window.'),
   notes: notesList(PreviewNoteSchema).optional().describe('Below-node captions, one per node.'),
 }).strict();
@@ -1380,7 +1379,7 @@ export function presentResultRepairPatchSchemaForFields(
   let staged = picked as z.ZodObject<z.ZodRawShape>;
   if (completeSections) {
     staged = staged.extend({
-      sections: sectionListWithHint(PresentResultSectionSchema, 'Send one entry per section label.')
+      sections: sectionListWithHint(PresentResultSectionSchema)
         .optional().describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
     });
   }

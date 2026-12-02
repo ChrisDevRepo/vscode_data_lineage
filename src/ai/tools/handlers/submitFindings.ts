@@ -8,7 +8,7 @@ import { NavigationEngine } from '../../sm/smBase';
 import { sanitizeForLog } from '../../../utils/log';
 import { toHopFinding, heldSubmissionFields, type FlatSubmitFindings } from '../../tools/toolSchemas';
 import { buildSmCompletionEnvelope } from '../../prompting/smPrompts';
-import { combineToolRejections, makeRejection, rejectionFromZodError, routeDirectives, zodFieldRepairHint, type ToolRejection } from '../../support/toolErrorEnvelope';
+import { combineToolRejections, makeRejection, rejectionFromZodError, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { normalizeSubmitFindingsInput } from '../../support/inputNormalization';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import type { ColumnFlowEntry } from '../../sm/smTypes';
@@ -77,14 +77,8 @@ export function rejectSubmitFindingsNotation(
         hint: call.hint,
         errors: notation.map(path => ({ path, code: REJECTION_CODES.toolCallNotation, stated: true })),
       }),
-      ...(faults ? [{
-        ...rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema }),
-        hint: zodFieldRepairHint(faults, normalizedInput, schema),
-      }] : []),
-      ...(routeRejection ? [{
-        ...routeRejection,
-        hint: routeDirectives(routes).join(' '),
-      }] : []),
+      ...(faults ? [rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema })] : []),
+      ...(routeRejection ? [routeRejection] : []),
     ]);
   } else {
     rejection = makeRejection({
@@ -135,10 +129,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
         const routes = engine.submissionRouteFaults(normalizedInput);
         const rejection = combineToolRejections([schemaFault, ...(routes.length > 0 ? [engine.routeRejection(routes)] : [])]);
         const held = engine.holdRejectedSubmission(normalizedInput, rejection.issuePaths ?? []);
-        if (held) {
-          rejection.hint = [zodFieldRepairHint(parsed.error, normalizedInput, servedSchema), ...routeDirectives(routes)].filter(Boolean).join(' ');
-          rejection.held = heldSubmissionFields(held);
-        }
+        if (held) rejection.held = heldSubmissionFields(held);
         return s.logAndReturn('lineage_submit_findings', rejection, input);
       }
       const finding = toHopFinding(parsed.data as FlatSubmitFindings);

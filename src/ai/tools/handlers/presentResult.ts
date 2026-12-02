@@ -389,14 +389,16 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           : [];
         const heldDraft = sess.presentResultRepairDraft.get();
         const rawNotes = typeof input === 'object' && input !== null ? (input as { notes?: unknown }).notes : undefined;
-        const rejection = combineToolRejections([schemaFault, ...unkeptFault, ...unknownRemoveFaults({ sections: rawSections, notes: rawNotes }, retainableSections, heldDraft, model.identifierCaseSensitive === true), ...callFaults(input, s, sess, presentResultStage)]);
-        const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, rejection.issuePaths ?? [], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
+        const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ sections: rawSections, notes: rawNotes }, retainableSections, heldDraft, model.identifierCaseSensitive === true), ...callFaults(input, s, sess, presentResultStage)];
+        const failedPaths = [...new Set(rejections.flatMap(rejection => rejection.issuePaths ?? []))];
+        const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
         const authorization = sess.presentResultRepairDraft.getAuthorization();
         const held = sess.presentResultRepairDraft.get();
+        let resend: string | undefined;
         if (held && authorization) {
           // A key the served schema lacks is no field to send.
           const served = new Set(Object.keys((toModelJsonSchema(schema) as { properties?: object }).properties ?? {}));
-          const failedKeySet = new Set((rejection.issuePaths ?? []).map(path => path.split('.')[0]).filter(key => served.has(key)));
+          const failedKeySet = new Set(failedPaths.map(path => path.split('.')[0]).filter(key => served.has(key)));
           const retryFields = repair
             ? authorization.fields
             : REPAIRABLE_FIELDS.filter(field => failedKeySet.has(field)
@@ -405,13 +407,10 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
                 : held[field] === undefined)));
           // The retry requires what this rejection asks to resend: a failed field not held is never dropped unsent.
           if (!repair) sess.presentResultRepairDraft.hold(held, { ...authorization, fields: retryFields });
-          rejection.hint = [
-            zodFieldRepairHint(parsed.error, input, schema),
-            repair ?? presentResultRepairInstruction(retryFields,
-              (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, authorization.sectionTextLeaves, retainableSections !== null),
-          ].filter(Boolean).join(' ');
+          resend = repair ?? presentResultRepairInstruction(retryFields,
+            (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, authorization.sectionTextLeaves, retainableSections !== null);
         }
-        return reject(rejection);
+        return reject(combineToolRejections(rejections, resend));
       }
       input = parsed.data;
 
@@ -868,6 +867,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       );
 
       if (!validation.success) {
+        let resend: string | undefined;
         if (validation.repairable) {
           const paths = validation.rejection.issuePaths ?? [];
           // Under a held draft `presentInput` is the merged draft, not a call's own fields; the paths index the call's order.
@@ -882,7 +882,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             )
             : null;
           if (scopedHint) {
-            validation.rejection.hint = [validation.faultHint, scopedHint].filter(Boolean).join(' ');
+            resend = scopedHint;
           } else {
             const narrowLeaves = held
               ? leafRepairsFromPaths(
@@ -909,11 +909,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
                 sectionTextLeaves,
                 retainableSections !== null,
               );
-              validation.rejection.hint = [validation.faultHint, leafHint].filter(Boolean).join(' ');
+              resend = leafHint;
             }
           }
         }
-        return reject(validation.rejection);
+        return reject(validation.rejectionWith(resend));
       }
 
       const runId = sess.explorationRunId ?? sess.id;
