@@ -471,7 +471,6 @@ const ColumnFlowEntrySchema = z.object({
   ),
 }).strict();
 
-
 /**
  * `verdict` field for `submit_findings`: one definition set for BB, CT and the provider union.
  *

@@ -107,6 +107,7 @@ const OFFERED_TOOLS = 'Call one of the offered tools.';
 const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
 const NO_REPLY = 'The reply carried no text and no call.';
 const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fields}.`;
+const ONE_PER_LABEL = 'Send one entry per section label.';
 const DUPLICATE_LABEL: FaultTemplate = (_p, _f, e) => `Duplicate section label "${e.label}" — each final label must map to exactly one section text`;
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
@@ -170,10 +171,10 @@ export const ISSUES = {
       angle_once: 'Each capture angle occurs once.',
       node_id_control: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
       ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
-      duplicate_label: { reason: DUPLICATE_LABEL, hint: 'Send one entry per section label.' },
+      duplicate_label: { reason: DUPLICATE_LABEL, hint: ONE_PER_LABEL },
       duplicate_label_held: {
         reason: DUPLICATE_LABEL,
-        hint: 'Send one entry per section label. To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.',
+        hint: `${ONE_PER_LABEL} To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.`,
       },
     },
   },
