@@ -75,10 +75,10 @@ async function chatTextFor(panel: Panel): Promise<{ text: string; session: AiSes
 
 describe('chat answer when the AI preview cannot render', () => {
   it('shows the full description when the panel refuses the send (post_failed)', async () => {
-    const { text } = await chatTextFor({ reveal() {}, webview: { postMessage: async () => false } });
+    const { text, session } = await chatTextFor({ reveal() {}, webview: { postMessage: async () => false } });
     expect(text).toContain(SUMMARY);
     expect(text).toContain(SECTION_TEXT);
-    expect(text).toContain('could not be rendered');
+    expect(session.synthesisRenderDegradedReason).toBe('preview_post_failed');
   });
 
   it('shows the full description when the send throws', async () => {

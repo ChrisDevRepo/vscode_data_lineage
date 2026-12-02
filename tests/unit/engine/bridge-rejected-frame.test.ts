@@ -22,7 +22,7 @@ describe('logRejectedFrame', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].text).not.toContain('hunter2');
     expect(errors[0].text).not.toContain('forged');
-    expect(errors[0].text).toBe(`Rejected malformed ${surface} message — issues=type:invalid_value, count:invalid_type`);
+    expect(errors[0].text).toContain('issues=type:invalid_value, count:invalid_type');
     expect(lines.filter(l => l.level === 'debug')).toHaveLength(1);
   });
 

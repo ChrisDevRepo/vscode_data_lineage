@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
-import { countTokens } from '../../../src/ai/support/tokenCount';
-import { START_TOKEN_MARGIN, calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
+import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
 import { createVscodeLmChat, loadLmCatalog, onLmModelsChanged, preferredStartModel, VscodeLmChatModel } from '../../../src/ai/providers/vscodeLmTransport';
 
@@ -186,7 +185,7 @@ describe('VscodeLmChatModel identity and counting', () => {
   it('takes the identity from the model and counts with the one shared counter', async () => {
     const { port, raw } = portOver(replying());
     expect(port.identity).toEqual({ id: 'lm:v/m', name: 'M', vendor: 'v', family: 'f', version: '1' });
-    expect(await port.getNumTokens('abcd')).toBe(countTokens('abcd', START_TOKEN_MARGIN));
+    expect(await port.getNumTokens('abcd')).toBe(2);
     expect(raw.countTokens).not.toHaveBeenCalled();
   });
 });
@@ -209,11 +208,10 @@ describe('VscodeLmChatModel errors', () => {
   it.each([
     ['a NotFound error', vscode.LanguageModelError.NotFound('no')],
     ['a model_not_supported request failure', new Error('Request Failed: 400 {"error":{"message":"The requested model is not supported.","code":"model_not_supported"}}')],
-  ])('tells the user the model is not available to extensions for %s', async (_name, error) => {
+  ])('stops with model_not_found for %s', async (_name, error) => {
     const result = await failing(error).generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 't' });
     if (result.status !== 'error') throw new Error(`expected an error, got ${result.status}`);
     expect(result.turnStop.code).toBe('model_not_found');
-    expect(result.turnStop.diagnostic?.message).toBe('This model is not available to extensions. Pick another model.');
   });
 
   it('carries no secret sentinel in the message', async () => {

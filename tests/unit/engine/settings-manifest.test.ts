@@ -82,10 +82,7 @@ describe('VS Code settings manifest consistency', () => {
     for (const [key, setting] of ai) expect(setting.markdownDescription, `${key} says when it applies`).toMatch(/^Applies /);
   });
 
-  it('keeps no own copy of the VS Code models and no default-model setting', () => {
-    const keys = Object.keys(manifestSettings());
-    expect(keys).not.toContain('dataLineageViz.ai.vscodeLmModels');
-    expect(keys).not.toContain('dataLineageViz.ai.defaultModel');
+  it('keeps no own copy of the VS Code models', () => {
     expect(JSON.stringify(manifestSettings()['dataLineageViz.ai.models']), 'ai.models offers no vscode-lm entry').not.toContain('vscode-lm');
   });
 

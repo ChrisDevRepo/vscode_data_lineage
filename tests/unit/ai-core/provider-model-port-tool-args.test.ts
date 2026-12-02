@@ -41,7 +41,7 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
     const parsed = schema.safeParse((call as { input: unknown }).input);
     expect(parsed.success).toBe(false);
     const rejection = rejectionFromZodError(parsed.error!, { code: 'invalid_input', input: (call as { input: unknown }).input, schema });
-    expect(rejection.reason).toContain('not valid JSON: the text ends before the object closes');
+    expect(rejection.errors).toEqual([{ path: '', code: 'json_text', types: ['object'], stated: true }]);
   });
 
   it('still decodes arguments that are valid JSON, across chunks', async () => {
@@ -74,7 +74,7 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(StructuredOutputError);
     expect((error as StructuredOutputError).code).toBe('invalid_structured_output');
-    expect((error as StructuredOutputError).reason).toContain('not valid JSON: the text ends before the object closes');
+    expect((error as StructuredOutputError).reason).toContain('`"}}`');
   });
 
   it('disambiguates a repeated tool_call id so transcriptTurn and paired ToolMessages satisfy 1:1 pairing', async () => {

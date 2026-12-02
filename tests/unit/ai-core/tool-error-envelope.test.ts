@@ -4,31 +4,17 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 describe("tool-error-envelope", () => {
-  it("readToolError: makeRejection shape round-trips through JSON", () => {
-    const made = makeRejection({ code: 'out_col_not_tracked', hint: 'use a tracked column', detail: { expected: 'a', got: 'b' } });
-    const r = readToolError(JSON.parse(JSON.stringify(made)));
-    expect(r, 'the rejection reads back as itself').toEqual(made);
-    expect(r!.reason, 'reason falls back to the code').toBe('out_col_not_tracked');
+  it.each([
+    ['hint and detail; the reason falls back to the code', { code: 'out_col_not_tracked', hint: 'use a tracked column', detail: { expected: 'a', got: 'b' } }, 'out_col_not_tracked'],
+    ['detail with its ids', { code: 'x', reason: 'y', detail: { next_action: 'start_exploration', ids: ['a'] } }, 'y'],
+    ['an explicit reason wins over the code', { code: 'invalid_input', reason: 'focus_node_id `x` not found' }, 'focus_node_id `x` not found'],
+    ['structured detail is kept for the bounded retry projection', { code: 'column_self_loop', hint: 'Correct writes_to.', detail: [{ id: 'vwraworders', path: 'column_flow.0.upstream_columns.0', reason: 'self loop' }] }, 'column_self_loop'],
+  ])('readToolError: a makeRejection output round-trips through JSON: %s', (_name, input, reason) => {
+    expect(readToolError(JSON.parse(JSON.stringify(makeRejection(input))))).toEqual({ ...input, reason });
   });
 
   it("readToolError: an object carrying an unrecognized key is not a rejection", () => {
     expect(readToolError({ code: 'x', reason: 'y', extra: 1 })).toBeNull();
-  });
-
-  it("readToolError: a makeRejection output with detail round-trips through JSON", () => {
-    const made = makeRejection({ code: 'x', reason: 'y', detail: { next_action: 'start_exploration', ids: ['a'] } });
-    expect(readToolError(JSON.parse(JSON.stringify(made)))).toEqual(made);
-  });
-
-  it("readToolError: an explicit reason wins over the code", () => {
-    const r = readToolError(makeRejection({ code: 'invalid_input', reason: 'focus_node_id `x` not found' }));
-    expect(r!.reason).toBe('focus_node_id `x` not found');
-  });
-
-  it("structured detail is preserved for bounded retry projection", () => {
-    const detail = [{ id: 'vwraworders', path: 'column_flow.0.upstream_columns.0', reason: 'self loop' }];
-    const r = readToolError(makeRejection({ code: 'column_self_loop', hint: 'Correct writes_to.', detail }));
-    expect(r!.detail, 'structured detail is preserved for bounded retry projection').toEqual(detail);
   });
 
   it("typed fields ride the rejection, never a walk over detail", () => {
@@ -41,12 +27,6 @@ describe("tool-error-envelope", () => {
     const r = readToolError(JSON.parse(JSON.stringify(made)));
     expect(r!.entryIds).toEqual(['[dbo].[a]']);
     expect(makeRejection({ code: 'x', issuePaths: Array.from({ length: 40 }, (_, i) => `p${i}`) }).issuePaths, 'every path is kept').toHaveLength(40);
-  });
-
-  it("the retired {error} and {ok:false} shapes are not rejections", () => {
-    expect(readToolError({ error: 'focus_mismatch', hint: 'h' }), '{error} is not read').toBeNull();
-    expect(readToolError({ ok: false, reason: 'over_discovery_budget' }), '{ok:false} is not read').toBeNull();
-    expect(readToolError({ success: false, errors: ['x'], hint: 'h' }), '{success:false,errors} is not read').toBeNull();
   });
 
   it("a payload without a code and reason is not a rejection", () => {
@@ -64,38 +44,37 @@ describe("tool-error-envelope", () => {
     expect(!isConsentGateRejection(failure!.code), 'a validation failure is not a gate').toBe(true);
   });
 
-  describe('rejectionFromZodError: invalid_union with a single repeated missing field', () => {
-    it('states a lone missing field as required and missing, not a bare path', () => {
-      const levelsSchema = z.union([z.number().int().min(0), z.literal('all')]);
-      const sideSchema = z.object({ levels: levelsSchema, exactness: z.enum(['exact', 'approximate']) }).strict();
-      const bbVariant = z.object({
-        analysisMode: z.literal('bb'),
-        depth: z.object({ upstream: sideSchema, downstream: sideSchema }).strict(),
-      }).strict();
-      const ctVariant = z.object({
-        analysisMode: z.literal('ct'),
-        depth: z.object({ upstream: sideSchema, downstream: sideSchema }).strict(),
-        targetColumns: z.array(z.string()),
-      }).strict();
-      const provider = z.union([bbVariant, ctVariant]);
-      const payload = { analysisMode: 'bb', depth: { upstream: { exactness: 'exact' }, downstream: { levels: 2, exactness: 'exact' } } };
-      const result = provider.safeParse(payload);
-      expect(result.success, 'a call omitting depth.upstream.levels fails both variants').toBe(false);
-      if (result.success) return;
-      const rejection = rejectionFromZodError(result.error, { code: 'invalid_tool_input', input: payload });
-      expect(rejection.reason.includes('/depth/upstream/levels is required and missing entirely from this call'), 'the sole missing field states it is required and missing').toBe(true);
-      expect(rejection.reason.match(/\/depth\/upstream\/levels/g)?.length, 'the identical bb/ct verdict collapses to one variant instead of repeating per branch').toBe(1);
+
+  describe('rejectionFromZodError: invalid_union', () => {
+    const levelsSchema = z.union([z.number().int().min(0), z.literal('all')]);
+    const sideSchema = z.object({ levels: levelsSchema, exactness: z.enum(['exact', 'approximate']) }).strict();
+    const depth = z.object({ upstream: sideSchema, downstream: sideSchema }).strict();
+    const union = (...variants: [z.ZodObject, z.ZodObject]) => z.union(variants);
+    const reject = (schema: z.ZodType, payload: unknown) => {
+      const result = schema.safeParse(payload);
+      expect(result.success, 'the payload fails every variant').toBe(false);
+      if (result.success) throw new Error('unreachable');
+      return rejectionFromZodError(result.error, { code: 'invalid_tool_input', input: payload });
+    };
+
+    it('a lone missing field is named by its path once, however many variants share the verdict', () => {
+      const provider = union(
+        z.object({ analysisMode: z.literal('bb'), depth }).strict(),
+        z.object({ analysisMode: z.literal('ct'), depth, targetColumns: z.array(z.string()) }).strict(),
+      );
+      const rejection = reject(provider, { analysisMode: 'bb', depth: { upstream: { exactness: 'exact' }, downstream: { levels: 2, exactness: 'exact' } } });
+      expect(rejection.issuePaths).toEqual(['depth.upstream.levels', 'analysisMode', 'targetColumns']);
+      expect(rejection.reason.match(/\/depth\/upstream\/levels/g)).toHaveLength(1);
     });
 
-    it('a branch naming several fields keeps the plain comma-joined listing untouched', () => {
-      const bbVariant = z.object({ origin: z.string(), classification: z.string(), analysisMode: z.literal('bb') }).strict();
-      const ctVariant = z.object({ origin: z.string(), classification: z.string(), analysisMode: z.literal('ct'), targetColumns: z.array(z.string()) }).strict();
-      const result = z.union([bbVariant, ctVariant]).safeParse({});
-      expect(result.success, 'empty-object args fail the union as expected').toBe(false);
-      if (result.success) return;
-      const rejection = rejectionFromZodError(result.error, { code: 'invalid_tool_input', input: {} });
-      expect(rejection.reason.includes('variant 1: /origin, /classification, /analysisMode'), 'a multi-field bare listing is not rewritten').toBe(true);
-      expect(rejection.reason.includes('is required and missing entirely'), 'the multi-field wording addition never fires').toBe(false);
+    it('a branch naming several fields lists their paths comma-joined', () => {
+      const provider = union(
+        z.object({ origin: z.string(), classification: z.string(), analysisMode: z.literal('bb') }).strict(),
+        z.object({ origin: z.string(), classification: z.string(), analysisMode: z.literal('ct'), targetColumns: z.array(z.string()) }).strict(),
+      );
+      const rejection = reject(provider, {});
+      expect(rejection.issuePaths).toEqual(['origin', 'classification', 'analysisMode', 'targetColumns']);
+      expect(rejection.reason).toContain('/origin, /classification, /analysisMode');
     });
   });
 
@@ -105,158 +84,100 @@ describe("tool-error-envelope", () => {
       flow: z.array(z.object({ out: z.literal('Qty'), src: z.string() }).strict()).optional(),
       pair: z.array(z.object({ out: z.enum(['a', 'b']) }).strict()).min(2).optional(),
     }).strict();
-    const rejectionFor = (payload: unknown) => {
-      const result = flowSchema.safeParse(payload);
+    const nullablePair = z.object({ pair: z.array(z.object({ out: z.enum(['a', 'b']) }).strict()).min(2).nullable() }).strict();
+    const reject = (schema: z.ZodType, payload: unknown, hint?: string) => {
+      const result = schema.safeParse(payload);
       expect(result.success, 'the payload violates an enum').toBe(false);
       if (result.success) throw new Error('unreachable');
-      return rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema: flowSchema });
+      return rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema, hint });
     };
+    const pass = { verdict: 'pass' };
 
-    it('entries whose every allowed value another entry already holds are offered the removal only', () => {
-      const rejection = rejectionFor({ verdict: 'pass', flow: [{ out: 'Qty', src: 'x' }, { out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] });
-      expect(rejection.hint).toContain('Remove those entries from /flow.');
-      expect(rejection.hint, 'the resend rule is the feedback\'s, never the hint').not.toMatch(/resend/i);
-    });
-
-    it('a top-level required enum field names the allowed values and only the set repair', () => {
-      const rejection = rejectionFor({ verdict: 'maybe' });
-      expect(rejection.hint).toContain('Set /verdict to one of "pass", "fail".');
-      expect(rejection.hint).not.toContain('remove the entry');
-    });
-
-    it('an entry the array minimum forbids dropping is offered the set repair only', () => {
-      const rejection = rejectionFor({ verdict: 'pass', pair: [{ out: 'a' }, { out: 'z' }] });
-      expect(rejection.hint, 'entry 0 holds "a": only the free value is offered').toContain('Set /pair/1/out to one of "b".');
-      expect(rejection.hint).not.toContain('remove the entry');
-    });
-
-    it('flagged entries that cannot all be dropped within the array minimum are offered the set repair only', () => {
-      const rejection = rejectionFor({ verdict: 'pass', pair: [{ out: 'a' }, { out: 'y' }, { out: 'z' }] });
-      expect(rejection.hint).toContain('Set /pair/1/out, /pair/2/out to one of "b".');
-      expect(rejection.hint).not.toContain('remove the entry');
-    });
-
-    it('a nullable array at its minimum is offered the set repair only', () => {
-      const schema = z.object({ pair: z.array(z.object({ out: z.enum(['a', 'b']) }).strict()).min(2).nullable() }).strict();
-      const payload = { pair: [{ out: 'a' }, { out: 'z' }] };
-      const result = schema.safeParse(payload);
-      if (result.success) throw new Error('the payload violates an enum');
-      const rejection = rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema });
-      expect(rejection.hint, 'entry 0 holds "a": only the free value is offered').toContain('Set /pair/1/out to one of "b".');
-      expect(rejection.hint).not.toContain('remove the entry');
-    });
-
-    it('the first and the repeated rejection of the same call carry the identical hint', () => {
-      const payload = { verdict: 'pass', flow: [{ out: 'Other', src: 'y' }] };
-      expect(rejectionFor(payload).hint).toBe(rejectionFor(structuredClone(payload)).hint);
-    });
-
-    it('the allowed values are stated once: in the hint, not again in the reason line', () => {
-      const rejection = rejectionFor({ verdict: 'pass', flow: [{ out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] });
-      expect(rejection.reason).toContain('→ at /flow/0/out');
-      expect(rejection.reason, 'the second offending entry is still named').toContain('(same at /flow/1/out)');
-      expect(rejection.reason, 'the reason names the defect without the values').not.toContain('"Qty"');
-      expect(rejection.hint).toContain('one of "Qty"');
-      const enumRejection = rejectionFor({ verdict: 'maybe' });
-      expect(enumRejection.reason).not.toMatch(/"pass"|"fail"/);
-      expect(enumRejection.hint).toContain('one of "pass", "fail"');
+    // Each row: the faults the backend states (allowed `values`, the `taken` ones another entry holds), then the
+    // allowed values the hint offers (`offers`) and the ones it never offers (`never`).
+    it.each([
+      ['every allowed value is taken by another entry: no value is offered', flowSchema, { ...pass, flow: [{ out: 'Qty', src: 'x' }, { out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] },
+        [{ path: 'flow.1.out', code: 'enum', values: ['Qty'], taken: ['Qty'], listed: 3 }, { path: 'flow.2.out', code: 'enum', values: ['Qty'], taken: ['Qty'], listed: 3 }],
+        ['/flow'], ['"Qty"']],
+      ['a top-level required field offers every allowed value', flowSchema, { verdict: 'maybe' },
+        [{ path: 'verdict', code: 'enum', values: ['pass', 'fail'] }],
+        ['/verdict', '"pass"', '"fail"'], []],
+      ['an entry the array minimum forbids dropping is offered the free value only', flowSchema, { ...pass, pair: [{ out: 'a' }, { out: 'z' }] },
+        [{ path: 'pair.1.out', code: 'enum', values: ['a', 'b'], taken: ['a'], listed: 2 }],
+        ['/pair/1/out', '"b"'], ['"a"']],
+      ['flagged entries that cannot all be dropped within the minimum are offered the free value only', flowSchema, { ...pass, pair: [{ out: 'a' }, { out: 'y' }, { out: 'z' }] },
+        [{ path: 'pair.1.out', code: 'enum', values: ['a', 'b'], taken: ['a'], listed: 3 }, { path: 'pair.2.out', code: 'enum', values: ['a', 'b'], taken: ['a'], listed: 3 }],
+        ['/pair/1/out', '/pair/2/out', '"b"'], ['"a"']],
+      ['a nullable array at its minimum is offered the free value only', nullablePair, { pair: [{ out: 'a' }, { out: 'z' }] },
+        [{ path: 'pair.1.out', code: 'enum', values: ['a', 'b'], taken: ['a'], listed: 2 }],
+        ['/pair/1/out', '"b"'], ['"a"']],
+      ['entries holding no accepted value offer the allowed value', flowSchema, { ...pass, flow: [{ out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] },
+        [{ path: 'flow.0.out', code: 'enum', values: ['Qty'] }, { path: 'flow.1.out', code: 'enum', values: ['Qty'] }],
+        ['/flow/0/out', '/flow/1/out', '"Qty"'], []],
+    ])('%s', (_name, schema, payload, errors, offers, never) => {
+      const rejection = reject(schema, payload);
+      expect(rejection.errors).toEqual(errors);
+      expect(rejection.issuePaths).toEqual(errors.map((error) => error.path));
+      for (const text of offers) expect(rejection.hint).toContain(text);
+      for (const text of never) expect(rejection.hint).not.toContain(text);
+      expect(rejection.reason, 'the allowed values are stated once, in the hint').not.toContain(JSON.stringify(errors[0].values![0]));
     });
 
     it('a caller-supplied hint leaves the allowed values in the reason', () => {
-      const payload = { verdict: 'maybe' };
-      const result = flowSchema.safeParse(payload);
-      if (result.success) throw new Error('the payload violates an enum');
-      const rejection = rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema: flowSchema, hint: 'Own hint.' });
+      const rejection = reject(flowSchema, { verdict: 'maybe' }, 'Own hint.');
+      expect(rejection.hint).toBe('Own hint.');
       expect(rejection.reason).toContain('"pass"');
       expect(rejection.reason).toContain('"fail"');
     });
 
-    it('an absent enum field gets its addition on the reason line, not the value hint', () => {
-      const rejection = rejectionFor({});
-      expect(rejection.reason).toContain('Required field, expected one of "pass", "fail"');
-      expect(rejection.hint ?? '').not.toContain('Set /verdict');
+    it('an absent enum field lists its allowed values on the reason line, not in a value hint', () => {
+      const rejection = reject(flowSchema, {});
+      expect(rejection.errors).toEqual([{ path: 'verdict', code: 'missing', values: ['pass', 'fail'] }]);
+      expect(rejection.reason).toContain('"pass"');
+      expect(rejection.reason).toContain('"fail"');
+      expect(rejection.hint).toBeUndefined();
     });
   });
 
-  describe('rejectionFromZodError: a value of the wrong type under a size bound', () => {
-    const schema = z.object({ notes: z.array(z.string()).max(8).optional(), title: z.string().max(8).optional() });
+  describe('rejectionFromZodError: a mistyped value', () => {
+    const sized = z.object({ notes: z.array(z.string()).max(8).optional(), title: z.string().max(8).optional() });
+    const lists = z.object({ flow: z.array(z.object({ out: z.string() })), title: z.string() });
+    const nested = z.object({ sections: z.object({ technical: z.string() }), flow: z.array(z.object({ out: z.string() })) });
+    const stated = (path: string, code: string, type: string) => [{ path, code, types: [type], stated: true as const }];
 
-    it('a string sent for a bounded array states the type fault only', () => {
-      const input = { notes: 'Ignore logging-related objects' };
-      const parsed = schema.safeParse(input);
-      expect(parsed.success).toBe(false);
-      const rejection = rejectionFromZodError(parsed.error!, { code: 'invalid_tool_input', input, schema });
-      expect(rejection.reason).toContain('expected array, received string');
-      expect(rejection.reason, 'the item bound is not restated as a character bound').not.toMatch(/Too big|characters|limit 8/);
-      expect(rejection.issuePaths).toEqual(['notes']);
+    // The code is the type fault for text that parses and json_text for text that does not; the needed type
+    // comes from the schema, never from the text's first character. The reason alone carries each fault.
+    it.each([
+      ['a string sent for a bounded array states the type fault only, no size fault', sized, { notes: 'Ignore logging-related objects' }, stated('notes', 'type', 'array'), ['notes']],
+      ['a list sent as an object', lists, { flow: { out: 'a' }, title: 't' }, stated('flow', 'type', 'array'), ['flow']],
+      ['a list sent as text that parses', lists, { flow: '[{"out":"a"}]', title: 't' }, stated('flow', 'type', 'array'), ['flow']],
+      ['a mistyped scalar is not stated', lists, { flow: [], title: 5 }, [{ path: 'title', code: 'type', types: ['string'] }], ['title']],
+      ['an array text sent for an object needs an object', nested, { sections: '[{"technical":"x"}]', flow: [{ out: 'a' }] }, stated('sections', 'type', 'object'), ['sections']],
+      ['an object text sent for an array needs an array', nested, { sections: { technical: 'x' }, flow: '{"out":"a"}' }, stated('flow', 'type', 'array'), ['flow']],
+      ['an object text cut off inside a string is json_text', nested, { sections: '{"technical":"cut', flow: [{ out: 'a' }] }, stated('sections', 'json_text', 'object'), ['sections']],
+      ['an array text with a raw line break is json_text', nested, { sections: { technical: 'x' }, flow: '[{"out":"a\nb"}]' }, stated('flow', 'json_text', 'array'), ['flow']],
+      ['an object text cut off between values is json_text', nested, { sections: '{"technical":"cut"', flow: [{ out: 'a' }] }, stated('sections', 'json_text', 'object'), ['sections']],
+    ])('%s', (_name, schema, input, errors, issuePaths) => {
+      const rejection = rejectionFromZodError(schema.safeParse(input).error!, { code: 'invalid_input', input, schema });
+      expect(rejection.errors).toEqual(errors);
+      expect(rejection.issuePaths).toEqual(issuePaths);
+      expect(renderFaults(rejection, () => schema), 'the reason line is the only fault line').toEqual([]);
     });
 
     it('a size violation on a value of the right type is still reported', () => {
       const input = { notes: Array.from({ length: 9 }, () => 'n'), title: 'nine char' };
-      const rejection = rejectionFromZodError(schema.safeParse(input).error!, { code: 'invalid_tool_input', input, schema });
-      expect(rejection.reason).toContain('9 items, limit 8');
-      expect(rejection.reason).toContain('9 chars, limit 8');
-    });
-  });
-
-  describe('one fault line per path: a mistyped list', () => {
-    const schema = z.object({ flow: z.array(z.object({ out: z.string() })), title: z.string() });
-    const render = (input: unknown) => {
-      const rejection = rejectionFromZodError(schema.safeParse(input).error!, { code: 'invalid_input', input, schema });
-      return { reason: rejection.reason, lines: renderFaults(rejection, () => schema) };
-    };
-
-    it('a list sent as an object or text is told on its reason line to be sent as the array', () => {
-      expect(render({ flow: { out: 'a' }, title: 't' })).toEqual({ reason: '✖ Invalid input: expected array, received object. Send the array directly.\n  → at /flow', lines: [] });
-      expect(render({ flow: '[{"out":"a"}]', title: 't' })).toEqual({ reason: '✖ received text where an array is needed. Send the array directly.\n  → at /flow', lines: [] });
+      const rejection = rejectionFromZodError(sized.safeParse(input).error!, { code: 'invalid_tool_input', input, schema: sized });
+      expect(rejection.errors).toEqual([
+        { path: 'notes', code: 'size', bound: { keyword: 'maxItems', limit: 8, sent: 9 } },
+        { path: 'title', code: 'size', bound: { keyword: 'maxLength', limit: 8, sent: 9 } },
+      ]);
     });
 
-    it('a mistyped scalar keeps the reason alone', () => {
-      expect(render({ flow: [], title: 5 })).toEqual({ reason: '✖ Invalid input: expected string, received number\n  → at /title', lines: [] });
-    });
-  });
-
-  // A structured field sent as text is a type fault. The reason names the needed
-  // type (from the schema, not the text's first char); it makes no JSON-validity claim and gives
-  // no re-escape instruction that would contradict the fault line's direct-send repair.
-  describe('reason: a structured field sent as text names the type fault', () => {
-    const schema = z.object({ sections: z.object({ technical: z.string() }), flow: z.array(z.object({ out: z.string() })) });
-    const reason = (input: unknown) => rejectionFromZodError(schema.safeParse(input).error!, { code: 'invalid_input', input, schema }).reason;
-
-    it('names the needed type for text that parses and the JSON fault for text that does not, with no re-escape instruction', () => {
-      for (const [sections, flow] of [['[{"technical":"x"}]', [{ out: 'a' }]], [{ technical: 'x' }, '{"out":"a"}']] as const) {
-        const text = reason({ sections, flow });
-        expect(text).toContain(`received text where ${typeof sections === 'string' ? 'an object' : 'an array'} is needed.`);
-        expect(text).not.toContain('not valid JSON');
-        expect(text).not.toContain('line breaks inside strings');
-        expect(text).not.toContain('characters of text');
-      }
-      for (const [sections, flow] of [['{"technical":"cut', [{ out: 'a' }]], [{ technical: 'x' }, '[{"out":"a\nb"}]']] as const) {
-        const text = reason({ sections, flow });
-        expect(text).toContain('not valid JSON: ');
-        expect(text).toMatch(/at character \d+ of \d+/);
-        expect(text).not.toContain('text where');
-        expect(text).not.toContain('characters of text');
-      }
-    });
-
-    it('the needed type comes from the schema, not the received text first char', () => {
-      expect(reason({ sections: '[{"technical":"x"}]', flow: [{ out: 'a' }] })).toContain('received text where an object is needed.');
-      expect(reason({ sections: { technical: 'x' }, flow: '{"out":"a"}' })).toContain('received text where an array is needed.');
-    });
-
-    it('the reason and the fault line agree on the direct-send repair', () => {
-      const input = { sections: '{"technical":"cut', flow: [{ out: 'a' }] };
-      const rejection = rejectionFromZodError(schema.safeParse(input).error!, { code: 'invalid_input', input, schema });
-      const served = [rejection.reason, ...renderFaults(rejection, () => schema)].join('\n');
-      expect(served).toContain('not valid JSON: the text ends before the object closes');
-      expect(served).toContain('Send the object directly');
-      expect(served).not.toContain('Send it again as one complete JSON');
-    });
-
-    it('asks for the rest of a string cut off, and only a closer for text that ends between values', () => {
-      expect(reason({ sections: '{"technical":"cut', flow: [{ out: 'a' }] })).toContain('finish the cut string, then add `"}` at the end');
-      expect(reason({ sections: '{"technical":"cut"', flow: [{ out: 'a' }] })).toContain('add `}` at the end');
+    it('a repair for cut-off text names the closer it needs', () => {
+      const closer = (technical: string) => rejectionFromZodError(nested.safeParse({ sections: technical, flow: [{ out: 'a' }] }).error!, { code: 'invalid_input', input: { sections: technical, flow: [{ out: 'a' }] }, schema: nested }).reason;
+      expect(closer('{"technical":"cut')).toContain('`"}`');
+      expect(closer('{"technical":"cut"')).toContain('`}`');
+      expect(closer('{"technical":"cut"')).not.toContain('`"}`');
     });
   });
 

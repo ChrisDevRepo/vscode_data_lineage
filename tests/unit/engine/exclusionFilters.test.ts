@@ -78,12 +78,20 @@ describe('exclusion filters', () => {
   });
 
   it('excludes the same nodes and edges on both the load-time and graph-time paths', () => {
-    for (const patterns of [['_TEST$'], ['^staging\\.'], ['^\\[staging\\]'], ['dbo\\.Orders$'], ['nomatch']]) {
-      const viaFilter = applyExclusionFilter(sample(), patterns);
-      const viaPatterns = applyExclusionPatterns(sample(), patterns);
-
-      expect(viaPatterns.nodes.map((n) => n.id)).toEqual(viaFilter.nodes.map((n) => n.id));
-      expect(viaPatterns.edges).toEqual(viaFilter.edges);
+    const e1 = 'dbo.orders>dbo.customers';
+    const e2 = 'staging.orders_test>dbo.orders';
+    const e3 = 'staging.raw>staging.orders_test';
+    for (const [patterns, nodes, edges] of [
+      [['_TEST$'], ['dbo.orders', 'dbo.customers', 'staging.raw'], [e1]],
+      [['^staging\\.'], ['dbo.orders', 'dbo.customers'], [e1]],
+      [['^\\[staging\\]'], ['dbo.orders', 'dbo.customers'], [e1]],
+      [['dbo\\.Orders$'], ['dbo.customers', 'staging.orders_test', 'staging.raw'], [e3]],
+      [['nomatch'], ['dbo.orders', 'dbo.customers', 'staging.orders_test', 'staging.raw'], [e1, e2, e3]],
+    ] as const) {
+      for (const filtered of [applyExclusionFilter(sample(), [...patterns]), applyExclusionPatterns(sample(), [...patterns])]) {
+        expect(filtered.nodes.map((n) => n.id)).toEqual(nodes);
+        expect(filtered.edges.map((e) => `${e.source}>${e.target}`)).toEqual(edges);
+      }
     }
   });
 

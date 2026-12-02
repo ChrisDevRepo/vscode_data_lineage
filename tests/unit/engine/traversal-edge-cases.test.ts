@@ -73,7 +73,8 @@ describe('traceNodeWithLevels — cycles', () => {
 
   it('returns the same set from either member of a two-node cycle', () => {
     const graph = twoCycle();
-    expect(traced(graph, 'A', Infinity, Infinity)).toEqual(traced(graph, 'B', Infinity, Infinity));
+    expect(traced(graph, 'A', Infinity, Infinity)).toEqual(['A', 'B']);
+    expect(traced(graph, 'B', Infinity, Infinity)).toEqual(['A', 'B']);
   });
 
   it('walks a three-node cycle all the way round in each direction', () => {
@@ -269,9 +270,9 @@ describe('traceNodeWithLevels — direction and cap semantics', () => {
   });
 
   it('treats the settings maximum (99) as the uncapped trace on a graph shallower than 99', () => {
-    const graph = fan();
-    expect(sorted(traceNodeWithLevels(graph, 'P', 99, 99).nodeIds))
-      .toEqual(sorted(traceNodeWithLevels(graph, 'P', Infinity, Infinity).nodeIds));
+    const everything = ['K', 'P', 'S', 'S2', 'X'];
+    expect(sorted(traceNodeWithLevels(fan(), 'P', 99, 99).nodeIds)).toEqual(everything);
+    expect(sorted(traceNodeWithLevels(fan(), 'P', Infinity, Infinity).nodeIds)).toEqual(everything);
   });
 
   it('returns ids in a stable order across repeated runs', () => {

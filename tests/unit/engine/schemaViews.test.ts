@@ -18,7 +18,6 @@ import {
 } from '../../../src/engine/graphBuilder';
 import { projectSchemaQuotient } from '../../../src/engine/schemaProjection';
 import { DEFAULT_CONFIG, type DatabaseModel } from '../../../src/engine/types';
-import { getExternalNodeColor } from '../../../src/utils/schemaColors';
 import { loadAdventureWorksModel } from '../helpers/testUtils';
 
 const node = (id: string, name: string, schema: string, type: DatabaseModel['nodes'][number]['type']) =>
@@ -363,7 +362,7 @@ describe('schema views — an external-only schema', () => {
     const cluster = buildSchemaGraph(buildGraphologyGraph(model)).nodes
       .find(entry => entry.data.schemaName === 'ext');
     expect(cluster?.data.isExternalOnly).toBe(true);
-    expect(cluster?.data.color).toBe(getExternalNodeColor());
+    expect(cluster?.data.color).toBe('#6B7A8D');
   });
 
   it('expands without crashing, colouring the object outside the schema palette', () => {
@@ -372,6 +371,6 @@ describe('schema views — an external-only schema', () => {
     );
     const expanded = result.flowNodes.find(entry => entry.id === external.id);
     expect(expanded).toBeDefined();
-    expect(expanded?.data.schemaColor).toBe(getExternalNodeColor());
+    expect(expanded?.data.schemaColor).toBe('#6B7A8D');
   });
 });

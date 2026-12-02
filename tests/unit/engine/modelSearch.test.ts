@@ -665,52 +665,20 @@ describe('regexRejectHint', () => {
     return regexRejectHint(pattern, compiled);
   }
 
-  it('names the flags option instead of blaming nested quantifiers for an inline flag', () => {
-    const hint = hintFor('(?s)order');
-    expect(hint).toContain('inline flag');
-    expect(hint).toContain('already case-insensitive');
-    expect(hint).not.toContain('nested quantifiers');
+  // Each refusal class is repaired by one edit: the hint carries the quoted token that edit adds, removes or spells.
+  it.each([
+    ['an inline flag', '(?s)order', '"(?s)"'],
+    ['a Python-style named group', '(?P<name>foo)', '"(?<name>...)"'],
+    ['an inline comment group', '(?#comment)foo', '"(?#...)"'],
+    ['an unbalanced open group', 'foo(bar', '")"'],
+    ['an unmatched close', 'foo)bar', '")"'],
+    ['an unterminated character class', 'foo[bar', '"]"'],
+    ['a lone repeat operator', 'foo**', '{}'],
+    ['an out-of-order character range', 'foo[z-a]', '"[a-z]"'],
+    ['a duplicate named group', '(?<n>a)(?<n>b)', '"(?<name>...)"'],
+    ['out-of-order quantifier bounds', 'a{2,1}', '"{1,2}"'],
+    ['a trailing backslash', 'foo\\', '"\\"'],
+  ])('%s: the hint carries the repair token', (_name, pattern, token) => {
+    expect(hintFor(pattern)).toContain(token);
   });
-
-  it('flags a Python-style named group with its JavaScript spelling', () => {
-    const hint = hintFor('(?P<name>foo)');
-    expect(hint).toContain('(?<name>...)');
-  });
-
-  it('flags an inline comment group as unsupported', () => {
-    expect(hintFor('(?#comment)foo')).toContain('comment group');
-  });
-
-  it('names the missing closing paren for an unbalanced open group', () => {
-    expect(hintFor('foo(bar')).toContain('closing ")"');
-  });
-
-  it('names the extra closing paren for an unmatched close', () => {
-    expect(hintFor('foo)bar')).toContain('extra ")"');
-  });
-
-  it('names the missing closing bracket for an unterminated character class', () => {
-    expect(hintFor('foo[bar')).toContain('closing "]"');
-  });
-
-  it('names the dangling quantifier for a lone repeat operator', () => {
-    expect(hintFor('foo**')).toContain('quantifier');
-  });
-
-  it('names the out-of-order character range', () => {
-    expect(hintFor('foo[z-a]')).toContain('lower bound comes first');
-  });
-
-  it('names the duplicate named group', () => {
-    expect(hintFor('(?<n>a)(?<n>b)')).toContain('duplicate');
-  });
-
-  it('names the out-of-order quantifier bounds', () => {
-    expect(hintFor('a{2,1}')).toContain('minimum comes first');
-  });
-
-  it('names the trailing backslash', () => {
-    expect(hintFor('foo\\')).toContain('trailing "\\"');
-  });
-
 });

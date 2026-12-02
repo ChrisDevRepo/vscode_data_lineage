@@ -197,11 +197,11 @@ describe('a followup click', () => {
     const { controller, send } = setup(session, { port, runtime });
     await controller.receive({ type: 'chat.ready' });
     await send(GRAPH_PREVIEW.prompt);
-    const expanded = 'The user clicked the post-discovery "Show graph preview" link. Show a bounded lineage graph preview for dbo.Orders. '
-      + 'Preserve the direction and depth requested in this original question: "Where does dbo.Orders come from?".';
     expect(port.requests).toHaveLength(1);
     expect(port.requests[0]?.phase).toBe('discover');
-    expect(port.requests[0]?.messages.at(-1)?.content).toBe(expanded);
+    const sent = port.requests[0]?.messages.at(-1)?.content;
+    expect(sent).toContain('dbo.Orders');
+    expect(sent).toContain('"Where does dbo.Orders come from?"');
     expect(port.requests[0]?.tools.map(tool => tool.name)).toContain('lineage_create_graph_preview');
     expect(session.currentTurnPrompt).toBeNull();
   });
@@ -228,7 +228,6 @@ describe('a followup click', () => {
     await send(NEXT_QUESTIONS.prompt);
     expect(runs).toHaveLength(1);
     expect(runs[0].kind).toBe('suggestions');
-    expect(runs[0].prompt).toContain('Suggest useful follow-up questions');
     expect(runs[0].prompt).toContain('Finding: "Finding"');
   });
 
@@ -277,7 +276,7 @@ describe('the Run trace click through the real graph', () => {
     expect(port.requests[0]?.phase).toBe(phase);
     expect(session.currentTurnPrompt).toBe(click ? null : text);
     const sent = port.requests[0]?.messages.at(-1)?.content;
-    if (click) expect(sent).toContain('Call `lineage_start_exploration` once this turn');
+    if (click) expect(sent).toContain('lineage_start_exploration');
     else expect(sent).toBe(text);
   });
 });

@@ -102,14 +102,13 @@ describe('schema palette source identity', () => {
     const graph = buildGraphologyGraph(model);
     expect(graph.getAttribute('identifierCaseSensitive')).toBe(cs);
     const overview = buildSchemaGraph(graph);
-    const colors = overview.nodes.map(node => node.data.color);
-    expect(colors[0] === colors[1]).toBe(!cs);
+    const expected = { Sales: cs ? '#FFBE7D' : '#E15759', sales: '#E15759' };
+    expect(Object.fromEntries(overview.nodes.map(node => [node.data.schemaName, node.data.color]))).toEqual(expected);
     const expanded = buildExpandedSchemaViewGraph(graph, new Set(['Sales']), null);
     const object = expanded.flowNodes.find(node => node.type !== 'schemaNode')!;
     const cluster = expanded.flowNodes.find(node => node.type === 'schemaNode')!;
-    expect(object.data.schemaColor).toBe(overview.nodes.find(node => node.data.schemaName === 'Sales')?.data.color);
-    expect(cluster.data.color).toBe(overview.nodes.find(node => node.data.schemaName === 'sales')?.data.color);
-    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG }).size).toBe(0);
+    expect(object.data.schemaColor).toBe(expected.Sales);
+    expect(cluster.data.color).toBe(expected.sales);
   });
 });
 
@@ -171,10 +170,9 @@ describe('layout cache seeding (worker prewarm)', () => {
     seedLayoutCache(input, computed);
     expect(hasCachedLayout(input)).toBe(true);
     const built = buildGraph(model, config);
-    for (const node of built.flowNodes) {
-      const seeded = computed.get(node.id);
-      if (seeded) expect(node.position).toEqual(seeded);
-    }
+    const seeded = built.flowNodes.filter(node => computed.has(node.id));
+    expect(seeded.length).toBeGreaterThan(0);
+    for (const node of seeded) expect(node.position).toEqual(computed.get(node.id));
   });
 
   it('refuses to cache a layout that misses a node, such as a failed worker run', () => {
@@ -325,9 +323,9 @@ describe('traceNodeWithLevels — edge membership', () => {
 });
 
 describe('traceNodeIdsWithLevels', () => {
-  it('returns the same node set as traceNodeWithLevels and drops an unknown origin', () => {
+  it('returns the node set one level up and down and drops an unknown origin', () => {
     const graph = chain();
-    expect(traceNodeIdsWithLevels(graph, 'B', 1, 1)).toEqual(traceNodeWithLevels(graph, 'B', 1, 1).nodeIds);
+    expect(traceNodeIdsWithLevels(graph, 'B', 1, 1)).toEqual(new Set(['A', 'B', 'C']));
     expect(traceNodeIdsWithLevels(graph, 'nope', 2, 2).size).toBe(0);
   });
 });

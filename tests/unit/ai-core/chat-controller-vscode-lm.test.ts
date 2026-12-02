@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ModelPort } from '../../../src/ai/model/modelPort';
 import type { LmModelInfo } from '../../../src/ai/providers/vscodeLmTransport';
-import { calibrateTurnBudget, type TurnTokenBudget } from '../../../src/ai/support/tokenBudget';
+import type { TurnTokenBudget } from '../../../src/ai/support/tokenBudget';
 import { AiSession } from '../../../src/ai/session/session';
 import { ChatController } from '../../../src/bridge/chatHandlers';
 import { NO_MODEL_MESSAGE, type ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
@@ -143,8 +143,11 @@ describe('chat live models', () => {
     const live = setup();
     await live.state();
     await live.turn();
-    const budget = live.created[0].budget;
-    expect(budget).toEqual(calibrateTurnBudget(64_000, { ...SETTINGS, tokenMargin: budget?.tokenMargin }));
+    expect(live.created[0].budget).toMatchObject({
+      modelWindowTokens: 64_000,
+      discovery: { nodeCap: 100, tokenBudget: 8_000 },
+      exploration: { maxRounds: 5, maxTraceColumns: 50 },
+    });
   });
 
   it('disambiguates duplicate live model display names with bracketed ids', async () => {
