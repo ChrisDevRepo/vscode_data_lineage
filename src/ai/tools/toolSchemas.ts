@@ -9,7 +9,7 @@ import { jsonPointer, rowIssue, rejectionFromZodError, type ToolRejection } from
 import { toModelJsonSchema } from './jsonSchema';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
-import type { HeldSubmissionParts, HopFinding, HopFindingKept, HopSubmission } from '../sm/smTypes';
+import type { HeldSubmissionParts, HopFinding, HopFindingHeld, HopSubmission } from '../sm/smTypes';
 
 /**
  * A column identifier the user actually named. Wildcards are rejected at the boundary: a
@@ -822,7 +822,8 @@ function internalKeptFindingSchema(
   const section = z.object({ angle: z.enum(angles), text: z.string() }).strict();
   const flow = hopColumnFlowSchema(hop);
   return base.omit({ business_section: true, technical_section: true }).extend({
-    verdict: z.enum(['analyze', 'passthrough']),
+    // A held draft omits the verdict its own call failed.
+    verdict: held ? z.enum(['analyze', 'passthrough']).optional() : z.enum(['analyze', 'passthrough']),
     summary: HopFindingBaseSchema.shape.summary.unwrap(),
     sections: z.array(section),
     ...(mode === 'ct' ? { column_flow: requireColumnFlow ? flow : flow.optional() } : {}),
@@ -839,8 +840,8 @@ function internalKeptFindingSchema(
 }
 
 /** Validates restorable held findings with the commit's fields, without resent CT flow. */
-export function heldHopFindingSchemaForMode(mode: 'bb' | 'ct'): z.ZodType<HopFindingKept> {
-  return internalKeptFindingSchema(mode, undefined, false, undefined, false, true) as z.ZodType<HopFindingKept>;
+export function heldHopFindingSchemaForMode(mode: 'bb' | 'ct'): z.ZodType<HopFindingHeld> {
+  return internalKeptFindingSchema(mode, undefined, false, undefined, false, true) as z.ZodType<HopFindingHeld>;
 }
 
 /** Validates a typed finding before held merge or mutation, with the wire fields and verdicts. */

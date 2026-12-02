@@ -224,6 +224,9 @@ export interface HopFindingKept {
 /** A single finding for a focus node. Off-path neighbors leave through `prune_neighbors`. */
 export type HopFinding = HopFindingKept;
 
+/** A held draft: a rejected call's valid fields; its `verdict` is absent when the call's own failed (a failed field is never held). */
+export type HopFindingHeld = Omit<HopFindingKept, 'verdict'> & { verdict?: HopFindingKept['verdict'] };
+
 /**
  * Data structure used by the AI to submit its findings after analyzing a hop. It names no focus:
  * the engine commits it to its current focus.

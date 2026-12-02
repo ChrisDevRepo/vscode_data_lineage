@@ -25,7 +25,7 @@ import { RepairDraftStore } from '../support/repairDraftStore';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { isRecord } from '../../utils/isRecord';
 import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
-import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
+import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
 import { ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
@@ -364,7 +364,7 @@ export class NavigationEngine {
    * boundary, route/column fault, over-cap field) so {@link applyHeldContent} restores what the
    * retry omits. Other rejections hold nothing.
    */
-  private readonly heldFindingDraft = new RepairDraftStore<HopFindingKept, HeldDraftAuthorization>();
+  private readonly heldFindingDraft = new RepairDraftStore<HopFindingHeld, HeldDraftAuthorization>();
 
   /** Direction set by `init`; `enqueueHop` reads it when contracting reference nodes. */
   protected _direction: 'upstream' | 'downstream' | 'bidirectional' = 'bidirectional';
@@ -765,8 +765,8 @@ export class NavigationEngine {
    * @param failedPaths - Dotted Zod issue paths of the rejection.
    * @returns What a retry gets restored (held section angles, whether a summary is held, other held
    *   field names minus those this call failed, the failed fields), or `null` when nothing is held.
-   *   A call that is not a kept verdict of the current focus holds nothing new and reports the
-   *   existing draft.
+   *   Non-object input, or no current focus, holds nothing new and reports the existing draft; a
+   *   failed verdict is not held, the call's other schema-valid fields are.
    */
   public holdRejectedSubmission(input: unknown, failedPaths: readonly string[]): HeldSubmissionParts | null {
     if (typeof input !== 'object' || input === null || Array.isArray(input)) return this.heldPartsOfCurrentFocus();
@@ -774,9 +774,11 @@ export class NavigationEngine {
     // A retry omits verdict like any other held field; the draft belongs to the current focus.
     const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
     const focus = this.currentFocusNodeId;
-    const verdict = raw.verdict ?? held?.verdict;
-    if ((verdict !== 'analyze' && verdict !== 'passthrough') || focus === null) return this.heldPartsOfCurrentFocus();
+    if (focus === null) return this.heldPartsOfCurrentFocus();
     const failed = new Set(failedPaths.map(path => path.split('.')[0]));
+    // A verdict that failed is never held; the other valid fields are.
+    const sentVerdict = failed.has('verdict') ? undefined : raw.verdict ?? held?.verdict;
+    const verdict = sentVerdict === 'analyze' || sentVerdict === 'passthrough' ? sentVerdict : undefined;
     // A failed angle is not held; the angles that passed are.
     const sections = extractRawSectionAngles(raw).filter(section => !failed.has(sectionField(section.angle)));
     const summary = !failed.has('summary') && typeof raw.summary === 'string' ? raw.summary.trim() : '';
@@ -787,7 +789,7 @@ export class NavigationEngine {
       Object.assign(fields, { [field]: structuredClone(value) });
     }
     const priorFailed = held ? this.heldFindingDraft.getAuthorization()?.failed ?? [] : [];
-    const draft: HopFindingKept = {
+    const draft: HopFindingHeld = {
       ...(held ?? {}),
       ...Object.fromEntries(priorFailed.filter(field => (HELD_CARRIED_FIELDS as readonly string[]).includes(field)).map(field => [field, undefined])),
       ...fields,
@@ -814,7 +816,7 @@ export class NavigationEngine {
    * schema fields once each: a field named by several paths counts once, an unknown key is no
    * field a retry resends. A draft that holds no summary fails `summary`: the retry sends it.
    */
-  private holdFinding(finding: HopSubmission, failed: readonly string[]): void {
+  private holdFinding(finding: Omit<HopFindingHeld, 'focus_node_id'>, failed: readonly string[]): void {
     if (!this.currentFocusNodeId) return;
     this.heldFindingDraft.hold({ ...structuredClone(finding), focus_node_id: this.currentFocusNodeId }, {
       failed: this.heldSchemaFields.filter(field => failed.includes(field) || (field === 'summary' && !finding.summary.trim())),
