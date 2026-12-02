@@ -45,7 +45,17 @@ interface IssueText {
   /** Feedback 3's step, where one fixed action repairs the fault ({@link renderFeedbackSteps}). */
   readonly step?: string;
   readonly texts?: FaultTexts;
+  /** The code of a rejection whose route faults are all this row's ({@link routeCode}). */
+  readonly wire?: RegistryCode;
 }
+
+/** A ring line that rejects nothing (a dropped contributor, a no-op prune): its texts only. */
+interface NoticeRow {
+  readonly notice: true;
+  readonly texts: FaultTexts;
+}
+/** The rows of the ring notices; a notice kind of the route check names its own. */
+export type NoticeCode = 'absent_contributor' | 'prune_noop_removed' | 'prune_noop_visited' | 'prune_noop_analyzed' | 'prune_noop_queued' | 'prune_noop_out_of_scope' | 'prune_refused' | 'prune_kept';
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
 /** Codes of a schema fault, mapped from Zod issue codes by {@link rejectionFromZodError}. */
@@ -61,9 +71,9 @@ const BACKEND_FAULT = {
   label: 'extension fault',
 } as const;
 /** The class of a route check's fault: a node the hop does not accept where the call names it. */
-const ROUTE_FAULT = { category: 'reference' } as const;
+const ROUTE_FAULT = { category: 'reference', wire: REJECTION_CODES.routeValidationFailed } as const;
 /** The class of a value the backend checked against the loaded facts. */
-const CHECKED_INPUT = { category: 'value', fact: 'checked' } as const;
+const CHECKED_INPUT = { category: 'value', fact: 'checked', wire: REJECTION_CODES.invalidInput } as const;
 
 /** How a repair text points at the answer's prose fields; feedback 2 names them ({@link renderFeedbackFacts}). */
 const SECTION_FIELDS = 'the section fields';
@@ -222,6 +232,11 @@ export const ISSUES = {
     ...ROUTE_FAULT,
     label: 'not one supplied scalar caller destination',
     correction: 'Supply one column_flow entry for each exact caller_output_targets destination, with returns_to matching that node and column and out_col matching its column. Do not use writes_to on scalar-return tasks; identify real contributors from the supplied caller and function SQL.',
+    texts: {
+      target: { reason: (_p, f) => `Scalar caller destination ${f.target} requires exactly one authored returns_to entry.` },
+      no_columns: { reason: () => 'This function declares no real output columns. Only a supplied scalar caller destination can receive its authored contribution.' },
+      returns_to: { reason: () => 'returns_to must identify one supplied qualified scalar caller output, match out_col, and exclude writes_to.' },
+    },
   },
   bad_caller_context: {
     ...ROUTE_FAULT,
@@ -243,40 +258,71 @@ export const ISSUES = {
     fact: true,
     label: 'not a column of the current object',
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
+    texts: {
+      inactive: { reason: () => 'out_col is not an active tracked column' },
+      focus_metadata: { reason: (_p, f) => `Column metadata is unavailable for ${f.type} ${f.focus}; out_col cannot be verified.` },
+      focus: { reason: (_p, f) => `out_col does not exist on ${f.focus}` },
+      writes_to_metadata: { reason: (_p, f) => `Column metadata is unavailable for the writes_to ${f.type}; its destination column cannot be verified.` },
+      writes_to: { reason: () => 'The writes_to column does not exist on the writes_to node.' },
+    },
   },
   [REJECTION_CODES.outColNotTracked]: {
     category: 'reference',
     deletable: true,
     label: 'not a tracked column of this hop',
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list, or send /column_flow as [] when this object carries no tracked column.',
+    texts: {
+      declared: { reason: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column` },
+      detached: { reason: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" links ${e.links}, which attach to no tracked endpoint [${f.tracked}].` },
+      disconnected: { reason: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" is disconnected from the tracked endpoints [${f.tracked}].` },
+    },
   },
   [REJECTION_CODES.contributorColNotOnSource]: {
     category: 'reference',
     fact: true,
     label: 'not a declared column of that object',
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
+    texts: {
+      blank: { reason: () => 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.' },
+      literal: { reason: () => `The upstream column is a literal, not a column reference — explain literals in ${SECTION_FIELDS}, remove that upstream column, or use upstream_columns: [] when the active column terminates here` },
+      source: { reason: () => 'The upstream column does not exist on its node.' },
+      function: { reason: () => 'This function declares no real columns; formal parameters and return_value are not upstream model columns. Its supplied scalar-return task records contributors at the real caller output.' },
+      metadata: { reason: (_p, f) => `Column metadata is unavailable for the upstream ${f.type}; its column cannot be verified.` },
+      inbound: { reason: () => 'The upstream column is not in any inbound source of its procedure.' },
+    },
   },
   [REJECTION_CODES.columnSelfLoop]: {
     category: 'value',
     prose: true,
     label: 'upstream entry identical to its output destination',
     correction: `Remove the upstream_columns entry identical to its output destination; keep a SQL-proved writes_to unchanged and explain any existing-destination read in ${SECTION_FIELDS}.`,
+    texts: { default: { reason: () => 'The upstream_columns entry is identical to its own writes_to target - a column cannot be its own upstream source.' } },
   },
   [REJECTION_CODES.writesToNamesReader]: {
     category: 'reference',
     label: 'a downstream reader, not a write destination',
     correction: 'Set writes_to to the table and column this hop\'s SQL writes, or to null when it writes no table or only a table outside the approved scope. A downstream reader is never a write destination: remove that node from writes_to; every open neighbor you do not prune is visited anyway.',
+    texts: {
+      no_dependency: { reason: (_p, f) => `${f.focus} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.` },
+      reader: { reason: (_p, f) => `The writes_to node only reads ${f.focus} — a downstream reader is never the write destination.` },
+    },
   },
   [REJECTION_CODES.prunedContributor]: {
     category: 'reference',
     label: 'node already pruned this run',
     correction: 'Name a still-reachable supplier for this upstream_columns entry, or send upstream_columns as [] when the column ends here.',
+    texts: { default: { reason: () => 'The upstream node was already pruned earlier this run and cannot supply a column — a removed node stays removed.' } },
   },
   [REJECTION_CODES.columnOutOfScope]: {
     category: 'reference',
     prose: true,
     label: 'column outside the approved scope',
     correction: `column_flow names only in-scope objects. Drop the outside entry from upstream_columns, or set writes_to to null; use column_flow: [] if no entry remains. State the fact about the outside object ${SECTIONS_EXIT}`,
+    texts: {
+      excluded: { reason: (_p, f) => `The object is out of scope (excluded ${f.axis === 'node_id' ? 'object' : f.axis}).` },
+      out_of_direction: { reason: () => 'The object is out of scope (out of direction).' },
+      depth: { reason: (_p, f) => `The object is out of scope (at depth ${f.depth}, past the limit ${f.limit}).` },
+    },
   },
   [REJECTION_CODES.evidenceIdUnknown]: {
     category: 'value',
@@ -307,7 +353,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.toolExecutionError]: BACKEND_FAULT,
   [REJECTION_CODES.internalError]: BACKEND_FAULT,
-  [REJECTION_CODES.engineCrash]: BACKEND_FAULT,
+  [REJECTION_CODES.engineCrash]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || 'The engine failed while applying findings.' } } },
   [REJECTION_CODES.validation]: {
     category: 'value',
     fact: 'checked',
@@ -393,7 +439,40 @@ export const ISSUES = {
     label: 'both depth sides are 0',
     correction: 'Set at least one depth side above 0.',
   },
-} as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode | RefinementIssueCode, IssueText>;
+  absent_contributor: {
+    notice: true,
+    texts: {
+      writes_to: { reason: (_p, _f, e) => `writes_to target "${e.node}" is absent from the loaded model.` },
+      upstream: { reason: (_p, _f, e) => `Upstream node "${e.node}" is absent from the loaded model.` },
+      caller: { reason: () => 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.' },
+      neighbor: { reason: (_p, f, e) => `Upstream node "${e.node}" has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.` },
+    },
+  },
+  prune_noop_visited: {
+    notice: true,
+    texts: {
+      origin: { reason: (_p, _f, e) => `\`${e.id}\` is the origin node and anchors the lineage; a prune cannot remove it.` },
+      default: { reason: (_p, _f, e) => `\`${e.id}\` was already visited on an earlier hop and stays on the answer path.` },
+    },
+  },
+  prune_noop_removed: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` was already pruned on an earlier hop.` } } },
+  prune_noop_analyzed: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` is already recorded as an analyzed node.` } } },
+  prune_noop_queued: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` is already queued for a hop of its own; prune_neighbors does not pull queued work.` } } },
+  prune_noop_out_of_scope: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.` } } },
+  /** A prune the removal analysis refuses, per refusal; `support`: the cut disconnects visits. */
+  prune_refused: {
+    notice: true,
+    texts: {
+      origin: { reason: (_p, _f, e) => `\`${e.id}\`: not removed — the origin is never pruned.` },
+      'invalid-scope': { reason: (_p, _f, e) => `\`${e.id}\`: not removed — it is outside the approved scope, so there is nothing to prune.` },
+      'unknown-node': { reason: (_p, _f, e) => `\`${e.id}\`: not removed — it is not in the loaded model, so there is nothing to prune.` },
+      visited: { reason: (_p, _f, e) => `\`${e.id}\`: not removed — it was already visited on an earlier hop and is retained.` },
+      support: { reason: (_p, f, e) => `\`${e.id}\`: retained because removing it would disconnect previously visited analysis or saved column endpoints: ${f.visited}.` },
+    },
+  },
+  /** A prune vote another sender's kept route outvotes. */
+  prune_kept: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.` } } },
+} as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode | RefinementIssueCode, IssueText> & Record<NoticeCode, NoticeRow>;
 
 /**
  * The one wording of an evidence id no captured SQL block carries: the fault line (feedback 1) and
@@ -416,9 +495,11 @@ export const EVIDENCE_ID_TEXT = {
  */
 const controlCharacterExample = (pointer: string): string => `Example for ${pointer}: \`${JSON.stringify('Total per order:\n  $$\\text{Qty} \\times \\text{Price}$$')}\`.`;
 
-export type IssueCode = keyof typeof ISSUES;
-const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
-const ROWS: Readonly<Record<IssueCode, IssueText>> = ISSUES;
+export type IssueCode = Exclude<keyof typeof ISSUES, NoticeCode>;
+const ISSUE_CODES = Object.keys(ISSUES).filter(code => !('notice' in ISSUES[code as keyof typeof ISSUES])) as [IssueCode, ...IssueCode[]];
+const ROWS: Readonly<Record<IssueCode, IssueText> & Record<NoticeCode, NoticeRow>> = ISSUES;
+/** The fault row of any code; a notice or unknown code has none. */
+const FAULT_ROWS: Readonly<Record<string, IssueText | undefined>> = Object.fromEntries(ISSUE_CODES.map(code => [code, ROWS[code]]));
 /** The codes of a fault only the served schema decides; every other code is a content check. */
 const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
 
@@ -449,8 +530,10 @@ export type ToolError = z.infer<typeof ToolErrorShape>;
 
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
 type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
+/** Facts only a route or notice text states ({@link routeText}); no `errors` entry carries them. */
+type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited', string | number | null>>>;
 
-type FaultTemplate = (pointer: string, facts: FaultFacts, echo: Readonly<Record<string, string>>) => string;
+type FaultTemplate = (pointer: string, facts: TextFacts, echo: Readonly<Record<string, string>>) => string;
 /** A row's texts per fault `variant`; `default` serves a fault without one. */
 type FaultTexts = Readonly<Record<string, { readonly reason?: FaultTemplate; readonly hint?: FaultTemplate }>>;
 
@@ -601,7 +684,7 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
   return [...merged.values()];
 }
 
-const faultText = (fault: Fault, part: 'reason' | 'hint'): string | undefined =>
+const faultText = (fault: Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts }, part: 'reason' | 'hint'): string | undefined =>
   ROWS[fault.code].texts?.[fault.variant ?? 'default']?.[part]?.(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {});
 
 /** `pointer: text` per fault, one line per text its pointers share, or the text alone. */
@@ -815,8 +898,7 @@ export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; c
  * own rule decides.
  */
 function isFactFault(fault: LevelFault, detail: unknown): boolean {
-  const table: Record<string, IssueText | undefined> = ISSUES;
-  const fact = table[fault.code]?.fact;
+  const fact = FAULT_ROWS[fault.code]?.fact;
   return fact === true || (fact === 'checked' && checkedPaths(detail).some(checked => coversPath(checked, fault.path)));
 }
 
@@ -914,8 +996,7 @@ export function renderFeedbackFacts(
     }
   }
   const home = answerHomes(root);
-  const proseRows: Record<string, IssueText | undefined> = ISSUES;
-  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, rejection.detail) || proseRows[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
+  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, rejection.detail) || FAULT_ROWS[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
   // A shape inside another listed shape is already served by it.
   const outermost = [...shapes].filter(([at]) => ![...shapes.keys()].some(other => other !== '' && other !== at && at.startsWith(`${other}/`)));
   return [
@@ -1196,7 +1277,7 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
     }
     if (code === 'control_character') return [controlCharacterExample(jsonPointer(segments))];
     // A list that accepts no entry at all and whose every sent entry is faulted for deletion: `[]` is the example no check fact needs.
-    const emptied = (ISSUES[code as IssueCode] as IssueText | undefined)?.deletable ? entryListOf(served, segments) : undefined;
+    const emptied = FAULT_ROWS[code]?.deletable ? entryListOf(served, segments) : undefined;
     if (emptied?.empty && listed !== undefined && namedEntries(faults, emptied.list) >= listed) return [`Example for ${jsonPointer(emptied.list)}: \`[]\`.`];
     const start = code === 'unknown_key' && !jsonSchemaNodeAt(served, segments) ? segments.slice(0, -1) : segments;
     // Walk outward only past unshaped containers; a free-text field itself breaks here rather
@@ -1233,7 +1314,7 @@ function namedEntries(faults: readonly LevelFault[], list: readonly PropertyKey[
   const indexes = faults.flatMap(fault => {
     const segments = schemaPath(fault.path);
     const index = segments[list.length];
-    const row = ISSUES[fault.code as IssueCode] as IssueText | undefined;
+    const row = FAULT_ROWS[fault.code];
     return row?.deletable && typeof index === 'number' && list.every((segment, at) => segments[at] === segment) ? [index] : [];
   });
   return new Set(indexes).size;
@@ -1303,10 +1384,9 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       return undefined; // the check's hint states the fix from feedback 1
     default: {
       // A rule the reason or hint states has no step of its own; a specific content rule (a pattern that does not compile) states its label.
-      const table: Record<string, IssueText | undefined> = ISSUES;
       if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput
         || fault.code === 'question_not_neighbor' || fault.code === 'prune_absent') return undefined;
-      const row = table[fault.code];
+      const row = FAULT_ROWS[fault.code];
       // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
       if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
       if (row?.step) return row.step;
@@ -2122,29 +2202,44 @@ function issueOwnedRepairHint(error: z.ZodError): string | undefined {
 }
 
 /**
- * Per-kind corrective order, keyed by the fatal kinds so a new kind is a compile error.
- * Each is a self-contained **verb-led imperative**, positive, with the legitimate alternative built
- * in so the model never guesses the nearest match; used for the content-error hint. A kind with its
- * own registry code or fault row states that row's table correction. The offending value is stated in the
- * rejection reason; column inventories stay machine-only until the final rejection.
- * @internal
+ * The fault row of each fatal route kind: its own, or the registry code it is named by. The row's
+ * `correction` is the kind's verb-led repair order in the hint ({@link routeDirectives}), its texts
+ * the check's reasons ({@link routeText}), its `wire` the rejection's code ({@link routeCode}).
  */
-export const ROUTE_REJECTION_DIRECTIVE: Record<FatalRoute['kind'], string> = {
-  bad_out_col: ISSUES[REJECTION_CODES.outColNotOnNode].correction,
-  untracked_out_col: ISSUES[REJECTION_CODES.outColNotTracked].correction,
-  bad_contributor_col: ISSUES[REJECTION_CODES.contributorColNotOnSource].correction,
-  self_loop_column: ISSUES[REJECTION_CODES.columnSelfLoop].correction,
-  bad_return_target: ISSUES.bad_return_target.correction,
-  bad_caller_context: ISSUES.bad_caller_context.correction,
-  bad_writes_to_target: ISSUES[REJECTION_CODES.writesToNamesReader].correction,
-  pruned_contributor: ISSUES[REJECTION_CODES.prunedContributor].correction,
-  column_out_of_scope: ISSUES[REJECTION_CODES.columnOutOfScope].correction,
-  prune_absent: ISSUES.prune_absent.correction,
-  question_not_neighbor: ISSUES.question_not_neighbor.correction,
-  prune_question_conflict: ISSUES.prune_question_conflict.correction,
-  prune_column_conflict: ISSUES.prune_column_conflict.correction,
-  question_closed: ISSUES.question_closed.correction,
-};
+export const ROUTE_ROW = {
+  bad_out_col: REJECTION_CODES.outColNotOnNode,
+  untracked_out_col: REJECTION_CODES.outColNotTracked,
+  bad_contributor_col: REJECTION_CODES.contributorColNotOnSource,
+  self_loop_column: REJECTION_CODES.columnSelfLoop,
+  bad_writes_to_target: REJECTION_CODES.writesToNamesReader,
+  pruned_contributor: REJECTION_CODES.prunedContributor,
+  column_out_of_scope: REJECTION_CODES.columnOutOfScope,
+  bad_return_target: 'bad_return_target',
+  bad_caller_context: 'bad_caller_context',
+  prune_absent: 'prune_absent',
+  question_not_neighbor: 'question_not_neighbor',
+  prune_question_conflict: 'prune_question_conflict',
+  prune_column_conflict: 'prune_column_conflict',
+  question_closed: 'question_closed',
+} as const satisfies Record<FatalRoute['kind'], IssueCode>;
+
+/** A route check's or ring notice's text: the `variant` (default `default`) of its kind's row. */
+export interface RouteText {
+  readonly kind: InvalidRouteKind | NoticeCode;
+  readonly variant?: string;
+  readonly facts?: TextFacts;
+  readonly echo?: Readonly<Record<string, string>>;
+}
+
+/** The reason a route check or ring notice states: its kind's row text ({@link ROUTE_ROW}). */
+export const routeText = ({ kind, ...fault }: RouteText): string =>
+  faultText({ ...fault, code: (ROUTE_ROW as Partial<Record<string, IssueCode>>)[kind] ?? kind as NoticeCode }, 'reason')!;
+
+/** A route rejection's code: its one row's `wire`, else that row; several rows: the route code. */
+export function routeCode(errors: readonly FatalRoute[]): string {
+  const rows = [...new Set(errors.map(error => ROUTE_ROW[error.kind]))];
+  return rows.length === 1 ? ROWS[rows[0]].wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
+}
 
 /**
  * Repair order for an `untracked_out_col` whose reason names detached links (path
@@ -2165,7 +2260,7 @@ export function routeDirectives(errors: readonly FatalRoute[]): string[] {
   return [
     ...kinds.filter(kind => kind !== 'untracked_out_col'
       || errors.some(error => error.kind === kind && error.path?.endsWith('.out_col')))
-      .map(kind => ROUTE_REJECTION_DIRECTIVE[kind]),
+      .map(kind => ISSUES[ROUTE_ROW[kind]].correction),
     errors.some(error => error.kind === 'untracked_out_col' && error.path?.endsWith('.upstream_columns')) ? DETACHED_LINK_DIRECTIVE : '',
     kinds.some(kind => ENTRY_REMOVAL_KINDS.has(kind)) ? EMPTIED_LIST_DIRECTIVE : '',
   ].filter(Boolean);

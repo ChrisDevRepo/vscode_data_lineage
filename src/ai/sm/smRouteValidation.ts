@@ -1,47 +1,25 @@
 /**
  * Shared prune validation and column-reference rejection policy for the Navigation Engine. Pure and
- * engine-state-free: maps a fatal {@link InvalidRouteKind} to its machine error code and builds the
- * content-error rejection envelope, its hint from the envelope's `routeDirectives`. The engine
- * consumes {@link isFatalRoute} and {@link buildRouteValidationRejection}; absent/no-op references
- * are nonfatal notices and never reach the envelope.
+ * engine-state-free: builds a route fault from its kind's row ({@link routeFault}) and the
+ * content-error rejection envelope, its code and hint from the envelope's `routeCode` and
+ * `routeDirectives`. The engine consumes {@link isFatalRoute} and
+ * {@link buildRouteValidationRejection}; a notice kind (a notice row) never reaches the envelope.
  */
 
 import type { InvalidRouteKind, InvalidRoute } from './smTypes';
-import { REJECTION_CODES } from '../support/rejectionCodes';
-import { ISSUES, jsonPointer, makeRejection, routeDirectives, type IssueCode, type ToolRejection } from '../support/toolErrorEnvelope';
-
-/** Nonfatal drop/refuse-with-notice kinds: a ring notice, never a rejection. */
-const NOTICE_KINDS = ['absent_contributor', 'prune_noop_removed', 'prune_noop_visited', 'prune_noop_analyzed', 'prune_noop_queued', 'prune_noop_out_of_scope'] as const satisfies readonly InvalidRouteKind[];
+import { jsonPointer, makeRejection, routeCode, routeDirectives, routeText, ROUTE_ROW, type NoticeCode, type RouteText, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /** A route failure that rejects the submission. */
-export type FatalRoute = InvalidRoute & { kind: Exclude<InvalidRouteKind, typeof NOTICE_KINDS[number]> };
+export type FatalRoute = InvalidRoute & { kind: Exclude<InvalidRouteKind, NoticeCode> };
 
-/** True for a fatal route failure; the {@link NOTICE_KINDS} are nonfatal notices. */
+/** True for a fatal route failure: its kind has a fault row; a notice kind has a notice row. */
 export function isFatalRoute(route: InvalidRoute): route is FatalRoute {
-  return !NOTICE_KINDS.some(kind => kind === route.kind);
+  return route.kind in ROUTE_ROW;
 }
 
-/**
- * Machine error code per fatal kind, used when one kind dominates the rejection (mixed kinds fall
- * back to the generic code).
- * @internal
- */
-export const ROUTE_REJECTION_CODE: Record<FatalRoute['kind'], string> = {
-  bad_out_col: REJECTION_CODES.outColNotOnNode,
-  untracked_out_col: REJECTION_CODES.outColNotTracked,
-  bad_contributor_col: REJECTION_CODES.contributorColNotOnSource,
-  self_loop_column: REJECTION_CODES.columnSelfLoop,
-  bad_return_target: REJECTION_CODES.routeValidationFailed,
-  bad_caller_context: REJECTION_CODES.routeValidationFailed,
-  bad_writes_to_target: REJECTION_CODES.writesToNamesReader,
-  pruned_contributor: REJECTION_CODES.prunedContributor,
-  column_out_of_scope: REJECTION_CODES.columnOutOfScope,
-  prune_absent: REJECTION_CODES.invalidInput,
-  question_not_neighbor: REJECTION_CODES.invalidInput,
-  prune_question_conflict: REJECTION_CODES.routeValidationFailed,
-  prune_column_conflict: REJECTION_CODES.routeValidationFailed,
-  question_closed: REJECTION_CODES.routeValidationFailed,
-};
+/** A route check's fault whose reason is its kind's row text for `variant` ({@link routeText}). */
+export const routeFault = ({ variant, facts, echo, ...route }: Omit<InvalidRoute, 'reason'> & Omit<RouteText, 'kind'>): InvalidRoute =>
+  ({ ...route, reason: routeText({ kind: route.kind, variant, facts, echo }) });
 
 /**
  * One model-facing reason line per validation failure: the offending path and what was wrong. The
@@ -61,13 +39,10 @@ function routeErrorLine(error: InvalidRoute): string {
  * @param errors - Field-resolved validation failures accumulated before commit; at least one.
  */
 export function buildRouteValidationRejection(errors: FatalRoute[]): ToolRejection {
-  const distinctKinds = [...new Set(errors.map(e => e.kind))];
-  const code = distinctKinds.length === 1 ? ROUTE_REJECTION_CODE[distinctKinds[0]] : REJECTION_CODES.routeValidationFailed;
-  const hint = routeDirectives(errors).join(' ');
   return makeRejection({
-    code,
+    code: routeCode(errors),
     reason: errors.map(routeErrorLine).join('\n'),
-    hint,
+    hint: routeDirectives(errors).join(' '),
     detail: errors.map(e => ({
       id: e.id,
       ...(e.path ? { path: e.path } : {}),
@@ -76,9 +51,8 @@ export function buildRouteValidationRejection(errors: FatalRoute[]): ToolRejecti
       ...(e.actual_columns ? { actual_columns: e.actual_columns } : {}),
       ...(e.available_routes ? { available_routes: e.available_routes } : {}),
     })),
-    issuePaths: errors.flatMap(e => (e.path ? [e.path] : [])),
-    // Each fault names its kind's own row, else its kind's code, so the feedback levels classify per fault; the reason and hint state each repair.
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: (e.kind in ISSUES ? e.kind : ROUTE_REJECTION_CODE[e.kind]) as IssueCode, stated: true as const, ...(e.listed !== undefined ? { listed: e.listed } : {}) }] : [])),
+    // Each fault names its kind's row: levels classify per fault; reason and hint state repairs.
+    faults: errors.map(e => ({ code: ROUTE_ROW[e.kind], path: e.path?.split('.'), facts: e.listed !== undefined ? { listed: e.listed } : {}, stated: true })),
   });
 }
 

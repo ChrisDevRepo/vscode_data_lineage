@@ -1,5 +1,6 @@
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget } from './scalarReturnBinding';
 import { ColumnAspect, ColumnFlowEntry, ColumnEdge, HopFinding, InvalidRoute } from './smTypes';
+import { routeFault } from './smRouteValidation';
 import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
 import { isIndirectOnly } from '../../engine/shared/bridgeContract';
 import { resolveModelNodeId } from '../support/inputNormalization';
@@ -286,13 +287,14 @@ export class ColumnTracer {
     const identifierKey = (id: string): string => schemaKey(id, model.identifierCaseSensitive);
     const invalidRoutes: InvalidRoute[] = [];
     const stagedEdges: ColumnEdge[] = [];
+    const columnsOf = (node: LineageNode, valid: ReadonlySet<string>) => ({ available_columns: Array.from(valid).sort(), ...(node.type !== 'procedure' ? { actual_columns: (getNodeColumns(node.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
 
     const columnFlow = finding.column_flow ?? [];
     const callIndex = (entryIndex: number): number => callIndexes?.[entryIndex] ?? entryIndex;
     if (returnTargets.length) {
       for (const target of returnTargets) {
         const entries = columnFlow.filter(entry => entry.returns_to && resolveModelNodeId(entry.returns_to.node, nodeMap, model.identifierCaseSensitive) === target.node && this.columnKey(entry.returns_to.col) === this.columnKey(target.col));
-        if (entries.length !== 1) invalidRoutes.push({ kind: 'bad_return_target', id: focusId, path: 'column_flow', reason: `Scalar caller destination ${target.node}.${target.col} requires exactly one authored returns_to entry.` });
+        if (entries.length !== 1) invalidRoutes.push(routeFault({ kind: 'bad_return_target', id: focusId, path: 'column_flow', variant: 'target', facts: { target: `${target.node}.${target.col}` } }));
       }
     }
     if (columnFlow.length === 0) {
@@ -321,7 +323,7 @@ export class ColumnTracer {
       const entry = columnFlow[entryIndex];
       const outNorm = this.columnKey(entry.out_col);
       if (focusNode.type === 'function' && validFocusCols.size === 0 && !entry.returns_to) {
-        invalidRoutes.push({ kind: 'bad_return_target', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, reason: 'This function declares no real output columns. Only a supplied scalar caller destination can receive its authored contribution.' });
+        invalidRoutes.push(routeFault({ kind: 'bad_return_target', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'no_columns' }));
         continue;
       }
       if (returnTargets.length || entry.returns_to) {
@@ -331,25 +333,25 @@ export class ColumnTracer {
           ?? (declared && validFocusCols.size === 0 ? resolveFunctionCallerTarget(focusId, target, nodeMap, model, store) : null) : null;
         if (!bound || entry.writes_to !== undefined || this.columnKey(entry.out_col) !== this.columnKey(bound.col)
           || !returnTargets.some(expected => expected.node === bound.node && this.columnKey(expected.col) === this.columnKey(bound.col))) {
-          invalidRoutes.push({ kind: 'bad_return_target', id: focusId, path: `column_flow.${callIndex(entryIndex)}.returns_to`, reason: 'returns_to must identify one supplied qualified scalar caller output, match out_col, and exclude writes_to.' });
+          invalidRoutes.push(routeFault({ kind: 'bad_return_target', id: focusId, path: `column_flow.${callIndex(entryIndex)}.returns_to`, variant: 'returns_to' }));
           continue;
         }
       }
 
       if (traceDirection === 'upstream' && incomingDownstreamRefs.length === 0 && !activeNorm.includes(outNorm)) {
         const existsOnNode = validFocusCols.size > 0 && validFocusCols.has(outNorm);
-        invalidRoutes.push(existsOnNode
-          ? { kind: 'untracked_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, reason: `out_col is declared on ${focusId} but is not an actively tracked column`, available_columns: [...this.aspect.active_columns] }
-          : { kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, reason: 'out_col is not an active tracked column', available_columns: [...this.aspect.active_columns], ...(validFocusCols.size > 0 && focusNode.type !== 'procedure' ? { actual_columns: (getNodeColumns(focusNode.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+        invalidRoutes.push(routeFault(existsOnNode
+          ? { kind: 'untracked_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'declared', facts: { focus: focusId }, available_columns: [...this.aspect.active_columns] }
+          : { kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'inactive', available_columns: [...this.aspect.active_columns], ...(validFocusCols.size > 0 && focusNode.type !== 'procedure' ? { actual_columns: (getNodeColumns(focusNode.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) }));
         continue;
       }
 
       if (!entry.returns_to && validFocusCols.size === 0 && !allowsMissingColumnMetadata(focusNode)) {
-        invalidRoutes.push({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, reason: `Column metadata is unavailable for ${focusNode.type} ${focusId}; out_col cannot be verified.` });
+        invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'focus_metadata', facts: { type: focusNode.type, focus: focusId } }));
         continue;
       }
       if (!entry.returns_to && validFocusCols.size > 0 && !validFocusCols.has(outNorm)) {
-          invalidRoutes.push({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, reason: `out_col does not exist on ${focusId}`, available_columns: Array.from(validFocusCols).sort(), ...(focusNode.type !== 'procedure' ? { actual_columns: (getNodeColumns(focusNode.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+        invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'focus', facts: { focus: focusId }, ...columnsOf(focusNode, validFocusCols) }));
         continue;
       }
 
@@ -358,7 +360,7 @@ export class ColumnTracer {
       const toNodeId = resolvedTarget?.attributionTo ?? null;
       const toNodeObj = toNodeId ? nodeMap.get(toNodeId) : null;
       if (entry.writes_to && !toNodeObj) {
-        invalidRoutes.push({ kind: 'absent_contributor', id: entry.writes_to.node, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, reason: `writes_to target "${entry.writes_to.node}" is absent from the loaded model.` });
+        invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: entry.writes_to.node, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: 'writes_to', echo: { node: entry.writes_to.node } }));
         continue;
       }
       const verbs = new Set<string>();
@@ -370,12 +372,8 @@ export class ColumnTracer {
             verbs.add(edgeApiType(e, focusNode.type));
           }
         }
-        if (verbs.size === 0) {
-          invalidRoutes.push({ kind: 'bad_writes_to_target', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, reason: `${focusId} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.` });
-          continue;
-        }
-        if ([...verbs].every((v) => v === 'read')) {
-          invalidRoutes.push({ kind: 'bad_writes_to_target', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, reason: `The writes_to node only reads ${focusId} — a downstream reader is never the write destination.` });
+        if (verbs.size === 0 || [...verbs].every((v) => v === 'read')) {
+          invalidRoutes.push(routeFault({ kind: 'bad_writes_to_target', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: verbs.size === 0 ? 'no_dependency' : 'reader', facts: { focus: focusId } }));
           continue;
         }
       }
@@ -387,11 +385,11 @@ export class ColumnTracer {
       if (toNodeObj && !entry.returns_to) {
         const toCols = new Set<string>((getNodeColumns(toNodeObj.id, nodeMap, store ?? undefined) || []).map((c) => this.columnKey(c.name)));
         if (toCols.size === 0 && !allowsMissingColumnMetadata(toNodeObj)) {
-          invalidRoutes.push({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, reason: `Column metadata is unavailable for the writes_to ${toNodeObj.type}; its destination column cannot be verified.` });
+          invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to_metadata', facts: { type: toNodeObj.type } }));
           continue;
         }
         if (toCols.size > 0 && !toCols.has(this.columnKey(toCol))) {
-          invalidRoutes.push({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, reason: 'The writes_to column does not exist on the writes_to node.', available_columns: Array.from(toCols).sort(), ...(toNodeObj.type !== 'procedure' ? { actual_columns: (getNodeColumns(toNodeObj.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+          invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to', ...columnsOf(toNodeObj, toCols) }));
           continue;
         }
       }
@@ -401,14 +399,15 @@ export class ColumnTracer {
       let indirectSeen = false;
       for (let refIndex = 0; refIndex < entry.upstream_columns.length; refIndex++) {
         const cont = entry.upstream_columns[refIndex];
+        const at = `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}`;
         if (cont.col.trim().length === 0) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.col`, reason: 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.' });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'blank' }));
           continue;
         }
         const neighborId = resolveModelNodeId(cont.node, nodeMap, model.identifierCaseSensitive);
         const neighbor = neighborId ? nodeMap.get(neighborId) : null;
         if (!neighbor) {
-          invalidRoutes.push({ kind: 'absent_contributor', id: cont.node, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.node`, reason: `Upstream node "${cont.node}" is absent from the loaded model.` });
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: cont.node, path: `${at}.node`, variant: 'upstream', echo: { node: cont.node } }));
           continue;
         }
 
@@ -417,40 +416,33 @@ export class ColumnTracer {
             ? edge.target === toNodeForEdge
             : callerTargets.some(target => edge.target === target.node)))
           && edgeApiType(edge, neighbor.type) === 'read')) {
-          invalidRoutes.push({ kind: 'absent_contributor', id: neighbor.id, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.node`, reason: 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.' });
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: neighbor.id, path: `${at}.node`, variant: 'caller' }));
           continue;
         }
 
         if (removedSet?.has(neighbor.id)) {
-          invalidRoutes.push({ kind: 'pruned_contributor', id: cont.node, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.node`, reason: 'The upstream node was already pruned earlier this run and cannot supply a column — a removed node stays removed.' });
+          invalidRoutes.push(routeFault({ kind: 'pruned_contributor', id: cont.node, path: `${at}.node` }));
           continue;
         }
 
         const fromNode = resolveModelNodeId(cont.node, nodeMap, model.identifierCaseSensitive) ?? identifierKey(cont.node);
         if (fromNode === toNodeForEdge && this.columnKey(cont.col) === this.columnKey(toCol)) {
-          invalidRoutes.push({
-            kind: 'self_loop_column',
-            id: fromNode,
-            path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}`,
-            reason: 'The upstream_columns entry is identical to its own writes_to target - a column cannot be its own upstream source.',
-          });
+          invalidRoutes.push(routeFault({ kind: 'self_loop_column', id: fromNode, path: at }));
           continue;
         }
 
         if (/^(N?'[^']*')$/.test(cont.col.trim()) || /^[+-]?(\d+\.?\d*|\.\d+)$/.test(cont.col.trim())) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.col`, reason: 'The upstream column is a literal, not a column reference — explain literals in the section fields, remove that upstream column, or use upstream_columns: [] when the active column terminates here' });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'literal' }));
           continue;
         }
 
         const validNeighborCols = new Set<string>((getNodeColumns(neighbor.id, nodeMap, store ?? undefined) || []).map(c => this.columnKey(c.name)));
         if (validNeighborCols.size > 0 && !validNeighborCols.has(this.columnKey(cont.col))) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.col`, reason: 'The upstream column does not exist on its node.', available_columns: Array.from(validNeighborCols).sort(), ...(neighbor.type !== 'procedure' ? { actual_columns: (getNodeColumns(neighbor.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'source', ...columnsOf(neighbor, validNeighborCols) }));
           continue;
         }
         if (validNeighborCols.size === 0 && !allowsMissingColumnMetadata(neighbor)) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.col`, reason: neighbor.type === 'function'
-            ? 'This function declares no real columns; formal parameters and return_value are not upstream model columns. Its supplied scalar-return task records contributors at the real caller output.'
-            : `Column metadata is unavailable for the upstream ${neighbor.type}; its column cannot be verified.` });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: neighbor.type === 'function' ? 'function' : 'metadata', facts: { type: neighbor.type } }));
           continue;
         }
         if (validNeighborCols.size === 0 && neighbor.type === 'procedure') {
@@ -460,7 +452,7 @@ export class ColumnTracer {
             (getNodeColumns(inId, nodeMap, store ?? undefined) || []).forEach(c => inboundCols.add(this.columnKey(c.name)));
           }
           if (inboundCols.size > 0 && !inboundCols.has(this.columnKey(cont.col))) {
-            invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.col`, reason: 'The upstream column is not in any inbound source of its procedure.', available_columns: Array.from(inboundCols).sort() });
+            invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'inbound', available_columns: Array.from(inboundCols).sort() }));
             continue;
           }
         }
@@ -471,7 +463,7 @@ export class ColumnTracer {
         // Adjacency is judged last so a nonexistent column or a literal keeps its own refusal
         // wherever the object sits.
         if (contributorIds && neighbor.id !== focusId && !contributorIds.has(neighbor.id)) {
-          invalidRoutes.push({ kind: 'absent_contributor', id: neighbor.id, path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}.node`, reason: `Upstream node "${cont.node}" has no dependency edge to ${focusId}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.` });
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: neighbor.id, path: `${at}.node`, variant: 'neighbor', facts: { focus: focusId }, echo: { node: cont.node } }));
           continue;
         }
 
@@ -527,17 +519,15 @@ export class ColumnTracer {
     const detachedIn = (edges: ColumnEdge[], closure: ColumnAttachment): ColumnEdge[] =>
       edges.filter(edge => !isIndirectOnly(edge.transforms) && !closure.attaches(edge));
     const rejectDetached = (entryIndex: number, detached: ColumnEdge[]): void => {
-      const entry = columnFlow[entryIndex];
-      const tracked = [...anchors.values()].join(', ');
-      invalidRoutes.push({
+      invalidRoutes.push(routeFault({
         kind: 'untracked_out_col',
         id: focusId,
         path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
-        reason: detached.length > 0
-          ? `column_flow.${callIndex(entryIndex)} into "${entry.out_col}" links ${[...new Set(detached.map(edge => `${edge.from_node}.${edge.from_col} -> ${edge.to_node}.${edge.to_col}`))].join(', ')}, which attach to no tracked endpoint [${tracked}].`
-          : `column_flow.${callIndex(entryIndex)} into "${entry.out_col}" is disconnected from the tracked endpoints [${tracked}].`,
+        variant: detached.length > 0 ? 'detached' : 'disconnected',
+        facts: { entry: callIndex(entryIndex), tracked: [...anchors.values()].join(', ') },
+        echo: { out_col: columnFlow[entryIndex].out_col, links: [...new Set(detached.map(edge => `${edge.from_node}.${edge.from_col} -> ${edge.to_node}.${edge.to_col}`))].join(', ') },
         available_columns: [...this.aspect.active_columns],
-      });
+      }));
     };
 
     const entrySides: Array<{ index: number; upstream: boolean; downstream: boolean }> = [];

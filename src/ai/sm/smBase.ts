@@ -1,5 +1,5 @@
 import { EngineAspectMode, InvalidRoute, type DepthIntent, type HeldSubmissionParts } from './smTypes';
-import { buildRouteValidationRejection, isFatalRoute, type FatalRoute } from './smRouteValidation';
+import { buildRouteValidationRejection, isFatalRoute, routeFault, type FatalRoute } from './smRouteValidation';
 import { extractRawSectionAngles, validateSectionsAgainstClassification } from '../interaction/rules/submitFindingsRules';
 import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeighborSchema, validateHopSubmissionShape, type SubmitFindingsHopColumns } from '../tools/toolSchemas';
 
@@ -34,7 +34,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, ISSUES, jsonPointer, makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { combineToolRejections, ISSUES, jsonPointer, makeRejection, routeText, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -104,16 +104,6 @@ const SCALAR_BINDING_CHANGED = "Exploration stopped: a queued scalar function re
 /** User-facing reason when a queued column investigation carries no qualified source column. */
 const COLUMN_SOURCE_MISSING = 'Exploration stopped: a queued column investigation has no qualified source column to continue from. Start a new analysis.';
 
-/**
- * Why an invalid removal proposal is refused; disconnected-analysis wording is for a valid cut of
- * visited support.
- */
-const REMOVAL_REFUSAL: Record<NonNullable<RemovalAnalysis['rejection']>, string> = {
-  'origin': 'not removed — the origin is never pruned.',
-  'invalid-scope': 'not removed — it is outside the approved scope, so there is nothing to prune.',
-  'unknown-node': 'not removed — it is not in the loaded model, so there is nothing to prune.',
-  'visited': 'not removed — it was already visited on an earlier hop and is retained.',
-};
 /** Kept-verdict fields a held draft restores when a retry omits them; `reason` is never held. */
 const HELD_CARRIED_FIELDS = ['badge_label', 'prune_neighbors', 'questions', 'column_flow'] as const;
 
@@ -1507,10 +1497,8 @@ export class NavigationEngine {
       const admission = this.outsideAdmission(id, node, focusId, originWrites);
       if (!admission || admission.admitted) return [];
       const { border, depthBreach } = admission;
-      const cause = border.kind === 'excluded' ? `excluded ${border.axis === 'node_id' ? 'object' : border.axis}`
-        : border.kind === 'out_of_direction' ? 'out of direction'
-          : `at depth ${depthBreach}, past the limit ${this.breachedDepthLimit(id, depthBreach)}`;
-      return [{ kind: 'column_out_of_scope' as const, id, path: `${at}.node`, reason: `The object is out of scope (${cause}).` }];
+      return [routeFault({ kind: 'column_out_of_scope', id, path: `${at}.node`, variant: border.kind === 'in_border' ? 'depth' : border.kind,
+        facts: border.kind === 'excluded' ? { axis: border.axis } : { depth: depthBreach, limit: this.breachedDepthLimit(id, depthBreach) } })];
     });
   }
 
@@ -2581,12 +2569,7 @@ export class NavigationEngine {
         if (border.kind === 'excluded' || border.kind === 'out_of_direction'
           || depthBreach !== null) {
           outOfScopePruneIds.add(target.resolved);
-          invalidRoutes.push({
-            kind: 'prune_noop_out_of_scope',
-            id: target.resolved,
-            path: target.path,
-            reason: `\`${target.resolved}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.`,
-          });
+          invalidRoutes.push(routeFault({ kind: 'prune_noop_out_of_scope', id: target.resolved, path: target.path, echo: { id: target.resolved } }));
         }
       }
       const actionPolicy = evaluateCurrentHopActionPolicy({
@@ -2708,10 +2691,7 @@ export class NavigationEngine {
       this.log('error', '[Engine] Exception in submitFindings', err);
       this._status = 'error';
       const message = err instanceof Error ? err.message : String(err);
-      return makeRejection({
-        code: REJECTION_CODES.engineCrash,
-        reason: message || 'The engine failed while applying findings.',
-      });
+      return makeRejection({ code: REJECTION_CODES.engineCrash, faults: [{ code: REJECTION_CODES.engineCrash, echo: { message } }] });
     }
   }
 
@@ -3116,17 +3096,14 @@ export class NavigationEngine {
       if (pruneVoters.length < voters.length) {
         if (pruneVoters.length > 0) {
           this.log('debug', `[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
-          this.memory.recordRejection(nodeId, `\`${nodeId}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.`, this.hopCount);
+          this.memory.recordRejection(nodeId, routeText({ kind: 'prune_kept', echo: { id: nodeId } }), this.hopCount);
         }
         continue;
       }
       ready.push({ nodeId, voters });
     }
     const retain = (nodeId: string, analysis: RemovalAnalysis): void => {
-      const refusal = analysis.rejection
-        ? REMOVAL_REFUSAL[analysis.rejection]
-        : `retained because removing it would disconnect previously visited analysis or saved column endpoints: ${analysis.disconnectedVisited.join(', ')}.`;
-      this.memory.recordRejection(nodeId, `\`${nodeId}\`: ${refusal}`, this.hopCount);
+      this.memory.recordRejection(nodeId, routeText({ kind: 'prune_refused', variant: analysis.rejection ?? 'support', facts: { visited: analysis.disconnectedVisited.join(', ') }, echo: { id: nodeId } }), this.hopCount);
       this.log('debug', `[Prune] reject id=${nodeId} reason=${analysis.rejection ?? 'visited_support'} count=${analysis.disconnectedVisited.length}`);
       // A refused prune leaves the object in scope: it is routed like any other kept neighbour
       // (visit-once and scope checks stay in enqueueHop); in CT it names no question, so it is a

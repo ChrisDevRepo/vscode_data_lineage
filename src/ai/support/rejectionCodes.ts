@@ -59,7 +59,7 @@ export const REJECTION_CODES = {
   staleProposalRevision: 'stale_proposal_revision',
   /**
    * Prune/column/question structural fault whose kind carries no specific code, or ≥2 distinct
-   * kinds in one submission (`ROUTE_REJECTION_CODE` fallback, `smRouteValidation.ts`).
+   * kinds in one submission (`routeCode` fallback, `toolErrorEnvelope.ts`).
    */
   routeValidationFailed: 'route_validation_failed',
   /**

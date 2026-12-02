@@ -1,4 +1,5 @@
 import type { InvalidRoute } from './smTypes';
+import { routeFault } from './smRouteValidation';
 
 /** One model-authored prune target after identifier resolution. */
 interface CurrentHopActionTarget {
@@ -46,32 +47,14 @@ export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInpu
     const id = target.resolved;
     // An unresolved id is a rejection of the route check, never a notice.
     if (!id) continue;
-    if (id === input.originId) {
-      notices.push({ kind: 'prune_noop_visited', id, path: target.path, reason: `\`${id}\` is the origin node and anchors the lineage; a prune cannot remove it.` });
-      continue;
-    }
-    if (input.removedIds.has(id)) {
-      notices.push({ kind: 'prune_noop_removed', id, path: target.path, reason: `\`${id}\` was already pruned on an earlier hop.` });
-      continue;
-    }
-    if (input.visitedIds.has(id)) {
-      notices.push({ kind: 'prune_noop_visited', id, path: target.path, reason: `\`${id}\` was already visited on an earlier hop and stays on the answer path.` });
-      continue;
-    }
-    if (input.notedIds.has(id)) {
-      notices.push({ kind: 'prune_noop_analyzed', id, path: target.path, reason: `\`${id}\` is already recorded as an analyzed node.` });
-      continue;
-    }
-    if (input.agendaIds.has(id)) {
-      notices.push({
-        kind: 'prune_noop_queued',
-        id,
-        path: target.path,
-        reason: `\`${id}\` is already queued for a hop of its own; prune_neighbors does not pull queued work.`,
-      });
-      continue;
-    }
-    acceptedPruneIds.push(id);
+    const kind = id === input.originId ? 'prune_noop_visited'
+      : input.removedIds.has(id) ? 'prune_noop_removed'
+        : input.visitedIds.has(id) ? 'prune_noop_visited'
+          : input.notedIds.has(id) ? 'prune_noop_analyzed'
+            : input.agendaIds.has(id) ? 'prune_noop_queued' : undefined;
+    const variant = id === input.originId ? 'origin' : undefined;
+    if (kind) notices.push(routeFault({ kind, id, path: target.path, variant, echo: { id } }));
+    else acceptedPruneIds.push(id);
   }
 
   return { notices, acceptedPruneIds };
