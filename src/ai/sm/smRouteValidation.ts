@@ -1,8 +1,8 @@
 /**
  * Shared prune validation and column-reference rejection policy for the Navigation Engine. Pure and
- * engine-state-free: maps a structural {@link InvalidRouteKind} to its machine error code and
+ * engine-state-free: maps a fatal {@link InvalidRouteKind} to its machine error code and
  * verb-led corrective order, and builds the content-error rejection envelope. The engine consumes
- * {@link isAbsentKind} and {@link buildRouteValidationRejection}; absent/no-op references are
+ * {@link isFatalRoute} and {@link buildRouteValidationRejection}; absent/no-op references are
  * nonfatal notices and never reach the envelope.
  */
 
@@ -10,24 +10,26 @@ import type { InvalidRouteKind, InvalidRoute } from './smTypes';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { ISSUES, jsonPointer, makeRejection, type IssueCode, type ToolRejection } from '../support/toolErrorEnvelope';
 
-/** True for nonfatal drop/refuse-with-notice kinds. */
-export function isAbsentKind(kind: InvalidRouteKind): boolean {
-  return kind === 'absent_contributor'
-    || kind === 'prune_noop_removed' || kind === 'prune_noop_visited'
-    || kind === 'prune_noop_analyzed' || kind === 'prune_noop_queued' || kind === 'prune_noop_out_of_scope';
+/** Nonfatal drop/refuse-with-notice kinds: a ring notice, never a rejection. */
+const NOTICE_KINDS = ['absent_contributor', 'prune_noop_removed', 'prune_noop_visited', 'prune_noop_analyzed', 'prune_noop_queued', 'prune_noop_out_of_scope'] as const satisfies readonly InvalidRouteKind[];
+
+/** A route failure that rejects the submission. */
+export type FatalRoute = InvalidRoute & { kind: Exclude<InvalidRouteKind, typeof NOTICE_KINDS[number]> };
+
+/** True for a fatal route failure; the {@link NOTICE_KINDS} are nonfatal notices. */
+export function isFatalRoute(route: InvalidRoute): route is FatalRoute {
+  return !NOTICE_KINDS.some(kind => kind === route.kind);
 }
 
 /**
- * Per-kind corrective order, keyed by {@link InvalidRouteKind} so a new kind is a compile error.
+ * Per-kind corrective order, keyed by the fatal kinds so a new kind is a compile error.
  * Each is a self-contained **verb-led imperative**, positive, with the legitimate alternative built
  * in so the model never guesses the nearest match; used for the content-error hint. A kind with its
  * own registry code or fault row states that row's table correction. The offending value is stated in the
  * rejection reason; column inventories stay machine-only until the final rejection.
  * @internal
  */
-export const ROUTE_REJECTION_DIRECTIVE: Record<InvalidRouteKind, string> = {
-  absent_contributor:
-    'Record it as an unresolved upstream source in your analysis and keep the upstream columns that resolve — it is not in the loaded model.',
+export const ROUTE_REJECTION_DIRECTIVE: Record<FatalRoute['kind'], string> = {
   bad_out_col: ISSUES[REJECTION_CODES.outColNotOnNode].correction,
   untracked_out_col: ISSUES[REJECTION_CODES.outColNotTracked].correction,
   bad_contributor_col: ISSUES[REJECTION_CODES.contributorColNotOnSource].correction,
@@ -38,16 +40,6 @@ export const ROUTE_REJECTION_DIRECTIVE: Record<InvalidRouteKind, string> = {
   pruned_contributor: ISSUES[REJECTION_CODES.prunedContributor].correction,
   column_out_of_scope: ISSUES[REJECTION_CODES.columnOutOfScope].correction,
   prune_absent: ISSUES.prune_absent.correction,
-  prune_noop_removed:
-    'This node was already pruned on an earlier hop. Remove it from prune_neighbors.',
-  prune_noop_visited:
-    'This node was already visited on an earlier hop — analyzed, or passed through as the carrier that led to this focus — and is retained; a prune cannot remove it. Remove it from prune_neighbors.',
-  prune_noop_analyzed:
-    'This node is already recorded as an analyzed (noted) node and is retained. Remove it from prune_neighbors.',
-  prune_noop_queued:
-    'This node is already queued for a hop of its own; prune_neighbors does not pull queued work. Remove it from prune_neighbors and let its own hop run.',
-  prune_noop_out_of_scope:
-    'This node is outside the approved scope (schema, direction, exclusion, or depth) and was never loaded into the graph — there is nothing to prune. Remove it from prune_neighbors.',
   question_not_neighbor: ISSUES.question_not_neighbor.correction,
   prune_question_conflict: ISSUES.prune_question_conflict.correction,
   prune_column_conflict: ISSUES.prune_column_conflict.correction,
@@ -68,13 +60,10 @@ const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absen
 const EMPTIED_LIST_DIRECTIVE = 'Send a list left with no entries as [].';
 
 /**
- * Machine error code per validation kind, used when one kind dominates the rejection (mixed kinds
- * fall back to the generic code). Exported so a nonfatal (absent-kind) notice is logged to
- * `host.log` with the code the model would have received had it been fatal: one machine-code source
- * for both surfaces.
+ * Machine error code per fatal kind, used when one kind dominates the rejection (mixed kinds fall
+ * back to the generic code).
  */
-export const ROUTE_REJECTION_CODE: Record<InvalidRouteKind, string> = {
-  absent_contributor: REJECTION_CODES.routeValidationFailed,
+export const ROUTE_REJECTION_CODE: Record<FatalRoute['kind'], string> = {
   bad_out_col: REJECTION_CODES.outColNotOnNode,
   untracked_out_col: REJECTION_CODES.outColNotTracked,
   bad_contributor_col: REJECTION_CODES.contributorColNotOnSource,
@@ -85,11 +74,6 @@ export const ROUTE_REJECTION_CODE: Record<InvalidRouteKind, string> = {
   pruned_contributor: REJECTION_CODES.prunedContributor,
   column_out_of_scope: REJECTION_CODES.columnOutOfScope,
   prune_absent: REJECTION_CODES.invalidInput,
-  prune_noop_removed: REJECTION_CODES.routeValidationFailed,
-  prune_noop_visited: REJECTION_CODES.routeValidationFailed,
-  prune_noop_analyzed: REJECTION_CODES.routeValidationFailed,
-  prune_noop_queued: REJECTION_CODES.routeValidationFailed,
-  prune_noop_out_of_scope: REJECTION_CODES.routeValidationFailed,
   question_not_neighbor: REJECTION_CODES.invalidInput,
   prune_question_conflict: REJECTION_CODES.routeValidationFailed,
   prune_column_conflict: REJECTION_CODES.routeValidationFailed,
@@ -105,7 +89,7 @@ function routeErrorLine(error: InvalidRoute): string {
 }
 
 /** The verb-led corrective order of each distinct failure kind. */
-export function routeDirectives(errors: readonly InvalidRoute[]): string[] {
+export function routeDirectives(errors: readonly FatalRoute[]): string[] {
   const kinds = [...new Set(errors.map(e => e.kind))];
   return [
     ...kinds.filter(kind => kind !== 'untracked_out_col'
@@ -125,7 +109,7 @@ export function routeDirectives(errors: readonly InvalidRoute[]): string[] {
  *
  * @param errors - Field-resolved validation failures accumulated before commit; at least one.
  */
-export function buildRouteValidationRejection(errors: InvalidRoute[]): ToolRejection {
+export function buildRouteValidationRejection(errors: FatalRoute[]): ToolRejection {
   const distinctKinds = [...new Set(errors.map(e => e.kind))];
   const code = distinctKinds.length === 1 ? ROUTE_REJECTION_CODE[distinctKinds[0]] : REJECTION_CODES.routeValidationFailed;
   const hint = routeDirectives(errors).join(' ');

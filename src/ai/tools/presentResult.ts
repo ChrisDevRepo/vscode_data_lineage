@@ -17,10 +17,7 @@ import type { z } from 'zod';
 import Graph from 'graphology';
 import { connectedComponents } from 'graphology-components';
 
-/**
- * Input field a validation error is attributed to, declared structurally at each `addError`
- * site so the repair hint can never desync from a reworded error message.
- */
+/** Input field a violation is attributed to; the held draft drops a failed graph edit by it. */
 type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closing' | 'sections' | 'notes' | 'highlight_groups' | 'add_node_ids' | 'prune_node_ids';
 
 /**
@@ -1176,13 +1173,11 @@ export function validatePresentResult(
   const errors: string[] = [];
   let allRepairable = true;
   const repairFields = new Set<PresentResultRepairField>();
-  const failedFields = new Set<PresentResultFailedField>();
   const issuePaths = new Set<string>();
   const pathUnlinkableIds = new Map<string, readonly string[]>();
   const pathEntryIds = new Map<string, readonly string[]>();
   const checks = externalViolations.flatMap(violation => violation.checks ?? []);
   const addError = (
-    field: PresentResultFailedField,
     message: string,
     authorizedFields: readonly PresentResultRepairField[] = [],
     paths: readonly string[] = [],
@@ -1190,7 +1185,6 @@ export function validatePresentResult(
     entryIds: readonly string[] = [],
   ): void => {
     errors.push(message);
-    failedFields.add(field);
     if (authorizedFields.length === 0) allRepairable = false;
     for (const f of authorizedFields) repairFields.add(f);
     for (const path of paths) {
@@ -1202,7 +1196,7 @@ export function validatePresentResult(
 
   for (const violation of externalViolations) {
     for (const message of violation.messages) {
-      addError(violation.field, message, violation.repairFields, violation.paths, [], violation.entryIds);
+      addError(message, violation.repairFields, violation.paths, [], violation.entryIds);
     }
   }
 
@@ -1271,7 +1265,7 @@ export function validatePresentResult(
     const unknownIds = (sec.node_ids ?? []).filter(id => !resolvedSet.has(id));
     if (unknownIds.length > 0) {
       const sites = unlinkableUnder(jsonPointer(['sections', sectionAt(sectionIndex)]));
-      addError('sections', `${jsonPointer(['sections', sectionAt(sectionIndex)])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['sections'], [`sections.${sectionAt(sectionIndex)}`], unknownIds);
+      addError(`${jsonPointer(['sections', sectionAt(sectionIndex)])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['sections'], [`sections.${sectionAt(sectionIndex)}`], unknownIds);
     }
     for (const nodeId of sec.node_ids ?? []) {
       if (resolvedSet.has(nodeId)) sectionLinkedNodeIds.add(nodeId);
@@ -1285,7 +1279,7 @@ export function validatePresentResult(
         noteNodeIds.add(note.node_id);
       } else {
         const sites = unlinkableUnder(jsonPointer(['notes', noteAt(noteIndex)]));
-        addError('notes', `${jsonPointer(['notes', noteAt(noteIndex), 'node_id'])} ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['notes'], [`notes.${noteAt(noteIndex)}.node_id`], [note.node_id]);
+        addError(`${jsonPointer(['notes', noteAt(noteIndex), 'node_id'])} ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['notes'], [`notes.${noteAt(noteIndex)}.node_id`], [note.node_id]);
       }
     }
   }
@@ -1293,13 +1287,13 @@ export function validatePresentResult(
   const highlightedNodeIds = new Set<string>();
   // A repair patch can leave a held draft without the field: the schema that requires it never saw the merged draft.
   if (!input.highlight_groups) {
-    addError('highlight_groups', 'highlight_groups[] is required — provide at least 1 group using the Lineage palette (source / transform / target)', ['highlight_groups'], ['highlight_groups']);
+    addError('highlight_groups[] is required — provide at least 1 group using the Lineage palette (source / transform / target)', ['highlight_groups'], ['highlight_groups']);
   }
   for (const [groupIndex, g] of (input.highlight_groups ?? []).entries()) {
     const unknownIds = (g.node_ids ?? []).filter(nodeId => !resolvedSet.has(nodeId));
     if (unknownIds.length > 0) {
       const sites = unlinkableUnder(jsonPointer(['highlight_groups', groupIndex]));
-      addError('highlight_groups', `${jsonPointer(['highlight_groups', groupIndex])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['highlight_groups'], [`highlight_groups.${groupIndex}`], unknownIds);
+      addError(`${jsonPointer(['highlight_groups', groupIndex])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['highlight_groups'], [`highlight_groups.${groupIndex}`], unknownIds);
     }
     for (const nodeId of g.node_ids ?? []) {
       if (resolvedSet.has(nodeId)) highlightedNodeIds.add(nodeId);
@@ -1311,7 +1305,6 @@ export function validatePresentResult(
   const unexplainedHighlightNodeIds = [...highlightedNodeIds].filter(id => !sectionLinkedNodeIds.has(id) && !noteNodeIds.has(id) && !alreadyRepairedIds.has(id));
   if (unexplainedHighlightNodeIds.length > 0) {
     addError(
-      'highlight_groups',
       `highlight_groups node_ids must be explained by sections[].node_ids or a notes caption: ${unexplainedHighlightNodeIds.join(', ')}. For each listed node, add it to a section's node_ids[] or add a notes entry for it — or drop it from highlight_groups[] if it is uncolored plumbing.`,
       ['sections', 'notes', 'highlight_groups'],
     );
@@ -1320,10 +1313,8 @@ export function validatePresentResult(
   if (errors.length > 0) {
     const resendList = [...repairFields];
     const repairInstructed = allRepairable && resendList.length > 0;
-    const fieldFault = failedFields.size > 0;
     const faultHint = [
       ...new Set(externalViolations.flatMap(violation => violation.hint ?? [])),
-      repairInstructed || !fieldFault ? undefined : `Fix ${[...failedFields].join(', ')}.`,
       nodeIdHintNeeded ? PRESENT_NODE_ID_HINT : undefined,
     ].filter(Boolean).join(' ') || undefined;
     const repairInstruction = repairInstructed

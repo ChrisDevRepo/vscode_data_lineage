@@ -1,5 +1,5 @@
 import { EngineAspectMode, InvalidRoute, type DepthIntent, type HeldSubmissionParts } from './smTypes';
-import { buildRouteValidationRejection, isAbsentKind, ROUTE_REJECTION_CODE } from './smRouteValidation';
+import { buildRouteValidationRejection, isFatalRoute, type FatalRoute } from './smRouteValidation';
 import { extractRawSectionAngles, validateSectionsAgainstClassification } from '../interaction/rules/submitFindingsRules';
 import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeighborSchema, validateHopSubmissionShape, type SubmitFindingsHopColumns } from '../tools/toolSchemas';
 
@@ -735,7 +735,7 @@ export class NavigationEngine {
   }
 
   /** Builds a route rejection whose `issuePaths` invalidate both sides of any prune conflict. */
-  public routeRejection(routes: InvalidRoute[]): ToolRejection {
+  public routeRejection(routes: FatalRoute[]): ToolRejection {
     const rejection = buildRouteValidationRejection(routes);
     // Neither action in a prune conflict (question or column_flow) is valid held content.
     const conflictFields = routes.flatMap(route =>
@@ -753,7 +753,7 @@ export class NavigationEngine {
    * Fatal column, prune and question route faults of a schema-rejected submission against the
    * current focus, resolving omitted held fields on a retry as {@link holdRejectedSubmission} does.
    */
-  public submissionRouteFaults(input: unknown): InvalidRoute[] {
+  public submissionRouteFaults(input: unknown): FatalRoute[] {
     const focusId = this.currentFocusNodeId;
     if (!isRecord(input) || !focusId || !this.nodeMap.has(focusId)) return [];
     const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
@@ -774,7 +774,7 @@ export class NavigationEngine {
     const questions = (passing(effective('questions'), hopQuestionSchema(this.currentAnalysisMode, hop)) ?? []).map(({ index, value }) => ({ ...value, index }));
     return this.validateHopRoutes(focusId, columnFlowEntries, rawFlow, pruneNeighbors, questions)
       .invalidRoutes
-      .filter(route => !isAbsentKind(route.kind));
+      .filter(isFatalRoute);
   }
 
   /**
@@ -2684,7 +2684,7 @@ export class NavigationEngine {
         }
       }
 
-      const fatalRoutes = invalidRoutes.filter(r => !isAbsentKind(r.kind));
+      const fatalRoutes = invalidRoutes.filter(isFatalRoute);
       if (fatalRoutes.length > 0) {
         const routeRejection = this.routeRejection(fatalRoutes);
         this.lastRoutedRejected = fatalRoutes.length;
@@ -2693,10 +2693,10 @@ export class NavigationEngine {
       const sectionFaults = faults();
       if (sectionFaults.length > 0) return heldRejection(sectionFaults);
 
-      const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => isAbsentKind(r.kind))];
+      const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => !isFatalRoute(r))];
       for (const notice of notices) {
         this.memory.recordRejection(notice.id, notice.reason, this.hopCount);
-        this.log('debug', `[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind} code=${ROUTE_REJECTION_CODE[notice.kind]}`);
+        this.log('debug', `[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind}`);
       }
 
       return this.applyValidatedHop({
