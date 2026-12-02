@@ -925,13 +925,13 @@ function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]
 }
 
 /**
- * The code, texts and facts a reason group derives from its source: the rejections it unions, or
- * the Zod failure it reads.
+ * The code, texts and facts a group derives from its source: the rejections it unions
+ * ({@link joinRejections}), or the Zod failure it reads ({@link renderZod}).
  */
-type GroupSource = Pick<ToolRejection, 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'> & { readonly code?: string };
+type GroupSource = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'>;
 
 /**
- * The `merge` group: the rejections' reasons one per line, distinct hints, every path, entry id,
+ * The group of rejections: their reasons one per line, distinct hints, every path, entry id,
  * detail and fault. An `invalid_input` rejection owns the code, else the first does; a rejection
  * without typed faults is its own code at each issue path, which its reason and hint state. With
  * `resend` (a held draft's retry instruction) the hint is the first rejection's own and the
@@ -954,20 +954,8 @@ function joinRejections(parts: readonly ToolRejection[], resend?: string): Group
   };
 }
 
-/**
- * The one producer of a {@link ToolRejection}. Reason and hint come from the `faults`' row texts,
- * or from a group over a source: the `merge` of rejections ({@link joinRejections}) or the Zod
- * `failure` ({@link renderZod}). A group's text, paths, entry ids, detail and faults replace the
- * ones the input would give, so the input states none beside it. Its `code` is the `code` given,
- * that of the single `fault`, or the group's. Trims `reason` (default: the `code`) and throws when
- * it is empty: a rejection the model cannot read is indistinguishable from a silent hang, so an
- * empty-reason reject is unrepresentable. A located fault becomes an `errors` entry at its dotted
- * path, or only an issue path when untyped. `errors` merge per path and code; a path outside the
- * dotted grammar becomes the call itself (`''`). `issuePaths` default to the fault paths and keep
- * only dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a
- * record that forbids prose.
- */
-export function makeRejection(input: {
+/** What a rejection states beside its faults; a group states all of it. */
+interface Stated {
   reason?: string;
   hint?: string;
   reasonGroup?: ReasonGroup;
@@ -976,14 +964,30 @@ export function makeRejection(input: {
   issuePaths?: readonly string[];
   entryIds?: readonly string[];
   errors?: readonly ToolError[];
-} & (
-  | { code: string; faults?: readonly (Fault | TextFault)[]; fault?: undefined; merge?: undefined; zod?: undefined }
-  | { fault: Fault | TextFault; code?: undefined; faults?: undefined; merge?: undefined; zod?: undefined }
-  | { merge: readonly ToolRejection[]; resend?: string; code?: undefined; faults?: undefined; fault?: undefined; zod?: undefined; reason?: undefined; hint?: undefined; reasonGroup?: undefined; hintGroup?: undefined; detail?: undefined; issuePaths?: undefined; entryIds?: undefined; errors?: undefined }
-  | { zod: ZodSource; code: string; faults?: undefined; fault?: undefined; merge?: undefined; reason?: undefined; hint?: undefined; reasonGroup?: undefined; hintGroup?: undefined; detail?: undefined; issuePaths?: undefined; entryIds?: undefined; errors?: undefined }
-)): ToolRejection {
+}
+
+/**
+ * The one producer of a {@link ToolRejection}. Reason and hint come from the `faults`' row texts,
+ * or from a `group` over a source ({@link joinRejections}, {@link renderZod}). A group's code,
+ * text, paths, entry ids, detail and faults replace the ones the input would give, so the input
+ * states none beside it. The code is the group's, that of the single `fault`, or the `code` given.
+ * Trims `reason` (default: the `code`) and throws when it is empty: a rejection the model cannot
+ * read is indistinguishable from a silent hang, so an empty-reason reject is unrepresentable. A
+ * located fault becomes an `errors` entry at its dotted
+ * path, or only an issue path when untyped. `errors` merge per path and code; a path outside the
+ * dotted grammar becomes the call itself (`''`). `issuePaths` default to the fault paths and keep
+ * only dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a
+ * record that forbids prose.
+ */
+export function makeRejection(input:
+  | Stated & (
+    | { code: string; faults?: readonly (Fault | TextFault)[]; fault?: undefined; group?: undefined }
+    | { fault: Fault | TextFault; code?: undefined; faults?: undefined; group?: undefined }
+  )
+  | { [K in keyof Stated]?: undefined } & { group: GroupSource; code?: undefined; faults?: undefined; fault?: undefined },
+): ToolRejection {
   const faults = input.fault ? [input.fault] : input.faults ?? [];
-  const group: GroupSource | undefined = input.merge ? joinRejections(input.merge, input.resend) : input.zod ? renderZod(input.zod) : undefined;
+  const { group } = input;
   // Every variant of the input names its code: the `code`, the single `fault`'s, or the group's.
   const code = (group?.code ?? input.fault?.code ?? input.code) as string;
   const reason = (group?.reason ?? input.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : code)).trim();
@@ -1017,7 +1021,7 @@ export function makeRejection(input: {
  */
 export function combineToolRejections(rejections: readonly ToolRejection[], resend?: string): ToolRejection {
   if (rejections.length === 0) throw new Error('Cannot combine an empty rejection set.');
-  return rejections.length === 1 && resend === undefined ? rejections[0] : makeRejection({ merge: rejections, resend });
+  return rejections.length === 1 && resend === undefined ? rejections[0] : makeRejection({ group: joinRejections(rejections, resend) });
 }
 
 /** The exit a missing or mistyped field that accepts `null` adds to its correction. */
@@ -2684,14 +2688,15 @@ export function rejectionFromZodError(
   failure: z.ZodError,
   opts: { code: string; hint?: string; input?: unknown; schema?: z.ZodType },
 ): ToolRejection {
-  return makeRejection({ code: opts.code, zod: { failure, input: opts.input, schema: opts.schema, hint: opts.hint } });
+  return makeRejection({ group: renderZod({ failure, ...opts }) });
 }
 
 /**
- * The Zod failure the `zod` group of {@link makeRejection} reads; `hint` replaces its default
- * repair hint.
+ * The Zod failure {@link renderZod} reads, and the `code` its rejection carries; `hint` replaces
+ * its default repair hint.
  */
 interface ZodSource {
+  readonly code: string;
   readonly failure: z.ZodError;
   readonly input?: unknown;
   readonly schema?: z.ZodType;
@@ -2699,10 +2704,10 @@ interface ZodSource {
 }
 
 /**
- * The `zod` group: the reason lines, hint, paths and typed faults of one parse failure ({@link
+ * The group of one parse failure: its reason lines, hint, paths and typed faults ({@link
  * rejectionFromZodError}).
  */
-function renderZod({ failure, input, schema, hint }: ZodSource): GroupSource {
+function renderZod({ code, failure, input, schema, hint }: ZodSource): GroupSource {
   const error = withClosestVariants(failure, input);
   const issuePaths: string[] = [];
   const errors: ToolError[] = [];
@@ -2745,7 +2750,7 @@ function renderZod({ failure, input, schema, hint }: ZodSource): GroupSource {
       : jsonPointer(issue.path);
     return `✖ ${fixed}${at ? `\n  → at ${at}` : ''}`;
   });
-  return { reason: lines.join('\n'), hint: hint ?? zodFieldRepairHint(failure, input, schema), issuePaths, errors };
+  return { code, reason: lines.join('\n'), hint: hint ?? zodFieldRepairHint(failure, input, schema), issuePaths, errors };
 }
 
 /**
