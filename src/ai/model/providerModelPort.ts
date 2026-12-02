@@ -619,8 +619,8 @@ function toUsage(usage: AIMessageChunk['usage_metadata']): TokenUsage | undefine
   return present.length > 0 ? Object.fromEntries(present) as TokenUsage : undefined;
 }
 
-/** The tools in the form a chat model takes; the request's fixed size is counted from this form. */
-export function toChatTools(definitions: readonly ModelToolDefinition[]): ChatTool[] {
+/** The tools in the form a chat model takes. */
+function toChatTools(definitions: readonly ModelToolDefinition[]): ChatTool[] {
   return definitions.map(({ name, description, inputSchema }) => ({ type: 'function', function: { name, description, parameters: toModelJsonSchema(inputSchema) } }));
 }
 

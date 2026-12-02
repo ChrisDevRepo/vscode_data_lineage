@@ -99,6 +99,12 @@ describe('chat model list with live VS Code models', () => {
     expect((await state()).selectedModelId).toBe('lm:copilot/c');
   });
 
+  it('offers an ai.models entry whatever its window: only Copilot subscription models have a lower boundary', async () => {
+    const { state, warnings } = setup({ models: [{ ...API, maxInputTokens: 12_078 }] });
+    expect((await state()).models.map((model) => model.id)).toContain('api');
+    expect(warnings).toEqual([]);
+  });
+
   it('rejects a selection of a model that is not offered', async () => {
     const { controller, lastPick, state } = setup();
     await state();

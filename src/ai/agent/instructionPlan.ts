@@ -280,7 +280,7 @@ function buildContext(
 }
 
 /** The part of a converse draft that decides which tools a stage serves and with which schemas. */
-export type ServedRegistryDraft = Pick<ConversePlanDraft,
+type ServedRegistryDraft = Pick<ConversePlanDraft,
   | 'stage' | 'registry' | 'facts' | 'toolSchemaOverrides'
   | 'presentResultRepairFields' | 'presentResultRepairHighlightLabelIndexes' | 'presentResultRepairSectionTextLeaves'
   | 'presentResultRepairSectionsHeld' | 'presentResultRetainableSections'
@@ -288,10 +288,9 @@ export type ServedRegistryDraft = Pick<ConversePlanDraft,
 
 /**
  * The registry a stage serves: its policy tools, each with the schema variant the stage binds (the
- * live resolvers read at each provider step). The one source of the served tool set and schemas:
- * the compiled plan sends it and the model picker counts the fixed request from it.
+ * live resolvers read at each provider step). The one source of the served tool set and schemas.
  */
-export function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry<string> {
+function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry<string> {
   const {
     stage,
     registry: sourceRegistry,

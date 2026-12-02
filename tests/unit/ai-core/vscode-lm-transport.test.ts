@@ -260,7 +260,7 @@ describe('VscodeLmChatModel cancellation', () => {
 });
 
 describe('vscode-lm catalog', () => {
-  const model = (over: Record<string, unknown>) => ({ id: 'a', name: 'A', vendor: 'other', family: 'fa', version: '1', maxInputTokens: 100, ...over });
+  const model = (over: Record<string, unknown>) => ({ id: 'a', name: 'A', vendor: 'other', family: 'fa', version: '1', maxInputTokens: 128_000, ...over });
   /** Declares one provider per vendor, as contributes.languageModelChatProviders does. */
   const declare = (...vendors: string[]) => {
     Object.defineProperty(vscode.extensions, 'all', { configurable: true, value: [{ packageJSON: { contributes: { languageModelChatProviders: vendors.map((vendor) => ({ vendor })) } } }, { packageJSON: {} }] });
@@ -274,10 +274,10 @@ describe('vscode-lm catalog', () => {
       model({ id: 'copilot-dictation-cleanup-luna', name: 'GPT-5.6 Luna', vendor: 'copilot', family: 'copilot-dictation-cleanup-luna' }),
       model({ id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', vendor: 'copilot', family: 'gpt-5.6-luna' }),
       model({}),
-      model({ id: 'c', name: 'C', vendor: 'copilot', family: 'fc', maxInputTokens: 200 }),
+      model({ id: 'c', name: 'C', vendor: 'copilot', family: 'fc', maxInputTokens: 200_000 }),
     ];
-    const catalog = await loadLmCatalog(1);
-    expect(catalog.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 100], ['lm:copilot/c', 'C', 200], ['lm:other/a', 'A', 100]]);
+    const catalog = await loadLmCatalog();
+    expect(catalog.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 128_000], ['lm:copilot/c', 'C', 200_000], ['lm:other/a', 'A', 128_000]]);
     expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/c');
     expect(preferredStartModel(catalog.slice(0, 1))).toBeUndefined();
   });
@@ -295,11 +295,27 @@ describe('vscode-lm catalog', () => {
       model({ id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', vendor: 'copilot', family: 'claude-sonnet-4.5' }),
       model(byok),
     ];
-    const catalog = await loadLmCatalog(1);
+    const catalog = await loadLmCatalog();
     expect(catalog.map((info) => info.selectionId)).toEqual([
       'lm:copilot/auto', 'lm:copilot/gpt-4o-mini', 'lm:copilot/gpt-5.3-codex', 'lm:copilot/claude-sonnet-4.5', 'lm:customendpoint/customendpoint/my-model',
     ]);
     expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/gpt-4o-mini');
+  });
+
+  /** 32,000 is the lowest window a Copilot subscription model may report. */
+  it('hides a Copilot model that reports a window below 32,000, and only a Copilot one', async () => {
+    declare('copilot', 'other');
+    (vscode.lm as unknown as { models: unknown[] }).models = [
+      model({ id: 'gpt-4o-mini', name: 'Mini', vendor: 'copilot', family: 'gpt-4o-mini', maxInputTokens: 12_078 }),
+      model({ id: 'edge-below', name: 'Below', vendor: 'copilot', family: 'fb', maxInputTokens: 31_999 }),
+      model({ id: 'edge', name: 'Edge', vendor: 'copilot', family: 'fe', maxInputTokens: 32_000 }),
+      model({ id: 'unknown', name: 'Unknown', vendor: 'copilot', family: 'fu', maxInputTokens: 0 }),
+      model({ id: 'byok-small', name: 'Own', vendor: 'other', family: 'fo', maxInputTokens: 12_078 }),
+    ];
+    const catalog = await loadLmCatalog();
+    expect(catalog.map((info) => [info.selectionId, info.maxInputTokens])).toEqual([
+      ['lm:copilot/edge', 32_000], ['lm:copilot/unknown', 0], ['lm:other/byok-small', 12_078],
+    ]);
   });
 
   it('forwards the change event of the model list', () => {

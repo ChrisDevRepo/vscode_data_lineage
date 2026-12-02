@@ -13,6 +13,7 @@ import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { cancelledError, ModelPortError, type ModelPortErrorCode } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../model/providerModelPort';
+import { MIN_OFFERED_WINDOW_TOKENS } from '../support/tokenBudget';
 import { LIVE_MODEL_ID_PREFIX } from './modelEntries';
 
 /** One language model as the host lists it, free of `vscode` types except the handle. */
@@ -49,13 +50,15 @@ const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;
 const AGENT_HOST_VENDOR = 'copilotcli';
 
 /**
- * A model that reports a window below `fixedTokens`, the fixed part of one hop request, is not
- * offered: `maxInputTokens` is the most a request may send (VS Code API), so no hop fits it. A model
- * that reports no window (0) is unknown, as the turn budget treats it, and stays offered.
+ * Whether a model the host lists is offered. A Copilot subscription model is offered when it is a
+ * user-facing chat model (VS Code's internal aliases are not) and its window, when it reports one,
+ * is at least {@link MIN_OFFERED_WINDOW_TOKENS}: a mini model cannot run a turn. A window of 0
+ * is unknown and stays offered. A model of any other vendor, such as a user's own BYOK provider,
+ * is never hidden.
  */
-function isOffered(model: vscode.LanguageModelChat, fixedTokens: number): boolean {
-  if (model.maxInputTokens > 0 && model.maxInputTokens < fixedTokens) return false;
+function isOffered(model: vscode.LanguageModelChat): boolean {
   if (model.vendor !== 'copilot') return true;
+  if (model.maxInputTokens > 0 && model.maxInputTokens < MIN_OFFERED_WINDOW_TOKENS) return false;
   return !INTERNAL_COPILOT_ID.test(model.id) && !INTERNAL_COPILOT_ID.test(model.family);
 }
 
@@ -86,12 +89,11 @@ function declaredVendors(): string[] {
 
 /**
  * The models the host lists to this extension, asked vendor by vendor so the agent host's
- * {@link AGENT_HOST_VENDOR} is never waited on. VS Code's internal models and those whose window is
- * below `fixedTokens` (the fixed part of one hop request, supplied by the caller) are left out.
+ * {@link AGENT_HOST_VENDOR} is never waited on. Models {@link isOffered} refuses are left out.
  */
-export async function loadLmCatalog(fixedTokens: number): Promise<readonly LmModelInfo[]> {
+export async function loadLmCatalog(): Promise<readonly LmModelInfo[]> {
   const byVendor = await Promise.all(declaredVendors().map((vendor) => vscode.lm.selectChatModels({ vendor })));
-  return byVendor.flat().filter((model) => isOffered(model, fixedTokens)).map(toInfo);
+  return byVendor.flat().filter(isOffered).map(toInfo);
 }
 
 /** The model a live selection id names, if the catalog has it. */
