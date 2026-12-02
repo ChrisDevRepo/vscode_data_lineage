@@ -195,16 +195,20 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     }]).entries as OpenAiModelEntry[];
     const okItem = { id: 'fc_ok', type: 'function_call', call_id: 'call_ok', name: 'lineage_present_result', status: 'completed', arguments: '{"sections":{"technical":"x"}}' };
     const cutItem = { id: 'fc_cut', type: 'function_call', call_id: 'call_cut', name: 'lineage_present_result', status: 'completed', arguments: CUT };
+    const reasoningItem = { id: 'rs_1', type: 'reasoning', summary: [] };
+    const encryptedItem = { id: 'rs_2', type: 'reasoning', summary: [], encrypted_content: 'enc' };
+    const messageItem = { id: 'msg_1', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'hi', annotations: [] }] };
     const reply = (status: string, output: unknown[] = []) => ({ id: 'resp_1', object: 'response', created_at: 1, model: 'gpt-x', status, output });
     const streamEvents = [
       { type: 'response.created', sequence_number: 0, response: reply('in_progress') },
+      ...[reasoningItem, encryptedItem, messageItem].flatMap((item, i) => ['added', 'done'].map((kind, k) => ({ type: `response.output_item.${kind}`, sequence_number: 10 + 2 * i + k, output_index: 0, item }))),
       { type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { ...okItem, status: 'in_progress', arguments: '' } },
       { type: 'response.function_call_arguments.delta', sequence_number: 2, item_id: 'fc_ok', output_index: 0, delta: okItem.arguments },
       { type: 'response.output_item.done', sequence_number: 3, output_index: 0, item: okItem },
       { type: 'response.output_item.added', sequence_number: 4, output_index: 1, item: { ...cutItem, status: 'in_progress', arguments: '' } },
       { type: 'response.function_call_arguments.delta', sequence_number: 5, item_id: 'fc_cut', output_index: 1, delta: CUT },
       { type: 'response.output_item.done', sequence_number: 6, output_index: 1, item: cutItem },
-      { type: 'response.completed', sequence_number: 7, response: reply('completed', [okItem, cutItem]) },
+      { type: 'response.completed', sequence_number: 7, response: reply('completed', [reasoningItem, encryptedItem, messageItem, okItem, cutItem]) },
     ];
     const bodies: Array<Record<string, unknown>> = [];
     let callCount = 0;
@@ -228,6 +232,11 @@ describe('OpenAI transport replay of a malformed tool call', () => {
       tools,
       phase: 'test',
     });
+    // The whole replayed input: the stored ids and the reasoning items stay as streamed.
+    expect(bodies[1]?.input).toEqual([
+      { type: 'message', role: 'user', content: 'go' }, reasoningItem, encryptedItem, messageItem, okItem, { ...cutItem, arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call_ok', output: 'ok' }, { type: 'function_call_output', call_id: 'call_cut', output: 'not valid JSON' },
+    ]);
     const replayedCalls = (bodies[1]?.input as Array<{ type: string; call_id?: string; arguments?: string }>)
       .filter((item) => item.type === 'function_call');
     expect(replayedCalls.map((call) => [call.call_id, call.arguments])).toEqual([
@@ -360,6 +369,10 @@ describe('OpenAI transport replay of a malformed tool call', () => {
     assertToolPairingWellFormed(historyMessages);
     await port.generateToolTurn({ messages: historyMessages, tools, phase: 'test' });
     const inputItems = bodies[1]?.input as Array<{ type: string; call_id?: string; arguments?: string }>;
+    expect(inputItems).toEqual([
+      { type: 'message', role: 'user', content: 'go' }, firstItem, { ...dupItem, call_id: dupId, arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call_dup', output: 'ok' }, { type: 'function_call_output', call_id: dupId, output: 'duplicate' },
+    ]);
     const replayedCalls = inputItems.filter((item) => item.type === 'function_call');
     expect(replayedCalls.map((call) => [call.call_id, call.arguments])).toEqual([
       ['call_dup', '{"sections":{"technical":"x"}}'],

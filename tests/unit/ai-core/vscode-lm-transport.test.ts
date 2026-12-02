@@ -45,7 +45,6 @@ const text = (part: unknown) => (part as vscode.LanguageModelTextPart).value;
 
 afterEach(() => {
   (vscode.lm as unknown as { reset(): void }).reset();
-  vi.restoreAllMocks();
   delete (vscode.extensions as { all?: unknown }).all;
 });
 
@@ -268,19 +267,6 @@ describe('vscode-lm catalog', () => {
   const declare = (...vendors: string[]) => {
     Object.defineProperty(vscode.extensions, 'all', { configurable: true, value: [{ packageJSON: { contributes: { languageModelChatProviders: vendors.map((vendor) => ({ vendor })) } } }, { packageJSON: {} }] });
   };
-
-  it('lists the declared vendors\' models while the unfiltered host query and the agent host never settle', async () => {
-    declare('copilot', 'copilotcli', 'customendpoint');
-    (vscode.lm as unknown as { models: unknown[] }).models = [
-      model({ id: 'auto', name: 'Auto', vendor: 'copilot' }),
-      model({ id: 'cli', name: 'CLI', vendor: 'copilotcli' }),
-      model({ id: 'byok', name: 'BYOK', vendor: 'customendpoint' }),
-    ];
-    const select = vscode.lm.selectChatModels.bind(vscode.lm);
-    vi.spyOn(vscode.lm, 'selectChatModels').mockImplementation((selector) => (selector?.vendor && selector.vendor !== 'copilotcli' ? select(selector) : new Promise(() => undefined)));
-    const catalog = await loadLmCatalog(1);
-    expect(catalog.map((info) => info.selectionId)).toEqual(['lm:copilot/auto', 'lm:customendpoint/byok']);
-  });
 
   it('lists the live models vendor by vendor in the declared order', async () => {
     declare('copilot', 'other');

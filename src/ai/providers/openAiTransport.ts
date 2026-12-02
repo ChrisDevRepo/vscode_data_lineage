@@ -24,7 +24,9 @@ import { isRecord } from '../../utils/isRecord';
 /**
  * What the Responses client sends unless the entry's `requestBody` names the key: the response is
  * stored (a request continues from it by id) and carries its encrypted reasoning. The settings
- * schema names both for the user.
+ * schema names both for the user. `include` goes as the client's `include` call option;
+ * `store: true` has no client option (it is the server's default), so it is the one default
+ * written to the body.
  * @internal test seam: a test holds the schema's description to these values.
  */
 export const RESPONSES_REQUEST_DEFAULTS = { store: true, include: ['reasoning.encrypted_content'] } as const;
@@ -81,6 +83,7 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
  * That client alone carries `validatedFetch`, so a 200 body reaches LangChain only when it holds a completion.
  */
 function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>, streaming: boolean): ChatOpenAI {
+  const responses = entry.apiType === 'responses';
   return new ChatOpenAI({
     model: entry.model,
     apiKey,
@@ -93,17 +96,25 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
       ...(streaming ? {} : { fetch: validatedFetch(entry.apiType) }),
     },
-    useResponsesApi: entry.apiType === 'responses',
+    useResponsesApi: responses,
+    // `store: false` is the client's zero-data-retention mode (`zdrEnabled`); the replayed input
+    // is the same as with the body key alone (pinned by the store:false replay tests).
+    zdrEnabled: responses && !storesResponses(entry),
     streaming,
     maxRetries: 0,
     // The Responses wire carries the output cap and a non-strict tool schema.
     ...(entry.apiType === 'responses' ? { supportsStrictToolCalling: false } : {}),
     maxTokens: entry.maxOutputTokens,
     modelKwargs: {
-      ...(entry.apiType === 'responses' ? RESPONSES_REQUEST_DEFAULTS : {}),
+      ...(responses && storesResponses(entry) ? { store: RESPONSES_REQUEST_DEFAULTS.store } : {}),
       ...requestBody,
     },
   });
+}
+
+/** Whether a Responses entry's responses are stored: `requestBody.store` false turns it off. */
+function storesResponses(entry: OpenAiModelEntry): boolean {
+  return entry.requestBody?.store !== false;
 }
 
 type Verbosity = 'low' | 'medium' | 'high';
@@ -150,7 +161,7 @@ function projectMessages(
       ? new AIMessage({ content: message.content, tool_calls: message.tool_calls, name: message.name })
       : message
   ));
-  if (entry.apiType !== 'responses' || entry.requestBody?.store === false) return { messages: projected };
+  if (entry.apiType !== 'responses' || !storesResponses(entry)) return { messages: projected };
   let last = messages.length - 1;
   while (last >= 0 && !(AIMessage.isInstance(messages[last]) && isOwnTurn(messages[last], entry))) last -= 1;
   const id: unknown = last >= 0 ? responseMetadata(messages[last]).id : undefined;
@@ -183,12 +194,30 @@ function wireToolChoice(choice: string | undefined, tools: readonly ChatTool[]):
 }
 
 /**
+ * The entry's effort as the request body's own key, after `requestBody`: `reasoning_effort` on
+ * Chat Completions, `reasoning.effort` on Responses beside the user's other `reasoning` keys.
+ * `ChatOpenAI` has no option that sends it for a model name outside `o*`, `gpt-5*` and `gpt-6*`:
+ * it drops its `reasoning` option for any other name (`_getReasoningParams`), so the body
+ * carries it.
+ */
+function withEffort(
+  entry: OpenAiModelEntry,
+  body: Record<string, unknown>,
+  effort: string | undefined,
+): Record<string, unknown> {
+  if (!effort) return body;
+  if (entry.apiType === 'chat-completions') return { ...body, reasoning_effort: effort };
+  return { ...body, reasoning: { ...(isRecord(body.reasoning) ? body.reasoning : {}), effort } };
+}
+
+/**
  * `entry` as a provider chat: `ChatOpenAI` as is, with the entry's request mapping. `effort`
  * overrides the entry's own `reasoningEffort` for its requests.
  * @internal test seam: tests pass call options such as `response_format` to the chat it returns.
  */
 export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort = entry.reasoningEffort): ProviderChat {
-  const { verbosity, body } = splitRequestBody(entry);
+  const { verbosity, body: entryBody } = splitRequestBody(entry);
+  const body = withEffort(entry, entryBody, effort);
   // Streamed only for text the user reads as it arrives; tool and structured calls are plain requests.
   const models = { streamed: createChatModel(entry, apiKey, body, true), plain: createChatModel(entry, apiKey, body, false) };
   return {
@@ -217,7 +246,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort
         options: {
           ...(structured ? { tool_choice: sentChoice } : {}),
           ...(verbosity ? { verbosity } : {}),
-          ...(effort ? { reasoning: { effort } } : {}),
+          ...(entry.apiType === 'responses' ? { include: [...RESPONSES_REQUEST_DEFAULTS.include] } : {}),
           ...(request.previousResponseId ? { previous_response_id: request.previousResponseId } : {}),
         },
       };
