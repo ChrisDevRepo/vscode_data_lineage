@@ -34,7 +34,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, jsonPointer, makeRejection, routeText, type ToolRejection } from '../support/toolErrorEnvelope';
+import { combineToolRejections, jsonPointer, makeRejection, routeText, type IssueCode, type TextFault, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -106,6 +106,13 @@ const COLUMN_SOURCE_MISSING = 'Exploration stopped: a queued column investigatio
 
 /** Kept-verdict fields a held draft restores when a retry omits them; `reason` is never held. */
 const HELD_CARRIED_FIELDS = ['badge_label', 'prune_neighbors', 'questions', 'column_flow'] as const;
+
+/**
+ * The rejection of a start check on `field`: its row's text alone, with the `variant`, `facts` and
+ * `detail` it states.
+ */
+const startFault = (code: IssueCode, field: string, { detail, ...fault }: { variant?: string; facts?: TextFault['facts']; detail?: unknown } = {}): ToolRejection =>
+  makeRejection({ fault: { code, path: [field], facts: {}, ...fault, typed: false }, reasonGroup: 'plain', detail });
 
 type HeldDraftAuthorization = {
   readonly failed: readonly string[];
@@ -1839,13 +1846,13 @@ export class NavigationEngine {
   public init(params: NavigationInitParams): { ok: true; scopeSize: number; agendaSize: number; scopeSchemas: string[] } | ToolRejection {
     const depthIntent: DepthIntent = params.depthIntent;
     if (bothSidesClosed(depthIntent.upstream, depthIntent.downstream)) {
-      return makeRejection({ fault: { code: REJECTION_CODES.asymmetricDepthBothZero, variant: 'depth', path: ['depth'], typed: false }, reasonGroup: 'plain' });
+      return startFault(REJECTION_CODES.asymmetricDepthBothZero, 'depth', { variant: 'depth' });
     }
     if (params.analysisMode === 'ct' && (!params.targetColumns || params.targetColumns.length === 0)) {
-      return makeRejection({ fault: { code: REJECTION_CODES.missingField, variant: 'ct_columns', path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
+      return startFault(REJECTION_CODES.missingField, 'targetColumns', { variant: 'ct_columns' });
     }
     if (params.analysisMode === 'bb' && params.targetColumns !== undefined) {
-      return makeRejection({ fault: { code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
+      return startFault(REJECTION_CODES.ctFieldForbiddenInBb, 'targetColumns');
     }
     const wasRefine = this.initSnapshot !== null;
     const prevScopeSize = this.scopeNodeIds.size;
@@ -1892,7 +1899,7 @@ export class NavigationEngine {
       const nodeRefs = this.nodeRefColumnTargets(effectiveTargetColumns);
       if (nodeRefs.length > 0) {
         this.log('debug', `[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
-        return makeRejection({ fault: { code: REJECTION_CODES.targetColumnsNameObjects, path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
+        return startFault(REJECTION_CODES.targetColumnsNameObjects, 'targetColumns');
       }
       const declared = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined) ?? [];
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, effectiveTargetColumns);
@@ -1901,10 +1908,9 @@ export class NavigationEngine {
         const declaredNames = declared.map((c) => c.name);
         const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : effectiveTargetColumns);
         this.log('debug', `[AI] [CT] requested columns [${effectiveTargetColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
-        return makeRejection({
-          fault: { code: REJECTION_CODES.unknownColumns, path: ['targetColumns'], facts: { origin: originNode.id, columns: declaredNames.length }, typed: false },
-          reasonGroup: 'plain',
-          ...(declaredNames.length > 0 ? { detail: [{ id: originNode.id, path: 'targetColumns', actual_columns: declaredNames }] } : {}),
+        return startFault(REJECTION_CODES.unknownColumns, 'targetColumns', {
+          facts: { origin: originNode.id, columns: declaredNames.length },
+          detail: declaredNames.length > 0 ? [{ id: originNode.id, path: 'targetColumns', actual_columns: declaredNames }] : undefined,
         });
       }
       this.log('debug', `[Admit] guard=ct_target_columns phase=init focus=${originNode.id} active=${resolved.length} — tracing [${resolved.join(', ')}]`);

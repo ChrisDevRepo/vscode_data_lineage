@@ -116,7 +116,7 @@ const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fie
 const DUPLICATE_LABEL: FaultTemplate = (_p, _f, e) => `Duplicate section label "${e.label}" — each final label must map to exactly one section text`;
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
-/** The repair of a control character in a section body: the JSON escape, and the indent that needs none. */
+/** The repair of a control character in a section body: the JSON escape and the indent. */
 const BACKSLASH_REPAIR = 'Write each backslash twice (\\text as \\\\text) and indent with spaces.';
 
 /** The sections exit of a column fault, shared by its table rows. */
