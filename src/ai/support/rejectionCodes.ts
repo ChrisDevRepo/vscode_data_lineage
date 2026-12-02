@@ -98,6 +98,10 @@ export const REJECTION_CODES = {
    * (`handlers/presentResult.ts`).
    */
   sectionTextRequired: 'section_text_required',
+  /** `present_result` leaves a detail slot's node out of every section (`handlers/presentResult.ts`). */
+  sectionNodeUncovered: 'section_node_uncovered',
+  /** `present_result` leaves a CT column-chain node out of every section and note (`handlers/presentResult.ts`). */
+  chainNodeUncovered: 'chain_node_uncovered',
   /**
    * The provider emitted the synthetic structured-output/terminal tool call with empty required
    * arguments (`structuredOutput.ts`, `providerModelPort.ts`, `graph.ts`).

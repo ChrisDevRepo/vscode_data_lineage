@@ -824,6 +824,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           repairFields: ['sections', 'notes'],
           paths: ['sections', 'notes'],
           entryIds: uncoveredCtNodes,
+          // At /notes, its other home, so its step stays apart from a detail slot's /sections step.
+          faults: [{ path: 'notes', code: REJECTION_CODES.chainNodeUncovered, stated: true, values: uncoveredCtNodes }],
         });
       }
       if (unrenderedSlotIds.length > 0) {
@@ -836,6 +838,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           repairFields: ['sections'],
           paths: ['sections'],
           entryIds: unrenderedSlotIds,
+          faults: [{ path: 'sections', code: REJECTION_CODES.sectionNodeUncovered, stated: true, values: unrenderedSlotIds }],
         });
       }
       externalViolations.push(...unknownEvidenceViolation(scan, evidenceBlocks));

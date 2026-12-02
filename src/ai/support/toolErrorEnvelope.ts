@@ -37,6 +37,8 @@ interface IssueText {
    * list accepts none, `[]` as the example ({@link renderFeedbackSteps}, {@link renderFeedbackExample}).
    */
   readonly deletable?: true;
+  /** Feedback 3's step, where one fixed action repairs the fault ({@link renderFeedbackSteps}). */
+  readonly step?: string;
 }
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
@@ -277,6 +279,17 @@ export const ISSUES = {
   [REJECTION_CODES.sectionTextRequired]: {
     category: 'value',
     label: 'names a new section label without text',
+    step: 'Add a "text" string property to each new section object in /sections (beside "label" and "node_ids").',
+  },
+  [REJECTION_CODES.sectionNodeUncovered]: {
+    category: 'value',
+    label: 'a detail slot id in no section',
+    step: 'Put each detail slot id named above in a new /sections entry with its own label and text.',
+  },
+  [REJECTION_CODES.chainNodeUncovered]: {
+    category: 'value',
+    label: 'a column-chain node in no section or note',
+    step: 'Put each column-chain node named above in a new /sections entry with its own label and text, or in one grounded /notes entry.',
   },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
@@ -1125,7 +1138,7 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
       if (id !== undefined) return [EVIDENCE_ID_TEXT.example(jsonPointer(segments), id)];
       continue;
     }
-    if (code === REJECTION_CODES.sectionTextRequired) {
+    if (code === REJECTION_CODES.sectionTextRequired || code === REJECTION_CODES.sectionNodeUncovered || code === REJECTION_CODES.chainNodeUncovered) {
       const id = values?.[0] ?? acceptedNodeId(rejection.detail);
       return [`Example for /sections: \`[{"label": "<section label>", "node_ids": ${JSON.stringify(id ? [id] : [])}, "text": "<section prose>"}]\`.`];
     }
@@ -1244,7 +1257,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       const row = table[fault.code];
       // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
       if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
-      if (fault.code === REJECTION_CODES.sectionTextRequired) return 'Add a "text" string property to each new section object in /sections (beside "label" and "node_ids").';
+      if (row?.step) return row.step;
       // A list entry whose deletion repairs it: the entries the fault lines name go, and the list is sent empty when it accepts that.
       const entries = row?.deletable ? entryListOf(served, segments) : undefined;
       if (entries) {
