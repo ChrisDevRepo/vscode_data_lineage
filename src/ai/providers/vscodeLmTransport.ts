@@ -42,7 +42,10 @@ function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
  */
 const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;
 
-/** The Copilot CLI agent host lists its models, but VS Code refuses any direct request to them. */
+/**
+ * The Copilot CLI agent host lists its models, but VS Code refuses any direct request to them, and
+ * a request for them waits on its sign-in, so the unfiltered `selectChatModels()` may never settle.
+ */
 const AGENT_HOST_VENDOR = 'copilotcli';
 
 /**
@@ -51,7 +54,6 @@ const AGENT_HOST_VENDOR = 'copilotcli';
  * that reports no window (0) is unknown, as the turn budget treats it, and stays offered.
  */
 function isOffered(model: vscode.LanguageModelChat, fixedTokens: number): boolean {
-  if (model.vendor === AGENT_HOST_VENDOR) return false;
   if (model.maxInputTokens > 0 && model.maxInputTokens < fixedTokens) return false;
   if (model.vendor !== 'copilot') return true;
   return !INTERNAL_COPILOT_ID.test(model.id) && !INTERNAL_COPILOT_ID.test(model.family);
@@ -70,11 +72,26 @@ function isCopilotAuto(model: { readonly vendor: string; readonly id: string }):
 }
 
 /**
- * The models the host lists to this extension, VS Code's internal ones and those whose window is
- * below `fixedTokens` (the fixed part of one hop request, supplied by the caller) left out.
+ * The vendors of the language-model providers the installed extensions declare, in
+ * `contributes.languageModelChatProviders`, which VS Code requires of every provider
+ * `registerLanguageModelChatProvider` registers. `vscode.lm` has no vendor listing.
+ */
+function declaredVendors(): string[] {
+  const vendors = vscode.extensions.all.flatMap((extension) => {
+    const providers: unknown = isRecord(extension.packageJSON) && isRecord(extension.packageJSON.contributes) ? extension.packageJSON.contributes.languageModelChatProviders : undefined;
+    return Array.isArray(providers) ? providers.flatMap((provider: unknown) => (isRecord(provider) && typeof provider.vendor === 'string' ? [provider.vendor] : [])) : [];
+  });
+  return [...new Set(vendors)].filter((vendor) => vendor !== AGENT_HOST_VENDOR);
+}
+
+/**
+ * The models the host lists to this extension, asked vendor by vendor so the agent host's
+ * {@link AGENT_HOST_VENDOR} is never waited on. VS Code's internal models and those whose window is
+ * below `fixedTokens` (the fixed part of one hop request, supplied by the caller) are left out.
  */
 export async function loadLmCatalog(fixedTokens: number): Promise<readonly LmModelInfo[]> {
-  return (await vscode.lm.selectChatModels()).filter((model) => isOffered(model, fixedTokens)).map(toInfo);
+  const byVendor = await Promise.all(declaredVendors().map((vendor) => vscode.lm.selectChatModels({ vendor })));
+  return byVendor.flat().filter((model) => isOffered(model, fixedTokens)).map(toInfo);
 }
 
 /** The model a live selection id names, if the catalog has it. */

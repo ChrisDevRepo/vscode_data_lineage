@@ -43,7 +43,11 @@ function portOver(reply: (token: vscode.CancellationToken) => AsyncIterable<Part
 
 const text = (part: unknown) => (part as vscode.LanguageModelTextPart).value;
 
-afterEach(() => { (vscode.lm as unknown as { reset(): void }).reset(); });
+afterEach(() => {
+  (vscode.lm as unknown as { reset(): void }).reset();
+  vi.restoreAllMocks();
+  delete (vscode.extensions as { all?: unknown }).all;
+});
 
 describe('VscodeLmChatModel message mapping', () => {
   it('sends the system prompt as the first User message and maps human, assistant call and tool result', async () => {
@@ -260,8 +264,26 @@ describe('VscodeLmChatModel cancellation', () => {
 
 describe('vscode-lm catalog', () => {
   const model = (over: Record<string, unknown>) => ({ id: 'a', name: 'A', vendor: 'other', family: 'fa', version: '1', maxInputTokens: 100, ...over });
+  /** Declares one provider per vendor, as contributes.languageModelChatProviders does. */
+  const declare = (...vendors: string[]) => {
+    Object.defineProperty(vscode.extensions, 'all', { configurable: true, value: [{ packageJSON: { contributes: { languageModelChatProviders: vendors.map((vendor) => ({ vendor })) } } }, { packageJSON: {} }] });
+  };
 
-  it('lists the live models in the host order', async () => {
+  it('lists the declared vendors\' models while the unfiltered host query and the agent host never settle', async () => {
+    declare('copilot', 'copilotcli', 'customendpoint');
+    (vscode.lm as unknown as { models: unknown[] }).models = [
+      model({ id: 'auto', name: 'Auto', vendor: 'copilot' }),
+      model({ id: 'cli', name: 'CLI', vendor: 'copilotcli' }),
+      model({ id: 'byok', name: 'BYOK', vendor: 'customendpoint' }),
+    ];
+    const select = vscode.lm.selectChatModels.bind(vscode.lm);
+    vi.spyOn(vscode.lm, 'selectChatModels').mockImplementation((selector) => (selector?.vendor && selector.vendor !== 'copilotcli' ? select(selector) : new Promise(() => undefined)));
+    const catalog = await loadLmCatalog(1);
+    expect(catalog.map((info) => info.selectionId)).toEqual(['lm:copilot/auto', 'lm:customendpoint/byok']);
+  });
+
+  it('lists the live models vendor by vendor in the declared order', async () => {
+    declare('copilot', 'other');
     (vscode.lm as unknown as { models: unknown[] }).models = [
       model({ id: 'auto', name: 'Auto', vendor: 'copilot' }),
       model({ id: 'copilot-utility-small', name: 'Utility', vendor: 'copilot', family: 'copilot-utility-small' }),
@@ -271,12 +293,13 @@ describe('vscode-lm catalog', () => {
       model({ id: 'c', name: 'C', vendor: 'copilot', family: 'fc', maxInputTokens: 200 }),
     ];
     const catalog = await loadLmCatalog(1);
-    expect(catalog.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 100], ['lm:other/a', 'A', 100], ['lm:copilot/c', 'C', 200]]);
+    expect(catalog.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 100], ['lm:copilot/c', 'C', 200], ['lm:other/a', 'A', 100]]);
     expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/c');
     expect(preferredStartModel(catalog.slice(0, 1))).toBeUndefined();
   });
 
   it('hides the Copilot utility and dictation aliases with or without a suffix and starts on the first chat model', async () => {
+    declare('copilot', 'other', 'customendpoint');
     const byok = { id: 'customendpoint/my-model', name: 'My Model', vendor: 'customendpoint', family: 'my-model' };
     (vscode.lm as unknown as { models: unknown[] }).models = [
       model({ id: 'auto', name: 'Auto', vendor: 'copilot', family: 'auto' }),
