@@ -78,7 +78,7 @@ const CHECKED_INPUT = { category: 'value', fact: 'checked', wire: REJECTION_CODE
 const SECTION_FIELDS = 'the section fields';
 
 /** The reason of an object id the loaded model lacks, shared by its table rows. */
-const notInModel = (): string => 'not an object of the loaded model.';
+const NOT_IN_MODEL = 'not an object of the loaded model.';
 
 /** The one wording of a node id of a present_result call the loaded model lacks: the fault ({@link ISSUES}) and a graph edit's. */
 export const UNKNOWN_ID_TEXT = {
@@ -90,13 +90,13 @@ export const UNKNOWN_ID_TEXT = {
 const keepTexts = { reason: (_p: string, _f: TextFacts, e: Readonly<Record<string, string>>): string => `sections[] asks to keep text for ${e.labels}, which the committed report has no body for.` };
 
 /** The texts of a `remove` entry the source has nothing to drop: what the entry is, and the key of the entries offered instead. */
-const removalTexts = (what: string, key: string): FaultTexts[string] => ({
+const removalTexts = (what: string, key: string): Variant => ({
   reason: (_p, f) => `${f.at} remove a ${what} the ${f.source} does not have.`,
   hint: (_p, f) => (f.offered ? `Use a ${key} from the ${f.source}: ${f.offered}.` : undefined),
 });
 
 /** The repair of a rejected graph preview: the ids it needs and the one section a node may be in. */
-const previewHint = (): string => 'Add each to ids or remove it; keep each node in one section.';
+const PREVIEW_HINT = 'Add each to ids or remove it; keep each node in one section.';
 
 /** The repair both rejections of a search query offer for "list a whole schema": the arguments alone, naming no wrong value. */
 const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "", "schemas": ["<schema>"]}.';
@@ -108,7 +108,7 @@ export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by
 const OFFERED_TOOLS = 'Call one of the offered tools.';
 /** The entry-detection repair of a structured-output rejection that states none of its own. */
 const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
-const NO_REPLY: FaultTemplate = () => 'The reply carried no text and no call.';
+const NO_REPLY = 'The reply carried no text and no call.';
 const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fields}.`;
 const DUPLICATE_LABEL: FaultTemplate = (_p, _f, e) => `Duplicate section label "${e.label}" — each final label must map to exactly one section text`;
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
@@ -145,7 +145,7 @@ export const ISSUES = {
       section: { reason: (_p, _f, e) => `required with verdict ${e.verdict}.`, hint: (_p, _f, e) => `Send ${e.field}.` },
       summary: {
         reason: (_p, _f, e) => `required${e.verdict ? ` with verdict ${e.verdict}` : ''}.`,
-        hint: () => 'Send summary: one sentence on what this node does to the data and hands on.',
+        hint: 'Send summary: one sentence on what this node does to the data and hands on.',
       },
     },
   },
@@ -162,17 +162,17 @@ export const ISSUES = {
     label: 'breaks the rule of this field',
     correction: 'Send a value that meets that rule.',
     texts: {
-      refine_bb: { reason: () => 'BB refinement cannot name target columns.' },
-      refine_ct: { reason: () => 'A BB-to-CT refinement requires named target columns.' },
-      depth_both: { reason: () => 'Use either depth or the asymmetric depth fields, not both.' },
-      depth_pair: { reason: () => 'Provide both upstream_depth and downstream_depth.' },
-      depth_direction: { reason: () => 'Asymmetric depths are valid only for bidirectional scope retrieval.' },
-      angle_once: { reason: () => 'Each capture angle occurs once.' },
-      ids_or_filter: { reason: () => 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.' },
-      duplicate_label: { reason: DUPLICATE_LABEL, hint: () => 'Send one entry per section label.' },
+      refine_bb: 'BB refinement cannot name target columns.',
+      refine_ct: 'A BB-to-CT refinement requires named target columns.',
+      depth_both: 'Use either depth or the asymmetric depth fields, not both.',
+      depth_pair: 'Provide both upstream_depth and downstream_depth.',
+      depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
+      angle_once: 'Each capture angle occurs once.',
+      ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
+      duplicate_label: { reason: DUPLICATE_LABEL, hint: 'Send one entry per section label.' },
       duplicate_label_held: {
         reason: DUPLICATE_LABEL,
-        hint: () => 'Send one entry per section label. To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.',
+        hint: 'Send one entry per section label. To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.',
       },
     },
   },
@@ -181,40 +181,40 @@ export const ISSUES = {
     deletable: true,
     label: 'node_id of an earlier entry',
     correction: 'Send one entry per node_id.',
-    texts: { notes: { reason: () => 'repeats the node_id of an earlier /notes entry' } },
+    texts: { notes: 'repeats the node_id of an earlier /notes entry' },
   },
   control_character: {
     category: 'value',
     label: 'contains a control character',
     correction: 'Write each backslash twice (\\text as \\\\text) and indent with spaces.',
     texts: {
-      counts: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'}: ${e.named}.` },
-      windows: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: () => 'A node id holds no control characters: send it exactly as served.' },
+      counts: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'}: ${e.named}.`,
+      windows: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
     },
   },
   [REJECTION_CODES.offPolicy]: {
     category: 'stage',
     label: 'tool not offered in this step',
     correction: OFFERED_TOOLS,
-    texts: { default: { reason: (_p, _f, e) => `Tool ${e.tool} is not offered in this step.` } },
+    texts: { default: (_p, _f, e) => `Tool ${e.tool} is not offered in this step.` },
   },
   [REJECTION_CODES.alreadyStarted]: {
     category: 'protocol',
     label: 'an exploration is already running',
-    texts: { default: { reason: () => 'An exploration is already running.', hint: () => 'Send lineage_submit_findings for the current object; each accepted finding serves the next queued object.' } },
+    texts: { default: { reason: 'An exploration is already running.', hint: 'Send lineage_submit_findings for the current object; each accepted finding serves the next queued object.' } },
   },
   [REJECTION_CODES.duplicateCallId]: {
     category: 'protocol',
     label: 'call id already used in this reply',
     correction: 'Use a new, unique call id for this tool call.',
-    texts: { default: { reason: () => 'The provider repeated a tool call identifier.' } },
+    texts: { default: 'The provider repeated a tool call identifier.' },
   },
   [REJECTION_CODES.emptyGeneration]: {
     category: 'stage',
     label: 'reply carried no text and no call',
     texts: {
       default: { reason: NO_REPLY, hint: CALL_NOW },
-      answer: { reason: NO_REPLY, hint: () => 'Answer the user in plain text, or call a tool if more evidence is needed.' },
+      answer: { reason: NO_REPLY, hint: 'Answer the user in plain text, or call a tool if more evidence is needed.' },
     },
   },
   [REJECTION_CODES.duplicateRead]: {
@@ -232,17 +232,17 @@ export const ISSUES = {
     category: 'stage',
     label: 'no stored run for the applied view',
     texts: {
-      default: { reason: () => 'No AI run is stored for the applied view.' },
-      pending: { reason: () => 'No AI run is stored yet — the held proposal is still awaiting approval or refinement.' },
+      default: 'No AI run is stored for the applied view.',
+      pending: 'No AI run is stored yet — the held proposal is still awaiting approval or refinement.',
     },
   },
   [REJECTION_CODES.invalidInput]: {
     ...CHECKED_INPUT,
     label: 'breaks the input contract of this tool',
     texts: {
-      unlocked: { reason: (_p, f) => `At least one of ${f.missing} is required when verdict is analyze or passthrough.` },
-      locked: { reason: (_p, f) => `classification=${f.classification} requires ${f.required}. This submission is missing ${f.missing}.` },
-      cursor: { reason: () => 'The cursor does not continue this read.', hint: () => 'Send cursor only with the same ids as the previous page and its next_cursor, unchanged; otherwise omit it.' },
+      unlocked: (_p, f) => `At least one of ${f.missing} is required when verdict is analyze or passthrough.`,
+      locked: (_p, f) => `classification=${f.classification} requires ${f.required}. This submission is missing ${f.missing}.`,
+      cursor: { reason: 'The cursor does not continue this read.', hint: 'Send cursor only with the same ids as the previous page and its next_cursor, unchanged; otherwise omit it.' },
     },
   },
   [REJECTION_CODES.notFound]: {
@@ -250,30 +250,30 @@ export const ISSUES = {
     fact: true,
     label: 'not an object in the loaded model',
     texts: {
-      default: { reason: notInModel, hint: () => 'Call lineage_search_objects to find the exact object ID.' },
-      origin: { reason: notInModel, hint: () => 'Call lineage_search_objects to resolve the canonical origin ID.' },
+      default: { reason: NOT_IN_MODEL, hint: 'Call lineage_search_objects to find the exact object ID.' },
+      origin: { reason: NOT_IN_MODEL, hint: 'Call lineage_search_objects to resolve the canonical origin ID.' },
     },
   },
   [REJECTION_CODES.invalidRegex]: {
     category: 'value',
     label: 'pattern does not compile within the length and time limits',
     texts: {
-      too_long: { reason: (_p, f) => `Query exceeds maximum length of ${f.limit} characters.`, hint: () => 'Shorten the query.' },
-      deadline: { reason: () => 'The isolated regex search did not finish before its execution deadline; no results were returned.', hint: () => 'Simplify the pattern or narrow the search filters.' },
-      not_compiled: { reason: () => 'The query is not a valid regular expression.', hint: (_p, _f, e) => e.hint },
+      too_long: { reason: (_p, f) => `Query exceeds maximum length of ${f.limit} characters.`, hint: 'Shorten the query.' },
+      deadline: { reason: 'The isolated regex search did not finish before its execution deadline; no results were returned.', hint: 'Simplify the pattern or narrow the search filters.' },
+      not_compiled: { reason: 'The query is not a valid regular expression.', hint: (_p, _f, e) => e.hint },
     },
   },
   [REJECTION_CODES.overDiscoveryBudget]: {
     category: 'stage',
     label: 'scope exceeds the discovery budget',
-    texts: { default: { reason: () => 'Scope exceeds the discovery budget.', hint: () => OVER_DISCOVERY_BUDGET_HINT } },
+    texts: { default: { reason: 'Scope exceeds the discovery budget.', hint: OVER_DISCOVERY_BUDGET_HINT } },
   },
   [REJECTION_CODES.overActiveScopeBudget]: {
     category: 'stage',
     label: 'scope over the configured round or column limit',
     texts: {
-      fresh: { reason: (_p, f) => `Analysis cannot start: ${f.reached} — ${f.wayOut} and ask again.` },
-      refine: { reason: (_p, f) => `The change was not applied: ${f.reached}. The previous plan is still open — approve it, or change it again after you ${f.wayOut}.` },
+      fresh: (_p, f) => `Analysis cannot start: ${f.reached} — ${f.wayOut} and ask again.`,
+      refine: (_p, f) => `The change was not applied: ${f.reached}. The previous plan is still open — approve it, or change it again after you ${f.wayOut}.`,
     },
   },
   [REJECTION_CODES.actionRequired]: {
@@ -291,69 +291,69 @@ export const ISSUES = {
     category: 'required',
     label: 'required field',
     texts: {
-      ct_columns: { reason: () => '/analysisMode "ct" has no /targetColumns value.', hint: () => 'Name at least one /targetColumns value, or set /analysisMode to "bb".' },
-      origin: { reason: () => "'origin' must be provided for a fresh proposal." },
-      analysis_mode: { reason: () => 'analysisMode is required for fresh exploration. Use "bb" when unclear; use "ct" only for explicit column tracing.' },
-      classification: { reason: () => 'classification is required for a fresh exploration proposal.' },
-      ct_recovery: { reason: () => 'Name the columns to trace; for all columns, read them with lineage_get_object_detail and send each one. Then resubmit CT.' },
-      depth: { reason: () => 'depth is required for a fresh exploration proposal: send levels and exactness for both upstream and downstream.' },
+      ct_columns: { reason: '/analysisMode "ct" has no /targetColumns value.', hint: 'Name at least one /targetColumns value, or set /analysisMode to "bb".' },
+      origin: "'origin' must be provided for a fresh proposal.",
+      analysis_mode: 'analysisMode is required for fresh exploration. Use "bb" when unclear; use "ct" only for explicit column tracing.',
+      classification: 'classification is required for a fresh exploration proposal.',
+      ct_recovery: 'Name the columns to trace; for all columns, read them with lineage_get_object_detail and send each one. Then resubmit CT.',
+      depth: 'depth is required for a fresh exploration proposal: send levels and exactness for both upstream and downstream.',
     },
   },
   [REJECTION_CODES.ctFieldForbiddenInBb]: {
     category: 'value',
     label: '/targetColumns sent with /analysisMode "bb"',
     correction: 'Omit /targetColumns.',
-    texts: { schema: { reason: () => 'analysisMode "bb" is whole-object lineage and does not accept targetColumns.' } },
+    texts: { schema: 'analysisMode "bb" is whole-object lineage and does not accept targetColumns.' },
   },
   [REJECTION_CODES.noActiveSession]: {
     category: 'stage',
     label: 'no exploration is running',
-    texts: { default: { reason: () => 'No exploration is active.' } },
+    texts: { default: 'No exploration is active.' },
   },
   [REJECTION_CODES.noProjectLoaded]: {
     category: 'stage',
     label: 'no project is loaded in the Data Lineage panel',
-    texts: { default: { reason: () => 'No project is loaded in the Data Lineage panel (closed or not opened yet).', hint: () => 'Open the project and ask again.' } },
+    texts: { default: { reason: 'No project is loaded in the Data Lineage panel (closed or not opened yet).', hint: 'Open the project and ask again.' } },
   },
   [REJECTION_CODES.staleProposalRevision]: {
     category: 'protocol',
     label: 'not the revision the approval card shows',
     texts: {
-      no_gate: { reason: () => '/proposalRevision is sent while no approval gate awaits refinement.', hint: () => 'Omit /proposalRevision and send a fresh proposal with /origin.' },
-      stale: { reason: () => '/proposalRevision is not the revision of the pending approval gate.', hint: (_p, f) => `Set /proposalRevision to ${f.revision}.` },
+      no_gate: { reason: '/proposalRevision is sent while no approval gate awaits refinement.', hint: 'Omit /proposalRevision and send a fresh proposal with /origin.' },
+      stale: { reason: '/proposalRevision is not the revision of the pending approval gate.', hint: (_p, f) => `Set /proposalRevision to ${f.revision}.` },
     },
   },
   [REJECTION_CODES.routeValidationFailed]: {
     ...ROUTE_FAULT,
     label: 'reference not valid for this hop',
-    texts: { caller_changed: { reason: () => 'Caller SQL or task provenance changed after this function investigation was declared.', hint: () => 'Start a new exploration.' } },
+    texts: { caller_changed: { reason: 'Caller SQL or task provenance changed after this function investigation was declared.', hint: 'Start a new exploration.' } },
   },
   prune_question_conflict: {
     ...ROUTE_FAULT,
     label: 'also named in /prune_neighbors; the same submission cannot prune and investigate it',
     correction: 'For each neighbor named in both, remove its /prune_neighbors entry to investigate it, or remove its /questions entry to prune it.',
-    texts: { default: { reason: (_p, f) => `also named at ${f.named}; the same submission cannot prune and investigate it.` } },
+    texts: { default: (_p, f) => `also named at ${f.named}; the same submission cannot prune and investigate it.` },
   },
   question_closed: {
     ...ROUTE_FAULT,
     label: 'already visited or pruned; it cannot receive another investigation in this run',
     correction: 'Delete each /questions entry for such a node; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
-    texts: { default: { reason: (_p, f) => `already ${f.closed}; it cannot receive another investigation in this run.` } },
+    texts: { default: (_p, f) => `already ${f.closed}; it cannot receive another investigation in this run.` },
   },
   prune_column_conflict: {
     ...ROUTE_FAULT,
     label: 'also named in /column_flow; the same submission cannot map and prune it',
     correction: 'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
-    texts: { default: { reason: () => 'also named in /column_flow; the same submission cannot map and prune it, and a neighbor used only indirectly is kept with its indirect columns.' } },
+    texts: { default: 'also named in /column_flow; the same submission cannot map and prune it, and a neighbor used only indirectly is kept with its indirect columns.' },
   },
   bad_return_target: {
     ...ROUTE_FAULT,
     label: 'not one supplied scalar caller destination',
     correction: 'Supply one column_flow entry for each exact caller_output_targets destination, with returns_to matching that node and column and out_col matching its column. Do not use writes_to on scalar-return tasks; identify real contributors from the supplied caller and function SQL.',
     texts: {
-      target: { reason: (_p, f) => `Scalar caller destination ${f.target} requires exactly one authored returns_to entry.` },
-      no_columns: { reason: () => 'This function declares no real output columns. Only a supplied scalar caller destination can receive its authored contribution.' },
-      returns_to: { reason: () => 'returns_to must identify one supplied qualified scalar caller output, match out_col, and exclude writes_to.' },
+      target: (_p, f) => `Scalar caller destination ${f.target} requires exactly one authored returns_to entry.`,
+      no_columns: 'This function declares no real output columns. Only a supplied scalar caller destination can receive its authored contribution.',
+      returns_to: 'returns_to must identify one supplied qualified scalar caller output, match out_col, and exclude writes_to.',
     },
   },
   bad_caller_context: {
@@ -377,11 +377,11 @@ export const ISSUES = {
     label: 'not a column of the current object',
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
     texts: {
-      inactive: { reason: () => 'out_col is not an active tracked column' },
-      focus_metadata: { reason: (_p, f) => `Column metadata is unavailable for ${f.type} ${f.focus}; out_col cannot be verified.` },
-      focus: { reason: (_p, f) => `out_col does not exist on ${f.focus}` },
-      writes_to_metadata: { reason: (_p, f) => `Column metadata is unavailable for the writes_to ${f.type}; its destination column cannot be verified.` },
-      writes_to: { reason: () => 'The writes_to column does not exist on the writes_to node.' },
+      inactive: 'out_col is not an active tracked column',
+      focus_metadata: (_p, f) => `Column metadata is unavailable for ${f.type} ${f.focus}; out_col cannot be verified.`,
+      focus: (_p, f) => `out_col does not exist on ${f.focus}`,
+      writes_to_metadata: (_p, f) => `Column metadata is unavailable for the writes_to ${f.type}; its destination column cannot be verified.`,
+      writes_to: 'The writes_to column does not exist on the writes_to node.',
     },
   },
   [REJECTION_CODES.outColNotTracked]: {
@@ -390,9 +390,9 @@ export const ISSUES = {
     label: 'not a tracked column of this hop',
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list, or send /column_flow as [] when this object carries no tracked column.',
     texts: {
-      declared: { reason: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column` },
-      detached: { reason: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" links ${e.links}, which attach to no tracked endpoint [${f.tracked}].` },
-      disconnected: { reason: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" is disconnected from the tracked endpoints [${f.tracked}].` },
+      declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
+      detached: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" links ${e.links}, which attach to no tracked endpoint [${f.tracked}].`,
+      disconnected: (_p, f, e) => `column_flow.${f.entry} into "${e.out_col}" is disconnected from the tracked endpoints [${f.tracked}].`,
     },
   },
   [REJECTION_CODES.contributorColNotOnSource]: {
@@ -401,12 +401,12 @@ export const ISSUES = {
     label: 'not a declared column of that object',
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
     texts: {
-      blank: { reason: () => 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.' },
-      literal: { reason: () => `The upstream column is a literal, not a column reference — explain literals in ${SECTION_FIELDS}, remove that upstream column, or use upstream_columns: [] when the active column terminates here` },
-      source: { reason: () => 'The upstream column does not exist on its node.' },
-      function: { reason: () => 'This function declares no real columns; formal parameters and return_value are not upstream model columns. Its supplied scalar-return task records contributors at the real caller output.' },
-      metadata: { reason: (_p, f) => `Column metadata is unavailable for the upstream ${f.type}; its column cannot be verified.` },
-      inbound: { reason: () => 'The upstream column is not in any inbound source of its procedure.' },
+      blank: 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.',
+      literal: `The upstream column is a literal, not a column reference — explain literals in ${SECTION_FIELDS}, remove that upstream column, or use upstream_columns: [] when the active column terminates here`,
+      source: 'The upstream column does not exist on its node.',
+      function: 'This function declares no real columns; formal parameters and return_value are not upstream model columns. Its supplied scalar-return task records contributors at the real caller output.',
+      metadata: (_p, f) => `Column metadata is unavailable for the upstream ${f.type}; its column cannot be verified.`,
+      inbound: 'The upstream column is not in any inbound source of its procedure.',
     },
   },
   [REJECTION_CODES.columnSelfLoop]: {
@@ -414,22 +414,22 @@ export const ISSUES = {
     prose: true,
     label: 'upstream entry identical to its output destination',
     correction: `Remove the upstream_columns entry identical to its output destination; keep a SQL-proved writes_to unchanged and explain any existing-destination read in ${SECTION_FIELDS}.`,
-    texts: { default: { reason: () => 'The upstream_columns entry is identical to its own writes_to target - a column cannot be its own upstream source.' } },
+    texts: { default: 'The upstream_columns entry is identical to its own writes_to target - a column cannot be its own upstream source.' },
   },
   [REJECTION_CODES.writesToNamesReader]: {
     category: 'reference',
     label: 'a downstream reader, not a write destination',
     correction: 'Set writes_to to the table and column this hop\'s SQL writes, or to null when it writes no table or only a table outside the approved scope. A downstream reader is never a write destination: remove that node from writes_to; every open neighbor you do not prune is visited anyway.',
     texts: {
-      no_dependency: { reason: (_p, f) => `${f.focus} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.` },
-      reader: { reason: (_p, f) => `The writes_to node only reads ${f.focus} — a downstream reader is never the write destination.` },
+      no_dependency: (_p, f) => `${f.focus} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.`,
+      reader: (_p, f) => `The writes_to node only reads ${f.focus} — a downstream reader is never the write destination.`,
     },
   },
   [REJECTION_CODES.prunedContributor]: {
     category: 'reference',
     label: 'node already pruned this run',
     correction: 'Name a still-reachable supplier for this upstream_columns entry, or send upstream_columns as [] when the column ends here.',
-    texts: { default: { reason: () => 'The upstream node was already pruned earlier this run and cannot supply a column — a removed node stays removed.' } },
+    texts: { default: 'The upstream node was already pruned earlier this run and cannot supply a column — a removed node stays removed.' },
   },
   [REJECTION_CODES.columnOutOfScope]: {
     category: 'reference',
@@ -437,9 +437,9 @@ export const ISSUES = {
     label: 'column outside the approved scope',
     correction: `column_flow names only in-scope objects. Drop the outside entry from upstream_columns, or set writes_to to null; use column_flow: [] if no entry remains. State the fact about the outside object ${SECTIONS_EXIT}`,
     texts: {
-      excluded: { reason: (_p, f) => `The object is out of scope (excluded ${f.axis === 'node_id' ? 'object' : f.axis}).` },
-      out_of_direction: { reason: () => 'The object is out of scope (out of direction).' },
-      depth: { reason: (_p, f) => `The object is out of scope (at depth ${f.depth}, past the limit ${f.limit}).` },
+      excluded: (_p, f) => `The object is out of scope (excluded ${f.axis === 'node_id' ? 'object' : f.axis}).`,
+      out_of_direction: 'The object is out of scope (out of direction).',
+      depth: (_p, f) => `The object is out of scope (at depth ${f.depth}, past the limit ${f.limit}).`,
     },
   },
   [REJECTION_CODES.evidenceIdUnknown]: {
@@ -465,30 +465,30 @@ export const ISSUES = {
     category: 'stage',
     label: 'required call arrived with empty arguments',
     correction: ENTRY_DETECTION_HINT,
-    texts: { default: { reason: () => `${STRUCTURED_OUTPUT_TOOL} arguments were empty` } },
+    texts: { default: `${STRUCTURED_OUTPUT_TOOL} arguments were empty` },
   },
   [REJECTION_CODES.missingRequiredToolCall]: {
     category: 'stage',
     label: 'reply carried no call of the required tool',
-    texts: { default: { reason: () => 'The reply carried no call; its prose is discarded.', hint: CALL_NOW } },
+    texts: { default: { reason: 'The reply carried no call; its prose is discarded.', hint: CALL_NOW } },
   },
   [REJECTION_CODES.toolExecutionError]: {
     ...BACKEND_FAULT,
     texts: {
-      default: { reason: (_p, _f, e) => `${e.tool} failed inside the extension.` },
-      preview_refused: { reason: () => 'The graph view refused the preview.' },
+      default: (_p, _f, e) => `${e.tool} failed inside the extension.`,
+      preview_refused: 'The graph view refused the preview.',
     },
   },
-  [REJECTION_CODES.internalError]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || `Unexpected internal error running ${e.tool}.` } } },
-  [REJECTION_CODES.engineCrash]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || 'The engine failed while applying findings.' } } },
+  [REJECTION_CODES.internalError]: { ...BACKEND_FAULT, texts: { default: (_p, _f, e) => e.message || `Unexpected internal error running ${e.tool}.` } },
+  [REJECTION_CODES.engineCrash]: { ...BACKEND_FAULT, texts: { default: (_p, _f, e) => e.message || 'The engine failed while applying findings.' } },
   [REJECTION_CODES.validation]: {
     category: 'value',
     fact: 'checked',
     label: 'breaks the rule of this field',
     texts: {
       messages: { reason: (_p, _f, e) => e.reason, hint: (_p, _f, e) => e.hint },
-      unknown_id: { reason: () => UNKNOWN_ID_TEXT.reason },
-      unknown_add: { reason: () => UNKNOWN_ID_TEXT.reason, hint: () => UNKNOWN_ID_TEXT.hint },
+      unknown_id: UNKNOWN_ID_TEXT.reason,
+      unknown_add: { reason: UNKNOWN_ID_TEXT.reason, hint: UNKNOWN_ID_TEXT.hint },
       keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
       keep_label: { ...keepTexts, hint: (_p, f) => `Use a label from the committed report: ${f.committed}.` },
       remove_section: removalTexts('label', 'label'),
@@ -499,7 +499,7 @@ export const ISSUES = {
       },
       origin_missing: {
         reason: (_p, _f, e) => `Closed-graph invariant failed: origin \`${e.origin}\` is missing from the result view.`,
-        hint: () => 'Keep the starting node in the view; remove it from prune_node_ids.',
+        hint: 'Keep the starting node in the view; remove it from prune_node_ids.',
       },
       disconnected: {
         reason: (_p, f, e) => `Closed-graph invariant failed: ${e.ids} ${f.count === 1 ? 'is' : 'are'} disconnected from origin \`${e.origin}\`.`,
@@ -507,21 +507,21 @@ export const ISSUES = {
           ? `Keep or add connecting ${f.connecting === 1 ? 'object' : 'objects'} ${e.connecting}, or adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.`
           : 'Adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.'),
       },
-      not_in_ids: { reason: (_p, _f, e) => `${quoteIds([e.id])} is not in ids.`, hint: previewHint },
-      two_sections: { reason: (_p, f, e) => `${quoteIds([e.id])} is already in /sections/${f.section}; a node is in one section.`, hint: previewHint },
+      not_in_ids: { reason: (_p, _f, e) => `${quoteIds([e.id])} is not in ids.`, hint: PREVIEW_HINT },
+      two_sections: { reason: (_p, f, e) => `${quoteIds([e.id])} is already in /sections/${f.section}; a node is in one section.`, hint: PREVIEW_HINT },
     },
   },
-  [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => `Findings arrived while the engine is in status '${e.status}', not 'awaiting_findings'.` } } },
+  [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, texts: { default: (_p, _f, e) => `Findings arrived while the engine is in status '${e.status}', not 'awaiting_findings'.` } },
   [REJECTION_CODES.explorationComplete]: {
     category: 'stage',
     label: 'exploration complete',
-    texts: { default: { reason: () => 'The hop loop is closed: every scope node has been analyzed and the archive is sealed.', hint: () => 'Call lineage_present_result to assemble the final report from the archive. Do not retry submit_findings.' } },
+    texts: { default: { reason: 'The hop loop is closed: every scope node has been analyzed and the archive is sealed.', hint: 'Call lineage_present_result to assemble the final report from the archive. Do not retry submit_findings.' } },
   },
   [REJECTION_CODES.toolCallNotation]: {
     category: 'shape',
     label: 'value carries tool-call notation',
     texts: {
-      key: { reason: NOTATION_REASON, hint: () => 'Send each argument under its own field name, without the notation.' },
+      key: { reason: NOTATION_REASON, hint: 'Send each argument under its own field name, without the notation.' },
       attached: { reason: NOTATION_REASON, hint: (p, _f, e) => `End \`${p}\` before the notation and send \`${e.attached}\` as its own argument.` },
       value: { reason: NOTATION_REASON, hint: p => `Send \`${p}\` as its own value only, without the notation.` },
     },
@@ -530,15 +530,15 @@ export const ISSUES = {
     category: 'stage',
     label: 'not a tool of this step',
     correction: OFFERED_TOOLS,
-    texts: { default: { reason: () => 'Tool is not available in this phase.' } },
+    texts: { default: 'Tool is not available in this phase.' },
   },
   [REJECTION_CODES.invalidStructuredOutput]: {
     category: 'shape',
     label: 'required call missing, repeated or schema-invalid',
     correction: ENTRY_DETECTION_HINT,
     texts: {
-      missing: { reason: () => `missing ${STRUCTURED_OUTPUT_TOOL} tool call` },
-      multiple: { reason: () => `multiple ${STRUCTURED_OUTPUT_TOOL} tool calls` },
+      missing: `missing ${STRUCTURED_OUTPUT_TOOL} tool call`,
+      multiple: `multiple ${STRUCTURED_OUTPUT_TOOL} tool calls`,
       fields: { reason: (_p, _f, e) => `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${e.reason}`, hint: (_p, _f, e) => e.hint },
     },
   },
@@ -555,24 +555,24 @@ export const ISSUES = {
   [REJECTION_CODES.missingResultGraph]: {
     category: 'stage',
     label: 'no completed exploration to present',
-    texts: { default: { reason: () => 'No presentation source is available.', hint: () => 'Complete the active exploration first.' } },
+    texts: { default: { reason: 'No presentation source is available.', hint: 'Complete the active exploration first.' } },
   },
   [REJECTION_CODES.noOpRefine]: {
     category: 'protocol',
     label: 'refinement changes nothing in the proposal',
-    texts: { default: { reason: () => 'The refinement did not change the reviewed proposal.', hint: () => 'Apply at least one requested scope, mode, classification, column, or filter change; if the request needs no change to the plan, reply to the user in text instead.' } },
+    texts: { default: { reason: 'The refinement did not change the reviewed proposal.', hint: 'Apply at least one requested scope, mode, classification, column, or filter change; if the request needs no change to the plan, reply to the user in text instead.' } },
   },
   [REJECTION_CODES.originNotFound]: {
     category: 'reference',
     fact: true,
     label: 'not an object in the loaded model',
-    texts: { default: { reason: notInModel, hint: () => 'Verify the origin node id with lineage_search_objects first. Use the exact id it returns.' } },
+    texts: { default: { reason: NOT_IN_MODEL, hint: 'Verify the origin node id with lineage_search_objects first. Use the exact id it returns.' } },
   },
   [REJECTION_CODES.outOfScopeOrNotNeighbor]: {
     category: 'reference',
     fact: true,
     label: 'not a neighbor of the current object in scope',
-    texts: { default: { reason: () => 'not a direct neighbor of the current object, or outside the scope.', hint: () => 'Send only ids listed as neighbors of the current object.' } },
+    texts: { default: { reason: 'not a direct neighbor of the current object, or outside the scope.', hint: 'Send only ids listed as neighbors of the current object.' } },
   },
   [REJECTION_CODES.parallelCallForbidden]: {
     category: 'protocol',
@@ -581,17 +581,17 @@ export const ISSUES = {
   [REJECTION_CODES.phaseClosed]: {
     category: 'protocol',
     label: 'not executed: an earlier call of this reply closed the step',
-    texts: { default: { reason: () => 'This sibling was not executed because an earlier call in the same provider batch closed the phase.', hint: () => 'Do not retry it.' } },
+    texts: { default: { reason: 'This sibling was not executed because an earlier call in the same provider batch closed the phase.', hint: 'Do not retry it.' } },
   },
   [REJECTION_CODES.queryNotAName]: {
     category: 'value',
     label: 'punctuation only, which matches no name',
-    texts: { default: { reason: () => 'In substring mode the query is punctuation only; no object name contains it.', hint: () => `Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}` } },
+    texts: { default: { reason: 'In substring mode the query is punctuation only; no object name contains it.', hint: `Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}` } },
   },
   [REJECTION_CODES.queryTooShort]: {
     category: 'value',
     label: 'query too short to match a name',
-    texts: { default: { reason: () => 'The query is empty.', hint: () => `Send a name fragment — any part of an object or column name. ${LIST_SCHEMA_REPAIR}` } },
+    texts: { default: { reason: 'The query is empty.', hint: `Send a name fragment — any part of an object or column name. ${LIST_SCHEMA_REPAIR}` } },
   },
   /** Names no tool: the reply can reach any stage. */
   [REJECTION_CODES.resultTooLarge]: {
@@ -599,8 +599,8 @@ export const ISSUES = {
     label: 'result larger than this step holds',
     texts: {
       default: {
-        reason: () => 'This result is larger than the evidence this step can hold, so none of it was stored.',
-        hint: () => 'Narrow the request — fewer levels, one direction, or fewer objects — or answer from what is already held.',
+        reason: 'This result is larger than the evidence this step can hold, so none of it was stored.',
+        hint: 'Narrow the request — fewer levels, one direction, or fewer objects — or answer from what is already held.',
       },
     },
   },
@@ -611,7 +611,7 @@ export const ISSUES = {
     texts: {
       default: {
         reason: (_p, f) => `/targetColumns names columns that are not on ${f.origin}${f.columns ? '' : ', which exposes no column metadata of its own'}.`,
-        hint: () => 'Provide valid columns, ask the user to clarify, or set /analysisMode to "bb".',
+        hint: 'Provide valid columns, ask the user to clarify, or set /analysisMode to "bb".',
       },
     },
   },
@@ -619,56 +619,56 @@ export const ISSUES = {
     category: 'value',
     label: 'names objects in the loaded model, not columns',
     correction: 'To trace an object, omit /targetColumns and set /analysisMode to "bb". To trace columns, name the user-named columns of the origin instead.',
-    texts: { default: { reason: () => '/targetColumns names objects in the loaded model, not columns.' } },
+    texts: { default: '/targetColumns names objects in the loaded model, not columns.' },
   },
   [REJECTION_CODES.unknownNodeIds]: {
     category: 'reference',
     fact: true,
     label: 'not an object in the loaded model',
-    texts: { default: { reason: notInModel, hint: () => 'Call lineage_search_objects with each user-named identifier to resolve the canonical schema-qualified id, then re-call lineage_start_exploration with the corrected list.' } },
+    texts: { default: { reason: NOT_IN_MODEL, hint: 'Call lineage_search_objects with each user-named identifier to resolve the canonical schema-qualified id, then re-call lineage_start_exploration with the corrected list.' } },
   },
   [REJECTION_CODES.asymmetricDepthBothZero]: {
     category: 'value',
     label: 'both depth sides are 0',
     correction: 'Set at least one depth side above 0.',
     texts: {
-      depth: { reason: () => 'Both sides of /depth are 0, so nothing would be traced.', hint: () => 'At least one side of /depth must not be 0.' },
-      bundle: { reason: () => '/upstream_depth and /downstream_depth are both 0, which would return only the origin node with no neighbors.', hint: () => 'Set at least one side above 0, or call lineage_get_object_detail for a single object.' },
+      depth: { reason: 'Both sides of /depth are 0, so nothing would be traced.', hint: 'At least one side of /depth must not be 0.' },
+      bundle: { reason: '/upstream_depth and /downstream_depth are both 0, which would return only the origin node with no neighbors.', hint: 'Set at least one side above 0, or call lineage_get_object_detail for a single object.' },
     },
   },
   absent_contributor: {
     notice: true,
     texts: {
-      writes_to: { reason: (_p, _f, e) => `writes_to target "${e.node}" is absent from the loaded model.` },
-      upstream: { reason: (_p, _f, e) => `Upstream node "${e.node}" is absent from the loaded model.` },
-      caller: { reason: () => 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.' },
-      neighbor: { reason: (_p, f, e) => `Upstream node "${e.node}" has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.` },
+      writes_to: (_p, _f, e) => `writes_to target "${e.node}" is absent from the loaded model.`,
+      upstream: (_p, _f, e) => `Upstream node "${e.node}" is absent from the loaded model.`,
+      caller: 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.',
+      neighbor: (_p, f, e) => `Upstream node "${e.node}" has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.`,
     },
   },
   prune_noop_visited: {
     notice: true,
     texts: {
-      origin: { reason: (_p, _f, e) => `\`${e.id}\` is the origin node and anchors the lineage; a prune cannot remove it.` },
-      default: { reason: (_p, _f, e) => `\`${e.id}\` was already visited on an earlier hop and stays on the answer path.` },
+      origin: (_p, _f, e) => `\`${e.id}\` is the origin node and anchors the lineage; a prune cannot remove it.`,
+      default: (_p, _f, e) => `\`${e.id}\` was already visited on an earlier hop and stays on the answer path.`,
     },
   },
-  prune_noop_removed: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` was already pruned on an earlier hop.` } } },
-  prune_noop_analyzed: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` is already recorded as an analyzed node.` } } },
-  prune_noop_queued: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` is already queued for a hop of its own; prune_neighbors does not pull queued work.` } } },
-  prune_noop_out_of_scope: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.` } } },
+  prune_noop_removed: { notice: true, texts: { default: (_p, _f, e) => `\`${e.id}\` was already pruned on an earlier hop.` } },
+  prune_noop_analyzed: { notice: true, texts: { default: (_p, _f, e) => `\`${e.id}\` is already recorded as an analyzed node.` } },
+  prune_noop_queued: { notice: true, texts: { default: (_p, _f, e) => `\`${e.id}\` is already queued for a hop of its own; prune_neighbors does not pull queued work.` } },
+  prune_noop_out_of_scope: { notice: true, texts: { default: (_p, _f, e) => `\`${e.id}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.` } },
   /** A prune the removal analysis refuses, per refusal; `support`: the cut disconnects visits. */
   prune_refused: {
     notice: true,
     texts: {
-      origin: { reason: (_p, _f, e) => `\`${e.id}\`: not removed — the origin is never pruned.` },
-      'invalid-scope': { reason: (_p, _f, e) => `\`${e.id}\`: not removed — it is outside the approved scope, so there is nothing to prune.` },
-      'unknown-node': { reason: (_p, _f, e) => `\`${e.id}\`: not removed — it is not in the loaded model, so there is nothing to prune.` },
-      visited: { reason: (_p, _f, e) => `\`${e.id}\`: not removed — it was already visited on an earlier hop and is retained.` },
-      support: { reason: (_p, f, e) => `\`${e.id}\`: retained because removing it would disconnect previously visited analysis or saved column endpoints: ${f.visited}.` },
+      origin: (_p, _f, e) => `\`${e.id}\`: not removed — the origin is never pruned.`,
+      'invalid-scope': (_p, _f, e) => `\`${e.id}\`: not removed — it is outside the approved scope, so there is nothing to prune.`,
+      'unknown-node': (_p, _f, e) => `\`${e.id}\`: not removed — it is not in the loaded model, so there is nothing to prune.`,
+      visited: (_p, _f, e) => `\`${e.id}\`: not removed — it was already visited on an earlier hop and is retained.`,
+      support: (_p, f, e) => `\`${e.id}\`: retained because removing it would disconnect previously visited analysis or saved column endpoints: ${f.visited}.`,
     },
   },
   /** A prune vote another sender's kept route outvotes. */
-  prune_kept: { notice: true, texts: { default: { reason: (_p, _f, e) => `\`${e.id}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.` } } },
+  prune_kept: { notice: true, texts: { default: (_p, _f, e) => `\`${e.id}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.` } },
 } as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode | RefinementIssueCode, IssueText> & Record<NoticeCode, NoticeRow>;
 
 /**
@@ -731,8 +731,12 @@ type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed
 type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers', string | number | boolean | null>>>;
 
 type FaultTemplate = (pointer: string, facts: TextFacts, echo: Readonly<Record<string, string>>) => string | undefined;
+/** The text of a reason or a hint: fixed, or a template over the fault's own facts. */
+type Text = string | FaultTemplate;
+/** One variant's texts: its reason alone, or its reason and hint. */
+type Variant = Text | { readonly reason?: Text; readonly hint?: Text };
 /** A row's texts per fault `variant`; `default` serves a fault without one. */
-type FaultTexts = Readonly<Record<string, { readonly reason?: FaultTemplate; readonly hint?: FaultTemplate }>>;
+type FaultTexts = Readonly<Record<string, Variant>>;
 
 /** One fault, shaped like a Zod 4 issue; `echo` holds a value its row text still repeats. */
 export interface Fault {
@@ -884,7 +888,9 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
 /** The text of the fault's variant, else its row's label (reason) or correction (hint). */
 const faultText = (fault: Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts }, part: 'reason' | 'hint'): string | undefined => {
   const row = ROWS[fault.code];
-  const text = row.texts?.[fault.variant ?? 'default']?.[part]?.(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {});
+  const variant = row.texts?.[fault.variant ?? 'default'];
+  const wording = typeof variant === 'object' ? variant[part] : part === 'reason' ? variant : undefined;
+  const text = typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {}) : wording;
   return text ?? ('label' in row ? (part === 'reason' ? `${row.label}.` : row.correction) : undefined);
 };
 
