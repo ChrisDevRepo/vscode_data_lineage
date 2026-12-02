@@ -1,7 +1,7 @@
 import type { InteractionRuleResult } from '../types';
 import { DEFAULT_EXPLORATION_QUESTION } from '../../sm/smTypes';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
-import { ISSUES, makeRejection } from '../../support/toolErrorEnvelope';
+import { makeRejection } from '../../support/toolErrorEnvelope';
 
 /**
  * Resolves the canonical user question for an exploration from user-authored text only, never the
@@ -32,8 +32,7 @@ export function resolveCanonicalQuestion(sources: {
 /** Rejects named columns inherited into a BB refine without mutating state; `null` if none. */
 export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | undefined): InteractionRuleResult {
   if (!targetColumns?.length) return null;
-  const { label, correction } = ISSUES[REJECTION_CODES.ctFieldForbiddenInBb];
-  return makeRejection({ code: REJECTION_CODES.ctFieldForbiddenInBb, reason: `${label}.`, hint: correction, issuePaths: ['targetColumns'] });
+  return makeRejection({ code: REJECTION_CODES.ctFieldForbiddenInBb, faults: [{ code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
 }
 
 /**
@@ -42,13 +41,7 @@ export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | u
  */
 export function evaluateAlreadyStartedRule(hasLiveEngine: boolean, isRefining: boolean): InteractionRuleResult {
   if (!(hasLiveEngine && !isRefining)) return null;
-  const { label } = ISSUES[REJECTION_CODES.alreadyStarted];
-  return makeRejection({
-    code: REJECTION_CODES.alreadyStarted,
-    reason: `${label.charAt(0).toUpperCase()}${label.slice(1)}.`,
-    hint: 'Send lineage_submit_findings for the current object; each accepted finding serves the next queued object.',
-    detail: { next_action: 'submit_findings' },
-  });
+  return makeRejection({ code: REJECTION_CODES.alreadyStarted, faults: [{ code: REJECTION_CODES.alreadyStarted }], detail: { next_action: 'submit_findings' } });
 }
 
 /**
@@ -60,9 +53,6 @@ export function evaluateParallelStartRule(
   currentRoundId: number,
 ): InteractionRuleResult {
   if (priorStartRoundId === null || priorStartRoundId !== currentRoundId) return null;
-  return makeRejection({
-    code: REJECTION_CODES.parallelCallForbidden,
-    reason: `${ISSUES[REJECTION_CODES.parallelCallForbidden].label}.`,
-  });
+  return makeRejection({ code: REJECTION_CODES.parallelCallForbidden, faults: [{ code: REJECTION_CODES.parallelCallForbidden }] });
 }
 

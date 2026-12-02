@@ -428,7 +428,7 @@ const SEARCH_OBJECTS_HINT = 'Call lineage_search_objects to find the exact objec
  * The reason of `not_found` and `origin_not_found`: the fields, by JSON Pointer, whose id the
  * loaded model does not hold (a sent id is never echoed).
  */
-export const notInModel = (pointers: readonly string[]) => `${pointers.join(', ')}: not an object of the loaded model.`;
+const notInModel = (pointers: readonly string[]) => `${pointers.join(', ')}: not an object of the loaded model.`;
 
 /**
  * Full metadata for one object (DDL, columns, neighbors): the primary drill-down tool. Upstream and

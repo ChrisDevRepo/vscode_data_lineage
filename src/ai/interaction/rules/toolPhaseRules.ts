@@ -1,6 +1,6 @@
 import type { InteractionRuleResult } from '../types';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
-import { ISSUES, makeRejection } from '../../support/toolErrorEnvelope';
+import { makeRejection } from '../../support/toolErrorEnvelope';
 
 /**
  * Evaluates phase policy for a requested tool call.
@@ -12,9 +12,5 @@ export function evaluateToolPhaseRule(
   allowed: ReadonlySet<string>,
 ): InteractionRuleResult {
   if (allowed.has(toolName)) return null;
-  return makeRejection({
-    code: REJECTION_CODES.offPolicy,
-    reason: `Tool ${toolName} is not offered in this step.`,
-    hint: ISSUES[REJECTION_CODES.offPolicy].correction,
-  });
+  return makeRejection({ code: REJECTION_CODES.offPolicy, faults: [{ code: REJECTION_CODES.offPolicy, echo: { tool: toolName } }] });
 }

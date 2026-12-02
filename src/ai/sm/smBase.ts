@@ -12,7 +12,7 @@ import type { ColumnStore } from '../../engine/columnStore';
 import { filterExclusions } from '../../engine/shared/modelFilters';
 import { bothSidesClosed, directionFromDepth, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
 import type { SerializedFilterState } from '../../engine/projectStore';
-import { buildHopFocusNode, buildUnrelatedMap, notInModel } from '../tools/tools';
+import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
 import { buildNodeMap, getNodeColumns, getNodeDdl } from '../support/graphUtils';
 import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor } from '../prompting/smPrompts';
 import { edgeApiType, presentColumnCompact } from '../support/aiPresenter';
@@ -34,7 +34,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, ISSUES, jsonPointer, makeRejection, routeText, type ToolRejection } from '../support/toolErrorEnvelope';
+import { combineToolRejections, jsonPointer, makeRejection, routeText, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -643,22 +643,11 @@ export class NavigationEngine {
     const focusNeighbors = this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : [];
     const prunable = focusNeighbors.filter(id => this.neighborCapabilities(focusId, id).can_prune);
     for (const target of pruneTargets.filter(({ resolved }) => !resolved)) {
-      invalidRoutes.push({
-        kind: 'prune_absent',
-        id: target.raw,
-        path: target.path,
-        reason: 'not an object of the loaded model.',
-        available_routes: prunable,
-      });
+      invalidRoutes.push(routeFault({ kind: 'prune_absent', id: target.raw, path: target.path, available_routes: prunable }));
     }
     for (const target of pruneTargets) {
       if (!target.resolved || target.resolved === focusId || !columnEndpoints.has(target.resolved)) continue;
-      invalidRoutes.push({
-        kind: 'prune_column_conflict',
-        id: target.resolved,
-        path: target.path,
-        reason: 'also named in /column_flow; the same submission cannot map and prune it, and a neighbor used only indirectly is kept with its indirect columns.',
-      });
+      invalidRoutes.push(routeFault({ kind: 'prune_column_conflict', id: target.resolved, path: target.path }));
     }
 
     const routeRequests: ValidatedHop['routeRequests'] = [];
@@ -668,33 +657,18 @@ export class NavigationEngine {
     const availableRoutes = questions.length > 0 ? [...focusNeighborIds].filter(id => this.neighborCapabilities(focusId, id).can_question) : [];
     for (const q of questions) {
       const nid = resolveModelNodeId(q.nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? q.nodeId;
+      const path = `questions.${q.index}.nodeId`;
       if (!focusNeighborIds.has(nid)) {
-        invalidRoutes.push({
-          kind: 'question_not_neighbor',
-          id: nid,
-          path: `questions.${q.index}.nodeId`,
-          reason: 'not a neighbor of the focus.',
-          available_routes: availableRoutes,
-        });
+        invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, available_routes: availableRoutes }));
         continue;
       }
       if (this.visited.has(nid) || this.removedSet.has(nid)) {
-        invalidRoutes.push({
-          kind: 'question_closed',
-          id: nid,
-          path: `questions.${q.index}.nodeId`,
-          reason: `already ${this.removedSet.has(nid) ? 'pruned' : 'visited'}; it cannot receive another investigation in this run.`,
-          available_routes: availableRoutes,
-        });
+        const closed = this.removedSet.has(nid) ? 'pruned' : 'visited';
+        invalidRoutes.push(routeFault({ kind: 'question_closed', id: nid, path, facts: { closed }, available_routes: availableRoutes }));
         continue;
       }
       if (pruneNeighborIds.has(nid)) {
-        invalidRoutes.push({
-          kind: 'prune_question_conflict',
-          id: nid,
-          path: `questions.${q.index}.nodeId`,
-          reason: `also named at ${prunePointers.get(nid)!.join(', ')}; the same submission cannot prune and investigate it.`,
-        });
+        invalidRoutes.push(routeFault({ kind: 'prune_question_conflict', id: nid, path, facts: { named: prunePointers.get(nid)!.join(', ') } }));
         continue;
       }
       let callerContext: FunctionCallerContext | undefined;
@@ -706,13 +680,12 @@ export class NavigationEngine {
         if (!target || target.node !== focusId || !callerTask || !ddl || !this.scopeNodeIds.has(focusId)) {
           const activeOutputs = [...new Set(this.getCurrentTasks()
             .flatMap(task => task.kind === 'column_lineage' && task.nodeId === focusId ? task.activeColumns : []))];
-          invalidRoutes.push({
+          invalidRoutes.push(routeFault({
             kind: 'bad_caller_context',
             id: focusId,
             path: `questions.${q.index}.caller_context`,
-            reason: 'caller_context must name an active real output of the current caller, which reads this loaded function.',
             ...(activeOutputs.length > 0 ? { actual_columns: activeOutputs } : {}),
-          });
+          }));
           continue;
         }
         callerContext = { ...target, callerTaskId: callerTask.id, ddlHash: functionCallerDdlHash(ddl) };
@@ -1142,20 +1115,6 @@ export class NavigationEngine {
    */
   private nodeRefColumnTargets(columns: readonly string[]): string[] {
     return columns.filter((column) => resolveModelNodeId(column, this.nodeMap, this.model.identifierCaseSensitive) !== null);
-  }
-
-  /**
-   * Reject envelope for a CT target list containing object references. Verb-led, with both
-   * legitimate alternatives built in so the model never has to guess: BB for the object, real
-   * columns for CT.
-   */
-  private rejectNodeRefColumnTargets(): ToolRejection {
-    return makeRejection({
-      code: REJECTION_CODES.targetColumnsNameObjects,
-      reason: '/targetColumns names objects in the loaded model, not columns.',
-      hint: 'To trace an object, omit /targetColumns and set /analysisMode to "bb". To trace columns, name the user-named columns of the origin instead.',
-      issuePaths: ['targetColumns'],
-    });
   }
 
   /**
@@ -1880,28 +1839,13 @@ export class NavigationEngine {
   public init(params: NavigationInitParams): { ok: true; scopeSize: number; agendaSize: number; scopeSchemas: string[] } | ToolRejection {
     const depthIntent: DepthIntent = params.depthIntent;
     if (bothSidesClosed(depthIntent.upstream, depthIntent.downstream)) {
-      return makeRejection({
-        code: REJECTION_CODES.asymmetricDepthBothZero,
-        reason: 'Both sides of /depth are 0, so nothing would be traced.',
-        hint: 'At least one side of /depth must not be 0.',
-        issuePaths: ['depth'],
-      });
+      return makeRejection({ code: REJECTION_CODES.asymmetricDepthBothZero, faults: [{ code: REJECTION_CODES.asymmetricDepthBothZero, variant: 'depth', path: ['depth'], typed: false }], reasonGroup: 'plain' });
     }
     if (params.analysisMode === 'ct' && (!params.targetColumns || params.targetColumns.length === 0)) {
-      return makeRejection({
-        code: REJECTION_CODES.missingField,
-        reason: '/analysisMode "ct" has no /targetColumns value.',
-        hint: 'Name at least one /targetColumns value, or set /analysisMode to "bb".',
-        issuePaths: ['targetColumns'],
-      });
+      return makeRejection({ code: REJECTION_CODES.missingField, faults: [{ code: REJECTION_CODES.missingField, variant: 'ct_columns', path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
     }
     if (params.analysisMode === 'bb' && params.targetColumns !== undefined) {
-      return makeRejection({
-        code: REJECTION_CODES.ctFieldForbiddenInBb,
-        reason: `${ISSUES[REJECTION_CODES.ctFieldForbiddenInBb].label}.`,
-        hint: ISSUES[REJECTION_CODES.ctFieldForbiddenInBb].correction,
-        issuePaths: ['targetColumns'],
-      });
+      return makeRejection({ code: REJECTION_CODES.ctFieldForbiddenInBb, faults: [{ code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
     }
     const wasRefine = this.initSnapshot !== null;
     const prevScopeSize = this.scopeNodeIds.size;
@@ -1926,10 +1870,9 @@ export class NavigationEngine {
       ];
       return makeRejection({
         code: REJECTION_CODES.unknownNodeIds,
-        reason: notInModel(issuePaths.map(path => `/${path}`)),
-        hint: "Call lineage_search_objects with each user-named identifier to resolve the canonical schema-qualified id, then re-call lineage_start_exploration with the corrected list.",
+        faults: issuePaths.map(path => ({ code: REJECTION_CODES.unknownNodeIds, path: [path], typed: false })),
+        reasonGroup: 'shared',
         detail: { unresolved_excludeNodeIds: excludeIds.unresolved, unresolved_passNodeIds: passIds.unresolved },
-        issuePaths,
       });
     }
     if (excludeIds.resolved.length + passIds.resolved.length > 0) {
@@ -1939,12 +1882,7 @@ export class NavigationEngine {
     const resolvedOriginId = resolveModelNodeId(params.origin, this.nodeMap, this.model.identifierCaseSensitive);
     const originNode = resolvedOriginId ? this.nodeMap.get(resolvedOriginId) : null;
     if (!originNode) {
-      return makeRejection({
-        code: REJECTION_CODES.originNotFound,
-        reason: notInModel(['/origin']),
-        hint: 'Verify the origin node id with lineage_search_objects first. Use the exact id it returns.',
-        issuePaths: ['origin'],
-      });
+      return makeRejection({ code: REJECTION_CODES.originNotFound, faults: [{ code: REJECTION_CODES.originNotFound, path: ['origin'], typed: false }] });
     }
 
     const analysisMode: 'bb' | 'ct' = params.analysisMode ?? ((params.targetColumns?.length ?? 0) > 0 ? 'ct' : 'bb');
@@ -1954,7 +1892,7 @@ export class NavigationEngine {
       const nodeRefs = this.nodeRefColumnTargets(effectiveTargetColumns);
       if (nodeRefs.length > 0) {
         this.log('debug', `[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
-        return this.rejectNodeRefColumnTargets();
+        return makeRejection({ code: REJECTION_CODES.targetColumnsNameObjects, faults: [{ code: REJECTION_CODES.targetColumnsNameObjects, path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
       }
       const declared = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined) ?? [];
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, effectiveTargetColumns);
@@ -1965,9 +1903,8 @@ export class NavigationEngine {
         this.log('debug', `[AI] [CT] requested columns [${effectiveTargetColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
         return makeRejection({
           code: REJECTION_CODES.unknownColumns,
-          reason: `/targetColumns names columns that are not on ${originNode.id}${declaredNames.length > 0 ? '' : ', which exposes no column metadata of its own'}.`,
-          hint: 'Provide valid columns, ask the user to clarify, or set /analysisMode to "bb".',
-          issuePaths: ['targetColumns'],
+          faults: [{ code: REJECTION_CODES.unknownColumns, path: ['targetColumns'], facts: { origin: originNode.id, columns: declaredNames.length }, typed: false }],
+          reasonGroup: 'plain',
           ...(declaredNames.length > 0 ? { detail: [{ id: originNode.id, path: 'targetColumns', actual_columns: declaredNames }] } : {}),
         });
       }
@@ -2385,19 +2322,10 @@ export class NavigationEngine {
    */
   public submitFindings(params: HopSubmission): SubmitResult {
     if (this._status === 'complete') {
-      return makeRejection({
-        code: REJECTION_CODES.explorationComplete,
-        reason: 'The hop loop is closed: every scope node has been analyzed and the archive is sealed.',
-        hint: 'Call lineage_present_result to assemble the final report from the archive. Do not retry submit_findings.',
-        detail: { next_action: 'present_result' },
-      });
+      return makeRejection({ code: REJECTION_CODES.explorationComplete, faults: [{ code: REJECTION_CODES.explorationComplete }], detail: { next_action: 'present_result' } });
     }
     if (this._status !== 'awaiting_findings') {
-      return makeRejection({
-        code: REJECTION_CODES.invalidStatus,
-        reason: `Findings arrived while the engine is in status '${this._status}', not 'awaiting_findings'.`,
-        detail: { current_status: this._status },
-      });
+      return makeRejection({ code: REJECTION_CODES.invalidStatus, faults: [{ code: REJECTION_CODES.invalidStatus, echo: { status: this._status } }], detail: { current_status: this._status } });
     }
 
     const merged = this.applyHeldContent(params);
@@ -2411,14 +2339,7 @@ export class NavigationEngine {
     params = shape.data;
     // Independent faults collect into one rejection; a caller fault leaves routes unchecked.
     const classViolation = validateSectionsAgainstClassification(params.sections, this.classification);
-    const faults = (): ToolRejection[] => {
-      if (!classViolation) return [];
-      return [makeRejection({
-        code: REJECTION_CODES.invalidInput,
-        reason: classViolation.reason,
-        issuePaths: classViolation.fields,
-      })];
-    };
+    const sectionFaults = classViolation ? [classViolation] : [];
     // A field fault holds the call for the current focus; the retry sends its failed fields.
     const heldRejection = (rejections: readonly ToolRejection[]): ToolRejection => {
       const rejection = combineToolRejections(rejections);
@@ -2427,7 +2348,7 @@ export class NavigationEngine {
     };
 
     if (this.getCurrentTasks().some(task => task.callerContext && (!task.nodeId || task.parentTaskId !== task.callerContext.callerTaskId || !this.validFunctionCallerContext(task.nodeId, task.callerContext)))) {
-      return combineToolRejections([...faults(), makeRejection({ code: REJECTION_CODES.routeValidationFailed, reason: 'Caller SQL or task provenance changed after this function investigation was declared.', hint: 'Start a new exploration.' })]);
+      return combineToolRejections([...sectionFaults, makeRejection({ code: REJECTION_CODES.routeValidationFailed, faults: [{ code: REJECTION_CODES.routeValidationFailed, variant: 'caller_changed' }] })]);
     }
     const focusId = this.currentFocusNodeId;
     if (focusId === null) throw new Error(`Findings awaited in status '${this._status}' with no current focus: a hop sets its focus before it awaits findings.`);
@@ -2671,9 +2592,8 @@ export class NavigationEngine {
       if (fatalRoutes.length > 0) {
         const routeRejection = this.routeRejection(fatalRoutes);
         this.lastRoutedRejected = fatalRoutes.length;
-        return heldRejection([...faults(), routeRejection]);
+        return heldRejection([...sectionFaults, routeRejection]);
       }
-      const sectionFaults = faults();
       if (sectionFaults.length > 0) return heldRejection(sectionFaults);
 
       const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => !isFatalRoute(r))];

@@ -65,20 +65,12 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
 
       const prior = sess.stateMachine as NavigationEngine | null;
 
-      if (data.proposalRevision !== undefined && !isRefining) {
+      const revision = sess.pendingExploration?.revision;
+      if (isRefining ? data.proposalRevision !== revision : data.proposalRevision !== undefined) {
         return s.logAndReturn('lineage_start_exploration', makeRejection({
           code: REJECTION_CODES.staleProposalRevision,
-          reason: '/proposalRevision is sent while no approval gate awaits refinement.',
-          hint: 'Omit /proposalRevision and send a fresh proposal with /origin.',
-          issuePaths: ['proposalRevision'],
-        }), loggedInput);
-      }
-      if (isRefining && data.proposalRevision !== sess.pendingExploration!.revision) {
-        return s.logAndReturn('lineage_start_exploration', makeRejection({
-          code: REJECTION_CODES.staleProposalRevision,
-          reason: '/proposalRevision is not the revision of the pending approval gate.',
-          hint: `Set /proposalRevision to ${sess.pendingExploration!.revision}.`,
-          issuePaths: ['proposalRevision'],
+          faults: [{ code: REJECTION_CODES.staleProposalRevision, variant: isRefining ? 'stale' : 'no_gate', path: ['proposalRevision'], facts: { revision }, typed: false }],
+          reasonGroup: 'plain',
         }), loggedInput);
       }
 
@@ -184,7 +176,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
         s.logger.debug(`[ScopeBudget] refused limit=${refusal.limit} origin=${engine.currentOrigin ?? data.origin} nodes=${scopeMeasure.nodes} rounds=${scopeMeasure.rounds} columns=${scopeMeasure.columns}`);
         return s.logAndReturn('lineage_start_exploration', makeRejection({
           code: REJECTION_CODES.overActiveScopeBudget,
-          reason: isRefining ? refusal.refineText : refusal.text,
+          faults: [{ code: REJECTION_CODES.overActiveScopeBudget, variant: isRefining ? 'refine' : 'fresh', facts: refusal, typed: false }],
           detail: { limit: refusal.limit, nodes: scopeMeasure.nodes, rounds: scopeMeasure.rounds, columns: scopeMeasure.columns },
         }), loggedInput);
       }
@@ -197,11 +189,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
       };
       if (isRefining && sess.pendingExploration && sameExplorationProposal(nextProposal, sess.pendingExploration)) {
         s.logger.debug(`[AI] [Proposal] no-op refine rejected revision=${sess.pendingExploration.revision}`);
-        return s.logAndReturn('lineage_start_exploration', makeRejection({
-          code: REJECTION_CODES.noOpRefine,
-          reason: 'The refinement did not change the reviewed proposal.',
-          hint: 'Apply at least one requested scope, mode, classification, column, or filter change; if the request needs no change to the plan, reply to the user in text instead.',
-        }), loggedInput);
+        return s.logAndReturn('lineage_start_exploration', makeRejection({ code: REJECTION_CODES.noOpRefine, faults: [{ code: REJECTION_CODES.noOpRefine }] }), loggedInput);
       }
       sess.storePendingExploration(nextProposal);
       sess.startExplorationRoundId = sess.currentRoundId;
@@ -240,17 +228,9 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
           detail,
           proposalRevision,
         });
-        const missionBriefClearedNote = missionBriefClearedOnScopeChange
-          ? ' mission_brief from the previous revision was not kept because the scope changed; send mission_brief to restate it.'
-          : '';
-        const hint = (isRefining
-          ? 'Refine round — gate re-emitted. Wait for the user to Approve, Cancel, or Refine again.'
-          : 'Tool paused — awaiting user confirmation before first hop. Hop context delivered for use after approval.')
-          + missionBriefClearedNote;
         return s.logAndReturn('lineage_start_exploration', makeRejection({
           code: REJECTION_CODES.actionRequired,
-          reason: gate.detail || undefined,
-          hint,
+          faults: [{ code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange }, echo: { detail: gate.detail }, typed: false }],
           detail: gate,
         }), loggedInput);
       }

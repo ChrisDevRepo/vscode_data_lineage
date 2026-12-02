@@ -78,6 +78,9 @@ const CHECKED_INPUT = { category: 'value', fact: 'checked', wire: REJECTION_CODE
 /** How a repair text points at the answer's prose fields; feedback 2 names them ({@link renderFeedbackFacts}). */
 const SECTION_FIELDS = 'the section fields';
 
+/** The reason of an object id the loaded model lacks, shared by its table rows. */
+const notInModel = (): string => 'not an object of the loaded model.';
+
 /** The sections exit of a column fault, shared by its table rows. */
 const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
 
@@ -140,10 +143,12 @@ export const ISSUES = {
     category: 'stage',
     label: 'tool not offered in this step',
     correction: 'Call one of the offered tools.',
+    texts: { default: { reason: (_p, _f, e) => `Tool ${e.tool} is not offered in this step.` } },
   },
   [REJECTION_CODES.alreadyStarted]: {
     category: 'protocol',
     label: 'an exploration is already running',
+    texts: { default: { reason: () => 'An exploration is already running.', hint: () => 'Send lineage_submit_findings for the current object; each accepted finding serves the next queued object.' } },
   },
   [REJECTION_CODES.duplicateCallId]: {
     category: 'protocol',
@@ -166,6 +171,10 @@ export const ISSUES = {
   [REJECTION_CODES.invalidInput]: {
     ...CHECKED_INPUT,
     label: 'breaks the input contract of this tool',
+    texts: {
+      unlocked: { reason: (_p, f) => `At least one of ${f.missing} is required when verdict is analyze or passthrough.` },
+      locked: { reason: (_p, f) => `classification=${f.classification} requires ${f.required}. This submission is missing ${f.missing}.` },
+    },
   },
   [REJECTION_CODES.notFound]: {
     category: 'reference',
@@ -183,14 +192,26 @@ export const ISSUES = {
   [REJECTION_CODES.overActiveScopeBudget]: {
     category: 'stage',
     label: 'scope over the configured round or column limit',
+    texts: {
+      fresh: { reason: (_p, f) => `Analysis cannot start: ${f.reached} — ${f.wayOut} and ask again.` },
+      refine: { reason: (_p, f) => `The change was not applied: ${f.reached}. The previous plan is still open — approve it, or change it again after you ${f.wayOut}.` },
+    },
   },
   [REJECTION_CODES.actionRequired]: {
     category: 'stage',
     label: 'waiting for the user decision on the card',
+    texts: {
+      default: {
+        reason: (_p, _f, e) => e.detail,
+        hint: (_p, f) => (f.refine ? 'Refine round — gate re-emitted. Wait for the user to Approve, Cancel, or Refine again.' : 'Tool paused — awaiting user confirmation before first hop. Hop context delivered for use after approval.')
+          + (f.cleared ? ' mission_brief from the previous revision was not kept because the scope changed; send mission_brief to restate it.' : ''),
+      },
+    },
   },
   [REJECTION_CODES.missingField]: {
     category: 'required',
     label: 'required field',
+    texts: { ct_columns: { reason: () => '/analysisMode "ct" has no /targetColumns value.', hint: () => 'Name at least one /targetColumns value, or set /analysisMode to "bb".' } },
   },
   [REJECTION_CODES.ctFieldForbiddenInBb]: {
     category: 'value',
@@ -208,25 +229,33 @@ export const ISSUES = {
   [REJECTION_CODES.staleProposalRevision]: {
     category: 'protocol',
     label: 'not the revision the approval card shows',
+    texts: {
+      no_gate: { reason: () => '/proposalRevision is sent while no approval gate awaits refinement.', hint: () => 'Omit /proposalRevision and send a fresh proposal with /origin.' },
+      stale: { reason: () => '/proposalRevision is not the revision of the pending approval gate.', hint: (_p, f) => `Set /proposalRevision to ${f.revision}.` },
+    },
   },
   [REJECTION_CODES.routeValidationFailed]: {
     ...ROUTE_FAULT,
     label: 'reference not valid for this hop',
+    texts: { caller_changed: { reason: () => 'Caller SQL or task provenance changed after this function investigation was declared.', hint: () => 'Start a new exploration.' } },
   },
   prune_question_conflict: {
     ...ROUTE_FAULT,
     label: 'also named in /prune_neighbors; the same submission cannot prune and investigate it',
     correction: 'For each neighbor named in both, remove its /prune_neighbors entry to investigate it, or remove its /questions entry to prune it.',
+    texts: { default: { reason: (_p, f) => `also named at ${f.named}; the same submission cannot prune and investigate it.` } },
   },
   question_closed: {
     ...ROUTE_FAULT,
     label: 'already visited or pruned; it cannot receive another investigation in this run',
     correction: 'Delete each /questions entry for such a node; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
+    texts: { default: { reason: (_p, f) => `already ${f.closed}; it cannot receive another investigation in this run.` } },
   },
   prune_column_conflict: {
     ...ROUTE_FAULT,
     label: 'also named in /column_flow; the same submission cannot map and prune it',
     correction: 'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
+    texts: { default: { reason: () => 'also named in /column_flow; the same submission cannot map and prune it, and a neighbor used only indirectly is kept with its indirect columns.' } },
   },
   bad_return_target: {
     ...ROUTE_FAULT,
@@ -359,10 +388,11 @@ export const ISSUES = {
     fact: 'checked',
     label: 'breaks the rule of this field',
   },
-  [REJECTION_CODES.invalidStatus]: BACKEND_FAULT,
+  [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => `Findings arrived while the engine is in status '${e.status}', not 'awaiting_findings'.` } } },
   [REJECTION_CODES.explorationComplete]: {
     category: 'stage',
     label: 'exploration complete',
+    texts: { default: { reason: () => 'The hop loop is closed: every scope node has been analyzed and the archive is sealed.', hint: () => 'Call lineage_present_result to assemble the final report from the archive. Do not retry submit_findings.' } },
   },
   [REJECTION_CODES.toolCallNotation]: {
     category: 'shape',
@@ -388,11 +418,13 @@ export const ISSUES = {
   [REJECTION_CODES.noOpRefine]: {
     category: 'protocol',
     label: 'refinement changes nothing in the proposal',
+    texts: { default: { reason: () => 'The refinement did not change the reviewed proposal.', hint: () => 'Apply at least one requested scope, mode, classification, column, or filter change; if the request needs no change to the plan, reply to the user in text instead.' } },
   },
   [REJECTION_CODES.originNotFound]: {
     category: 'reference',
     fact: true,
     label: 'not an object in the loaded model',
+    texts: { default: { reason: notInModel, hint: () => 'Verify the origin node id with lineage_search_objects first. Use the exact id it returns.' } },
   },
   [REJECTION_CODES.outOfScopeOrNotNeighbor]: {
     category: 'reference',
@@ -423,21 +455,30 @@ export const ISSUES = {
     category: 'reference',
     fact: true,
     label: 'not a declared column of the origin',
+    texts: {
+      default: {
+        reason: (_p, f) => `/targetColumns names columns that are not on ${f.origin}${f.columns ? '' : ', which exposes no column metadata of its own'}.`,
+        hint: () => 'Provide valid columns, ask the user to clarify, or set /analysisMode to "bb".',
+      },
+    },
   },
   [REJECTION_CODES.targetColumnsNameObjects]: {
     category: 'value',
     label: 'names objects in the loaded model, not columns',
     correction: 'To trace an object, omit /targetColumns and set /analysisMode to "bb". To trace columns, name the user-named columns of the origin instead.',
+    texts: { default: { reason: () => '/targetColumns names objects in the loaded model, not columns.' } },
   },
   [REJECTION_CODES.unknownNodeIds]: {
     category: 'reference',
     fact: true,
     label: 'not an object in the loaded model',
+    texts: { default: { reason: notInModel, hint: () => 'Call lineage_search_objects with each user-named identifier to resolve the canonical schema-qualified id, then re-call lineage_start_exploration with the corrected list.' } },
   },
   [REJECTION_CODES.asymmetricDepthBothZero]: {
     category: 'value',
     label: 'both depth sides are 0',
     correction: 'Set at least one depth side above 0.',
+    texts: { depth: { reason: () => 'Both sides of /depth are 0, so nothing would be traced.', hint: () => 'At least one side of /depth must not be 0.' } },
   },
   absent_contributor: {
     notice: true,
@@ -530,8 +571,8 @@ export type ToolError = z.infer<typeof ToolErrorShape>;
 
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
 type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
-/** Facts only a route or notice text states ({@link routeText}); no `errors` entry carries them. */
-type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited', string | number | null>>>;
+/** Facts only a text states ({@link routeText}, {@link TextFault}); never an `errors` entry. */
+type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut', string | number | boolean | null>>>;
 
 type FaultTemplate = (pointer: string, facts: TextFacts, echo: Readonly<Record<string, string>>) => string;
 /** A row's texts per fault `variant`; `default` serves a fault without one. */
@@ -547,6 +588,8 @@ interface Fault {
   readonly stated?: true;
   readonly typed?: false;
 }
+/** A fault whose text states facts of its own; it is never an `errors` entry. */
+type TextFault = Omit<Fault, 'facts' | 'typed'> & { readonly facts: TextFacts; readonly typed: false };
 
 /** The one rejection shape: what was wrong (`reason`), how to repair it (`hint`), machine facts. */
 export interface ToolRejection {
@@ -684,13 +727,17 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
   return [...merged.values()];
 }
 
-const faultText = (fault: Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts }, part: 'reason' | 'hint'): string | undefined =>
-  ROWS[fault.code].texts?.[fault.variant ?? 'default']?.[part]?.(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {});
+/** The text of the fault's variant, else its row's label (reason) or correction (hint). */
+const faultText = (fault: Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts }, part: 'reason' | 'hint'): string | undefined => {
+  const row = ROWS[fault.code];
+  const text = row.texts?.[fault.variant ?? 'default']?.[part]?.(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {});
+  return text ?? ('label' in row ? (part === 'reason' ? `${row.label}.` : row.correction) : undefined);
+};
 
 /** `pointer: text` per fault, one line per text its pointers share, or the text alone. */
 type ReasonGroup = 'lines' | 'shared' | 'plain';
 
-function renderReason(group: ReasonGroup, faults: readonly Fault[]): string {
+function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]): string {
   const lines: Array<{ text: string; pointers: string[] }> = [];
   for (const fault of faults) {
     const text = faultText(fault, 'reason');
@@ -717,7 +764,7 @@ export function makeRejection(input: {
   code: string;
   reason?: string;
   hint?: string;
-  faults?: readonly Fault[];
+  faults?: readonly (Fault | TextFault)[];
   reasonGroup?: ReasonGroup;
   detail?: unknown;
   issuePaths?: readonly string[];

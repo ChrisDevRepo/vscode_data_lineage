@@ -246,22 +246,11 @@ export interface ProposedScope {
 /** Which admission limit refused a scope. */
 type ScopeRefusalLimit = 'rounds' | 'columns';
 
-/** An over-limit scope: the axis that refused it and the plain-words texts the user reads. */
+/** An over-limit scope: the axis that refused it, the limit reached and the user's way out. */
 export interface ScopeRefusal {
   readonly limit: ScopeRefusalLimit;
-  /** Shown when no proposal exists yet. */
-  readonly text: string;
-  /** Shown when a refinement broke the limit and the held proposal stays open. */
-  readonly refineText: string;
-}
-
-/** Builds the two user texts of one refusal from the limit reached and the way out. */
-function scopeRefusal(limit: ScopeRefusalLimit, reached: string, wayOut: string): ScopeRefusal {
-  return {
-    limit,
-    text: `Analysis cannot start: ${reached} — ${wayOut} and ask again.`,
-    refineText: `The change was not applied: ${reached}. The previous plan is still open — approve it, or change it again after you ${wayOut}.`,
-  };
+  readonly reached: string;
+  readonly wayOut: string;
 }
 
 /**
@@ -275,18 +264,18 @@ function scopeRefusal(limit: ScopeRefusalLimit, reached: string, wayOut: string)
 export function checkScopeAdmission(budget: TurnTokenBudget, scope: ProposedScope): ScopeRefusal | null {
   const { maxRounds, maxTraceColumns } = budget.exploration;
   if (scope.rounds > maxRounds) {
-    return scopeRefusal(
-      'rounds',
-      `round limit reached (${scope.rounds}/${maxRounds}); each object the analysis reads takes one round`,
-      'narrow the scope (exclude a schema, one direction, fewer levels) or raise `dataLineageViz.ai.maxRounds`',
-    );
+    return {
+      limit: 'rounds',
+      reached: `round limit reached (${scope.rounds}/${maxRounds}); each object the analysis reads takes one round`,
+      wayOut: 'narrow the scope (exclude a schema, one direction, fewer levels) or raise `dataLineageViz.ai.maxRounds`',
+    };
   }
   if (scope.columns > maxTraceColumns) {
-    return scopeRefusal(
-      'columns',
-      `column limit reached (${scope.columns}/${maxTraceColumns}); a column trace follows at most that many starting columns`,
-      'trace fewer columns or raise `dataLineageViz.ai.maxTraceColumns`',
-    );
+    return {
+      limit: 'columns',
+      reached: `column limit reached (${scope.columns}/${maxTraceColumns}); a column trace follows at most that many starting columns`,
+      wayOut: 'trace fewer columns or raise `dataLineageViz.ai.maxTraceColumns`',
+    };
   }
   return null;
 }
