@@ -3,8 +3,8 @@
  *
  * @remarks
  * Every tool, guard and engine refusal is emitted by {@link makeRejection} in one shape —
- * `{ code, reason, hint?, detail?, issuePaths?, entryIds?, errors? }` — and serialized as the
- * tool result. {@link readToolError} reads that shape back. Provider-pure.
+ * `{ code, reason, hint?, detail?, issuePaths?, entryIds?, errors?, held? }` — and serialized as
+ * the tool result. {@link readToolError} reads that shape back. Provider-pure.
  */
 import { z } from 'zod';
 import { schemaBranches, toModelJsonSchema, type JsonSchemaShape } from '../tools/jsonSchema';
@@ -100,6 +100,7 @@ const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "",
 
 /** The fallback hint of a discovery read over its budget, served where the rejection carries none. */
 export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
+const OVER_BUDGET = 'Scope exceeds the discovery budget.';
 
 /** The wordings of the model-port and ring rows several rows share. */
 const OFFERED_TOOLS = 'Call one of the offered tools.';
@@ -108,6 +109,8 @@ const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detec
 const NO_REPLY = 'The reply carried no text and no call.';
 const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fields}.`;
 const ONE_PER_LABEL = 'Send one entry per section label.';
+/** The one resend rule of a held draft's keyed list, so no tool teaches a second merge contract. */
+const KEYED_RESEND = (field: string, key: string) => `${field}: resend only the entries you add or change, each under its held ${key}; a held entry left unnamed is kept as authored.`;
 const DUPLICATE_LABEL: FaultTemplate = (_p, _f, e) => `Duplicate section label "${e.label}" — each final label must map to exactly one section text`;
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
@@ -171,6 +174,11 @@ export const ISSUES = {
       angle_once: 'Each capture angle occurs once.',
       node_id_control: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
       ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
+      badge_label: 'badge_label must contain non-whitespace text',
+      column_source: (_p, f) => `This node must be one of ${f.offered}.`,
+      no_column_source: 'This hop serves no column source; send upstream_columns as [].',
+      index_once: (_p, f, e) => `${f.entry} index ${e.index} is duplicated. Send each index once.`,
+      patch_field: (_p, f) => `Repair patch named no authorized field; send at least one of: ${f.named}.`,
       duplicate_label: { reason: DUPLICATE_LABEL, hint: ONE_PER_LABEL },
       duplicate_label_held: {
         reason: DUPLICATE_LABEL,
@@ -263,7 +271,16 @@ export const ISSUES = {
   [REJECTION_CODES.overDiscoveryBudget]: {
     category: 'stage',
     label: 'scope exceeds the discovery budget',
-    text: { reason: 'Scope exceeds the discovery budget.', hint: OVER_DISCOVERY_BUDGET_HINT },
+    text: { reason: OVER_BUDGET, hint: OVER_DISCOVERY_BUDGET_HINT },
+    texts: {
+      // A presented result is edited, never re-explored.
+      follow_up: {
+        reason: OVER_BUDGET,
+        hint: 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.',
+      },
+      class: { reason: OVER_BUDGET, hint: 'That class is too large to return in one response. Ask about specific objects with ids instead.' },
+      id: { reason: OVER_BUDGET, hint: (_p, _f, e) => `${e.id} alone exceeds the budget. Drop it from ids.` },
+    },
   },
   [REJECTION_CODES.overActiveScopeBudget]: {
     category: 'stage',
@@ -504,6 +521,23 @@ export const ISSUES = {
       },
       not_in_ids: { reason: (_p, _f, e) => `${quoteIds([e.id])} is not in ids.`, hint: PREVIEW_HINT },
       two_sections: { reason: (_p, f, e) => `${quoteIds([e.id])} is already in /sections/${f.section}; a node is in one section.`, hint: PREVIEW_HINT },
+      // A held present_result draft's retry instruction, one sentence each ({@link repairHint}).
+      held_leaf: { hint: 'Held from this call: every valid report field and the complete affected lists; only the offending text is replaceable.' },
+      held_except: { hint: (_p, f) => `Held from this call: every field except ${f.named}.` },
+      unheld: { hint: (_p, f) => `${f.at} ${f.count === 1 ? 'was' : 'were'} not held. Send full section text.` },
+      resend_fields: { hint: (_p, f) => `You may repair the held draft by calling lineage_present_result with only these corrected fields: ${f.named}.` },
+      sections_keyed: {
+        hint: `${KEYED_RESEND('sections', 'label')} A resent entry's text or node_ids replaces the held value whole; omit it to keep the held value; a label not on file appends a new entry and needs its text; an entry sent with its label and remove true drops that held entry.`,
+      },
+      no_section_held: { hint: 'No section is held: resend every section.' },
+      highlight_leaves: {
+        hint: (_p, f) => `Repair only the overlong highlight label${f.count === 1 ? '' : 's'}: highlight_groups accepts {index, label} for zero-based ${f.at}. Replace each rejected label with only its short shared role or status, ending before any dash, colon, example or member list. Leave generous headroom below the served maxLength rather than trimming to its edge. Every color, node_ids list, other label and group position stays held.`,
+      },
+      section_leaves: {
+        hint: (_p, f) => `Repair only the rejected section text leaves: sections accepts one indexed object containing exactly the listed replacement field or fields for ${f.at}. Every node_ids list, other section field and section position stays held.`,
+      },
+      notes_keyed: { hint: `${KEYED_RESEND('notes', 'node_id')} An entry sent with its node_id and remove true drops that held note.` },
+      whole_list: { hint: (_p, f) => `${f.named}: a resend replaces the held list whole, so send every entry, corrected.` },
     },
   },
   [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, text: (_p, _f, e) => `Findings arrived while the engine is in status '${e.status}', not 'awaiting_findings'.` },
@@ -911,6 +945,20 @@ const faultText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined
   return variantText(fault, part) ?? (part === 'reason' ? row.label && `${row.label}.` : row.correction);
 };
 
+declare const RESEND: unique symbol;
+/** A held draft's retry instruction: only {@link repairHint} and {@link joinRepair} build one. */
+export type Resend = string & { readonly [RESEND]: true };
+
+/**
+ * One sentence of a held `present_result` draft's retry instruction: the `validation` row's hint
+ * of `variant`.
+ */
+export const repairHint = (variant: VariantOf<typeof REJECTION_CODES.validation>, facts: TextFacts = {}): Resend =>
+  variantText({ code: REJECTION_CODES.validation, variant, facts }, 'hint')! as Resend;
+
+/** The sentences of a retry instruction, in order, skipping absent ones. */
+export const joinRepair = (sentences: ReadonlyArray<Resend | undefined>): Resend => sentences.filter(Boolean).join(' ') as Resend;
+
 /**
  * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` as its message, its
  * hint where the variant states one on `params.hint`, and the row's code on `params.code`.
@@ -939,11 +987,15 @@ function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]
   return lines.map(({ text, pointers }) => [pointers.filter(Boolean).join(', '), text].filter(Boolean).join(': ')).join('\n');
 }
 
+declare const GROUP: unique symbol;
 /**
  * The code, texts and facts a group derives from its source: the rejections it unions
- * ({@link joinRejections}), or the Zod failure it reads ({@link renderZod}).
+ * ({@link joinRejections}), the Zod failure it reads ({@link renderZod}) or the route checks it
+ * states ({@link renderRoutes}). Branded: only these renderers build one.
  */
-type GroupSource = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'>;
+type GroupFields = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'>;
+type GroupSource = GroupFields & { readonly [GROUP]: true };
+const grouped = (fields: GroupFields) => fields as GroupSource;
 
 /**
  * The group of rejections: their reasons one per line, distinct hints, every path, entry id,
@@ -952,12 +1004,12 @@ type GroupSource = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths'
  * `resend` (a held draft's retry instruction) the hint is the first rejection's own and the
  * instruction. One rejection is its own union.
  */
-function joinRejections(parts: readonly ToolRejection[], resend?: string): GroupSource {
+function joinRejections(parts: readonly ToolRejection[], resend?: Resend): GroupSource {
   const own = [parts[0].hint, resend].filter(Boolean).join(' ') || undefined;
-  if (parts.length === 1) return { ...parts[0], ...(resend !== undefined ? { hint: own } : {}) };
+  if (parts.length === 1) return grouped({ ...parts[0], ...(resend !== undefined ? { hint: own } : {}) });
   const details = parts.flatMap(part => (part.detail === undefined ? [] : Array.isArray(part.detail) ? part.detail : [part.detail]));
   const hints = [...new Set(parts.flatMap(part => part.hint ?? []))];
-  return {
+  return grouped({
     code: parts.some(part => part.code === REJECTION_CODES.invalidInput) ? REJECTION_CODES.invalidInput : parts[0].code,
     reason: [...new Set(parts.map(part => part.reason))].join('\n'),
     hint: resend !== undefined ? own : hints.length > 0 ? hints.join(' ') : undefined,
@@ -966,13 +1018,11 @@ function joinRejections(parts: readonly ToolRejection[], resend?: string): Group
     detail: details.length > 0 ? [...new Map(details.map(detail => [JSON.stringify(detail), detail])).values()] : undefined,
     errors: parts.flatMap(part => part.errors
       ?? (part.code in ISSUES ? (part.issuePaths ?? []).map(path => ({ path, code: part.code as IssueCode, stated: true as const })) : [])),
-  };
+  });
 }
 
 /** What a rejection states beside its faults; a group states all of it. */
 interface Stated {
-  reason?: string;
-  hint?: string;
   reasonGroup?: ReasonGroup;
   hintGroup?: HintGroup;
   detail?: unknown;
@@ -982,30 +1032,29 @@ interface Stated {
 }
 
 /**
- * The one producer of a {@link ToolRejection}. Reason and hint come from the `faults`' row texts,
- * or from a `group` over a source ({@link joinRejections}, {@link renderZod}). A group's code,
- * text, paths, entry ids, detail and faults replace the ones the input would give, so the input
- * states none beside it. The code is the group's, that of the single `fault`, or the `code` given.
- * Trims `reason` (default: the `code`) and throws when it is empty: a rejection the model cannot
- * read is indistinguishable from a silent hang, so an empty-reason reject is unrepresentable. A
- * located fault becomes an `errors` entry at its dotted
- * path, or only an issue path when untyped. `errors` merge per path and code; a path outside the
- * dotted grammar becomes the call itself (`''`). `issuePaths` default to the fault paths and keep
- * only dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a
- * record that forbids prose.
+ * The one producer of a {@link ToolRejection}. Its reason and hint come from the row texts of
+ * the `faults` (or the single `fault`), or from a `group` ({@link joinRejections},
+ * {@link renderZod}, {@link renderRoutes}), whose code, texts, paths, entry ids, detail and faults
+ * replace the input's. The code is the group's, the single fault's, or the `code` given; the
+ * reason defaults to the code and must not be empty after trimming, since a rejection the model
+ * cannot read is indistinguishable from a silent hang. A located fault becomes an `errors` entry
+ * at its dotted path, or only an issue path when untyped; `errors` merge per path and code, and a
+ * path outside the dotted grammar becomes the call itself (`''`). `issuePaths` default to the
+ * fault paths and keep only dotted-identifier paths, deduped, so a model-controlled key never
+ * reaches a record that forbids prose. `held` names the fields the session holds for the retry.
  */
-export function makeRejection<C extends IssueCode>(input:
+export function makeRejection<C extends IssueCode>(input: (
   | Stated & (
     | { code: string; faults?: readonly { [K in IssueCode]: Fault<K> }[IssueCode][] | readonly { [K in IssueCode]: TextFault<K> }[IssueCode][]; fault?: undefined; group?: undefined }
     | { fault: Fault<C> | TextFault<C>; code?: undefined; faults?: undefined; group?: undefined }
   )
-  | { [K in keyof Stated]?: undefined } & { group: GroupSource; code?: undefined; faults?: undefined; fault?: undefined },
-): ToolRejection {
+  | { [K in keyof Stated]?: undefined } & { group: GroupSource; code?: undefined; faults?: undefined; fault?: undefined }
+) & { held?: readonly string[] }): ToolRejection {
   const faults = input.fault ? [input.fault] : input.faults ?? [];
-  const { group } = input;
+  const { group, held } = input;
   // Every variant of the input names its code: the `code`, the single `fault`'s, or the group's.
   const code = (group?.code ?? input.fault?.code ?? input.code) as string;
-  const reason = (group?.reason ?? input.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : code)).trim();
+  const reason = (group?.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : code)).trim();
   if (!reason) throw new Error('makeRejection: reason must not be empty');
   const typed = faults.flatMap(({ code, path, facts, stated, typed: isTyped }) =>
     (path && isTyped !== false ? [{ path: path.join('.'), code, ...facts, ...(stated ? { stated } : {}) }] : []));
@@ -1016,7 +1065,7 @@ export function makeRejection<C extends IssueCode>(input:
     .filter((path) => ISSUE_PATH_GRAMMAR.test(path));
   const texts = faults.flatMap(fault => faultText(fault, 'hint') ?? []);
   const hints = input.hintGroup === 'each' ? texts : [...new Set(texts)];
-  const hint = group ? group.hint : input.hint ?? (hints.length > 0 ? hints.join(' ') : undefined);
+  const hint = group ? group.hint : hints.length > 0 ? hints.join(' ') : undefined;
   const detail = group?.detail ?? input.detail;
   const entryIds = group?.entryIds ?? input.entryIds;
   return {
@@ -1027,16 +1076,17 @@ export function makeRejection<C extends IssueCode>(input:
     ...(issuePaths.length > 0 ? { issuePaths } : {}),
     ...(entryIds?.length ? { entryIds: [...entryIds] } : {}),
     ...(errors.length > 0 ? { errors } : {}),
+    ...(held ? { held: [...held] } : {}),
   };
 }
 
 /**
- * Unions independently assessed rejections into one ({@link joinRejections}); one rejection is its
- * own union.
+ * Unions independently assessed rejections into one ({@link joinRejections}), with the fields the
+ * session holds for the retry (`held`); one rejection with neither is its own union.
  */
-export function combineToolRejections(rejections: readonly ToolRejection[], resend?: string): ToolRejection {
+export function combineToolRejections(rejections: readonly ToolRejection[], { resend, held }: { resend?: Resend; held?: readonly string[] } = {}): ToolRejection {
   if (rejections.length === 0) throw new Error('Cannot combine an empty rejection set.');
-  return rejections.length === 1 && resend === undefined ? rejections[0] : makeRejection({ group: joinRejections(rejections, resend) });
+  return rejections.length === 1 && resend === undefined && held === undefined ? rejections[0] : makeRejection({ group: joinRejections(rejections, resend), held });
 }
 
 /** The exit a missing or mistyped field that accepts `null` adds to its correction. */
@@ -2387,7 +2437,7 @@ function unrecognizedKeyRepairHint(error: z.ZodError, schema?: z.ZodType): strin
  * @param schema - The failed schema; lets a hint name the fields of an object and an array minimum.
  * @returns The distinct applicable hints joined, or `undefined` when none applies.
  */
-export function zodFieldRepairHint(failure: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
+function zodFieldRepairHint(failure: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
   const error = withClosestVariants(failure, input);
   const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, schema), invalidValueRepairHint(error, input, schema)]
     .filter((hint): hint is string => hint !== undefined);
@@ -2490,7 +2540,7 @@ export const ROUTE_ROW = {
 
 type RouteRow<K> = K extends keyof typeof ROUTE_ROW ? (typeof ROUTE_ROW)[K] : K;
 /** The row of a route kind: the code `ROUTE_ROW` names, else the kind itself. */
-export const routeRow = <K extends FatalRoute['kind'] | NoticeCode>(kind: K) =>
+const routeRow = <K extends FatalRoute['kind'] | NoticeCode>(kind: K) =>
   (kind in ROUTE_ROW ? ROUTE_ROW[kind as keyof typeof ROUTE_ROW] : kind) as RouteRow<K>;
 
 /** A route check's or ring notice's text: the `variant` of its kind's row, else its `text`. */
@@ -2506,7 +2556,7 @@ export const routeText = <K extends InvalidRouteKind | NoticeCode>({ kind, ...fa
   faultText({ ...fault, code: routeRow(kind) }, 'reason')!;
 
 /** A route rejection's code: its one row's `wire`, else that row; several rows: the route code. */
-export function routeCode(errors: readonly FatalRoute[]): string {
+function routeCode(errors: readonly FatalRoute[]): string {
   const rows = [...new Set(errors.map(error => routeRow(error.kind)))];
   return rows.length === 1 ? FAULT_ROW[rows[0]].wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
 }
@@ -2524,8 +2574,39 @@ const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absen
 /** How a removal directive's list is sent once it has no entries left. */
 const EMPTIED_LIST_DIRECTIVE = 'Send a list left with no entries as [].';
 
+/** The fields a prune conflict names besides its path: neither action is valid held content. */
+const CONFLICT_FIELDS: Partial<Record<InvalidRouteKind, readonly string[]>> = {
+  prune_column_conflict: ['prune_neighbors', 'column_flow'],
+  prune_question_conflict: ['prune_neighbors'],
+};
+
+/**
+ * The group of fatal route checks: one `pointer: reason` line per check (its row text, {@link
+ * routeText}), the verb-led order of each kind as the hint, each check's facts as `detail`, a
+ * stated fault of its row at its path, and both sides of a prune conflict as issue paths. The ids a
+ * check accepts ride `detail` for feedback 2.
+ */
+export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
+  const located = errors.flatMap(e => (e.path ? [e.path] : []));
+  return grouped({
+    code: routeCode(errors),
+    reason: errors.map(e => (e.path ? `${jsonPointer(e.path.split('.'))}: ${e.reason}` : e.reason)).join('\n'),
+    hint: routeDirectives(errors).join(' '),
+    detail: errors.map(e => ({
+      id: e.id,
+      ...(e.path ? { path: e.path } : {}),
+      reason: e.reason,
+      ...(e.available_columns ? { available_columns: e.available_columns } : {}),
+      ...(e.actual_columns ? { actual_columns: e.actual_columns } : {}),
+      ...(e.available_routes ? { available_routes: e.available_routes } : {}),
+    })),
+    issuePaths: [...located, ...errors.flatMap(e => CONFLICT_FIELDS[e.kind] ?? [])],
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), stated: true as const }] : [])),
+  });
+}
+
 /** The verb-led corrective order of each distinct failure kind. */
-export function routeDirectives(errors: readonly FatalRoute[]): string[] {
+function routeDirectives(errors: readonly FatalRoute[]): string[] {
   const kinds = [...new Set(errors.map(e => e.kind))];
   return [
     ...kinds.filter(kind => kind !== 'untracked_out_col'
@@ -2687,12 +2768,12 @@ function expectedType(issue: Extract<z.core.$ZodIssue, { code: 'invalid_type' }>
  *   path that also fails its type is dropped: the bound belongs to the declared type. Only
  *   STRUCTURAL bounds reach this function; a content cap is enforced and reported separately by the
  *   validator or engine. A present value outside its accepted values names them in the default hint
- *   ({@link invalidValueRepairHint}) and not again in the reason; a caller-supplied `hint` leaves
- *   the reason carrying them.
+ *   ({@link invalidValueRepairHint}) and not again in the reason; with a held draft's `resend` the
+ *   reason keeps carrying them.
  * @param failure - The Zod validation failure; a union it nearly satisfies reads as its closest
  *   variant.
- * @param opts - `code` to stamp on the rejection; optional `hint` (default:
- *   {@link zodFieldRepairHint}; the resend rule is the rendered feedback's); optional `input` (the
+ * @param opts - `code` to stamp on the rejection; optional `resend` (a held draft's retry
+ *   instruction, after the {@link zodFieldRepairHint} hint); optional `input` (the
  *   value that failed parsing) enabling measured-size enrichment, absent-field faults and the value
  *   hint; optional `schema` (the schema it failed)
  *   enabling the hints that name what the schema accepts.
@@ -2700,28 +2781,28 @@ function expectedType(issue: Extract<z.core.$ZodIssue, { code: 'invalid_type' }>
  */
 export function rejectionFromZodError(
   failure: z.ZodError,
-  opts: { code: string; hint?: string; input?: unknown; schema?: z.ZodType },
+  opts: { code: string; resend?: Resend; input?: unknown; schema?: z.ZodType },
 ): ToolRejection {
   return makeRejection({ group: renderZod({ failure, ...opts }) });
 }
 
 /**
- * The Zod failure {@link renderZod} reads, and the `code` its rejection carries; `hint` replaces
- * its default repair hint.
+ * The Zod failure {@link renderZod} reads, and the `code` its rejection carries; `resend` follows
+ * its repair hint.
  */
 interface ZodSource {
   readonly code: string;
   readonly failure: z.ZodError;
   readonly input?: unknown;
   readonly schema?: z.ZodType;
-  readonly hint?: string;
+  readonly resend?: Resend;
 }
 
 /**
  * The group of one parse failure: its reason lines, hint, paths and typed faults ({@link
  * rejectionFromZodError}).
  */
-function renderZod({ code, failure, input, schema, hint }: ZodSource): GroupSource {
+function renderZod({ code, failure, input, schema, resend }: ZodSource): GroupSource {
   const error = withClosestVariants(failure, input);
   const issuePaths: string[] = [];
   const errors: ToolError[] = [];
@@ -2744,7 +2825,7 @@ function renderZod({ code, failure, input, schema, hint }: ZodSource): GroupSour
       else if (path) issuePaths.push(path);
       message = faults.some(fault => fault.code === 'missing') && (issue.code === 'invalid_type' || issue.code === 'invalid_value')
         ? `Required field${issue.code === 'invalid_value' ? `, expected one of ${issue.values.map(value => JSON.stringify(value)).join(', ')}` : expectedType(issue, schema)}`
-        : hint === undefined && isPresentInvalidValue(issue, input)
+        : resend === undefined && isPresentInvalidValue(issue, input)
           ? INVALID_VALUE_REASON
           : input !== undefined
             ? enrichedIssueMessage(issue, resolveAtPath(input, issue.path))
@@ -2764,7 +2845,9 @@ function renderZod({ code, failure, input, schema, hint }: ZodSource): GroupSour
       : jsonPointer(issue.path);
     return `✖ ${fixed}${at ? `\n  → at ${at}` : ''}`;
   });
-  return { code, reason: lines.join('\n'), hint: hint ?? zodFieldRepairHint(failure, input, schema), issuePaths, errors };
+  const repair = zodFieldRepairHint(failure, input, schema);
+  const hint = resend === undefined ? repair : [repair, resend].filter(Boolean).join(' ');
+  return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors });
 }
 
 /**

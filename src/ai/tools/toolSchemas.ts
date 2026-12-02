@@ -501,7 +501,7 @@ const HopFindingBaseSchema = z.object({
   verdict: HopVerdictSchema,
   summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
   badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
-    .refine(value => value.trim().length > 0, 'badge_label must contain non-whitespace text')
+    .refine(value => value.trim().length > 0, rowIssue('invalid', 'badge_label'))
     .optional()
     .describe(BADGE_LABEL_DESCRIPTION),
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
@@ -683,7 +683,7 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
   const admitted = new Set(sources);
   const node = ModelNodeIdSchema.refine(
     value => admitted.has(value),
-    { message: offered.length ? `This node must be one of ${offered.map(id => JSON.stringify(id)).join(', ')}.` : 'This hop serves no column source; send upstream_columns as [].' },
+    offered.length ? rowIssue('invalid', 'column_source', [], {}, { offered: offered.map(id => JSON.stringify(id)).join(', ') }) : rowIssue('invalid', 'no_column_source'),
   );
   return offered.length ? node.meta({ enum: [...offered] }) : node;
 }
@@ -1285,7 +1285,7 @@ function indexedLeafList<T extends z.ZodType<{ index: number }>>(entries: readon
     const seen = new Set<number>();
     for (const [entryIndex, entry] of items.entries()) {
       if (seen.has(entry.index)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [entryIndex, 'index'], message: `${kind} index ${entry.index} is duplicated. Send each index once.` });
+        ctx.addIssue(rowIssue('invalid', 'index_once', [entryIndex, 'index'], { index: String(entry.index) }, { entry: kind }));
       }
       seen.add(entry.index);
     }
@@ -1385,10 +1385,7 @@ export function presentResultRepairPatchSchemaForFields(
       key => (data as Record<string, unknown>)[key] !== undefined,
     );
     if (touchesAuthorizedField) return;
-    const message = `Repair patch named no authorized field; send at least one of: ${keys.join(', ')}.`;
-    for (const key of keys) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message });
-    }
+    for (const key of keys) ctx.addIssue(rowIssue('invalid', 'patch_field', [key], {}, { named: keys.join(', ') }));
   });
   const schema = strict as z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>>;
   repairPatchSchemaCache.set(cacheKey, schema);
@@ -1429,7 +1426,7 @@ export const SubmitFindingsModelSchema = z.object({
   questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
   column_flow: ColumnFlowSchema.optional(),
   badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
-    .refine(value => value.trim().length > 0, 'badge_label must contain non-whitespace text')
+    .refine(value => value.trim().length > 0, rowIssue('invalid', 'badge_label'))
     .optional()
     .describe(BADGE_LABEL_DESCRIPTION),
   ...SECTION_FIELDS,

@@ -674,8 +674,7 @@ function checkToolCallNotation(call: GeneratedToolCall): GeneratedToolCall {
     toolName: call.toolName,
     input: call.input,
     code: REJECTION_CODES.toolCallNotation,
-    reason: fault.reason,
-    hint: fault.hint,
+    faults: fault.faults,
     issuePaths: fault.issuePaths,
   };
 }
@@ -1078,9 +1077,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       const schema = () => input.registry.get(call.toolName)?.inputSchema;
       const isNotation = call.code === REJECTION_CODES.toolCallNotation;
       const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, schema()) ?? null : null;
-      let data = outcomeOfRejection(handled?.rejection ?? makeRejection({
-        code: call.code, reason: call.reason, hint: call.hint, issuePaths: call.issuePaths,
-      }));
+      let data = outcomeOfRejection(handled?.rejection ?? makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each' }));
       // Notation in a key is found before the schema check: the key is no field to send, the
       // required fields it left unsent are.
       if (isNotation && data.status === 'rejected' && (call.issuePaths ?? []).some(path => !isServedField(schema, path.split('.')[0]))) {

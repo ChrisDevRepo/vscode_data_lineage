@@ -9,7 +9,6 @@ import { TurnEventSink, type TurnEvent } from '../../src/ai/runtime/turnEventSin
 import type {
   CompleteTextInput,
   GeneratedToolCall,
-  InvalidGeneratedToolCall,
   ModelIdentity,
   SingleGenerationModelPort,
   ToolGenerationInput,
@@ -162,28 +161,6 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
 /** Builds a schema-valid provider tool call that reaches registry dispatch. */
 export function validCall(callId: string, toolName: string, input: unknown): ValidGeneratedToolCall {
   return { valid: true, callId, toolName, input };
-}
-
-/** Builds a provider call rejected before dispatch, mirroring SDK prevalidation output. */
-export function invalidCall(
-  callId: string,
-  toolName: string,
-  code: InvalidGeneratedToolCall['code'],
-  reason: string,
-  hint: string,
-  issuePaths?: readonly string[],
-  input?: unknown,
-): InvalidGeneratedToolCall {
-  return {
-    valid: false,
-    callId,
-    toolName,
-    code,
-    reason,
-    hint,
-    ...(issuePaths ? { issuePaths } : {}),
-    ...(input !== undefined ? { input } : {}),
-  };
 }
 
 /** One dispatch observed by {@link scriptedRegistry}. */

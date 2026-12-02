@@ -1,14 +1,13 @@
 /** Deterministic production tool-error-envelope contract. */
-import { readToolError, isConsentGateRejection, makeRejection, rejectionFromZodError, renderFaults } from '../../../src/ai/support/toolErrorEnvelope';
+import { readToolError, isConsentGateRejection, makeRejection, rejectionFromZodError, renderFaults, repairHint, type Resend } from '../../../src/ai/support/toolErrorEnvelope';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 describe("tool-error-envelope", () => {
   it.each([
-    ['hint and detail; the reason falls back to the code', { code: 'out_col_not_tracked', hint: 'use a tracked column', detail: { expected: 'a', got: 'b' } }, 'out_col_not_tracked'],
-    ['detail with its ids', { code: 'x', reason: 'y', detail: { next_action: 'start_exploration', ids: ['a'] } }, 'y'],
-    ['an explicit reason wins over the code', { code: 'invalid_input', reason: 'focus_node_id `x` not found' }, 'focus_node_id `x` not found'],
-    ['structured detail is kept for the bounded retry projection', { code: 'column_self_loop', hint: 'Correct writes_to.', detail: [{ id: 'vwraworders', path: 'column_flow.0.upstream_columns.0', reason: 'self loop' }] }, 'column_self_loop'],
+    ['detail; the reason falls back to the code', { code: 'out_col_not_tracked', detail: { expected: 'a', got: 'b' } }, 'out_col_not_tracked'],
+    ['detail with its ids', { code: 'x', detail: { next_action: 'start_exploration', ids: ['a'] } }, 'x'],
+    ['structured detail is kept for the bounded retry projection', { code: 'column_self_loop', detail: [{ id: 'vwraworders', path: 'column_flow.0.upstream_columns.0', reason: 'self loop' }] }, 'column_self_loop'],
   ])('readToolError: a makeRejection output round-trips through JSON: %s', (_name, input, reason) => {
     expect(readToolError(JSON.parse(JSON.stringify(makeRejection(input))))).toEqual({ ...input, reason });
   });
@@ -37,10 +36,10 @@ describe("tool-error-envelope", () => {
   });
 
   it("the consent gate is separable from a real rejection", () => {
-    const gate = readToolError(makeRejection({ code: 'action_required', hint: 'awaiting user confirmation' }));
+    const gate = readToolError(makeRejection({ code: 'action_required' }));
     expect(gate !== null, 'gate envelope parses as a rejection shape').toBe(true);
     expect(isConsentGateRejection(gate!.code), 'action_required is the consent gate').toBe(true);
-    const failure = readToolError(makeRejection({ code: 'validation', reason: 'bad node id' }));
+    const failure = readToolError(makeRejection({ code: 'validation' }));
     expect(!isConsentGateRejection(failure!.code), 'a validation failure is not a gate').toBe(true);
   });
 
@@ -85,11 +84,11 @@ describe("tool-error-envelope", () => {
       pair: z.array(z.object({ out: z.enum(['a', 'b']) }).strict()).min(2).optional(),
     }).strict();
     const nullablePair = z.object({ pair: z.array(z.object({ out: z.enum(['a', 'b']) }).strict()).min(2).nullable() }).strict();
-    const reject = (schema: z.ZodType, payload: unknown, hint?: string) => {
+    const reject = (schema: z.ZodType, payload: unknown, resend?: Resend) => {
       const result = schema.safeParse(payload);
       expect(result.success, 'the payload violates an enum').toBe(false);
       if (result.success) throw new Error('unreachable');
-      return rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema, hint });
+      return rejectionFromZodError(result.error, { code: 'invalid_input', input: payload, schema, resend });
     };
     const pass = { verdict: 'pass' };
 
@@ -123,9 +122,11 @@ describe("tool-error-envelope", () => {
       expect(rejection.reason, 'the allowed values are stated once, in the hint').not.toContain(JSON.stringify(errors[0].values![0]));
     });
 
-    it('a caller-supplied hint leaves the allowed values in the reason', () => {
-      const rejection = reject(flowSchema, { verdict: 'maybe' }, 'Own hint.');
-      expect(rejection.hint).toBe('Own hint.');
+    it('a held draft\'s resend instruction follows the repair hint and leaves the allowed values in the reason', () => {
+      const resend = repairHint('resend_fields', { named: 'verdict' });
+      const rejection = reject(flowSchema, { verdict: 'maybe' }, resend);
+      expect(rejection.hint?.endsWith(` ${resend}`), 'the resend closes the hint').toBe(true);
+      expect(rejection.hint?.slice(0, -resend.length - 1), 'a repair hint precedes it').toMatch(/\S$/);
       expect(rejection.reason).toContain('"pass"');
       expect(rejection.reason).toContain('"fail"');
     });

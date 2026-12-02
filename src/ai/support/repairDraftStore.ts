@@ -51,19 +51,3 @@ export class RepairDraftStore<TFull, TAuthorization = undefined> {
     return [...byKey.values()];
   }
 }
-
-/**
- * The one resend rule every held-draft hint states for a keyed list, so no tool teaches a second
- * contract for the same merge ({@link RepairDraftStore.mergeByKey}).
- *
- * @param field - The list field a resend carries, e.g. `sections`.
- * @param key - What identifies an entry, e.g. `label` or `angle`.
- * @param partialFields - The entry fields the stage accepts and a resent entry may omit to keep the
- *   held value, the first being the body a new key needs; absent for a list whose entries are only
- *   replaced by key.
- */
-export function keyedResendRule(field: string, key: string, partialFields: readonly string[] = []): string {
-  const rule = `${field}: resend only the entries you add or change, each under its held ${key}; a held entry left unnamed is kept as authored.`;
-  if (partialFields.length === 0) return rule;
-  return `${rule} A resent entry's ${partialFields.join(' or ')} replaces the held value whole; omit it to keep the held value; a ${key} not on file appends a new entry and needs its ${partialFields[0]}; an entry sent with its ${key} and remove true drops that held entry.`;
-}

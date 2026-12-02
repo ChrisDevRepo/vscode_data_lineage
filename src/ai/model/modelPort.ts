@@ -7,6 +7,7 @@ import {
 } from '@langchain/core/messages';
 import type { ZodType } from 'zod';
 import { REJECTION_CODES } from '../support/rejectionCodes';
+import type { Fault, TextFault } from '../support/toolErrorEnvelope';
 import { causeCodes, isTransportProviderError, type ProviderErrorDiagnostic, type TurnStop } from '../support/text';
 import type { TurnTokenBudget } from '../support/tokenBudget';
 import { isRecord } from '../../utils/isRecord';
@@ -288,10 +289,8 @@ export interface InvalidGeneratedToolCall {
     | typeof REJECTION_CODES.toolCallNotation
     | typeof REJECTION_CODES.unknownTool
     | typeof REJECTION_CODES.duplicateCallId;
-  /** Human-readable rejection prose returned to the model for repair. */
-  readonly reason: string;
-  /** Repair instruction naming the fix for this rejection: the fault's hint, else its code's fixed correction. */
-  readonly hint: string;
+  /** The faults its rejection states: the notation found per path, else the code's own fault. */
+  readonly faults: readonly TextFault<typeof REJECTION_CODES.toolCallNotation>[] | readonly (Fault<typeof REJECTION_CODES.unknownTool> | Fault<typeof REJECTION_CODES.duplicateCallId>)[];
   /** Paths of the offending fields that rejected the input, when known. */
   readonly issuePaths?: readonly string[];
 }

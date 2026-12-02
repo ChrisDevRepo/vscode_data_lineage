@@ -38,7 +38,6 @@ import { type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInp
 
 import {
   checkScopeTokens,
-  OVER_FOLLOW_UP_SCOPE_HINT,
   REGEX_MAX_LENGTH,
   type DiscoveryBudgetRejection,
   type TurnTokenBudget,
@@ -567,23 +566,16 @@ export function getScopeBundle(
     walkWithCap('outbound', downstreamDepth!, downstreamDistance);
   }
 
-  const overBudgetScopeReply = (admission: DiscoveryBudgetRejection): ToolRejection => followUp ? { ...admission, hint: OVER_FOLLOW_UP_SCOPE_HINT } : ({
-    ...admission,
-    detail: {
-      ...admission.detail,
-      scope_proposal: {
-        origin: originNode.id,
-        direction,
-        depth: singleDepth,
-        upstream_depth: upstreamDepth,
-        downstream_depth: downstreamDepth,
-      },
-    },
-  });
+  // A follow-up edits its presented result; a first trace is offered the scope as a proposal.
+  const overBudgetScope = (nodes: number, tokens: number, bytes: number) => (followUp
+    ? checkScopeTokens(budget, nodes, tokens, bytes, { variant: 'follow_up' })
+    : checkScopeTokens(budget, nodes, tokens, bytes, {}, {
+      scope_proposal: { origin: originNode.id, direction, depth: singleDepth, upstream_depth: upstreamDepth, downstream_depth: downstreamDepth },
+    }));
 
   if (nodeBudgetExceeded) {
-    const admission = checkScopeTokens(budget, scopeIds.size, 0, 0);
-    if (admission) return overBudgetScopeReply(admission);
+    const admission = overBudgetScope(scopeIds.size, 0, 0);
+    if (admission) return admission;
   }
 
   let ddlChars = 0;
@@ -596,8 +588,8 @@ export function getScopeBundle(
   }
   const ddlFits = checkScopeTokens(budget, 0, ddlTokens, ddlChars) === null;
   if (includeDdl && !ddlFits) {
-    const admission = checkScopeTokens(budget, scopeIds.size, ddlTokens, ddlChars);
-    if (admission) return overBudgetScopeReply(admission);
+    const admission = overBudgetScope(scopeIds.size, ddlTokens, ddlChars);
+    if (admission) return admission;
   }
   const effectiveIncludeDdl = includeDdl === false
     ? false

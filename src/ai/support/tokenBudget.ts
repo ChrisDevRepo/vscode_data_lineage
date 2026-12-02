@@ -9,10 +9,7 @@
  */
 import { DEFAULT_MAX_ROUNDS } from '../core/agentCore';
 import { REJECTION_CODES } from './rejectionCodes';
-import { makeRejection, type ToolRejection } from './toolErrorEnvelope';
-
-/** Hint of a follow-up's over-budget scope request: a presented result is edited, never re-explored. */
-export const OVER_FOLLOW_UP_SCOPE_HINT = 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.';
+import { makeRejection, type Fault, type ToolRejection } from './toolErrorEnvelope';
 
 /**
  * Default node cap for discovery-phase catalog requests — overridden via VS Code
@@ -122,6 +119,8 @@ export const FALLBACK_WINDOW_TOKENS = 131_072;
  * @param requestedNodes - Nodes the request would load (e.g. BFS result size).
  * @param requestedDdlTokens - Tokens the request's DDL takes.
  * @param requestedDdlBytes - The same DDL's length, reported in the rejection's counts.
+ * @param refusal - The refusal's variant of the over-budget row, and its echo.
+ * @param extra - Facts the caller adds to `detail` after the counts and limits.
  * @returns `null` when the request fits both caps; otherwise the rejection carrying counts and
  *   limits in `detail` and the AI-facing hint.
  */
@@ -130,16 +129,17 @@ export function checkScopeTokens(
   requestedNodes: number,
   requestedDdlTokens: number,
   requestedDdlBytes: number,
+  refusal: Omit<Fault<typeof REJECTION_CODES.overDiscoveryBudget>, 'code'> = {},
+  extra: Readonly<Record<string, unknown>> = {},
 ): DiscoveryBudgetRejection | null {
   const { nodeCap, tokenBudget } = budget.discovery;
   if (!(requestedNodes > nodeCap || requestedDdlTokens > tokenBudget)) return null;
-  return {
-    ...makeRejection({ fault: { code: REJECTION_CODES.overDiscoveryBudget } }),
-    detail: {
-      counts: { nodes: requestedNodes, ddl_bytes: requestedDdlBytes },
-      limits: { node_cap: nodeCap, token_budget: tokenBudget },
-    },
+  const detail = {
+    counts: { nodes: requestedNodes, ddl_bytes: requestedDdlBytes },
+    limits: { node_cap: nodeCap, token_budget: tokenBudget },
+    ...extra,
   };
+  return makeRejection({ fault: { ...refusal, code: REJECTION_CODES.overDiscoveryBudget }, detail }) as DiscoveryBudgetRejection;
 }
 
 /**

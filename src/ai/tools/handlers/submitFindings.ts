@@ -5,10 +5,12 @@
  */
 import { z } from 'zod';
 import { NavigationEngine } from '../../sm/smBase';
+import { buildRouteValidationRejection } from '../../sm/smRouteValidation';
 import { sanitizeForLog } from '../../../utils/log';
 import { toHopFinding, heldSubmissionFields, type FlatSubmitFindings } from '../../tools/toolSchemas';
 import { buildSmCompletionEnvelope } from '../../prompting/smPrompts';
 import { combineToolRejections, makeRejection, rejectionFromZodError, type ToolRejection } from '../../support/toolErrorEnvelope';
+import type { InvalidGeneratedToolCall } from '../../model/modelPort';
 import { normalizeSubmitFindingsInput } from '../../support/inputNormalization';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import type { ColumnFlowEntry } from '../../sm/smTypes';
@@ -37,13 +39,7 @@ export function columnRefSuffix(columnFlow: readonly ColumnFlowEntry[] | undefin
  * unites non-notation faults with the notation fault, and holds valid fields in the repair draft.
  */
 export function rejectSubmitFindingsNotation(
-  call: {
-    readonly code: string;
-    readonly reason: string;
-    readonly hint?: string;
-    readonly input?: unknown;
-    readonly issuePaths?: readonly string[];
-  },
+  call: Pick<InvalidGeneratedToolCall, 'code' | 'faults' | 'input' | 'issuePaths'>,
   schema: z.ZodType | undefined,
   engine: NavigationEngine,
   nodeMap?: Map<string, unknown>,
@@ -62,38 +58,26 @@ export function rejectSubmitFindingsNotation(
     return keys.length > 0 ? [{ ...issue, keys }] : [];
   });
   const routes = engine.submissionRouteFaults(normalizedInput);
-  const routeRejection = routes.length > 0 ? engine.routeRejection(routes) : null;
+  const routeRejection = routes.length > 0 ? buildRouteValidationRejection(routes) : null;
   const schemaPaths = served && !served.success ? served.error.issues.map(issue => issue.path.join('.')) : [];
   const routePaths = routeRejection?.issuePaths ?? [];
   const held = engine.holdRejectedSubmission(normalizedInput, [...notation, ...schemaPaths, ...routePaths]);
+  const heldFields = held ? heldSubmissionFields(held) : undefined;
 
-  let rejection: ToolRejection;
-  if (issues.length > 0 || routeRejection) {
-    const faults = issues.length > 0 ? new z.ZodError(issues) : null;
-    rejection = combineToolRejections([
+  const faults = issues.length > 0 ? new z.ZodError(issues) : null;
+  const rejection = issues.length > 0 || routeRejection
+    ? combineToolRejections([
       makeRejection({
         code: call.code,
-        reason: call.reason,
-        hint: call.hint,
+        faults: call.faults,
+        hintGroup: 'each',
         errors: notation.map(path => ({ path, code: REJECTION_CODES.toolCallNotation, stated: true })),
       }),
       ...(faults ? [rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema })] : []),
       ...(routeRejection ? [routeRejection] : []),
-    ]);
-  } else {
-    rejection = makeRejection({
-      code: call.code,
-      reason: call.reason,
-      ...(call.hint !== undefined ? { hint: call.hint } : {}),
-      ...(notation.length > 0 ? { issuePaths: [...notation] } : {}),
-    });
-  }
-
-  if (held) {
-    rejection.held = heldSubmissionFields(held);
-    return { rejection, unsent: held.failed };
-  }
-  return { rejection };
+    ], { held: heldFields })
+    : makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each', held: heldFields });
+  return held ? { rejection, unsent: held.failed } : { rejection };
 }
 
 /**
@@ -127,9 +111,9 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema });
         const routes = engine.submissionRouteFaults(normalizedInput);
-        const rejection = combineToolRejections([schemaFault, ...(routes.length > 0 ? [engine.routeRejection(routes)] : [])]);
-        const held = engine.holdRejectedSubmission(normalizedInput, rejection.issuePaths ?? []);
-        if (held) rejection.held = heldSubmissionFields(held);
+        const parts = [schemaFault, ...(routes.length > 0 ? [buildRouteValidationRejection(routes)] : [])];
+        const held = engine.holdRejectedSubmission(normalizedInput, parts.flatMap(part => part.issuePaths ?? []));
+        const rejection = combineToolRejections(parts, { held: held ? heldSubmissionFields(held) : undefined });
         return s.logAndReturn('lineage_submit_findings', rejection, input);
       }
       const finding = toHopFinding(parsed.data as FlatSubmitFindings);

@@ -289,7 +289,10 @@ export class ProviderModelPort implements ModelPort {
       ? this.decodeStringifiedArguments(STRUCTURED_OUTPUT_TOOL, calls[0].args, outputSchema)
       : undefined;
     const notation = toolCallNotationFault(decoded);
-    if (notation) throw new StructuredOutputError(notation.reason, REJECTION_CODES.invalidStructuredOutput, notation.hint);
+    if (notation) {
+      const { reason, hint } = makeRejection({ code: REJECTION_CODES.invalidStructuredOutput, faults: notation.faults, hintGroup: 'each' });
+      throw new StructuredOutputError(reason, REJECTION_CODES.invalidStructuredOutput, hint!);
+    }
     const parsed = calls.length === 1 ? input.schema.safeParse(decoded) : undefined;
     if (parsed?.success) return parsed.data;
     const emptyRequiredPayload = calls.length === 1
@@ -660,10 +663,9 @@ interface IdentifiedToolCall {
   readonly args: unknown;
 }
 
-/** A provider call rejected before dispatch: the reason and repair its code's row states. */
-function rejectedCall(code: InvalidGeneratedToolCall['code'], callId: string, toolName: string, input: unknown): InvalidGeneratedToolCall {
-  const { reason, hint } = makeRejection({ code, faults: [{ code }] });
-  return { valid: false, callId, toolName, input, code, reason, hint: hint! };
+/** A provider call rejected before dispatch: its code's own fault. */
+function rejectedCall(code: typeof REJECTION_CODES.unknownTool | typeof REJECTION_CODES.duplicateCallId, callId: string, toolName: string, input: unknown): InvalidGeneratedToolCall {
+  return { valid: false, callId, toolName, input, code, faults: [{ code }] };
 }
 
 /** The failure of a structured-output generation: the reason and repair its fault's row states. */

@@ -41,7 +41,7 @@ import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normali
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { resolveModelNodeId, resolveModelNodeIds } from '../../support/inputNormalization';
-import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, zodFieldRepairHint, type ToolRejection } from '../../support/toolErrorEnvelope';
+import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { type ToolServices, getModelNodeMap } from './toolServices';
 import type { ResultGraph, PresentationArtifact } from '../../session/types';
@@ -394,7 +394,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
         const authorization = sess.presentResultRepairDraft.getAuthorization();
         const held = sess.presentResultRepairDraft.get();
-        let resend: string | undefined;
+        let resend: Resend | undefined;
         if (held && authorization) {
           // A key the served schema lacks is no field to send.
           const served = new Set(Object.keys((toModelJsonSchema(schema) as { properties?: object }).properties ?? {}));
@@ -410,7 +410,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           resend = repair ?? presentResultRepairInstruction(retryFields,
             (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, authorization.sectionTextLeaves, retainableSections !== null);
         }
-        return reject(combineToolRejections(rejections, resend));
+        return reject(combineToolRejections(rejections, { resend }));
       }
       input = parsed.data;
 
@@ -731,10 +731,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             code: REJECTION_CODES.invalidInput,
             input: presentInput,
             schema: stageSchema,
-            hint: [
-              zodFieldRepairHint(fullStage.error, presentInput, stageSchema),
-              presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves, retainableSections !== null),
-            ].filter(Boolean).join(' '),
+            resend: presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves, retainableSections !== null),
           });
           return reject(otherFaults.length > 0 ? combineToolRejections([schemaFault, ...otherFaults]) : schemaFault);
         }
@@ -867,7 +864,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       );
 
       if (!validation.success) {
-        let resend: string | undefined;
+        let resend: Resend | undefined;
         if (validation.repairable) {
           const paths = validation.rejection.issuePaths ?? [];
           // Under a held draft `presentInput` is the merged draft, not a call's own fields; the paths index the call's order.

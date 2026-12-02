@@ -8,8 +8,8 @@ import {
   PRESENT_RESULT_REPAIR_FIELDS,
   type PresentResultRepairField,
 } from './toolSchemas';
-import { RepairDraftStore, keyedResendRule } from '../support/repairDraftStore';
-import { jsonPointer, makeRejection, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { RepairDraftStore } from '../support/repairDraftStore';
+import { joinRepair, jsonPointer, makeRejection, repairHint, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
@@ -203,7 +203,7 @@ export type PresentResultFailure = {
    * The rejection with another repair sentence in place of the default one, the fault hints kept: a
    * narrower repair of a held draft.
    */
-  rejectionWith: (repair?: string) => ToolRejection;
+  rejectionWith: (repair?: Resend) => ToolRejection;
   repairable: boolean;
   repairFields: PresentResultRepairField[];
 };
@@ -278,22 +278,20 @@ export function presentResultRepairInstruction(
   highlightLabelIndexes?: readonly number[],
   sectionTextLeaves?: PresentResultRepairAuthorization['sectionTextLeaves'],
   committedKept = false,
-): string {
+): Resend {
   const wholeFields = resendList.filter(field => field === 'highlight_groups' && !highlightLabelIndexes);
-  return [
-    `You may repair the held draft by calling lineage_present_result with only these corrected fields: ${resendList.join(', ')}.`,
+  return joinRepair([
+    repairHint('resend_fields', { named: resendList.join(', ') }),
     resendList.includes('sections') && !sectionTextLeaves
-      ? (sectionsHeld ? keyedResendRule('sections', 'label', ['text', 'node_ids']) : committedKept ? '' : 'No section is held: resend every section.')
-      : '',
-    highlightLabelIndexes
-      ? `Repair only the overlong highlight label${highlightLabelIndexes.length === 1 ? '' : 's'}: highlight_groups accepts {index, label} for zero-based ${highlightLabelIndexes.join(', ')}. Replace each rejected label with only its short shared role or status, ending before any dash, colon, example or member list. Leave generous headroom below the served maxLength rather than trimming to its edge. Every color, node_ids list, other label and group position stays held.`
-      : '',
+      ? (sectionsHeld ? repairHint('sections_keyed') : committedKept ? undefined : repairHint('no_section_held'))
+      : undefined,
+    highlightLabelIndexes ? repairHint('highlight_leaves', { count: highlightLabelIndexes.length, at: highlightLabelIndexes.join(', ') }) : undefined,
     sectionTextLeaves
-      ? `Repair only the rejected section text leaves: sections accepts one indexed object containing exactly the listed replacement field or fields for ${sectionTextLeaves.map(leaf => `zero-based ${leaf.index} (${leaf.fields.join(' + ')})`).join(', ')}. Every node_ids list, other section field and section position stays held.`
-      : '',
-    resendList.includes('notes') ? `${keyedResendRule('notes', 'node_id')} An entry sent with its node_id and remove true drops that held note.` : '',
-    wholeFields.length > 0 ? `${wholeFields.join(', ')}: a resend replaces the held list whole, so send every entry, corrected.` : '',
-  ].filter(Boolean).join(' ');
+      ? repairHint('section_leaves', { at: sectionTextLeaves.map(leaf => `zero-based ${leaf.index} (${leaf.fields.join(' + ')})`).join(', ') })
+      : undefined,
+    resendList.includes('notes') ? repairHint('notes_keyed') : undefined,
+    wholeFields.length > 0 ? repairHint('whole_list', { named: wholeFields.join(', ') }) : undefined,
+  ]);
 }
 
 /**
@@ -428,7 +426,7 @@ export function holdRejectedPresentResult(
   committed: ReadonlyArray<{ label: string; text?: string }> | null = null,
   graphEdits = false,
   identifierCaseSensitive = false,
-): string | null {
+): Resend | null {
   if (typeof input !== 'object' || input === null || Array.isArray(input) || failedPaths.length === 0) return null;
   const repairable = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...(graphEdits ? PRESENT_RESULT_GRAPH_EDIT_FIELDS : [])]);
   const failedKeys = [...new Set(failedPaths.map(path => path.split('.')[0]))];
@@ -490,12 +488,10 @@ export function holdRejectedPresentResult(
   const stored = store.getAuthorization();
   const sectionsHeld = (draft.sections?.length ?? 0) > 0;
   const heldDescription = hasLeafRepair
-    ? 'Held from this call: every valid report field and the complete affected lists; only the offending text is replaceable.'
-    : `Held from this call: every field except ${fields.map(field => (field === 'sections' && passedSections.length > 0 ? 'the failed sections' : field)).join(', ')}.`;
-  const unheld = unkeptPointers.length > 0
-    ? ` ${unkeptPointers.join(', ')} ${unkeptPointers.length > 1 ? 'were' : 'was'} not held. Send full section text.`
-    : '';
-  return `${heldDescription}${unheld} ${presentResultRepairInstruction(fields, sectionsHeld, stored?.highlightLabelIndexes, stored?.sectionTextLeaves, committed !== null)}`;
+    ? repairHint('held_leaf')
+    : repairHint('held_except', { named: fields.map(field => (field === 'sections' && passedSections.length > 0 ? 'the failed sections' : field)).join(', ') });
+  const unheld = unkeptPointers.length > 0 ? repairHint('unheld', { at: unkeptPointers.join(', '), count: unkeptPointers.length }) : undefined;
+  return joinRepair([heldDescription, unheld, presentResultRepairInstruction(fields, sectionsHeld, stored?.highlightLabelIndexes, stored?.sectionTextLeaves, committed !== null)]);
 }
 
 type PresentNote = NonNullable<PresentResultInput['notes']>[number];

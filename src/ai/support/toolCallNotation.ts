@@ -6,7 +6,7 @@
  * same tag inside quoted XML is ordinary text.
  */
 import { REJECTION_CODES } from './rejectionCodes';
-import { makeRejection, type TextFault } from './toolErrorEnvelope';
+import type { TextFault } from './toolErrorEnvelope';
 
 /**
  * One provider's tool-call notation inside a text: the start of a named argument or call, the end of
@@ -39,10 +39,8 @@ const NOTATIONS: readonly Notation[] = [
 export interface ToolCallNotationFault {
   /** Dotted paths of the argument names or values that carry notation, in input order. */
   readonly issuePaths: readonly string[];
-  /** One line per path stating the rule broken. */
-  readonly reason: string;
-  /** One repair sentence per path. */
-  readonly hint: string;
+  /** One fault per path; its row states the rule broken and the repair. */
+  readonly faults: readonly TextFault<typeof REJECTION_CODES.toolCallNotation>[];
 }
 
 function notationIn(text: string): Notation | undefined {
@@ -88,6 +86,5 @@ export function toolCallNotationFault(input: unknown): ToolCallNotationFault | n
   const found: TextFault<typeof REJECTION_CODES.toolCallNotation>[] = [];
   collect(input, [], found);
   if (found.length === 0) return null;
-  const { reason, hint } = makeRejection({ code: REJECTION_CODES.toolCallNotation, faults: found, hintGroup: 'each' });
-  return { issuePaths: found.map(fault => (fault.path ?? []).join('.')), reason, hint: hint! };
+  return { issuePaths: found.map(fault => (fault.path ?? []).join('.')), faults: found };
 }

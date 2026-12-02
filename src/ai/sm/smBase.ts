@@ -704,21 +704,6 @@ export class NavigationEngine {
     return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, focusNeighborIds, routeRequests, requested };
   }
 
-  /** Builds a route rejection whose `issuePaths` invalidate both sides of any prune conflict. */
-  public routeRejection(routes: FatalRoute[]): ToolRejection {
-    const rejection = buildRouteValidationRejection(routes);
-    // Neither action in a prune conflict (question or column_flow) is valid held content.
-    const conflictFields = routes.flatMap(route =>
-      route.kind === 'prune_column_conflict' ? ['prune_neighbors', 'column_flow']
-        : route.kind === 'prune_question_conflict' ? ['prune_neighbors']
-          : []);
-    if (conflictFields.length === 0) return rejection;
-    return {
-      ...rejection,
-      issuePaths: [...new Set([...(rejection.issuePaths ?? []), ...conflictFields])],
-    };
-  }
-
   /**
    * Fatal column, prune and question route faults of a schema-rejected submission against the
    * current focus, resolving omitted held fields on a retry as {@link holdRejectedSubmission} does.
@@ -837,12 +822,6 @@ export class NavigationEngine {
       hop: this.hopCount,
       mode: this.currentAnalysisMode,
     });
-  }
-
-  /** Names the fields a held draft restores. Builders omit `held`, so it is attached here. */
-  private withRecordedHeld(rejection: ToolRejection): ToolRejection {
-    const parts = this.heldSubmission;
-    return parts ? { ...rejection, held: heldSubmissionFields(parts) } : rejection;
   }
 
   /** The parts a draft already held for the current focus restores, unchanged; `null` if none. */
@@ -2339,7 +2318,7 @@ export class NavigationEngine {
     if (!shape.ok) {
       const routes = this.submissionRouteFaults(merged);
       if (routes.length === 0) return shape.error;
-      return combineToolRejections([shape.error, this.routeRejection(routes)]);
+      return combineToolRejections([shape.error, buildRouteValidationRejection(routes)]);
     }
     params = shape.data;
     // Independent faults collect into one rejection; a caller fault leaves routes unchecked.
@@ -2347,9 +2326,9 @@ export class NavigationEngine {
     const sectionFaults = classViolation ? [classViolation] : [];
     // A field fault holds the call for the current focus; the retry sends its failed fields.
     const heldRejection = (rejections: readonly ToolRejection[]): ToolRejection => {
-      const rejection = combineToolRejections(rejections);
-      this.holdFinding(params, (rejection.issuePaths ?? []).map(path => path.split('.')[0]));
-      return this.withRecordedHeld(rejection);
+      this.holdFinding(params, rejections.flatMap(rejection => rejection.issuePaths ?? []).map(path => path.split('.')[0]));
+      const parts = this.heldSubmission;
+      return combineToolRejections(rejections, { held: parts ? heldSubmissionFields(parts) : undefined });
     };
 
     if (this.getCurrentTasks().some(task => task.callerContext && (!task.nodeId || task.parentTaskId !== task.callerContext.callerTaskId || !this.validFunctionCallerContext(task.nodeId, task.callerContext)))) {
@@ -2595,7 +2574,7 @@ export class NavigationEngine {
 
       const fatalRoutes = invalidRoutes.filter(isFatalRoute);
       if (fatalRoutes.length > 0) {
-        const routeRejection = this.routeRejection(fatalRoutes);
+        const routeRejection = buildRouteValidationRejection(fatalRoutes);
         this.lastRoutedRejected = fatalRoutes.length;
         return heldRejection([...sectionFaults, routeRejection]);
       }

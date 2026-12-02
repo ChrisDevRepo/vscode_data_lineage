@@ -295,10 +295,12 @@ function withEstimate(
   return { ...payload, _token_estimate: estimate };
 }
 
-/** The rejection with its own token estimate riding in `detail`, beside any facts already there. */
-function rejectionWithEstimate(budget: TurnTokenBudget, rejection: ToolRejection): ToolRejection {
-  const detail = rejection.detail !== null && typeof rejection.detail === 'object' ? rejection.detail : {};
-  return { ...rejection, detail: { ...detail, _token_estimate: tokenEstimate(budget, JSON.stringify(rejection)) } };
+/**
+ * The rejection `build` makes, with the token estimate of the rejection it makes without one riding
+ * in `detail` after any facts already there.
+ */
+function rejectionWithEstimate(budget: TurnTokenBudget, build: (extra?: Record<string, unknown>) => ToolRejection): ToolRejection {
+  return build({ _token_estimate: tokenEstimate(budget, JSON.stringify(build())) });
 }
 
 function definedOnly(entry: Record<string, unknown>): Record<string, unknown> {
@@ -443,14 +445,15 @@ function recallStale(run: StoredAiRun, getDdl: ((id: string) => string | undefin
   return staleIds(run, getDdl).map(id => ({ id, stored_hash_known: hashes[id] !== UNKNOWN_DDL_HASH }));
 }
 
-const CLASS_OVER_BUDGET_HINT = 'That class is too large to return in one response. Ask about specific objects with ids instead.';
-
-/** One recall payload measured against the discovery budget: served with its estimate, or refused with `hint`. */
-function admitRecall(input: RunRecallInput, payload: Record<string, unknown>, hint: string): Record<string, unknown> | ToolRejection {
+/**
+ * One recall payload measured against the discovery budget: served with its estimate, or refused
+ * as `refusal`.
+ */
+function admitRecall(input: RunRecallInput, payload: Record<string, unknown>, refusal: Parameters<typeof checkScopeTokens>[4]): Record<string, unknown> | ToolRejection {
   const json = JSON.stringify(payload);
   const estimate = tokenEstimate(input.budget, json);
-  const admission = checkScopeTokens(input.budget, 0, estimate.estimated_tokens, json.length);
-  return admission ? rejectionWithEstimate(input.budget, { ...admission, hint }) : withEstimate(payload, estimate);
+  const over = (extra?: Record<string, unknown>) => checkScopeTokens(input.budget, 0, estimate.estimated_tokens, json.length, refusal, extra);
+  return over() ? rejectionWithEstimate(input.budget, extra => over(extra)!) : withEstimate(payload, estimate);
 }
 
 const CURSOR_CHECK_DIGITS = 6;
@@ -490,7 +493,7 @@ function presentRecalledIds(
   const page = (count: number) => admitRecall(
     input,
     { ...head, objects: rest.slice(0, count), ...(count < rest.length ? { next_cursor: idsCursor(ids, offset + count) } : {}) },
-    `${String(rest[0].id)} alone exceeds the budget. Drop it from ids.`,
+    { variant: 'id', echo: { id: String(rest[0].id) } },
   );
   let served = page(1);
   for (let count = 2; count <= rest.length && !('code' in served); count += 1) {
@@ -512,7 +515,8 @@ function presentRecalledIds(
 export function presentRunRecall(input: RunRecallInput): Record<string, unknown> | ToolRejection {
   const run = resolveAppliedRun(input);
   if (!run) {
-    return rejectionWithEstimate(input.budget, makeRejection({ fault: { code: REJECTION_CODES.noRunMemory, variant: input.hasPendingProposal ? 'pending' : undefined } }));
+    const fault = { code: REJECTION_CODES.noRunMemory, variant: input.hasPendingProposal ? 'pending' as const : undefined };
+    return rejectionWithEstimate(input.budget, detail => makeRejection({ fault, detail }));
   }
   const start = recallStart(input);
   if (typeof start !== 'number') return start;
@@ -521,7 +525,7 @@ export function presentRunRecall(input: RunRecallInput): Record<string, unknown>
   const payload: Record<string, unknown> = input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
     : input.filter === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
     : { ...head, stale: recallStale(run, input.getDdl) };
-  return admitRecall(input, payload, CLASS_OVER_BUDGET_HINT);
+  return admitRecall(input, payload, { variant: 'class' });
 }
 
 /**
