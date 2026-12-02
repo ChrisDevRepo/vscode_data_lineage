@@ -728,10 +728,15 @@ type Variant = Text | { readonly reason?: Text; readonly hint?: Text };
 /** A row's texts per named fault `variant`. */
 type FaultTexts = Readonly<Record<string, Variant>>;
 
+/** The named variants of a row's `texts`: a variant the row lacks is a compile error. */
+export type VariantOf<C extends IssueCode> = {
+  [K in C]: (typeof ISSUES)[K] extends { readonly texts: infer T } ? keyof T & string : never;
+}[C];
+
 /** One fault, shaped like a Zod 4 issue; `echo` holds a value its row text still repeats. */
-export interface Fault {
-  readonly code: IssueCode;
-  readonly variant?: string;
+export interface Fault<C extends IssueCode = IssueCode> {
+  readonly code: C;
+  readonly variant?: VariantOf<C>;
   readonly path?: readonly PropertyKey[];
   readonly facts?: FaultFacts;
   readonly echo?: Readonly<Record<string, string>>;
@@ -739,7 +744,10 @@ export interface Fault {
   readonly typed?: false;
 }
 /** A fault whose text states facts of its own; it is never an `errors` entry. */
-export type TextFault = Omit<Fault, 'facts' | 'typed'> & { readonly facts: TextFacts; readonly typed: false };
+export interface TextFault<C extends IssueCode = IssueCode> extends Omit<Fault<C>, 'facts' | 'typed'> {
+  readonly facts: TextFacts;
+  readonly typed: false;
+}
 
 /** The one rejection shape: what was wrong (`reason`), how to repair it (`hint`), machine facts. */
 export interface ToolRejection {
@@ -876,7 +884,13 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
 }
 
 /** What a text template reads of a fault: its code and variant, path, facts and echo. */
-type FaultRef = Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts };
+interface FaultRef {
+  readonly code: IssueCode | NoticeCode;
+  readonly variant?: string;
+  readonly path?: readonly PropertyKey[];
+  readonly facts?: FaultFacts & TextFacts;
+  readonly echo?: Readonly<Record<string, string>>;
+}
 
 /** The row of a fault or notice code. */
 const rowOf = (code: IssueCode | NoticeCode): RowTexts & Partial<IssueText> => ROWS[code] ?? NOTICES[code as NoticeCode];
@@ -899,7 +913,7 @@ const faultText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined
  * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` as its message, its
  * hint where the variant states one on `params.hint`, and the row's code on `params.code`.
  */
-export const rowIssue = (code: IssueCode, variant: string, path: readonly PropertyKey[] = [], echo: Readonly<Record<string, string>> = {}, facts: TextFacts = {}) => {
+export const rowIssue = <C extends IssueCode>(code: C, variant: VariantOf<C>, path: readonly PropertyKey[] = [], echo: Readonly<Record<string, string>> = {}, facts: TextFacts = {}) => {
   const fault = { code, variant, path, echo, facts };
   const hint = variantText(fault, 'hint');
   return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(hint === undefined ? {} : { hint }) } };
@@ -978,10 +992,10 @@ interface Stated {
  * only dotted-identifier paths, deduped and bounded, so a model-controlled key never reaches a
  * record that forbids prose.
  */
-export function makeRejection(input:
+export function makeRejection<C extends IssueCode>(input:
   | Stated & (
     | { code: string; faults?: readonly (Fault | TextFault)[]; fault?: undefined; group?: undefined }
-    | { fault: Fault | TextFault; code?: undefined; faults?: undefined; group?: undefined }
+    | { fault: Fault<C> | TextFault<C>; code?: undefined; faults?: undefined; group?: undefined }
   )
   | { [K in keyof Stated]?: undefined } & { group: GroupSource; code?: undefined; faults?: undefined; fault?: undefined },
 ): ToolRejection {
@@ -2476,7 +2490,7 @@ export const ROUTE_ROW = {
 export const routeRow = <K extends FatalRoute['kind'] | NoticeCode>(kind: K) =>
   (kind in ROUTE_ROW ? ROUTE_ROW[kind as keyof typeof ROUTE_ROW] : kind) as K extends keyof typeof ROUTE_ROW ? (typeof ROUTE_ROW)[K] : K;
 
-/** A route check's or ring notice's text: the `variant` (default `default`) of its kind's row. */
+/** A route check's or ring notice's text: the `variant` of its kind's row, else its `text`. */
 export interface RouteText {
   readonly kind: InvalidRouteKind | NoticeCode;
   readonly variant?: string;

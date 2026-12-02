@@ -34,7 +34,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, jsonPointer, makeRejection, routeText, type IssueCode, type TextFault, type ToolRejection } from '../support/toolErrorEnvelope';
+import { combineToolRejections, jsonPointer, makeRejection, routeText, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -111,7 +111,7 @@ const HELD_CARRIED_FIELDS = ['badge_label', 'prune_neighbors', 'questions', 'col
  * The rejection of a start check on `field`: its row's text alone, with the `variant`, `facts` and
  * `detail` it states.
  */
-const startFault = (code: IssueCode, field: string, { detail, ...fault }: { variant?: string; facts?: TextFault['facts']; detail?: unknown } = {}): ToolRejection =>
+const startFault = <C extends IssueCode>(code: C, field: string, { detail, ...fault }: { variant?: VariantOf<C>; facts?: TextFault['facts']; detail?: unknown } = {}): ToolRejection =>
   makeRejection({ fault: { code, path: [field], facts: {}, ...fault, typed: false }, reasonGroup: 'plain', detail });
 
 type HeldDraftAuthorization = {

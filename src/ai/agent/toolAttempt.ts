@@ -57,6 +57,7 @@ import {
   type RejectedCall,
   type ToolError,
   type ToolRejection,
+  type VariantOf,
 } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
@@ -899,7 +900,7 @@ interface SynthesizedRejectionSpec {
   readonly fields?: string;
   /** `empty_generation` when the generation carried neither a tool call nor any text; its row states the rest. */
   readonly code: typeof REJECTION_CODES.emptyGeneration | typeof REJECTION_CODES.missingRequiredToolCall;
-  readonly variant?: string;
+  readonly variant?: VariantOf<SynthesizedRejectionSpec['code']>;
   /**
    * The generation's own `AIMessage` exactly as the model port returned it — text and provider
    * stream parts — appended to the transcript unchanged as the synthesized assistant turn.

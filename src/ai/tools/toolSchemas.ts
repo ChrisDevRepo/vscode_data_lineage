@@ -999,7 +999,7 @@ function superRefineAll<T>(fn: (value: T, ctx: z.core.$RefinementCtx<T>) => void
  * Refinement for a `sections` list: each final label maps to one section text; the `invalid` row's
  * `variant` states the fault and its repair.
  */
-function rejectDuplicateSectionLabels(variant: string) {
+function rejectDuplicateSectionLabels(variant: 'duplicate_label' | 'duplicate_label_held') {
   return (sections: ReadonlyArray<{ label: string }>, ctx: z.core.$RefinementCtx): void => {
     if (!Array.isArray(sections)) return;
     const seen = new Set<string>();
@@ -1019,7 +1019,7 @@ function rejectDuplicateSectionLabels(variant: string) {
  * A non-empty `sections` list with unique labels; a duplicate is rejected with its `variant`'s
  * repair.
  */
-function sectionListWithHint<T extends z.ZodType<{ label: string }>>(item: T, variant = 'duplicate_label') {
+function sectionListWithHint<T extends z.ZodType<{ label: string }>>(item: T, variant: 'duplicate_label' | 'duplicate_label_held' = 'duplicate_label') {
   return z.array(item).min(1).check(superRefineAll(rejectDuplicateSectionLabels(variant)));
 }
 /** The `sections` list of every `present_result` stage: the one bound they share. */
