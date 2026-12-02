@@ -362,7 +362,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       const model = s.requireModel();
 
       const reject = (rejection: ToolRejection): string => {
-        sess.recordPresentResultFailure();
         return s.logAndReturn('lineage_present_result', rejection, rawInput);
       };
 
@@ -992,7 +991,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       }
 
       s.logger.debug(`AI view name="${trunc(validation.name, 60)}"`);
-      s.logger.info(`AI view displayed — nodes=${validation.node_ids.length} sections=${presentInput.sections?.length ?? 0} highlights=${validation.highlight_groups.length} badges=${validation.badges.length} classification=${sess.classification ?? '(none)'} attempts=${sess.presentResultAttemptCountThisTurn} failures=${sess.presentResultFailureCountThisTurn}`);
+      s.logger.info(`AI view displayed — nodes=${validation.node_ids.length} sections=${presentInput.sections?.length ?? 0} highlights=${validation.highlight_groups.length} badges=${validation.badges.length} classification=${sess.classification ?? '(none)'} attempts=${sess.presentResultAttemptCountThisTurn}`);
       return s.logAndReturn('lineage_present_result', { success: true, view_name: validation.name, node_count: validation.node_ids.length, graph_source: graphSource }, rawInput);
     } catch (err) {
       if (isCancellationOutcome(err, s.signal)) throw err;

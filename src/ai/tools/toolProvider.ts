@@ -192,10 +192,6 @@ class ToolHandler implements ToolServices {
   public toolError(toolName: string, err: unknown): string {
     const msg = err instanceof Error ? err.message : String(err);
     const noProject = err instanceof NoProjectLoadedError;
-    if (toolName === 'present_result') {
-      const sess = this.getSession();
-      sess.recordPresentResultFailure();
-    }
     if (noProject) {
       this.logger.info(`Tool ${toolName} ran with no project loaded`);
       return buildNoProjectLoadedError();

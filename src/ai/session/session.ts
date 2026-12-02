@@ -229,15 +229,6 @@ export class AiSession {
   private _presentResultAttemptCountThisTurn = 0;
   /** Count of `present_result` invocations observed in the current turn. */
   public get presentResultAttemptCountThisTurn(): number { return this._presentResultAttemptCountThisTurn; }
-  /**
-   * Number of failed `present_result` invocations in the current turn.
-   *
-   * @remarks
-   * Incremented when `present_result` returns a structured failure envelope or throws.
-   */
-  private _presentResultFailureCountThisTurn = 0;
-  /** Count of failed `present_result` invocations in the current turn. */
-  public get presentResultFailureCountThisTurn(): number { return this._presentResultFailureCountThisTurn; }
   /** Held full `present_result` draft for narrow patch-only synthesis repair. */
   public readonly presentResultRepairDraft = new RepairDraftStore<
     PresentResultInput,
@@ -414,7 +405,6 @@ export class AiSession {
     this._presentResultCalledThisTurn = false;
     this._presentResultAutoDispatched = false;
     this._presentResultAttemptCountThisTurn = 0;
-    this._presentResultFailureCountThisTurn = 0;
     this.presentResultRepairDraft.clear();
     this._synthesisRenderDegradedReason = null;
   }
@@ -856,11 +846,6 @@ export class AiSession {
   /** Counts one `present_result` call at handler entry. */
   public beginPresentResultAttempt(): void {
     this._presentResultAttemptCountThisTurn += 1;
-  }
-
-  /** Records one failed `present_result` call. */
-  public recordPresentResultFailure(): void {
-    this._presentResultFailureCountThisTurn += 1;
   }
 
   /** Commits a validated presentation (artifact and single-shot success flags). */
