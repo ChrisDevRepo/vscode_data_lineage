@@ -193,5 +193,5 @@ export function buildGateRefinePrompt(
  * (`extractShortTermMemory`).
  */
 export function buildActiveContinuationAnchor(): string {
-  return 'Analyze `<current_task>` on `focus_node`.';
+  return 'Analyze `focus_node`.';
 }

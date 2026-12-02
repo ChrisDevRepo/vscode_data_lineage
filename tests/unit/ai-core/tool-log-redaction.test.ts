@@ -28,7 +28,7 @@ function completedWorld() {
   const engine = new NavigationEngine(built.model, built.graph, () => {}, {});
   expect(engine.init({ question: 'q', origin: 'dbo.O', analysisMode: 'bb', direction: directionFromDepth(BOTH), depthIntent: BOTH })).toMatchObject({ ok: true });
   engine.getHopContext();
-  expect(engine.submitFindings({ focus_node_id: 'dbo.O', verdict: 'analyze', summary: 'S', sections: [{ angle: 'technical', text: 'a' }] }))
+  expect(engine.submitFindings({ verdict: 'analyze', summary: 'S', sections: [{ angle: 'technical', text: 'a' }] }))
     .toMatchObject({ ok: true });
   expect(engine.getHopContext().done).toBe(true);
   const session = new AiSession();

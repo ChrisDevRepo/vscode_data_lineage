@@ -128,10 +128,6 @@ export const REJECTION_CODES = {
   /** `submit_findings` reached an engine whose exploration is already `complete` (`smBase.ts`). */
   explorationComplete: 'exploration_complete',
   /**
-   * `submit_findings.focus_node_id` is a real node other than the current hop focus (`smBase.ts`).
-   */
-  focusNodeIdMismatch: 'focus_node_id_mismatch',
-  /**
    * A text value of a provider tool call carries tool-call notation (`toolCallNotation.ts`,
    * `toolAttempt.ts`).
    */

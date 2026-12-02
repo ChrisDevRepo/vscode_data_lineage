@@ -172,7 +172,8 @@ function buildDiscoveryPrompt(filterHidesObjects: boolean): string {
 }
 
 /**
- * The active hop's task and deliverable. Field meanings (verdict words, `prune_neighbors`,
+ * The active hop's task and boundaries; the served `submit_findings` schema owns which fields the
+ * call requires, so no prose lists them. Field meanings (verdict words, `prune_neighbors`,
  * `questions`, the CT carry) live in the `submit_findings` schema. The CT column aspect renders
  * separately (`buildSmProtocol`); a CT hop adds only the scope rule for `column_flow` objects,
  * which a BB hop has no field for (CT ⊇ BB).
@@ -180,10 +181,10 @@ function buildDiscoveryPrompt(filterHidesObjects: boolean): string {
 function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
   return [
     '# Active hop',
-    'This hop reads one SQL object, `focus_node` in `<hop_context>`, against `<current_task>`. Read its `bb_ddl`, where present. Neighbors carry no SQL; a question about a neighbor\'s logic belongs to its own hop. `<short_term_memory>` is neighbor summaries only, not evidence for this one.',
+    'This hop reads one SQL object, `focus_node` in `<hop_context>`. Read its `bb_ddl`, where present. Neighbors carry no SQL; a question about a neighbor\'s logic belongs to its own hop. `<short_term_memory>` is neighbor summaries only, not evidence for this one.',
     'Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence.',
     '',
-    'Deliver one `lineage_submit_findings` call with `summary` and judge `verdict` from the focus itself. When `<recent_rejections>` appears, obey every rule listed there to avoid repeating recent rejections.',
+    '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
     'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned. `can_question` permits a subquestion in approved scope or an optional deferred follow-up outside it, including `out_of_direction`; it never widens scope.'
       + (analysisMode === 'ct' ? ' On procedure hops only, each `column_flow` entry includes `writes_to` (send `null` when it writes to no in-scope table); other objects have no `writes_to` field. A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),

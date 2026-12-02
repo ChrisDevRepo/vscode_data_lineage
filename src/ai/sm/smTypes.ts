@@ -224,8 +224,11 @@ export interface HopFindingKept {
 /** A single finding for a focus node. Off-path neighbors leave through `prune_neighbors`. */
 export type HopFinding = HopFindingKept;
 
-/** Data structure used by the AI to submit its findings after analyzing a hop. */
-export type HopSubmission = HopFinding;
+/**
+ * Data structure used by the AI to submit its findings after analyzing a hop. It names no focus:
+ * the engine commits it to its current focus.
+ */
+export type HopSubmission = Omit<HopFinding, 'focus_node_id'>;
 
 /** A qualified real caller column whose expression declares the scalar function. */
 export interface ScalarReturnTarget {

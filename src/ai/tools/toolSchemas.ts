@@ -423,12 +423,6 @@ const SECTION_FIELDS = {
 };
 
 /**
- * Applicability prefix for `badge_label`, which only a kept verdict carries. Without it the model
- * omits the optional badge.
- */
-const KEPT_VERDICT_ONLY = 'Only with analyze or passthrough: ';
-
-/**
  * Single source for the `prune_neighbors` field describe text, shared by the strict per-mode
  * schemas and the permissive provider union so the two cannot drift.
  */
@@ -475,7 +469,7 @@ const SUBMIT_FINDINGS_BADGE_LABEL_MAX = 50;
  * same fact with different wording. The soft target (a 2-4 word label) lives here and nowhere
  * else: `badge_label` is a per-hop tool field, not template-governed content.
  */
-const BADGE_LABEL_DESCRIPTION = KEPT_VERDICT_ONLY + '2-4 word label for this node.';
+const BADGE_LABEL_DESCRIPTION = '2-4 word label for this node.';
 
 /** Hard cap on `column_flow[].upstream_columns[].note`, a schema bound. */
 const COLUMN_FLOW_NOTE_MAX = 200;
@@ -545,7 +539,6 @@ const SUMMARY_DESCRIPTION =
  * and enforced by {@link refineSubmitFindingsShape} at parse.
  */
 const HopFindingBaseSchema = z.object({
-  focus_node_id: ModelNodeIdSchema.describe('`focus_node.id` from `<hop_context>`.'),
   verdict: HopVerdictSchema,
   summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
   badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
@@ -626,9 +619,8 @@ function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementC
  *
  * @param value - A payload {@link refineSubmitFindingsShape} accepted.
  */
-export function toHopFinding(value: FlatSubmitFindings): HopFindingKept {
-  const kept: HopFindingKept = {
-    focus_node_id: value.focus_node_id,
+export function toHopFinding(value: FlatSubmitFindings): HopSubmission {
+  const kept: HopSubmission = {
     verdict: value.verdict,
     sections: extractRawSectionAngles(value),
     summary: value.summary ?? '',
@@ -869,6 +861,7 @@ function internalKeptFindingSchema(
   freshSubmission = false,
   hop?: SubmitFindingsHopColumns,
   requireColumnFlow = true,
+  held = false,
 ) {
   const base = mode === 'ct' ? HopFindingCtBaseSchema : HopFindingBaseSchema;
   const angles = classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both;
@@ -879,6 +872,8 @@ function internalKeptFindingSchema(
     summary: HopFindingBaseSchema.shape.summary.unwrap(),
     sections: z.array(section),
     ...(mode === 'ct' ? { column_flow: requireColumnFlow ? flow : flow.optional() } : {}),
+    // A held draft records the focus it belongs to; a submission names none.
+    ...(held ? { focus_node_id: z.string().min(1) } : {}),
   }).strict().superRefine((value, ctx) => {
     const seen = new Set<string>();
     value.sections.forEach((entry, index) => {
@@ -891,7 +886,7 @@ function internalKeptFindingSchema(
 
 /** Validates restorable held findings with the commit's fields, without resent CT flow. */
 export function heldHopFindingSchemaForMode(mode: 'bb' | 'ct'): z.ZodType<HopFindingKept> {
-  return internalKeptFindingSchema(mode, undefined, false, undefined, false) as z.ZodType<HopFindingKept>;
+  return internalKeptFindingSchema(mode, undefined, false, undefined, false, true) as z.ZodType<HopFindingKept>;
 }
 
 /** Validates a typed finding before held merge or mutation, with the wire fields and verdicts. */
@@ -914,7 +909,7 @@ export function validateHopSubmissionShape(
  * never reads like a nested key of the same name; a failed field is the retry's to send.
  */
 export function heldSubmissionFields(held: HeldSubmissionParts): string[] {
-  return ['focus_node_id', 'verdict', ...held.fields, ...(held.summary ? ['summary'] : []), ...held.sections.map(sectionField)]
+  return ['verdict', ...held.fields, ...(held.summary ? ['summary'] : []), ...held.sections.map(sectionField)]
     .filter(field => !held.failed.includes(field)).map(field => jsonPointer([field]));
 }
 
@@ -1473,7 +1468,6 @@ const PresentResultRetainingModelSchema = withRetainableSections(PresentResultMo
  * is dispatched internally and not registered with VS Code.
  */
 export const SubmitFindingsModelSchema = z.object({
-  focus_node_id: ModelNodeIdSchema.describe('`focus_node.id` from `<hop_context>`.'),
   verdict: HopVerdictSchema,
   summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),

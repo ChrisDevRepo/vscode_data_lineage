@@ -36,7 +36,7 @@ export interface SubmitFindingsNormalizationResult {
 export interface SubmitFindingsNormalizationOptions {
   /** Hop-served column and node sets for `column_flow` canonicalization. */
   readonly hop?: SubmitFindingsHopColumns;
-  /** Loaded model node map for `focus_node_id`, `prune_neighbors`, and `questions` resolution. */
+  /** Loaded model node map for `prune_neighbors` and `questions` resolution. */
   readonly nodeMap?: Map<string, unknown>;
   /** Proven source identifier policy; true never rewrites letter case. */
   readonly identifierCaseSensitive?: boolean;
@@ -73,7 +73,7 @@ export function resolveModelNodeIds(
 /**
  * One pre-parse boundary normalization for `submit_findings` payloads before strict BB/CT Zod
  * validation:
- * - Resolves `focus_node_id`, `prune_neighbors[].id`, and `questions[].nodeId` against `nodeMap`.
+ * - Resolves `prune_neighbors[].id` and `questions[].nodeId` against `nodeMap`.
  * - Canonicalizes `column_flow` ids and column names (`out_col`, `writes_to.node`,
  *   `returns_to.node`, `returns_to.col`, `upstream_columns[].node`) to the single served spelling
  *   they denote in `hop`.
@@ -100,14 +100,6 @@ export function normalizeSubmitFindingsInput(
 
   if (options.nodeMap) {
     const nodeMap = options.nodeMap;
-    if (typeof rawInput.focus_node_id === 'string') {
-      const resolved = resolveModelNodeId(rawInput.focus_node_id, nodeMap, cs);
-      if (resolved) {
-        input.focus_node_id = resolved;
-        note('focus_node_id', rawInput.focus_node_id, resolved);
-      }
-    }
-
     const normalizeEntryIds = (list: unknown[], listName: string, key: string): unknown[] => list.map((entry, index) => {
       if (!isRecord(entry)) return entry;
       const value = entry[key];

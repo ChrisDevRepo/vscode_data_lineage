@@ -312,11 +312,6 @@ export const ISSUES = {
     category: 'stage',
     label: 'exploration complete',
   },
-  [REJECTION_CODES.focusNodeIdMismatch]: {
-    category: 'reference',
-    label: 'not the current object',
-    correction: 'Use the id of the current object.',
-  },
   [REJECTION_CODES.toolCallNotation]: {
     category: 'shape',
     label: 'value carries tool-call notation',

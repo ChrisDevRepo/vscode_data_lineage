@@ -751,20 +751,12 @@ export class NavigationEngine {
 
   /**
    * Fatal column, prune and question route faults of a schema-rejected submission against the
-   * current focus (resolving omitted held fields on a retry, an omitted focus_node_id to the current
-   * focus as {@link holdRejectedSubmission} does); a mismatched focus leaves routes unchecked.
+   * current focus, resolving omitted held fields on a retry as {@link holdRejectedSubmission} does.
    */
   public submissionRouteFaults(input: unknown): InvalidRoute[] {
-    if (!isRecord(input) || !this.currentFocusNodeId || !this.nodeMap.has(this.currentFocusNodeId)) return [];
-    const current = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
-    const rawFocus = input.focus_node_id ?? current?.focus_node_id ?? this.currentFocusNodeId;
-    if (typeof rawFocus !== 'string') return [];
-    const focusId = resolveModelNodeId(rawFocus, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(rawFocus);
-    if (focusId !== this.currentFocusNodeId) return [];
-
-    const held = current && (resolveModelNodeId(current.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(current.focus_node_id)) === focusId
-      ? current
-      : null;
+    const focusId = this.currentFocusNodeId;
+    if (!isRecord(input) || !focusId || !this.nodeMap.has(focusId)) return [];
+    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
     const priorFailed = held ? this.heldFindingDraft.getAuthorization()?.failed ?? [] : [];
     const effective = (field: 'column_flow' | 'prune_neighbors' | 'questions'): unknown =>
       input[field] !== undefined ? input[field] : (held && !priorFailed.includes(field) ? held[field] : undefined);
@@ -787,23 +779,18 @@ export class NavigationEngine {
 
   /**
    * Overlays a correction retry on the held draft of the same focus, before the shape check: a
-   * field the retry omits is restored unless the rejection named it as failed (`focus_node_id`,
-   * `verdict` and every {@link HELD_CARRIED_FIELDS} field), sections merge by angle
-   * ({@link RepairDraftStore.mergeByKey}) and an empty summary keeps the held one. A field the
-   * retry sends replaces the held one. Without a held draft of the focus the call passes unchanged.
+   * field the retry omits is restored unless the rejection named it as failed (`verdict` and every
+   * {@link HELD_CARRIED_FIELDS} field), sections merge by angle ({@link RepairDraftStore.mergeByKey})
+   * and an empty summary keeps the held one. A field the retry sends replaces the held one. Without
+   * a held draft of the current focus the call passes unchanged.
    */
   public applyHeldContent(incoming: Partial<HopSubmission>): Partial<HopSubmission> {
-    const heldFocus = this.heldFindingFocus;
-    const held = heldFocus === null ? null : this.heldFindingDraft.get();
+    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
     if (!held) return incoming;
-    const inFocus = incoming.focus_node_id === undefined
-      ? heldFocus
-      : resolveModelNodeId(incoming.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(incoming.focus_node_id);
-    if (inFocus !== heldFocus || (resolveModelNodeId(held.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(held.focus_node_id)) !== inFocus) return incoming;
-    this.log('debug', `[Hold] held sections restored hop=${this.hopCount} focus=${inFocus}`);
+    this.log('debug', `[Hold] held sections restored hop=${this.hopCount} focus=${this.heldFindingFocus}`);
     const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
     const carried: Partial<HopFindingKept> = {};
-    for (const field of ['focus_node_id', 'verdict', ...HELD_CARRIED_FIELDS] as const) {
+    for (const field of ['verdict', ...HELD_CARRIED_FIELDS] as const) {
       if (incoming[field] === undefined && held[field] !== undefined && !failed.includes(field)) {
         Object.assign(carried, { [field]: held[field] });
       }
@@ -829,14 +816,11 @@ export class NavigationEngine {
   public holdRejectedSubmission(input: unknown, failedPaths: readonly string[]): HeldSubmissionParts | null {
     if (typeof input !== 'object' || input === null || Array.isArray(input)) return this.heldPartsOfCurrentFocus();
     const raw = input as Record<string, unknown>;
-    // A retry omits focus_node_id and verdict like any other held field; a call that omits
-    // focus_node_id with no draft held is held under the current focus.
-    const current = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
-    const focusId = raw.focus_node_id ?? current?.focus_node_id ?? this.currentFocusNodeId;
-    const verdict = raw.verdict ?? current?.verdict;
-    if ((verdict !== 'analyze' && verdict !== 'passthrough') || typeof focusId !== 'string') return this.heldPartsOfCurrentFocus();
-    const focus = resolveModelNodeId(focusId, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(focusId);
-    if (focus !== this.currentFocusNodeId) return this.heldPartsOfCurrentFocus();
+    // A retry omits verdict like any other held field; the draft belongs to the current focus.
+    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
+    const focus = this.currentFocusNodeId;
+    const verdict = raw.verdict ?? held?.verdict;
+    if ((verdict !== 'analyze' && verdict !== 'passthrough') || focus === null) return this.heldPartsOfCurrentFocus();
     const failed = new Set(failedPaths.map(path => path.split('.')[0]));
     // A failed angle is not held; the angles that passed are.
     const sections = extractRawSectionAngles(raw).filter(section => !failed.has(sectionField(section.angle)));
@@ -847,16 +831,12 @@ export class NavigationEngine {
       if (failed.has(field) || value === undefined || value === null) continue;
       Object.assign(fields, { [field]: structuredClone(value) });
     }
-    const prior = this.heldFindingDraft.get();
-    const held = prior !== null && (resolveModelNodeId(prior.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(prior.focus_node_id)) === focus
-      ? prior
-      : null;
     const priorFailed = held ? this.heldFindingDraft.getAuthorization()?.failed ?? [] : [];
     const draft: HopFindingKept = {
       ...(held ?? {}),
       ...Object.fromEntries(priorFailed.filter(field => (HELD_CARRIED_FIELDS as readonly string[]).includes(field)).map(field => [field, undefined])),
       ...fields,
-      focus_node_id: focusId,
+      focus_node_id: focus,
       verdict,
       sections: held ? RepairDraftStore.mergeByKey(held.sections, sections, section => section.angle ?? '') : sections,
       summary: summary || (held?.summary ?? ''),
@@ -871,7 +851,7 @@ export class NavigationEngine {
   /** The fields the current hop's served `submit_findings` schema defines, `reason` aside. */
   private get heldSchemaFields(): readonly string[] {
     const angles = this.classification ? CLASSIFICATION_KEPT_ANGLES[this.classification] : CLASSIFICATION_KEPT_ANGLES.both;
-    return ['focus_node_id', 'verdict', ...angles.map(sectionField), 'summary', ...HELD_CARRIED_FIELDS.filter(field => field !== 'column_flow' || this.currentAnalysisMode === 'ct')];
+    return ['verdict', ...angles.map(sectionField), 'summary', ...HELD_CARRIED_FIELDS.filter(field => field !== 'column_flow' || this.currentAnalysisMode === 'ct')];
   }
 
   /**
@@ -879,9 +859,9 @@ export class NavigationEngine {
    * schema fields once each: a field named by several paths counts once, an unknown key is no
    * field a retry resends. A draft that holds no summary fails `summary`: the retry sends it.
    */
-  private holdFinding(finding: HopFindingKept, failed: readonly string[]): void {
+  private holdFinding(finding: HopSubmission, failed: readonly string[]): void {
     if (!this.currentFocusNodeId) return;
-    this.heldFindingDraft.hold(structuredClone(finding), {
+    this.heldFindingDraft.hold({ ...structuredClone(finding), focus_node_id: this.currentFocusNodeId }, {
       failed: this.heldSchemaFields.filter(field => failed.includes(field) || (field === 'summary' && !finding.summary.trim())),
       focusId: this.currentFocusNodeId,
       hop: this.hopCount,
@@ -897,8 +877,8 @@ export class NavigationEngine {
 
   /** The parts a draft already held for the current focus restores, unchanged; `null` if none. */
   private heldPartsOfCurrentFocus(): HeldSubmissionParts | null {
-    const held = this.heldFindingDraft.get();
-    if (held === null || (resolveModelNodeId(held.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(held.focus_node_id)) !== this.currentFocusNodeId) return null;
+    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
+    if (held === null) return null;
     const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
     return {
       sections: held.sections.map(section => section.angle),
@@ -1882,9 +1862,8 @@ export class NavigationEngine {
   }
 
   /**
-   * Current focus node id exposed for prompt builders — populates the `focus_node_id` line in
-   * `<mission_state>` so the AI sees its target in prose, not only in tool-result JSON. `null`
-   * before the first hop.
+   * Current focus node id exposed for prompt builders and the handlers; a submission commits to it.
+   * `null` before the first hop.
    */
   public get currentFocus(): string | null {
     return this.currentFocusNodeId;
@@ -2407,35 +2386,6 @@ export class NavigationEngine {
   }
 
   /**
-   * Checks a submitted `focus_node_id`: it names an object of the loaded model and that object is
-   * the current focus. The one focus check of a submission, run by the engine after the shape check
-   * and by the handler beside the served schema's faults.
-   */
-  public checkFocusNodeId(rawFocusId: string): { readonly ok: true; readonly focusId: string } | { readonly ok: false; readonly error: ToolRejection } {
-    const focusId = resolveModelNodeId(rawFocusId, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(rawFocusId);
-    if (!focusId || !this.nodeMap.has(focusId)) {
-      return { ok: false, error: makeRejection({
-        code: REJECTION_CODES.invalidInput,
-        reason: '/focus_node_id: not an object of the loaded model.',
-        hint: ISSUES[REJECTION_CODES.focusNodeIdMismatch].correction,
-        issuePaths: ['focus_node_id'],
-        ...(this.currentFocusNodeId ? { detail: [{ path: 'focus_node_id', available_routes: [this.currentFocusNodeId] }] } : {}),
-      }) };
-    }
-    if (focusId !== this.currentFocusNodeId) {
-      const { label, correction } = ISSUES[REJECTION_CODES.focusNodeIdMismatch];
-      return { ok: false, error: makeRejection({
-        code: REJECTION_CODES.focusNodeIdMismatch,
-        reason: `/focus_node_id: ${label}.`,
-        hint: correction,
-        issuePaths: ['focus_node_id'],
-        ...(this.currentFocusNodeId ? { detail: [{ path: 'focus_node_id', available_routes: [this.currentFocusNodeId] }] } : {}),
-      }) };
-    }
-    return { ok: true, focusId };
-  }
-
-  /**
    * Processes the findings of a completed hop and adjusts the agenda. A kept verdict
    * (`analyze`/`passthrough`) enqueues every open, admitted neighbour the payload did not name in
    * `prune_neighbors`; `questions` attach a check to one neighbour's queued hop; pruned neighbours
@@ -2471,7 +2421,7 @@ export class NavigationEngine {
       return combineToolRejections([shape.error, this.routeRejection(routes)]);
     }
     params = shape.data;
-    // Independent faults collect into one rejection; a focus or caller fault leaves routes unchecked.
+    // Independent faults collect into one rejection; a caller fault leaves routes unchecked.
     const classViolation = validateSectionsAgainstClassification(params.sections, this.classification);
     const faults = (): ToolRejection[] => {
       if (!classViolation) return [];
@@ -2481,8 +2431,7 @@ export class NavigationEngine {
         issuePaths: classViolation.fields,
       })];
     };
-    // A field fault of a call on the current focus holds it; the retry sends its failed fields.
-    // A call naming another object holds nothing: its content is never moved to this focus.
+    // A field fault holds the call for the current focus; the retry sends its failed fields.
     const heldRejection = (rejections: readonly ToolRejection[]): ToolRejection => {
       const rejection = combineToolRejections(rejections);
       this.holdFinding(params, (rejection.issuePaths ?? []).map(path => path.split('.')[0]));
@@ -2492,12 +2441,11 @@ export class NavigationEngine {
     if (this.getCurrentTasks().some(task => task.callerContext && (!task.nodeId || task.parentTaskId !== task.callerContext.callerTaskId || !this.validFunctionCallerContext(task.nodeId, task.callerContext)))) {
       return combineToolRejections([...faults(), makeRejection({ code: REJECTION_CODES.routeValidationFailed, reason: 'Caller SQL or task provenance changed after this function investigation was declared.', hint: 'Start a new exploration.' })]);
     }
+    const focusId = this.currentFocusNodeId;
+    if (focusId === null) throw new Error(`Findings awaited in status '${this._status}' with no current focus: a hop sets its focus before it awaits findings.`);
     try {
       const routeOutcomes: RouteOutcome[] = [];
-      const focus = this.checkFocusNodeId(params.focus_node_id);
-      if (!focus.ok) return combineToolRejections([...faults(), focus.error]);
-      const focusId = focus.focusId;
-      const finding: HopFindingKept = params;
+      const finding: HopFindingKept = { ...params, focus_node_id: focusId };
       const acceptedNids = new Set<string>();
       const scopeAddNids = new Set<string>();
       const deferredRoutes: ValidatedHop['deferredRoutes'] = [];

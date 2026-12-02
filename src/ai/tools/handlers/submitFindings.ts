@@ -137,11 +137,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema });
         const routes = engine.submissionRouteFaults(normalizedInput);
-        // A sent focus_node_id the schema passed is checked as the engine checks it: one rejection names every fault.
-        const sentFocus = (normalizedInput as { focus_node_id?: unknown } | null)?.focus_node_id;
-        const focus = typeof sentFocus === 'string' && !(schemaFault.issuePaths ?? []).some(path => path.split('.')[0] === 'focus_node_id')
-          ? engine.checkFocusNodeId(sentFocus) : undefined;
-        const rejection = combineToolRejections([schemaFault, ...(focus && !focus.ok ? [focus.error] : []), ...(routes.length > 0 ? [engine.routeRejection(routes)] : [])]);
+        const rejection = combineToolRejections([schemaFault, ...(routes.length > 0 ? [engine.routeRejection(routes)] : [])]);
         const held = engine.holdRejectedSubmission(normalizedInput, rejection.issuePaths ?? []);
         if (held) {
           rejection.hint = [zodFieldRepairHint(parsed.error, normalizedInput, servedSchema), ...routeDirectives(routes)].filter(Boolean).join(' ');
@@ -150,6 +146,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
         return s.logAndReturn('lineage_submit_findings', rejection, input);
       }
       const finding = toHopFinding(parsed.data as FlatSubmitFindings);
+      const acceptedFocus = engine.currentFocus;
 
       const result = engine.submitFindings(finding);
       if ('code' in result) {
@@ -189,7 +186,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
       return s.logAndReturn('lineage_submit_findings', {
         ok: true,
         done: false,
-        accepted_focus: finding.focus_node_id,
+        accepted_focus: acceptedFocus,
         hop: nextHop.hop,
         next_focus: nextHop.focus_node?.id,
         ...(result.unaccounted_columns ? { unaccounted_columns: result.unaccounted_columns } : {}),

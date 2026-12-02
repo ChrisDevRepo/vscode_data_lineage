@@ -87,24 +87,14 @@ const CAPTURE_FIELD: Readonly<Partial<Record<keyof AiOutputTemplates, string>>> 
 };
 
 /**
- * The section fields the dispatched `submit_findings` schema serves, read from the same
- * {@link CLASSIFICATION_KEPT_ANGLES}, so prompt and schema never name different fields (a locked
- * mission told both would guess the excluded one and be rejected).
- */
-function servedSectionFields(classification: ClassificationValue): string {
-  return CLASSIFICATION_KEPT_ANGLES[classification].map(angle => `\`${sectionField(angle)}\``).join(' and ');
-}
-
-/**
  * Header of the bodied per-focus capture recipe, shared by every capture key: the one home of the
- * one-field-per-angle rule, the exact-substring quoting rule and the `not established` wording, so
+ * one-field-per-angle rule (the served schema names the fields), the exact-substring quoting rule and the `not established` wording, so
  * no capture key restates them.
  */
-function captureRecipeHeader(classification: ClassificationValue): string {
-  const target = classification !== 'both' ? "that field's" : "each field's";
+function captureRecipeHeader(): string {
   return [
     '### Capture recipe',
-    `Submit ${servedSectionFields(classification)}, and put every applicable item from the active capture instructions inside ${target} string value. Markdown without headings. Back each evidence-supported ⚠️ line with one short \`\`\`sql fence of its deciding expression, copied from \`bb_ddl\`; other SQL follows the SQL snippet rule; what the SQL does not establish reads \`not established from the available SQL\`. Skip an item the SQL lacks.`,
+    `Put every applicable item from the active capture instructions inside the string value of its section field. Markdown without headings. Back each evidence-supported ⚠️ line with one short \`\`\`sql fence of its deciding expression, copied from \`bb_ddl\`; other SQL follows the SQL snippet rule; what the SQL does not establish reads \`not established from the available SQL\`. Skip an item the SQL lacks.`,
     'The recipe items are a coverage checklist, not disconnected output fragments. Write each substantive calculation, and each intermediate result another calculation builds on, once within its natural rule or transformation step: explain the inputs and affected rows, show the formula, explain its defined meaning and consequences there. In every angle, use a LaTeX `$$ … $$` block on its own lines, or a LaTeX `$ … $` formula in a table with a short description of its meaning; short formulas may also sit inline within their explanatory sentence. In JSON string values, double every backslash (e.g. \\\\frac, \\\\lvert) and indent with spaces. Describe a calculated value only when its defining expression is supplied. A formula carries every term and branch of the SQL it restates. A list of calculation names is not their explanation. Simple renames need no equation. Describe intermediate and final surviving grain separately; later deletion or validation can leave zero rows from an earlier partition.',
   ].join('\n\n');
 }
@@ -233,7 +223,7 @@ export function resolveStagePrompt(
 
   const headerByPhase: Record<ClassifiedStage, string> = {
     active:    render.scope === 'per_focus'
-      ? captureRecipeHeader(classification)
+      ? captureRecipeHeader()
       : '### Active-phase templates',
     synthesis: '### Output templates (synthesis)',
   };
