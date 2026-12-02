@@ -22,7 +22,7 @@ export function validateSectionsAgainstClassification(
   if (fields.length === 0) return null;
   const facts = { classification, required: required.map(sectionField).join(' and '), missing: fields.join(classification ? ' and ' : ' or ') };
   const variant = classification ? 'locked' : 'unlocked';
-  return makeRejection({ code: REJECTION_CODES.invalidInput, faults: [{ code: REJECTION_CODES.invalidInput, variant, facts, typed: false }], issuePaths: fields });
+  return makeRejection({ fault: { code: REJECTION_CODES.invalidInput, variant, facts, typed: false }, issuePaths: fields });
 }
 
 /**

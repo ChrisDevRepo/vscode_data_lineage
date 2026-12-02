@@ -3,8 +3,7 @@ import { z } from 'zod';
 import type { ToolAttemptObservation } from './toolAttempt';
 import type { AiSession } from '../session/session';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { readToolError } from '../support/toolErrorEnvelope';
-import { OVER_DISCOVERY_BUDGET_HINT } from '../support/tokenBudget';
+import { OVER_DISCOVERY_BUDGET_HINT, readToolError } from '../support/toolErrorEnvelope';
 
 /** The captured walk used to seed the SM-offer pill / `lineage_start_exploration`. */
 interface DiscoveryWalk {

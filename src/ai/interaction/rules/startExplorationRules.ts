@@ -32,7 +32,7 @@ export function resolveCanonicalQuestion(sources: {
 /** Rejects named columns inherited into a BB refine without mutating state; `null` if none. */
 export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | undefined): InteractionRuleResult {
   if (!targetColumns?.length) return null;
-  return makeRejection({ code: REJECTION_CODES.ctFieldForbiddenInBb, faults: [{ code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
+  return makeRejection({ fault: { code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
 }
 
 /**
@@ -41,7 +41,7 @@ export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | u
  */
 export function evaluateAlreadyStartedRule(hasLiveEngine: boolean, isRefining: boolean): InteractionRuleResult {
   if (!(hasLiveEngine && !isRefining)) return null;
-  return makeRejection({ code: REJECTION_CODES.alreadyStarted, faults: [{ code: REJECTION_CODES.alreadyStarted }], detail: { next_action: 'submit_findings' } });
+  return makeRejection({ fault: { code: REJECTION_CODES.alreadyStarted }, detail: { next_action: 'submit_findings' } });
 }
 
 /**
@@ -53,6 +53,6 @@ export function evaluateParallelStartRule(
   currentRoundId: number,
 ): InteractionRuleResult {
   if (priorStartRoundId === null || priorStartRoundId !== currentRoundId) return null;
-  return makeRejection({ code: REJECTION_CODES.parallelCallForbidden, faults: [{ code: REJECTION_CODES.parallelCallForbidden }] });
+  return makeRejection({ fault: { code: REJECTION_CODES.parallelCallForbidden } });
 }
 

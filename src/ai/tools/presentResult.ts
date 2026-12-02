@@ -1334,9 +1334,7 @@ export function validatePresentResult(
     return {
       success: false,
       rejection: makeRejection({
-        code: REJECTION_CODES.validation,
-        reason: errors.join('\n'),
-        hint,
+        fault: { code: REJECTION_CODES.validation, variant: 'messages', echo: { reason: errors.join('\n'), ...(hint ? { hint } : {}) } },
         issuePaths: [...issuePaths],
         entryIds: [...new Set([...pathEntryIds.values()].flat())],
         ...(typedFaults ? { errors: typedFaults } : {}),

@@ -197,11 +197,7 @@ class ToolHandler implements ToolServices {
       return buildNoProjectLoadedError();
     }
     this.logger.error(`Tool ${toolName} failed unexpectedly`, err);
-    return JSON.stringify(makeRejection({
-      code: REJECTION_CODES.internalError,
-      reason: msg || `Unexpected internal error running ${toolName}.`,
-      detail: { tool: toolName },
-    }));
+    return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.internalError, echo: { message: msg, tool: toolName } }, detail: { tool: toolName } }));
   }
 
   /**
@@ -345,7 +341,7 @@ class ToolHandler implements ToolServices {
       if (delivery === 'no_panel') throw new NoProjectLoadedError();
       if (delivery === 'post_failed') {
         this.logger.warn('AI preview post failed');
-        return this.logAndReturn('lineage_create_graph_preview', makeRejection({ code: REJECTION_CODES.toolExecutionError, reason: 'The graph view refused the preview.' }), input);
+        return this.logAndReturn('lineage_create_graph_preview', makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError, variant: 'preview_refused' } }), input);
       }
       return this.logAndReturn('lineage_create_graph_preview', { name, nodes: scope.nodes, edges: scope.edges }, input);
     } catch (err) { return this.toolError('create_graph_preview', err); }
@@ -438,10 +434,7 @@ class ToolHandler implements ToolServices {
       const sess = this.getSession();
       const engine = sess.stateMachine as NavigationEngine | null;
       if (!engine) {
-        return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({
-          code: REJECTION_CODES.noActiveSession,
-          reason: 'No exploration is active.',
-        }), input);
+        return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
       }
 
       const parsed = parseToolInput(GetNeighborColumnsInputSchema, input);
@@ -468,14 +461,12 @@ class ToolHandler implements ToolServices {
       const invalidIds = engine.validateNeighborIds(ids);
       if (invalidIds.length > 0) {
         const invalidSet = new Set(invalidIds);
-        const pointers = ids.flatMap((id, index) => (invalidSet.has(id) ? [`/ids/${index}`] : []));
-        const issuePaths = ids.flatMap((id, index) => (invalidSet.has(id) ? [`ids.${index}`] : []));
+        const invalidAt = ids.flatMap((id, index) => (invalidSet.has(id) ? [index] : []));
         return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({
           code: REJECTION_CODES.outOfScopeOrNotNeighbor,
-          reason: `${pointers.join(', ')}: not a direct neighbor of the current object, or outside the scope.`,
-          hint: 'Send only ids listed as neighbors of the current object.',
-          issuePaths,
-          detail: { invalid_ids: invalidIds, checks: [acceptedIds(issuePaths[0]!)].flatMap(check => check ?? []) },
+          faults: invalidAt.map(index => ({ code: REJECTION_CODES.outOfScopeOrNotNeighbor, path: ['ids', index], typed: false })),
+          reasonGroup: 'shared',
+          detail: { invalid_ids: invalidIds, checks: [acceptedIds(`ids.${invalidAt[0]}`)].flatMap(check => check ?? []) },
         }), input);
       }
 

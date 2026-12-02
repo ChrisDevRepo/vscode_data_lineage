@@ -11,12 +11,6 @@ import { DEFAULT_MAX_ROUNDS } from '../core/agentCore';
 import { REJECTION_CODES } from './rejectionCodes';
 import { makeRejection, type ToolRejection } from './toolErrorEnvelope';
 
-/** What every `over_discovery_budget` rejection states went wrong. */
-const OVER_DISCOVERY_BUDGET_REASON = 'Scope exceeds the discovery budget.';
-
-/** Repair hint of every `over_discovery_budget` rejection outside a follow-up; the fallback when none arrives. */
-export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
-
 /** Hint of a follow-up's over-budget scope request: a presented result is edited, never re-explored. */
 export const OVER_FOLLOW_UP_SCOPE_HINT = 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.';
 
@@ -140,11 +134,7 @@ export function checkScopeTokens(
   const { nodeCap, tokenBudget } = budget.discovery;
   if (!(requestedNodes > nodeCap || requestedDdlTokens > tokenBudget)) return null;
   return {
-    ...makeRejection({
-      code: REJECTION_CODES.overDiscoveryBudget,
-      reason: OVER_DISCOVERY_BUDGET_REASON,
-      hint: OVER_DISCOVERY_BUDGET_HINT,
-    }),
+    ...makeRejection({ fault: { code: REJECTION_CODES.overDiscoveryBudget } }),
     detail: {
       counts: { nodes: requestedNodes, ddl_bytes: requestedDdlBytes },
       limits: { node_cap: nodeCap, token_budget: tokenBudget },

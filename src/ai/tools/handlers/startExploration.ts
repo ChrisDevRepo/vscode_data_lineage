@@ -68,8 +68,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
       const revision = sess.pendingExploration?.revision;
       if (isRefining ? data.proposalRevision !== revision : data.proposalRevision !== undefined) {
         return s.logAndReturn('lineage_start_exploration', makeRejection({
-          code: REJECTION_CODES.staleProposalRevision,
-          faults: [{ code: REJECTION_CODES.staleProposalRevision, variant: isRefining ? 'stale' : 'no_gate', path: ['proposalRevision'], facts: { revision }, typed: false }],
+          fault: { code: REJECTION_CODES.staleProposalRevision, variant: isRefining ? 'stale' : 'no_gate', path: ['proposalRevision'], facts: { revision }, typed: false },
           reasonGroup: 'plain',
         }), loggedInput);
       }
@@ -175,8 +174,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
       if (refusal) {
         s.logger.debug(`[ScopeBudget] refused limit=${refusal.limit} origin=${engine.currentOrigin ?? data.origin} nodes=${scopeMeasure.nodes} rounds=${scopeMeasure.rounds} columns=${scopeMeasure.columns}`);
         return s.logAndReturn('lineage_start_exploration', makeRejection({
-          code: REJECTION_CODES.overActiveScopeBudget,
-          faults: [{ code: REJECTION_CODES.overActiveScopeBudget, variant: isRefining ? 'refine' : 'fresh', facts: refusal, typed: false }],
+          fault: { code: REJECTION_CODES.overActiveScopeBudget, variant: isRefining ? 'refine' : 'fresh', facts: refusal, typed: false },
           detail: { limit: refusal.limit, nodes: scopeMeasure.nodes, rounds: scopeMeasure.rounds, columns: scopeMeasure.columns },
         }), loggedInput);
       }
@@ -189,7 +187,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
       };
       if (isRefining && sess.pendingExploration && sameExplorationProposal(nextProposal, sess.pendingExploration)) {
         s.logger.debug(`[AI] [Proposal] no-op refine rejected revision=${sess.pendingExploration.revision}`);
-        return s.logAndReturn('lineage_start_exploration', makeRejection({ code: REJECTION_CODES.noOpRefine, faults: [{ code: REJECTION_CODES.noOpRefine }] }), loggedInput);
+        return s.logAndReturn('lineage_start_exploration', makeRejection({ fault: { code: REJECTION_CODES.noOpRefine } }), loggedInput);
       }
       sess.storePendingExploration(nextProposal);
       sess.startExplorationRoundId = sess.currentRoundId;
@@ -229,8 +227,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
           proposalRevision,
         });
         return s.logAndReturn('lineage_start_exploration', makeRejection({
-          code: REJECTION_CODES.actionRequired,
-          faults: [{ code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange }, echo: { detail: gate.detail }, typed: false }],
+          fault: { code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange }, echo: { detail: gate.detail }, typed: false },
           detail: gate,
         }), loggedInput);
       }

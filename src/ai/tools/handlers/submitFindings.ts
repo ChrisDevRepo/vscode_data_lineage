@@ -114,10 +114,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
     try {
       const sess = s.getSession();
       const engine = sess.stateMachine as NavigationEngine | null;
-      if (!engine) return s.logAndReturn('lineage_submit_findings', makeRejection({
-        code: REJECTION_CODES.noActiveSession,
-        reason: 'No exploration is active.',
-      }), input);
+      if (!engine) return s.logAndReturn('lineage_submit_findings', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
 
       const model = s.requireModel();
       const modelNodeMap = getModelNodeMap(model);

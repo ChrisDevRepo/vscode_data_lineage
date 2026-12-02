@@ -12,5 +12,5 @@ export function evaluateToolPhaseRule(
   allowed: ReadonlySet<string>,
 ): InteractionRuleResult {
   if (allowed.has(toolName)) return null;
-  return makeRejection({ code: REJECTION_CODES.offPolicy, faults: [{ code: REJECTION_CODES.offPolicy, echo: { tool: toolName } }] });
+  return makeRejection({ fault: { code: REJECTION_CODES.offPolicy, echo: { tool: toolName } } });
 }

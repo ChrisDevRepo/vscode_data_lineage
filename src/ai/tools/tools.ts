@@ -49,7 +49,7 @@ import { buildBareGraph, getNodeColumns, getNodeDdl } from '../support/graphUtil
 import { projectObject } from '../../engine/shared/objectDetail';
 import { getModelNodeMap } from './handlers/toolServices';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { cursorOffset, nextCursor, quoteIds } from '../support/text';
+import { cursorOffset, nextCursor } from '../support/text';
 
 /** Column-match rows one `lineage_search_objects` page carries; the rest is read with `cursor`. */
 const COLUMN_SEARCH_PAGE = 50;
@@ -169,20 +169,11 @@ export function getContext(
 }
 
 
-/**
- * The one wording for "list a whole schema", shared by both rejections that offer that repair. The
- * repair is the arguments object alone, with no value left to infer and no wrong value named, since
- * naming a forbidden reading makes it the most salient token in the hint.
- */
-const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "", "schemas": ["<schema>"]}.';
-
-/** The `invalid_regex` faults of both regex searches: what went wrong and how to repair it. */
-const REGEX_TOO_LONG = { reason: `Query exceeds maximum length of ${REGEX_MAX_LENGTH} characters.`, hint: 'Shorten the query.' } as const;
-const REGEX_DEADLINE = {
-  reason: 'The isolated regex search did not finish before its execution deadline; no results were returned.',
-  hint: 'Simplify the pattern or narrow the search filters.',
-} as const;
-const REGEX_NOT_COMPILED = 'The query is not a valid regular expression.';
+/** The `invalid_regex` rejection of both regex searches; `hint` is the repair of a pattern that does not compile. */
+const invalidQuery = (variant: 'too_long' | 'deadline' | 'not_compiled', hint?: string): ToolRejection => makeRejection({
+  fault: { code: REJECTION_CODES.invalidRegex, variant, path: ['query'], facts: { limit: REGEX_MAX_LENGTH }, ...(hint ? { echo: { hint } } : {}), typed: false },
+  reasonGroup: 'plain',
+});
 
 /**
  * Bare tokens meaning "match everything" in any wildcard idiom (SQL `%`, glob `*`, regex `.*`),
@@ -205,10 +196,10 @@ const WILDCARD_ALL_TOKENS = new Set(['*', '.*', '%']);
 function validateQuery(query: string): ToolRejection | null {
   const trimmed = query.trim();
   if (trimmed.length < 1) {
-    return makeRejection({ code: REJECTION_CODES.queryTooShort, reason: 'The query is empty.', hint: `Send a name fragment — any part of an object or column name. ${LIST_SCHEMA_REPAIR}`, issuePaths: ['query'] });
+    return makeRejection({ fault: { code: REJECTION_CODES.queryTooShort, path: ['query'], typed: false }, reasonGroup: 'plain' });
   }
   if (/^["'`.*?+^$]+$/.test(trimmed)) {
-    return makeRejection({ code: REJECTION_CODES.queryNotAName, reason: 'In substring mode the query is punctuation only; no object name contains it.', hint: `Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}`, issuePaths: ['query'] });
+    return makeRejection({ fault: { code: REJECTION_CODES.queryNotAName, path: ['query'], typed: false }, reasonGroup: 'plain' });
   }
   return null;
 }
@@ -260,14 +251,14 @@ export async function searchObjects(
     && WILDCARD_ALL_TOKENS.has((isRegex ? query : normalizedQuery.query).trim());
 
   if (!isWildcardAllQuery && normalizedQuery.query.length > REGEX_MAX_LENGTH) {
-    return makeRejection({ code: REJECTION_CODES.invalidRegex, ...REGEX_TOO_LONG, issuePaths: ['query'] });
+    return invalidQuery('too_long');
   }
 
   const effectiveQuery = isWildcardAllQuery ? '' : (isRegex ? normalizedQuery.query : normalizedQuery.query.trim());
   if (isRegex && !isWildcardAllQuery) {
     const compiled = compileSearchRegex(effectiveQuery);
     if (!compiled.ok) {
-      return makeRejection({ code: REJECTION_CODES.invalidRegex, reason: REGEX_NOT_COMPILED, hint: regexRejectHint(effectiveQuery, compiled), issuePaths: ['query'] });
+      return invalidQuery('not_compiled', regexRejectHint(effectiveQuery, compiled));
     }
   }
   const listAllInSchemas = effectiveQuery.length === 0 && (appliedSchemaFilter?.length ?? 0) > 0;
@@ -295,7 +286,7 @@ export async function searchObjects(
       return model.nodes.filter(node => hits.has(node.id));
     } catch (error: unknown) {
       if (error instanceof RegexSearchExecutionError && error.reason === 'deadline') {
-        return makeRejection({ code: REJECTION_CODES.invalidRegex, ...REGEX_DEADLINE, issuePaths: ['query'] });
+        return invalidQuery('deadline');
       }
       throw error;
     }
@@ -419,18 +410,6 @@ export async function searchObjects(
 const NEIGHBOR_PAGE = 25;
 
 /**
- * Corrective hint on every per-id `not_found` rejection that names an object id — points the model
- * at the search tool instead of leaving it to guess a corrected id.
- */
-const SEARCH_OBJECTS_HINT = 'Call lineage_search_objects to find the exact object ID.';
-
-/**
- * The reason of `not_found` and `origin_not_found`: the fields, by JSON Pointer, whose id the
- * loaded model does not hold (a sent id is never echoed).
- */
-const notInModel = (pointers: readonly string[]) => `${pointers.join(', ')}: not an object of the loaded model.`;
-
-/**
  * Full metadata for one object (DDL, columns, neighbors): the primary drill-down tool. Upstream and
  * downstream neighbors are paged with `cursor`; DDL and column lists always arrive in full on the
  * first page.
@@ -454,7 +433,7 @@ export function getObjectDetail(
   }
   const node      = nodeMap.get(normalizedId);
   if (!node) {
-    return makeRejection({ code: REJECTION_CODES.notFound, reason: notInModel(['/id']), hint: SEARCH_OBJECTS_HINT, issuePaths: ['id'] });
+    return makeRejection({ fault: { code: REJECTION_CODES.notFound, path: ['id'], typed: false } });
   }
 
   const neighbors = model.neighborIndex[normalizedId] ?? { in: [], out: [] };
@@ -543,7 +522,7 @@ export function getScopeBundle(
   }
   const originNode = nodeMap.get(origin);
   if (!originNode) {
-    return makeRejection({ code: REJECTION_CODES.notFound, reason: notInModel(['/origin']), hint: 'Call lineage_search_objects to resolve the canonical origin ID.', issuePaths: ['origin'] });
+    return makeRejection({ fault: { code: REJECTION_CODES.notFound, variant: 'origin', path: ['origin'], typed: false } });
   }
 
   const direction = input.direction ?? 'bidirectional';
@@ -554,12 +533,7 @@ export function getScopeBundle(
   const singleDepth = input.depth ?? 3;
 
   if (direction === 'bidirectional' && upstreamDepth === 0 && downstreamDepth === 0) {
-    return makeRejection({
-      code: REJECTION_CODES.asymmetricDepthBothZero,
-      reason: '/upstream_depth and /downstream_depth are both 0, which would return only the origin node with no neighbors.',
-      hint: 'Set at least one side above 0, or call lineage_get_object_detail for a single object.',
-      issuePaths: ['upstream_depth', 'downstream_depth'],
-    });
+    return makeRejection({ fault: { code: REJECTION_CODES.asymmetricDepthBothZero, variant: 'bundle' }, issuePaths: ['upstream_depth', 'downstream_depth'] });
   }
 
   const walkGraph = activeFilter ? resolveBfsGraph(origin, false, buildBareGraph(visibleModel(model, activeFilter)), graph).bfsGraph! : graph;
@@ -712,7 +686,7 @@ function resolveGraphIds(model: DatabaseModel, raw: readonly string[], pointers:
   const nodeMap = getModelNodeMap(model);
   const resolved = raw.map(id => resolveModelNodeId(id, nodeMap, model.identifierCaseSensitive));
   const unknown = pointers.filter((_, index) => !resolved[index]);
-  if (unknown.length > 0) return makeRejection({ code: REJECTION_CODES.notFound, reason: notInModel(unknown), hint: SEARCH_OBJECTS_HINT, issuePaths: unknown.map(pointer => pointer.slice(1).split('/').join('.')) });
+  if (unknown.length > 0) return makeRejection({ code: REJECTION_CODES.notFound, faults: unknown.map(pointer => ({ code: REJECTION_CODES.notFound, path: pointer.slice(1).split('/'), typed: false })), reasonGroup: 'shared' });
   return resolved as string[];
 }
 
@@ -780,11 +754,11 @@ export function getGraphPreviewScope(model: DatabaseModel, activeFilter: Seriali
   const canon = (id: string) => canonical.get(id)!;
   const inScope = new Set(input.ids.map(canon));
 
-  const faults: Array<{ path: string; id: string; message: string }> = [];
+  const faults: Array<{ path: string; id: string; section?: number }> = [];
   const checkInScope = (path: string, rawId: string): boolean => {
     const id = canon(rawId);
     if (inScope.has(id)) return true;
-    faults.push({ path, id, message: `${quoteIds([id])} is not in ids.` });
+    faults.push({ path, id });
     return false;
   };
   highlights.forEach((group, g) => group.node_ids.forEach((id, n) => checkInScope(`/highlight_groups/${g}/node_ids/${n}`, id)));
@@ -795,16 +769,21 @@ export function getGraphPreviewScope(model: DatabaseModel, activeFilter: Seriali
     const id = canon(rawId);
     const first = sectionOf.get(id);
     if (first === undefined) sectionOf.set(id, s);
-    else if (first !== s) faults.push({ path, id, message: `${quoteIds([id])} is already in /sections/${first}; a node is in one section.` });
+    else if (first !== s) faults.push({ path, id, section: first });
   }));
   notes.forEach((note, n) => checkInScope(`/notes/${n}/node_id`, note.node_id));
   if (faults.length > 0) {
     return makeRejection({
       code: REJECTION_CODES.validation,
-      reason: faults.map(fault => `${fault.path}: ${fault.message}`).join('\n'),
-      hint: 'Add each to ids or remove it; keep each node in one section.',
+      faults: faults.map(({ path, id, section }) => ({
+        code: REJECTION_CODES.validation,
+        variant: section === undefined ? 'not_in_ids' : 'two_sections',
+        path: path.slice(1).split('/'),
+        facts: { section },
+        echo: { id },
+        typed: false,
+      })),
       detail: { ids: [...new Set(faults.map(fault => fault.id))] },
-      issuePaths: faults.map(fault => fault.path.slice(1).split('/').join('.')),
     });
   }
 
@@ -994,12 +973,12 @@ export async function searchDdl(
   signal?: AbortSignal,
 ): Promise<object> {
   if (query.length > REGEX_MAX_LENGTH) {
-    return makeRejection({ code: REJECTION_CODES.invalidRegex, ...REGEX_TOO_LONG, issuePaths: ['query'] });
+    return invalidQuery('too_long');
   }
 
   const compiled = compileSearchRegex(query, onDebug);
   if (!compiled.ok) {
-    return makeRejection({ code: REJECTION_CODES.invalidRegex, reason: REGEX_NOT_COMPILED, hint: regexRejectHint(query, compiled), issuePaths: ['query'] });
+    return invalidQuery('not_compiled', regexRejectHint(query, compiled));
   }
 
   const ddlTypes: ObjectType[] = types
@@ -1028,7 +1007,7 @@ export async function searchDdl(
     };
   } catch (error: unknown) {
     if (error instanceof RegexSearchExecutionError && error.reason === 'deadline') {
-      return makeRejection({ code: REJECTION_CODES.invalidRegex, ...REGEX_DEADLINE, issuePaths: ['query'] });
+      return invalidQuery('deadline');
     }
     throw error;
   }

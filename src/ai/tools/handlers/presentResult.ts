@@ -41,7 +41,7 @@ import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normali
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { resolveModelNodeId, resolveModelNodeIds } from '../../support/inputNormalization';
-import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, zodFieldRepairHint, type ToolRejection } from '../../support/toolErrorEnvelope';
+import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, zodFieldRepairHint, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { type ToolServices, getModelNodeMap } from './toolServices';
 import type { ResultGraph, PresentationArtifact } from '../../session/types';
@@ -215,16 +215,12 @@ function rawEvidenceRejection(input: unknown, sess: AiSession): ToolRejection | 
   const errors = mergedFaults(issuePaths, violations.flatMap(violation => violation.faults ?? []));
   const checks = violations.flatMap(violation => violation.checks ?? []);
   return makeRejection({
-    code: REJECTION_CODES.validation,
-    reason: violations.flatMap(violation => violation.messages).join('\n'),
+    fault: { code: REJECTION_CODES.validation, variant: 'messages', echo: { reason: violations.flatMap(violation => violation.messages).join('\n') } },
     issuePaths,
     ...(errors ? { errors } : {}),
     ...(checks.length > 0 ? { detail: { checks } } : {}),
   });
 }
-
-/** The route to a canonical id for an add, the one id field served with no accepted-id list. */
-const SEARCH_OBJECTS_HINT = 'Use lineage_search_objects to resolve canonical IDs.';
 
 /**
  * The node ids of a call that failed the schema that name no loaded object, by pointer: a metadata
@@ -265,9 +261,8 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
   ];
   return makeRejection({
     code: REJECTION_CODES.validation,
-    reason: `${unknown.map(({ path }) => jsonPointer(path.split('.'))).join(', ')}: not an object of the loaded model after bracket/case normalization.`,
-    ...(unknown.some(({ path }) => path.startsWith('add_node_ids')) ? { hint: SEARCH_OBJECTS_HINT } : {}),
-    issuePaths: unknown.map(({ path }) => path),
+    faults: unknown.map(({ path }) => ({ code: REJECTION_CODES.validation, variant: path.startsWith('add_node_ids') ? 'unknown_add' : 'unknown_id', path: path.split('.'), typed: false })),
+    reasonGroup: 'shared',
     ...(checks.length > 0 ? { detail: checks } : {}),
   });
 }
@@ -293,11 +288,14 @@ function keepTextFault(
   issuePaths: string[] = ['sections'],
   acceptedNodeId?: string,
 ): ToolRejection {
-  const route = `use a label from the committed report: ${quoteIds(committed.map(sec => sec.label))}.`;
   return makeRejection({
-    code: REJECTION_CODES.validation,
-    reason: `sections[] asks to keep text for ${quoteIds(labels)}, which the committed report has no body for.`,
-    hint: textServed ? `Send that section with its own text, or ${route}` : `${route[0]!.toUpperCase()}${route.slice(1)}`,
+    fault: {
+      code: REJECTION_CODES.validation,
+      variant: textServed ? 'keep_text' : 'keep_label',
+      facts: { committed: quoteIds(committed.map(sec => sec.label)) },
+      echo: { labels: quoteIds(labels) },
+      typed: false,
+    },
     issuePaths,
     ...(textServed ? {
       errors: issuePaths.map(path => ({
@@ -323,9 +321,12 @@ function unknownRemoveFaults(
   const fault = (field: 'sections' | 'notes', known: readonly string[], source: string, indexes: readonly number[]): ToolRejection => {
     const offered = [...new Set(known)];
     return makeRejection({
-      code: REJECTION_CODES.validation,
-      reason: `${indexes.map(index => jsonPointer([field, String(index)])).join(', ')} remove a ${field === 'sections' ? 'label' : 'note'} the ${source} does not have.`,
-      hint: offered.length > 0 ? `Use a ${field === 'sections' ? 'label' : 'node_id'} from the ${source}: ${quoteIds(offered)}.` : undefined,
+      fault: {
+        code: REJECTION_CODES.validation,
+        variant: field === 'sections' ? 'remove_section' : 'remove_note',
+        facts: { at: indexes.map(index => jsonPointer([field, String(index)])).join(', '), source, offered: offered.length > 0 ? quoteIds(offered) : '' },
+        typed: false,
+      },
       issuePaths: indexes.map(index => `${field}.${index}`),
     });
   };
@@ -448,13 +449,17 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           const { fields, repair } = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
           const acceptedNodeId = sess.resultGraph?.nodeIds[0];
           return reject(combineToolRejections([makeRejection({
-            code: REJECTION_CODES.validation,
-            reason: `sections[] names label(s) not on file with no text: ${quoteIds(textlessNewLabels)}.`,
-            hint: [
-              `To fix: add text: under the offending label, or move its node_ids into an exact held label.${repair ? '' : ' Nothing from the rejected call was stored.'}`,
-              repair ?? presentResultRepairInstruction(fields,
-                (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, undefined, retainableSections !== null),
-            ].join(' '),
+            fault: {
+              code: REJECTION_CODES.validation,
+              variant: 'textless_new',
+              facts: { kept: Boolean(repair) },
+              echo: {
+                labels: quoteIds(textlessNewLabels),
+                repair: repair ?? presentResultRepairInstruction(fields,
+                  (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, undefined, retainableSections !== null),
+              },
+              typed: false,
+            },
             issuePaths: ['sections'],
             errors: [{
               path: 'sections',
@@ -476,11 +481,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
       const resultGraph = sess.resultGraph;
       if (!resultGraph) {
-        return reject(makeRejection({
-          code: REJECTION_CODES.missingResultGraph,
-          reason: 'No presentation source is available.',
-          hint: 'Complete the active exploration first.',
-        }));
+        return reject(makeRejection({ fault: { code: REJECTION_CODES.missingResultGraph } }));
       }
 
       let resolvedNodeIds: string[] = [...resultGraph.nodeIds];
@@ -533,8 +534,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         const capped = routes ? cappedAcceptedIds(routes, ids[index]) : undefined;
         return {
           field,
-          messages: [`${unknownEntries(field, ids)}: not an object of the loaded model after bracket/case normalization.`],
-          ...(routes ? {} : { hint: SEARCH_OBJECTS_HINT }),
+          messages: [`${unknownEntries(field, ids)}: ${UNKNOWN_ID_TEXT.reason}`],
+          ...(routes ? {} : { hint: UNKNOWN_ID_TEXT.hint }),
           repairFields: [field],
           paths: unknownAt.map(at => `${field}.${at}`),
           ...(capped ? { checks: [{ path: `${field}.${index}`, available_routes: capped.ids, ...(capped.omitted > 0 ? { routes_omitted: capped.omitted } : {}) }] } : {}),
@@ -583,9 +584,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       }
 
       const graphEditFaults = (): ToolRejection[] => graphEditViolations.map(violation => makeRejection({
-        code: REJECTION_CODES.validation,
-        reason: violation.messages.join('\n'),
-        ...(violation.hint ? { hint: violation.hint } : {}),
+        fault: {
+          code: REJECTION_CODES.validation,
+          variant: 'messages',
+          echo: { reason: violation.messages.join('\n'), ...(violation.hint ? { hint: violation.hint } : {}) },
+        },
         issuePaths: [...violation.paths],
         ...(violation.checks ? { detail: [...violation.checks] } : {}),
       }));
@@ -599,21 +602,21 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (resultGraph.originNodeId) {
         if (!resolvedNodeIds.includes(resultGraph.originNodeId)) {
           return rejectWithCallFaults(makeRejection({
-            code: REJECTION_CODES.validation,
-            reason: `Closed-graph invariant failed: origin \`${resultGraph.originNodeId}\` is missing from the result view.`,
-            hint: 'Keep the starting node in the view; remove it from prune_node_ids.',
-            issuePaths: ['prune_node_ids'],
+            fault: { code: REJECTION_CODES.validation, variant: 'origin_missing', path: ['prune_node_ids'], echo: { origin: resultGraph.originNodeId }, typed: false },
+            reasonGroup: 'plain',
           }));
         }
         const disconnected = findDisconnectedViewNodes(resolvedNodeIds, resolvedEdges, resultGraph.originNodeId);
         if (disconnected.length > 0) {
           const connecting = findConnectingViewNodes(resolvedNodeIds, disconnected, resultGraph.originNodeId, model.edges);
           return rejectWithCallFaults(makeRejection({
-            code: REJECTION_CODES.validation,
-            reason: `Closed-graph invariant failed: ${quoteIds(disconnected)} ${disconnected.length === 1 ? 'is' : 'are'} disconnected from origin \`${resultGraph.originNodeId}\`.`,
-            hint: connecting.length > 0
-              ? `Keep or add connecting ${connecting.length === 1 ? 'object' : 'objects'} ${quoteIds(connecting)}, or adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.`
-              : 'Adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.',
+            fault: {
+              code: REJECTION_CODES.validation,
+              variant: 'disconnected',
+              facts: { count: disconnected.length, connecting: connecting.length },
+              echo: { ids: quoteIds(disconnected), origin: resultGraph.originNodeId, connecting: quoteIds(connecting) },
+              typed: false,
+            },
           }));
         }
       }

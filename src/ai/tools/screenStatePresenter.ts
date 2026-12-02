@@ -470,12 +470,7 @@ function recallStart(input: RunRecallInput): number | ToolRejection {
   if (input.cursor === undefined) return 0;
   const offset = Number.parseInt(input.cursor.slice(0, -CURSOR_CHECK_DIGITS), 10);
   if (input.ids !== undefined && offset < input.ids.length && idsCursor(input.ids, offset) === input.cursor) return offset;
-  return makeRejection({
-    code: REJECTION_CODES.invalidInput,
-    reason: 'The cursor does not continue this read.',
-    hint: 'Send cursor only with the same ids as the previous page and its next_cursor, unchanged; otherwise omit it.',
-    issuePaths: ['cursor'],
-  });
+  return makeRejection({ fault: { code: REJECTION_CODES.invalidInput, variant: 'cursor', path: ['cursor'], typed: false }, reasonGroup: 'plain' });
 }
 
 /**
@@ -517,12 +512,7 @@ function presentRecalledIds(
 export function presentRunRecall(input: RunRecallInput): Record<string, unknown> | ToolRejection {
   const run = resolveAppliedRun(input);
   if (!run) {
-    return rejectionWithEstimate(input.budget, makeRejection({
-      code: REJECTION_CODES.noRunMemory,
-      reason: input.hasPendingProposal
-        ? 'No AI run is stored yet — the held proposal is still awaiting approval or refinement.'
-        : 'No AI run is stored for the applied view.',
-    }));
+    return rejectionWithEstimate(input.budget, makeRejection({ fault: { code: REJECTION_CODES.noRunMemory, variant: input.hasPendingProposal ? 'pending' : 'default' } }));
   }
   const start = recallStart(input);
   if (typeof start !== 'number') return start;

@@ -81,6 +81,30 @@ const SECTION_FIELDS = 'the section fields';
 /** The reason of an object id the loaded model lacks, shared by its table rows. */
 const notInModel = (): string => 'not an object of the loaded model.';
 
+/** The one wording of a node id of a present_result call the loaded model lacks: the fault ({@link ISSUES}) and a graph edit's. */
+export const UNKNOWN_ID_TEXT = {
+  reason: 'not an object of the loaded model after bracket/case normalization.',
+  hint: 'Use lineage_search_objects to resolve canonical IDs.',
+} as const;
+
+/** The reason of a section kept by label that the committed report has no body for. */
+const keepTexts = { reason: (_p: string, _f: TextFacts, e: Readonly<Record<string, string>>): string => `sections[] asks to keep text for ${e.labels}, which the committed report has no body for.` };
+
+/** The texts of a `remove` entry the source has nothing to drop: what the entry is, and the key of the entries offered instead. */
+const removalTexts = (what: string, key: string): FaultTexts[string] => ({
+  reason: (_p, f) => `${f.at} remove a ${what} the ${f.source} does not have.`,
+  hint: (_p, f) => (f.offered ? `Use a ${key} from the ${f.source}: ${f.offered}.` : undefined),
+});
+
+/** The repair of a rejected graph preview: the ids it needs and the one section a node may be in. */
+const previewHint = (): string => 'Add each to ids or remove it; keep each node in one section.';
+
+/** The repair both rejections of a search query offer for "list a whole schema": the arguments alone, naming no wrong value. */
+const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "", "schemas": ["<schema>"]}.';
+
+/** The fallback hint of a discovery read over its budget, served where the rejection carries none. */
+export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
+
 /** The sections exit of a column fault, shared by its table rows. */
 const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
 
@@ -167,6 +191,10 @@ export const ISSUES = {
   [REJECTION_CODES.noRunMemory]: {
     category: 'stage',
     label: 'no stored run for the applied view',
+    texts: {
+      default: { reason: () => 'No AI run is stored for the applied view.' },
+      pending: { reason: () => 'No AI run is stored yet — the held proposal is still awaiting approval or refinement.' },
+    },
   },
   [REJECTION_CODES.invalidInput]: {
     ...CHECKED_INPUT,
@@ -174,20 +202,31 @@ export const ISSUES = {
     texts: {
       unlocked: { reason: (_p, f) => `At least one of ${f.missing} is required when verdict is analyze or passthrough.` },
       locked: { reason: (_p, f) => `classification=${f.classification} requires ${f.required}. This submission is missing ${f.missing}.` },
+      cursor: { reason: () => 'The cursor does not continue this read.', hint: () => 'Send cursor only with the same ids as the previous page and its next_cursor, unchanged; otherwise omit it.' },
     },
   },
   [REJECTION_CODES.notFound]: {
     category: 'reference',
     fact: true,
     label: 'not an object in the loaded model',
+    texts: {
+      default: { reason: notInModel, hint: () => 'Call lineage_search_objects to find the exact object ID.' },
+      origin: { reason: notInModel, hint: () => 'Call lineage_search_objects to resolve the canonical origin ID.' },
+    },
   },
   [REJECTION_CODES.invalidRegex]: {
     category: 'value',
     label: 'pattern does not compile within the length and time limits',
+    texts: {
+      too_long: { reason: (_p, f) => `Query exceeds maximum length of ${f.limit} characters.`, hint: () => 'Shorten the query.' },
+      deadline: { reason: () => 'The isolated regex search did not finish before its execution deadline; no results were returned.', hint: () => 'Simplify the pattern or narrow the search filters.' },
+      not_compiled: { reason: () => 'The query is not a valid regular expression.', hint: (_p, _f, e) => e.hint },
+    },
   },
   [REJECTION_CODES.overDiscoveryBudget]: {
     category: 'stage',
     label: 'scope exceeds the discovery budget',
+    texts: { default: { reason: () => 'Scope exceeds the discovery budget.', hint: () => OVER_DISCOVERY_BUDGET_HINT } },
   },
   [REJECTION_CODES.overActiveScopeBudget]: {
     category: 'stage',
@@ -221,6 +260,7 @@ export const ISSUES = {
   [REJECTION_CODES.noActiveSession]: {
     category: 'stage',
     label: 'no exploration is running',
+    texts: { default: { reason: () => 'No exploration is active.' } },
   },
   [REJECTION_CODES.noProjectLoaded]: {
     category: 'stage',
@@ -380,13 +420,38 @@ export const ISSUES = {
     category: 'stage',
     label: 'reply carried no call of the required tool',
   },
-  [REJECTION_CODES.toolExecutionError]: BACKEND_FAULT,
-  [REJECTION_CODES.internalError]: BACKEND_FAULT,
+  [REJECTION_CODES.toolExecutionError]: { ...BACKEND_FAULT, texts: { preview_refused: { reason: () => 'The graph view refused the preview.' } } },
+  [REJECTION_CODES.internalError]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || `Unexpected internal error running ${e.tool}.` } } },
   [REJECTION_CODES.engineCrash]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || 'The engine failed while applying findings.' } } },
   [REJECTION_CODES.validation]: {
     category: 'value',
     fact: 'checked',
     label: 'breaks the rule of this field',
+    texts: {
+      messages: { reason: (_p, _f, e) => e.reason, hint: (_p, _f, e) => e.hint },
+      unknown_id: { reason: () => UNKNOWN_ID_TEXT.reason },
+      unknown_add: { reason: () => UNKNOWN_ID_TEXT.reason, hint: () => UNKNOWN_ID_TEXT.hint },
+      keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
+      keep_label: { ...keepTexts, hint: (_p, f) => `Use a label from the committed report: ${f.committed}.` },
+      remove_section: removalTexts('label', 'label'),
+      remove_note: removalTexts('note', 'node_id'),
+      textless_new: {
+        reason: (_p, _f, e) => `sections[] names label(s) not on file with no text: ${e.labels}.`,
+        hint: (_p, f, e) => `To fix: add text: under the offending label, or move its node_ids into an exact held label.${f.kept ? '' : ' Nothing from the rejected call was stored.'} ${e.repair}`,
+      },
+      origin_missing: {
+        reason: (_p, _f, e) => `Closed-graph invariant failed: origin \`${e.origin}\` is missing from the result view.`,
+        hint: () => 'Keep the starting node in the view; remove it from prune_node_ids.',
+      },
+      disconnected: {
+        reason: (_p, f, e) => `Closed-graph invariant failed: ${e.ids} ${f.count === 1 ? 'is' : 'are'} disconnected from origin \`${e.origin}\`.`,
+        hint: (_p, f, e) => (f.connecting
+          ? `Keep or add connecting ${f.connecting === 1 ? 'object' : 'objects'} ${e.connecting}, or adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.`
+          : 'Adjust add_node_ids / prune_node_ids so the view remains connected from the starting node.'),
+      },
+      not_in_ids: { reason: (_p, _f, e) => `${quoteIds([e.id])} is not in ids.`, hint: previewHint },
+      two_sections: { reason: (_p, f, e) => `${quoteIds([e.id])} is already in /sections/${f.section}; a node is in one section.`, hint: previewHint },
+    },
   },
   [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => `Findings arrived while the engine is in status '${e.status}', not 'awaiting_findings'.` } } },
   [REJECTION_CODES.explorationComplete]: {
@@ -414,6 +479,7 @@ export const ISSUES = {
   [REJECTION_CODES.missingResultGraph]: {
     category: 'stage',
     label: 'no completed exploration to present',
+    texts: { default: { reason: () => 'No presentation source is available.', hint: () => 'Complete the active exploration first.' } },
   },
   [REJECTION_CODES.noOpRefine]: {
     category: 'protocol',
@@ -430,6 +496,7 @@ export const ISSUES = {
     category: 'reference',
     fact: true,
     label: 'not a neighbor of the current object in scope',
+    texts: { default: { reason: () => 'not a direct neighbor of the current object, or outside the scope.', hint: () => 'Send only ids listed as neighbors of the current object.' } },
   },
   [REJECTION_CODES.parallelCallForbidden]: {
     category: 'protocol',
@@ -442,10 +509,12 @@ export const ISSUES = {
   [REJECTION_CODES.queryNotAName]: {
     category: 'value',
     label: 'punctuation only, which matches no name',
+    texts: { default: { reason: () => 'In substring mode the query is punctuation only; no object name contains it.', hint: () => `Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}` } },
   },
   [REJECTION_CODES.queryTooShort]: {
     category: 'value',
     label: 'query too short to match a name',
+    texts: { default: { reason: () => 'The query is empty.', hint: () => `Send a name fragment — any part of an object or column name. ${LIST_SCHEMA_REPAIR}` } },
   },
   [REJECTION_CODES.resultTooLarge]: {
     category: 'stage',
@@ -478,7 +547,10 @@ export const ISSUES = {
     category: 'value',
     label: 'both depth sides are 0',
     correction: 'Set at least one depth side above 0.',
-    texts: { depth: { reason: () => 'Both sides of /depth are 0, so nothing would be traced.', hint: () => 'At least one side of /depth must not be 0.' } },
+    texts: {
+      depth: { reason: () => 'Both sides of /depth are 0, so nothing would be traced.', hint: () => 'At least one side of /depth must not be 0.' },
+      bundle: { reason: () => '/upstream_depth and /downstream_depth are both 0, which would return only the origin node with no neighbors.', hint: () => 'Set at least one side above 0, or call lineage_get_object_detail for a single object.' },
+    },
   },
   absent_contributor: {
     notice: true,
@@ -572,9 +644,9 @@ export type ToolError = z.infer<typeof ToolErrorShape>;
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
 type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
 /** Facts only a text states ({@link routeText}, {@link TextFault}); never an `errors` entry. */
-type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut', string | number | boolean | null>>>;
+type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept', string | number | boolean | null>>>;
 
-type FaultTemplate = (pointer: string, facts: TextFacts, echo: Readonly<Record<string, string>>) => string;
+type FaultTemplate = (pointer: string, facts: TextFacts, echo: Readonly<Record<string, string>>) => string | undefined;
 /** A row's texts per fault `variant`; `default` serves a fault without one. */
 type FaultTexts = Readonly<Record<string, { readonly reason?: FaultTemplate; readonly hint?: FaultTemplate }>>;
 
@@ -752,7 +824,7 @@ function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]
 
 /**
  * The one producer of a {@link ToolRejection}. Reason and hint come from the `faults`' row texts
- * unless given as text. Trims `reason` (default: the `code`) and throws when it is empty: a
+ * unless given as text; its `code` is the `code` given, or that of the single `fault`. Trims `reason` (default: the `code`) and throws when it is empty: a
  * rejection the model cannot read is indistinguishable from a silent hang, so an empty-reason
  * reject is unrepresentable. A located fault becomes an `errors` entry at its dotted path, or only
  * an issue path when untyped. `errors` merge per path and code; a path outside the dotted grammar
@@ -761,18 +833,17 @@ function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]
  * that forbids prose.
  */
 export function makeRejection(input: {
-  code: string;
   reason?: string;
   hint?: string;
-  faults?: readonly (Fault | TextFault)[];
   reasonGroup?: ReasonGroup;
   detail?: unknown;
   issuePaths?: readonly string[];
   entryIds?: readonly string[];
   errors?: readonly ToolError[];
-}): ToolRejection {
-  const faults = input.faults ?? [];
-  const reason = (input.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : input.code)).trim();
+} & ({ code: string; faults?: readonly (Fault | TextFault)[]; fault?: undefined } | { fault: Fault | TextFault; code?: undefined; faults?: undefined })): ToolRejection {
+  const faults = input.fault ? [input.fault] : input.faults ?? [];
+  const code = input.fault ? input.fault.code : input.code;
+  const reason = (input.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'lines', faults) : code)).trim();
   if (!reason) throw new Error('makeRejection: reason must not be empty');
   const typed = faults.flatMap(({ code, path, facts, stated, typed: isTyped }) =>
     (path && isTyped !== false ? [{ path: path.join('.'), code, ...facts, ...(stated ? { stated } : {}) }] : []));
@@ -784,7 +855,7 @@ export function makeRejection(input: {
   const hints = [...new Set(faults.flatMap(fault => faultText(fault, 'hint') ?? []))];
   const hint = input.hint ?? (hints.length > 0 ? hints.join(' ') : undefined);
   return {
-    code: input.code,
+    code,
     reason,
     ...(hint !== undefined ? { hint } : {}),
     ...(input.detail !== undefined ? { detail: input.detail } : {}),

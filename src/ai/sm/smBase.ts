@@ -1839,13 +1839,13 @@ export class NavigationEngine {
   public init(params: NavigationInitParams): { ok: true; scopeSize: number; agendaSize: number; scopeSchemas: string[] } | ToolRejection {
     const depthIntent: DepthIntent = params.depthIntent;
     if (bothSidesClosed(depthIntent.upstream, depthIntent.downstream)) {
-      return makeRejection({ code: REJECTION_CODES.asymmetricDepthBothZero, faults: [{ code: REJECTION_CODES.asymmetricDepthBothZero, variant: 'depth', path: ['depth'], typed: false }], reasonGroup: 'plain' });
+      return makeRejection({ fault: { code: REJECTION_CODES.asymmetricDepthBothZero, variant: 'depth', path: ['depth'], typed: false }, reasonGroup: 'plain' });
     }
     if (params.analysisMode === 'ct' && (!params.targetColumns || params.targetColumns.length === 0)) {
-      return makeRejection({ code: REJECTION_CODES.missingField, faults: [{ code: REJECTION_CODES.missingField, variant: 'ct_columns', path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
+      return makeRejection({ fault: { code: REJECTION_CODES.missingField, variant: 'ct_columns', path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
     }
     if (params.analysisMode === 'bb' && params.targetColumns !== undefined) {
-      return makeRejection({ code: REJECTION_CODES.ctFieldForbiddenInBb, faults: [{ code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
+      return makeRejection({ fault: { code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
     }
     const wasRefine = this.initSnapshot !== null;
     const prevScopeSize = this.scopeNodeIds.size;
@@ -1882,7 +1882,7 @@ export class NavigationEngine {
     const resolvedOriginId = resolveModelNodeId(params.origin, this.nodeMap, this.model.identifierCaseSensitive);
     const originNode = resolvedOriginId ? this.nodeMap.get(resolvedOriginId) : null;
     if (!originNode) {
-      return makeRejection({ code: REJECTION_CODES.originNotFound, faults: [{ code: REJECTION_CODES.originNotFound, path: ['origin'], typed: false }] });
+      return makeRejection({ fault: { code: REJECTION_CODES.originNotFound, path: ['origin'], typed: false } });
     }
 
     const analysisMode: 'bb' | 'ct' = params.analysisMode ?? ((params.targetColumns?.length ?? 0) > 0 ? 'ct' : 'bb');
@@ -1892,7 +1892,7 @@ export class NavigationEngine {
       const nodeRefs = this.nodeRefColumnTargets(effectiveTargetColumns);
       if (nodeRefs.length > 0) {
         this.log('debug', `[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
-        return makeRejection({ code: REJECTION_CODES.targetColumnsNameObjects, faults: [{ code: REJECTION_CODES.targetColumnsNameObjects, path: ['targetColumns'], typed: false }], reasonGroup: 'plain' });
+        return makeRejection({ fault: { code: REJECTION_CODES.targetColumnsNameObjects, path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
       }
       const declared = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined) ?? [];
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, effectiveTargetColumns);
@@ -1902,8 +1902,7 @@ export class NavigationEngine {
         const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : effectiveTargetColumns);
         this.log('debug', `[AI] [CT] requested columns [${effectiveTargetColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
         return makeRejection({
-          code: REJECTION_CODES.unknownColumns,
-          faults: [{ code: REJECTION_CODES.unknownColumns, path: ['targetColumns'], facts: { origin: originNode.id, columns: declaredNames.length }, typed: false }],
+          fault: { code: REJECTION_CODES.unknownColumns, path: ['targetColumns'], facts: { origin: originNode.id, columns: declaredNames.length }, typed: false },
           reasonGroup: 'plain',
           ...(declaredNames.length > 0 ? { detail: [{ id: originNode.id, path: 'targetColumns', actual_columns: declaredNames }] } : {}),
         });
@@ -2322,10 +2321,10 @@ export class NavigationEngine {
    */
   public submitFindings(params: HopSubmission): SubmitResult {
     if (this._status === 'complete') {
-      return makeRejection({ code: REJECTION_CODES.explorationComplete, faults: [{ code: REJECTION_CODES.explorationComplete }], detail: { next_action: 'present_result' } });
+      return makeRejection({ fault: { code: REJECTION_CODES.explorationComplete }, detail: { next_action: 'present_result' } });
     }
     if (this._status !== 'awaiting_findings') {
-      return makeRejection({ code: REJECTION_CODES.invalidStatus, faults: [{ code: REJECTION_CODES.invalidStatus, echo: { status: this._status } }], detail: { current_status: this._status } });
+      return makeRejection({ fault: { code: REJECTION_CODES.invalidStatus, echo: { status: this._status } }, detail: { current_status: this._status } });
     }
 
     const merged = this.applyHeldContent(params);
@@ -2348,7 +2347,7 @@ export class NavigationEngine {
     };
 
     if (this.getCurrentTasks().some(task => task.callerContext && (!task.nodeId || task.parentTaskId !== task.callerContext.callerTaskId || !this.validFunctionCallerContext(task.nodeId, task.callerContext)))) {
-      return combineToolRejections([...sectionFaults, makeRejection({ code: REJECTION_CODES.routeValidationFailed, faults: [{ code: REJECTION_CODES.routeValidationFailed, variant: 'caller_changed' }] })]);
+      return combineToolRejections([...sectionFaults, makeRejection({ fault: { code: REJECTION_CODES.routeValidationFailed, variant: 'caller_changed' } })]);
     }
     const focusId = this.currentFocusNodeId;
     if (focusId === null) throw new Error(`Findings awaited in status '${this._status}' with no current focus: a hop sets its focus before it awaits findings.`);
@@ -2611,7 +2610,7 @@ export class NavigationEngine {
       this.log('error', '[Engine] Exception in submitFindings', err);
       this._status = 'error';
       const message = err instanceof Error ? err.message : String(err);
-      return makeRejection({ code: REJECTION_CODES.engineCrash, faults: [{ code: REJECTION_CODES.engineCrash, echo: { message } }] });
+      return makeRejection({ fault: { code: REJECTION_CODES.engineCrash, echo: { message } } });
     }
   }
 
