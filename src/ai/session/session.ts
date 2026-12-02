@@ -752,10 +752,14 @@ export class AiSession {
     }
   }
 
-  /** Cancels proposal review without discarding a completed engine/result on the session. */
+  /**
+   * Cancels proposal review or a stopped turn without discarding a presented result. Only a
+   * presented result keeps the follow-up phase; a walk result stored before `present_result`
+   * committed was never shown, so the session returns to `idle`.
+   */
   public cancelPendingExploration(): void {
     this.pendingExploration = null;
-    if (this.stateMachine?.status === 'complete' && this.resultGraph) this.enterCompleted();
+    if (this.presentationArtifact) this.enterCompleted();
     else this.enterIdle();
   }
 
@@ -813,8 +817,8 @@ export class AiSession {
 
   /**
    * Transitions into `completed`: synthesis finished, the archive survives on the session
-   * singleton, and the next user turn routes through follow-up refinement. Call only when
-   * `stateMachine?.status === 'complete'`.
+   * singleton, and the next user turn routes through follow-up refinement. Call only once
+   * `present_result` committed the presentation.
    */
   public enterCompleted(): void {
     this.phase = { kind: 'completed' };
