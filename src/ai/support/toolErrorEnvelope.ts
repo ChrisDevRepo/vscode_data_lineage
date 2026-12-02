@@ -19,11 +19,17 @@ import type { InvalidRouteKind } from '../sm/smTypes';
 const ISSUE_CATEGORIES = ['shape', 'required', 'reference', 'value', 'protocol', 'stage'] as const;
 type IssueCategory = (typeof ISSUE_CATEGORIES)[number];
 
+/** The texts of a row: those of a fault without a `variant`, then of each named `variant`. */
+interface RowTexts {
+  readonly text?: Variant;
+  readonly texts?: FaultTexts;
+}
+
 /**
  * Fixed wording of one issue code: the fault (`label`) and its repair (`correction`), absent where the
  * reason already states the repair.
  */
-interface IssueText {
+interface IssueText extends RowTexts {
   readonly category: IssueCategory;
   readonly label: string;
   readonly correction?: string;
@@ -43,21 +49,9 @@ interface IssueText {
   readonly deletable?: true;
   /** Feedback 3's step, where one fixed action repairs the fault ({@link renderFeedbackSteps}). */
   readonly step?: string;
-  /** The texts of a fault without a `variant`, then of each named `variant`. */
-  readonly text?: Variant;
-  readonly texts?: FaultTexts;
   /** The code of a rejection whose route faults are all this row's ({@link routeCode}). */
   readonly wire?: RegistryCode;
 }
-
-/** A ring line that rejects nothing (a dropped contributor, a no-op prune): its texts only. */
-interface NoticeRow {
-  readonly notice: true;
-  readonly text?: Variant;
-  readonly texts?: FaultTexts;
-}
-/** The rows of the ring notices; a notice kind of the route check names its own. */
-export type NoticeCode = 'absent_contributor' | 'prune_noop_removed' | 'prune_noop_visited' | 'prune_noop_analyzed' | 'prune_noop_queued' | 'prune_noop_out_of_scope' | 'prune_refused' | 'prune_kept';
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
 /** Codes of a schema fault, mapped from Zod issue codes by {@link rejectionFromZodError}. */
@@ -630,8 +624,11 @@ export const ISSUES = {
       bundle: { reason: '/upstream_depth and /downstream_depth are both 0, which would return only the origin node with no neighbors.', hint: 'Set at least one side above 0, or call lineage_get_object_detail for a single object.' },
     },
   },
+} as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode | RefinementIssueCode, IssueText>;
+
+/** The texts of each ring line that rejects nothing (a dropped contributor, a no-op prune). */
+export const NOTICES = {
   absent_contributor: {
-    notice: true,
     texts: {
       writes_to: (_p, _f, e) => `writes_to target "${e.node}" is absent from the loaded model.`,
       upstream: (_p, _f, e) => `Upstream node "${e.node}" is absent from the loaded model.`,
@@ -640,19 +637,17 @@ export const ISSUES = {
     },
   },
   prune_noop_visited: {
-    notice: true,
     text: (_p, _f, e) => `\`${e.id}\` was already visited on an earlier hop and stays on the answer path.`,
     texts: {
       origin: (_p, _f, e) => `\`${e.id}\` is the origin node and anchors the lineage; a prune cannot remove it.`,
     },
   },
-  prune_noop_removed: { notice: true, text: (_p, _f, e) => `\`${e.id}\` was already pruned on an earlier hop.` },
-  prune_noop_analyzed: { notice: true, text: (_p, _f, e) => `\`${e.id}\` is already recorded as an analyzed node.` },
-  prune_noop_queued: { notice: true, text: (_p, _f, e) => `\`${e.id}\` is already queued for a hop of its own; prune_neighbors does not pull queued work.` },
-  prune_noop_out_of_scope: { notice: true, text: (_p, _f, e) => `\`${e.id}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.` },
+  prune_noop_removed: { text: (_p, _f, e) => `\`${e.id}\` was already pruned on an earlier hop.` },
+  prune_noop_analyzed: { text: (_p, _f, e) => `\`${e.id}\` is already recorded as an analyzed node.` },
+  prune_noop_queued: { text: (_p, _f, e) => `\`${e.id}\` is already queued for a hop of its own; prune_neighbors does not pull queued work.` },
+  prune_noop_out_of_scope: { text: (_p, _f, e) => `\`${e.id}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.` },
   /** A prune the removal analysis refuses, per refusal; `support`: the cut disconnects visits. */
   prune_refused: {
-    notice: true,
     texts: {
       origin: (_p, _f, e) => `\`${e.id}\`: not removed — the origin is never pruned.`,
       'invalid-scope': (_p, _f, e) => `\`${e.id}\`: not removed — it is outside the approved scope, so there is nothing to prune.`,
@@ -662,8 +657,9 @@ export const ISSUES = {
     },
   },
   /** A prune vote another sender's kept route outvotes. */
-  prune_kept: { notice: true, text: (_p, _f, e) => `\`${e.id}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.` },
-} as const satisfies Record<RegistryCode | SchemaIssueCode | RouteIssueCode | RefinementIssueCode, IssueText> & Record<NoticeCode, NoticeRow>;
+  prune_kept: { text: (_p, _f, e) => `\`${e.id}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.` },
+} as const satisfies Record<string, RowTexts>;
+export type NoticeCode = keyof typeof NOTICES;
 
 /**
  * The one wording of an evidence id no captured SQL block carries: the fault line (feedback 1) and
@@ -686,11 +682,10 @@ export const EVIDENCE_ID_TEXT = {
  */
 const controlCharacterExample = (pointer: string): string => `Example for ${pointer}: \`${JSON.stringify('Total per order:\n  $$\\text{Qty} \\times \\text{Price}$$')}\`.`;
 
-export type IssueCode = Exclude<keyof typeof ISSUES, NoticeCode>;
-const ISSUE_CODES = Object.keys(ISSUES).filter(code => !('notice' in ISSUES[code as keyof typeof ISSUES])) as [IssueCode, ...IssueCode[]];
-const ROWS: Readonly<Record<IssueCode, IssueText> & Record<NoticeCode, NoticeRow>> = ISSUES;
+export type IssueCode = keyof typeof ISSUES;
+const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
 /** The fault row of any code; a notice or unknown code has none. */
-const FAULT_ROWS: Readonly<Record<string, IssueText | undefined>> = Object.fromEntries(ISSUE_CODES.map(code => [code, ROWS[code]]));
+const ROWS: Readonly<Record<string, IssueText | undefined>> = ISSUES;
 /** The codes of a fault only the served schema decides; every other code is a content check. */
 const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
 
@@ -882,9 +877,12 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
 /** What a text template reads of a fault: its code and variant, path, facts and echo. */
 type FaultRef = Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts };
 
+/** The row of a fault or notice code. */
+const rowOf = (code: IssueCode | NoticeCode): RowTexts & Partial<IssueText> => ROWS[code] ?? NOTICES[code as NoticeCode];
+
 /** The text its row states for the fault's variant, or `undefined`. */
 const variantText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined => {
-  const row = ROWS[fault.code];
+  const row = rowOf(fault.code);
   const variant = fault.variant ? row.texts?.[fault.variant] : row.text;
   const wording = typeof variant === 'object' ? variant[part] : part === 'reason' ? variant : undefined;
   return typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {}) : wording;
@@ -892,8 +890,8 @@ const variantText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefin
 
 /** The text of the fault's variant, else its row's label (reason) or correction (hint). */
 const faultText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined => {
-  const row = ROWS[fault.code];
-  return variantText(fault, part) ?? ('label' in row ? (part === 'reason' ? `${row.label}.` : row.correction) : undefined);
+  const row = rowOf(fault.code);
+  return variantText(fault, part) ?? (part === 'reason' ? row.label && `${row.label}.` : row.correction);
 };
 
 /**
@@ -1149,7 +1147,7 @@ export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; c
  * own rule decides.
  */
 function isFactFault(fault: LevelFault, detail: unknown): boolean {
-  const fact = FAULT_ROWS[fault.code]?.fact;
+  const fact = ROWS[fault.code]?.fact;
   return fact === true || (fact === 'checked' && checkedPaths(detail).some(checked => coversPath(checked, fault.path)));
 }
 
@@ -1247,7 +1245,7 @@ export function renderFeedbackFacts(
     }
   }
   const home = answerHomes(root);
-  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, rejection.detail) || FAULT_ROWS[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
+  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, rejection.detail) || ROWS[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
   // A shape inside another listed shape is already served by it.
   const outermost = [...shapes].filter(([at]) => ![...shapes.keys()].some(other => other !== '' && other !== at && at.startsWith(`${other}/`)));
   return [
@@ -1528,7 +1526,7 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
     }
     if (code === 'control_character') return [controlCharacterExample(jsonPointer(segments))];
     // A list that accepts no entry at all and whose every sent entry is faulted for deletion: `[]` is the example no check fact needs.
-    const emptied = FAULT_ROWS[code]?.deletable ? entryListOf(served, segments) : undefined;
+    const emptied = ROWS[code]?.deletable ? entryListOf(served, segments) : undefined;
     if (emptied?.empty && listed !== undefined && namedEntries(faults, emptied.list) >= listed) return [`Example for ${jsonPointer(emptied.list)}: \`[]\`.`];
     const start = code === 'unknown_key' && !jsonSchemaNodeAt(served, segments) ? segments.slice(0, -1) : segments;
     // Walk outward only past unshaped containers; a free-text field itself breaks here rather
@@ -1565,7 +1563,7 @@ function namedEntries(faults: readonly LevelFault[], list: readonly PropertyKey[
   const indexes = faults.flatMap(fault => {
     const segments = schemaPath(fault.path);
     const index = segments[list.length];
-    const row = FAULT_ROWS[fault.code];
+    const row = ROWS[fault.code];
     return row?.deletable && typeof index === 'number' && list.every((segment, at) => segments[at] === segment) ? [index] : [];
   });
   return new Set(indexes).size;
@@ -1637,7 +1635,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       // A rule the reason or hint states has no step of its own; a specific content rule (a pattern that does not compile) states its label.
       if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput
         || fault.code === 'question_not_neighbor' || fault.code === 'prune_absent') return undefined;
-      const row = FAULT_ROWS[fault.code];
+      const row = ROWS[fault.code];
       // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
       if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
       if (row?.step) return row.step;
@@ -2494,7 +2492,7 @@ export const routeText = ({ kind, ...fault }: RouteText): string =>
 /** A route rejection's code: its one row's `wire`, else that row; several rows: the route code. */
 export function routeCode(errors: readonly FatalRoute[]): string {
   const rows = [...new Set(errors.map(error => ROUTE_ROW[error.kind]))];
-  return rows.length === 1 ? ROWS[rows[0]].wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
+  return rows.length === 1 ? ROWS[rows[0]]?.wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
 }
 
 /**
