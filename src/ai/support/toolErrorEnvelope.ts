@@ -891,10 +891,13 @@ function answerHomes(root: JsonSchemaShape | undefined): string[] {
   return entries && hasField(propertiesOf(entries), 'text') ? ['/sections/*/text'] : [];
 }
 
+/** Whether `path` names a `present_result` node-id field (never a section label or evidence text path). */
+const isNodeIdPath = (path: unknown): boolean => typeof path === 'string' && /(?:^|\.)(?:add_|prune_)?node_ids?(?:\.\d+)?$/.test(path);
+
 /**
  * Feedback 2, the read tool that returns facts a check holds but the reply lacks, when the step
  * offers it and its zero-arg read is not already visible in context: the node ids on screen (when
- * a check accepts ids), the columns of the focus's neighbors.
+ * a check accepts node ids), the columns of the focus's neighbors.
  */
 function factReaders(detail: unknown, context: FeedbackContext): string[] {
   const offered = (tool: string) => context.offered?.includes(tool) === true && !context.alreadyRead?.includes(tool);
@@ -902,7 +905,10 @@ function factReaders(detail: unknown, context: FeedbackContext): string[] {
   const checks = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? (detail as { checks?: unknown[] }).checks : undefined;
   return [
     ...((Array.isArray(paths) && paths.some(entry => Array.isArray(entry?.accepted_node_ids))
-      || (Array.isArray(checks) && checks.some(entry => Array.isArray((entry as { available_routes?: unknown })?.available_routes)))) && offered('lineage_get_screen_state')
+      || (Array.isArray(checks) && checks.some(entry => {
+        const check = entry as { path?: unknown; available_routes?: unknown } | undefined;
+        return isNodeIdPath(check?.path) && Array.isArray(check?.available_routes);
+      }))) && offered('lineage_get_screen_state')
       ? ['`lineage_get_screen_state` returns every node id on screen.'] : []),
     ...(Array.isArray(checks) && checks.some(entry => Array.isArray((entry as { actual_columns?: unknown })?.actual_columns)) && offered('lineage_get_neighbor_columns')
       ? ['`lineage_get_neighbor_columns` returns the columns of the focus\'s neighbors.'] : []),
@@ -1068,7 +1074,6 @@ function acceptedValues(detail: unknown): Map<string, string> {
 
 /** First accepted view node id carried in a rejection's `detail` facts, when any. */
 function acceptedNodeId(detail: unknown): string | undefined {
-  const isNodeIdPath = (path: unknown): boolean => typeof path === 'string' && /(?:^|\.)(?:add_|prune_)?node_ids?(?:\.\d+)?$/.test(path);
   const containers = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? [detail] : [];
   for (const item of containers) {
     if (!item || typeof item !== 'object') continue;

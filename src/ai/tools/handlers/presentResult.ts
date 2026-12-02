@@ -405,10 +405,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
                 : held[field] === undefined)));
           // The retry requires what this rejection asks to resend: a failed field not held is never dropped unsent.
           if (!repair) sess.presentResultRepairDraft.hold(held, { ...authorization, fields: retryFields });
-          const committedLabels = (retainableSections ?? []).filter(sec => sec.text).map(sec => sec.label);
-          if (committedLabels.length > 0 && authorization.fields.includes('sections') && !rejection.detail) {
-            rejection.detail = [{ path: 'sections.0.label', available_routes: committedLabels }];
-          }
           rejection.hint = [
             zodFieldRepairHint(parsed.error, input, schema),
             repair ?? presentResultRepairInstruction(retryFields,
