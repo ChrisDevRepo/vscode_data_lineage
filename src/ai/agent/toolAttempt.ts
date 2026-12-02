@@ -44,7 +44,6 @@ import type {
 import {
   buildToolExecutionError,
   faultLinePointerPaths,
-  ISSUES,
   issueCodes,
   makeRejection,
   readToolErrorText,
@@ -72,32 +71,6 @@ import { isCancellationOutcome } from '../support/cancellation';
 import { safeIdentifier } from '../support/logIdentifier';
 
 /**
- * Hint paired with a `duplicate_read` rejection: the answer material is already in the
- * observations. The held body stays stored for the whole attempt, so the hint is a true statement
- * in every state it reaches the model in, except when the held body is itself an error envelope
- * (e.g. a `result_too_large` reply), where {@link heldErrorEnvelopeDuplicateHint} restates that
- * error instead — "answer from it" is false when the stored observation carries no answer material.
- */
-const DUPLICATE_READ_HINT = 'Answer from it, or call a different tool.';
-
-/**
- * Correction hint for a `duplicate_read` whose held observation is itself an error envelope:
- * restates that held error (its code, then its reason and hint) instead of
- * {@link DUPLICATE_READ_HINT}.
- * @param held - The observation the duplicate read would reuse.
- * @returns The restatement hint, or `undefined` when the held body is not an error envelope.
- */
-function heldErrorEnvelopeDuplicateHint(held: ToolAttemptObservation): string | undefined {
-  const rejection = readToolErrorText(held.result);
-  if (!rejection) return undefined;
-  return `The held result for callId ${held.callId} is an error envelope (${rejection.code}): ${[rejection.reason, rejection.hint].filter(Boolean).join(' ')}`;
-}
-
-/** Reason and hint of a `result_too_large` reply; they name no tool, since the reply can reach any stage. */
-const RESULT_TOO_LARGE_REASON = 'This result is larger than the evidence this step can hold, so none of it was stored.';
-const RESULT_TOO_LARGE_HINT = 'Narrow the request — fewer levels, one direction, or fewer objects — or answer from what is already held.';
-
-/**
  * The stored stand-in for an accepted result that does not fit the evidence share: a "too big"
  * reply in the tool-error shape the model already repairs from, never a prefix of the body.
  *
@@ -108,8 +81,7 @@ const RESULT_TOO_LARGE_HINT = 'Narrow the request — fewer levels, one directio
 function resultTooLargeReply(toolName: string, tokens: number, heldTokens: number, budget: number): string {
   return JSON.stringify(makeRejection({
     code: REJECTION_CODES.resultTooLarge,
-    reason: RESULT_TOO_LARGE_REASON,
-    hint: RESULT_TOO_LARGE_HINT,
+    faults: [{ code: REJECTION_CODES.resultTooLarge }],
     detail: { tool: toolName, tokens, held_tokens: heldTokens, budget },
   }));
 }
@@ -916,13 +888,9 @@ export async function executeToolAttempt(
 /** The varying half of one synthesized rejection; everything else follows the shared contract. */
 interface SynthesizedRejectionSpec {
   readonly toolName: string;
-  /** Whether the generation carried neither a tool call nor any text. */
-  readonly emptyGeneration: boolean;
-  readonly emptyCode: string;
-  readonly nonEmptyCode: string;
-  readonly emptyReason: string;
-  readonly nonEmptyReason: string;
-  readonly hint: string;
+  /** `empty_generation` when the generation carried neither a tool call nor any text; its row states the rest. */
+  readonly code: typeof REJECTION_CODES.emptyGeneration | typeof REJECTION_CODES.missingRequiredToolCall;
+  readonly variant?: string;
   /**
    * The generation's own `AIMessage` exactly as the model port returned it — text and provider
    * stream parts — appended to the transcript unchanged as the synthesized assistant turn.
@@ -950,13 +918,8 @@ function emitSynthesizedRejection(
   spec: SynthesizedRejectionSpec,
   alreadyRead?: readonly string[],
 ): SynthesizedRejectionMessages {
-  const rejection: ToolAttemptRejection = {
-    callId: '',
-    toolName: spec.toolName,
-    code: spec.emptyGeneration ? spec.emptyCode : spec.nonEmptyCode,
-    reason: spec.emptyGeneration ? spec.emptyReason : spec.nonEmptyReason,
-    hint: spec.hint,
-  };
+  const built = makeRejection({ code: spec.code, faults: [{ code: spec.code, variant: spec.variant, echo: { tool: spec.toolName } }] });
+  const rejection: ToolAttemptRejection = { callId: '', toolName: spec.toolName, code: built.code, reason: built.reason, hint: built.hint };
   rejections.push(rejection);
   input.debugLog?.(
     `[Reject] source=graph_attempt`
@@ -972,9 +935,9 @@ function emitSynthesizedRejection(
   const hasAttemptedTurn = messageContentToText(spec.attempted.content).trim().length > 0
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
   // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
-  const prior = !spec.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState;
+  const prior = spec.code !== REJECTION_CODES.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState;
   const note = modelUserMessage(renderRejection(
-    makeRejection({ code: rejection.code, reason: rejection.reason, hint: spec.hint }),
+    built,
     { toolName: rejection.toolName, noCall: true, ...feedbackStep(input, alreadyRead) },
     feedbackLevel(prior),
     previousReplyRejections(prior),
@@ -1075,8 +1038,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
         ...(closedBy.accepted ? { traceStatus: 'closed' as const } : {}),
         rejection: makeRejection({
           code: REJECTION_CODES.phaseClosed,
-          reason: 'This sibling was not executed because an earlier call in the same provider batch closed the phase.',
-          hint: 'Do not retry it.',
+          faults: [{ code: REJECTION_CODES.phaseClosed }],
           detail: { closedByCallId: closedBy.callId, closedByTool: closedBy.toolName },
         }),
       }, calls, observations, rejections, input.traceSyntheticRejection);
@@ -1092,8 +1054,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
         closedByCallId: evaluatedCallId,
         rejection: makeRejection({
           code: REJECTION_CODES.extraCallNotEvaluated,
-          reason: `Not evaluated: a reply carries one ${call.toolName} call, and an earlier call in this reply was evaluated.`,
-          hint: `Send one ${call.toolName} call per reply; the evaluated call's result is above.`,
+          faults: [{ code: REJECTION_CODES.extraCallNotEvaluated, echo: { tool: call.toolName } }],
           detail: { evaluatedCallId },
         }),
       }, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
@@ -1107,10 +1068,8 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       const schema = () => input.registry.get(call.toolName)?.inputSchema;
       const isNotation = call.code === REJECTION_CODES.toolCallNotation;
       const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, schema()) ?? null : null;
-      // The check's own repair, else its code's fixed one.
-      const row: { readonly label: string; readonly correction?: string } = ISSUES[call.code];
       let data = outcomeOfRejection(handled?.rejection ?? makeRejection({
-        code: call.code, reason: call.reason, hint: call.hint ?? row.correction, issuePaths: call.issuePaths,
+        code: call.code, reason: call.reason, hint: call.hint, issuePaths: call.issuePaths,
       }));
       // Notation in a key is found before the schema check: the key is no field to send, the
       // required fields it left unsent are.
@@ -1146,13 +1105,16 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     if (reused) {
       if (reusableKey && priorObservationKeys.has(reusableKey)) {
         input.onToolResult?.(call.toolName, call.input, false, reused.result);
-        const outcome = recordToolOutcome(feedbackCall, {
-          status: 'rejected',
+        // A held body that is itself an error envelope (a `result_too_large` reply) carries no answer material: the hint restates that error.
+        const held = readToolErrorText(reused.result);
+        const outcome = recordToolOutcome(feedbackCall, outcomeOfRejection(makeRejection({
           code: REJECTION_CODES.duplicateRead,
-          message: `This call repeats an accepted ${call.toolName} call; its result is already in the observations under callId ${reused.callId}.`,
-          correction: { hint: heldErrorEnvelopeDuplicateHint(reused) ?? DUPLICATE_READ_HINT },
+          faults: [{
+            code: REJECTION_CODES.duplicateRead,
+            echo: { tool: call.toolName, callId: reused.callId, ...(held ? { heldCode: held.code, held: [held.reason, held.hint].filter(Boolean).join(' ') } : {}) },
+          }],
           detail: { acceptedCallId: reused.callId },
-        }, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
+        })), calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
         toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
         logSyntheticRejection(input, 'duplicate_read', call, REJECTION_CODES.duplicateRead,
           `repeats accepted callId ${reused.callId}`);
@@ -1364,12 +1326,7 @@ async function executeToolGenerationAttempt(
   if (nudgedTool !== undefined) {
     const synthesized = emitSynthesizedRejection(input, rejections, {
       toolName: nudgedTool,
-      emptyGeneration: generated.text.trim().length === 0,
-      emptyCode: REJECTION_CODES.emptyGeneration,
-      nonEmptyCode: REJECTION_CODES.missingRequiredToolCall,
-      emptyReason: 'The reply carried no text and no call.',
-      nonEmptyReason: 'The reply carried no call; its prose is discarded.',
-      hint: `Call ${nudgedTool} now, with its content as arguments.`,
+      code: generated.text.trim().length === 0 ? REJECTION_CODES.emptyGeneration : REJECTION_CODES.missingRequiredToolCall,
       attempted: generated.message,
     }, alreadyRead);
     messages.push(...synthesized);
@@ -1381,12 +1338,8 @@ async function executeToolGenerationAttempt(
   if (emptyOptionalGeneration) {
     const synthesized = emitSynthesizedRejection(input, rejections, {
       toolName: 'lineage_answer',
-      emptyGeneration: true,
-      emptyCode: REJECTION_CODES.emptyGeneration,
-      nonEmptyCode: REJECTION_CODES.emptyGeneration,
-      emptyReason: 'The reply carried no text and no call.',
-      nonEmptyReason: 'The reply carried no text and no call.',
-      hint: 'Answer the user in plain text, or call a tool if more evidence is needed.',
+      code: REJECTION_CODES.emptyGeneration,
+      variant: 'answer',
       attempted: generated.message,
     }, alreadyRead);
     messages.push(...synthesized);

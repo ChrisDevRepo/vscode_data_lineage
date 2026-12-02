@@ -18,9 +18,9 @@ export class StructuredOutputError extends Error {
   constructor(
     public readonly reason: string,
     /** Stable classification used by graph retry policy. */
-    public readonly code: StructuredOutputErrorCode = REJECTION_CODES.invalidStructuredOutput,
-    /** Schema-derived repair instruction; absent when the failure has no field-level repair. */
-    public readonly hint?: string,
+    public readonly code: StructuredOutputErrorCode,
+    /** Repair instruction: the schema-derived one, else the fixed correction of the code. */
+    public readonly hint: string,
   ) {
     super(`Structured output was rejected: ${reason}.`);
     this.name = 'StructuredOutputError';

@@ -17,6 +17,8 @@ import type {
   ValidGeneratedToolCall,
 } from '../../src/ai/model/modelPort';
 import { StructuredOutputError } from '../../src/ai/providers/structuredOutput';
+import { REJECTION_CODES } from '../../src/ai/support/rejectionCodes';
+import { ISSUES } from '../../src/ai/support/toolErrorEnvelope';
 import { calibrateTurnBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
 import { countTokens } from '../../src/ai/support/tokenCount';
 import { errorToolTurnResult, messageContentToText, ModelPortError, modelToolCallMessage } from '../../src/ai/model/modelPort';
@@ -112,6 +114,8 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
     if (!parsed.success) {
       throw new StructuredOutputError(
         `scripted structured reply failed schema: ${parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`,
+        REJECTION_CODES.invalidStructuredOutput,
+        ISSUES[REJECTION_CODES.invalidStructuredOutput].correction,
       );
     }
     return parsed.data;
@@ -166,9 +170,9 @@ export function invalidCall(
   toolName: string,
   code: InvalidGeneratedToolCall['code'],
   reason: string,
+  hint: string,
   issuePaths?: readonly string[],
   input?: unknown,
-  hint?: string,
 ): InvalidGeneratedToolCall {
   return {
     valid: false,
@@ -176,9 +180,9 @@ export function invalidCall(
     toolName,
     code,
     reason,
+    hint,
     ...(issuePaths ? { issuePaths } : {}),
     ...(input !== undefined ? { input } : {}),
-    ...(hint !== undefined ? { hint } : {}),
   };
 }
 

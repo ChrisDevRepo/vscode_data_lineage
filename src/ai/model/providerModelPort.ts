@@ -3,6 +3,7 @@ import { AIMessage, AIMessageChunk, SystemMessage, ToolMessage, type BaseMessage
 import {
   type CompleteTextInput,
   type GeneratedToolCall,
+  type InvalidGeneratedToolCall,
   type GenerateStructuredInput,
   type ModelPort,
   type ModelIdentity,
@@ -46,8 +47,9 @@ import {
   STRUCTURED_OUTPUT_TOOL,
   STRUCTURED_OUTPUT_TOOL_DESCRIPTION,
   StructuredOutputError,
+  type StructuredOutputErrorCode,
 } from '../providers/structuredOutput';
-import { structuredRejectReason } from '../support/toolErrorEnvelope';
+import { makeRejection, structuredFault, type Fault } from '../support/toolErrorEnvelope';
 
 /** One tool offered on a generation, in the OpenAI function form every chat model takes. */
 export interface ChatTool {
@@ -224,23 +226,9 @@ export class ProviderModelPort implements ModelPort {
         const definition = definitionsByName.get(toolName);
         let call: GeneratedToolCall;
         if (duplicate) {
-          call = {
-            valid: false,
-            callId,
-            toolName,
-            input: args,
-            code: REJECTION_CODES.duplicateCallId,
-            reason: 'The provider repeated a tool call identifier.',
-          };
+          call = rejectedCall(REJECTION_CODES.duplicateCallId, callId, toolName, args);
         } else if (!definition) {
-          call = {
-            valid: false,
-            callId,
-            toolName,
-            input: args,
-            code: REJECTION_CODES.unknownTool,
-            reason: 'Tool is not available in this phase.',
-          };
+          call = rejectedCall(REJECTION_CODES.unknownTool, callId, toolName, args);
         } else {
           const decodedArgs = this.decodeStringifiedArguments(toolName, args, toModelJsonSchema(definition.inputSchema));
           call = { valid: true, callId, toolName, input: decodedArgs };
@@ -307,16 +295,12 @@ export class ProviderModelPort implements ModelPort {
     const emptyRequiredPayload = calls.length === 1
       && isEmptyRecord(calls[0].args);
     if (emptyRequiredPayload) {
-      throw new StructuredOutputError(
-        `${STRUCTURED_OUTPUT_TOOL} arguments were empty`,
-        REJECTION_CODES.emptyStructuredOutput,
-      );
+      throw structuredError({ code: REJECTION_CODES.emptyStructuredOutput });
     }
     if (calls.length > 1) {
-      throw new StructuredOutputError(`multiple ${STRUCTURED_OUTPUT_TOOL} tool calls`);
+      throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: 'multiple' });
     }
-    const { reason, hint } = structuredRejectReason(calls.length === 1, parsed?.error, decoded, input.schema);
-    throw new StructuredOutputError(reason, REJECTION_CODES.invalidStructuredOutput, hint);
+    throw structuredError(structuredFault(parsed?.error, decoded, input.schema));
   }
 
   /** Decodes JSON-string array/object arguments against the tool's schema and logs each decode. */
@@ -674,6 +658,18 @@ interface IdentifiedToolCall {
   readonly id: string;
   readonly name: string;
   readonly args: unknown;
+}
+
+/** A provider call rejected before dispatch: the reason and repair its code's row states. */
+function rejectedCall(code: InvalidGeneratedToolCall['code'], callId: string, toolName: string, input: unknown): InvalidGeneratedToolCall {
+  const { reason, hint } = makeRejection({ code, faults: [{ code }] });
+  return { valid: false, callId, toolName, input, code, reason, hint: hint! };
+}
+
+/** The failure of a structured-output generation: the reason and repair its fault's row states. */
+function structuredError(fault: Fault & { readonly code: StructuredOutputErrorCode }): StructuredOutputError {
+  const { reason, hint } = makeRejection({ code: fault.code, faults: [fault] });
+  return new StructuredOutputError(reason, fault.code, hint!);
 }
 
 function hasCallId(call: { readonly id?: string }): call is IdentifiedToolCall {

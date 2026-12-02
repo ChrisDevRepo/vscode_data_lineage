@@ -39,7 +39,7 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
 import { toEngineLog } from '../support/engineLog';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { ENTRY_DETECTION_HINT, renderStructuredCorrection } from '../support/toolErrorEnvelope';
+import { renderStructuredCorrection } from '../support/toolErrorEnvelope';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { buildNodeMap } from '../support/graphUtils';
@@ -658,7 +658,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       if (providerCalls < 1) {
         throw new Error('Structured-generation model-port contract violated: rejected output recorded no provider call.');
       }
-      const entryDetectionHint = error.hint ?? ENTRY_DETECTION_HINT;
       const nextAttempt = recordToolAttempt(priorAttempt, {
         stop: 'continue',
         providerCalls,
@@ -668,10 +667,10 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
           toolName: 'entry_detection',
           code: error.code,
           reason: error.reason,
-          hint: entryDetectionHint,
+          hint: error.hint,
         }],
         messages: [
-          modelUserMessage(renderStructuredCorrection(error.reason, entryDetectionHint)),
+          modelUserMessage(renderStructuredCorrection(error.reason, error.hint)),
         ],
       });
       deps.logger?.debug(

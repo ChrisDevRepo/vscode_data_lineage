@@ -5,29 +5,30 @@
  * carrying the notation. A closing tag counts only where an argument or the call ends there, so the
  * same tag inside quoted XML is ordinary text.
  */
-import { jsonPointer, notationHint } from './toolErrorEnvelope';
+import { REJECTION_CODES } from './rejectionCodes';
+import { makeRejection, type TextFault } from './toolErrorEnvelope';
 
 /**
  * One provider's tool-call notation inside a text: the start of a named argument or call, the end of
  * a call, or the end of an argument followed by one of those or by the end of the text; with the
- * argument name it attaches and the rule stated in the rejection.
+ * argument name it attaches and the markers stated in the rejection.
  */
 interface Notation {
   readonly pattern: RegExp;
   readonly attached: RegExp;
-  readonly rule: string;
+  readonly markers: string;
 }
 
 const NOTATIONS: readonly Notation[] = [
   {
     pattern: /<parameter\s+name="[A-Za-z_]\w*"\s*>|<invoke\s+name="[^"]*"\s*>|<\/invoke>|<\/parameter>(?=\s*(?:<parameter\s+name="|<\/invoke>|$))/,
     attached: /<parameter\s+name="([A-Za-z_]\w*)"\s*>/,
-    rule: 'contains tool-call notation (`<parameter name=…>`, `</parameter>`, `<invoke name=…>`, `</invoke>`); a field holds its own value only.',
+    markers: '`<parameter name=…>`, `</parameter>`, `<invoke name=…>`, `</invoke>`',
   },
   {
     pattern: /<arg_key>[A-Za-z_]\w*<\/arg_key>|<\/arg_key>(?=\s*<arg_value>)|<\/arg_value>(?=\s*(?:<arg_key>|<\/tool_call>|$))/,
     attached: /<arg_key>([A-Za-z_]\w*)<\/arg_key>/,
-    rule: 'contains tool-call notation (`<arg_key>`, `</arg_key>`, `<arg_value>`, `</arg_value>`); a field holds its own value only.',
+    markers: '`<arg_key>`, `</arg_key>`, `<arg_value>`, `</arg_value>`',
   },
 ];
 
@@ -44,29 +45,36 @@ export interface ToolCallNotationFault {
   readonly hint: string;
 }
 
-/** One argument name or text value that carries notation, with the notation it carries. */
-export interface Found {
-  readonly path: readonly PropertyKey[];
-  readonly text: string;
-  readonly notation: Notation;
-  /** The notation sits in the argument name at `path`, not in its value. */
-  readonly inKey: boolean;
-}
-
 function notationIn(text: string): Notation | undefined {
   return NOTATIONS.find(notation => notation.pattern.test(text));
 }
 
-function collect(value: unknown, path: readonly PropertyKey[], found: Found[]): void {
+/**
+ * The fault of one argument name (`inKey`) or text value that carries notation: a value's repair
+ * names the argument attached after its text, if any.
+ */
+function notationFault(path: readonly PropertyKey[], text: string, notation: Notation, inKey: boolean): TextFault {
+  const attached = inKey || text.slice(0, notation.pattern.exec(text)!.index).trim() === '' ? undefined : notation.attached.exec(text)?.[1];
+  return {
+    code: REJECTION_CODES.toolCallNotation,
+    variant: inKey ? 'key' : attached ? 'attached' : 'value',
+    path,
+    facts: { markers: notation.markers },
+    typed: false,
+    ...(attached ? { echo: { attached } } : {}),
+  };
+}
+
+function collect(value: unknown, path: readonly PropertyKey[], found: TextFault[]): void {
   if (typeof value === 'string') {
     const notation = notationIn(value);
-    if (notation) found.push({ path, text: value, notation, inKey: false });
+    if (notation) found.push(notationFault(path, value, notation, false));
   } else if (Array.isArray(value)) {
     value.forEach((item, index) => collect(item, [...path, index], found));
   } else if (value !== null && typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) {
       const notation = notationIn(key);
-      if (notation) found.push({ path: [...path, key], text: key, notation, inKey: true });
+      if (notation) found.push(notationFault([...path, key], key, notation, true));
       else collect(item, [...path, key], found);
     }
   }
@@ -77,12 +85,9 @@ function collect(value: unknown, path: readonly PropertyKey[], found: Found[]): 
  * JSON-text decode) for tool-call notation; returns the rejection content naming each offending path, or `null`.
  */
 export function toolCallNotationFault(input: unknown): ToolCallNotationFault | null {
-  const found: Found[] = [];
+  const found: TextFault[] = [];
   collect(input, [], found);
   if (found.length === 0) return null;
-  return {
-    issuePaths: found.map(item => item.path.join('.')),
-    reason: found.map(item => `${jsonPointer(item.path)}: ${item.notation.rule}`).join('\n'),
-    hint: notationHint(found),
-  };
+  const { reason, hint } = makeRejection({ code: REJECTION_CODES.toolCallNotation, faults: found, hintGroup: 'each' });
+  return { issuePaths: found.map(fault => (fault.path ?? []).join('.')), reason, hint: hint! };
 }

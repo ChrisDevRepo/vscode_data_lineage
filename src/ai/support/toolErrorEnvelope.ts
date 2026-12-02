@@ -15,7 +15,6 @@ import { quoteIds } from './text';
 import { STRUCTURED_OUTPUT_TOOL } from '../providers/structuredOutput';
 import type { FatalRoute } from '../sm/smRouteValidation';
 import type { InvalidRouteKind } from '../sm/smTypes';
-import type { Found } from './toolCallNotation';
 
 const ISSUE_CATEGORIES = ['shape', 'required', 'reference', 'value', 'protocol', 'stage'] as const;
 type IssueCategory = (typeof ISSUE_CATEGORIES)[number];
@@ -105,6 +104,14 @@ const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "",
 /** The fallback hint of a discovery read over its budget, served where the rejection carries none. */
 export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
 
+/** The wordings of the model-port and ring rows several rows share. */
+const OFFERED_TOOLS = 'Call one of the offered tools.';
+/** The entry-detection repair of a structured-output rejection that states none of its own. */
+const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
+const NO_REPLY: FaultTemplate = () => 'The reply carried no text and no call.';
+const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with its content as arguments.`;
+const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
+
 /** The sections exit of a column fault, shared by its table rows. */
 const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
 
@@ -166,7 +173,7 @@ export const ISSUES = {
   [REJECTION_CODES.offPolicy]: {
     category: 'stage',
     label: 'tool not offered in this step',
-    correction: 'Call one of the offered tools.',
+    correction: OFFERED_TOOLS,
     texts: { default: { reason: (_p, _f, e) => `Tool ${e.tool} is not offered in this step.` } },
   },
   [REJECTION_CODES.alreadyStarted]: {
@@ -178,15 +185,26 @@ export const ISSUES = {
     category: 'protocol',
     label: 'call id already used in this reply',
     correction: 'Use a new, unique call id for this tool call.',
+    texts: { default: { reason: () => 'The provider repeated a tool call identifier.' } },
   },
   [REJECTION_CODES.emptyGeneration]: {
     category: 'stage',
     label: 'reply carried no text and no call',
+    texts: {
+      default: { reason: NO_REPLY, hint: CALL_NOW },
+      answer: { reason: NO_REPLY, hint: () => 'Answer the user in plain text, or call a tool if more evidence is needed.' },
+    },
   },
   [REJECTION_CODES.duplicateRead]: {
     category: 'protocol',
     label: 'read already answered in this step',
     correction: 'Answer from the result already in the conversation, or call a different read.',
+    texts: {
+      default: {
+        reason: (_p, _f, e) => `This call repeats an accepted ${e.tool} call; its result is already in the observations under callId ${e.callId}.`,
+        hint: (_p, _f, e) => (e.held ? `The held result for callId ${e.callId} is an error envelope (${e.heldCode}): ${e.held}` : 'Answer from it, or call a different tool.'),
+      },
+    },
   },
   [REJECTION_CODES.noRunMemory]: {
     category: 'stage',
@@ -415,10 +433,13 @@ export const ISSUES = {
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
     label: 'required call arrived with empty arguments',
+    correction: ENTRY_DETECTION_HINT,
+    texts: { default: { reason: () => `${STRUCTURED_OUTPUT_TOOL} arguments were empty` } },
   },
   [REJECTION_CODES.missingRequiredToolCall]: {
     category: 'stage',
     label: 'reply carried no call of the required tool',
+    texts: { default: { reason: () => 'The reply carried no call; its prose is discarded.', hint: CALL_NOW } },
   },
   [REJECTION_CODES.toolExecutionError]: { ...BACKEND_FAULT, texts: { preview_refused: { reason: () => 'The graph view refused the preview.' } } },
   [REJECTION_CODES.internalError]: { ...BACKEND_FAULT, texts: { default: { reason: (_p, _f, e) => e.message || `Unexpected internal error running ${e.tool}.` } } },
@@ -462,19 +483,37 @@ export const ISSUES = {
   [REJECTION_CODES.toolCallNotation]: {
     category: 'shape',
     label: 'value carries tool-call notation',
+    texts: {
+      key: { reason: NOTATION_REASON, hint: () => 'Send each argument under its own field name, without the notation.' },
+      attached: { reason: NOTATION_REASON, hint: (p, _f, e) => `End \`${p}\` before the notation and send \`${e.attached}\` as its own argument.` },
+      value: { reason: NOTATION_REASON, hint: p => `Send \`${p}\` as its own value only, without the notation.` },
+    },
   },
   [REJECTION_CODES.unknownTool]: {
     category: 'stage',
     label: 'not a tool of this step',
-    correction: 'Call one of the offered tools.',
+    correction: OFFERED_TOOLS,
+    texts: { default: { reason: () => 'Tool is not available in this phase.' } },
   },
   [REJECTION_CODES.invalidStructuredOutput]: {
     category: 'shape',
     label: 'required call missing, repeated or schema-invalid',
+    correction: ENTRY_DETECTION_HINT,
+    texts: {
+      missing: { reason: () => `missing ${STRUCTURED_OUTPUT_TOOL} tool call` },
+      multiple: { reason: () => `multiple ${STRUCTURED_OUTPUT_TOOL} tool calls` },
+      fields: { reason: (_p, _f, e) => `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${e.reason}`, hint: (_p, _f, e) => e.hint },
+    },
   },
   [REJECTION_CODES.extraCallNotEvaluated]: {
     category: 'protocol',
     label: 'not evaluated: one commit call per reply',
+    texts: {
+      default: {
+        reason: (_p, _f, e) => `Not evaluated: a reply carries one ${e.tool} call, and an earlier call in this reply was evaluated.`,
+        hint: (_p, _f, e) => `Send one ${e.tool} call per reply; the evaluated call's result is above.`,
+      },
+    },
   },
   [REJECTION_CODES.missingResultGraph]: {
     category: 'stage',
@@ -505,6 +544,7 @@ export const ISSUES = {
   [REJECTION_CODES.phaseClosed]: {
     category: 'protocol',
     label: 'not executed: an earlier call of this reply closed the step',
+    texts: { default: { reason: () => 'This sibling was not executed because an earlier call in the same provider batch closed the phase.', hint: () => 'Do not retry it.' } },
   },
   [REJECTION_CODES.queryNotAName]: {
     category: 'value',
@@ -516,9 +556,16 @@ export const ISSUES = {
     label: 'query too short to match a name',
     texts: { default: { reason: () => 'The query is empty.', hint: () => `Send a name fragment — any part of an object or column name. ${LIST_SCHEMA_REPAIR}` } },
   },
+  /** Names no tool: the reply can reach any stage. */
   [REJECTION_CODES.resultTooLarge]: {
     category: 'stage',
     label: 'result larger than this step holds',
+    texts: {
+      default: {
+        reason: () => 'This result is larger than the evidence this step can hold, so none of it was stored.',
+        hint: () => 'Narrow the request — fewer levels, one direction, or fewer objects — or answer from what is already held.',
+      },
+    },
   },
   [REJECTION_CODES.unknownColumns]: {
     category: 'reference',
@@ -644,14 +691,14 @@ export type ToolError = z.infer<typeof ToolErrorShape>;
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
 type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
 /** Facts only a text states ({@link routeText}, {@link TextFault}); never an `errors` entry. */
-type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept', string | number | boolean | null>>>;
+type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'tracked' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers', string | number | boolean | null>>>;
 
 type FaultTemplate = (pointer: string, facts: TextFacts, echo: Readonly<Record<string, string>>) => string | undefined;
 /** A row's texts per fault `variant`; `default` serves a fault without one. */
 type FaultTexts = Readonly<Record<string, { readonly reason?: FaultTemplate; readonly hint?: FaultTemplate }>>;
 
 /** One fault, shaped like a Zod 4 issue; `echo` holds a value its row text still repeats. */
-interface Fault {
+export interface Fault {
   readonly code: IssueCode;
   readonly variant?: string;
   readonly path?: readonly PropertyKey[];
@@ -661,7 +708,7 @@ interface Fault {
   readonly typed?: false;
 }
 /** A fault whose text states facts of its own; it is never an `errors` entry. */
-type TextFault = Omit<Fault, 'facts' | 'typed'> & { readonly facts: TextFacts; readonly typed: false };
+export type TextFault = Omit<Fault, 'facts' | 'typed'> & { readonly facts: TextFacts; readonly typed: false };
 
 /** The one rejection shape: what was wrong (`reason`), how to repair it (`hint`), machine facts. */
 export interface ToolRejection {
@@ -808,6 +855,8 @@ const faultText = (fault: Omit<Fault, 'code' | 'facts'> & { readonly code: Issue
 
 /** `pointer: text` per fault, one line per text its pointers share, or the text alone. */
 type ReasonGroup = 'lines' | 'shared' | 'plain';
+/** The hints of the faults, each text once (`distinct`) or one per fault (`each`). */
+type HintGroup = 'distinct' | 'each';
 
 function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]): string {
   const lines: Array<{ text: string; pointers: string[] }> = [];
@@ -836,6 +885,7 @@ export function makeRejection(input: {
   reason?: string;
   hint?: string;
   reasonGroup?: ReasonGroup;
+  hintGroup?: HintGroup;
   detail?: unknown;
   issuePaths?: readonly string[];
   entryIds?: readonly string[];
@@ -852,7 +902,8 @@ export function makeRejection(input: {
   const located = faults.flatMap(fault => (fault.path && fault.typed === false ? [fault.path.join('.')] : []));
   const issuePaths = [...new Set(input.issuePaths ?? [...errors.map(error => error.path), ...located])]
     .filter((path) => ISSUE_PATH_GRAMMAR.test(path));
-  const hints = [...new Set(faults.flatMap(fault => faultText(fault, 'hint') ?? []))];
+  const texts = faults.flatMap(fault => faultText(fault, 'hint') ?? []);
+  const hints = input.hintGroup === 'each' ? texts : [...new Set(texts)];
   const hint = input.hint ?? (hints.length > 0 ? hints.join(' ') : undefined);
   return {
     code,
@@ -2384,21 +2435,6 @@ export function routeDirectives(errors: readonly FatalRoute[]): string[] {
   ].filter(Boolean);
 }
 
-/** Repair sentence for one finding at its JSON Pointer: names the argument attached after a value's text, if any. */
-function repairSentence(path: string, { text, notation, inKey }: Found): string {
-  if (inKey) return 'Send each argument under its own field name, without the notation.';
-  const first = notation.pattern.exec(text)!;
-  const attached = notation.attached.exec(text)?.[1];
-  return attached && text.slice(0, first.index).trim() !== ''
-    ? `End \`${path}\` before the notation and send \`${attached}\` as its own argument.`
-    : `Send \`${path}\` as its own value only, without the notation.`;
-}
-
-/** The notation hint: one repair sentence per finding, at its JSON Pointer. */
-export function notationHint(found: readonly Found[]): string {
-  return found.map(item => repairSentence(jsonPointer(item.path), item)).join(' ');
-}
-
 /** Longest object key quoted whole; a longer key is reported by length alone, never as a prefix. */
 const KEY_ECHO_MAX_CHARS = 120;
 
@@ -2617,33 +2653,25 @@ export function rejectionFromZodError(
 }
 
 /**
- * Builds a concise rejection reason and repair hint for a missing or schema-invalid synthetic tool
- * call. The schema-invalid case goes through {@link rejectionFromZodError}, the sole producer of
- * auto-generated Zod reasons, and its fault lines lead the hint, so the model receives the violated
- * predicate (`"<dottedPath>: <message>"`) and each fault's repair as on the tool path.
+ * The fault of a missing (`error` undefined) or schema-invalid synthetic tool call. The schema-invalid case goes
+ * through {@link rejectionFromZodError}, the sole producer of auto-generated Zod reasons, and its
+ * fault lines lead the hint, so the model receives the violated predicate
+ * (`"<dottedPath>: <message>"`) and each fault's repair as on the tool path.
  *
  * @param input - The parsed payload that failed validation; enables measured-size and type-mismatch
  *   text.
  * @param schema - The schema the payload failed; enables the hints that name what it accepts.
- * @returns Bounded reason for graph retry state; `hint` only for a schema-invalid payload.
  */
-export function structuredRejectReason(
-  callPresent: boolean,
+export function structuredFault(
   error: z.ZodError | undefined,
   input?: unknown,
   schema?: z.ZodType,
-): { reason: string; hint?: string } {
-  if (!callPresent) return { reason: `missing ${STRUCTURED_OUTPUT_TOOL} tool call` };
-  if (!error) return { reason: `invalid ${STRUCTURED_OUTPUT_TOOL} fields: schema mismatch` };
-  const rejection = rejectionFromZodError(error, { code: REJECTION_CODES.invalidStructuredOutput, input, schema });
-  return {
-    reason: `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${rejection.reason}`,
-    hint: [...renderFaults(rejection, () => schema), rejection.hint].filter(Boolean).join('\n'),
-  };
+): Fault & { readonly code: typeof REJECTION_CODES.invalidStructuredOutput } {
+  const code = REJECTION_CODES.invalidStructuredOutput;
+  if (!error) return { code, variant: 'missing' };
+  const rejection = rejectionFromZodError(error, { code, input, schema });
+  return { code, variant: 'fields', echo: { reason: rejection.reason, hint: [...renderFaults(rejection, () => schema), rejection.hint].filter(Boolean).join('\n') } };
 }
-
-/** The entry-detection hint when the structured-output rejection carries none. */
-export const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
 
 /** The correction a rejected entry-detection output is answered with: its reason, then its hint. */
 export function renderStructuredCorrection(reason: string, hint: string): string {

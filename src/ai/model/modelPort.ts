@@ -290,11 +290,8 @@ export interface InvalidGeneratedToolCall {
     | typeof REJECTION_CODES.duplicateCallId;
   /** Human-readable rejection prose returned to the model for repair. */
   readonly reason: string;
-  /**
-   * Repair instruction naming the fix for this rejection, when the producer derived one from the
-   * fault shape. Absent otherwise; the dispatcher then applies its own fixed per-code hint.
-   */
-  readonly hint?: string;
+  /** Repair instruction naming the fix for this rejection: the fault's hint, else its code's fixed correction. */
+  readonly hint: string;
   /** Paths of the offending fields that rejected the input, when known. */
   readonly issuePaths?: readonly string[];
 }
