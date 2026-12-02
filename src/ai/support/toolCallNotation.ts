@@ -5,7 +5,7 @@
  * carrying the notation. A closing tag counts only where an argument or the call ends there, so the
  * same tag inside quoted XML is ordinary text.
  */
-import { jsonPointer } from './toolErrorEnvelope';
+import { jsonPointer, notationHint } from './toolErrorEnvelope';
 
 /**
  * One provider's tool-call notation inside a text: the start of a named argument or call, the end of
@@ -44,22 +44,13 @@ export interface ToolCallNotationFault {
   readonly hint: string;
 }
 
-interface Found {
+/** One argument name or text value that carries notation, with the notation it carries. */
+export interface Found {
   readonly path: readonly PropertyKey[];
   readonly text: string;
   readonly notation: Notation;
   /** The notation sits in the argument name at `path`, not in its value. */
   readonly inKey: boolean;
-}
-
-/** Repair sentence for one finding at its JSON Pointer: names the argument attached after a value's text, if any. */
-function repairSentence(path: string, { text, notation, inKey }: Found): string {
-  if (inKey) return 'Send each argument under its own field name, without the notation.';
-  const first = notation.pattern.exec(text)!;
-  const attached = notation.attached.exec(text)?.[1];
-  return attached && text.slice(0, first.index).trim() !== ''
-    ? `End \`${path}\` before the notation and send \`${attached}\` as its own argument.`
-    : `Send \`${path}\` as its own value only, without the notation.`;
 }
 
 function notationIn(text: string): Notation | undefined {
@@ -92,6 +83,6 @@ export function toolCallNotationFault(input: unknown): ToolCallNotationFault | n
   return {
     issuePaths: found.map(item => item.path.join('.')),
     reason: found.map(item => `${jsonPointer(item.path)}: ${item.notation.rule}`).join('\n'),
-    hint: found.map(item => repairSentence(jsonPointer(item.path), item)).join(' '),
+    hint: notationHint(found),
   };
 }

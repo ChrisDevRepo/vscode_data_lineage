@@ -46,8 +46,8 @@ import {
   STRUCTURED_OUTPUT_TOOL,
   STRUCTURED_OUTPUT_TOOL_DESCRIPTION,
   StructuredOutputError,
-  structuredRejectReason,
 } from '../providers/structuredOutput';
+import { structuredRejectReason } from '../support/toolErrorEnvelope';
 
 /** One tool offered on a generation, in the OpenAI function form every chat model takes. */
 export interface ChatTool {

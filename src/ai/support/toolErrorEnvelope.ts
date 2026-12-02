@@ -11,6 +11,11 @@ import { schemaBranches, toModelJsonSchema, type JsonSchemaShape } from '../tool
 import { locateJsonTextFault, parseJson } from './inputNormalization';
 import { REJECTION_CODES } from './rejectionCodes';
 import { sectionField } from '../session/classification';
+import { quoteIds } from './text';
+import { STRUCTURED_OUTPUT_TOOL } from '../providers/structuredOutput';
+import type { FatalRoute } from '../sm/smRouteValidation';
+import type { InvalidRouteKind } from '../sm/smTypes';
+import type { Found } from './toolCallNotation';
 
 const ISSUE_CATEGORIES = ['shape', 'required', 'reference', 'value', 'protocol', 'stage'] as const;
 type IssueCategory = (typeof ISSUE_CATEGORIES)[number];
@@ -747,6 +752,7 @@ function levelFaults(rejection: ToolRejection): LevelFault[] {
  * The faults of a rejection by class (feedback 3): `facts` (the loaded model decides:
  * the exit) and `constraints` (the served schema or the check's own rule decides: steps and an
  * example).
+ * @internal
  */
 export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; constraints: LevelFault[] } {
   const faults = levelFaults(rejection);
@@ -812,6 +818,7 @@ function describedBy(served: z.ZodType | undefined, segments: readonly PropertyK
  * @param schema - The tool's input schema as served when the rejection renders.
  * @param context - The tool the rejected call named, the tool that ends the step with its served
  *   schema and the tools the step offers.
+ * @internal
  */
 export function renderFeedbackFacts(
   rejection: ToolRejection,
@@ -922,7 +929,7 @@ function factReaders(detail: unknown, context: FeedbackContext): string[] {
   ];
 }
 
-/** What the feedback levels read beyond the rejection and its tool's schema. */
+/** What the feedback levels read beyond the rejection and its tool's schema. @internal */
 export interface FeedbackContext {
   /** The tool the rejected call named. */
   readonly toolName: string;
@@ -1111,6 +1118,7 @@ function acceptedNodeId(detail: unknown): string | undefined {
  * its own example); an example of free-text placeholders only is not served.
  *
  * @param schema - The tool's input schema as served when the rejection renders.
+ * @internal
  */
 export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined): string[] {
   const served = schema?.();
@@ -1326,6 +1334,7 @@ function isRequiredFact(path: string, root: JsonSchemaShape, schema: (() => z.Zo
  * no exit: its fix is the numbered steps and the example.
  *
  * @param facts - The fact faults of the rejection ({@link faultClasses}); none gives no exit.
+ * @internal
  */
 export function renderFeedbackExit(
   facts: readonly LevelFault[],
@@ -1374,6 +1383,7 @@ export function renderFeedbackExit(
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  * @param stated - The text the earlier levels hold; a step it already states is not repeated.
+ * @internal
  */
 export function renderFeedbackSteps(
   rejection: ToolRejection,
@@ -1413,13 +1423,210 @@ export function renderFeedbackSteps(
   return [...merged].map(([key, steps], index) => `${index + 1}. ${steps.length > 1 ? key : steps[0]}`);
 }
 
+/**
+ * The held `lineage_present_result` repair draft as the model sees it on a present_result
+ * rejection: the labels a resend keys on.
+ */
+export interface HeldDraftRepairContent {
+  readonly sections: ReadonlyArray<{ readonly label: string }>;
+}
+
+/** The call a rejection answers, as {@link renderRejection} renders it. */
+export interface RejectedCall {
+  readonly toolName: string;
+  /** The tool's input schema as served when the rejection renders. */
+  readonly schema?: () => z.ZodType | undefined;
+  /** The tool that ends the step, with its served schema. */
+  readonly terminal?: FeedbackContext['terminal'];
+  /** The names of the tools the step offers. */
+  readonly offered?: FeedbackContext['offered'];
+  /** Offered tool names whose default zero-arg read observation is already visible in context. */
+  readonly alreadyRead?: FeedbackContext['alreadyRead'];
+  /** The tools whose accepted call ends the step. */
+  readonly stepEnding: ReadonlySet<string>;
+  /** The reply made no call: `toolName` is the tool it should have called, so every offered tool is listed. */
+  readonly noCall?: true;
+}
+
+/**
+ * The model-facing content of one rejection as plain text, by feedback level. Level 1:
+ * the reason (one line per error of a multi-error validation), its fault lines
+ * ({@link renderFaults}), its hint, when a `present_result` repair draft is held its section
+ * labels, and the resend rule ({@link resendRule}). Level 2 adds the facts level 1 lacked, never a
+ * line it already holds: verified column inventories, the ids a check accepts, the facts of the
+ * faults ({@link renderFeedbackFacts}: values, home, shape, meaning) and the move of a located
+ * fault. Level 3 depends on the fault: a constraint fault (the served schema decides) adds an
+ * example ({@link renderFeedbackExample}) and the numbered steps ({@link renderFeedbackSteps}); a
+ * fact fault (the loaded model decides) adds the exit ({@link renderFeedbackExit}): the items to
+ * leave out and where to record them. Code, issue paths and detail stay on the paired
+ * `ToolMessage.artifact`.
+ *
+ * @param level - The feedback level, 1 to 3, `toolAttempt.ts` counts.
+ * @param previousReply - The rejections the previous reply drew.
+ * @param unsent - Fields the retry sends beyond the issue paths (see `correction.unsent`).
+ */
+export function renderRejection(rejection: ToolRejection, call: RejectedCall, level: number, previousReply: readonly PriorRejection[] = [], unsent: readonly string[] = []): string {
+  const held = rejection.detail && typeof rejection.detail === 'object'
+    ? (rejection.detail as { held_draft?: HeldDraftRepairContent }).held_draft
+    : undefined;
+  const failed = call.schema ? fieldsToCorrect(rejection.issuePaths ?? [], call.schema, unsent) : [];
+  // A held report draft states its own keyed resend rule for its lists.
+  const wholeList = held ? undefined : wholeListClause(rejection.issuePaths ?? [], failed, call.schema);
+  const heldLabels = held?.sections.map(({ label }) => `"${label}"`).join(', ');
+  const faults = [rejection.reason, ...renderFaults(rejection, call.schema)];
+  const after = [...(heldLabels ? [`Held sections: ${heldLabels}.`] : []), ...resendRule(failed, rejection.held ?? [], held !== undefined, wholeList, call.schema)];
+  const hint = rejection.hint ? [rejection.hint] : [];
+  if (level === 1) return [...faults, ...hint, ...after].join('\n');
+  const stated = [...faults, ...hint, ...after].join('\n');
+  const added = (lines: readonly string[]) => lines.filter(line => !stated.includes(line));
+  // The tools to call instead: a rejected call's tool is not among them; a reply with no call rejected none.
+  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
+  const second = [
+    ...faults,
+    ...added(checkFacts(rejection.detail)),
+    ...hint,
+    ...added(renderFeedbackFacts(rejection, call.schema, context)),
+    ...after,
+    ...added(faultMoveLine(call.toolName, rejection, previousReply)),
+  ];
+  if (level === 2) return second.join('\n');
+  const before = second.join('\n');
+  return [
+    ...second,
+    ...added(renderFeedbackExample(rejection, call.schema)),
+    ...renderFeedbackSteps(rejection, call.schema, context, before),
+    ...renderFeedbackExit(faultClasses(rejection).facts, call.schema, context),
+  ].join('\n');
+}
+
+/**
+ * The facts a failed check holds as data: the actual columns of an object, the ids the check
+ * accepts at a path (`available_routes`), or the current result graph's accepted node ids.
+ */
+function checkFacts(detail: unknown): string[] {
+  type CheckFault = { id?: string; path?: string; actual_columns?: string[]; available_routes?: string[]; routes_omitted?: number };
+  const more = (omitted: number | undefined): string => (omitted ? ` and ${omitted} more` : '');
+  const factItems = Array.isArray(detail)
+    ? detail
+    : detail && typeof detail === 'object' && Array.isArray((detail as { checks?: unknown[] }).checks)
+      ? (detail as { checks: unknown[] }).checks
+      : undefined;
+  const columnFacts: string[] = [];
+  // Fields that accept the same ids share one line: `/a/0, /b/0 take one of "x".`
+  const accepted = new Map<string, string[]>();
+  for (const entry of factItems ?? []) {
+    const { id, path, actual_columns: columns, available_routes: routes, routes_omitted: omitted } = (entry ?? {}) as CheckFault;
+    if (columns) columnFacts.push(`Actual columns of ${id}: ${columns.join(', ') || '(none)'}.`);
+    if (routes && path) {
+      const list = routes.length > 0 ? `one of ${quoteIds(routes)}${more(omitted)}` : 'no id: no neighbor of the focus is open to it';
+      accepted.set(list, [...(accepted.get(list) ?? []), jsonPointer(path.split('.'))]);
+    }
+  }
+  const facts = [...columnFacts, ...[...accepted].map(([list, pointers]) => `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list}.`)];
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+    const paths = (detail as { paths?: Array<{ accepted_node_ids?: string[]; accepted_omitted?: number }> }).paths;
+    const entry = Array.isArray(paths) ? paths.find(item => Array.isArray(item?.accepted_node_ids)) : undefined;
+    if (entry?.accepted_node_ids) return [...facts, `Accepted ids (current result graph): ${quoteIds(entry.accepted_node_ids)}${more(entry.accepted_omitted)}.`];
+  }
+  return facts;
+}
+
+/**
+ * The fields to correct: the top-level field of each failed path the served schema has, and the
+ * `unsent` fields the retry sends too, by JSON Pointer. A key the schema lacks is no field to send.
+ */
+function fieldsToCorrect(issuePaths: readonly string[], schema: () => z.ZodType | undefined, unsent: readonly string[]): string[] {
+  return [...new Set([...issuePaths.map(path => path.split('.')[0]).filter(field => isServedField(schema, field)), ...unsent])]
+    .map(field => jsonPointer([field]));
+}
+
+/**
+ * The resend rule's clause for a failed list without a keyed resend rule, by the fault kind: a
+ * fault at an entry of the list leaves the unflagged entries to be sent as first sent; a fault of
+ * the list itself replaces every entry. The clause of a call with no failed list is `undefined`.
+ * @internal
+ */
+export const WHOLE_LIST_RESEND = {
+  entry: 'a failed list is sent whole, the unflagged entries as first sent',
+  list: 'a failed list is sent whole, every entry corrected',
+} as const;
+
+/** The whole-list clause of the failed lists, `undefined` when no failed field is a served list. */
+function wholeListClause(issuePaths: readonly string[], failed: readonly string[], schema: (() => z.ZodType | undefined) | undefined): string | undefined {
+  if (!schema) return undefined;
+  const lists = failed.filter(pointer => isServedList(schema, pointer.slice(1)));
+  if (lists.length === 0) return undefined;
+  const atEntry = lists.some(pointer => issuePaths.some(path => path.startsWith(`${pointer.slice(1)}.`)));
+  return atEntry ? WHOLE_LIST_RESEND.entry : WHOLE_LIST_RESEND.list;
+}
+
+/**
+ * Opening of the resend rule when nothing is held, so the retry is the full call.
+ * @internal
+ */
+export const NOTHING_HELD = 'Nothing is held';
+
+/**
+ * The resend rule by JSON Pointer, from the held state only: with no held field and no held report
+ * draft, the full call is resent with every field the served retry schema requires (this call's
+ * failed ones first, the fault lines state their correction); otherwise the fields the served
+ * retry schema requires are required, this call's failed ones first (a list served without
+ * `minItems` may be resent empty), and the held ones (a held draft's restored fields) may be
+ * omitted or resent. A failed list without a keyed resend rule is resent whole: one sentence with
+ * the rest of the rule.
+ */
+function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined): string[] {
+  if (held.length === 0 && !heldDraft) {
+    if (failed.length === 0) return [];
+    const required = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : [];
+    const fields = [...failed, ...required.filter(pointer => !failed.includes(pointer))];
+    return [`${NOTHING_HELD}: resend the full call with ${fields.join(', ')}${wholeList ? `; ${wholeList}` : ''}.`];
+  }
+  const kept = held.filter(pointer => !failed.includes(pointer));
+  const served = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : failed;
+  const required = [...failed.filter(pointer => served.includes(pointer)), ...served.filter(pointer => !failed.includes(pointer))];
+  const empty = schema ? required.filter(pointer => acceptsEmptyList(schema, pointer.slice(1))) : [];
+  const clauses = [
+    ...(required.length > 0 ? [`required fields: ${required.join(', ')}`] : []),
+    ...(empty.length > 0 ? [`an empty list [] is a valid resend for ${empty.join(', ')}`] : []),
+    ...(kept.length > 0 ? [`held fields may be omitted or resent: ${kept.join(', ')}`] : []),
+    ...(wholeList ? [wholeList] : []),
+  ].join('; ');
+  return clauses ? [`${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`] : [];
+}
+
+/** The character position a located parse fault names in its reason. */
+const FAULT_POSITION = /at character (\d+) of \d+/;
+
+/** A rejection of the previous reply, as {@link faultMoveLine} compares it. */
+type PriorRejection = Pick<ToolRejection, 'code' | 'reason' | 'issuePaths'> & { readonly toolName: string; readonly issueCodes?: readonly string[] };
+
+/** The sorted issue codes of a rejection's faults. */
+export const issueCodes = (errors: readonly ToolError[]): string[] => [...new Set(errors.map(({ code }) => code))].sort();
+
+/**
+ * What the last feedback adds when the reply drew the fault of the one before it (same tool, code,
+ * paths and issue codes) and that located fault (one that names a character position) changed
+ * place: the move. Any other fault adds nothing.
+ */
+function faultMoveLine(toolName: string, rejection: ToolRejection, previousReply: readonly PriorRejection[]): string[] {
+  const key = (values?: readonly string[]) => [...(values ?? [])].sort().join(',');
+  const codes = issueCodes(rejection.errors ?? []);
+  const previous = previousReply.find(prior =>
+    prior.toolName === toolName && prior.code === rejection.code && key(prior.issuePaths) === key(rejection.issuePaths)
+    && key(prior.issueCodes) === key(codes));
+  const before = previous && FAULT_POSITION.exec(previous.reason);
+  const now = FAULT_POSITION.exec(rejection.reason);
+  return before && now && before[1] !== now[1] ? [`The fault moved from character ${before[1]} to character ${now[1]}.`] : [];
+}
+
 /** A pointer with every list index written as an asterisk, so entries of one list read as one field. */
 function wildcardIndexes(pointer: string): string {
   return pointer.replace(/\/\d+(?=\/|$)/g, '/*');
 }
 
 /** Whether the served schema's field `field` is a list. */
-export function isServedList(schema: () => z.ZodType | undefined, field: string): boolean {
+function isServedList(schema: () => z.ZodType | undefined, field: string): boolean {
   const node = jsonSchemaNodeAt(schema(), [field]);
   return node !== undefined && listBranch(node) !== undefined;
 }
@@ -1660,7 +1867,7 @@ export function unsentRequiredFields(schema: () => z.ZodType | undefined, input:
 }
 
 /** Whether the served top-level `field` is a list with no `minItems`: `[]` is a valid value. */
-export function acceptsEmptyList(schema: () => z.ZodType | undefined, field: string): boolean {
+function acceptsEmptyList(schema: () => z.ZodType | undefined, field: string): boolean {
   const node = jsonSchemaNodeAt(schema(), [field]);
   const list = node && listBranch(node);
   return list !== undefined && !list.minItems;
@@ -1863,6 +2070,71 @@ function issueOwnedRepairHint(error: z.ZodError): string | undefined {
     if (!hints.includes(hint)) hints.push(hint);
   }
   return hints.length > 0 ? hints.join(' ') : undefined;
+}
+
+/**
+ * Per-kind corrective order, keyed by the fatal kinds so a new kind is a compile error.
+ * Each is a self-contained **verb-led imperative**, positive, with the legitimate alternative built
+ * in so the model never guesses the nearest match; used for the content-error hint. A kind with its
+ * own registry code or fault row states that row's table correction. The offending value is stated in the
+ * rejection reason; column inventories stay machine-only until the final rejection.
+ * @internal
+ */
+export const ROUTE_REJECTION_DIRECTIVE: Record<FatalRoute['kind'], string> = {
+  bad_out_col: ISSUES[REJECTION_CODES.outColNotOnNode].correction,
+  untracked_out_col: ISSUES[REJECTION_CODES.outColNotTracked].correction,
+  bad_contributor_col: ISSUES[REJECTION_CODES.contributorColNotOnSource].correction,
+  self_loop_column: ISSUES[REJECTION_CODES.columnSelfLoop].correction,
+  bad_return_target: ISSUES.bad_return_target.correction,
+  bad_caller_context: ISSUES.bad_caller_context.correction,
+  bad_writes_to_target: ISSUES[REJECTION_CODES.writesToNamesReader].correction,
+  pruned_contributor: ISSUES[REJECTION_CODES.prunedContributor].correction,
+  column_out_of_scope: ISSUES[REJECTION_CODES.columnOutOfScope].correction,
+  prune_absent: ISSUES.prune_absent.correction,
+  question_not_neighbor: ISSUES.question_not_neighbor.correction,
+  prune_question_conflict: ISSUES.prune_question_conflict.correction,
+  prune_column_conflict: ISSUES.prune_column_conflict.correction,
+  question_closed: ISSUES.question_closed.correction,
+};
+
+/**
+ * Repair order for an `untracked_out_col` whose reason names detached links (path
+ * `.upstream_columns`).
+ */
+const DETACHED_LINK_DIRECTIVE =
+  'Attach each named tuple to a tracked column, or leave its entry out of /column_flow (send [] when none remains); do not invent a write.';
+
+/** Served kinds whose directive removes a list entry; the retry resends that failed list. */
+const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absent', 'question_not_neighbor', 'prune_question_conflict', 'prune_column_conflict']);
+
+/** How a removal directive's list is sent once it has no entries left. */
+const EMPTIED_LIST_DIRECTIVE = 'Send a list left with no entries as [].';
+
+/** The verb-led corrective order of each distinct failure kind. */
+export function routeDirectives(errors: readonly FatalRoute[]): string[] {
+  const kinds = [...new Set(errors.map(e => e.kind))];
+  return [
+    ...kinds.filter(kind => kind !== 'untracked_out_col'
+      || errors.some(error => error.kind === kind && error.path?.endsWith('.out_col')))
+      .map(kind => ROUTE_REJECTION_DIRECTIVE[kind]),
+    errors.some(error => error.kind === 'untracked_out_col' && error.path?.endsWith('.upstream_columns')) ? DETACHED_LINK_DIRECTIVE : '',
+    kinds.some(kind => ENTRY_REMOVAL_KINDS.has(kind)) ? EMPTIED_LIST_DIRECTIVE : '',
+  ].filter(Boolean);
+}
+
+/** Repair sentence for one finding at its JSON Pointer: names the argument attached after a value's text, if any. */
+function repairSentence(path: string, { text, notation, inKey }: Found): string {
+  if (inKey) return 'Send each argument under its own field name, without the notation.';
+  const first = notation.pattern.exec(text)!;
+  const attached = notation.attached.exec(text)?.[1];
+  return attached && text.slice(0, first.index).trim() !== ''
+    ? `End \`${path}\` before the notation and send \`${attached}\` as its own argument.`
+    : `Send \`${path}\` as its own value only, without the notation.`;
+}
+
+/** The notation hint: one repair sentence per finding, at its JSON Pointer. */
+export function notationHint(found: readonly Found[]): string {
+  return found.map(item => repairSentence(jsonPointer(item.path), item)).join(' ');
 }
 
 /** Longest object key quoted whole; a longer key is reported by length alone, never as a prefix. */
@@ -2080,4 +2352,38 @@ export function rejectionFromZodError(
     issuePaths,
     errors,
   });
+}
+
+/**
+ * Builds a concise rejection reason and repair hint for a missing or schema-invalid synthetic tool
+ * call. The schema-invalid case goes through {@link rejectionFromZodError}, the sole producer of
+ * auto-generated Zod reasons, and its fault lines lead the hint, so the model receives the violated
+ * predicate (`"<dottedPath>: <message>"`) and each fault's repair as on the tool path.
+ *
+ * @param input - The parsed payload that failed validation; enables measured-size and type-mismatch
+ *   text.
+ * @param schema - The schema the payload failed; enables the hints that name what it accepts.
+ * @returns Bounded reason for graph retry state; `hint` only for a schema-invalid payload.
+ */
+export function structuredRejectReason(
+  callPresent: boolean,
+  error: z.ZodError | undefined,
+  input?: unknown,
+  schema?: z.ZodType,
+): { reason: string; hint?: string } {
+  if (!callPresent) return { reason: `missing ${STRUCTURED_OUTPUT_TOOL} tool call` };
+  if (!error) return { reason: `invalid ${STRUCTURED_OUTPUT_TOOL} fields: schema mismatch` };
+  const rejection = rejectionFromZodError(error, { code: REJECTION_CODES.invalidStructuredOutput, input, schema });
+  return {
+    reason: `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${rejection.reason}`,
+    hint: [...renderFaults(rejection, () => schema), rejection.hint].filter(Boolean).join('\n'),
+  };
+}
+
+/** The entry-detection hint when the structured-output rejection carries none. */
+export const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
+
+/** The correction a rejected entry-detection output is answered with: its reason, then its hint. */
+export function renderStructuredCorrection(reason: string, hint: string): string {
+  return `Correction for entry_detection: ${reason} ${hint}`;
 }

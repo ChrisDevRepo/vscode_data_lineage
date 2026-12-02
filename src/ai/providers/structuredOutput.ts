@@ -1,6 +1,4 @@
-/** Provider-neutral names and corrective messages for forced structured-output calls. */
-import type { z } from 'zod';
-import { rejectionFromZodError, renderFaults } from '../support/toolErrorEnvelope';
+/** Provider-neutral names and the rejection error for forced structured-output calls. */
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
 /** Synthetic tool advertised when a provider lacks native JSON-schema output. */
@@ -27,30 +25,4 @@ export class StructuredOutputError extends Error {
     super(`Structured output was rejected: ${reason}.`);
     this.name = 'StructuredOutputError';
   }
-}
-
-/**
- * Builds a concise rejection reason and repair hint for a missing or schema-invalid synthetic tool
- * call. The schema-invalid case goes through {@link rejectionFromZodError}, the sole producer of
- * auto-generated Zod reasons, and its fault lines lead the hint, so the model receives the violated
- * predicate (`"<dottedPath>: <message>"`) and each fault's repair as on the tool path.
- *
- * @param input - The parsed payload that failed validation; enables measured-size and type-mismatch
- *   text.
- * @param schema - The schema the payload failed; enables the hints that name what it accepts.
- * @returns Bounded reason for graph retry state; `hint` only for a schema-invalid payload.
- */
-export function structuredRejectReason(
-  callPresent: boolean,
-  error: z.ZodError | undefined,
-  input?: unknown,
-  schema?: z.ZodType,
-): { reason: string; hint?: string } {
-  if (!callPresent) return { reason: `missing ${STRUCTURED_OUTPUT_TOOL} tool call` };
-  if (!error) return { reason: `invalid ${STRUCTURED_OUTPUT_TOOL} fields: schema mismatch` };
-  const rejection = rejectionFromZodError(error, { code: REJECTION_CODES.invalidStructuredOutput, input, schema });
-  return {
-    reason: `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${rejection.reason}`,
-    hint: [...renderFaults(rejection, () => schema), rejection.hint].filter(Boolean).join('\n'),
-  };
 }

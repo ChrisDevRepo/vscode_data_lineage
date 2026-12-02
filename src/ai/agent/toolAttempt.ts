@@ -31,7 +31,6 @@ import type { TurnEventSink } from '../runtime/turnEventSink';
 import {
   escapePromptText,
   formatProviderErrorDiagnostic,
-  quoteIds,
   sanitizeProviderErrorDiagnostic,
   type TurnStop,
 } from '../support/text';
@@ -46,20 +45,15 @@ import {
   buildToolExecutionError,
   faultLinePointerPaths,
   ISSUES,
+  issueCodes,
   makeRejection,
   readToolErrorText,
   renderFaults,
-  renderFeedbackExample,
-  faultClasses,
-  renderFeedbackExit,
-  renderFeedbackFacts,
-  renderFeedbackSteps,
+  renderRejection,
   isServedField,
-  isServedList,
-  acceptsEmptyList,
-  type FeedbackContext,
-  jsonPointer,
   unsentRequiredFields,
+  type HeldDraftRepairContent,
+  type RejectedCall,
   type ToolError,
   type ToolRejection,
 } from '../support/toolErrorEnvelope';
@@ -306,14 +300,6 @@ type NotationRejectionHandler = (
 ) => { readonly rejection: ToolRejection; readonly unsent?: readonly string[] } | null;
 
 const SUBMIT_FINDINGS_TOOL = 'lineage_submit_findings';
-
-/**
- * The held `lineage_present_result` repair draft as the model sees it on a present_result
- * rejection: the labels a resend keys on.
- */
-interface HeldDraftRepairContent {
-  readonly sections: ReadonlyArray<{ readonly label: string }>;
-}
 
 /** Provider-neutral ingredients for one graph- or smoke-owned generation and dispatch batch. */
 interface ToolGenerationAttemptInput {
@@ -752,172 +738,6 @@ interface RecordedToolOutcome {
   readonly artifact?: ToolRejection;
 }
 
-/** The call a rejection answers, as {@link rejectionText} renders it. */
-interface RejectedCall {
-  readonly toolName: string;
-  /** The tool's input schema as served when the rejection renders. */
-  readonly schema?: () => z.ZodType | undefined;
-  /** The tool that ends the step, with its served schema. */
-  readonly terminal?: FeedbackContext['terminal'];
-  /** The names of the tools the step offers. */
-  readonly offered?: FeedbackContext['offered'];
-  /** Offered tool names whose default zero-arg read observation is already visible in context. */
-  readonly alreadyRead?: FeedbackContext['alreadyRead'];
-  /** The tools whose accepted call ends the step. */
-  readonly stepEnding: ReadonlySet<string>;
-  /** The reply made no call: `toolName` is the tool it should have called, so every offered tool is listed. */
-  readonly noCall?: true;
-}
-
-/**
- * The model-facing content of one rejection as plain text, by feedback level. Level 1:
- * the reason (one line per error of a multi-error validation), its fault lines
- * ({@link renderFaults}), its hint, when a `present_result` repair draft is held its section
- * labels, and the resend rule ({@link resendRule}). Level 2 adds the facts level 1 lacked, never a
- * line it already holds: verified column inventories, the ids a check accepts, the facts of the
- * faults ({@link renderFeedbackFacts}: values, home, shape, meaning) and the move of a located
- * fault. Level 3 depends on the fault: a constraint fault (the served schema decides) adds an
- * example ({@link renderFeedbackExample}) and the numbered steps ({@link renderFeedbackSteps}); a
- * fact fault (the loaded model decides) adds the exit ({@link renderFeedbackExit}): the items to
- * leave out and where to record them. Code, issue paths and detail stay on the paired
- * `ToolMessage.artifact`.
- *
- * @param unsent - Fields the retry sends beyond the issue paths (see `correction.unsent`).
- */
-function rejectionText(rejection: ToolRejection, call: RejectedCall, priorState?: ToolPhaseAttemptState, unsent: readonly string[] = []): string {
-  const level = priorState ? feedbackLevel(priorState) : 1;
-  const held = rejection.detail && typeof rejection.detail === 'object'
-    ? (rejection.detail as { held_draft?: HeldDraftRepairContent }).held_draft
-    : undefined;
-  const failed = call.schema ? fieldsToCorrect(rejection.issuePaths ?? [], call.schema, unsent) : [];
-  // A held report draft states its own keyed resend rule for its lists.
-  const wholeList = held ? undefined : wholeListClause(rejection.issuePaths ?? [], failed, call.schema);
-  const heldLabels = held?.sections.map(({ label }) => `"${label}"`).join(', ');
-  const faults = [rejection.reason, ...renderFaults(rejection, call.schema)];
-  const after = [...(heldLabels ? [`Held sections: ${heldLabels}.`] : []), ...resendRule(failed, rejection.held ?? [], held !== undefined, wholeList, call.schema)];
-  const hint = rejection.hint ? [rejection.hint] : [];
-  if (level === 1) return [...faults, ...hint, ...after].join('\n');
-  const stated = [...faults, ...hint, ...after].join('\n');
-  const added = (lines: readonly string[]) => lines.filter(line => !stated.includes(line));
-  // The tools to call instead: a rejected call's tool is not among them; a reply with no call rejected none.
-  const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
-  const second = [
-    ...faults,
-    ...added(checkFacts(rejection.detail)),
-    ...hint,
-    ...added(renderFeedbackFacts(rejection, call.schema, context)),
-    ...after,
-    ...added(faultMoveLine(call.toolName, rejection, priorState)),
-  ];
-  if (level === 2) return second.join('\n');
-  const before = second.join('\n');
-  return [
-    ...second,
-    ...added(renderFeedbackExample(rejection, call.schema)),
-    ...renderFeedbackSteps(rejection, call.schema, context, before),
-    ...renderFeedbackExit(faultClasses(rejection).facts, call.schema, context),
-  ].join('\n');
-}
-
-/**
- * The facts a failed check holds as data: the actual columns of an object, the ids the check
- * accepts at a path (`available_routes`), or the current result graph's accepted node ids.
- */
-function checkFacts(detail: unknown): string[] {
-  type CheckFault = { id?: string; path?: string; actual_columns?: string[]; available_routes?: string[]; routes_omitted?: number };
-  const more = (omitted: number | undefined): string => (omitted ? ` and ${omitted} more` : '');
-  const factItems = Array.isArray(detail)
-    ? detail
-    : detail && typeof detail === 'object' && Array.isArray((detail as { checks?: unknown[] }).checks)
-      ? (detail as { checks: unknown[] }).checks
-      : undefined;
-  const columnFacts: string[] = [];
-  // Fields that accept the same ids share one line: `/a/0, /b/0 take one of "x".`
-  const accepted = new Map<string, string[]>();
-  for (const entry of factItems ?? []) {
-    const { id, path, actual_columns: columns, available_routes: routes, routes_omitted: omitted } = (entry ?? {}) as CheckFault;
-    if (columns) columnFacts.push(`Actual columns of ${id}: ${columns.join(', ') || '(none)'}.`);
-    if (routes && path) {
-      const list = routes.length > 0 ? `one of ${quoteIds(routes)}${more(omitted)}` : 'no id: no neighbor of the focus is open to it';
-      accepted.set(list, [...(accepted.get(list) ?? []), jsonPointer(path.split('.'))]);
-    }
-  }
-  const facts = [...columnFacts, ...[...accepted].map(([list, pointers]) => `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list}.`)];
-  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-    const paths = (detail as { paths?: Array<{ accepted_node_ids?: string[]; accepted_omitted?: number }> }).paths;
-    const entry = Array.isArray(paths) ? paths.find(item => Array.isArray(item?.accepted_node_ids)) : undefined;
-    if (entry?.accepted_node_ids) return [...facts, `Accepted ids (current result graph): ${quoteIds(entry.accepted_node_ids)}${more(entry.accepted_omitted)}.`];
-  }
-  return facts;
-}
-
-/**
- * The fields to correct: the top-level field of each failed path the served schema has, and the
- * `unsent` fields the retry sends too, by JSON Pointer. A key the schema lacks is no field to send.
- */
-function fieldsToCorrect(issuePaths: readonly string[], schema: () => z.ZodType | undefined, unsent: readonly string[]): string[] {
-  return [...new Set([...issuePaths.map(path => path.split('.')[0]).filter(field => isServedField(schema, field)), ...unsent])]
-    .map(field => jsonPointer([field]));
-}
-
-/**
- * The resend rule's clause for a failed list without a keyed resend rule, by the fault kind: a
- * fault at an entry of the list leaves the unflagged entries to be sent as first sent; a fault of
- * the list itself replaces every entry. The clause of a call with no failed list is `undefined`.
- * @internal
- */
-export const WHOLE_LIST_RESEND = {
-  entry: 'a failed list is sent whole, the unflagged entries as first sent',
-  list: 'a failed list is sent whole, every entry corrected',
-} as const;
-
-/** The whole-list clause of the failed lists, `undefined` when no failed field is a served list. */
-function wholeListClause(issuePaths: readonly string[], failed: readonly string[], schema: (() => z.ZodType | undefined) | undefined): string | undefined {
-  if (!schema) return undefined;
-  const lists = failed.filter(pointer => isServedList(schema, pointer.slice(1)));
-  if (lists.length === 0) return undefined;
-  const atEntry = lists.some(pointer => issuePaths.some(path => path.startsWith(`${pointer.slice(1)}.`)));
-  return atEntry ? WHOLE_LIST_RESEND.entry : WHOLE_LIST_RESEND.list;
-}
-
-/**
- * Opening of the resend rule when nothing is held, so the retry is the full call.
- * @internal
- */
-export const NOTHING_HELD = 'Nothing is held';
-
-/**
- * The resend rule by JSON Pointer, from the held state only: with no held field and no held report
- * draft, the full call is resent with every field the served retry schema requires (this call's
- * failed ones first, the fault lines state their correction); otherwise the fields the served
- * retry schema requires are required, this call's failed ones first (a list served without
- * `minItems` may be resent empty), and the held ones (a held draft's restored fields) may be
- * omitted or resent. A failed list without a keyed resend rule is resent whole: one sentence with
- * the rest of the rule.
- */
-function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined): string[] {
-  if (held.length === 0 && !heldDraft) {
-    if (failed.length === 0) return [];
-    const required = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : [];
-    const fields = [...failed, ...required.filter(pointer => !failed.includes(pointer))];
-    return [`${NOTHING_HELD}: resend the full call with ${fields.join(', ')}${wholeList ? `; ${wholeList}` : ''}.`];
-  }
-  const kept = held.filter(pointer => !failed.includes(pointer));
-  const served = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : failed;
-  const required = [...failed.filter(pointer => served.includes(pointer)), ...served.filter(pointer => !failed.includes(pointer))];
-  const empty = schema ? required.filter(pointer => acceptsEmptyList(schema, pointer.slice(1))) : [];
-  const clauses = [
-    ...(required.length > 0 ? [`required fields: ${required.join(', ')}`] : []),
-    ...(empty.length > 0 ? [`an empty list [] is a valid resend for ${empty.join(', ')}`] : []),
-    ...(kept.length > 0 ? [`held fields may be omitted or resent: ${kept.join(', ')}`] : []),
-    ...(wholeList ? [wholeList] : []),
-  ].join('; ');
-  return clauses ? [`${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`] : [];
-}
-
-/** The character position a located parse fault names in its reason. */
-const FAULT_POSITION = /at character (\d+) of \d+/;
-
 /** Rejections the previous reply of the step drew. */
 function previousReplyRejections(priorState?: ToolPhaseAttemptState): readonly ToolAttemptRejection[] {
   const count = priorState?.lastReplyRejections ?? 0;
@@ -935,25 +755,6 @@ function pendingRejectedEndingTool(priorState: ToolPhaseAttemptState | undefined
   return pending[pending.length - 1]?.toolName;
 }
 
-/** The sorted issue codes of a rejection's faults. */
-const issueCodes = (errors: readonly ToolError[]): string[] => [...new Set(errors.map(({ code }) => code))].sort();
-
-/**
- * What the last feedback adds when the reply drew the fault of the one before it (same tool, code,
- * paths and issue codes) and that located fault (one that names a character position) changed
- * place: the move. Any other fault adds nothing.
- */
-function faultMoveLine(toolName: string, rejection: ToolRejection, priorState?: ToolPhaseAttemptState): string[] {
-  const key = (values?: readonly string[]) => [...(values ?? [])].sort().join(',');
-  const codes = issueCodes(rejection.errors ?? []);
-  const previous = previousReplyRejections(priorState).find(prior =>
-    prior.toolName === toolName && prior.code === rejection.code && key(prior.issuePaths) === key(rejection.issuePaths)
-    && key(prior.issueCodes) === key(codes));
-  const before = previous && FAULT_POSITION.exec(previous.reason);
-  const now = FAULT_POSITION.exec(rejection.reason);
-  return before && now && before[1] !== now[1] ? [`The fault moved from character ${before[1]} to character ${now[1]}.`] : [];
-}
-
 /**
  * The escalation level of the reply a rejection answers: its ordinal among the step's rejected
  * replies, 1 to {@link MAX_TOOL_PROVIDER_CALLS}, counted by the same state as the stop; the last
@@ -963,9 +764,9 @@ export function rejectionLevel(priorState: ToolPhaseAttemptState): number {
   return Math.min(MAX_TOOL_PROVIDER_CALLS, Math.max(priorState.noProgressCalls, priorState.rejectedTerminalCalls) + 1);
 }
 
-/** The feedback level (1 to {@link FEEDBACK_LEVELS}) a rejected reply is answered with. */
-function feedbackLevel(priorState: ToolPhaseAttemptState): number {
-  return Math.min(FEEDBACK_LEVELS, rejectionLevel(priorState));
+/** The feedback level (1 to {@link FEEDBACK_LEVELS}) a rejected reply is answered with; 1 first. */
+function feedbackLevel(priorState?: ToolPhaseAttemptState): number {
+  return priorState ? Math.min(FEEDBACK_LEVELS, rejectionLevel(priorState)) : 1;
 }
 
 function recordToolOutcome(
@@ -992,7 +793,7 @@ function recordToolOutcome(
     }
     if (outcome.detail.refused) {
       const refusal = readToolErrorText(outcome.detail.result);
-      if (refusal) return { resultText: rejectionText(refusal, call, priorState), status: 'error', artifact: refusal };
+      if (refusal) return { resultText: renderRejection(refusal, call, feedbackLevel(priorState), previousReplyRejections(priorState)), status: 'error', artifact: refusal };
     }
     return { resultText: renderObservationResultContent(outcome.detail.result), status: 'success' };
   }
@@ -1013,11 +814,11 @@ function recordToolOutcome(
     const rejection: ToolAttemptRejection = { ...recorded, faultLines: renderFaults(artifact, call.schema, { pattern: true }) };
     rejections.push(rejection);
     trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.code });
-    return { resultText: rejectionText(artifact, call, priorState, outcome.correction.unsent), status: 'error', rejection, artifact };
+    return { resultText: renderRejection(artifact, call, feedbackLevel(priorState), previousReplyRejections(priorState), outcome.correction.unsent), status: 'error', rejection, artifact };
   }
   calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status, closedByCallId: outcome.closedByCallId });
   trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.rejection.code, ...(outcome.traceStatus ? { status: outcome.traceStatus } : {}) });
-  return { resultText: rejectionText(outcome.rejection, { toolName: call.toolName, terminal: call.terminal, offered: call.offered, alreadyRead: call.alreadyRead, stepEnding: call.stepEnding }, priorState), status: 'error', artifact: outcome.rejection };
+  return { resultText: renderRejection(outcome.rejection, { toolName: call.toolName, terminal: call.terminal, offered: call.offered, alreadyRead: call.alreadyRead, stepEnding: call.stepEnding }, feedbackLevel(priorState), previousReplyRejections(priorState)), status: 'error', artifact: outcome.rejection };
 }
 
 /** Bounds and normalizes a provider-controlled call id for single-line log surfaces. */
@@ -1139,9 +940,9 @@ type SynthesizedRejectionMessages = readonly ModelMessage[];
 
 /**
  * Builds, records, logs and traces one synthesized (no-call) rejection: the same build, debug-log,
- * trace contract and feedback levels ({@link rejectionText}) as a dispatched-call reject, counting
- * toward {@link MAX_TOOL_PROVIDER_CALLS} like any reply without progress. The correction travels
- * as a user message because no tool call was received to answer.
+ * trace contract and feedback levels ({@link renderRejection}) as a dispatched-call reject,
+ * counting toward {@link MAX_TOOL_PROVIDER_CALLS} like any reply without progress. The correction
+ * travels as a user message because no tool call was received to answer.
  */
 function emitSynthesizedRejection(
   input: Pick<ToolGenerationAttemptInput, 'debugLog' | 'phase' | 'traceSyntheticRejection' | 'priorState' | 'registry' | 'requiredTerminalTool' | 'stepEndingTools'>,
@@ -1171,10 +972,12 @@ function emitSynthesizedRejection(
   const hasAttemptedTurn = messageContentToText(spec.attempted.content).trim().length > 0
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
   // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
-  const note = modelUserMessage(rejectionText(
+  const prior = !spec.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState;
+  const note = modelUserMessage(renderRejection(
     makeRejection({ code: rejection.code, reason: rejection.reason, hint: spec.hint }),
     { toolName: rejection.toolName, noCall: true, ...feedbackStep(input, alreadyRead) },
-    !spec.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState,
+    feedbackLevel(prior),
+    previousReplyRejections(prior),
   ));
   return hasAttemptedTurn ? [spec.attempted, note] : [note];
 }
