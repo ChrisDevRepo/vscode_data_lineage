@@ -116,6 +116,9 @@ const CALL_NOW: FaultTemplate = (_p, _f, e) => `Call ${e.tool} now, with ${e.fie
 const DUPLICATE_LABEL: FaultTemplate = (_p, _f, e) => `Duplicate section label "${e.label}" — each final label must map to exactly one section text`;
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
+/** The repair of a control character in a section body: the JSON escape, and the indent that needs none. */
+const BACKSLASH_REPAIR = 'Write each backslash twice (\\text as \\\\text) and indent with spaces.';
+
 /** The sections exit of a column fault, shared by its table rows. */
 const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
 
@@ -171,6 +174,7 @@ export const ISSUES = {
       depth_pair: 'Provide both upstream_depth and downstream_depth.',
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
       angle_once: 'Each capture angle occurs once.',
+      node_id_control: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
       ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
       duplicate_label: { reason: DUPLICATE_LABEL, hint: 'Send one entry per section label.' },
       duplicate_label_held: {
@@ -189,11 +193,8 @@ export const ISSUES = {
   control_character: {
     category: 'value',
     label: 'contains a control character',
-    correction: 'Write each backslash twice (\\text as \\\\text) and indent with spaces.',
-    texts: {
-      counts: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'}: ${e.named}.`,
-      windows: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'} ${e.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
-    },
+    correction: BACKSLASH_REPAIR,
+    texts: { counts: { reason: (_p, f, e) => `contains control character${f.count === 1 ? '' : 's'}: ${e.named}.`, hint: BACKSLASH_REPAIR } },
   },
   [REJECTION_CODES.offPolicy]: {
     category: 'stage',
@@ -878,18 +879,32 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
   return [...merged.values()];
 }
 
-/** The text of the fault's variant, else its row's label (reason) or correction (hint). */
-const faultText = (fault: Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts }, part: 'reason' | 'hint'): string | undefined => {
+/** What a text template reads of a fault: its code and variant, path, facts and echo. */
+type FaultRef = Omit<Fault, 'code' | 'facts'> & { readonly code: IssueCode | NoticeCode; readonly facts?: FaultFacts & TextFacts };
+
+/** The text its row states for the fault's variant, or `undefined`. */
+const variantText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined => {
   const row = ROWS[fault.code];
   const variant = fault.variant ? row.texts?.[fault.variant] : row.text;
   const wording = typeof variant === 'object' ? variant[part] : part === 'reason' ? variant : undefined;
-  const text = typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {}) : wording;
-  return text ?? ('label' in row ? (part === 'reason' ? `${row.label}.` : row.correction) : undefined);
+  return typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}, fault.echo ?? {}) : wording;
 };
 
-/** The reason or hint of a row's variant, for a schema refinement's message and `params.hint`. */
-export const issueText = (code: IssueCode, variant: string, part: 'reason' | 'hint' = 'reason', echo: Readonly<Record<string, string>> = {}, facts: TextFacts = {}): string =>
-  faultText({ code, variant, echo, facts }, part)!;
+/** The text of the fault's variant, else its row's label (reason) or correction (hint). */
+const faultText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined => {
+  const row = ROWS[fault.code];
+  return variantText(fault, part) ?? ('label' in row ? (part === 'reason' ? `${row.label}.` : row.correction) : undefined);
+};
+
+/**
+ * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` as its message, its
+ * hint where the variant states one on `params.hint`, and the row's code on `params.code`.
+ */
+export const rowIssue = (code: IssueCode, variant: string, path: readonly PropertyKey[] = [], echo: Readonly<Record<string, string>> = {}, facts: TextFacts = {}) => {
+  const fault = { code, variant, path, echo, facts };
+  const hint = variantText(fault, 'hint');
+  return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(hint === undefined ? {} : { hint }) } };
+};
 
 /** `pointer: text` per fault, one line per text its pointers share, or the text alone. */
 type ReasonGroup = 'lines' | 'shared' | 'plain';

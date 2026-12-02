@@ -5,7 +5,7 @@ import { MAX_ID_LIST_LENGTH, SCREEN_STATE_MAX_IDS, ColumnTransformClassSchema } 
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
-import { ISSUES, issueText, jsonPointer, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { jsonPointer, rowIssue, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { toModelJsonSchema } from './jsonSchema';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
@@ -121,51 +121,22 @@ export const StartExplorationInputSchema = z.object({
 }).strict().superRefine((data, ctx) => {
   const isProposalRefine = data.proposalRevision !== undefined;
   if (!data.origin && !isProposalRefine) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: issueText(REJECTION_CODES.missingField, 'origin'),
-      params: { code: REJECTION_CODES.missingField },
-    });
+    ctx.addIssue(rowIssue(REJECTION_CODES.missingField, 'origin'));
   }
   if (data.origin && !isProposalRefine && !data.analysisMode) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['analysisMode'],
-      message: issueText(REJECTION_CODES.missingField, 'analysis_mode'),
-      params: { code: REJECTION_CODES.missingField },
-    });
+    ctx.addIssue(rowIssue(REJECTION_CODES.missingField, 'analysis_mode', ['analysisMode']));
   }
   if (data.origin && !isProposalRefine && !data.classification) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['classification'],
-      message: issueText(REJECTION_CODES.missingField, 'classification'),
-      params: { code: REJECTION_CODES.missingField },
-    });
+    ctx.addIssue(rowIssue(REJECTION_CODES.missingField, 'classification', ['classification']));
   }
   if (data.analysisMode === 'ct' && (data.origin || data.targetColumns !== undefined) && (!data.targetColumns || data.targetColumns.length === 0)) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['targetColumns'],
-      message: issueText(REJECTION_CODES.missingField, 'ct_recovery'),
-      params: { code: REJECTION_CODES.missingField },
-    });
+    ctx.addIssue(rowIssue(REJECTION_CODES.missingField, 'ct_recovery', ['targetColumns']));
   }
   if (data.analysisMode === 'bb' && data.targetColumns && data.targetColumns.length > 0) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['targetColumns'],
-      message: issueText(REJECTION_CODES.ctFieldForbiddenInBb, 'schema'),
-      params: { code: REJECTION_CODES.ctFieldForbiddenInBb },
-    });
+    ctx.addIssue(rowIssue(REJECTION_CODES.ctFieldForbiddenInBb, 'schema', ['targetColumns']));
   }
   if (data.origin && !isProposalRefine && !data.depth) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['depth'],
-      message: issueText(REJECTION_CODES.missingField, 'depth'),
-      params: { code: REJECTION_CODES.missingField },
-    });
+    ctx.addIssue(rowIssue(REJECTION_CODES.missingField, 'depth', ['depth']));
   }
 });
 
@@ -224,10 +195,10 @@ const StartRefineProviderSchema = z.object({
   ),
 }).strict().superRefine((data, ctx) => {
   if (data.analysisMode === 'bb' && data.targetColumns && data.targetColumns.length > 0) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: issueText('invalid', 'refine_bb') });
+    ctx.addIssue(rowIssue('invalid', 'refine_bb', ['targetColumns']));
   }
   if (data.analysisMode === 'ct' && (!data.targetColumns || data.targetColumns.length === 0)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: issueText('invalid', 'refine_ct') });
+    ctx.addIssue(rowIssue('invalid', 'refine_ct', ['targetColumns']));
   }
 });
 
@@ -301,13 +272,13 @@ export const GetScopeBundleInputSchema = z.object({
     const symmetric = input.depth !== undefined;
     const asymmetric = input.upstream_depth !== undefined && input.downstream_depth !== undefined;
     if (symmetric && (input.upstream_depth !== undefined || input.downstream_depth !== undefined)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['depth'], message: issueText('invalid', 'depth_both') });
+      ctx.addIssue(rowIssue('invalid', 'depth_both', ['depth']));
     }
     if (!symmetric && !asymmetric && (input.upstream_depth !== undefined || input.downstream_depth !== undefined)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['upstream_depth'], message: issueText('invalid', 'depth_pair') });
+      ctx.addIssue(rowIssue('invalid', 'depth_pair', ['upstream_depth']));
     }
   } else if (input.upstream_depth !== undefined || input.downstream_depth !== undefined) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['direction'], message: issueText('invalid', 'depth_direction') });
+    ctx.addIssue(rowIssue('invalid', 'depth_direction', ['direction']));
   }
 });
 
@@ -361,7 +332,7 @@ function directlyBefore(chars: readonly string[], index: number): string {
  * the check accepts. Without it (a section body, whose lines and columns models cannot count) the reason
  * counts the offenders by character and names the JSON escape each comes from; the hint carries the fix.
  */
-function controlCharacterCheck(allowed: string, hint: string, accepted?: (char: string) => readonly string[], code?: string) {
+function controlCharacterCheck(allowed: string, accepted?: (char: string) => readonly string[]) {
   return (text: string, ctx: z.RefinementCtx) => {
     const chars = [...text];
     const offenders = chars.flatMap((char, index) => (char < ' ' && !allowed.includes(char) ? [index] : []));
@@ -383,12 +354,8 @@ function controlCharacterCheck(allowed: string, hint: string, accepted?: (char: 
     // Pushed without `continue`: the string's later checks stop (implicit abort) while the object-level
     // checks still run, so one rejection names every fault. `addIssue` always sets `continue`, and an
     // explicit `false` skips even the checks that opt in to run after a fault (`superRefineAll`).
-    ctx.issues.push({
-      code: 'custom',
-      input: text,
-      message: issueText('control_character', accepted ? 'windows' : 'counts', 'reason', { named: named.join('; ') }, { count: offenders.length }),
-      params: { hint, ...(code ? { code } : {}) },
-    });
+    const [code, variant] = accepted ? ['invalid', 'node_id_control'] as const : ['control_character', 'counts'] as const;
+    ctx.issues.push({ ...rowIssue(code, variant, [], { named: named.join('; ') }, { count: offenders.length }), input: text });
   };
 }
 
@@ -396,14 +363,14 @@ function controlCharacterCheck(allowed: string, hint: string, accepted?: (char: 
  * One report text body: a `submit_findings` section field and a `present_result` section text,
  * intro or closing. LF is its only allowed C0 control character.
  */
-const SectionBodySchema = z.string().superRefine(controlCharacterCheck('\n', ISSUES.control_character.correction, undefined, 'control_character'));
+const SectionBodySchema = z.string().superRefine(controlCharacterCheck('\n'));
 
 /** The section field's own statement of that check, so the first reply meets the constraint the recipe's LaTeX runs into. */
 const sectionBody = (recipe: string) => SectionBodySchema.optional()
   .describe(`Pre-formatted section body for the \`${recipe}\` recipe. In JSON, write each backslash twice and indent with spaces; line breaks are the only control characters.`);
 
 /** One model-written node id: no C0 control character, which no node id holds. */
-const ModelNodeIdSchema = z.string().superRefine(controlCharacterCheck('', issueText('control_character', 'windows', 'hint'), () => []));
+const ModelNodeIdSchema = z.string().superRefine(controlCharacterCheck('', () => []));
 
 /**
  * One top-level string field per fired `*_capture` template ({@link sectionField}), written per
@@ -590,17 +557,12 @@ function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementC
     const unsent = kept.filter(field => value[field] === undefined || (typeof value[field] === 'string' && value[field].trim() === ''));
     if (fresh && (classification || unsent.length === kept.length)) {
       for (const field of unsent) {
-        ctx.addIssue({ code: 'custom', path: [field], message: issueText('missing', 'section', 'reason', { verdict: value.verdict }), params: { hint: issueText('missing', 'section', 'hint', { field }), code: 'missing' } });
+        ctx.addIssue(rowIssue('missing', 'section', [field], { verdict: value.verdict, field }));
       }
     }
   }
   if (summaryRequired && (value.summary === undefined || (typeof value.summary === 'string' && value.summary.trim() === ''))) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['summary'],
-      message: issueText('missing', 'summary', 'reason', verdictSent ? { verdict: value.verdict } : {}),
-      params: { hint: issueText('missing', 'summary', 'hint'), code: 'missing' },
-    });
+    ctx.addIssue(rowIssue('missing', 'summary', ['summary'], verdictSent ? { verdict: value.verdict } : {}));
   }
 }
 
@@ -870,7 +832,7 @@ function internalKeptFindingSchema(
   }).strict().superRefine((value, ctx) => {
     const seen = new Set<string>();
     value.sections.forEach((entry, index) => {
-      if (seen.has(entry.angle)) ctx.addIssue({ code: 'custom', path: ['sections', index, 'angle'], message: issueText('invalid', 'angle_once') });
+      if (seen.has(entry.angle)) ctx.addIssue(rowIssue('invalid', 'angle_once', ['sections', index, 'angle']));
       seen.add(entry.angle);
     });
     refineSubmitFindingsShape({ ...value, ...Object.fromEntries(value.sections.map(entry => [sectionField(entry.angle), entry.text])) } as FlatSubmitFindings, ctx, freshSubmission, classification);
@@ -938,7 +900,7 @@ export const GetScreenStateInputSchema = z.object({
   cursor: CursorSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.ids && value.filter) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['filter'], message: issueText('invalid', 'ids_or_filter') });
+    ctx.addIssue(rowIssue('invalid', 'ids_or_filter', ['filter']));
   }
 });
 
@@ -1047,12 +1009,7 @@ function rejectDuplicateSectionLabels(variant: string) {
       if (typeof label !== 'string') continue;
       const key = normalizePresentSectionLabel(label);
       if (seen.has(key)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [index, 'label'],
-          message: issueText('invalid', variant, 'reason', { label }),
-          params: { hint: issueText('invalid', variant, 'hint') },
-        });
+        ctx.addIssue(rowIssue('invalid', variant, [index, 'label'], { label }));
       } else {
         seen.add(key);
       }
@@ -1115,7 +1072,7 @@ function notesList<T extends z.ZodType<{ node_id: string; caption?: string }>>(i
         continue;
       }
       if (notes[first]!.caption === note.caption) continue;
-      ctx.addIssue({ code: 'custom', path: [index, 'node_id'], message: issueText('repeated_node_id', 'notes'), params: { code: 'repeated_node_id' } });
+      ctx.addIssue(rowIssue('repeated_node_id', 'notes', [index, 'node_id']));
     }
   });
 }
