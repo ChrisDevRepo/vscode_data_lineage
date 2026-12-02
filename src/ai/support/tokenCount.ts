@@ -12,10 +12,31 @@ import { checkScopeTokens, type DiscoveryBudgetRejection, type TurnTokenBudget }
 
 let encoder: Tiktoken | undefined;
 
+/**
+ * Counts by text, newest last. Encoding is quadratic on a long run without whitespace (5000 chars
+ * about 1.6 s), and the same held transcript text is counted again by every trim and request, so
+ * each text is encoded once. Bounded by characters held; the oldest counts are dropped first.
+ */
+const MAX_CACHED_CHARS = 1_000_000;
+const countByText = new Map<string, number>();
+let cachedChars = 0;
+
 /** Unscaled `o200k_base` token count of `text`. */
 export function rawTokens(text: string): number {
+  const cached = countByText.get(text);
+  if (cached !== undefined) return cached;
   encoder ??= new Tiktoken(o200kBase);
-  return encoder.encode(text).length;
+  const count = encoder.encode(text).length;
+  if (text.length <= MAX_CACHED_CHARS) {
+    countByText.set(text, count);
+    cachedChars += text.length;
+    for (const [oldest] of countByText) {
+      if (cachedChars <= MAX_CACHED_CHARS) break;
+      countByText.delete(oldest);
+      cachedChars -= oldest.length;
+    }
+  }
+  return count;
 }
 
 /** Tokens `text` takes: the `o200k_base` count times `margin`, rounded up. */
