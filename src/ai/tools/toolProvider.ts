@@ -40,7 +40,6 @@ import { buildLiveRun, type StoredRunReader } from '../session/runStore';
 import { appliedBookmarkNodeIds, presentRunRecall, presentScreenState } from './screenStatePresenter';
 import { postToWebview, type WebviewPostTarget } from '../../bridge/host';
 import { resolveModelNodeId } from '../support/inputNormalization';
-import { cursorOffset } from '../support/text';
 import { getModelNodeMap, type AiViewPreviewMessage, type ToolServices } from './handlers/toolServices';
 import type { PreviewDelivery } from '../support/chatAnswer';
 import { executeStartExploration } from './handlers/startExploration';
@@ -237,7 +236,7 @@ class ToolHandler implements ToolServices {
         ? buildLiveRun(sess.presentationArtifact, sess.retainableReportSections())
         : undefined;
       const previewIds = sess.resultGraph?.nodeIds;
-      const { ids, filter, cursor } = parsed.data;
+      const { ids, filter } = parsed.data;
       if (ids || filter) {
         const nodeMap = getModelNodeMap(model);
         return this.logAndReturn('lineage_get_screen_state', presentRunRecall({
@@ -248,7 +247,6 @@ class ToolHandler implements ToolServices {
           budget: this.budget,
           ids,
           filter,
-          cursor,
           getDdl,
           isInModel: id => nodeMap.has(id),
           onIdNormalized: (raw, canonical) => this.logger.debug(`[AI] get_screen_state id resolved raw=${sanitizeForLog(raw)} resolved=${sanitizeForLog(canonical)}`),
@@ -267,7 +265,6 @@ class ToolHandler implements ToolServices {
         liveRun,
         previewIds,
         getDdl,
-        offset: cursorOffset(cursor),
         budget: this.budget,
       });
       return this.logAndReturn('lineage_get_screen_state', screen, input);

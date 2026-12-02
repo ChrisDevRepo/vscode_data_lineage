@@ -6,9 +6,7 @@
  * screen", never "what is in the model" (catalog, statistics and filters stay with
  * `lineage_get_context`).
  */
-import { createHash } from 'node:crypto';
 import {
-  SCREEN_STATE_MAX_IDS,
   TRACE_ALL_LEVELS,
   type RenderStateSnapshot,
   type ScreenStateExtras,
@@ -16,7 +14,7 @@ import {
 import { isRecord } from '../../utils/isRecord';
 import { hashDdl, UNKNOWN_DDL_HASH, type StoredAiRun, type StoredRunReader } from '../session/runStore';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { checkScopeTokens, type TurnTokenBudget } from '../support/tokenBudget';
+import type { TurnTokenBudget } from '../support/tokenBudget';
 import { countTokens } from '../support/tokenCount';
 import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
@@ -47,8 +45,6 @@ export interface ScreenStateInput {
    * `undefined` when no bookmark is applied.
    */
   readonly bookmarkEdges: readonly (readonly [string, string, string])[] | undefined;
-  /** Zero-based offset of the id-list page to serve; `0` (default) is the first page. */
-  readonly offset?: number;
   /** The calling turn's budget, whose session margin sizes the payload's token estimate. */
   readonly budget: TurnTokenBudget;
 }
@@ -63,7 +59,7 @@ export interface RunRecallInput {
   readonly liveRun?: StoredAiRun;
   /** Node ids of the live run's preview, the set `lineage_present_result` edits. */
   readonly previewIds?: readonly string[];
-  /** The calling turn's budget, which the recall payload is measured against. */
+  /** The calling turn's budget, whose session margin sizes the payload's token estimate. */
   readonly budget: TurnTokenBudget;
   /** Canonical object ids to recall; mutually exclusive with {@link RunRecallInput.filter}. */
   readonly ids?: readonly string[];
@@ -77,8 +73,6 @@ export interface RunRecallInput {
   readonly onIdNormalized?: (raw: string, canonical: string) => void;
   /** Whether the session holds an exploration proposal awaiting approval or refinement. */
   readonly hasPendingProposal?: boolean;
-  /** The previous result's `next_cursor`, valid only with the `ids` it paged; absent starts at the first id. */
-  readonly cursor?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -101,24 +95,6 @@ function asStringList(value: unknown): string[] {
 function screenStateParts(uiState: unknown): { ui: Record<string, unknown> | null; extras: Record<string, unknown> | null } {
   const ui = asRecord(uiState);
   return { ui, extras: asRecord(ui?.screenState) };
-}
-
-/** One page of every screen-fact list: the shared offset and whether any list continues past it. */
-interface ListPage {
-  readonly offset: number;
-  more: boolean;
-}
-
-/** Slices one list to the page, recording on `page` when items remain beyond it. */
-function pageOf<T>(page: ListPage, items: readonly T[]): T[] {
-  const end = page.offset + SCREEN_STATE_MAX_IDS;
-  if (items.length > end) page.more = true;
-  return items.slice(page.offset, end);
-}
-
-/** Emits one page of an id list as `<key>`; `page` is marked as continuing when more ids follow. */
-function spreadPaged(page: ListPage, key: string, ids: readonly string[]): Record<string, unknown> {
-  return { [key]: pageOf(page, ids) };
 }
 
 function asLevel(value: unknown): number | null {
@@ -182,7 +158,6 @@ function presentRunSections(run: StoredAiRun): Array<{ label: string; node_ids: 
 }
 
 function presentAiRun(
-  page: ListPage,
   run: StoredAiRun | undefined,
   getDdl: ((id: string) => string | undefined) | undefined,
   previewIds: readonly string[] | undefined,
@@ -200,15 +175,15 @@ function presentAiRun(
     origin: asString(init?.origin) ?? run.origin,
     depth: presentDepth(init, internals),
     scope: asStringList(snapshot.scopeNodeIds).length,
-    ...presentAnalyzedSet(run, previewIds, page),
-    sections: pageOf(page, presentRunSections(run)),
+    ...presentAnalyzedSet(run, previewIds),
+    sections: presentRunSections(run),
     pruned: countAction('prune'),
     stale_objects: staleIds(run, getDdl).length,
     open_questions: recallOpenLeads(run).length,
   };
 }
 
-function presentTrace(page: ListPage, uiTrace: Record<string, unknown> | null, scope: RenderStateSnapshot['traceScope']): Record<string, unknown> | null {
+function presentTrace(uiTrace: Record<string, unknown> | null, scope: RenderStateSnapshot['traceScope']): Record<string, unknown> | null {
   const mode = asString(scope?.mode) ?? asString(uiTrace?.mode);
   if (!mode || mode === 'none') return null;
   const traced = asStringList(scope?.tracedNodeIds);
@@ -218,12 +193,12 @@ function presentTrace(page: ListPage, uiTrace: Record<string, unknown> | null, s
     downstream: asTraceLevel(uiTrace?.downstreamLevels),
     mode,
     nodes: traced.length,
-    ...spreadPaged(page, 'added_by_user', asStringList(scope?.manualAddedNodeIds)),
-    ...spreadPaged(page, 'pruned_by_user', asStringList(scope?.manualPrunedNodeIds)),
+    added_by_user: asStringList(scope?.manualAddedNodeIds),
+    pruned_by_user: asStringList(scope?.manualPrunedNodeIds),
   };
 }
 
-function presentAnalysis(page: ListPage, analytics: ScreenStateExtras['analytics']): Record<string, unknown> | null {
+function presentAnalysis(analytics: ScreenStateExtras['analytics']): Record<string, unknown> | null {
   const type = asString(analytics?.type);
   if (!type) return null;
   const groups = Array.isArray(analytics?.groups) ? analytics.groups : [];
@@ -238,14 +213,13 @@ function presentAnalysis(page: ListPage, analytics: ScreenStateExtras['analytics
   return {
     type,
     active_group: asString(asRecord(active)?.label),
-    ...spreadPaged(page, 'active_group_node_ids', activeIds),
+    active_group_node_ids: activeIds,
     group_count: rows.length,
-    groups: pageOf(page, rows),
+    groups: rows,
   };
 }
 
 function presentBookmark(
-  page: ListPage,
   bookmark: ScreenStateExtras['bookmark'],
   edges: readonly (readonly [string, string, string])[] | undefined,
 ): Record<string, unknown> | null {
@@ -257,8 +231,8 @@ function presentBookmark(
     name,
     source: asString(entry.source),
     nodes: nodeIds.length,
-    ...spreadPaged(page, 'node_ids', nodeIds),
-    ...(edges && { edges: pageOf(page, edges) }),
+    node_ids: nodeIds,
+    ...(edges && { edges }),
   };
 }
 
@@ -283,22 +257,19 @@ export function presentScreenState(input: ScreenStateInput): {
 } {
   const { ui, extras } = screenStateParts(input.uiState);
   const renderState = asRecord(input.renderState);
-  const page: ListPage = { offset: input.offset ?? 0, more: false };
   const screen = {
     trace: presentTrace(
-      page,
       asRecord(ui?.trace),
       asRecord(renderState?.traceScope) as RenderStateSnapshot['traceScope'],
     ),
-    analysis: presentAnalysis(page, asRecord(extras?.analytics) as ScreenStateExtras['analytics']),
-    bookmark: presentBookmark(page, asRecord(extras?.bookmark) as ScreenStateExtras['bookmark'], input.bookmarkEdges),
-    ai_run: presentAiRun(page, resolveAppliedRun(input), input.getDdl, livePreviewIds(input)),
+    analysis: presentAnalysis(asRecord(extras?.analytics) as ScreenStateExtras['analytics']),
+    bookmark: presentBookmark(asRecord(extras?.bookmark) as ScreenStateExtras['bookmark'], input.bookmarkEdges),
+    ai_run: presentAiRun(resolveAppliedRun(input), input.getDdl, livePreviewIds(input)),
     view: {
       level: input.graphMode === 'overview' ? 'overview' : 'object',
       visible_nodes: asCount(input.visibleNodes),
       total_nodes: asCount(input.totalNodes),
     },
-    ...(page.more ? { next_cursor: String(page.offset + SCREEN_STATE_MAX_IDS) } : {}),
   };
   return { screen, _token_estimate: tokenEstimate(input.budget, JSON.stringify(screen)) };
 }
@@ -360,29 +331,21 @@ function nodeStatesOf(run: StoredAiRun): Record<string, unknown>[] {
 /**
  * The objects the stored run analysed, as a count plus the id list, and with a live preview its other
  * nodes (`also_in_preview`) and the analysed ones a follow-up edit removed (`analyzed_not_in_preview`,
- * omitted when none), so each id is listed once. Every list is one page: the card pages the rest with
- * its `next_cursor`; a scoped recall carries the first page only, so a long run or preview never pushes
- * a read over the budget. `analyzed` is the full count of `analyzed_ids`; a cut recall list states its
- * full count as `<list>_total`.
+ * omitted when none), so each id is listed once.
  */
-function presentAnalyzedSet(run: StoredAiRun, previewIds?: readonly string[], page?: ListPage, countCuts = false): Record<string, unknown> {
+function presentAnalyzedSet(run: StoredAiRun, previewIds?: readonly string[]): Record<string, unknown> {
   const analyzed = nodeStatesOf(run)
     .filter(state => state.action === 'analyze')
     .map(state => asString(state.nodeId) as string);
-  const list = (ids: readonly string[]) => (page ? pageOf(page, ids) : [...ids]);
-  const cut = (key: string, ids: readonly string[]) => ({
-    [key]: list(ids),
-    ...(countCuts && page && ids.length > SCREEN_STATE_MAX_IDS ? { [`${key}_total`]: ids.length } : {}),
-  });
-  if (!previewIds) return { analyzed: analyzed.length, analyzed_ids: list(analyzed) };
+  if (!previewIds) return { analyzed: analyzed.length, analyzed_ids: analyzed };
   const analyzedSet = new Set(analyzed);
   const previewSet = new Set(previewIds);
   const removed = analyzed.filter(id => !previewSet.has(id));
   return {
     analyzed: analyzed.length,
-    analyzed_ids: list(analyzed),
-    ...cut('also_in_preview', previewIds.filter(id => !analyzedSet.has(id))),
-    ...(removed.length > 0 ? cut('analyzed_not_in_preview', removed) : {}),
+    analyzed_ids: analyzed,
+    also_in_preview: previewIds.filter(id => !analyzedSet.has(id)),
+    ...(removed.length > 0 ? { analyzed_not_in_preview: removed } : {}),
   };
 }
 
@@ -466,69 +429,8 @@ function recallStale(run: StoredAiRun, getDdl: ((id: string) => string | undefin
 }
 
 /**
- * One recall payload measured against the discovery budget: served with its estimate, or refused
- * as `refusal`.
- */
-function admitRecall(input: RunRecallInput, payload: Record<string, unknown>, refusal: Parameters<typeof checkScopeTokens>[4]): Record<string, unknown> | ToolRejection {
-  const json = JSON.stringify(payload);
-  const estimate = tokenEstimate(input.budget, json);
-  const over = (extra?: Record<string, unknown>) => checkScopeTokens(input.budget, 0, estimate.estimated_tokens, json.length, refusal, extra);
-  return over() ? rejectionWithEstimate(input.budget, extra => over(extra)!) : withEstimate(payload, estimate);
-}
-
-const CURSOR_CHECK_DIGITS = 6;
-
-/** The `next_cursor` of an ids read: the index of the first id left, then a check of the `ids` list it pages. */
-function idsCursor(ids: readonly string[], offset: number): string {
-  const check = Number.parseInt(createHash('sha256').update(JSON.stringify(ids)).digest('hex').slice(0, 8), 16) % 10 ** CURSOR_CHECK_DIGITS;
-  return `${offset}${String(check).padStart(CURSOR_CHECK_DIGITS, '0')}`;
-}
-
-/**
- * The index of the first id a cursor continues at: `0` without a cursor. A cursor continues only the
- * ids read that issued it, at an id that read names; any other cursor (a filter read, other ids, a
- * stale form) is rejected.
- */
-function recallStart(input: RunRecallInput): number | ToolRejection {
-  if (input.cursor === undefined) return 0;
-  const offset = Number.parseInt(input.cursor.slice(0, -CURSOR_CHECK_DIGITS), 10);
-  if (input.ids !== undefined && offset < input.ids.length && idsCursor(input.ids, offset) === input.cursor) return offset;
-  return makeRejection({ fault: { code: REJECTION_CODES.invalidInput, variant: 'cursor', path: ['cursor'], typed: false }, reasonGroup: 'plain' });
-}
-
-/**
- * Serves the ids a recall names from `offset` on as the longest run of them the discovery budget
- * admits, with `next_cursor` ({@link idsCursor}) when ids remain, so a read the served `ids` schema
- * admits is answered whole, over as many pages as it takes. One object whose own text exceeds the
- * budget is refused.
- */
-function presentRecalledIds(
-  input: RunRecallInput,
-  ids: readonly string[],
-  head: Record<string, unknown>,
-  objects: readonly Record<string, unknown>[],
-  offset: number,
-): Record<string, unknown> | ToolRejection {
-  const rest = objects.slice(offset);
-  const page = (count: number) => admitRecall(
-    input,
-    { ...head, objects: rest.slice(0, count), ...(count < rest.length ? { next_cursor: idsCursor(ids, offset + count) } : {}) },
-    { variant: 'id', facts: { id: String(rest[0].id) } },
-  );
-  let served = page(1);
-  for (let count = 2; count <= rest.length && !('code' in served); count += 1) {
-    const longer = page(count);
-    if ('code' in longer) break;
-    served = longer;
-  }
-  return served;
-}
-
-/**
- * Answers one recall query against the run stored with the applied bookmark. A filter response over
- * budget hard-rejects with the discovery over-budget envelope and a narrowing hint; an ids response
- * is paged ({@link presentRecalledIds}); the head's id lists are the first page only ({@link presentAnalyzedSet}).
- * An applied AI bookmark's run wins, then the session's completed run; only when neither exists
+ * Answers one recall query against the run stored with the applied bookmark, whole and with no
+ * budget check. An applied AI bookmark's run wins, then the session's completed run; only when neither exists
  * does the call answer `no_run_memory`. Returns the payload or rejection envelope with its token
  * estimate.
  */
@@ -538,14 +440,12 @@ export function presentRunRecall(input: RunRecallInput): Record<string, unknown>
     const fault = { code: REJECTION_CODES.noRunMemory, variant: input.hasPendingProposal ? 'pending' as const : undefined };
     return rejectionWithEstimate(input.budget, detail => makeRejection({ fault, detail }));
   }
-  const start = recallStart(input);
-  if (typeof start !== 'number') return start;
-  const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input), { offset: 0, more: false }, true) };
-  if (input.ids) return presentRecalledIds(input, input.ids, head, recallIds(run, input), start);
-  const payload: Record<string, unknown> = input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
+  const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input)) };
+  const payload: Record<string, unknown> = input.ids ? { ...head, objects: recallIds(run, input) }
+    : input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
     : input.filter === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
     : { ...head, stale: recallStale(run, input.getDdl) };
-  return admitRecall(input, payload, { variant: 'class' });
+  return withEstimate(payload, tokenEstimate(input.budget, JSON.stringify(payload)));
 }
 
 /**

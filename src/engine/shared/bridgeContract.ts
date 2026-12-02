@@ -52,13 +52,6 @@ export function stripFocusNodeLinks(markdown: string): string {
 }
 
 /**
- * Maximum object ids one screen-state list carries: the cap the presenter applies when rendering a
- * screen-fact id list (overflow is reported as a count) and, identically, the cap on the ids a
- * `lineage_get_screen_state` recall may name, so one governor sizes both ends.
- */
-export const SCREEN_STATE_MAX_IDS = 20;
-
-/**
  * Sentinel `upstreamLevels`/`downstreamLevels` value meaning "every level", not a literal depth.
  * The trace controls encode an unbounded side as this value and the banner decodes it to "All", so
  * it crosses the bridge as an ordinary number. Every producer and consumer must use this constant:

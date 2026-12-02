@@ -243,7 +243,6 @@ export const ISSUES = {
     texts: {
       unlocked: (_p, f) => `At least one of ${f.missing} is required when verdict is analyze or passthrough.`,
       locked: (_p, f) => `classification=${f.classification} requires ${f.required}. This submission is missing ${f.missing}.`,
-      cursor: { reason: 'The cursor does not continue this read.', hint: 'Send cursor only with the same ids as the previous page and its next_cursor, unchanged; otherwise omit it.' },
     },
   },
   [REJECTION_CODES.notFound]: {
@@ -274,8 +273,6 @@ export const ISSUES = {
         reason: OVER_BUDGET,
         hint: 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.',
       },
-      class: { reason: OVER_BUDGET, hint: 'That class is too large to return in one response. Ask about specific objects with ids instead.' },
-      id: { reason: OVER_BUDGET, hint: (_p, f) => `${f.id} alone exceeds the budget. Drop it from ids.` },
     },
   },
   [REJECTION_CODES.overActiveScopeBudget]: {

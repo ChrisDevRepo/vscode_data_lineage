@@ -1,7 +1,7 @@
 /** Zod input schemas and lightweight runtime validation for the AI tools; no VS Code imports. */
 import { z } from 'zod';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
-import { MAX_ID_LIST_LENGTH, SCREEN_STATE_MAX_IDS, ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
+import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
@@ -893,11 +893,10 @@ const CursorSchema = z.string().regex(/^\d+$/, 'cursor must be the next_cursor v
  * run.
  */
 export const GetScreenStateInputSchema = z.object({
-  ids: z.array(z.string()).min(1).max(SCREEN_STATE_MAX_IDS).optional()
+  ids: z.array(z.string()).min(1).optional()
     .describe('Canonical object ids to recall, taken from the screen card\'s ai_run.analyzed_ids or node_ids.'),
   filter: z.enum(['pruned', 'open_leads', 'stale']).optional()
     .describe('Class of the stored run to list.'),
-  cursor: CursorSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.ids && value.filter) {
     ctx.addIssue(rowIssue('invalid', 'ids_or_filter', ['filter']));
