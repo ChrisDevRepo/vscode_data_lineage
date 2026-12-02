@@ -114,6 +114,8 @@ export class AiTraceWriter {
   private reportedWriteFailure = false;
   private verbose = false;
   private origin: TraceOrigin = 'extension-host';
+  /** Tool description hashes whose text this trace already holds. */
+  private readonly describedTools = new Set<string>();
 
   public constructor(private readonly onWriteFailure?: AiTraceWriteFailureHandler) {}
 
@@ -154,7 +156,18 @@ export class AiTraceWriter {
   /** Queues a record for append; settles after the append, or immediately when disabled. */
   public write(record: AiTraceRecord): Promise<void> {
     if (!this.filePath || this.closed) return Promise.resolve();
-    return this.enqueue(record, true);
+    return this.enqueue(this.withNewToolDescriptions(record), true);
+  }
+
+  /** A `wire-request` keeps a tool's description text only the first time the trace sees its hash. */
+  private withNewToolDescriptions(record: AiTraceRecord): AiTraceRecord {
+    if (record.type !== 'wire-request') return record;
+    const tools = record.tools.map(({ description, ...tool }) => {
+      if (description === undefined || this.describedTools.has(tool.descriptionHash)) return tool;
+      this.describedTools.add(tool.descriptionHash);
+      return { ...tool, description };
+    });
+    return { ...record, tools };
   }
 
   /**

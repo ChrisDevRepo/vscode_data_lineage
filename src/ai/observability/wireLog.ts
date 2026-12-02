@@ -68,8 +68,17 @@ export type WireEvent =
       readonly type: 'wire-request';
       /** The prompts as sent; always captured, since the trace itself is the user's opt-in. */
       readonly messages: readonly WireMessage[];
-      /** Tools offered on the request; the description rides as its {@link systemPromptHash}. */
-      readonly tools: ReadonlyArray<{ readonly name: string; readonly descriptionHash: string; readonly inputSchema: unknown }>;
+      /**
+       * Tools offered on the request: the description's {@link systemPromptHash} always, and its served
+       * text `description` on the first request of a trace to state that hash (the trace writer drops
+       * the repeats, so the trace holds each distinct text once).
+       */
+      readonly tools: ReadonlyArray<{
+        readonly name: string;
+        readonly descriptionHash: string;
+        readonly description?: string;
+        readonly inputSchema: unknown;
+      }>;
       /** 1 when the request offers tools, 2 when it forces a call; absent when it carries no tools. */
       readonly toolMode?: number;
       /**

@@ -575,6 +575,7 @@ function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonl
         tools: definitions.map((tool) => ({
           name: tool.name,
           descriptionHash: systemPromptHash(tool.description),
+          description: tool.description,
           inputSchema: tool.parameters,
         })),
         toolMode: definitions.length > 0 ? (isRecord(extra?.options) && extra.options.tool_choice === 'auto' ? 1 : 2) : undefined,
