@@ -687,6 +687,8 @@ export type IssueCode = keyof typeof ISSUES;
 const ISSUE_CODES = Object.keys(ISSUES) as [IssueCode, ...IssueCode[]];
 /** The fault row of any code; a notice or unknown code has none. */
 const ROWS: Readonly<Record<string, IssueText | undefined>> = ISSUES;
+/** The fault row of a known code (route kinds). */
+const FAULT_ROW: Readonly<Record<IssueCode, IssueText>> = ISSUES;
 /** The codes of a fault only the served schema decides; every other code is a content check. */
 const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
 
@@ -729,8 +731,8 @@ type Variant = Text | { readonly reason?: Text; readonly hint?: Text };
 type FaultTexts = Readonly<Record<string, Variant>>;
 
 /** The named variants of a row's `texts`: a variant the row lacks is a compile error. */
-export type VariantOf<C extends IssueCode> = {
-  [K in C]: (typeof ISSUES)[K] extends { readonly texts: infer T } ? keyof T & string : never;
+export type VariantOf<C extends IssueCode | NoticeCode> = {
+  [K in C]: (typeof ISSUES & typeof NOTICES)[K] extends { texts: infer T } ? keyof T & string : never;
 }[C];
 
 /** One fault, shaped like a Zod 4 issue; `echo` holds a value its row text still repeats. */
@@ -994,7 +996,7 @@ interface Stated {
  */
 export function makeRejection<C extends IssueCode>(input:
   | Stated & (
-    | { code: string; faults?: readonly (Fault | TextFault)[]; fault?: undefined; group?: undefined }
+    | { code: string; faults?: readonly { [K in IssueCode]: Fault<K> }[IssueCode][] | readonly { [K in IssueCode]: TextFault<K> }[IssueCode][]; fault?: undefined; group?: undefined }
     | { fault: Fault<C> | TextFault<C>; code?: undefined; faults?: undefined; group?: undefined }
   )
   | { [K in keyof Stated]?: undefined } & { group: GroupSource; code?: undefined; faults?: undefined; fault?: undefined },
@@ -2484,28 +2486,29 @@ export const ROUTE_ROW = {
   bad_writes_to_target: REJECTION_CODES.writesToNamesReader,
   pruned_contributor: REJECTION_CODES.prunedContributor,
   column_out_of_scope: REJECTION_CODES.columnOutOfScope,
-} as const;
+} as const satisfies Partial<Record<FatalRoute['kind'], IssueCode>>;
 
+type RouteRow<K> = K extends keyof typeof ROUTE_ROW ? (typeof ROUTE_ROW)[K] : K;
 /** The row of a route kind: the code `ROUTE_ROW` names, else the kind itself. */
 export const routeRow = <K extends FatalRoute['kind'] | NoticeCode>(kind: K) =>
-  (kind in ROUTE_ROW ? ROUTE_ROW[kind as keyof typeof ROUTE_ROW] : kind) as K extends keyof typeof ROUTE_ROW ? (typeof ROUTE_ROW)[K] : K;
+  (kind in ROUTE_ROW ? ROUTE_ROW[kind as keyof typeof ROUTE_ROW] : kind) as RouteRow<K>;
 
 /** A route check's or ring notice's text: the `variant` of its kind's row, else its `text`. */
-export interface RouteText {
-  readonly kind: InvalidRouteKind | NoticeCode;
-  readonly variant?: string;
+export interface RouteText<K extends InvalidRouteKind | NoticeCode> {
+  readonly kind: K;
+  readonly variant?: VariantOf<RouteRow<K> & (IssueCode | NoticeCode)>;
   readonly facts?: TextFacts;
   readonly echo?: Readonly<Record<string, string>>;
 }
 
 /** The reason a route check or ring notice states: its kind's row text ({@link ROUTE_ROW}). */
-export const routeText = ({ kind, ...fault }: RouteText): string =>
+export const routeText = <K extends InvalidRouteKind | NoticeCode>({ kind, ...fault }: RouteText<K>): string =>
   faultText({ ...fault, code: routeRow(kind) }, 'reason')!;
 
 /** A route rejection's code: its one row's `wire`, else that row; several rows: the route code. */
 export function routeCode(errors: readonly FatalRoute[]): string {
   const rows = [...new Set(errors.map(error => routeRow(error.kind)))];
-  return rows.length === 1 ? ROWS[rows[0]]?.wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
+  return rows.length === 1 ? FAULT_ROW[rows[0]].wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
 }
 
 /**
@@ -2527,7 +2530,7 @@ export function routeDirectives(errors: readonly FatalRoute[]): string[] {
   return [
     ...kinds.filter(kind => kind !== 'untracked_out_col'
       || errors.some(error => error.kind === kind && error.path?.endsWith('.out_col')))
-      .flatMap(kind => ROWS[routeRow(kind)]?.correction ?? []),
+      .flatMap(kind => FAULT_ROW[routeRow(kind)].correction ?? []),
     errors.some(error => error.kind === 'untracked_out_col' && error.path?.endsWith('.upstream_columns')) ? DETACHED_LINK_DIRECTIVE : '',
     kinds.some(kind => ENTRY_REMOVAL_KINDS.has(kind)) ? EMPTIED_LIST_DIRECTIVE : '',
   ].filter(Boolean);
@@ -2778,7 +2781,7 @@ export function structuredFault(
   error: z.ZodError | undefined,
   input?: unknown,
   schema?: z.ZodType,
-): Fault & { readonly code: typeof REJECTION_CODES.invalidStructuredOutput } {
+): Fault<typeof REJECTION_CODES.invalidStructuredOutput> {
   const code = REJECTION_CODES.invalidStructuredOutput;
   if (!error) return { code, variant: 'missing' };
   const rejection = rejectionFromZodError(error, { code, input, schema });

@@ -928,7 +928,7 @@ function emitSynthesizedRejection(
   spec: SynthesizedRejectionSpec,
   alreadyRead?: readonly string[],
 ): SynthesizedRejectionMessages {
-  const built = makeRejection({ code: spec.code, faults: [{ code: spec.code, variant: spec.variant, echo: { tool: spec.toolName, ...(spec.fields === undefined ? {} : { fields: spec.fields }) } }] });
+  const built = makeRejection({ fault: { code: spec.code, variant: spec.variant, echo: { tool: spec.toolName, ...(spec.fields === undefined ? {} : { fields: spec.fields }) } } });
   const rejection: ToolAttemptRejection = { callId: '', toolName: spec.toolName, code: built.code, reason: built.reason, hint: built.hint };
   rejections.push(rejection);
   input.debugLog?.(

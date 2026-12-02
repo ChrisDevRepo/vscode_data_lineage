@@ -53,7 +53,7 @@ function notationIn(text: string): Notation | undefined {
  * The fault of one argument name (`inKey`) or text value that carries notation: a value's repair
  * names the argument attached after its text, if any.
  */
-function notationFault(path: readonly PropertyKey[], text: string, notation: Notation, inKey: boolean): TextFault {
+function notationFault(path: readonly PropertyKey[], text: string, notation: Notation, inKey: boolean): TextFault<typeof REJECTION_CODES.toolCallNotation> {
   const attached = inKey || text.slice(0, notation.pattern.exec(text)!.index).trim() === '' ? undefined : notation.attached.exec(text)?.[1];
   return {
     code: REJECTION_CODES.toolCallNotation,
@@ -65,7 +65,7 @@ function notationFault(path: readonly PropertyKey[], text: string, notation: Not
   };
 }
 
-function collect(value: unknown, path: readonly PropertyKey[], found: TextFault[]): void {
+function collect(value: unknown, path: readonly PropertyKey[], found: TextFault<typeof REJECTION_CODES.toolCallNotation>[]): void {
   if (typeof value === 'string') {
     const notation = notationIn(value);
     if (notation) found.push(notationFault(path, value, notation, false));
@@ -85,7 +85,7 @@ function collect(value: unknown, path: readonly PropertyKey[], found: TextFault[
  * JSON-text decode) for tool-call notation; returns the rejection content naming each offending path, or `null`.
  */
 export function toolCallNotationFault(input: unknown): ToolCallNotationFault | null {
-  const found: TextFault[] = [];
+  const found: TextFault<typeof REJECTION_CODES.toolCallNotation>[] = [];
   collect(input, [], found);
   if (found.length === 0) return null;
   const { reason, hint } = makeRejection({ code: REJECTION_CODES.toolCallNotation, faults: found, hintGroup: 'each' });

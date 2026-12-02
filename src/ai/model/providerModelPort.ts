@@ -667,8 +667,8 @@ function rejectedCall(code: InvalidGeneratedToolCall['code'], callId: string, to
 }
 
 /** The failure of a structured-output generation: the reason and repair its fault's row states. */
-function structuredError(fault: Fault & { readonly code: StructuredOutputErrorCode }): StructuredOutputError {
-  const { reason, hint } = makeRejection({ code: fault.code, faults: [fault] });
+function structuredError(fault: Fault<StructuredOutputErrorCode>): StructuredOutputError {
+  const { reason, hint } = makeRejection({ fault });
   return new StructuredOutputError(reason, fault.code, hint!);
 }
 
