@@ -21,10 +21,9 @@ export function parseAiProviderMode(raw: unknown): AiProviderMode | undefined {
 }
 
 /**
- * Request fields the port owns. `requestBody` carries everything else unchanged; a key of this
- * list would replace the conversation, tool offer, stream shape or output cap (`maxOutputTokens`
- * alone sets the cap), so an entry naming one is invalid. `input` is the Responses name of
- * `messages`.
+ * An entry is invalid if its request body names a field that the port uses for the conversation,
+ * tool offer, stream shape or output cap. `maxOutputTokens` sets the cap, and `input` is the
+ * Responses name of `messages`.
  */
 const PORT_OWNED_BODY_KEYS: readonly string[] = [
   'model', 'messages', 'input', 'tools', 'tool_choice', 'stream', 'stream_options',
@@ -80,7 +79,7 @@ const ModelEntryFields = z.strictObject({
    * Chat Completions always sends `auto`.
    */
   forcedToolChoice: z.boolean().default(true),
-  /** Extra request parameters, sent unchanged. */
+  /** Extra request parameters. A null temperature or top_p omits the parameter. */
   requestBody: z.record(z.string().min(1), z.unknown()).optional(),
   /** Seconds one request may take before the client gives up and retries; absent: the transport's default. */
   requestTimeoutSeconds: z.number().int().positive().optional(),

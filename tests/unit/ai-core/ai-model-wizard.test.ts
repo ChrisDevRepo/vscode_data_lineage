@@ -70,6 +70,21 @@ describe('Add AI Model', () => {
     expect(written).not.toHaveProperty('forcedToolChoice');
     expect(written).toMatchObject({ id: 'some-model', apiType: 'chat-completions' });
   });
+
+  it.each(['claude-haiku-5-5', 'claude-sonnet-5-5'])('writes the shared sampling omissions for %s', async (model) => {
+    const { run } = register();
+    const fetchMock = vi.fn(async (_url: unknown, _init: { body: string }) => ok());
+    vi.stubGlobal('fetch', fetchMock);
+    host.inputs = [() => 'https://api.anthropic.com/v1', () => model, () => 'dummy-key', keep];
+    expect(await run('dataLineageViz.addAiModel')).toBe(model);
+    expect(host.models[0]).toMatchObject({
+      requestBody: { temperature: null, top_p: null, reasoning_effort: 'medium' },
+    });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body) as Record<string, unknown>;
+    expect(body.reasoning_effort).toBe('medium');
+    expect(body).not.toHaveProperty('temperature');
+    expect(body).not.toHaveProperty('top_p');
+  });
 });
 
 describe('Edit AI Model', () => {
