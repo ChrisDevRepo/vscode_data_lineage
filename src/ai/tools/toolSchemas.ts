@@ -934,10 +934,7 @@ export const SearchDdlInputSchema = z.object({
 const PRESENT_RESULT_NAME_MAX = 90;
 /** Hard cap on `title` (report heading); its soft target is the `title` output template. */
 const PRESENT_RESULT_TITLE_MAX = 120;
-/**
- * Hard cap on a `sections[].label`. The label's shape is owned by the field's own `.describe()`,
- * which states its role and deliberately no character target.
- */
+/** Hard cap on a `sections[].label`; its soft target is the field's own description. */
 const PRESENT_RESULT_SECTION_LABEL_MAX = 90;
 /**
  * Hard bound keeping graph legend labels readable; the softer authoring target is the `highlights`
