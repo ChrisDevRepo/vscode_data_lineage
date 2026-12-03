@@ -15,6 +15,7 @@ import { isRecord } from '../../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../model/providerModelPort';
 import { MIN_OFFERED_WINDOW_TOKENS } from '../support/tokenBudget';
 import { LIVE_MODEL_ID_PREFIX } from './modelEntries';
+import type { Logger } from '../../utils/log';
 
 /** One language model as the host lists it, free of `vscode` types except the handle. */
 export interface LmModelInfo {
@@ -50,16 +51,16 @@ const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;
 const AGENT_HOST_VENDOR = 'copilotcli';
 
 /**
- * Whether a model the host lists is offered. A Copilot subscription model is offered when it is a
- * user-facing chat model (VS Code's internal aliases are not) and its window, when it reports one,
- * is at least {@link MIN_OFFERED_WINDOW_TOKENS}: a mini model cannot run a turn. A window of 0
- * is unknown and stays offered. A model of any other vendor, such as a user's own BYOK provider,
- * is never hidden.
+ * Why a model the host lists is hidden, or undefined when it is offered. A Copilot subscription
+ * model is offered when it is a user-facing chat model (VS Code's internal aliases are not) and its
+ * window, when it reports one, is at least {@link MIN_OFFERED_WINDOW_TOKENS}: a mini model cannot
+ * run a turn. A window of 0 is unknown and stays offered. A model of any other vendor, such as a
+ * user's own BYOK provider, is never hidden.
  */
-function isOffered(model: vscode.LanguageModelChat): boolean {
-  if (model.vendor !== 'copilot') return true;
-  if (model.maxInputTokens > 0 && model.maxInputTokens < MIN_OFFERED_WINDOW_TOKENS) return false;
-  return !INTERNAL_COPILOT_ID.test(model.id) && !INTERNAL_COPILOT_ID.test(model.family);
+function hiddenReason(model: vscode.LanguageModelChat): string | undefined {
+  if (model.vendor !== 'copilot') return undefined;
+  if (model.maxInputTokens > 0 && model.maxInputTokens < MIN_OFFERED_WINDOW_TOKENS) return `window below ${MIN_OFFERED_WINDOW_TOKENS}`;
+  return INTERNAL_COPILOT_ID.test(model.id) || INTERNAL_COPILOT_ID.test(model.family) ? 'internal alias' : undefined;
 }
 
 /**
@@ -89,11 +90,16 @@ function declaredVendors(): string[] {
 
 /**
  * The models the host lists to this extension, asked vendor by vendor so the agent host's
- * {@link AGENT_HOST_VENDOR} is never waited on. Models {@link isOffered} refuses are left out.
+ * {@link AGENT_HOST_VENDOR} is never waited on. Models {@link hiddenReason} names are left out.
+ * Every listed model, offered or hidden, gets one debug line with the window it reports.
  */
-export async function loadLmCatalog(): Promise<readonly LmModelInfo[]> {
+export async function loadLmCatalog(logger?: Logger): Promise<readonly LmModelInfo[]> {
   const byVendor = await Promise.all(declaredVendors().map((vendor) => vscode.lm.selectChatModels({ vendor })));
-  return byVendor.flat().filter(isOffered).map(toInfo);
+  return byVendor.flat().filter((model) => {
+    const reason = hiddenReason(model);
+    logger?.debug(`VS Code language model vendor=${model.vendor} id=${model.id} family=${model.family} maxInputTokens=${model.maxInputTokens} ${reason ? `hidden (${reason})` : 'offered'}`);
+    return reason === undefined;
+  }).map(toInfo);
 }
 
 /** The model a live selection id names, if the catalog has it. */

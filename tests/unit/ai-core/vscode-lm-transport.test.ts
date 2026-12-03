@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
+import { Logger } from '../../../src/utils/log';
 import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
 import { createVscodeLmChat, loadLmCatalog, onLmModelsChanged, preferredStartModel, VscodeLmChatModel } from '../../../src/ai/providers/vscodeLmTransport';
@@ -315,6 +316,24 @@ describe('vscode-lm catalog', () => {
     const catalog = await loadLmCatalog();
     expect(catalog.map((info) => [info.selectionId, info.maxInputTokens])).toEqual([
       ['lm:copilot/edge', 32_000], ['lm:copilot/unknown', 0], ['lm:other/byok-small', 12_078],
+    ]);
+  });
+
+  it('logs one debug line per listed model with its window and whether it is offered or hidden', async () => {
+    declare('copilot', 'other');
+    (vscode.lm as unknown as { models: unknown[] }).models = [
+      model({ id: 'gpt-4o-mini', vendor: 'copilot', family: 'gpt-4o-mini', maxInputTokens: 12_078 }),
+      model({ id: 'copilot-utility', vendor: 'copilot', family: 'copilot-utility', maxInputTokens: 64_000 }),
+      model({ id: 'auto', vendor: 'copilot', family: 'auto', maxInputTokens: 128_000 }),
+      model({ id: 'byok', vendor: 'other', family: 'fo', maxInputTokens: 0 }),
+    ];
+    const debug = vi.fn();
+    await loadLmCatalog(Logger.create({ debug, info: vi.fn(), warn: vi.fn(), error: vi.fn(), show: vi.fn() }, 'AI'));
+    expect(debug.mock.calls.map(([line]) => line)).toEqual([
+      '[AI] VS Code language model vendor=copilot id=gpt-4o-mini family=gpt-4o-mini maxInputTokens=12078 hidden (window below 32000)',
+      '[AI] VS Code language model vendor=copilot id=copilot-utility family=copilot-utility maxInputTokens=64000 hidden (internal alias)',
+      '[AI] VS Code language model vendor=copilot id=auto family=auto maxInputTokens=128000 offered',
+      '[AI] VS Code language model vendor=other id=byok family=fo maxInputTokens=0 offered',
     ]);
   });
 

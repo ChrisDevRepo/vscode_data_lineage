@@ -120,7 +120,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       chat.refresh();
       return;
     }
-    loadLmCatalog()
+    loadLmCatalog(runStoreLogger)
       .then((catalog) => {
         if (load !== lmLoads) return;
         lmCatalog = catalog;

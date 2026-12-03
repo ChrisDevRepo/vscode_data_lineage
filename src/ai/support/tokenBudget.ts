@@ -164,7 +164,7 @@ const WINDOW_SHARE = 0.125;
 
 /**
  * The smallest input window a Copilot subscription model may report and still be offered: a low
- * boundary that keeps mini models out (`isOffered`, `vscodeLmTransport.ts`). It applies only when
+ * boundary that keeps mini models out (`hiddenReason`, `vscodeLmTransport.ts`). It applies only when
  * the window is known (a window of 0 stays offered) and never to a BYOK or `ai.models` model. A
  * request too large for a model is not refused here: the provider's error passes through.
  */
