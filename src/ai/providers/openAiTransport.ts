@@ -105,10 +105,12 @@ const isVerbosity = (value: unknown): value is Verbosity => value === 'low' || v
  * call option, and the rest, which is the client's `modelKwargs`. The client writes `text`
  * (Responses) after `modelKwargs`, so a `text` there would replace the `text.format` of a
  * structured request. On Responses only a `text` that holds nothing but its verbosity moves; any
- * other `text` stays in the body.
+ * other `text` stays in the body. A null sampling value explicitly omits that parameter.
  */
 function splitRequestBody(entry: OpenAiModelEntry): { readonly verbosity?: Verbosity; readonly body: Record<string, unknown> } {
-  const body = entry.requestBody ?? {};
+  const body = Object.fromEntries(Object.entries(entry.requestBody ?? {}).filter(
+    ([key, value]) => value !== null || (key !== 'temperature' && key !== 'top_p'),
+  ));
   const without = (key: string) => Object.fromEntries(Object.entries(body).filter(([name]) => name !== key));
   if (entry.apiType === 'responses') {
     const { text } = body;

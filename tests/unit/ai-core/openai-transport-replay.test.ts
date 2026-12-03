@@ -63,6 +63,30 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe('OpenAI-compatible sampling settings', () => {
+  it.each(['chat-completions', 'responses'] as const)('omits null sampling and preserves numeric overrides on %s', async (apiType) => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      return Response.json({ error: { message: 'test request captured' } }, { status: 400 });
+    }));
+    for (const sampling of [{ temperature: null, top_p: null }, { temperature: 0.25, top_p: 0.8 }]) {
+      const [entry] = parseModelEntries([{
+        id: 'api', name: 'API', url: 'https://example.test/v1', model: 'test-model', apiType,
+        maxInputTokens: 1000, maxOutputTokens: 100,
+        requestBody: { ...sampling, metadata: null, parallel_tool_calls: false },
+      }]).entries;
+      await createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens) })
+        .generateToolTurn({ messages: [new HumanMessage('go')], tools: [], phase: 'test' });
+    }
+
+    expect(bodies[0]).toMatchObject({ metadata: null, parallel_tool_calls: false });
+    expect(bodies[0]).not.toHaveProperty('temperature');
+    expect(bodies[0]).not.toHaveProperty('top_p');
+    expect(bodies[1]).toMatchObject({ temperature: 0.25, top_p: 0.8, metadata: null, parallel_tool_calls: false });
+  });
+});
+
 describe('OpenAI transport replay of a malformed tool call', () => {
   it.each([false, true])('chat completions replays a cut call with empty object arguments, beside the valid call (own turn: %s)', async (own) => {
     const body = await sentBody('chat-completions', own);

@@ -14,13 +14,14 @@
 #
 # The thinking level is a plain requestBody key and shows in brackets after the model name in the
 # chat's model picker: reasoning_effort (Chat Completions), reasoning.effort (Responses) or
-# thinking.budget_tokens (Anthropic). No preset sends temperature or top_p unless its model was
-# tested with them.
+# thinking.budget_tokens (Anthropic). A null temperature or top_p omits the parameter from
+# the request. Presets with numeric sampling settings use values tested for that model.
 
 presets:
   # Model families, with the settings this extension's own test runs use.
   # Claude: reasoning_effort is kept as the test runs sent it; Anthropic's OpenAI compatibility
-  # ignores it, and Claude 5 thinks by default.
+  # ignores it, and Claude 5 thinks by default. Null sampling disables the defaults otherwise
+  # sent by the VS Code Custom Endpoint provider.
   - id: claude-haiku
     models: [claude-haiku-5-5]
     entry:
@@ -28,6 +29,8 @@ presets:
       maxInputTokens: 872000
       maxOutputTokens: 128000
       requestBody:
+        temperature: null
+        top_p: null
         reasoning_effort: medium
 
   - id: claude-sonnet
@@ -37,6 +40,8 @@ presets:
       maxInputTokens: 872000
       maxOutputTokens: 128000
       requestBody:
+        temperature: null
+        top_p: null
         reasoning_effort: medium
 
   - id: gpt-terra
