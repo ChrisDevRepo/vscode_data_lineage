@@ -494,7 +494,8 @@ export class ColumnTracer {
       const writerEdge = resolvedTarget?.writerEdge ?? null;
       const writerTargetObj = writerEdge ? nodeMap.get(writerEdge.toNode) : null;
       if (writerEdge && writerTargetObj && !SCRIPT_TYPES.has(writerTargetObj.type) && !deleteOnlyTarget
-        && (entry.upstream_columns.length === 0 || (directStaged ? anchors.has(endpointKey(focusId, entry.out_col)) : indirectSeen))) {
+        && (directStaged ? anchors.has(endpointKey(focusId, entry.out_col))
+          : !entry.source_outside_scope && (entry.upstream_columns.length === 0 || indirectSeen))) {
         stagedEdges.push({
           hop: 0, // Assigned by caller
           hop_node: focusId,

@@ -187,7 +187,7 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
     '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
     'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned. `can_question` permits a subquestion in approved scope or an optional deferred follow-up outside it, including `out_of_direction`; it never widens scope.'
-      + (analysisMode === 'ct' ? ' On procedure hops only, each `column_flow` entry includes `writes_to` (send `null` when it writes to no in-scope table); other objects have no `writes_to` field. A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),
+      + (analysisMode === 'ct' ? ' On procedure hops only, each `column_flow` entry includes `writes_to` (send `null` when it writes to no in-scope table) and, when the written value comes from an out-of-scope neighbor, `source_outside_scope: true`; other objects have no `writes_to` field. A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),
   ].join('\n');
 }
 

@@ -461,9 +461,12 @@ const ColumnFlowWritesToObject = z.object({
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
 const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure, the column named in that entry\'s writes_to.';
 
+const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the SQL copies or computes the written value from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; omit when the procedure itself creates the value (a constant or system function) or all its sources are listed.';
+
 const ColumnFlowEntrySchema = z.object({
   out_col: z.string().describe(OUT_COL_DESCRIPTION),
   writes_to: ColumnFlowWritesToObject.nullish().describe('Actual destination object and column for this procedure\'s output, as declared by its SQL; null when it writes no table or only a table outside the approved scope.'),
+  source_outside_scope: z.boolean().optional().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
   returns_to: ColumnFlowWritesToObject.optional().describe('Real caller output supplied in caller_output_targets for this scalar-return task; never a table write.'),
   upstream_columns: z.array(ColumnRefSchema).describe(
     'List each source column that determines out_col, of two kinds. ' +
@@ -719,6 +722,7 @@ function columnFlowSchemaForHop(hop: SubmitFindingsHopColumns) {
     out_col: outCol,
     upstream_columns: upstreamColumns,
     writes_to: writesTo.describe(ColumnFlowEntrySchema.shape.writes_to.description ?? ''),
+    source_outside_scope: ColumnFlowEntrySchema.shape.source_outside_scope,
   };
   if (hop.returnTargets?.length) {
     const destinations = hop.returnTargets.map(target => z.object({
