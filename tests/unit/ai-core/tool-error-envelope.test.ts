@@ -123,7 +123,7 @@ describe("tool-error-envelope", () => {
     });
 
     it('a held draft\'s resend instruction follows the repair hint and leaves the allowed values in the reason', () => {
-      const resend = repairHint('resend_fields', { named: 'verdict' });
+      const resend = repairHint('unheld', { at: '/sections/0', count: 1 });
       const rejection = reject(flowSchema, { verdict: 'maybe' }, resend);
       expect(rejection.hint?.endsWith(` ${resend}`), 'the resend closes the hint').toBe(true);
       expect(rejection.hint?.slice(0, -resend.length - 1), 'a repair hint precedes it').toMatch(/\S$/);

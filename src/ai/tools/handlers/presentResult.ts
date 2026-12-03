@@ -24,7 +24,6 @@ import {
   type PresentResultRepairAuthorization,
   leafRepairsSent,
   sectionKey,
-  presentResultRepairInstruction,
   assignEvidenceIds,
   expandEvidenceRefs,
   evidenceCoverage,
@@ -404,8 +403,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
                 : held[field] === undefined)));
           // The retry requires what this rejection asks to resend: a failed field not held is never dropped unsent.
           if (!repair) sess.presentResultRepairDraft.hold(held, { ...authorization, fields: retryFields });
-          resend = repair ?? presentResultRepairInstruction(retryFields,
-            (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, authorization.sectionTextLeaves, retainableSections !== null);
+          resend = repair?.resend;
         }
         return reject(combineToolRejections(rejections, { resend }));
       }
@@ -419,16 +417,16 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
        * field required that the repair does not ask for. The call's valid fields join the held
        * draft; a call with none leaves it unchanged.
        *
-       * @returns The fields owed and the repair sentence when valid fields were held.
+       * @returns The hold result when the call's valid fields were held; null when none were.
        */
-      const oweFailedFields = (faults: readonly Pick<ToolRejection, 'issuePaths'>[]): { fields: readonly PresentResultRepairField[]; repair: string | null } => {
-        if (!held || !authorization) return { fields: [], repair: null };
+      const oweFailedFields = (faults: readonly Pick<ToolRejection, 'issuePaths'>[]): { readonly resend?: Resend } | null => {
+        if (!held || !authorization) return null;
         const failed = faultFields(faults);
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, [...failed], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
-        if (repair) return { fields: sess.presentResultRepairDraft.getAuthorization()!.fields, repair };
+        if (repair) return repair;
         const fields = [...authorization.fields, ...REPAIRABLE_FIELDS.filter(field => failed.has(field) && !authorization.fields.includes(field))];
         sess.presentResultRepairDraft.hold(held, { ...authorization, fields });
-        return { fields, repair: null };
+        return null;
       };
       if (held && authorization) {
         const patch = input as PresentResultRepairPatch;
@@ -442,7 +440,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         if (textlessNewLabels.length > 0) {
           // The call's id faults are named with it, and the retry owes every field it names.
           const others = callFaults(input, s, sess, presentResultStage);
-          const { fields, repair } = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
+          const repair = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
           const acceptedNodeId = sess.resultGraph?.nodeIds[0];
           return reject(combineToolRejections([makeRejection({
             fault: {
@@ -450,8 +448,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
               variant: 'textless_new',
               facts: {
                 kept: Boolean(repair),
-                repair: repair ?? presentResultRepairInstruction(fields,
-                  (held.sections?.length ?? 0) > 0, authorization.highlightLabelIndexes, undefined, retainableSections !== null),
+                repair: repair?.resend,
               },
               typed: false,
             },
@@ -727,7 +724,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             code: REJECTION_CODES.invalidInput,
             input: presentInput,
             schema: stageSchema,
-            resend: presentResultRepairInstruction(fields, sectionsHeld, undefined, sectionTextLeaves, retainableSections !== null),
           });
           return reject(otherFaults.length > 0 ? combineToolRejections([schemaFault, ...otherFaults]) : schemaFault);
         }
@@ -855,7 +851,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       const notesAtCall = atCallIndex(renderInput.notes, notesAt);
       const validation = validatePresentResult(
         { ...renderInput, ...(callSections ? { sections: callSections } : {}), ...(callNotes ? { notes: callNotes } : {}) },
-        resolvedNodeIds, assembledBadges, assembledDescription, externalViolations, presentResultStage, nodeIdState, retainableSections !== null,
+        resolvedNodeIds, assembledBadges, assembledDescription, externalViolations, presentResultStage, nodeIdState,
         { sections: inCallOrder(sectionAt, sectionAt), notes: inCallOrder(notesAt, notesAt) },
       );
 
@@ -875,7 +871,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             )
             : null;
           if (scopedHint) {
-            resend = scopedHint;
+            resend = scopedHint.resend;
           } else {
             const narrowLeaves = held
               ? leafRepairsFromPaths(
@@ -894,16 +890,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
               ...(highlightLabelIndexes ? { highlightLabelIndexes } : {}),
               ...(sectionTextLeaves ? { sectionTextLeaves } : {}),
             });
-            if (highlightLabelIndexes || sectionTextLeaves) {
-              const leafHint = presentResultRepairInstruction(
-                validation.repairFields,
-                (draft.sections?.length ?? 0) > 0,
-                highlightLabelIndexes,
-                sectionTextLeaves,
-                retainableSections !== null,
-              );
-              resend = leafHint;
-            }
           }
         }
         return reject(validation.rejectionWith(resend));

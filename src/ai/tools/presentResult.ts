@@ -9,7 +9,7 @@ import {
   type PresentResultRepairField,
 } from './toolSchemas';
 import { RepairDraftStore } from '../support/repairDraftStore';
-import { joinRepair, jsonPointer, makeRejection, repairHint, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { jsonPointer, makeRejection, repairHint, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
@@ -259,39 +259,14 @@ export function findTextlessNewSectionLabels(
 }
 
 /**
- * The held sections a repair may key on, as the model-facing view: the label only. The model's own
- * rejected call already carries every body.
+ * The held draft as the resend rule names it: its fields, and its lists whose resent entries merge
+ * into the held ones (sections and notes by key, highlight groups by index under a label repair).
  */
-export function heldSectionsForRepair(sections: PresentResultInput['sections']): Array<{ label: string }> {
-  return (sections ?? []).map(({ label }) => ({ label }));
-}
-
-/**
- * The repair-call sentence a repairable rejection carries, stated once here for every failure: the
- * fields to resend and, when `sections` is among them, how the resend merges under each section's
- * `text` — or, when the held draft has no section and no committed report keeps its sections when
- * they are omitted (`committedKept`), that every section is resent.
- */
-export function presentResultRepairInstruction(
-  resendList: readonly PresentResultRepairField[],
-  sectionsHeld = true,
-  highlightLabelIndexes?: readonly number[],
-  sectionTextLeaves?: PresentResultRepairAuthorization['sectionTextLeaves'],
-  committedKept = false,
-): Resend {
-  const wholeFields = resendList.filter(field => field === 'highlight_groups' && !highlightLabelIndexes);
-  return joinRepair([
-    repairHint('resend_fields', { named: resendList.join(', ') }),
-    resendList.includes('sections') && !sectionTextLeaves
-      ? (sectionsHeld ? repairHint('sections_keyed') : committedKept ? undefined : repairHint('no_section_held'))
-      : undefined,
-    highlightLabelIndexes ? repairHint('highlight_leaves', { count: highlightLabelIndexes.length, at: highlightLabelIndexes.join(', ') }) : undefined,
-    sectionTextLeaves
-      ? repairHint('section_leaves', { at: sectionTextLeaves.map(leaf => `zero-based ${leaf.index} (${leaf.fields.join(' + ')})`).join(', ') })
-      : undefined,
-    resendList.includes('notes') ? repairHint('notes_keyed') : undefined,
-    wholeFields.length > 0 ? repairHint('whole_list', { named: wholeFields.join(', ') }) : undefined,
-  ]);
+export function heldDraftForRepair(store: RepairDraftStore<PresentResultInput, PresentResultRepairAuthorization>): HeldDraftRepairContent | null {
+  const held = store.get();
+  if (!held) return null;
+  const fields = Object.entries(held).filter(([, value]) => value !== undefined).map(([field]) => jsonPointer([field]));
+  return { fields, merged: ['/sections', '/notes', ...(store.getAuthorization()?.highlightLabelIndexes ? ['/highlight_groups'] : [])] };
 }
 
 /**
@@ -414,10 +389,11 @@ export function unknownNoteRemoveIndexes(rawNotes: unknown, held: readonly Prese
  *   repairable and, like every failed field, not held.
  * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
  *   decides which note ids name one held note.
- * @returns The repair sentence naming the fields to resend; `null` when nothing was held: the
- *   payload is not an object, a failed path names a defined field no repair may send, or only
- *   undefined keys failed. Under an already held draft the call's valid fields are merged into it
- *   ({@link mergePresentResultRepairPatch}) and the fields still owed stay named.
+ * @returns The held state, with the correction for keep-text sections no body was held for; `null`
+ *   when nothing was held: the payload is not an object, a failed path names a defined field no
+ *   repair may send, or only undefined keys failed. Under an already held draft the call's valid
+ *   fields are merged into it ({@link mergePresentResultRepairPatch}) and the fields still owed stay
+ *   owed. The rejection's resend rule names the required and held fields.
  */
 export function holdRejectedPresentResult(
   store: RepairDraftStore<PresentResultInput, PresentResultRepairAuthorization>,
@@ -426,7 +402,7 @@ export function holdRejectedPresentResult(
   committed: ReadonlyArray<{ label: string; text?: string }> | null = null,
   graphEdits = false,
   identifierCaseSensitive = false,
-): Resend | null {
+): { readonly resend?: Resend } | null {
   if (typeof input !== 'object' || input === null || Array.isArray(input) || failedPaths.length === 0) return null;
   const repairable = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...(graphEdits ? PRESENT_RESULT_GRAPH_EDIT_FIELDS : [])]);
   const failedKeys = [...new Set(failedPaths.map(path => path.split('.')[0]))];
@@ -485,13 +461,7 @@ export function holdRejectedPresentResult(
       ? { sectionOrder: (rawSections as PresentSectionPatch[]).flatMap(sec => (typeof sec?.label === 'string' ? [sectionKey(sec)] : [])) }
       : {}),
   });
-  const stored = store.getAuthorization();
-  const sectionsHeld = (draft.sections?.length ?? 0) > 0;
-  const heldDescription = hasLeafRepair
-    ? repairHint('held_leaf')
-    : repairHint('held_except', { named: fields.map(field => (field === 'sections' && passedSections.length > 0 ? 'the failed sections' : field)).join(', ') });
-  const unheld = unkeptPointers.length > 0 ? repairHint('unheld', { at: unkeptPointers.join(', '), count: unkeptPointers.length }) : undefined;
-  return joinRepair([heldDescription, unheld, presentResultRepairInstruction(fields, sectionsHeld, stored?.highlightLabelIndexes, stored?.sectionTextLeaves, committed !== null)]);
+  return { ...(unkeptPointers.length > 0 ? { resend: repairHint('unheld', { at: unkeptPointers.join(', '), count: unkeptPointers.length }) } : {}) };
 }
 
 type PresentNote = NonNullable<PresentResultInput['notes']>[number];
@@ -1155,7 +1125,6 @@ export function findUnrenderedDetailSlotIds(
  *   whose tool policy includes `lineage_search_objects`.
  * @param nodeIdState - Classifies an id the result graph cannot link
  *   ({@link PresentNodeIdStateLookup}). Omitted, every offender is `not_in_model`.
- * @param committedKept - A committed report keeps its sections when they are omitted.
  * @returns A request object, or a structured error with correction hints.
  */
 export function validatePresentResult(
@@ -1166,7 +1135,6 @@ export function validatePresentResult(
   externalViolations: readonly PresentResultViolation[] = [],
   stage: PresentResultStage = 'completed',
   nodeIdState?: PresentNodeIdStateLookup,
-  committedKept = false,
   entryIndexes: { readonly sections?: readonly number[]; readonly notes?: readonly number[] } = {},
 ): PresentResultRequest | PresentResultFailure {
   const errors: string[] = [];
@@ -1311,15 +1279,10 @@ export function validatePresentResult(
 
   if (errors.length > 0) {
     const resendList = [...repairFields];
-    const repairInstructed = allRepairable && resendList.length > 0;
     const faultHint = [
       ...new Set(externalViolations.flatMap(violation => violation.hint ?? [])),
       nodeIdHintNeeded ? PRESENT_NODE_ID_HINT : undefined,
     ].filter(Boolean).join(' ') || undefined;
-    const repairInstruction = repairInstructed
-      // A section whose node ids failed is not held, so the held ones are the rest.
-      ? presentResultRepairInstruction(resendList, (input.sections ?? []).some((_, index) => !issuePaths.has(`sections.${sectionAt(index)}`)), undefined, undefined, committedKept)
-      : undefined;
     const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => {
       const accepted = index === 0 ? cappedAcceptedIds(resolvedNodeIds, ids[0]) : undefined;
       return {
@@ -1329,7 +1292,7 @@ export function validatePresentResult(
       };
     });
     const typedFaults = mergedFaults(issuePaths, externalViolations.flatMap(violation => violation.faults ?? []));
-    const rejectionWith = (repair = repairInstruction): ToolRejection => {
+    const rejectionWith = (repair?: Resend): ToolRejection => {
       const hint = [faultHint, repair].filter(Boolean).join(' ');
       return makeRejection({
         fault: { code: REJECTION_CODES.validation, variant: 'messages', facts: { reason: errors.join('\n'), ...(hint ? { hint } : {}) }, typed: false },

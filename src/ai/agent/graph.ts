@@ -46,7 +46,7 @@ import { buildNodeMap } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { selectInitialAgentStage } from './entryRouting';
 import { captureDiscoveryWalkFromObservations, detectOverBudgetFromResult, queueDiscoveryBudgetNotice } from './discoveryCapture';
-import { orderAndAssemble, heldSectionsForRepair } from '../tools/presentResult';
+import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
 import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
 import { getModelNodeMap } from '../tools/handlers/toolServices';
 import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, OUTPUT_POINTER, type Logger } from '../../utils/log';
@@ -429,8 +429,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
   /**
    * Executes one compiled tool plan: one attempt; the calling node decides the disposition of a failure.
-   * `presentResultRepairDraftContext` shows held section labels through
-   * {@link heldSectionsForRepair}; the rejected call already carries every body.
+   * `presentResultRepairDraftContext` names the held draft's fields for the resend rule
+   * ({@link heldDraftForRepair}).
    *
    * @param retryContext - The prior state's retry context ({@link retryContextOf}).
    */
@@ -445,10 +445,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       debugLog: message => deps.logger?.debug(message),
       errorLog: message => deps.logger?.error(message, undefined),
       traceSyntheticRejection: deps.traceSyntheticRejection,
-      presentResultRepairDraftContext: () => {
-        const held = deps.getSession().presentResultRepairDraft.get();
-        return held ? { sections: heldSectionsForRepair(held.sections) } : null;
-      },
+      presentResultRepairDraftContext: () => heldDraftForRepair(deps.getSession().presentResultRepairDraft),
       onToolCallNotation: {
         lineage_submit_findings: (call, schema) => {
           const sess = deps.getSession();

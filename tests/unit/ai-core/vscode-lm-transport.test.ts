@@ -189,6 +189,15 @@ describe('VscodeLmChatModel identity and counting', () => {
     expect(await port.getNumTokens('abcd')).toBe(2);
     expect(raw.countTokens).not.toHaveBeenCalled();
   });
+
+  it('names Copilot Auto as routed by Copilot, never by the family its catalog entry advertises; any other entry keeps its own', async () => {
+    const auto = fakeModel(replying());
+    Object.assign(auto.raw, { id: 'auto', name: 'Auto', vendor: 'copilot', family: 'claude-fable-5.1', version: 'claude-fable-5.1' });
+    expect(createVscodeLmChat(auto.model).identity).toEqual({ id: 'lm:copilot/auto', name: 'Auto', vendor: 'copilot', family: 'auto', version: 'routed by Copilot' });
+    const named = fakeModel(replying());
+    Object.assign(named.raw, { id: 'auto', vendor: 'other', family: 'f2', version: '2' });
+    expect(createVscodeLmChat(named.model).identity).toMatchObject({ family: 'f2', version: '2' });
+  });
 });
 
 describe('VscodeLmChatModel errors', () => {
