@@ -68,8 +68,6 @@ const ChatModelSchema = z.object({
   id: z.string(),
   name: z.string(),
   group: ChatModelGroupSchema,
-  supportsReasoningEffort: z.array(z.string()).optional(),
-  reasoningEffort: z.string().optional(),
 });
 
 /** One turn event; `turnId` is `<session id>:<request id>` and rides every turn message. */
@@ -93,7 +91,6 @@ const ChatStateMsgSchema = z.object({
   provider: z.enum(['vscode-lm', 'api-key']).optional(),
   models: z.array(ChatModelSchema),
   selectedModelId: z.string(),
-  effort: z.string().optional(),
   busy: z.boolean(),
   turnId: z.string().optional(),
   /** User message to display when the host starts a turn for a follow-up action. */
@@ -131,7 +128,6 @@ export const ChatToExtensionMsgSchemas = [
   /** Opens the host's guided model commands: Add AI Model, the Manage AI Models menu, or VS Code's language models editor. */
   z.object({ type: z.literal('chat.modelCommand'), command: z.enum(['add', 'manage', 'manage-vscode']) }),
   z.object({ type: z.literal('chat.selectModel'), modelId: ChatIdSchema }),
-  z.object({ type: z.literal('chat.selectEffort'), effort: ChatIdSchema }),
   z.object({ type: z.literal('chat.ready') }),
 ] as const;
 

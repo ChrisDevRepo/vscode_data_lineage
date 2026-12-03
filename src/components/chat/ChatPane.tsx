@@ -118,23 +118,17 @@ function ManageRows({ group }: { group: ChatModelGroup }) {
 }
 
 /**
- * Model picker (grouped by source, with the effort levels of the selected model and each group's manage rows) in the
- * composer's action row; with no model configured, the notice and the Add model button instead.
+ * Model picker (grouped by source, with each group's manage rows) in the composer's action row; an API key
+ * model's name carries its `requestBody` thinking level in brackets. With no model configured, the notice and
+ * the Add model button instead.
  */
 export function ComposerControls() {
   const { state, actions } = useChatContext();
   const groups = useMemo(() => MODEL_GROUPS.map(group => ({
     ...group,
-    models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({
-      id: model.id,
-      name: model.name,
-      ...(model.supportsReasoningEffort ? { efforts: model.supportsReasoningEffort.map(id => ({ id, name: id })) } : {}),
-    })),
+    models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({ id: model.id, name: model.name })),
   })).filter(group => group.models.length > 0), [state.models]);
   const models = useMemo(() => groups.flatMap(group => group.models), [groups]);
-  // A VS Code model's requests drop reasoning_effort (stable vscode.lm has no request configuration).
-  const selectedGroup = state.models.find(model => model.id === state.selectedModelId)?.group;
-  const effortUnavailable = selectedGroup !== undefined && selectedGroup !== 'api-key';
   if (modelsMissing(state)) {
     const isLm = state.provider === 'vscode-lm';
     return (
@@ -152,14 +146,9 @@ export function ComposerControls() {
       models={models}
       value={state.selectedModelId}
       onValueChange={actions.selectModel}
-      effort={state.effort}
-      onEffortChange={actions.selectEffort}
     >
       <div className="flex min-w-0 flex-wrap items-center">
         <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" />
-        {effortUnavailable
-          ? <span data-slot="model-selector-effort-unavailable" aria-disabled="true" className="text-muted-foreground px-1 text-xs opacity-50">Effort: API key models only</span>
-          : <ModelSelector.Effort label="Reasoning effort" className="border-0 px-1 py-0" />}
       </div>
       <ModelSelector.Content>
         <ModelSelector.List>

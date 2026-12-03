@@ -43,6 +43,7 @@ const required = [
   'assets/defaultParseRules.yaml',
   'assets/dmvQueries.yaml',
   'assets/aiOutputTemplates.yaml',
+  'assets/aiModelPresets.yaml',
   'THIRD_PARTY_NOTICES.md',
 ];
 

@@ -6,11 +6,16 @@
  * entry id and is never in settings, a log line or a message.
  */
 
+import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import * as vscode from 'vscode';
 import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
-import { apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, parseAiProviderMode, parseModelEntries, type OpenAiModelEntry } from '../ai/providers/modelEntries';
-import { createProviderModelPort, DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../ai/providers/openAiTransport';
-import { FALLBACK_WINDOW_TOKENS, calibrateTurnBudget } from '../ai/support/tokenBudget';
+import {
+  apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, parseAiProviderMode, parseModelEntries, parseModelPresets, presetEntry, type ModelPreset, type OpenAiModelEntry,
+} from '../ai/providers/modelEntries';
+import { createProviderModelPort } from '../ai/providers/openAiTransport';
+import { calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
 import type { Logger } from '../utils/log';
 import { notifyWarning } from '../utils/notifications';
@@ -22,6 +27,7 @@ export const MANAGE_AI_MODELS_COMMAND = 'dataLineageViz.manageAiModels';
 const EDIT_AI_MODEL_COMMAND = 'dataLineageViz.editAiModel';
 const REMOVE_AI_MODEL_COMMAND = 'dataLineageViz.removeAiModel';
 const UPDATE_AI_MODEL_KEY_COMMAND = 'dataLineageViz.updateAiModelKey';
+const EDIT_MODEL_PRESETS_COMMAND = 'dataLineageViz.ai.editModelPresets';
 
 const OPEN_SETTINGS_JSON = 'workbench.action.openSettingsJson';
 const OPEN_SETTINGS = 'Open settings.json';
@@ -29,17 +35,6 @@ const SAVE_AND_OPEN = 'Save and open settings.json';
 
 const WIZARD_TITLE = 'Add AI Model';
 const { askInput } = wizardPrompts(WIZARD_TITLE);
-
-/**
- * The output limit a new entry gets (its window is the fallback window); the user edits both in
- * settings.json. 65536 is accepted by most current models and leaves room for the reasoning tokens
- * a call spends inside its cap; a cap the endpoint rejects fails the connection test, so a too-high
- * value shows at setup.
- */
-const DEFAULT_MAX_OUTPUT_TOKENS = 65_536;
-
-/** Sampling written into a new entry; edit or clear in settings.json for endpoints that reject it. */
-const SAMPLING_REQUEST_BODY = { temperature: 0.1, top_p: 1 };
 
 /** What the connection test asks the endpoint; any reply shows URL, key and model are accepted. */
 const TEST_PROMPT = 'Reply with the single word OK.';
@@ -65,6 +60,17 @@ function newEntryId(name: string, taken: readonly unknown[]): string {
 }
 
 const required = (what: string) => (value: string): string | undefined => (value.trim() ? undefined : `${what} is required.`);
+
+/** The shipped presets YAML and the user's copy, which Add AI Model reads instead while it exists. */
+interface PresetFiles {
+  readonly shipped: string;
+  readonly user: string;
+}
+
+async function readPresets({ shipped, user }: PresetFiles): Promise<readonly ModelPreset[]> {
+  const path = existsSync(user) ? user : shipped;
+  return parseModelPresets(await readFile(path, 'utf8'), path);
+}
 
 /**
  * Sends one short request through the real model port. Resolves `undefined` when the endpoint
@@ -96,21 +102,23 @@ function testConnection(entry: OpenAiModelEntry, apiKey: string, logger: Logger)
  * Runs the add (or, with `existing`, edit) wizard and saves the result. Add asks four steps (base
  * URL, model name, API key, display name), edit three (no key), each with a Back button after the
  * first; the entry is test-connected before it is written, which reports a wrong URL, key or model
- * name. A new entry gets `chat-completions`, the default limits, request timeout and sampling
- * defaults, all visible in the entry; nothing probes what a model supports, so the user tunes
- * `apiType`, limits, `requestBody` and the rest in the settings JSON when an endpoint rejects one.
+ * name. Only Add reads the presets: a new entry gets the fields of the presets that admit its URL
+ * and model, visible in the entry; a later preset change alters no saved entry. Nothing probes what
+ * a model supports, so the user tunes `apiType`, limits, `requestBody` and the rest in the settings
+ * JSON when an endpoint rejects one.
  *
  * @param existing - Entry to edit; its id, every field the wizard does not ask and its saved key
  *   are kept. A changed base URL deletes the saved key, so it never goes to another host; only
  *   Update AI Model Key sets a key for the new URL, and that edit is saved without a connection test.
  * @returns The saved entry id, or `undefined` when the user cancelled.
  */
-async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, existing?: OpenAiModelEntry): Promise<string | undefined> {
+async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, files: () => PresetFiles, existing?: OpenAiModelEntry): Promise<string | undefined> {
   const providerMode = parseAiProviderMode(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get('provider'));
   if (existing === undefined && providerMode === 'vscode-lm') {
     void vscode.window.showInformationMessage('Model entries are only used when dataLineageViz.ai.provider is set to "api-key". In "vscode-lm" mode VS Code provides the models.');
     return undefined;
   }
+  const presets = existing ? [] : await readPresets(files());
   const savedKey = existing ? await secrets.get(apiKeySecretName(existing.id)) : undefined;
   const state: WizardState = existing
     ? { url: existing.url, model: existing.model, name: existing.name }
@@ -173,13 +181,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const models = readRawList(AI_CONFIG_SECTION, MODELS_SETTING);
     const id = existing?.id ?? newEntryId(state.name, models);
     const stored = models.find((entry) => rawId(entry) === id) as Record<string, unknown> | undefined;
-    const added = stored ? {} : {
-      apiType: 'chat-completions',
-      maxInputTokens: FALLBACK_WINDOW_TOKENS,
-      maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-      requestBody: SAMPLING_REQUEST_BODY,
-      requestTimeoutSeconds: DEFAULT_REQUEST_TIMEOUT_SECONDS,
-    };
+    const added = stored ? {} : presetEntry(presets, state.url, state.model);
     const candidate = { ...stored, id, name: state.name, url: state.url, model: state.model, ...added };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);
     if (!entry) throw new Error(`Invalid AI model: ${invalid.flatMap((item) => item.issues).join('; ')}`);
@@ -245,20 +247,31 @@ async function entryFromArg(arg: unknown, placeholder: string, logger: Logger): 
   return picked?.entry;
 }
 
+/** Opens the user's presets copy, first copying the shipped presets there when it does not exist. */
+async function editPresets({ shipped, user }: PresetFiles): Promise<void> {
+  if (!existsSync(user)) await mkdir(dirname(user), { recursive: true }).then(() => copyFile(shipped, user));
+  await vscode.window.showTextDocument(vscode.Uri.file(user));
+}
+
 /**
- * Registers the five AI model commands. Add and edit run the wizard and return the saved entry id;
+ * Registers the six AI model commands. Add and edit run the wizard and return the saved entry id;
  * edit, remove and update-key take an optional entry id and otherwise show a picker. Remove deletes
- * the entry and its key; update-key stores a typed key and returns whether it did. Manage lists the
- * four commands for the chat's "Manage models…" entry.
+ * the entry and its key; update-key stores a typed key and returns whether it did. Edit presets
+ * opens the user's copy of the presets Add reads. Manage lists the other commands for the chat's
+ * "Manage models…" entry.
  */
 export function registerAiModelCommands(context: vscode.ExtensionContext, logger: Logger): vscode.Disposable[] {
+  const name = 'aiModelPresets.yaml';
+  const files = (): PresetFiles => ({ shipped: join(context.extensionPath, 'assets', name), user: join(context.globalStorageUri.fsPath, name) });
   return [
-    vscode.commands.registerCommand(ADD_AI_MODEL_COMMAND, (): Promise<string | undefined> => runModelWizard(context.secrets, logger)),
+    vscode.commands.registerCommand(ADD_AI_MODEL_COMMAND, (): Promise<string | undefined> => runModelWizard(context.secrets, logger, files)),
 
     vscode.commands.registerCommand(EDIT_AI_MODEL_COMMAND, async (arg?: unknown): Promise<string | undefined> => {
       const existing = await entryFromArg(arg, 'Select a model to edit', logger);
-      return existing ? runModelWizard(context.secrets, logger, existing) : undefined;
+      return existing ? runModelWizard(context.secrets, logger, files, existing) : undefined;
     }),
+
+    vscode.commands.registerCommand(EDIT_MODEL_PRESETS_COMMAND, (): Promise<void> => editPresets(files())),
 
     vscode.commands.registerCommand(REMOVE_AI_MODEL_COMMAND, async (arg?: unknown): Promise<void> => {
       const target = await entryFromArg(arg, 'Select a model to remove', logger);
@@ -296,7 +309,10 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
         ...(mode === 'vscode-lm' ? [] : [{ label: 'Add AI Model', command: ADD_AI_MODEL_COMMAND }]),
         { label: 'Edit AI Model', command: EDIT_AI_MODEL_COMMAND },
         { label: 'Remove AI Model', command: REMOVE_AI_MODEL_COMMAND },
-        ...(mode === 'vscode-lm' ? [] : [{ label: 'Update AI Model Key', command: UPDATE_AI_MODEL_KEY_COMMAND }]),
+        ...(mode === 'vscode-lm' ? [] : [
+          { label: 'Update AI Model Key', command: UPDATE_AI_MODEL_KEY_COMMAND },
+          { label: 'Edit AI Model Presets', command: EDIT_MODEL_PRESETS_COMMAND },
+        ]),
       ];
       const picked = await vscode.window.showQuickPick(
         commands,

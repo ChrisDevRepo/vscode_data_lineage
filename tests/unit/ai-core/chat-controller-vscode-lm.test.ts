@@ -25,7 +25,7 @@ const LIVE = [info('other', 'a'), info('copilot', 'c', 64_000), info('copilot', 
 function setup(options: { provider?: 'vscode-lm' | 'api-key'; models?: unknown[]; live?: readonly LmModelInfo[]; lastPick?: string; loaded?: boolean } = {}) {
   const frames: ChatToWebviewMsg[] = [];
   const created: Array<{ entryId?: string; budget?: TurnTokenBudget }> = [];
-  const memento = new Map<string, unknown>(options.lastPick ? [['picks', { model: options.lastPick, efforts: {} }]] : []);
+  const memento = new Map<string, unknown>(options.lastPick ? [['picks', { model: options.lastPick }]] : []);
   const update = vi.fn(async (key: string, value: unknown) => { memento.set(key, value); });
   const lastPick = new ModelPickStore({ get: (key) => memento.get(key), update }, 'picks', () => {});
   const warnings: string[] = [];
@@ -96,7 +96,7 @@ describe('chat model list with live VS Code models', () => {
   it('deletes a last pick that is no longer offered and falls back to the first displayed model', async () => {
     const { state, lastPick } = setup({ lastPick: 'lm:gone/x' });
     expect((await state()).selectedModelId).toBe('lm:copilot/c');
-    expect(lastPick.get()).toEqual({ efforts: {} });
+    expect(lastPick.get()).toEqual({});
   });
 
   it('offers an ai.models entry whatever its window: only Copilot subscription models have a lower boundary', async () => {

@@ -16,7 +16,6 @@ export interface ChatActions {
   newChat: () => void;
   modelCommand: (command: ModelCommand) => void;
   selectModel: (modelId: string) => void;
-  selectEffort: (effort: string) => void;
 }
 
 /**
@@ -78,7 +77,6 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
     }, [vscodeApi]),
     modelCommand: useCallback((command: ModelCommand) => vscodeApi.postMessage({ type: 'chat.modelCommand', command }), [vscodeApi]),
     selectModel: useCallback((modelId: string) => vscodeApi.postMessage({ type: 'chat.selectModel', modelId }), [vscodeApi]),
-    selectEffort: useCallback((effort: string) => vscodeApi.postMessage({ type: 'chat.selectEffort', effort }), [vscodeApi]),
   };
   return { state, actions };
 }
