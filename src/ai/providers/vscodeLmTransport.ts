@@ -106,14 +106,6 @@ export function onLmModelsChanged(listener: () => void): { dispose(): void } {
   return vscode.lm.onDidChangeChatModels(listener);
 }
 
-/**
- * The model the panel starts on with no entry or pick: the first Copilot model other than Auto,
- * which needs the tool-result follow-up above, in the host's order.
- */
-export function preferredStartModel(live: readonly LmModelInfo[]): LmModelInfo | undefined {
-  return live.find((info) => info.vendor === 'copilot' && !isCopilotAuto(info));
-}
-
 function toTextParts(content: MessageContent): vscode.LanguageModelTextPart[] {
   if (typeof content === 'string') return content ? [new vscode.LanguageModelTextPart(content)] : [];
   return content.map((part) => {

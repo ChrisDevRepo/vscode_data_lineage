@@ -14,6 +14,7 @@ import type { PresentationArtifact } from '../../../src/ai/session/types';
 import { ChatController } from '../../../src/bridge/chatHandlers';
 import { followupButtons } from '../../../src/bridge/followupButtons';
 import type { ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
+import { ModelPickStore } from '../../../src/bridge/modelPickStore';
 import { Logger } from '../../../src/utils/log';
 import { ScriptedModelPort, scriptedRegistry } from '../../harness/scriptedModelPort';
 
@@ -65,7 +66,7 @@ function setup(session: AiSession, overrides: { runtime?: ConstructorParameters<
     getSession: () => session,
     modelSources: () => ({ models: [ENTRY], secrets: { get: async () => undefined }, lmModel: () => undefined }),
     lmCatalog: () => undefined,
-    lastPick: { get: () => undefined, update: async () => {} },
+    picks: new ModelPickStore({ get: () => undefined, update: async () => {} }, 'picks', () => {}),
     turnSettings: () => ({ discoveryNodeCap: 100, discoveryTokenBudget: 10_000, maxRounds: 5, maxTraceColumns: 50 }),
     logger: Logger.create(channel as never, 'AI'),
     showErrorMessage: vi.fn(),

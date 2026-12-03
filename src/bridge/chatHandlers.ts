@@ -5,7 +5,8 @@
  * token margin; cross-turn memory is the session's own transcript.
  */
 import { randomUUID } from 'node:crypto';
-import { NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
+import type { ModelPickStore } from './modelPickStore';
+import { CHAT_MODEL_GROUPS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { expandNextQuestionSuggestions } from '../ai/prompting/followupSuggestions';
@@ -15,7 +16,7 @@ import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
-import { preferredStartModel, type LmModelInfo } from '../ai/providers/vscodeLmTransport';
+import type { LmModelInfo } from '../ai/providers/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
@@ -57,8 +58,8 @@ export interface ChatHostDeps {
   readonly modelSources: () => ModelPortSources;
   /** The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until first loaded. */
   readonly lmCatalog: () => readonly LmModelInfo[] | undefined;
-  /** The model the user picked last, kept across sessions. */
-  readonly lastPick: { get(): string | undefined; update(id: string): PromiseLike<void> };
+  /** The model and each model's thinking level the user picked, kept across sessions. */
+  readonly picks: ModelPickStore;
   /** The `ai.*` numeric settings that size a turn. */
   readonly turnSettings: () => {
     readonly discoveryNodeCap: number;
@@ -97,8 +98,6 @@ export class ChatController {
   private view: ChatView | undefined;
   /** Whether the view has sent `chat.ready`; a prompt from a view that has not is rejected. */
   private ready = false;
-  private selectedModelId: string | undefined;
-  private selectedEffort: string | undefined;
   private turn: ActiveTurn | undefined;
   /** Each model entry's token margin, calibrated from its usage and kept for the session. */
   private readonly tokenMargins = new Map<string, TokenMargin>();
@@ -181,19 +180,19 @@ export class ChatController {
           logger.debug(`[Chat] model selection rejected — unknown entry ${msg.modelId}`);
           return;
         }
-        this.selectedModelId = msg.modelId;
-        this.selectedEffort = undefined;
-        Promise.resolve(this.deps.lastPick.update(msg.modelId)).catch((error: unknown) => logger.error('Chat last model pick', error));
+        this.deps.picks.selectModel(msg.modelId);
         this.post(this.stateMsg());
         return;
-      case 'chat.selectEffort':
-        if (!this.selectedChoice()?.supportsReasoningEffort?.includes(msg.effort)) {
+      case 'chat.selectEffort': {
+        const selected = this.selectedChoice();
+        if (!selected?.supportsReasoningEffort?.includes(msg.effort)) {
           logger.debug(`[Chat] effort selection rejected — ${msg.effort} not offered by the selected entry`);
           return;
         }
-        this.selectedEffort = msg.effort;
+        this.deps.picks.selectEffort(selected.id, msg.effort);
         this.post(this.stateMsg());
         return;
+      }
     }
   }
 
@@ -394,18 +393,18 @@ export class ChatController {
         group: vendor === 'copilot' ? 'copilot' as const : 'vscode-byok' as const,
         maxInputTokens,
       })),
-    ];
+    ].sort((a, b) => CHAT_MODEL_GROUPS.indexOf(a.group) - CHAT_MODEL_GROUPS.indexOf(b.group) || a.name.localeCompare(b.name, 'en'));
   }
 
   /**
-   * The model the next turn runs on: the user's pick, else the last
-   * pick kept across sessions, else the catalog's preferred start model (the upgrade default), else the first offered.
+   * The model the next turn runs on: the saved pick while it is offered, else the first entry of
+   * the displayed list. Saved picks that are no longer offered are deleted first; saved live
+   * models and their efforts stay while the catalog has not loaded.
    */
   private selectedChoice(choices: readonly ModelChoice[] = this.choices()): ModelChoice | undefined {
-    const byId = (id: string | undefined) => choices.find((choice) => choice.id === id);
-    const mode = parseAiProviderMode(this.deps.modelSources().provider);
-    const start = mode === 'api-key' ? undefined : preferredStartModel(this.deps.lmCatalog() ?? []);
-    return byId(this.selectedModelId) ?? byId(this.deps.lastPick.get()) ?? byId(start?.selectionId) ?? choices[0];
+    const { picks, lmCatalog, modelSources } = this.deps;
+    picks.prune(choices, lmCatalog() === undefined && parseAiProviderMode(modelSources().provider) !== 'api-key');
+    return choices.find((choice) => choice.id === picks.get().model) ?? choices[0];
   }
 
   /** The token margin of model entry `id`, created at the start value on its first turn. */
@@ -425,9 +424,9 @@ export class ChatController {
     return (this.deps.lmCatalog()?.length ?? 0) > 0 ? 'vscode-lm' : 'api-key';
   }
 
-  /** The user's effort pick while the selected entry still offers it. */
+  /** The user's effort pick on `entry`; `selectedChoice` has already dropped one the entry no longer offers. */
   private explicitEffort(entry: ModelChoice | undefined): string | undefined {
-    return entry?.supportsReasoningEffort?.includes(this.selectedEffort ?? '') ? this.selectedEffort : undefined;
+    return entry ? this.deps.picks.get().efforts[entry.id] : undefined;
   }
 
   /** The follow-up buttons for the session as it stands; none while a turn runs. */
