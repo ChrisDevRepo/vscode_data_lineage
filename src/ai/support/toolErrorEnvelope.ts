@@ -123,9 +123,6 @@ const BOTH_DEPTH_SIDES = 'both depth sides are 0';
 /** The repair of an origin the loaded model lacks, shared by its table rows. */
 const ORIGIN_REPAIR = 'Resolve /origin with lineage_search_objects.';
 
-/** The sections exit of a column fault, shared by its table rows. */
-const SECTIONS_EXIT = `in ${SECTION_FIELDS}; further work on it goes in questions.`;
-
 /**
  * Every issue code's fixed category and fault/correction text: each registry code and each schema
  * fault code. A fault on a rejection's `errors` names one of these keys.
@@ -176,7 +173,7 @@ export const ISSUES = {
       ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
       badge_label: 'badge_label must contain non-whitespace text',
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
-      no_column_source: 'This hop serves no column source; send upstream_columns as [].',
+      no_column_source: 'This hop serves no column source.',
       index_once: (_p, f) => `${f.entry} index is duplicated. Send each index once.`,
       patch_field: (_p, f) => `Repair patch named no authorized field; send at least one of: ${f.named}.`,
       duplicate_label: { reason: DUPLICATE_LABEL, hint: ONE_PER_LABEL },
@@ -334,19 +331,19 @@ export const ISSUES = {
   prune_question_conflict: {
     ...ROUTE_FAULT,
     label: 'also named in /prune_neighbors; the same submission cannot prune and investigate it',
-    correction: 'For each neighbor named in both, remove its /prune_neighbors entry to investigate it, or remove its /questions entry to prune it.',
+    correction: 'A neighbor takes one action: name it in /questions or in /prune_neighbors.',
     text: (_p, f) => `also named at ${f.named}; the same submission cannot prune and investigate it.`,
   },
   question_closed: {
     ...ROUTE_FAULT,
     label: 'already visited or pruned; it cannot receive another investigation in this run',
-    correction: 'Delete each /questions entry for such a node; send /questions as [] when none remains. Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
+    correction: 'Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
     text: (_p, f) => `already ${f.closed}; it cannot receive another investigation in this run.`,
   },
   prune_column_conflict: {
     ...ROUTE_FAULT,
     label: 'also named in /column_flow; the same submission cannot map and prune it',
-    correction: 'Choose one action for this neighbor: remove it from /prune_neighbors to keep its /column_flow mapping, or remove its /column_flow entries to prune it.',
+    correction: 'A neighbor takes one action: map it in /column_flow or prune it in /prune_neighbors.',
     text: 'also named in /column_flow; the same submission cannot map and prune it, and a neighbor used only indirectly is kept with its indirect columns.',
   },
   bad_return_target: {
@@ -367,12 +364,12 @@ export const ISSUES = {
   question_not_neighbor: {
     ...CHECKED_INPUT,
     label: 'not a neighbor of the focus',
-    correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>`. Attach the question to the neighbor it is reached through, or remove the entry from /questions.',
+    correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>`.',
   },
   prune_absent: {
     ...CHECKED_INPUT,
     label: 'not an object of the loaded model',
-    correction: 'Name a neighbor of the focus that /prune_neighbors may remove, or remove the entry from /prune_neighbors.',
+    correction: '/prune_neighbors takes a neighbor of the focus.',
   },
   [REJECTION_CODES.outColNotOnNode]: {
     category: 'reference',
@@ -391,7 +388,7 @@ export const ISSUES = {
     category: 'reference',
     deletable: true,
     label: 'not a tracked column of this hop',
-    correction: 'Send out_col as a column of the `<column_trace>` Active columns list, or send /column_flow as [] when this object carries no tracked column.',
+    correction: 'Send out_col as a column of the `<column_trace>` Active columns list.',
     texts: {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: 'attaches to no tracked column of this hop.',
@@ -405,7 +402,7 @@ export const ISSUES = {
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
     texts: {
       blank: 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.',
-      literal: `The upstream column is a literal, not a column reference — explain literals in ${SECTION_FIELDS}, remove that upstream column, or use upstream_columns: [] when the active column terminates here`,
+      literal: `The upstream column is a literal, not a column reference — explain literals in ${SECTION_FIELDS}`,
       source: 'The upstream column does not exist on its node.',
       function: 'This function declares no real columns; formal parameters and return_value are not upstream model columns. Its supplied scalar-return task records contributors at the real caller output.',
       metadata: (_p, f) => `Column metadata is unavailable for the upstream ${f.type}; its column cannot be verified.`,
@@ -416,13 +413,13 @@ export const ISSUES = {
     category: 'value',
     prose: true,
     label: 'upstream entry identical to its output destination',
-    correction: `Remove the upstream_columns entry identical to its output destination; keep a SQL-proved writes_to unchanged and explain any existing-destination read in ${SECTION_FIELDS}.`,
+    correction: "/column_flow/*/upstream_columns takes sources other than the entry's own destination; keep a SQL-proved writes_to unchanged.",
     text: 'The upstream_columns entry is identical to its own writes_to target - a column cannot be its own upstream source.',
   },
   [REJECTION_CODES.writesToNamesReader]: {
     category: 'reference',
     label: 'a downstream reader, not a write destination',
-    correction: 'Set writes_to to the table and column this hop\'s SQL writes, or to null when it writes no table or only a table outside the approved scope. A downstream reader is never a write destination: remove that node from writes_to; every open neighbor you do not prune is visited anyway.',
+    correction: 'Set writes_to to the table and column this hop\'s SQL writes, or to null when it writes no table or only a table outside the approved scope. A downstream reader is never a write destination; every open neighbor you do not prune is visited anyway.',
     texts: {
       no_dependency: (_p, f) => `${f.focus} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.`,
       reader: (_p, f) => `The writes_to node only reads ${f.focus} — a downstream reader is never the write destination.`,
@@ -431,14 +428,14 @@ export const ISSUES = {
   [REJECTION_CODES.prunedContributor]: {
     category: 'reference',
     label: 'node already pruned this run',
-    correction: 'Name a still-reachable supplier for this upstream_columns entry, or send upstream_columns as [] when the column ends here.',
+    correction: 'Name a still-reachable supplier for this upstream_columns entry.',
     text: 'The upstream node was already pruned earlier this run and cannot supply a column — a removed node stays removed.',
   },
   [REJECTION_CODES.columnOutOfScope]: {
     category: 'reference',
     prose: true,
     label: 'column outside the approved scope',
-    correction: `/column_flow names only in-scope objects. Drop the outside entry from /column_flow/*/upstream_columns, or set /column_flow/*/writes_to to null; use /column_flow: [] if no entry remains. State the fact about the outside object ${SECTIONS_EXIT}`,
+    correction: '/column_flow names only in-scope objects.',
     texts: {
       excluded: (_p, f) => `The object is out of scope (excluded ${f.axis === 'node_id' ? 'object' : f.axis}).`,
       out_of_direction: 'The object is out of scope (out of direction).',
@@ -2333,14 +2330,14 @@ function unwrapNullable(node: JsonSchemaShape): JsonSchemaShape {
 
 /**
  * Hint for `unrecognized_keys` issues, one sentence per object by JSON Pointer (the call for a
- * root issue): the key is no field of that object and it is removed; the object's fields are
- * feedback 2's ({@link renderFeedbackFacts}). A key that an entry of a list in that object defines
- * is moved into an entry of that list instead, so a flattened entry key keeps its value.
+ * root issue) that holds a key an entry of one of its lists defines: the key moves into an entry of
+ * that list, so a flattened entry key keeps its value. Any other key has no sentence, its fault line
+ * gives fault and pointer, and the object's fields are feedback 2's ({@link renderFeedbackFacts}).
  *
- * @returns The object-directed hint; `undefined` when the schema is absent or does not resolve the
- *   object, so the caller keeps the key-only wording.
+ * @returns The object-directed hint, empty when no key has a home; `undefined` when the schema is
+ *   absent or does not resolve the object, so the caller keeps the nested-key wording.
  */
-function objectKeyRemovalHint(error: z.ZodError, schema: z.ZodType | undefined): string | undefined {
+function objectKeyHint(error: z.ZodError, schema: z.ZodType | undefined): string | undefined {
   const issues = error.issues.filter((issue) => issue.code === 'unrecognized_keys');
   if (issues.length === 0) return undefined;
   const objects = new Map<string, { homes: Map<string, Set<string>> }>();
@@ -2360,47 +2357,47 @@ function objectKeyRemovalHint(error: z.ZodError, schema: z.ZodType | undefined):
     objects.set(at, object);
   }
   return [...objects].map(([at, { homes }]) => {
-    // Keys defined by the same lists share one action.
+    // Keys defined by the same lists share one action; a key no list defines has no sentence (its fault line is the fix).
     const actions = new Map<string, string[]>();
     for (const [key, lists] of homes) {
       const into = [...lists].join(' or ');
-      actions.set(into, [...(actions.get(into) ?? []), key]);
+      if (into) actions.set(into, [...(actions.get(into) ?? []), key]);
     }
-    const act = (into: string, keys: string) => (into ? `remove ${keys} from ${at || 'the call'} and move ${keys} into an entry of ${into}` : `remove ${keys}`);
-    const action = actions.size === 1
-      ? act([...actions.keys()][0]!, homes.size > 1 ? 'them' : 'it')
-      : [...actions].map(([into, keys]) => act(into, keys.map(quoteKey).join(', '))).join(' and ');
-    const sentence = `${[...homes.keys()].map(quoteKey).join(', ')} ${homes.size > 1 ? 'are not fields' : 'is not a field'} of ${at || 'the call'}: ${action}.`;
+    if (actions.size === 0) return '';
+    const keys = [...actions.values()].flat();
+    const moves = [...actions].map(([into, moved]) =>
+      `move ${actions.size === 1 ? (moved.length > 1 ? 'them' : 'it') : moved.map(quoteKey).join(', ')} into an entry of ${into}`);
+    const sentence = `${keys.map(quoteKey).join(', ')} ${keys.length > 1 ? 'are not fields' : 'is not a field'} of ${at || 'the call'}: ${moves.join(' and ')}.`;
     return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`;
-  }).join(' ');
+  }).filter(Boolean).join(' ');
 }
 
 /**
  * Repair hint for an `invalid_tool_input` rejection with at least one `unrecognized_keys` issue:
- * names the offending key(s) and directs removal; the resend rule is the caller's.
+ * states where a key moves to; the resend rule is the caller's.
  *
  * @param schema - The failed schema; when given, a key nested in an object or array element is
  *   answered with the keys that element accepts.
- * @returns The removal-directed hint, or `undefined` when no issue is an unrecognized key.
+ * @returns The key hint, or `undefined` when no issue is an unrecognized key or the key has no move.
  */
 function unrecognizedKeyRepairHint(error: z.ZodError, schema?: z.ZodType): string | undefined {
   const offendingKeys = zodUnrecognizedKeys(error);
   if (offendingKeys.length === 0) return undefined;
-  const elementRemoval = objectKeyRemovalHint(error, schema);
-  if (elementRemoval) return elementRemoval;
+  const objectHint = objectKeyHint(error, schema);
+  if (objectHint !== undefined) return objectHint || undefined;
 
   const plural = offendingKeys.length > 1;
   const keyList = offendingKeys.map(quoteKey).join(', ');
   const nested = error.issues.some((issue) => issue.code === 'unrecognized_keys' && issue.path.length > 0);
   return nested
-    ? `Remove ${keyList} where ${plural ? 'they were' : 'it was'} nested; a field this tool defines at another level goes at that level.`
-    : `Remove ${keyList} entirely; do not send ${plural ? 'them' : 'it'} under any name or nesting.`;
+    ? `${keyList} ${plural ? 'are not fields' : 'is not a field'} where ${plural ? 'they were' : 'it was'} nested; a field this tool defines at another level goes at that level.`
+    : undefined;
 }
 
 /**
  * The repair a Zod rejection states beyond its faults' table rows: a refinement's own hint, the
- * fields an object accepts in place of an unrecognized key, and the values a field accepts with the
- * entry removal its array minimum allows (the table rows name no field, value or removal).
+ * move of an unrecognized key into the entry list that defines it, and the values a field accepts
+ * (the table rows name no field or value).
  *
  * @param input - The rejected payload; tells a present value from an absent one.
  * @param schema - The failed schema; lets a hint name the fields of an object and an array minimum.
@@ -2408,7 +2405,7 @@ function unrecognizedKeyRepairHint(error: z.ZodError, schema?: z.ZodType): strin
  */
 function zodFieldRepairHint(failure: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
   const error = withClosestVariants(failure, input);
-  const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, schema), invalidValueRepairHint(error, input, schema)]
+  const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, schema), invalidValueRepairHint(error, input)]
     .filter((hint): hint is string => hint !== undefined);
   return hints.length > 0 ? hints.join(' ') : undefined;
 }
@@ -2426,38 +2423,27 @@ const INVALID_VALUE_REASON = 'Invalid value';
 
 /**
  * Repair hint for a present value outside the values its field accepts (enum or literal), by JSON
- * Pointer: names the accepted values and the allowed repairs, setting the field to one of them or,
- * for a field inside an array element, dropping that entry when the array stays within its served
- * minimum. Fields of one list with the same accepted values share one clause. An absent field is a
- * `missing` fault.
+ * Pointer: names the accepted values, setting the field to one of them. Fields of one list with the
+ * same accepted values share one clause. An absent field is a `missing` fault.
  */
-function invalidValueRepairHint(error: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
+function invalidValueRepairHint(error: z.ZodError, input: unknown): string | undefined {
   const issues = error.issues.filter((issue): issue is Extract<z.core.$ZodIssue, { code: 'invalid_value' }> =>
     isPresentInvalidValue(issue, input));
   const entryDepth = (path: readonly PropertyKey[]): number => path.map((key) => typeof key === 'number').lastIndexOf(true);
-  const clauses = new Map<string, { fields: string[]; values: string; arrayPath?: readonly PropertyKey[] }>();
-  const flaggedEntries = new Map<string, Set<PropertyKey>>();
+  const clauses = new Map<string, { fields: string[]; values: string }>();
   for (const issue of issues) {
     const index = entryDepth(issue.path);
-    const arrayPath = index < 0 ? undefined : issue.path.slice(0, index);
-    if (arrayPath) flaggedEntries.set(jsonPointer(arrayPath), (flaggedEntries.get(jsonPointer(arrayPath)) ?? new Set()).add(issue.path[index]!));
     // A value another entry already holds is not offered: setting it would repeat that entry.
     const taken = takenValues(issue.path, issue.values, input) ?? [];
     const values = issue.values.filter((value) => !taken.includes(String(value))).map((value) => JSON.stringify(value)).join(', ');
-    const key = `${arrayPath ? jsonPointer(arrayPath) : ''}|${values}`;
-    const clause = clauses.get(key) ?? { fields: [], values, arrayPath };
+    const key = `${index < 0 ? '' : jsonPointer(issue.path.slice(0, index))}|${values}`;
+    const clause = clauses.get(key) ?? { fields: [], values };
     clause.fields.push(jsonPointer(issue.path));
     clauses.set(key, clause);
   }
-  const hints = [...clauses.values()].map(({ fields, values, arrayPath }) => {
-    // No value left to set: the field is corrected, or its entry removed.
-    const set = values ? `Set ${fields.join(', ')} to one of ${values}` : `Correct ${fields.join(', ')}`;
-    if (!arrayPath) return `${set}.`;
-    const entries = input === undefined ? undefined : (resolveAtPath(input, arrayPath) as unknown[] | undefined)?.length;
-    if (!keepsMinimum(jsonSchemaNodeAt(schema, arrayPath), entries, flaggedEntries.get(jsonPointer(arrayPath))!.size)) return `${set}.`;
-    const remove = `emove ${fields.length > 1 ? 'those entries' : 'the entry'} from ${jsonPointer(arrayPath)}.`;
-    return values ? `${set}, or r${remove}` : `R${remove}`;
-  });
+  // No value left to set: the field is corrected.
+  const hints = [...clauses.values()].map(({ fields, values }) =>
+    `${values ? `Set ${fields.join(', ')} to one of ${values}` : `Correct ${fields.join(', ')}`}.`);
   return hints.length > 0 ? hints.join(' ') : undefined;
 }
 
@@ -2533,14 +2519,7 @@ function routeCode(errors: readonly FatalRoute[]): string {
  * Repair order for an `untracked_out_col` whose links attach to no tracked column (path
  * `.upstream_columns`).
  */
-const DETACHED_LINK_DIRECTIVE =
-  'Attach each link to a tracked column, or leave its entry out of /column_flow (send [] when none remains); do not invent a write.';
-
-/** Served kinds whose directive removes a list entry; the retry resends that failed list. */
-const ENTRY_REMOVAL_KINDS: ReadonlySet<InvalidRouteKind> = new Set(['prune_absent', 'question_not_neighbor', 'prune_question_conflict', 'prune_column_conflict']);
-
-/** How a removal directive's list is sent once it has no entries left. */
-const EMPTIED_LIST_DIRECTIVE = 'Send a list left with no entries as [].';
+const DETACHED_LINK_DIRECTIVE = 'Attach each link to a tracked column.';
 
 /** The fields a prune conflict names besides its path: neither action is valid held content. */
 const CONFLICT_FIELDS: Partial<Record<InvalidRouteKind, readonly string[]>> = {
@@ -2581,7 +2560,6 @@ function routeDirectives(errors: readonly FatalRoute[]): string[] {
       || errors.some(error => error.kind === kind && error.path?.endsWith('.out_col')))
       .flatMap(kind => FAULT_ROW[routeRow(kind)].correction ?? []),
     errors.some(error => error.kind === 'untracked_out_col' && error.path?.endsWith('.upstream_columns')) ? DETACHED_LINK_DIRECTIVE : '',
-    kinds.some(kind => ENTRY_REMOVAL_KINDS.has(kind)) ? EMPTIED_LIST_DIRECTIVE : '',
   ].filter(Boolean);
 }
 

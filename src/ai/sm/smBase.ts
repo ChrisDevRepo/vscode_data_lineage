@@ -998,7 +998,7 @@ export class NavigationEngine {
       && this.directionalNeighbors(carrierId, this._direction).includes(focusId);
   }
 
-  /** A CT neighbour kept without a hop: neither a carrier nor a sender still to be heard. */
+  /** A CT neighbour kept without a hop: no carrier, yet it can still become a sender. */
   private isKeptEndNode(nodeId: string): boolean {
     return this.nodeStates.get(nodeId)?.reason === 'kept_end_node';
   }
@@ -2888,7 +2888,8 @@ export class NavigationEngine {
    * non-origin, unqueued neighbor is a carrier walked through on the same side (the bipartite
    * contraction of {@link enqueueHop}); a removed carrier ends the walk. Any other node is a
    * receiver: returned when unfinished (queued, or in scope and neither visited nor removed) and
-   * never walked through.
+   * never walked through. A kept end node is unfinished only reversed: no hop waits on it, but a
+   * later route can still make it a sender.
    */
   private noteWalk(nodeId: string, allowed: ReadonlyArray<'upstream' | 'downstream'>, reversed: boolean): string[] {
     if (!this.graph.hasNode(nodeId)) return [];
@@ -2909,7 +2910,7 @@ export class NavigationEngine {
         const queued = this._agenda.has(id);
         if (queued || id === this.originNodeId || SCRIPT_TYPES.has(node.type)) {
           const unfinished = queued
-            || (this.scopeNodeIds.has(id) && !this.visited.has(id) && !this.removedSet.has(id) && !this.isKeptEndNode(id));
+            || (this.scopeNodeIds.has(id) && !this.visited.has(id) && !this.removedSet.has(id) && (reversed || !this.isKeptEndNode(id)));
           if (unfinished && sidesOf(id).includes(side)) out.add(id);
           continue;
         }
