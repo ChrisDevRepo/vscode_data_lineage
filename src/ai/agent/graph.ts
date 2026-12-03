@@ -734,15 +734,13 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const assistantMessage = res.text
       ? [modelAssistantMessage(res.text)]
       : [];
-    await sess.appendDiscoveryTurn(
-      deps.model.budget,
+    sess.appendDiscoveryTurn(
       [
         modelUserMessage(state.prompt),
         ...assistantMessage,
       ],
       nextAttempt.observations,
       message => deps.logger?.debug(message),
-      text => deps.model.getNumTokens(text),
     );
     const closingNotices = sess.takeClosingNotices();
     if (closingNotices) deps.sink.stream(closingNotices);

@@ -7,7 +7,7 @@ import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { Logger } from '../../../src/utils/log';
 import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
-import { createVscodeLmChat, loadLmCatalog, onLmModelsChanged, preferredStartModel, VscodeLmChatModel } from '../../../src/ai/providers/vscodeLmTransport';
+import { createVscodeLmChat, loadLmCatalog, onLmModelsChanged, VscodeLmChatModel } from '../../../src/ai/providers/vscodeLmTransport';
 
 /**
  * `VscodeLmChatModel` against a mocked `vscode.lm` model, alone and under the port: the message and
@@ -288,11 +288,9 @@ describe('vscode-lm catalog', () => {
     ];
     const catalog = await loadLmCatalog();
     expect(catalog.map((info) => [info.selectionId, info.name, info.maxInputTokens])).toEqual([['lm:copilot/auto', 'Auto', 128_000], ['lm:copilot/c', 'C', 200_000], ['lm:other/a', 'A', 128_000]]);
-    expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/c');
-    expect(preferredStartModel(catalog.slice(0, 1))).toBeUndefined();
   });
 
-  it('hides the Copilot utility and dictation aliases with or without a suffix and starts on the first chat model', async () => {
+  it('hides the Copilot utility and dictation aliases with or without a suffix', async () => {
     declare('copilot', 'other', 'customendpoint');
     const byok = { id: 'customendpoint/my-model', name: 'My Model', vendor: 'customendpoint', family: 'my-model' };
     (vscode.lm as unknown as { models: unknown[] }).models = [
@@ -309,7 +307,6 @@ describe('vscode-lm catalog', () => {
     expect(catalog.map((info) => info.selectionId)).toEqual([
       'lm:copilot/auto', 'lm:copilot/gpt-4o-mini', 'lm:copilot/gpt-5.3-codex', 'lm:copilot/claude-sonnet-4.5', 'lm:customendpoint/customendpoint/my-model',
     ]);
-    expect(preferredStartModel(catalog)?.selectionId).toBe('lm:copilot/gpt-4o-mini');
   });
 
   /** 32,000 is the lowest window a Copilot subscription model may report. */

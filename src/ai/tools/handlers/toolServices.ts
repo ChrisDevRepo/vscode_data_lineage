@@ -37,7 +37,7 @@ export interface ToolServices {
   /** Category-scoped logger shared by every handler so log provenance stays uniform. */
   readonly logger: Logger;
   /** Turn-neutral text-completion capability; absent on a registry built without a model. */
-  readonly textModel?: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'>;
+  readonly textModel?: Pick<ModelPort, 'generateStructured' | 'completeText'>;
   /** Cooperative cancellation of the owning turn. */
   readonly signal?: AbortSignal;
   /** Token budget of the turn that owns this registry, fixed when the registry is built. */

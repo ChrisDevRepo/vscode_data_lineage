@@ -590,7 +590,7 @@
             "minimum": 1000,
             "maximum": 32000,
             "order": 7,
-            "markdownDescription": "Applies when AI is on. Estimated DDL token limit for one AI catalog request, capped at one eighth of the model's input window; above it, a deep analysis is offered for your approval. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)"
+            "markdownDescription": "Applies when AI is on. Estimated DDL token limit for one AI catalog request; above it, a deep analysis is offered for your approval. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)"
           },
           "dataLineageViz.ai.outputTemplateFile": {
             "type": "string",

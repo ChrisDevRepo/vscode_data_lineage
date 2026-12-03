@@ -39,19 +39,14 @@ import { type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInp
 import {
   checkScopeTokens,
   REGEX_MAX_LENGTH,
-  type DiscoveryBudgetRejection,
   type TurnTokenBudget,
 } from '../support/tokenBudget';
-import { checkScopeText, countTokens } from '../support/tokenCount';
+import { countTokens } from '../support/tokenCount';
 import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
 import { buildBareGraph, getNodeColumns, getNodeDdl } from '../support/graphUtils';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { getModelNodeMap } from './handlers/toolServices';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { cursorOffset, nextCursor } from '../support/text';
-
-/** Column-match rows one `lineage_search_objects` page carries; the rest is read with `cursor`. */
-const COLUMN_SEARCH_PAGE = 50;
 
 /** Builds an id→type lookup for {@link edgeApiType}'s `sourceNodeType` argument. */
 function buildNodeTypeById(model: DatabaseModel): Map<string, string> {
@@ -235,7 +230,6 @@ export async function searchObjects(
   mode: 'substring' | 'regex' = 'substring',
   activeFilter?: SerializedFilterState | null,
   onDebug?: (msg: string) => void,
-  cursor?: string,
   signal?: AbortSignal,
 ) {
   const isRegex = mode === 'regex';
@@ -294,10 +288,9 @@ export async function searchObjects(
       throw error;
     }
   };
-  const offset = cursorOffset(cursor);
-  const regexHits = isRegex && !listAllInSchemas && offset === 0 ? await isolatedCatalog(schemaSet, Number.MAX_SAFE_INTEGER) : null;
+  const regexHits = isRegex && !listAllInSchemas ? await isolatedCatalog(schemaSet, Number.MAX_SAFE_INTEGER) : null;
   if (regexHits && !Array.isArray(regexHits)) return regexHits;
-  const nameHits = offset > 0 ? [] : listAllInSchemas
+  const nameHits = listAllInSchemas
     ? (catalogNodes as SearchableNode[]).filter(n => !typeSet || typeSet.has(n.type))
     : regexHits ?? searchCatalog(
         catalogNodes,
@@ -311,11 +304,9 @@ export async function searchObjects(
   let columnNodes = model.nodes as SearchableNode[];
   if (schemaSet) columnNodes = columnNodes.filter(n => schemaSet.has(n.schema));
   if (typeSet && typeSet.size > 0) columnNodes = columnNodes.filter(n => typeSet.has(n.type));
-  const allColumnHits = !isRegex && !listAllInSchemas
+  const columnHits = !isRegex && !listAllInSchemas
     ? searchColumns(columnNodes, effectiveQuery, Number.MAX_SAFE_INTEGER)
     : [];
-  const columnHits = allColumnHits.slice(offset, offset + COLUMN_SEARCH_PAGE);
-  const columnCursor = nextCursor(offset + COLUMN_SEARCH_PAGE, allColumnHits.length);
   const seenIds = new Set(nameHits.map(n => n.id));
 
   const nameMatchLabel: 'name' | 'schema' = listAllInSchemas ? 'schema' : 'name';
@@ -374,7 +365,6 @@ export async function searchObjects(
     by_type: byType,
     ...(filterContext ? { filter_context: filterContext } : {}),
     ...(resolvedIds.length > 0 ? { name_match: { status: resolvedIds.length === 1 ? 'unique' : 'ambiguous', ids: resolvedIds } } : {}),
-    ...(columnCursor !== undefined ? { next_cursor: columnCursor } : {}),
   };
 
   if (taggedResults.length === 0) {
@@ -409,15 +399,10 @@ export async function searchObjects(
 }
 
 
-/** Neighbours per direction one `lineage_get_object_detail` page carries; the rest via `cursor`. */
-const NEIGHBOR_PAGE = 25;
-
 /**
- * Full metadata for one object (DDL, columns, neighbors): the primary drill-down tool. Upstream and
- * downstream neighbors are paged with `cursor`; DDL and column lists always arrive in full on the
- * first page.
+ * Full metadata for one object (DDL, columns, neighbors): the primary drill-down tool. Every
+ * upstream and downstream neighbor, the DDL and the column list arrive in one reply.
  *
- * @param cursor - Neighbour page cursor from a previous call.
  * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `id` resolves to a different
  *   canonical spelling.
  * @returns The object representation or a "not_found" error.
@@ -426,7 +411,6 @@ export function getObjectDetail(
   model: DatabaseModel,
   id: string,
   store?: import('../../engine/columnStore').ColumnStore,
-  cursor?: string,
   onDebug?: (msg: string) => void,
 ): object {
   const nodeMap = getModelNodeMap(model);
@@ -442,25 +426,8 @@ export function getObjectDetail(
   const neighbors = model.neighborIndex[normalizedId] ?? { in: [], out: [] };
   const edgeMap   = getModelEdgeTypeMap(model);
 
-  const upRaw  = neighbors.in;
-  const dnRaw  = neighbors.out;
-  const offset = cursorOffset(cursor);
-  const up     = upRaw.slice(offset, offset + NEIGHBOR_PAGE).map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, true));
-  const dn     = dnRaw.slice(offset, offset + NEIGHBOR_PAGE).map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, false));
-  const upMore = Math.max(0, upRaw.length - offset - NEIGHBOR_PAGE);
-  const dnMore = Math.max(0, dnRaw.length - offset - NEIGHBOR_PAGE);
-  const neighborCursor = nextCursor(offset + NEIGHBOR_PAGE, Math.max(upRaw.length, dnRaw.length));
-
-  if (offset > 0) {
-    return strip({
-      id: node.id,
-      up: up.length > 0 ? up : undefined,
-      dn: dn.length > 0 ? dn : undefined,
-      up_more: upMore > 0 ? upMore : undefined,
-      dn_more: dnMore > 0 ? dnMore : undefined,
-      next_cursor: neighborCursor,
-    });
-  }
+  const up = neighbors.in.map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, true));
+  const dn = neighbors.out.map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, false));
 
   const detail = projectObject(node, store);
   const columns    = detail.columns?.map(c => presentColumn(c)) ?? undefined;
@@ -477,9 +444,6 @@ export function getObjectDetail(
     foreign_keys:  foreignKeys || undefined,
     up:            up.length > 0 ? up : undefined,
     dn:            dn.length > 0 ? dn : undefined,
-    up_more:       upMore > 0 ? upMore : undefined,
-    dn_more:       dnMore > 0 ? dnMore : undefined,
-    next_cursor:   neighborCursor,
   });
 
   const ddl = getNodeDdl(node.id, nodeMap, store) ?? null;
@@ -855,7 +819,6 @@ export function getNeighborColumns(
  * @param model - The loaded model; the user filter selects the objects analyzed.
  * @param filter - The mirrored user filter; null analyzes the whole model.
  * @param type - Analysis to perform ('hubs', 'islands', 'longest_path', 'cycles').
- * @param budget - The calling turn's budget the discovery guard is measured against.
  * @param analysis - Hub, island and longest-path thresholds.
  * @param maxNodes - The configured `dataLineageViz.maxNodes`, which bounds island size.
  */
@@ -863,31 +826,12 @@ export function runAnalysis(
   model: DatabaseModel,
   filter: SerializedFilterState | null,
   type: AnalysisType,
-  budget: TurnTokenBudget,
   analysis: AnalysisConfig,
   maxNodes: number,
 ): object {
   // The sidebar lists orphans with Hide Isolated off (App.tsx `openAnalysis`).
   const scope = type === 'orphans' && filter ? { ...filter, hideIsolated: false } : filter;
   const result = runGraphAnalysis(buildBareGraph(visibleModel(model, scope)), type, analysis, maxNodes);
-
-  if (checkScopeText(budget, 0, JSON.stringify(result.groups))) {
-    const narrowByType: Partial<Record<AnalysisType, string>> = {
-      hubs:    'Raise min_degree',
-      islands: 'Lower max_size',
-    };
-    const narrowClause = narrowByType[type];
-    const hint = narrowClause
-      ? `The full group list exceeds the discovery token budget and was not inlined. ${narrowClause}, pick a narrower pattern type, or inspect individual objects with lineage_get_object_detail.`
-      : 'The full group list exceeds the discovery token budget and was not inlined. Pick a narrower pattern type, or inspect individual objects with lineage_get_object_detail.';
-    return {
-      type:            result.type,
-      summary:         result.summary,
-      total_groups:    result.groups.length,
-      groups_omitted:  true as const,
-      hint,
-    };
-  }
 
   return {
     type:         result.type,
@@ -919,23 +863,14 @@ function toLineRanges(lines: number[]): string {
   return parts.join(', ');
 }
 
-/**
- * Serialized size of the smallest hit `lineage_search_ddl` can serve — every field present, every
- * value empty. Derived from the hit shape itself, so it cannot drift from what a hit costs; the
- * object fields are served once per object in `by_object`, not per hit.
- */
-const MIN_SEARCH_DDL_HIT_ROW = JSON.stringify({ line: 0, context: '' });
-const MIN_SEARCH_DDL_HIT_CHARS = MIN_SEARCH_DDL_HIT_ROW.length;
-
 /** Hint on a located long line: the row is not served as text; the DDL read shows it whole. */
 const LONG_LINE_HINT = `These lines match but are longer than ${SEARCH_LINE_MAX_CHARS} characters, so no row shows them. Read the object's DDL with lineage_get_object_detail and go to the line number; match_offset is where the match starts within the line.`;
 
 /**
  * Searches the DDL of scriptable objects with a regular expression. The contract is grep's: a
  * pattern in, every match out under its object with 1-based line number and context. Nothing
- * is sliced: an empty result is stated as a fact, an unusable pattern is an error naming the regex
- * problem, and a result too large for the discovery budget hands off to the approval path instead
- * of returning a partial list.
+ * is sliced: an empty result is stated as a fact and an unusable pattern is an error naming the
+ * regex problem. A result too large for the model is the provider's error, passed through.
  *
  * A hit inside a SQL comment carries `commented: true`; one inside an `IF`/`WHILE` block carries
  * `enclosing_predicate` with the condition text. Marked, never filtered: a comment can hold the
@@ -951,23 +886,15 @@ const LONG_LINE_HINT = `These lines match but are longer than ${SEARCH_LINE_MAX_
  *
  * Matching is per whole line. A match on a line longer than `SEARCH_LINE_MAX_CHARS` is not served
  * as a row but located in `searched.long_lines` (object id, line number, length, match offset, a
- * hint naming the DDL read that shows it whole) in every result shape, empty and over-budget
- * included; omitted when none is that long. Where the list would push the reply past the discovery
- * budget it is stated as counts (`object_count`, `line_count`, `objects_omitted`) with a hint.
+ * hint naming the DDL read that shows it whole) in every result shape, empty included; omitted
+ * when none is that long.
  *
- * @param offeredTools - The tools the caller serves (the chat stage's set); a
- *   hint names only these.
- * @param budget - The calling turn's budget the discovery guard is measured against.
- * @param onDebug - Optional sink for a debug line when `query` is rewritten or the result is over
- *   budget.
- * @returns Every matching line grouped under its object in `by_object`, or the
- *   empty/invalid/over-budget fact.
+ * @param onDebug - Optional sink for a debug line when `query` is rewritten or a line is located.
+ * @returns Every matching line grouped under its object in `by_object`, or the empty/invalid fact.
  */
 export async function searchDdl(
   model: DatabaseModel,
-  offeredTools: ReadonlySet<string>,
   query: string,
-  budget: TurnTokenBudget,
   types?: ('view' | 'procedure' | 'function')[],
   store?: import('../../engine/columnStore').ColumnStore,
   onDebug?: (msg: string) => void,
@@ -991,13 +918,10 @@ export async function searchDdl(
     ...n,
     bodyScript: store?.getDdl(n.id) ?? n.bodyScript,
   }));
-  const rowTokens = countTokens(MIN_SEARCH_DDL_HIT_ROW, budget.tokenMargin.value);
-  const hitAdmission = (count: number) => checkScopeTokens(budget, 0, count * rowTokens, count * MIN_SEARCH_DDL_HIT_CHARS);
   let scanned: import('../../utils/modelSearch').BodyScanResult;
   try {
     const reply = await executeIsolatedRegexSearch({
-      kind: 'ddl', pattern: query, nodes: searchableNodes, types: [...typeSet], budget,
-      rowChars: MIN_SEARCH_DDL_HIT_CHARS, rowTokens,
+      kind: 'ddl', pattern: query, nodes: searchableNodes, types: [...typeSet],
     }, signal);
     if (!reply.ok || reply.kind !== 'ddl') throw new Error('Search worker did not return a DDL result.');
     const nodesById = new Map(searchableNodes.map(node => [node.id, node]));
@@ -1018,7 +942,7 @@ export async function searchDdl(
   if (cutLineCount > 0) {
     onDebug?.(`searchDdl: ${cutLineCount} matching lines in ${scanned.oversized.length} objects exceed ${SEARCH_LINE_MAX_CHARS} characters — located in searched.long_lines, pattern="${query}"`);
   }
-  const searchedListing = {
+  const searched = {
     bodies,
     types: ddlTypes,
     ...(cutLineCount > 0
@@ -1031,50 +955,9 @@ export async function searchDdl(
       }
       : {}),
   };
-  const searchedCounted = {
-    bodies,
-    types: ddlTypes,
-    long_lines: {
-      max_chars:       SEARCH_LINE_MAX_CHARS,
-      object_count:    scanned.oversized.length,
-      line_count:      cutLineCount,
-      objects_omitted: true as const,
-      hint: 'The objects with long matching lines exceed the discovery token budget and were not listed. Restrict types[] to list them.',
-    },
-  };
-  const fitsBudget = (reply: object) => checkScopeText(budget, 0, JSON.stringify(reply)) === null;
-  const withSearched = <T extends object>(build: (searched: typeof searchedListing | typeof searchedCounted) => T): T => {
-    const listed = build(searchedListing);
-    if (cutLineCount === 0 || fitsBudget(listed)) return listed;
-    onDebug?.(`searchDdl: the ${scanned.oversized.length} objects with long matching lines exceed the discovery token budget — stated as counts, pattern="${query}"`);
-    return build(searchedCounted);
-  };
-
-  const overBudget = (
-    admission: DiscoveryBudgetRejection,
-    total: number,
-    objects: number,
-  ) => withSearched(searched => ({
-    code:            admission.code,
-    counts:          admission.detail.counts,
-    limits:          admission.detail.limits,
-    total,
-    objects,
-    searched,
-    results_omitted: true as const,
-    hint: `The matches exceed the discovery token budget and were not inlined. ${offeredTools.has('lineage_start_exploration')
-      ? 'Narrow the pattern, restrict types[], or explore the objects with lineage_start_exploration.'
-      : 'Narrow the pattern or restrict types[].'}`,
-  }));
-
-  const countAdmission = hitAdmission(scanned.total);
-  if (countAdmission) {
-    onDebug?.(`searchDdl: ${scanned.total} matches in ${scanned.objects} objects exceed the discovery token budget before every row is built — matches omitted, pattern="${query}"`);
-    return overBudget(countAdmission, scanned.total, scanned.objects);
-  }
   const matches = scanned.matches;
 
-  if (matches.length === 0) return withSearched(searched => ({ total: 0, objects: 0, searched }));
+  if (matches.length === 0) return { total: 0, objects: 0, searched };
 
   type Hit = { line: number; context: string; commented?: true; enclosing_predicate?: string };
   const hitsByObject = new Map<string, { id: string; name: string; type: string; commentedLines: number[]; matches: Hit[] }>();
@@ -1099,20 +982,10 @@ export async function searchDdl(
       : {}),
     matches: g.matches,
   }));
-  const objects = byObject.length;
-
-  const payload = withSearched(searched => ({
+  return {
     total: matches.length,
-    objects,
+    objects: byObject.length,
     by_object: byObject,
     searched,
-  }));
-  const resultJson = JSON.stringify(payload);
-  const resultTokens = countTokens(resultJson, budget.tokenMargin.value);
-  const admission = checkScopeTokens(budget, 0, resultTokens, resultJson.length);
-  if (admission) {
-    onDebug?.(`searchDdl: ${matches.length} matches in ${objects} objects exceed the discovery token budget (${resultTokens} > ${admission.detail.limits.token_budget} tokens) — matches omitted, pattern="${query}"`);
-    return overBudget(admission, matches.length, objects);
-  }
-  return payload;
+  };
 }

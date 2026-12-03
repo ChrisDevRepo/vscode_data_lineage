@@ -37,11 +37,11 @@ const column = (name: string, type = 'int'): ColumnDef => ({
 
 /** Every row of the one body search, with the rows only (grep's contract). */
 const bodyRows = (searched: SearchableNode[], regex: RegExp, types?: ReadonlySet<ObjectType>) =>
-  scanBodyMatches(searched, regex, types, () => true).matches;
+  scanBodyMatches(searched, regex, types).matches;
 
 /** The rows the Detail Search sidebar shows for a literal term: its shape of the one search. */
 const sidebarRows = (searched: SearchableNode[], term: string) =>
-  scanBodyMatches(searched, new RegExp(escapeRegexLiteral(term), 'im'), SCRIPT_TYPES, () => true,
+  scanBodyMatches(searched, new RegExp(escapeRegexLiteral(term), 'im'), SCRIPT_TYPES,
     { firstPerObject: true, lineCap: 50, limit: 100 }).matches;
 
 const nodes: SearchableNode[] = [
@@ -220,15 +220,12 @@ describe('model search', () => {
     expect(hits[2].text).toBe('JOIN Sales.OrderDetail d ON o.OrderID = d.OrderID');
   });
 
-  it('scans once: full rows while the count is admitted, only counts once it is not', () => {
+  it('scans once: a row per match, with the counts', () => {
     const compiled = compileSearchRegex('OrderID|Customer');
     if (!compiled.ok) throw new Error('the pattern must compile');
-    const all = scanBodyMatches(nodes, compiled.regex, undefined, () => true);
+    const all = scanBodyMatches(nodes, compiled.regex, undefined);
     expect([all.total, all.objects], '3 OrderID hits in the procedure, 3 Customer hits in the view').toEqual([6, 2]);
-
-    const capped = scanBodyMatches(nodes, compiled.regex, undefined, count => count <= 2);
-    expect([capped.total, capped.objects], 'counts cover every match past the ceiling').toEqual([6, 2]);
-    expect(capped.matches, 'no row is built past the ceiling').toHaveLength(2);
+    expect(all.matches).toHaveLength(6);
   });
 
   it('anchors ^ and $ per line like grep, and . never crosses a line break', () => {
@@ -278,7 +275,6 @@ describe('model search', () => {
       nodes,
       /SELECT/im,
       new Set(['procedure'] as const),
-      () => true,
       { contextLines: 1, limit: 1 },
     ).matches;
     expect(procedures).toHaveLength(1);
@@ -613,7 +609,7 @@ describe('model search — per-line matching', () => {
   it('never lets a pattern match across a line break', () => {
     const procedure = new Set(['procedure'] as const);
     expect(bodyRows(nodes, regexFor('AS\\s+SELECT'), procedure), '\\s never consumes a newline').toEqual([]);
-    expect(scanBodyMatches(nodes, regexFor('AS[^x]*SELECT'), procedure, () => true).total, 'a negated class never spans lines').toBe(0);
+    expect(scanBodyMatches(nodes, regexFor('AS[^x]*SELECT'), procedure).total, 'a negated class never spans lines').toBe(0);
   });
 
   it('locates a matching over-long line instead of serving a cut excerpt', () => {
@@ -622,13 +618,13 @@ describe('model search — per-line matching', () => {
       id: 'dbo.vwlong', name: 'vwLong', schema: 'dbo', type: 'view',
       bodyScript: ['CREATE VIEW dbo.vwLong AS', longLine, 'WHERE HeadToken = 1'].join('\n'),
     };
-    const head = scanBodyMatches([body], regexFor('SELECT|HeadToken'), undefined, () => true);
+    const head = scanBodyMatches([body], regexFor('SELECT|HeadToken'), undefined);
     expect(head.matches.map(m => m.line), 'ordinary lines keep their rows; the long line adds none').toEqual([3]);
     expect(head.oversized, 'the long line is located with its length and match offset').toEqual([
       { node: body, lines: [{ line: 2, length: longLine.length, match_offset: 0 }] },
     ]);
 
-    const tail = scanBodyMatches([body], regexFor('TailToken'), undefined, () => true);
+    const tail = scanBodyMatches([body], regexFor('TailToken'), undefined);
     expect(tail.total, 'the match past the old cap is found on the full line').toBe(0);
     expect(tail.oversized, 'and located at its real offset').toEqual([
       { node: body, lines: [{ line: 2, length: longLine.length, match_offset: longLine.indexOf('TailToken') }] },
@@ -640,11 +636,11 @@ describe('model search — per-line matching', () => {
       id: 'dbo.vwwide', name: 'vwWide', schema: 'dbo', type: 'view',
       bodyScript: 'a '.repeat(3_000),
     };
-    expect(scanBodyMatches([body], /zzz/im, undefined, () => true).oversized).toEqual([]);
+    expect(scanBodyMatches([body], /zzz/im, undefined).oversized).toEqual([]);
   });
 
   it('leaves ordinary results unchanged and reports no truncation', () => {
-    const scanned = scanBodyMatches(nodes, regexFor('OrderID|Customer'), undefined, () => true);
+    const scanned = scanBodyMatches(nodes, regexFor('OrderID|Customer'), undefined);
     expect(scanned.matches.map(m => [m.node.id, m.line]), 'every ordinary hit keeps its object and line').toEqual([
       ['dbo.getorderssummary', 3],
       ['dbo.getorderssummary', 5],

@@ -151,7 +151,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
   const results = useMemo<SearchResult[]>(() => {
     const q = term;
     const literal = q.length >= 2 ? compileSearchRegex(escapeRegexLiteral(q)) : null;
-    const bodyResults = literal?.ok ? scanBodyMatches(allNodes, literal.regex, SCRIPT_TYPES, () => true, BODY_ROW_SHAPE).matches : [];
+    const bodyResults = literal?.ok ? scanBodyMatches(allNodes, literal.regex, SCRIPT_TYPES, BODY_ROW_SHAPE).matches : [];
     const colResults = searchColumns(allNodes, q);
     return [...bodyResults, ...colResults];
   }, [term, allNodes]);

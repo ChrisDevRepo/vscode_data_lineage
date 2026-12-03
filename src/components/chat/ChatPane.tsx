@@ -17,7 +17,7 @@ import { ModelSelector } from '@/components/assistant-ui/elements/model-selector
 import { useModelSelectorContext } from '@/components/assistant-ui/elements/model-selector';
 import { CommandItem } from '@/components/ui/command';
 import type { ModelOption } from '@/components/assistant-ui/utils/model-selection';
-import { CHAT_COMMANDS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE, type ChatModelGroup } from '../../engine/shared/chatContract';
+import { CHAT_COMMANDS, CHAT_MODEL_GROUPS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE, type ChatModelGroup } from '../../engine/shared/chatContract';
 import { ChatContext, useChatContext } from './ChatContext';
 import { GateCard, type GateArgs } from './GateCard';
 import { StatusPart } from './StatusPart';
@@ -93,12 +93,10 @@ export function modelsMissing(state: ChatState): boolean {
   return state.ready && state.models.length === 0;
 }
 
-/** The picker's groups in display order; VS Code manages the models of the first two, the API-key group is ours. */
-const MODEL_GROUPS: readonly { readonly id: ChatModelGroup; readonly heading: string }[] = [
-  { id: 'copilot', heading: 'GitHub Copilot' },
-  { id: 'vscode-byok', heading: 'VS Code BYOK' },
-  { id: 'api-key', heading: 'API key' },
-];
+/** Each picker group's heading; VS Code manages the models of the first two, the API-key group is ours. */
+const GROUP_HEADINGS: Record<ChatModelGroup, string> = { copilot: 'GitHub Copilot', 'vscode-byok': 'VS Code BYOK', 'api-key': 'API key' };
+/** The picker's groups in display order, the order the host sorts its list in. */
+const MODEL_GROUPS = CHAT_MODEL_GROUPS.map((id) => ({ id, heading: GROUP_HEADINGS[id] }));
 
 /**
  * A group's management rows. API key: opens the host's Manage AI Models menu. A VS Code group:

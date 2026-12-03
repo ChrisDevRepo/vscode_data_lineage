@@ -253,26 +253,18 @@ export interface BodyScanShape {
  * The one SQL-body search: the Detail Search sidebar and `lineage_search_ddl` both sweep through
  * here, and differ only in `shape` and in what they make of the rows.
  *
- * Sweeps a compiled pattern over every body once, building rows only while `admits(count)` holds
- * and counting the rest. Once `admits` is `false` for a count it must be `false` for every larger
- * one. `types` empty or omitted admits every node that has a body. Each caller passes the body in
- * `bodyScript`; where the host holds it apart from the node (the column store), the caller lays
- * it there first.
+ * Sweeps a compiled pattern over every body once, building a row per match. `types` empty or
+ * omitted admits every node that has a body. Each caller passes the body in `bodyScript`; where the
+ * host holds it apart from the node (the column store), the caller lays it there first.
  *
  * Returns the rows, the total match count, the number of objects with a match, and, when
  * `shape.lineCap` is omitted (grep's contract), every matching line longer than
  * {@link SEARCH_LINE_MAX_CHARS} as a locator in `oversized` (no row, no count).
- * `matches` is complete exactly when `admits(total)` holds; otherwise it holds only the rows built
- * before the count failed and must not be served.
- *
- * Lets `lineage_search_ddl` answer an over-budget pattern from counts alone in the same pass,
- * instead of allocating a row per match only to discard it.
  */
 export function scanBodyMatches(
   nodes: SearchableNode[],
   regex: RegExp,
   types: ReadonlySet<ObjectType> | undefined,
-  admits: (count: number) => boolean,
   shape: BodyScanShape = {},
 ): BodyScanResult {
   const {
@@ -285,7 +277,6 @@ export function scanBodyMatches(
   const scanner = globalScanner(regex);
   const matches: BodyMatch[] = [];
   const oversized: { node: SearchableNode; lines: OversizedLineHit[] }[] = [];
-  let building = true;
   let total = 0;
   let objects = 0;
   for (const node of nodes) {
@@ -297,8 +288,7 @@ export function scanBodyMatches(
     const longLines: OversizedLineHit[] = [];
     forEachLineMatch(scanner, body, (index, text) => {
       total++;
-      building &&= admits(total);
-      if (building) matches.push(matchAt(index, text));
+      matches.push(matchAt(index, text));
       return !firstPerObject && matches.length < limit;
     }, maxLineChars, hit => longLines.push(hit));
     if (total > before) objects++;

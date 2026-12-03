@@ -890,12 +890,6 @@ export const GetNeighborColumnsInputSchema = z.object({
 export const GetContextInputSchema = z.object({}).strict();
 
 /**
- * Optional page cursor: the previous result's `next_cursor`, echoed unchanged for the next page.
- */
-const CursorSchema = z.string().regex(/^\d+$/, 'cursor must be the next_cursor value of the previous result, unchanged')
-  .describe('Page cursor: the next_cursor of the previous result, sent unchanged to read the next page of the same list. Omit for the first page.');
-
-/**
  * `lineage_get_screen_state` input: no field returns the screen card; `ids`/`filter` recalls the
  * run.
  */
@@ -916,13 +910,11 @@ export const SearchObjectsInputSchema = z.object({
   types: z.array(z.enum(['table', 'view', 'procedure', 'function', 'external'])).optional().describe('Object-type filter.'),
   schemas: z.array(z.string()).optional().describe('Schema-name filter.'),
   mode: z.enum(['substring', 'regex']).optional().describe('"substring" (default) or "regex" (case-insensitive, matched against name and schema.name).'),
-  cursor: CursorSchema.optional(),
 }).strict();
 
 /** `lineage_get_object_detail` input. */
 export const GetObjectDetailInputSchema = z.object({
   id: z.string().describe('Canonical object ID returned by a lineage search or scope tool.'),
-  cursor: CursorSchema.optional(),
 }).strict();
 
 /** `lineage_detect_graph_patterns` input. */

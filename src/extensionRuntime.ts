@@ -21,11 +21,12 @@ import { migrateFromWorkspaceState } from './utils/migration';
 import { loadRules } from './engine/sqlBodyParser';
 import { DEFAULT_AI_ENABLED, parseAiOutputTemplatesYaml, parseParseRulesYaml, readAiOutputSections, readDeclaredNumericSetting, REQUIRED_AI_TEMPLATE_KEYS } from './configCore';
 import { resolveWorkspacePath, persistAbsolutePath } from './utils/paths';
+import { ModelPickStore } from './bridge/modelPickStore';
 import { buildExtensionConfig } from './bridge/messageHandlers';
 
 declare const __BUILD_TIMESTAMP__: string;
 
-/** globalState key of the model the user picked last in the chat panel. */
+/** globalState key of the model and thinking-level picks the user made in the chat panel. */
 const LAST_MODEL_KEY = 'dataLineageViz.ai.lastModel';
 
 /** The command each chat model action runs; `workbench.action.chat.manage` is VS Code's "Manage Language Models" editor. */
@@ -156,10 +157,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
           };
         },
         lmCatalog: () => lmCatalog,
-        lastPick: {
-          get: () => context.globalState.get<string>(LAST_MODEL_KEY),
-          update: (id) => context.globalState.update(LAST_MODEL_KEY, id),
-        },
+        picks: new ModelPickStore(context.globalState, LAST_MODEL_KEY, (error) => aiLogger.error('Chat last model pick', error)),
         turnSettings: () => {
           const cfg = vscode.workspace.getConfiguration('dataLineageViz');
           return {

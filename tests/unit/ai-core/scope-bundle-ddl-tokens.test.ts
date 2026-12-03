@@ -9,8 +9,7 @@ import o200kBase from 'js-tiktoken/ranks/o200k_base';
 import { describe, expect, it } from 'vitest';
 import { getNodeDdl } from '../../../src/ai/support/graphUtils';
 import { TokenMargin, calibrateTurnBudget, type TurnTokenBudget } from '../../../src/ai/support/tokenBudget';
-import { getScopeBundle, searchDdl } from '../../../src/ai/tools/tools';
-import { REJECTION_CODES } from '../../../src/ai/support/rejectionCodes';
+import { getScopeBundle } from '../../../src/ai/tools/tools';
 import { makeGraph } from '../helpers/testUtils';
 import { makeModel, makeNode } from './helpers/fixtures';
 
@@ -61,8 +60,6 @@ const nodeMap = new Map([[origin.id, origin]]);
 
 /** The o200k token count of the definition the bundle measures. */
 const o200kTokens = new Tiktoken(o200kBase).encode(getNodeDdl(origin.id, nodeMap)!).length;
-/** A window wide enough that the discovery budgets below, not the window's share, bind. */
-const WIDE_WINDOW = 10_000_000_000;
 const bundle = (budget: TurnTokenBudget) =>
   getScopeBundle(model, graph, null, { origin: origin.id, direction: 'downstream', depth: 1 }, budget, false) as {
     include_ddl: boolean;
@@ -72,14 +69,14 @@ const bundle = (budget: TurnTokenBudget) =>
 
 describe('scope bundle DDL token estimate', () => {
   it('counts the definition with the o200k counter, within the counter\'s safety margin', () => {
-    const { scope } = bundle(calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: 100_000 }));
+    const { scope } = bundle(calibrateTurnBudget(0, { discoveryTokenBudget: 100_000 }));
     expect(Math.ceil(scope.estimated_ddl_chars / 4), 'the chars/4 guess is below the real count').toBeLessThan(o200kTokens);
     expect(scope.estimated_ddl_tokens).toBeGreaterThanOrEqual(o200kTokens);
     expect(scope.estimated_ddl_tokens).toBeLessThanOrEqual(Math.ceil(o200kTokens * 1.2));
   });
 
   it('withholds a definition whose real token count exceeds the budget although chars/4 fits it', () => {
-    const { scope, ...reply } = bundle(calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: o200kTokens - 1 }));
+    const { scope, ...reply } = bundle(calibrateTurnBudget(0, { discoveryTokenBudget: o200kTokens - 1 }));
     expect(Math.ceil(scope.estimated_ddl_chars / 4)).toBeLessThanOrEqual(o200kTokens - 1);
     expect(reply).toMatchObject({ include_ddl: false, ddl_withheld: 'over_budget' });
   });
@@ -92,35 +89,15 @@ function marginOf(ratio: number): TokenMargin {
   return margin;
 }
 
-/** The 'Production' search reply's token count at the start margin 1.2, pinned. */
-const PRODUCTION_REPLY_TOKENS = 2103;
-
 describe('the budget\'s session margin', () => {
   it('sizes the scope bundle\'s definition estimate', () => {
-    const { scope } = bundle(calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: 100_000, tokenMargin: marginOf(2) }));
+    const { scope } = bundle(calibrateTurnBudget(0, { discoveryTokenBudget: 100_000, tokenMargin: marginOf(2) }));
     expect(scope.estimated_ddl_tokens).toBe(Math.ceil(o200kTokens * 2));
   });
 
   it('admits a definition a lower margin fits and refuses it at a higher one', () => {
     const limit = Math.ceil(o200kTokens * 1.2);
-    expect(bundle(calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: limit, tokenMargin: marginOf(1) })).include_ddl).toBe(true);
-    expect(bundle(calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: limit, tokenMargin: marginOf(3) })).ddl_withheld).toBe('over_budget');
-  });
-
-  it('sizes the search reply admission', async () => {
-    const budget = PRODUCTION_REPLY_TOKENS + 1;
-    expect(await searchDdl(model, new Set(), 'Production', calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: budget }))).not.toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget });
-    expect(await searchDdl(model, new Set(), 'Production', calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: budget, tokenMargin: marginOf(2) }))).toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget });
-  });
-});
-
-describe('search_ddl result admission', () => {
-  it('refuses a reply whose real token count exceeds the budget although chars/4 fits it', async () => {
-    const reply = JSON.stringify(await searchDdl(model, new Set(), 'Production', calibrateTurnBudget(WIDE_WINDOW, { discoveryNodeCap: 1_000_000, discoveryTokenBudget: 1_000_000_000 })));
-    const budget = PRODUCTION_REPLY_TOKENS - 1;
-    expect(budget, 'above the budget floor').toBeGreaterThan(1000);
-    expect(Math.ceil(reply.length / 4), 'the chars/4 guess fits').toBeLessThanOrEqual(budget);
-    const refused = await searchDdl(model, new Set(), 'Production', calibrateTurnBudget(WIDE_WINDOW, { discoveryTokenBudget: budget }));
-    expect(refused).toMatchObject({ code: REJECTION_CODES.overDiscoveryBudget });
+    expect(bundle(calibrateTurnBudget(0, { discoveryTokenBudget: limit, tokenMargin: marginOf(1) })).include_ddl).toBe(true);
+    expect(bundle(calibrateTurnBudget(0, { discoveryTokenBudget: limit, tokenMargin: marginOf(3) })).ddl_withheld).toBe('over_budget');
   });
 });
