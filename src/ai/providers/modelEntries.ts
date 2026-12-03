@@ -76,14 +76,12 @@ const ModelEntryFields = z.strictObject({
   maxInputTokens: z.number().int().positive(),
   maxOutputTokens: z.number().int().positive(),
   /**
-   * False for a Responses endpoint that rejects a forced tool choice (sends `auto`);
+   * True sends a forced tool choice on a Responses endpoint; absent or false sends `auto`.
    * Chat Completions always sends `auto`.
    */
-  forcedToolChoice: z.boolean().default(true),
+  forcedToolChoice: z.boolean().optional(),
   /** Extra request parameters, sent unchanged. */
   requestBody: z.record(z.string().min(1), z.unknown()).optional(),
-  /** Seconds one request may take before the client gives up and retries; absent: the transport's default. */
-  requestTimeoutSeconds: z.number().int().positive().optional(),
   /** Extra request headers; never a credential. */
   requestHeaders: z.record(z.string().min(1), z.string()).optional(),
 });
@@ -103,7 +101,7 @@ const ModelEntrySchema = ModelEntryFields.superRefine((entry, ctx) => {
   }
 });
 
-/** A valid OpenAI-compatible entry with its defaults applied. */
+/** A valid OpenAI-compatible entry. */
 export type OpenAiModelEntry = z.output<typeof ModelEntrySchema>;
 
 /** An entry that failed validation, named so the user can find it; `issues` never echo a value. */
@@ -137,8 +135,7 @@ const ModelPresetSchema = z.strictObject({
   id: z.string().min(1),
   hosts: z.array(z.string().min(1)).optional(),
   models: z.array(z.string().min(1)).optional(),
-  entry: ModelEntryFields.pick({ apiType: true, maxInputTokens: true, maxOutputTokens: true, requestBody: true, requestTimeoutSeconds: true })
-    .partial().extend({ forcedToolChoice: z.boolean().optional() }),
+  entry: ModelEntryFields.pick({ apiType: true, maxInputTokens: true, maxOutputTokens: true, forcedToolChoice: true, requestBody: true }).partial(),
 });
 
 /** A valid preset of the presets YAML. */

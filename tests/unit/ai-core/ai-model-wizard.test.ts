@@ -65,7 +65,7 @@ describe('Add AI Model', () => {
     expect(await run('dataLineageViz.addAiModel')).toBe('some-model');
     expect(host.steps).toEqual(['1/4', '2/4', '3/4', '4/4']);
     const [written] = host.models as Array<Record<string, unknown>>;
-    expect(written).toMatchObject({ maxInputTokens: 131072, maxOutputTokens: 65536, requestTimeoutSeconds: 600 });
+    expect(written).toMatchObject({ maxInputTokens: 131072, maxOutputTokens: 65536 });
     expect(written).not.toHaveProperty('requestBody');
     expect(written).not.toHaveProperty('forcedToolChoice');
     expect(written).toMatchObject({ id: 'some-model', apiType: 'chat-completions' });

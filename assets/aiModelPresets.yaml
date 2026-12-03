@@ -10,8 +10,7 @@
 #
 #   hosts:  host names of the base URL (a subdomain matches too); absent: any host.
 #   models: model names, compared exactly; absent: any model.
-#   entry:  apiType, maxInputTokens, maxOutputTokens, forcedToolChoice, requestBody,
-#           requestTimeoutSeconds.
+#   entry:  apiType, maxInputTokens, maxOutputTokens, forcedToolChoice, requestBody.
 #
 # The thinking level is a plain requestBody key and shows in brackets after the model name in the
 # chat's model picker: reasoning_effort (Chat Completions), reasoning.effort (Responses) or
@@ -46,7 +45,10 @@ presets:
       apiType: responses
       maxInputTokens: 922000
       maxOutputTokens: 128000
+      forcedToolChoice: true
       requestBody:
+        store: true
+        include: [reasoning.encrypted_content]
         text:
           verbosity: low
         reasoning:
@@ -98,12 +100,20 @@ presets:
     # Tool calls of current models need the Responses API. Level: reasoning: {effort: ...}.
     entry:
       apiType: responses
+      forcedToolChoice: true
+      requestBody:
+        store: true
+        include: [reasoning.encrypted_content]
 
   - id: azure
     hosts: [openai.azure.com, services.ai.azure.com]
     # Tool calls of current models need the Responses API. Level: reasoning: {effort: ...}.
     entry:
       apiType: responses
+      forcedToolChoice: true
+      requestBody:
+        store: true
+        include: [reasoning.encrypted_content]
 
   - id: google
     hosts: [generativelanguage.googleapis.com]
@@ -117,4 +127,3 @@ presets:
       apiType: chat-completions
       maxInputTokens: 131072
       maxOutputTokens: 65536
-      requestTimeoutSeconds: 600
