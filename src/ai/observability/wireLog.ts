@@ -53,6 +53,7 @@ type WireLane = 'vscode-lm' | 'api-key';
 /** The model behind a request, as far as the transport knows it; an absent field is unknown. */
 export interface WireModelFacts {
   readonly vendor: string;
+  /** The entry's family; for Copilot Auto `auto` (Copilot routes the request, and its response names no served model). */
   readonly family: string;
   readonly version: string;
   readonly lane?: WireLane;

@@ -70,6 +70,12 @@ function isOffered(model: vscode.LanguageModelChat): boolean {
  */
 const COPILOT_AUTO_ROUTING_TEXT = 'Continue.';
 
+/**
+ * The family and version a Copilot Auto request is traced under. The stable `vscode.lm` response names
+ * no served model, and the Auto entry's own family is catalog metadata of a model Copilot may not route to.
+ */
+const COPILOT_AUTO_ROUTING = { family: 'auto', version: 'routed by Copilot' } as const;
+
 function isCopilotAuto(model: { readonly vendor: string; readonly id: string }): boolean {
   return model.vendor === 'copilot' && model.id === 'auto';
 }
@@ -309,7 +315,7 @@ export function createVscodeLmChat(model: vscode.LanguageModelChat): ProviderCha
   const chat = new VscodeLmChatModel(model);
   return {
     id: `provider:${selectionId}`,
-    identity: { id: selectionId, name, vendor, family, version },
+    identity: { id: selectionId, name, vendor, ...(isCopilotAuto(model) ? COPILOT_AUTO_ROUTING : { family, version }) },
     wire: { lane: 'vscode-lm' },
     request: (messages, tools, _toolChoice, { structured }) => ({
       model: structured
