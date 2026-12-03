@@ -123,7 +123,11 @@ export interface HopNeighbor extends HopNeighborEdge {
   additional_edges?: HopNeighborEdge[];
   /** Current state of this node within the navigation engine's agenda. */
   scope?: 'visited' | 'agenda' | 'pruned' | 'available' | 'external';
-  /** List of columns pertinent to the current trace, if applicable. */
+  /**
+   * Compact column facts (name, type, nullability, PK/UQ/CK, or COMPUTED) of a table the focus
+   * writes in BB and CT, or of a folded table in CT; the column names of any other neighbor in CT;
+   * absent otherwise.
+   */
   cols?: string[];
   /**
    * Whether the `column_flow` scope check admits this node: focus, scope, visited and in-border

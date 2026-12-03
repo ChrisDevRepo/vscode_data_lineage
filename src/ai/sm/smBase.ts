@@ -3316,9 +3316,10 @@ export class NavigationEngine {
   }
 
   /**
-   * CT: the non-bodied carriers a node writes, whose committed column ends it owes at dispatch (a
-   * column a `column_flow` edge attributed to a carrier is answered by its producer). Empty when
-   * the node writes none.
+   * The tables a node writes: in CT the non-bodied carriers whose committed column ends it owes at
+   * dispatch (a column a `column_flow` edge attributed to a carrier is answered by its producer); a
+   * focus's set also selects the neighbor lines that carry column facts. Empty when the node writes
+   * none.
    */
   private writtenCarrierIds(nodeId: string): Set<string> {
     const carriers = new Set<string>();
@@ -3448,14 +3449,18 @@ export class NavigationEngine {
       if (edge.edge_type !== 'read') relations.primary = existing ?? edge;
     }
     const originWrites = this.originWrittenCarrierIds();
+    const focusWrites = this.writtenCarrierIds(focusId);
     return ids.map(nid => {
       const n = this.nodeMap.get(nid)!;
       const relations = edgesByNeighbor.get(nid);
       const additionalEdges = relations?.edges.filter(edge => edge !== relations.primary);
-      // A visited table was folded (no hop of its own), so this line is the only place its column types and nullability reach the model.
-      const foldedTable = !SCRIPT_TYPES.has(n.type) && this.visited.has(nid);
-      const cols = this.tracer
-        ? getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.map(c => foldedTable ? presentColumnCompact(c) : c.name)
+      // A table has no hop of its own, so this line is the only place its column facts reach the
+      // model: the table the focus writes in BB and CT, a folded (visited) one in CT.
+      const table = !SCRIPT_TYPES.has(n.type);
+      const writtenTable = focusWrites.has(nid);
+      const factsTable = writtenTable || (!!this.tracer && table && this.visited.has(nid));
+      const cols = this.tracer || writtenTable
+        ? getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.map(c => factsTable ? presentColumnCompact(c) : c.name)
         : undefined;
       const attributedColumns = this.tracer
         ? this.tracer.determineActiveColumnsForCandidate(nid, [], undefined, this.log, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
