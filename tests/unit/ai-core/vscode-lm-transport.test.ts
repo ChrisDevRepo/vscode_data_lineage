@@ -121,29 +121,28 @@ describe('VscodeLmChatModel tool mode', () => {
     return sent[0].options;
   };
 
-  it('sends Auto for a named tool and for a required choice, whatever the model family', async () => {
+  it('sends no tool mode (the host default, Auto) for a named tool and for a required choice, whatever the model family', async () => {
     const two = [...tools, { name: 'other', description: 'd', inputSchema: z.object({}) }];
-    expect(await modeOf({ type: 'tool', toolName: 'lineage_search' }, two)).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto, tools: [{ name: 'lineage_search' }] });
-    expect(await modeOf('required', two)).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
+    expect(await modeOf({ type: 'tool', toolName: 'lineage_search' }, two)).toMatchObject({ tools: [{ name: 'lineage_search' }] });
     expect((await modeOf('required', two)).tools).toHaveLength(2);
-    expect(await modeOf(undefined, two)).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
+    for (const choice of [{ type: 'tool', toolName: 'lineage_search' }, 'required', undefined] as const) expect(await modeOf(choice, two)).not.toHaveProperty('toolMode');
 
     const claude = fakeModel(replying(new vscode.LanguageModelTextPart('x')));
     claude.raw.family = 'claude-sonnet-4';
     const claudePort = new ProviderModelPort(createVscodeLmChat(claude.model), { budget: calibrateTurnBudget(0) });
     await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: 'required', phase: 't' });
-    expect(claude.sent[0].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
+    expect(claude.sent[0].options).not.toHaveProperty('toolMode');
     await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: { type: 'tool', toolName: 'lineage_search' }, phase: 't' });
-    expect(claude.sent[1].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto, tools: [{ name: 'lineage_search' }] });
+    expect(claude.sent[1].options).toMatchObject({ tools: [{ name: 'lineage_search' }] });
   });
 
-  it('sends Auto and records toolMode 1 for a forced choice', async () => {
+  it('sends no tool mode and records toolMode 1 for a forced choice', async () => {
     const two = [...tools, { name: 'other', description: 'd', inputSchema: z.object({}) }];
     for (const choice of ['required', { type: 'tool', toolName: 'lineage_search' }] as const) {
       const wires: WireRecord[] = [];
       const { port, sent } = portOver(replying(new vscode.LanguageModelTextPart('x')), wires);
       await port.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: choice, phase: 't' });
-      expect(sent[0].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto });
+      expect(sent[0].options).not.toHaveProperty('toolMode');
       expect(wires.find((record) => record.type === 'wire-request')).toMatchObject({ toolMode: 1 });
     }
   });
@@ -160,10 +159,11 @@ describe('VscodeLmChatModel structured output', () => {
   const schema = z.object({ answer: z.string() });
   const structured = (...parts: Part[]) => portOver(replying(...parts)).port.generateStructured({ messages: [new HumanMessage('go')], schema, phase: 't' });
 
-  it('round-trips through the synthetic tool offered with Auto', async () => {
+  it('round-trips through the synthetic tool offered in the default tool mode', async () => {
     const { port, sent } = portOver(replying(new vscode.LanguageModelToolCallPart('s1', 'structured_output', { answer: 'yes' })));
     expect(await port.generateStructured({ messages: [new HumanMessage('go')], schema, phase: 't' })).toEqual({ answer: 'yes' });
-    expect(sent[0].options).toMatchObject({ toolMode: vscode.LanguageModelChatToolMode.Auto, tools: [{ name: 'structured_output' }] });
+    expect(sent[0].options).toMatchObject({ tools: [{ name: 'structured_output' }] });
+    expect(sent[0].options).not.toHaveProperty('toolMode');
   });
 
   it('rejects an invalid and an empty payload with a located error', async () => {
@@ -387,14 +387,14 @@ describe('VscodeLmChatModel as a chat model', () => {
     expect(reply.usage_metadata).toBeUndefined();
   });
 
-  it('bindTools carries the tools and the choice to the host as tools and toolMode', async () => {
+  it('bindTools carries the tools to the host, with no tool mode', async () => {
     const { model, sent } = fakeModel(replying());
     const bound = new VscodeLmChatModel(model).bindTools(
       [{ type: 'function', function: { name: 'lineage_search', description: 'd', parameters: { type: 'object' } } }],
       { tool_choice: 'lineage_search' },
     );
     await bound.invoke([new HumanMessage('go')]);
-    expect(sent[0].options).toEqual({ justification: expect.any(String), tools: [{ name: 'lineage_search', description: 'd', inputSchema: { type: 'object' } }], toolMode: vscode.LanguageModelChatToolMode.Auto });
+    expect(sent[0].options).toEqual({ justification: expect.any(String), tools: [{ name: 'lineage_search', description: 'd', inputSchema: { type: 'object' } }] });
   });
 
   it('sends a system message as a User message', async () => {

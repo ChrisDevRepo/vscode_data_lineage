@@ -37,7 +37,7 @@ const HELP = `Optional testing toolset (no scoring):
 AI runs one model entry on the product provider port: AI_TEST_ENDPOINT (the entry url),
 AI_TEST_API_KEY, AI_TEST_MODEL, AI_TEST_API_TYPE (chat-completions|responses),
 AI_TEST_MAX_INPUT_TOKENS, AI_TEST_MAX_OUTPUT_TOKENS, optional AI_TEST_FORCED_TOOL_CHOICE
-(false sends auto), AI_TEST_REQUEST_BODY (JSON, the thinking level included) and AI_TEST_REQUEST_TIMEOUT_SECONDS.
+(true sends a forced choice on responses) and AI_TEST_REQUEST_BODY (JSON, the thinking level included).
 A VS Code language model instead (only inside an extension host that lists it; the shim has no vscode.lm):
 AI_TEST_VSCODE_LM_SELECTOR, the vendor, family and/or id of a model the host lists, as JSON; no endpoint, key or input window (the model reports it).
 DB uses DB_TEST_SERVER, DB_TEST_DATABASE, DB_TEST_USER, DB_TEST_PASSWORD, optional
@@ -158,7 +158,6 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): OpenAiModelEntry {
     maxInputTokens: Number(text('AI_TEST_MAX_INPUT_TOKENS')), maxOutputTokens: Number(text('AI_TEST_MAX_OUTPUT_TOKENS')),
     ...(forced === undefined ? {} : { forcedToolChoice: forced === 'true' }),
     ...(requestBody === undefined ? {} : { requestBody }),
-    ...(text('AI_TEST_REQUEST_TIMEOUT_SECONDS') === undefined ? {} : { requestTimeoutSeconds: Number(text('AI_TEST_REQUEST_TIMEOUT_SECONDS')) }),
   }]);
   const [entry] = entries;
   if (!entry) throw new Error(`Invalid model entry: ${invalid.flatMap(entry => entry.issues).join('; ')}. Use --help.`);

@@ -2,8 +2,8 @@
  * The VS Code language-model kind: a model another extension (Copilot Chat, a provider extension)
  * publishes through `vscode.lm`, spoken to as a LangChain chat model beside the OpenAI one. The one
  * file that touches `vscode.lm` and its `LanguageModel*` types. Structured output stays the port's
- * synthetic tool, offered with `toolMode: Auto`; the platform has no system role, so the system
- * prompt goes as the first User message, and no JSON-schema or strict mode exists.
+ * synthetic tool, offered in VS Code's default tool mode; the platform has no system role, so the
+ * system prompt goes as the first User message, and no JSON-schema or strict mode exists.
  */
 import * as vscode from 'vscode';
 import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager';
@@ -257,12 +257,11 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
     const chunk = (message: AIMessageChunk) => new ChatGenerationChunk({ message, text: typeof message.content === 'string' ? message.content : '' });
     try {
       if (signal?.aborted) throw cancelledError();
-      // The host's Required mode reaches a provider as a forced form (a named function or `any`) that
-      // Anthropic rejects; Auto is the only choice every provider takes, so a forced request goes as Auto.
-      const toolMode = vscode.LanguageModelChatToolMode.Auto;
+      // No tool mode: VS Code's default (Auto) applies, as the host's Required mode reaches a
+      // provider as a forced form (a named function or `any`) that Anthropic rejects.
       const response = await this.model.sendRequest(messages.map(toVscodeMessage), {
         justification: ACCESS_JUSTIFICATION,
-        ...(tools.length > 0 ? { tools: tools.map(toHostTool), toolMode } : {}),
+        ...(tools.length > 0 ? { tools: tools.map(toHostTool) } : {}),
       }, cancellation.token);
       let calls = 0;
       let usage: UsageMetadata | undefined;

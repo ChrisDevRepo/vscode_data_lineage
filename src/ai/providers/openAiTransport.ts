@@ -3,8 +3,9 @@
  * `ChatOpenAI` client over Chat Completions or Responses. Azure is a `/openai/v1/` base URL and
  * Anthropic its `/v1/` chat-completions URL; nothing here branches on a vendor. The client uses
  * the host's `globalThis.fetch` (VS Code patches it for proxy support; the plain client wraps it
- * with `validatedFetch` to reject non-JSON bodies), so no agent is injected; the retry is the SDK's
- * and the request timeout the entry's (see `createChatModel`). The key reaches only the client's `Authorization` header.
+ * with `validatedFetch` to reject non-JSON bodies), so no agent is injected; the retry and the
+ * request timeout are the SDK's (see `createChatModel`). The key reaches only the client's
+ * `Authorization` header.
  */
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
@@ -20,19 +21,6 @@ import {
 } from '../model/providerModelPort';
 import { ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
-
-/**
- * What the Responses client sends unless the entry's `requestBody` names the key: the response is
- * stored (a request continues from it by id) and carries its encrypted reasoning. The settings
- * schema names both for the user. `include` goes as the client's `include` call option;
- * `store: true` has no client option (it is the server's default), so it is the one default
- * written to the body.
- * @internal test seam: a test holds the schema's description to these values.
- */
-export const RESPONSES_REQUEST_DEFAULTS = { store: true, include: ['reasoning.encrypted_content'] } as const;
-
-/** Seconds one request may take when the entry sets no `requestTimeoutSeconds`: the OpenAI SDK's own default. */
-const DEFAULT_REQUEST_TIMEOUT_SECONDS = 600;
 
 /** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
 function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
@@ -69,11 +57,11 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
 }
 
 /**
- * The client for one entry. Its retry is the OpenAI SDK's own (`configuration.maxRetries`, set to 2
- * here, the SDK's default): connection errors, timeouts and 408/409/429/5xx, with backoff,
- * `retry-after`, and the turn's signal ending a pending wait. A request lasts at most the entry's
- * `requestTimeoutSeconds` ({@link DEFAULT_REQUEST_TIMEOUT_SECONDS} when absent): a plain request
- * is one response, so the timeout bounds the whole generation, and a timeout is retried. `maxRetries: 0` turns off LangChain's second layer,
+ * The client for one entry. Its retry is the OpenAI SDK's own: connection errors, timeouts and
+ * 408/409/429/5xx, with backoff, `retry-after`, and the turn's signal ending a pending wait.
+ * LangChain builds the SDK client with retries off, so `configuration.maxRetries` restores the
+ * SDK's default of 2; the request timeout is the SDK's default, and a plain request is one
+ * response, so it bounds the whole generation. `maxRetries: 0` turns off LangChain's second layer,
  * which would also retry other 4xx. `organization` and `project` are `null` so ambient OpenAI env
  * vars never attach headers to another endpoint unless named in `requestHeaders`. The output cap is
  * the entry's `maxOutputTokens` alone: the client writes the cap key (`max_tokens`, or
@@ -90,7 +78,6 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     configuration: {
       baseURL: entry.url,
       maxRetries: 2,
-      timeout: (entry.requestTimeoutSeconds ?? DEFAULT_REQUEST_TIMEOUT_SECONDS) * 1000,
       organization: null,
       project: null,
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
@@ -99,22 +86,14 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     useResponsesApi: responses,
     // `store: false` is the client's zero-data-retention mode (`zdrEnabled`); the replayed input
     // is the same as with the body key alone (pinned by the store:false replay tests).
-    zdrEnabled: responses && !storesResponses(entry),
+    zdrEnabled: responses && entry.requestBody?.store === false,
     streaming,
     maxRetries: 0,
     // The Responses wire carries the output cap and a non-strict tool schema.
     ...(entry.apiType === 'responses' ? { supportsStrictToolCalling: false } : {}),
     maxTokens: entry.maxOutputTokens,
-    modelKwargs: {
-      ...(responses && storesResponses(entry) ? { store: RESPONSES_REQUEST_DEFAULTS.store } : {}),
-      ...requestBody,
-    },
+    modelKwargs: requestBody,
   });
-}
-
-/** Whether a Responses entry's responses are stored: `requestBody.store` false turns it off. */
-function storesResponses(entry: OpenAiModelEntry): boolean {
-  return entry.requestBody?.store !== false;
 }
 
 type Verbosity = 'low' | 'medium' | 'high';
@@ -149,8 +128,8 @@ function isOwnTurn(message: BaseMessage, entry: OpenAiModelEntry): boolean {
 /**
  * The messages one request sends. An assistant turn another endpoint produced loses its provider
  * state (reasoning, response items, ids), which only that endpoint can resolve. A Responses entry
- * that stores its responses sends only what follows the last of its own responses and names that
- * response, as the request continues it.
+ * whose `requestBody` sets `store: true` sends only what follows the last of its own responses and
+ * names that response, as the request continues it.
  */
 function projectMessages(
   messages: readonly BaseMessage[],
@@ -161,7 +140,7 @@ function projectMessages(
       ? new AIMessage({ content: message.content, tool_calls: message.tool_calls, name: message.name })
       : message
   ));
-  if (entry.apiType !== 'responses' || !storesResponses(entry)) return { messages: projected };
+  if (entry.apiType !== 'responses' || entry.requestBody?.store !== true) return { messages: projected };
   let last = messages.length - 1;
   while (last >= 0 && !(AIMessage.isInstance(messages[last]) && isOwnTurn(messages[last], entry))) last -= 1;
   const id: unknown = last >= 0 ? responseMetadata(messages[last]).id : undefined;
@@ -211,8 +190,8 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
       const chat = streamed ? models.streamed : models.plain;
       const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
       // Chat Completions has no forced form every compatible endpoint accepts, so forced requests
-      // go as `auto` and graph feedback handles a turn without a call. Responses keeps its
-      // `allowed_tools` form unless `forcedToolChoice` is false.
+      // go as `auto` and graph feedback handles a turn without a call. Responses sends its
+      // `allowed_tools` form only when the entry sets `forcedToolChoice`.
       const sentChoice = forced && (entry.apiType === 'chat-completions' || !entry.forcedToolChoice)
         ? 'auto'
         : wireToolChoice(toolChoice, tools);
@@ -229,7 +208,6 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
         options: {
           ...(structured ? { tool_choice: sentChoice } : {}),
           ...(verbosity ? { verbosity } : {}),
-          ...(entry.apiType === 'responses' ? { include: [...RESPONSES_REQUEST_DEFAULTS.include] } : {}),
           ...(request.previousResponseId ? { previous_response_id: request.previousResponseId } : {}),
         },
       };
