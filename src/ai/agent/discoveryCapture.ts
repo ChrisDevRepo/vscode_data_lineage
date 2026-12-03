@@ -18,9 +18,8 @@ interface DiscoveryWalk {
 const OBJECT_DETAIL_TOOL = 'lineage_get_object_detail';
 
 /**
- * The one tool whose over-budget rejection means "this scope is too large to answer inline".
- * `checkScopeTokens` is shared, so its envelope can surface from other callers, but only an
- * oversized *scope* request means a neighbourhood that must be walked hop by hop.
+ * The one tool whose over-budget rejection means "this scope is too large to answer inline": an
+ * oversized *scope* request is a neighbourhood that must be walked hop by hop.
  */
 const SCOPE_BUNDLE_TOOL = 'lineage_get_scope_bundle';
 
@@ -28,11 +27,10 @@ const NodeCountsView = z.object({ nodes: z.number() }).loose();
 
 /**
  * The over-budget refusal as any catalog tool serves it: the rejection (`detail.counts`,
- * `detail.scope_proposal`) or `lineage_search_ddl`'s partial reply (top-level `counts`).
+ * `detail.scope_proposal`).
  */
 const OverBudgetResultView = z.object({
   code: z.literal(REJECTION_CODES.overDiscoveryBudget),
-  counts: NodeCountsView.optional(),
   hint: z.string().optional(),
   detail: z.object({
     counts: NodeCountsView.optional(),
@@ -104,9 +102,8 @@ interface OverBudgetNotice {
 
 /**
  * Reads an `over_discovery_budget` rejection from any tool result. Unlike
- * {@link detectOverBudgetFromResult} it is tool-agnostic: every catalog surface shares
- * `checkScopeTokens`, so the envelope can arrive from scope bundles, DDL detail or group requests.
- * `null` for anything else, including malformed JSON.
+ * {@link detectOverBudgetFromResult} it is tool-agnostic: it reads the envelope of whichever tool
+ * carried it. `null` for anything else, including malformed JSON.
  */
 function readOverBudgetNotice(toolName: string, resultText: string): OverBudgetNotice | null {
   let raw: unknown;
@@ -117,7 +114,7 @@ function readOverBudgetNotice(toolName: string, resultText: string): OverBudgetN
   }
   const view = OverBudgetResultView.safeParse(raw);
   if (!view.success) return null;
-  return { toolName, nodes: (view.data.detail?.counts ?? view.data.counts)?.nodes ?? null, hint: view.data.hint?.trim() || OVER_DISCOVERY_BUDGET_HINT };
+  return { toolName, nodes: view.data.detail?.counts?.nodes ?? null, hint: view.data.hint?.trim() || OVER_DISCOVERY_BUDGET_HINT };
 }
 
 /**

@@ -14,8 +14,6 @@ import {
 import { isRecord } from '../../utils/isRecord';
 import { hashDdl, UNKNOWN_DDL_HASH, type StoredAiRun, type StoredRunReader } from '../session/runStore';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import type { TurnTokenBudget } from '../support/tokenBudget';
-import { countTokens } from '../support/tokenCount';
 import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { schemaKey } from '../../utils/sql';
@@ -45,8 +43,6 @@ export interface ScreenStateInput {
    * `undefined` when no bookmark is applied.
    */
   readonly bookmarkEdges: readonly (readonly [string, string, string])[] | undefined;
-  /** The calling turn's budget, whose session margin sizes the payload's token estimate. */
-  readonly budget: TurnTokenBudget;
 }
 
 /** Inputs of one stored-run recall query. */
@@ -59,8 +55,6 @@ export interface RunRecallInput {
   readonly liveRun?: StoredAiRun;
   /** Node ids of the live run's preview, the set `lineage_present_result` edits. */
   readonly previewIds?: readonly string[];
-  /** The calling turn's budget, whose session margin sizes the payload's token estimate. */
-  readonly budget: TurnTokenBudget;
   /** Canonical object ids to recall; mutually exclusive with {@link RunRecallInput.filter}. */
   readonly ids?: readonly string[];
   /** One class of the stored run to list; mutually exclusive with {@link RunRecallInput.ids}. */
@@ -249,12 +243,9 @@ export function appliedBookmarkNodeIds(uiState: unknown): ReadonlySet<string> | 
 /**
  * Renders what the user currently sees: the active trace, graph analysis, applied bookmark, the AI
  * run behind the graph (the applied AI bookmark's, else the session's completed one) and view
- * level; absent sections render `null`. Returns the payload with its token estimate.
+ * level; absent sections render `null`.
  */
-export function presentScreenState(input: ScreenStateInput): {
-  screen: Record<string, unknown>;
-  _token_estimate: { chars: number; estimated_tokens: number };
-} {
+export function presentScreenState(input: ScreenStateInput): { screen: Record<string, unknown> } {
   const { ui, extras } = screenStateParts(input.uiState);
   const renderState = asRecord(input.renderState);
   const screen = {
@@ -271,27 +262,7 @@ export function presentScreenState(input: ScreenStateInput): {
       total_nodes: asCount(input.totalNodes),
     },
   };
-  return { screen, _token_estimate: tokenEstimate(input.budget, JSON.stringify(screen)) };
-}
-
-/** The size of a serialized reply: its characters and its tokens in the budget's own counter. */
-function tokenEstimate(budget: TurnTokenBudget, json: string): { chars: number; estimated_tokens: number } {
-  return { chars: json.length, estimated_tokens: countTokens(json, budget.tokenMargin.value) };
-}
-
-function withEstimate(
-  payload: Record<string, unknown>,
-  estimate: { chars: number; estimated_tokens: number },
-): Record<string, unknown> {
-  return { ...payload, _token_estimate: estimate };
-}
-
-/**
- * The rejection `build` makes, with the token estimate of the rejection it makes without one riding
- * in `detail` after any facts already there.
- */
-function rejectionWithEstimate(budget: TurnTokenBudget, build: (extra?: Record<string, unknown>) => ToolRejection): ToolRejection {
-  return build({ _token_estimate: tokenEstimate(budget, JSON.stringify(build())) });
+  return { screen };
 }
 
 function definedOnly(entry: Record<string, unknown>): Record<string, unknown> {
@@ -431,21 +402,20 @@ function recallStale(run: StoredAiRun, getDdl: ((id: string) => string | undefin
 /**
  * Answers one recall query against the run stored with the applied bookmark, whole and with no
  * budget check. An applied AI bookmark's run wins, then the session's completed run; only when neither exists
- * does the call answer `no_run_memory`. Returns the payload or rejection envelope with its token
- * estimate.
+ * does the call answer `no_run_memory`.
  */
 export function presentRunRecall(input: RunRecallInput): Record<string, unknown> | ToolRejection {
   const run = resolveAppliedRun(input);
   if (!run) {
     const fault = { code: REJECTION_CODES.noRunMemory, variant: input.hasPendingProposal ? 'pending' as const : undefined };
-    return rejectionWithEstimate(input.budget, detail => makeRejection({ fault, detail }));
+    return makeRejection({ fault });
   }
   const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input)) };
   const payload: Record<string, unknown> = input.ids ? { ...head, objects: recallIds(run, input) }
     : input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
     : input.filter === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
     : { ...head, stale: recallStale(run, input.getDdl) };
-  return withEstimate(payload, tokenEstimate(input.budget, JSON.stringify(payload)));
+  return payload;
 }
 
 /**

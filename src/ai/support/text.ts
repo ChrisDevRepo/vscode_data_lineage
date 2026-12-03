@@ -322,19 +322,6 @@ export function quoteIds(ids: readonly string[]): string {
   return ids.map(id => JSON.stringify(id)).join(', ');
 }
 
-/** Reads a `cursor` (a prior `next_cursor`) as the next page's zero-based offset; 0 if none. */
-export function cursorOffset(cursor: string | undefined): number {
-  return cursor === undefined ? 0 : Number.parseInt(cursor, 10);
-}
-
-/**
- * Builds the `next_cursor` for a list continuing at `offset`; `undefined` once `offset` reaches
- * `total`.
- */
-export function nextCursor(offset: number, total: number): string | undefined {
-  return offset < total ? String(offset) : undefined;
-}
-
 /**
  * Regular-suffix pluralizer (`+s` unless `n` is exactly 1), the single home for the rule so counts
  * phrase consistently across chat messages and prompts.

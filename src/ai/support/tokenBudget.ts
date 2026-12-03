@@ -48,7 +48,7 @@ interface ExplorationLimits {
  * calibrates its margin. The counter is OpenAI's `o200k_base`; other models tokenize SQL and
  * identifiers into more tokens, and a 32k window has no room for the difference.
  */
-export const START_TOKEN_MARGIN = 1.2;
+const START_TOKEN_MARGIN = 1.2;
 
 /** Smallest request, in `o200k_base` tokens, whose usage calibrates: below it fixed overhead dominates. */
 const CALIBRATION_MIN_TOKENS = 5_000;
@@ -112,8 +112,8 @@ export const FALLBACK_WINDOW_TOKENS = 131_072;
  * the model: `detectOverBudgetFromResult` makes it a reroute terminal, the turn leaves discovery for
  * SM entry and the consent gate opens there; a follow-up on a presented result gets it as a
  * correction instead (refused, not rerouted). The caller counts the request's DDL tokens
- * (`countTokens` in `tokenCount.ts`, which this module cannot import: the regex-search worker bundles
- * it), so the check and the request's own token figure share one counter.
+ * (`countTokens` in `tokenCount.ts`), so the check and the request's own token figure share one
+ * counter.
  *
  * @param budget - The calling turn's budget.
  * @param requestedNodes - Nodes the request would load (e.g. BFS result size).
@@ -154,12 +154,7 @@ export type DiscoveryBudgetRejection = ToolRejection & {
 };
 
 
-/**
- * Fraction of the selected model's input window one bounded prompt block (retry context, discovery
- * evidence projection, replayed discovery transcript) and the discovery token budget may each
- * claim. A block scales with the window it is appended to, so a retry block can never exceed that
- * window.
- */
+/** Fraction of the selected model's input window one bounded prompt block (the retry context) may claim. */
 const WINDOW_SHARE = 0.125;
 
 /**
@@ -175,16 +170,14 @@ const CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS = 1_024;
 
 /**
  * Tokens one bounded prompt block may hold on the turn's model: its share of the window. A block is measured
- * with the one token counter (`countTokens` in `tokenCount.ts`, which this module cannot import:
- * the regex-search worker bundles it), never by its size in bytes.
+ * with the one token counter (`countTokens` in `tokenCount.ts`), never by its size in bytes.
  */
 export function contextBlockTokens(budget: TurnTokenBudget): number {
   return Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, Math.floor(budget.modelWindowTokens * WINDOW_SHARE));
 }
 
 /**
- * Token budget for one stored evidence kind (observations or rejections) or one canonical discovery
- * result, held below {@link contextBlockTokens} so one entry cannot fill the block. On small-window
+ * Token budget for one stored evidence kind (observations or rejections), held below {@link contextBlockTokens} so one entry cannot fill the block. On small-window
  * models (above 8k tokens) where subtracting {@link CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS} would starve
  * discovery below {@link CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS}, at least
  * {@link CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS} is kept.
@@ -200,8 +193,8 @@ export function storedEvidenceKindTokens(budget: TurnTokenBudget): number {
 /**
  * One turn's immutable budget for a model of `windowTokens` and the workspace settings. Each omitted
  * setting falls back to its shipped default. A non-positive window means the provider reported none:
- * {@link FALLBACK_WINDOW_TOKENS}. The window rides the budget and the discovery token budget is the
- * smaller of the setting and {@link WINDOW_SHARE} of the window.
+ * {@link FALLBACK_WINDOW_TOKENS}. The window rides the budget; it does not change the discovery
+ * token budget, which is the setting as given.
  */
 export function calibrateTurnBudget(
   windowTokens: number,
@@ -214,12 +207,11 @@ export function calibrateTurnBudget(
   } = {},
 ): TurnTokenBudget {
   const window = windowTokens > 0 ? windowTokens : FALLBACK_WINDOW_TOKENS;
-  const discoveryTokenBudget = Math.min(settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET, Math.floor(window * WINDOW_SHARE));
   return Object.freeze({
     modelWindowTokens: window,
     discovery: Object.freeze({
       nodeCap: Math.max(1, (settings.discoveryNodeCap ?? DEFAULT_DISCOVERY_NODE_CAP) | 0),
-      tokenBudget: Math.max(1000, discoveryTokenBudget | 0),
+      tokenBudget: Math.max(1000, (settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET) | 0),
     }),
     exploration: Object.freeze({
       maxRounds: Math.max(1, (settings.maxRounds ?? DEFAULT_MAX_ROUNDS) | 0),

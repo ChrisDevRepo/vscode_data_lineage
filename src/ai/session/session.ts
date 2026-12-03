@@ -15,8 +15,6 @@ import type { NavigationEngine } from '../sm/smBase';
 import type { HopLogEntry, NavigationInitParams, ScopeSummary, SmResult } from '../sm/smTypes';
 import type { SessionPhase, PendingGate } from '../session/sessionPhase';
 import { ClassificationSchema, type ClassificationValue } from '../session/classification';
-import { contextBlockTokens, storedEvidenceKindTokens, type TurnTokenBudget } from '../support/tokenBudget';
-import { countTokens } from '../support/tokenCount';
 import { RepairDraftStore } from '../support/repairDraftStore';
 import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { sanitizeForLog, trunc } from '../../utils/log';
@@ -66,10 +64,6 @@ export type ExplorationActivationOutcome =
  * discovery walk cannot grow the retained set even when every result is individually small.
  */
 const MAX_DISCOVERY_EVIDENCE_OBSERVATIONS = 24;
-/*
- * Token bounds for the discovery-evidence message, one evidence item, and the replayed transcript
- * live in `support/tokenBudget.ts` (`contextBlockTokens()`, `storedEvidenceKindTokens()`).
- */
 /**
  * Maximum complete canonical discovery turns retained in one live session — bounds cross-turn
  * history by turn count, independently of how large any single turn is.
@@ -97,40 +91,6 @@ type DiscoveryTranscriptTurn = readonly [
   { readonly role: 'user'; readonly content: string },
   { readonly role: 'assistant'; readonly content: string },
 ];
-
-function renderDiscoveryTranscript(turns: readonly DiscoveryTranscriptTurn[]): string {
-  return JSON.stringify(turns.flat());
-}
-
-/**
- * Evicts oldest items until both the count cap and the token cap fit, executing synchronously
- * whenever `countTextTokens` returns a number and returning a Promise only when it is async.
- */
-function trimWhileOverTokenBudget(
-  maxCount: number,
-  length: () => number,
-  render: () => string,
-  evictOldest: () => void,
-  tokenBudget: number,
-  countTextTokens: (text: string) => number | Promise<number>,
-): void | Promise<void> {
-  while (length() > maxCount) evictOldest();
-  const step = (): void | Promise<void> => {
-    while (length() > 0) {
-      const count = countTextTokens(render());
-      if (typeof count !== 'number') {
-        return count.then((tokens) => {
-          if (tokens <= tokenBudget) return;
-          evictOldest();
-          return step();
-        });
-      }
-      if (count <= tokenBudget) return;
-      evictOldest();
-    }
-  };
-  return step();
-}
 
 /**
  * Encapsulates the state and lifecycle of a single AI-driven lineage investigation.
@@ -517,55 +477,22 @@ export class AiSession {
   }
 
   /**
-   * Appends canonical conversation text and bounded accepted discovery evidence. Provider-native
-   * tool calls and `tool` messages are never retained; evidence is accepted only as valid JSON from
-   * a successful graph-owned observation. Oldest evidence and transcript turns are evicted first on
-   * their token/count bounds; every eviction or drop is normalize-with-log via `debugLog` when
-   * supplied.
+   * Appends canonical conversation text and accepted discovery evidence. Provider-native tool calls
+   * and `tool` messages are never retained; evidence is accepted only as valid JSON from a
+   * successful graph-owned observation. The oldest evidence and transcript turns are evicted first
+   * on their count bounds; every eviction or drop is normalize-with-log via `debugLog` when
+   * supplied. No token bound applies: a history too large for the model is the provider's error.
    *
-   * @param budget - Budget of the turn that produced the messages (the session is shared by every
-   *   turn).
    * @param turnMessages - Canonical user/assistant messages from the completed discovery turn.
    * @param observations - Graph-owned tool observations eligible for cross-turn grounding.
    * @param debugLog - Debug sink for a normalized eviction/drop; the session holds no logger of its
    *   own.
-   * @param countTextTokens - Token counter for the turn's model (defaults to {@link countTokens}
-   *   at `budget`'s margin when omitted by direct callers).
    */
   public appendDiscoveryTurn(
-    budget: TurnTokenBudget,
-    turnMessages: readonly ModelMessage[],
-    observations?: readonly DiscoveryEvidenceObservation[],
-    debugLog?: (message: string) => void,
-  ): void;
-  public appendDiscoveryTurn(
-    budget: TurnTokenBudget,
-    turnMessages: readonly ModelMessage[],
-    observations: readonly DiscoveryEvidenceObservation[],
-    debugLog: ((message: string) => void) | undefined,
-    countTextTokens: (text: string) => number,
-  ): void;
-  public appendDiscoveryTurn(
-    budget: TurnTokenBudget,
-    turnMessages: readonly ModelMessage[],
-    observations: readonly DiscoveryEvidenceObservation[],
-    debugLog: ((message: string) => void) | undefined,
-    countTextTokens: (text: string) => Promise<number>,
-  ): Promise<void>;
-  public appendDiscoveryTurn(
-    budget: TurnTokenBudget,
-    turnMessages: readonly ModelMessage[],
-    observations: readonly DiscoveryEvidenceObservation[],
-    debugLog: ((message: string) => void) | undefined,
-    countTextTokens: (text: string) => number | Promise<number>,
-  ): void | Promise<void>;
-  public appendDiscoveryTurn(
-    budget: TurnTokenBudget,
     turnMessages: readonly ModelMessage[],
     observations: readonly DiscoveryEvidenceObservation[] = [],
     debugLog?: (message: string) => void,
-    countTextTokens: (text: string) => number | Promise<number> = (text) => countTokens(text, budget.tokenMargin.value),
-  ): void | Promise<void> {
+  ): void {
     let user: string | null = null;
     let assistant: string | null = null;
     for (const message of turnMessages) {
@@ -580,80 +507,43 @@ export class AiSession {
         && user !== null
       ) assistant = message.content;
     }
-    const trimTranscript = (): void | Promise<void> => {
-      if (user === null || assistant === null) return;
+    if (user !== null && assistant !== null) {
       this.discoveryTranscript.push([
         { role: 'user', content: user },
         { role: 'assistant', content: assistant },
       ]);
-      return trimWhileOverTokenBudget(
-        MAX_DISCOVERY_TRANSCRIPT_TURNS,
-        () => this.discoveryTranscript.length,
-        () => renderDiscoveryTranscript(this.discoveryTranscript),
-        () => {
-          this.discoveryTranscript.shift();
-          debugLog?.(`[AI] [Discovery] oldest transcript turn evicted — turnsRemaining=${this.discoveryTranscript.length} cap=${MAX_DISCOVERY_TRANSCRIPT_TURNS}`);
-        },
-        contextBlockTokens(budget),
-        countTextTokens,
-      );
-    };
-    const processObservation = (observation: DiscoveryEvidenceObservation): void | Promise<void> => {
+      while (this.discoveryTranscript.length > MAX_DISCOVERY_TRANSCRIPT_TURNS) {
+        this.discoveryTranscript.shift();
+        debugLog?.(`[AI] [Discovery] oldest transcript turn evicted — turnsRemaining=${this.discoveryTranscript.length} cap=${MAX_DISCOVERY_TRANSCRIPT_TURNS}`);
+      }
+    }
+    for (const observation of observations) {
       const toolName = observation.toolName ? trunc(sanitizeForLog(observation.toolName), 64) : '(missing)';
       if (!observation.toolName) {
         debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=missing_tool_name`);
-        return;
+        continue;
       }
-      const afterCount = (resultTokens: number): void | Promise<void> => {
-        if (resultTokens > storedEvidenceKindTokens(budget)) {
-          debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=oversized tokens=${resultTokens} cap=${storedEvidenceKindTokens(budget)}`);
-          return;
-        }
-        let result: unknown;
-        try {
-          result = JSON.parse(observation.result);
-        } catch {
-          debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=unparseable`);
-          return;
-        }
-        if (result === null || typeof result !== 'object') {
-          debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=not_an_object`);
-          return;
-        }
-        if (readToolError(result)) {
-          debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=error_envelope`);
-          return;
-        }
-        this.discoveryEvidence.push({ toolName: observation.toolName, result });
-        return trimWhileOverTokenBudget(
-          MAX_DISCOVERY_EVIDENCE_OBSERVATIONS,
-          () => this.discoveryEvidence.length,
-          () => this.renderDiscoveryEvidence(),
-          () => {
-            const evicted = this.discoveryEvidence.shift();
-            debugLog?.(`[AI] [Discovery] oldest evidence observation evicted — tool=${evicted ? trunc(sanitizeForLog(evicted.toolName), 64) : '(unknown)'} remaining=${this.discoveryEvidence.length}`);
-          },
-          contextBlockTokens(budget),
-          countTextTokens,
-        );
-      };
-      const rawCount = countTextTokens(observation.result);
-      return typeof rawCount === 'number'
-        ? afterCount(rawCount)
-        : rawCount.then(afterCount);
-    };
-    const processObservations = (index: number): void | Promise<void> => {
-      while (index < observations.length) {
-        const result = processObservation(observations[index++]);
-        if (result !== undefined) {
-          return result.then(() => processObservations(index));
-        }
+      let result: unknown;
+      try {
+        result = JSON.parse(observation.result);
+      } catch {
+        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=unparseable`);
+        continue;
       }
-    };
-    const transcriptResult = trimTranscript();
-    return transcriptResult !== undefined
-      ? transcriptResult.then(() => processObservations(0))
-      : processObservations(0);
+      if (result === null || typeof result !== 'object') {
+        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=not_an_object`);
+        continue;
+      }
+      if (readToolError(result)) {
+        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=error_envelope`);
+        continue;
+      }
+      this.discoveryEvidence.push({ toolName: observation.toolName, result });
+      while (this.discoveryEvidence.length > MAX_DISCOVERY_EVIDENCE_OBSERVATIONS) {
+        const evicted = this.discoveryEvidence.shift();
+        debugLog?.(`[AI] [Discovery] oldest evidence observation evicted — tool=${evicted ? trunc(sanitizeForLog(evicted.toolName), 64) : '(unknown)'} remaining=${this.discoveryEvidence.length}`);
+      }
+    }
   }
 
   /**

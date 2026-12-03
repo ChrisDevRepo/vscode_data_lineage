@@ -145,13 +145,13 @@ describe('chat model groups', () => {
 });
 
 describe('chat live models', () => {
-  it('sizes the turn budget from the catalog window of a live model', async () => {
+  it('sizes the turn window from the catalog window of a live model and takes the token budget from the settings', async () => {
     const live = setup();
     await live.state();
     await live.turn();
     expect(live.created[0].budget).toMatchObject({
       modelWindowTokens: 64_000,
-      discovery: { nodeCap: 100, tokenBudget: 8_000 },
+      discovery: { nodeCap: 100, tokenBudget: 10_000 },
       exploration: { maxRounds: 5, maxTraceColumns: 50 },
     });
   });

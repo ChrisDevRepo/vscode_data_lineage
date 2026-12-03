@@ -119,7 +119,7 @@ class ToolHandler implements ToolServices {
     private readonly getPanel: () => ResultPanel | undefined,
     private readonly analysisConfig: () => AnalysisHostConfig,
     public readonly getStoredRun: StoredRunReader | undefined,
-    public readonly textModel: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'> | undefined,
+    public readonly textModel: Pick<ModelPort, 'generateStructured' | 'completeText'> | undefined,
     public readonly signal: AbortSignal | undefined,
     public readonly budget: TurnTokenBudget,
     private readonly authorName: string,
@@ -244,7 +244,6 @@ class ToolHandler implements ToolServices {
           getStoredRun: this.getStoredRun,
           liveRun,
           previewIds,
-          budget: this.budget,
           ids,
           filter,
           getDdl,
@@ -265,7 +264,6 @@ class ToolHandler implements ToolServices {
         liveRun,
         previewIds,
         getDdl,
-        budget: this.budget,
       });
       return this.logAndReturn('lineage_get_screen_state', screen, input);
     } catch (err) { return this.toolError('get_screen_state', err); }
@@ -275,8 +273,8 @@ class ToolHandler implements ToolServices {
     try {
       const parsed = parseToolInput(SearchObjectsInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_search_objects', parsed.error, input);
-      const { query, types, schemas, mode, cursor } = parsed.data;
-      return this.logAndReturn('lineage_search_objects', await searchObjects(this.requireModel(), this.offeredTools(), query, types, schemas, mode ?? 'substring', this.getSession().filter, msg => this.logger.debug(msg), cursor, this.signal), input);
+      const { query, types, schemas, mode } = parsed.data;
+      return this.logAndReturn('lineage_search_objects', await searchObjects(this.requireModel(), this.offeredTools(), query, types, schemas, mode ?? 'substring', this.getSession().filter, msg => this.logger.debug(msg), this.signal), input);
     } catch (err) {
       if ((err instanceof RegexSearchExecutionError && err.reason === 'cancelled') || this.signal?.aborted) throw err;
       return this.toolError('search_objects', err);
@@ -377,8 +375,8 @@ class ToolHandler implements ToolServices {
       const sess = this.getSession();
       const parsed = parseToolInput(GetObjectDetailInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_get_object_detail', parsed.error, input);
-      const { id, cursor } = parsed.data;
-      const detail = getObjectDetail(this.requireModel(), id, sess.columnStore, cursor, msg => this.logger.debug(msg)) as Record<string, unknown>;
+      const { id } = parsed.data;
+      const detail = getObjectDetail(this.requireModel(), id, sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
 
       return this.logAndReturn('lineage_get_object_detail', detail, input);
     } catch (err) { return this.toolError('get_object_detail', err); }
@@ -392,7 +390,7 @@ class ToolHandler implements ToolServices {
       const sess = this.getSession();
       const { analysis, maxNodes } = this.analysisConfig();
       const thresholds = { ...analysis, hubMinDegree: min_degree ?? analysis.hubMinDegree, islandMaxSize: max_size ?? analysis.islandMaxSize };
-      return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireModel(), sess.filter, type, this.budget, thresholds, maxNodes), input);
+      return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireModel(), sess.filter, type, thresholds, maxNodes), input);
     } catch (err) { return this.toolError('detect_graph_patterns', err); }
   }
 
@@ -401,7 +399,7 @@ class ToolHandler implements ToolServices {
       const parsed = parseToolInput(SearchDdlInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_search_ddl', parsed.error, input);
       const { query, types } = parsed.data;
-      return this.logAndReturn('lineage_search_ddl', await searchDdl(this.requireModel(), this.offeredTools(), query, this.budget, types, this.getSession().columnStore, msg => this.logger.debug(msg), this.signal), input);
+      return this.logAndReturn('lineage_search_ddl', await searchDdl(this.requireModel(), query, types, this.getSession().columnStore, msg => this.logger.debug(msg), this.signal), input);
     } catch (err) {
       if ((err instanceof RegexSearchExecutionError && err.reason === 'cancelled') || this.signal?.aborted) throw err;
       return this.toolError('search_ddl', err);
@@ -492,7 +490,7 @@ export function buildAiToolRegistry(
   getSession: () => AiSession,
   outputChannel: LogChannel,
   getPanel: () => ResultPanel | undefined,
-  host: { getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText' | 'getNumTokens'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisConfig: () => AnalysisHostConfig; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
+  host: { getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisConfig: () => AnalysisHostConfig; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
 ): ToolRegistry<LineageToolOutput> {
   const handler = new ToolHandler(getSession, outputChannel, getPanel, host.analysisConfig, host.getStoredRun, host.model, host.signal, host.budget, host.authorName, host.turn);
 
