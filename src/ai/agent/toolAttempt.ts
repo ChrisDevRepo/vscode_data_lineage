@@ -613,8 +613,8 @@ const PRESENT_RESULT_TOOL = 'lineage_present_result';
 const ONE_CALL_PER_REPLY_TOOLS: ReadonlySet<string> = new Set([SUBMIT_FINDINGS_TOOL, PRESENT_RESULT_TOOL]);
 
 /**
- * Embeds the labels of the session's held `lineage_present_result` draft into a present_result
- * rejection's own `detail`, so a resend can key on them. A no-op for any status but `'rejected'` or
+ * Embeds the fields of the session's held `lineage_present_result` draft into a present_result
+ * rejection's own `detail`, so the resend rule names them. A no-op for any status but `'rejected'` or
  * any tool but {@link PRESENT_RESULT_TOOL}.
  */
 function withHeldDraftDetail(

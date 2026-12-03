@@ -109,8 +109,6 @@ const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detec
 const NO_REPLY = 'The reply carried no text and no call.';
 const CALL_NOW: FaultTemplate = (_p, f) => `Call ${f.tool} now, with ${f.fields}.`;
 const ONE_PER_LABEL = 'Send one entry per section label.';
-/** The one resend rule of a held draft's keyed list, so no tool teaches a second merge contract. */
-const KEYED_RESEND = (field: string, key: string) => `${field}: resend only the entries you add or change, each under its held ${key}; a held entry left unnamed is kept as authored.`;
 const DUPLICATE_LABEL = 'Duplicate section label — each final label must map to exactly one section text';
 /** A whole text a producer wrote outside this table (a validator's messages, a gate's detail); absent states nothing. */
 const passThrough = (text: TextFacts['hint']): string | undefined => (text === undefined || text === null ? undefined : String(text));
@@ -500,7 +498,7 @@ export const ISSUES = {
       remove_note: removalTexts('note', 'node_id'),
       textless_new: {
         reason: 'sections[] names label(s) not on file with no text.',
-        hint: (_p, f) => `To fix: add text: under the offending label, or move its node_ids into an exact held label.${f.kept ? '' : ' Nothing from the rejected call was stored.'} ${f.repair}`,
+        hint: (_p, f) => `To fix: add text: under the offending label, or move its node_ids into an exact held label.${f.kept ? '' : ' Nothing from the rejected call was stored.'}${f.repair ? ` ${f.repair}` : ''}`,
       },
       origin_missing: {
         reason: (_p, f) => `Closed-graph invariant failed: origin \`${f.origin}\` is missing from the result view.`,
@@ -514,23 +512,8 @@ export const ISSUES = {
       },
       not_in_ids: { reason: (_p, f) => `${quoteIds([`${f.id}`])} is not in ids.`, hint: PREVIEW_HINT },
       two_sections: { reason: (_p, f) => `${quoteIds([`${f.id}`])} is already in /sections/${f.section}; a node is in one section.`, hint: PREVIEW_HINT },
-      // A held present_result draft's retry instruction, one sentence each ({@link repairHint}).
-      held_leaf: { hint: 'Held from this call: every valid report field and the complete affected lists; only the offending text is replaceable.' },
-      held_except: { hint: (_p, f) => `Held from this call: every field except ${f.named}.` },
+      // A held present_result draft's correction for a keep-text section with no held body ({@link repairHint}); the resend rule is {@link resendRule}'s.
       unheld: { hint: (_p, f) => `${f.at} ${f.count === 1 ? 'was' : 'were'} not held. Send full section text.` },
-      resend_fields: { hint: (_p, f) => `You may repair the held draft by calling lineage_present_result with only these corrected fields: ${f.named}.` },
-      sections_keyed: {
-        hint: `${KEYED_RESEND('sections', 'label')} A resent entry's text or node_ids replaces the held value whole; omit it to keep the held value; a label not on file appends a new entry and needs its text; an entry sent with its label and remove true drops that held entry.`,
-      },
-      no_section_held: { hint: 'No section is held: resend every section.' },
-      highlight_leaves: {
-        hint: (_p, f) => `Repair only the overlong highlight label${f.count === 1 ? '' : 's'}: highlight_groups accepts {index, label} for zero-based ${f.at}. Replace each rejected label with only its short shared role or status, ending before any dash, colon, example or member list. Leave generous headroom below the served maxLength rather than trimming to its edge. Every color, node_ids list, other label and group position stays held.`,
-      },
-      section_leaves: {
-        hint: (_p, f) => `Repair only the rejected section text leaves: sections accepts one indexed object containing exactly the listed replacement field or fields for ${f.at}. Every node_ids list, other section field and section position stays held.`,
-      },
-      notes_keyed: { hint: `${KEYED_RESEND('notes', 'node_id')} An entry sent with its node_id and remove true drops that held note.` },
-      whole_list: { hint: (_p, f) => `${f.named}: a resend replaces the held list whole, so send every entry, corrected.` },
     },
   },
   [REJECTION_CODES.invalidStatus]: { ...BACKEND_FAULT, text: 'Findings arrived while the engine is not awaiting findings.' },
@@ -935,7 +918,7 @@ const faultText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined
 };
 
 declare const RESEND: unique symbol;
-/** A held draft's retry instruction: only {@link repairHint} and {@link joinRepair} build one. */
+/** A held draft's retry instruction: only {@link repairHint} builds one. */
 export type Resend = string & { readonly [RESEND]: true };
 
 /**
@@ -944,9 +927,6 @@ export type Resend = string & { readonly [RESEND]: true };
  */
 export const repairHint = (variant: VariantOf<typeof REJECTION_CODES.validation>, facts: TextFacts = {}): Resend =>
   variantText({ code: REJECTION_CODES.validation, variant, facts }, 'hint')! as Resend;
-
-/** The sentences of a retry instruction, in order, skipping absent ones. */
-export const joinRepair = (sentences: ReadonlyArray<Resend | undefined>): Resend => sentences.filter(Boolean).join(' ') as Resend;
 
 /**
  * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` (else its label) as its message, its
@@ -1858,11 +1838,13 @@ export function renderFeedbackSteps(
 }
 
 /**
- * The held `lineage_present_result` repair draft as the model sees it on a present_result
- * rejection: the labels a resend keys on.
+ * The held `lineage_present_result` repair draft as the resend rule names it, by JSON Pointer: the
+ * fields it holds, and its lists whose resent entries merge into the held ones (by key or index),
+ * so no whole-list clause applies to them.
  */
 export interface HeldDraftRepairContent {
-  readonly sections: ReadonlyArray<{ readonly label: string }>;
+  readonly fields: readonly string[];
+  readonly merged: readonly string[];
 }
 
 /** The call a rejection answers, as {@link renderRejection} renders it. */
@@ -1885,8 +1867,7 @@ export interface RejectedCall {
 /**
  * The model-facing content of one rejection as plain text, by feedback level. Level 1:
  * the reason (one line per error of a multi-error validation), its fault lines
- * ({@link renderFaults}), its hint, when a `present_result` repair draft is held its section
- * labels, and the resend rule ({@link resendRule}). Level 2 adds the facts level 1 lacked, never a
+ * ({@link renderFaults}), its hint and the resend rule ({@link resendRule}). Level 2 adds the facts level 1 lacked, never a
  * line it already holds: verified column inventories, the ids a check accepts, the facts of the
  * faults ({@link renderFeedbackFacts}: values, home, shape, meaning) and the move of a located
  * fault. Level 3 depends on the fault: a constraint fault (the served schema decides) adds an
@@ -1904,11 +1885,10 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
     ? (rejection.detail as { held_draft?: HeldDraftRepairContent }).held_draft
     : undefined;
   const failed = call.schema ? fieldsToCorrect(rejection.issuePaths ?? [], call.schema, unsent) : [];
-  // A held report draft states its own keyed resend rule for its lists.
-  const wholeList = held ? undefined : wholeListClause(rejection.issuePaths ?? [], failed, call.schema);
-  const heldLabels = held?.sections.map(({ label }) => `"${label}"`).join(', ');
+  // A held draft's merged lists (keyed or indexed entries) are no whole-list resend.
+  const wholeList = wholeListClause(rejection.issuePaths ?? [], failed.filter(pointer => !held?.merged.includes(pointer)), call.schema);
   const faults = [rejection.reason, ...renderFaults(rejection, call.schema)];
-  const after = [...(heldLabels ? [`Held sections: ${heldLabels}.`] : []), ...resendRule(failed, rejection.held ?? [], held !== undefined, wholeList, call.schema)];
+  const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], held !== undefined, wholeList, call.schema);
   const hint = rejection.hint ? [rejection.hint] : [];
   if (level === 1) return [...faults, ...hint, ...after].join('\n');
   const stated = [...faults, ...hint, ...after].join('\n');
@@ -2004,9 +1984,9 @@ export const NOTHING_HELD = 'Nothing is held';
  * The resend rule by JSON Pointer, from the held state only: with no held field and no held report
  * draft, the full call is resent with every field the served retry schema requires (this call's
  * failed ones first, the fault lines state their correction); otherwise the fields the served
- * retry schema requires are required, this call's failed ones first (a list served without
- * `minItems` may be resent empty), and the held ones (a held draft's restored fields) may be
- * omitted or resent. A failed list without a keyed resend rule is resent whole: one sentence with
+ * retry schema requires are required, this call's failed ones first (a required list that did not
+ * fail and is served without `minItems` may be resent empty; a failed list is never offered empty),
+ * and the held ones (a held draft's restored fields) may be omitted or resent. A failed list without a keyed resend rule is resent whole: one sentence with
  * the rest of the rule.
  */
 function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined): string[] {
@@ -2016,10 +1996,10 @@ function resendRule(failed: readonly string[], held: readonly string[], heldDraf
     const fields = [...failed, ...required.filter(pointer => !failed.includes(pointer))];
     return [`${NOTHING_HELD}: resend the full call with ${fields.join(', ')}${wholeList ? `; ${wholeList}` : ''}.`];
   }
-  const kept = held.filter(pointer => !failed.includes(pointer));
   const served = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : failed;
   const required = [...failed.filter(pointer => served.includes(pointer)), ...served.filter(pointer => !failed.includes(pointer))];
-  const empty = schema ? required.filter(pointer => acceptsEmptyList(schema, pointer.slice(1))) : [];
+  const kept = [...new Set(held)].filter(pointer => !failed.includes(pointer) && !required.includes(pointer));
+  const empty = schema ? required.filter(pointer => !failed.includes(pointer) && acceptsEmptyList(schema, pointer.slice(1))) : [];
   const clauses = [
     ...(required.length > 0 ? [`required fields: ${required.join(', ')}`] : []),
     ...(empty.length > 0 ? [`an empty list [] is a valid resend for ${empty.join(', ')}`] : []),
