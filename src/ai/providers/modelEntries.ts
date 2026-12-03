@@ -5,7 +5,9 @@
  * {@link apiKeySecretName}. No `vscode` import, so tests and the headless lane read entries the way
  * the extension does.
  */
+import * as yaml from 'js-yaml';
 import { z } from 'zod';
+import { isRecord } from '../../utils/isRecord';
 
 /** Wire formats of one endpoint: the OpenAI Chat Completions and Responses APIs. */
 const MODEL_API_TYPES = ['chat-completions', 'responses'] as const;
@@ -64,7 +66,7 @@ const EntryNameSchema = z.string().min(1).max(MAX_ENTRY_NAME_LENGTH);
  * An OpenAI-compatible endpoint as stored in settings. Strict: an unknown key, `apiKey` above all,
  * is invalid.
  */
-const ModelEntrySchema = z.strictObject({
+const ModelEntryFields = z.strictObject({
   id: EntryIdSchema,
   name: EntryNameSchema,
   /** Base URL of the OpenAI-compatible API, e.g. `https://host/openai/v1/`. */
@@ -73,10 +75,6 @@ const ModelEntrySchema = z.strictObject({
   apiType: z.enum(MODEL_API_TYPES),
   maxInputTokens: z.number().int().positive(),
   maxOutputTokens: z.number().int().positive(),
-  /** Efforts the entry offers for selection; absent when it has none. */
-  supportsReasoningEffort: z.array(z.string().min(1)).min(1).optional(),
-  /** The effort a request sends unless the caller picks another. */
-  reasoningEffort: z.string().min(1).optional(),
   /**
    * False for a Responses endpoint that rejects a forced tool choice (sends `auto`);
    * Chat Completions always sends `auto`.
@@ -88,12 +86,11 @@ const ModelEntrySchema = z.strictObject({
   requestTimeoutSeconds: z.number().int().positive().optional(),
   /** Extra request headers; never a credential. */
   requestHeaders: z.record(z.string().min(1), z.string()).optional(),
-}).superRefine((entry, ctx) => {
+});
+
+const ModelEntrySchema = ModelEntryFields.superRefine((entry, ctx) => {
   const fault = baseUrlFault(entry.url);
   if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
-  if (entry.reasoningEffort && entry.supportsReasoningEffort && !entry.supportsReasoningEffort.includes(entry.reasoningEffort)) {
-    ctx.addIssue({ code: 'custom', path: ['reasoningEffort'], message: 'reasoningEffort is not in supportsReasoningEffort' });
-  }
   for (const key of Object.keys(entry.requestBody ?? {})) {
     if (PORT_OWNED_BODY_KEYS.includes(key)) {
       ctx.addIssue({ code: 'custom', path: ['requestBody', key], message: `requestBody key "${key}" is owned by the port` });
@@ -119,6 +116,53 @@ interface InvalidModelEntry {
 export interface ModelEntryRead {
   readonly entries: readonly OpenAiModelEntry[];
   readonly invalid: readonly InvalidModelEntry[];
+}
+
+/**
+ * The thinking level an entry's `requestBody` sets, for display beside its name: the value of
+ * `reasoning_effort` (Chat Completions), `reasoning.effort` (Responses) or
+ * `thinking.budget_tokens` (Anthropic); `undefined` when the body sets none.
+ */
+export function thinkingLevel(requestBody: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  const { reasoning_effort: effort, reasoning, thinking } = requestBody ?? {};
+  const level = effort ?? (isRecord(reasoning) ? reasoning.effort : undefined) ?? (isRecord(thinking) ? thinking.budget_tokens : undefined);
+  return typeof level === 'string' || typeof level === 'number' ? String(level) : undefined;
+}
+
+/**
+ * One preset of the presets YAML: entry fields for a new entry whose base URL host is in `hosts`
+ * (a subdomain matches too) and whose model is in `models`; an absent list admits any.
+ */
+const ModelPresetSchema = z.strictObject({
+  id: z.string().min(1),
+  hosts: z.array(z.string().min(1)).optional(),
+  models: z.array(z.string().min(1)).optional(),
+  entry: ModelEntryFields.pick({ apiType: true, maxInputTokens: true, maxOutputTokens: true, requestBody: true, requestTimeoutSeconds: true })
+    .partial().extend({ forcedToolChoice: z.boolean().optional() }),
+});
+
+/** A valid preset of the presets YAML. */
+export type ModelPreset = z.output<typeof ModelPresetSchema>;
+
+/**
+ * Parses the presets YAML text read from `path`.
+ * @throws Error naming `path` and each invalid field.
+ */
+export function parseModelPresets(text: string, path: string): readonly ModelPreset[] {
+  const parsed = z.strictObject({ presets: z.array(ModelPresetSchema) }).safeParse(yaml.load(text));
+  if (!parsed.success) throw new Error(`Invalid AI model presets in ${path}: ${z.prettifyError(parsed.error)}`);
+  return parsed.data.presets;
+}
+
+/**
+ * The fields of every preset that admits the base URL and model, merged so that a preset higher
+ * in the file wins a field.
+ */
+export function presetEntry(presets: readonly ModelPreset[], url: string, model: string): ModelPreset['entry'] {
+  const host = new URL(url).hostname;
+  const admits = ({ hosts, models }: ModelPreset) => (!hosts || hosts.some((name) => host === name || host.endsWith(`.${name}`)))
+    && (!models || models.includes(model));
+  return Object.assign({}, ...presets.filter(admits).reverse().map((preset) => preset.entry));
 }
 
 /** SecretStorage key of an entry's API key. */

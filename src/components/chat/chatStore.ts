@@ -32,7 +32,6 @@ export interface ChatState {
   provider: 'vscode-lm' | 'api-key';
   models: ChatModelOption[];
   selectedModelId: string;
-  effort: string | undefined;
   /** The host's follow-up buttons for the session as it stands. */
   followups: ChatFollowup[];
   /** Counter behind the local message ids. */
@@ -43,7 +42,7 @@ export type ChatAction =
   | { type: 'send'; text: string }
   | { type: 'clear-followups' }
   | { type: 'host-event'; turnId: string; event: TurnEvent; replacesAnalysis?: boolean }
-  | { type: 'host-state'; provider?: 'vscode-lm' | 'api-key'; models: ChatModelOption[]; selectedModelId: string; effort?: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
+  | { type: 'host-state'; provider?: 'vscode-lm' | 'api-key'; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
   | { type: 'host-history'; messages: ChatHistoryMessage[] }
   | { type: 'gate-decided'; turnId: string; gateId: string; decision: GateDecision };
 
@@ -54,7 +53,6 @@ export const initialChatState: ChatState = {
   provider: 'vscode-lm',
   models: [],
   selectedModelId: '',
-  effort: undefined,
   followups: [],
   nextLocalId: 1,
 };
@@ -128,7 +126,6 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         provider: action.provider ?? (action.selectedModelId.startsWith('lm:') ? 'vscode-lm' : state.provider),
         models: action.models,
         selectedModelId: action.selectedModelId,
-        effort: action.effort,
         turnId: action.turnId,
         followups: action.followups,
         ready: true,

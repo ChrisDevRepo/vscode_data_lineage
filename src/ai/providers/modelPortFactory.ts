@@ -22,8 +22,7 @@ export interface ModelPortSources {
 }
 
 /**
- * Builds the port for `entryId`, the model the chat picker selected. `effort` replaces the
- * entry's own `reasoningEffort` for this port's requests.
+ * Builds the port for `entryId`, the model the chat picker selected.
  *
  * An `entryId` with the live-model prefix names a language model VS Code lists, which needs no
  * entry and sends no `modelOptions`.
@@ -33,7 +32,7 @@ export interface ModelPortSources {
  */
 export async function createConfiguredModelPort(
   sources: ModelPortSources,
-  options: ProviderModelPortOptions & { readonly entryId: string; readonly effort?: string },
+  options: ProviderModelPortOptions & { readonly entryId: string },
 ): Promise<ProviderModelPort> {
   const mode = parseAiProviderMode(sources.provider);
   const { entryId, ...portOptions } = options;

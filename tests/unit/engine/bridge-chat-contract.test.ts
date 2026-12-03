@@ -14,7 +14,6 @@ describe('chat frames from the webview', () => {
     { type: 'chat.gate', turnId: 's:r', gateId: 'g', decision: 'refine', text: 'exclude staging' },
     { type: 'chat.newChat' },
     { type: 'chat.selectModel', modelId: 'cloud' },
-    { type: 'chat.selectEffort', effort: 'high' },
     { type: 'chat.modelCommand', command: 'add' },
     { type: 'chat.modelCommand', command: 'manage' },
     { type: 'chat.modelCommand', command: 'manage-vscode' },
@@ -34,6 +33,7 @@ describe('chat frames from the webview', () => {
     ['a refine with blank text', { type: 'chat.gate', turnId: 't', gateId: 'g', decision: 'refine', text: '  ' }],
     ['a cancel without turnId', { type: 'chat.cancel' }],
     ['a model command the host does not offer', { type: 'chat.modelCommand', command: 'workbench.action.reloadWindow' }],
+    ['an effort pick (the level is a requestBody key of the entry)', { type: 'chat.selectEffort', effort: 'high' }],
   ])('rejects %s', (_name, msg) => {
     expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(false);
   });
@@ -44,7 +44,7 @@ describe('chat frames to the webview', () => {
     const frames: unknown[] = [
       { type: 'chat.event', turnId: 't', event: { type: 'text', delta: 'a' } },
       { type: 'chat.event', turnId: 't', event: { type: 'gate', gateId: 'g', gate: 'confirm_sm_start', summary: 's', classes: ['x'], fullPlan: { markdown: 'p', objects: 2 } }, replacesAnalysis: true },
-      { type: 'chat.state', models: [{ id: 'a', name: 'A', group: 'api-key', supportsReasoningEffort: ['low'], reasoningEffort: 'low' }], selectedModelId: 'a', effort: 'low', busy: false, followups: [] },
+      { type: 'chat.state', models: [{ id: 'a', name: 'A (low)', group: 'api-key' }], selectedModelId: 'a', busy: false, followups: [] },
       { type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] },
     ];
     for (const frame of frames) expect(ExtensionToWebviewMsgSchema.safeParse(frame).success).toBe(true);

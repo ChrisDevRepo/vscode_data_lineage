@@ -1,4 +1,5 @@
-/** The Add / Edit AI Model wizard: step numbering, the request defaults Add writes, and the saved key Edit keeps or deletes. */
+/** The Add / Edit AI Model wizard: step numbering, the preset fields Add writes, and the saved key Edit keeps or deletes. */
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerAiModelCommands } from '../../../src/host/aiModelCommands';
 import { Logger } from '../../../src/utils/log';
@@ -35,7 +36,9 @@ vi.mock('vscode', async (importActual) => ({
 
 function register() {
   const secrets = { get: vi.fn(), store: vi.fn(), delete: vi.fn() };
-  registerAiModelCommands({ secrets } as never, Logger.create({ info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(), trace: vi.fn() } as never, 'AI'));
+  // The shipped presets (assets/aiModelPresets.yaml); no user copy in this global storage.
+  const context = { secrets, extensionPath: fileURLToPath(new URL('../../../', import.meta.url)), globalStorageUri: { fsPath: '/nonexistent-global-storage' } };
+  registerAiModelCommands(context as never, Logger.create({ info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(), trace: vi.fn() } as never, 'AI'));
   return { secrets, run: (command: string, ...args: unknown[]) => host.handlers.get(command)!(...args) };
 }
 
@@ -55,14 +58,15 @@ const ok = () => new Response(
 const keep = ({ value }: { value?: string }) => value;
 
 describe('Add AI Model', () => {
-  it('asks URL, model, key and name (1/4..4/4) and writes every request default into the entry', async () => {
+  it('asks URL, model, key and name (1/4..4/4) and writes the generic preset into the entry, with no sampling', async () => {
     const { run } = register();
     vi.stubGlobal('fetch', vi.fn(async () => ok()));
     host.inputs = [() => 'https://api.example.com/v1', () => 'some-model', () => 'dummy-key', keep];
     expect(await run('dataLineageViz.addAiModel')).toBe('some-model');
     expect(host.steps).toEqual(['1/4', '2/4', '3/4', '4/4']);
     const [written] = host.models as Array<Record<string, unknown>>;
-    expect(written).toMatchObject({ requestBody: { temperature: 0.1, top_p: 1 }, maxInputTokens: 131072, maxOutputTokens: 65536, requestTimeoutSeconds: 600 });
+    expect(written).toMatchObject({ maxInputTokens: 131072, maxOutputTokens: 65536, requestTimeoutSeconds: 600 });
+    expect(written).not.toHaveProperty('requestBody');
     expect(written).not.toHaveProperty('forcedToolChoice');
     expect(written).toMatchObject({ id: 'some-model', apiType: 'chat-completions' });
   });

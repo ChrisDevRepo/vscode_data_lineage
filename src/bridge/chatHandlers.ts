@@ -14,7 +14,7 @@ import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummar
 import { expandShowGraphPreviewPrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
-import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode } from '../ai/providers/modelEntries';
+import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, thinkingLevel, type AiProviderMode } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LmModelInfo } from '../ai/providers/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
@@ -40,8 +40,6 @@ interface ModelChoice {
   readonly group: ChatModelGroup;
   /** The input window the turn budget is sized from; an API entry's own, else the model's. */
   readonly maxInputTokens: number;
-  readonly supportsReasoningEffort?: string[];
-  readonly reasoningEffort?: string;
 }
 
 /** The chat surface: the docked pane of the graph webview. */
@@ -58,7 +56,7 @@ export interface ChatHostDeps {
   readonly modelSources: () => ModelPortSources;
   /** The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until first loaded. */
   readonly lmCatalog: () => readonly LmModelInfo[] | undefined;
-  /** The model and each model's thinking level the user picked, kept across sessions. */
+  /** The model the user picked, kept across sessions. */
   readonly picks: ModelPickStore;
   /** The `ai.*` numeric settings that size a turn. */
   readonly turnSettings: () => {
@@ -79,7 +77,7 @@ export interface ChatHostDeps {
    */
   readonly createPort?: (
     sources: ModelPortSources,
-    options: ProviderModelPortOptions & { readonly entryId?: string; readonly effort?: string },
+    options: ProviderModelPortOptions & { readonly entryId?: string },
   ) => Promise<ModelPort>;
 }
 
@@ -183,16 +181,6 @@ export class ChatController {
         this.deps.picks.selectModel(msg.modelId);
         this.post(this.stateMsg());
         return;
-      case 'chat.selectEffort': {
-        const selected = this.selectedChoice();
-        if (!selected?.supportsReasoningEffort?.includes(msg.effort)) {
-          logger.debug(`[Chat] effort selection rejected — ${msg.effort} not offered by the selected entry`);
-          return;
-        }
-        this.deps.picks.selectEffort(selected.id, msg.effort);
-        this.post(this.stateMsg());
-        return;
-      }
     }
   }
 
@@ -270,7 +258,6 @@ export class ChatController {
       const trace = this.deps.traceWriter?.isEnabled() ? this.deps.traceWriter : undefined;
       const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.deps.modelSources(), {
         entryId: entry.id,
-        effort: this.explicitEffort(entry),
         requestId,
         debugLog: (message) => turnLogger.debug(message),
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
@@ -386,7 +373,10 @@ export class ChatController {
     const liveNameCounts = new Map<string, number>();
     for (const info of live) liveNameCounts.set(info.name, (liveNameCounts.get(info.name) ?? 0) + 1);
     return [
-      ...(mode === 'vscode-lm' ? [] : entries.map((entry) => ({ ...entry, group: 'api-key' as const }))),
+      ...(mode === 'vscode-lm' ? [] : entries.map(({ id, name, maxInputTokens, requestBody }) => {
+        const level = thinkingLevel(requestBody);
+        return { id, name: level ? `${name} (${level})` : name, group: 'api-key' as const, maxInputTokens };
+      })),
       ...live.map(({ selectionId, id, name, vendor, maxInputTokens }) => ({
         id: selectionId,
         name: (liveNameCounts.get(name) ?? 0) > 1 ? `${name} [${id}]` : name,
@@ -398,8 +388,8 @@ export class ChatController {
 
   /**
    * The model the next turn runs on: the saved pick while it is offered, else the first entry of
-   * the displayed list. Saved picks that are no longer offered are deleted first; saved live
-   * models and their efforts stay while the catalog has not loaded.
+   * the displayed list. A saved pick that is no longer offered is deleted first; a saved live
+   * model stays while the catalog has not loaded.
    */
   private selectedChoice(choices: readonly ModelChoice[] = this.choices()): ModelChoice | undefined {
     const { picks, lmCatalog, modelSources } = this.deps;
@@ -424,11 +414,6 @@ export class ChatController {
     return (this.deps.lmCatalog()?.length ?? 0) > 0 ? 'vscode-lm' : 'api-key';
   }
 
-  /** The user's effort pick on `entry`; `selectedChoice` has already dropped one the entry no longer offers. */
-  private explicitEffort(entry: ModelChoice | undefined): string | undefined {
-    return entry ? this.deps.picks.get().efforts[entry.id] : undefined;
-  }
-
   /** The follow-up buttons for the session as it stands; none while a turn runs. */
   private followups(): ChatFollowup[] {
     return this.turn ? [] : followupButtons(this.deps.getSession());
@@ -440,11 +425,8 @@ export class ChatController {
     return {
       type: 'chat.state',
       provider: this.activeProvider(selected),
-      models: choices.map(({ id, name, group, supportsReasoningEffort, reasoningEffort }) => (
-        { id, name, group, supportsReasoningEffort, reasoningEffort }
-      )),
+      models: choices.map(({ id, name, group }) => ({ id, name, group })),
       selectedModelId: selected?.id ?? '',
-      effort: this.explicitEffort(selected) ?? selected?.reasoningEffort,
       busy: this.turn !== undefined,
       turnId: this.turn?.turnId,
       ...(acceptedFollowup !== undefined ? { acceptedFollowup } : {}),

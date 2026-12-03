@@ -144,31 +144,6 @@ describe('follow-up suggestions', () => {
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.cancel', turnId: 's:r1' });
     });
 
-    it('disables the effort switch with a hint on a VS Code model, which drops reasoning_effort, and keeps it live on an API key model', async () => {
-      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-      const api = { postMessage: vi.fn(), getState: () => undefined, setState: () => undefined } as unknown as VsCodeAPI;
-      host = document.createElement('div');
-      document.body.append(host);
-      root = createRoot(host);
-      act(() => root?.render(<VsCodeProvider api={api}><ChatPane /></VsCodeProvider>));
-      const select = (selectedModelId: string) => act(() => {
-        window.dispatchEvent(new MessageEvent('message', { data: {
-          protocolVersion: BRIDGE_PROTOCOL_VERSION, type: 'chat.state', models: [
-            { id: 'mine', name: 'Mine', group: 'api-key', supportsReasoningEffort: ['low', 'high'] },
-            { id: 'lm:copilot/a', name: 'Auto', group: 'copilot' },
-          ], selectedModelId, effort: 'low', busy: false, followups: [],
-        } }));
-      });
-      select('lm:copilot/a');
-      const disabled = host.querySelector<HTMLElement>('[data-slot="model-selector-effort-unavailable"]');
-      expect(disabled?.getAttribute('aria-disabled')).toBe('true');
-      expect(disabled?.textContent).toContain('API key models only');
-      expect(host.querySelector('[data-slot="model-selector-effort"]')).toBeNull();
-      select('mine');
-      expect(host.querySelector('[data-slot="model-selector-effort-unavailable"]')).toBeNull();
-      expect(host.querySelector('[data-slot="model-selector-effort"]')).not.toBeNull();
-    });
-
     it('groups the picker by source; the VS Code groups have Manage models disabled and a Manage in VS Code row, the API key group keeps Manage models', async () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
       (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => undefined;

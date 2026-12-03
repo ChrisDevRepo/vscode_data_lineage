@@ -8,7 +8,7 @@
  */
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
-import type { OpenAiModelEntry } from './modelEntries';
+import { thinkingLevel, type OpenAiModelEntry } from './modelEntries';
 import {
   ENTRY_KEY,
   ProviderModelPort,
@@ -32,7 +32,7 @@ import { isRecord } from '../../utils/isRecord';
 export const RESPONSES_REQUEST_DEFAULTS = { store: true, include: ['reasoning.encrypted_content'] } as const;
 
 /** Seconds one request may take when the entry sets no `requestTimeoutSeconds`: the OpenAI SDK's own default. */
-export const DEFAULT_REQUEST_TIMEOUT_SECONDS = 600;
+const DEFAULT_REQUEST_TIMEOUT_SECONDS = 600;
 
 /** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
 function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
@@ -194,36 +194,19 @@ function wireToolChoice(choice: string | undefined, tools: readonly ChatTool[]):
 }
 
 /**
- * The entry's effort as the request body's own key, after `requestBody`: `reasoning_effort` on
- * Chat Completions, `reasoning.effort` on Responses beside the user's other `reasoning` keys.
- * `ChatOpenAI` has no option that sends it for a model name outside `o*`, `gpt-5*` and `gpt-6*`:
- * it drops its `reasoning` option for any other name (`_getReasoningParams`), so the body
- * carries it.
- */
-function withEffort(
-  entry: OpenAiModelEntry,
-  body: Record<string, unknown>,
-  effort: string | undefined,
-): Record<string, unknown> {
-  if (!effort) return body;
-  if (entry.apiType === 'chat-completions') return { ...body, reasoning_effort: effort };
-  return { ...body, reasoning: { ...(isRecord(body.reasoning) ? body.reasoning : {}), effort } };
-}
-
-/**
- * `entry` as a provider chat: `ChatOpenAI` as is, with the entry's request mapping. `effort`
- * overrides the entry's own `reasoningEffort` for its requests.
+ * `entry` as a provider chat: `ChatOpenAI` as is, with the entry's request mapping; the thinking
+ * level is a `requestBody` key like any other.
  * @internal test seam: tests pass call options such as `response_format` to the chat it returns.
  */
-export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort = entry.reasoningEffort): ProviderChat {
-  const { verbosity, body: entryBody } = splitRequestBody(entry);
-  const body = withEffort(entry, entryBody, effort);
+export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): ProviderChat {
+  const { verbosity, body } = splitRequestBody(entry);
+  const level = thinkingLevel(entry.requestBody);
   // Streamed only for text the user reads as it arrives; tool and structured calls are plain requests.
   const models = { streamed: createChatModel(entry, apiKey, body, true), plain: createChatModel(entry, apiKey, body, false) };
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
-    wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
+    wire: { lane: 'api-key', ...(level ? { reasoningEffort: level } : {}), maxOutputTokens: entry.maxOutputTokens },
     request(messages, tools, toolChoice, { streamed, structured }) {
       const chat = streamed ? models.streamed : models.plain;
       const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
@@ -263,11 +246,6 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, effort
 }
 
 /** The model port over one entry: the connection a turn runs on once the user picked the entry. */
-export function createProviderModelPort(
-  entry: OpenAiModelEntry,
-  apiKey: string,
-  options: ProviderModelPortOptions & { readonly effort?: string },
-): ProviderModelPort {
-  const { effort, ...portOptions } = options;
-  return new ProviderModelPort(createOpenAiChat(entry, apiKey, effort), portOptions);
+export function createProviderModelPort(entry: OpenAiModelEntry, apiKey: string, options: ProviderModelPortOptions): ProviderModelPort {
+  return new ProviderModelPort(createOpenAiChat(entry, apiKey), options);
 }
