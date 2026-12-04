@@ -13,7 +13,7 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 - The AI uses three model lanes, each a LangChain chat model behind one model port: a VS Code language
   model (Language Model API; a live model the chat lists, never an `ai.models` entry), which needs no
   key; a named provider in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`), spoken to through
-  its own LangChain class (`AzureChatOpenAI`, `ChatOpenAI` on the Responses API, `ChatAnthropic`) with
+  its own LangChain class (`ChatOpenAI` on the Responses API, for Azure on its v1 route, and `ChatAnthropic`) with
   a picker-chosen thinking level; and any other OpenAI-compatible endpoint (Chat Completions or
   Responses) whose entry settings go to the endpoint as written. A key is kept in VS Code secret
   storage under the entry id, never in settings, logs or the webview. Sign-in replaces the key only

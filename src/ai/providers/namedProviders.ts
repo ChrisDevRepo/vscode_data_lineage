@@ -1,21 +1,21 @@
 /**
- * The named providers: Azure AI Foundry / Azure OpenAI (`AzureChatOpenAI`), OpenAI (`ChatOpenAI`,
- * Responses API) and Anthropic (`ChatAnthropic`), each spoken to through its own LangChain class
- * with the options that class offers (thinking level, tool binding, structured output, usage). One
- * table keyed by provider holds what differs: how the model is built from an entry and a
- * credential,
- * how a picker level maps to the class option, and the provider's model listing. Keys and tokens
- * reach only the class's own credential option, never a log or an error text.
+ * The named providers: Azure AI Foundry / Azure OpenAI and OpenAI (`ChatOpenAI` on the Responses
+ * API; Azure on its OpenAI-compatible v1 route) and Anthropic (`ChatAnthropic`), each spoken to
+ * through its own LangChain class with the options that class offers (thinking level, tool binding,
+ * structured output, usage). One table keyed by provider holds what differs: how the model is built
+ * from an entry and a credential, how a picker level maps to the class option, and the provider's
+ * model listing. Keys and tokens reach only the class's own credential option, never a log or an
+ * error text.
  *
- * The retry is the SDK's where the class leaves it on (`ChatOpenAI`); `AzureChatOpenAI` and
- * `ChatAnthropic` build their SDK client with retries off, so LangChain's own caller retries there
- * (`maxRetries: 2`, the SDK default; it never retries a 4xx other than 408/429). Every named
- * request streams: the Anthropic SDK refuses a plain request whose output cap could run past ten
- * minutes, and Sign in with ChatGPT requires a stream.
+ * The retry is the SDK's where the class leaves it on (`ChatOpenAI`); `ChatAnthropic` builds its
+ * SDK client with retries off, so LangChain's own caller retries there (`maxRetries: 2`, the SDK
+ * default; it never retries a 4xx other than 408/429). Every named request streams: the Anthropic
+ * SDK refuses a plain request whose output cap could run past ten minutes, and Sign in with ChatGPT
+ * requires a stream.
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
-import { AzureChatOpenAI, ChatOpenAI } from '@langchain/openai';
+import { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import type { BaseMessage } from '@langchain/core/messages';
 import { ModelPortError } from '../model/modelPort';
@@ -53,7 +53,7 @@ export interface ListedModel {
 }
 
 /** The chat model of a named entry. */
-type NamedChatModel = ChatOpenAI | AzureChatOpenAI | ChatAnthropic;
+type NamedChatModel = ChatOpenAI | ChatAnthropic;
 
 /**
  * What differs between the named providers. The provider's name for the user and its sign-in
@@ -91,8 +91,11 @@ export interface ListOptions {
   readonly errorLog?: (message: string) => void;
 }
 
-/** Azure's data-plane version of the deployment route `AzureChatOpenAI` calls. */
-const AZURE_API_VERSION = '2025-04-01-preview';
+/**
+ * Azure's OpenAI-compatible v1 route: Responses lives at `<endpoint>/openai/v1/responses` with the
+ * deployment as `model`; the deployments route (`AzureChatOpenAI`) serves no Responses.
+ */
+const AZURE_V1_PATH = '/openai/v1';
 const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 
@@ -140,20 +143,24 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
   });
 }
 
-function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined): AzureChatOpenAI {
-  return new AzureChatOpenAI({
+function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
+  return new ChatOpenAI({
     model: entry.model,
-    azureOpenAIApiDeploymentName: entry.model,
-    azureOpenAIEndpoint: withoutTrailingSlash(entry.url ?? ''),
-    azureOpenAIApiVersion: AZURE_API_VERSION,
-    ...(credential.kind === 'token' ? { azureADTokenProvider: credential.getToken } : { azureOpenAIApiKey: apiKeyOf(credential, `Model entry "${entry.id}"`) }),
-    // Responses: Azure's Chat Completions route refuses function tools with a reasoning effort.
+    // The key or the Microsoft token goes as the bearer; a function is asked on every request.
+    apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, `Model entry "${entry.id}"`),
+    configuration: {
+      baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}`,
+      maxRetries: 2,
+      // `null` so ambient OpenAI env vars never attach headers.
+      organization: null,
+      project: null,
+    },
     useResponsesApi: true,
     // The Responses API makes a function tool strict unless told otherwise.
     supportsStrictToolCalling: false,
     maxTokens: entry.maxOutputTokens,
     streaming: true,
-    maxRetries: 2,
+    maxRetries: 0,
     ...(effort ? NAMED_PROVIDERS.azure.effort(effort) : {}),
   });
 }
@@ -248,7 +255,7 @@ async function listOpenAi(credential: Credential, url: string | undefined, signa
 /** The named providers, keyed by the entry's `provider`. */
 export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> = {
   azure: {
-    api: `AzureChatOpenAI/responses/${AZURE_API_VERSION}`,
+    api: 'ChatOpenAI/responses/azure-v1',
     create: createAzure,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     forcedToolChoiceWithEffort: true,
