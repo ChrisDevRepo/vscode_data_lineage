@@ -850,9 +850,11 @@ interface DispatchOutcome {
 async function dispatchRegistryTool(
   input: ToolGenerationAttemptInput,
   call: Extract<GeneratedToolCall, { valid: true }>,
+  servedSchema: z.ZodType | undefined,
 ): Promise<DispatchOutcome> {
   try {
-    return { resultText: await input.registry.invoke(call.toolName, call.input, call.callId), cancelled: false, failed: false };
+    const resultText = await input.registry.invoke(call.toolName, call.input, call.callId, { servedSchema });
+    return { resultText, cancelled: false, failed: false };
   } catch (error) {
     if (isCancellationOutcome(error, input.signal)) {
       return { resultText: '', cancelled: true, failed: false };
@@ -962,6 +964,7 @@ interface ToolCallDispatchLoopInput {
   readonly input: ToolGenerationAttemptInput;
   /** One provider generation's ordered tool calls, dispatched in this same order. */
   readonly toolCalls: readonly GeneratedToolCall[];
+  readonly servedSchemas: ReadonlyMap<string, z.ZodType>;
   /**
    * Latest reusable observation per key; visible results win over evicted ones so any
    * `duplicate_read` notice cites a call id still present in the context.
@@ -1017,7 +1020,7 @@ interface ToolCallDispatchLoopResult {
  * exit leaving siblings unanswered; the caller then appends no message group.
  */
 async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<ToolCallDispatchLoopResult> {
-  const { model, input, toolCalls, reusableObservations, priorObservationKeys, evictedPriorKeys, alreadyRead } = loop;
+  const { model, input, toolCalls, servedSchemas, reusableObservations, priorObservationKeys, evictedPriorKeys, alreadyRead } = loop;
   const feedback = feedbackStep(input, alreadyRead);
   const calls: ToolAttemptCall[] = [];
   const observations: ToolAttemptObservation[] = [];
@@ -1073,10 +1076,11 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       continue;
     }
     if (ONE_CALL_PER_REPLY_TOOLS.has(call.toolName)) evaluatedOncePerReply.set(call.toolName, call.callId);
+    const servedSchema = servedSchemas.get(call.toolName);
     if (!call.valid) {
-      const schema = () => input.registry.get(call.toolName)?.inputSchema;
+      const schema = () => servedSchema;
       const isNotation = call.code === REJECTION_CODES.toolCallNotation;
-      const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, schema()) ?? null : null;
+      const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, servedSchema) ?? null : null;
       let data = outcomeOfRejection(handled?.rejection ?? makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each' }));
       // Notation in a key is found before the schema check: the key is no field to send, the
       // required fields it left unsent are.
@@ -1088,7 +1092,8 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
         data = { ...data, correction: { ...data.correction, unsent: handled.unsent } };
       }
       data = withHeldDraftDetail(data, call.toolName, input.presentResultRepairDraftContext);
-      const outcome = recordToolOutcome({ ...call, schema, ...feedback }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
+      const retrySchema = () => input.registry.get(call.toolName)?.inputSchema;
+      const outcome = recordToolOutcome({ ...call, schema: retrySchema, ...feedback }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
       const rejection = outcome.rejection!;
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       input.debugLog?.(
@@ -1142,7 +1147,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     }
     const progressLabel = definition ? definition.progressLabel : `Running ${call.toolName}…`;
     if (progressLabel) input.sink.status('tool', progressLabel);
-    const invoked = await dispatchRegistryTool(input, call);
+    const invoked = await dispatchRegistryTool(input, call, servedSchema);
     if (invoked.cancelled) {
       cancelled = true;
       break;
@@ -1246,10 +1251,11 @@ async function executeToolGenerationAttempt(
   const beforeCalls = model.modelCalls;
   const streamText = input.proseGate !== 'buffer-until-tool';
   assertToolPairingWellFormed(input.messages);
+  const tools = modelToolDefinitions(input.registry);
   const generated = await model.generateToolTurn({
     messages: input.messages,
     system: input.system,
-    tools: modelToolDefinitions(input.registry),
+    tools,
     toolChoice: input.toolChoice,
     signal: input.signal,
     phase: input.phase,
@@ -1318,6 +1324,7 @@ async function executeToolGenerationAttempt(
     model,
     input,
     toolCalls: generated.toolCalls,
+    servedSchemas: new Map(tools.map(tool => [tool.name, tool.inputSchema])),
     reusableObservations,
     priorObservationKeys,
     evictedPriorKeys,
