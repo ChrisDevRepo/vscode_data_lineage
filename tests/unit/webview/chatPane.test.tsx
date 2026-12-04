@@ -7,7 +7,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatContext } from '../../../src/components/chat/ChatContext';
 import ChatPane, { ComposerControls, modelsMissing, toContent, toThreadMessage } from '../../../src/components/chat/ChatPane';
 import { initialChatState, type ChatMessage, type ChatState } from '../../../src/components/chat/chatStore';
@@ -92,28 +92,23 @@ describe('no configured model', () => {
 
 describe('thinking-level switch', () => {
   const named: ChatState = {
-    ...initialChatState, ready: true, provider: 'api-key', selectedModelId: 'cl',
-    models: [{ id: 'cl', name: 'Claude', group: 'api-key', efforts: ['low', 'high'], effort: 'low' }, { id: 'gen', name: 'Generic', group: 'api-key' }],
+    ...initialChatState, ready: true, provider: 'api-key', selectedModelId: 'az',
+    models: [{ id: 'az', name: 'Azure AI Foundry deployment', group: 'provider', efforts: ['low', 'high'], effort: 'low' }, { id: 'gen', name: 'Generic', group: 'api-key' }],
   };
 
-  beforeEach(() => {
-    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    Element.prototype.scrollIntoView = () => {};
-  });
-
-  it('offers the host levels of a named model, marks the level in use, and posts the one picked for that model', async () => {
+  it('offers the selected Azure deployment’s thinking levels beside the closed model picker', async () => {
     const selectEffort = vi.fn();
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     act(() => root.render(<ChatContext.Provider value={{ state: named, actions: { selectEffort } as unknown as ChatActions }}><ComposerControls /></ChatContext.Provider>));
-    await act(async () => { host.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-    const radios = [...document.querySelectorAll<HTMLElement>('[data-slot="model-selector-effort"] [role="radio"]')];
+    expect(host.querySelector('[data-slot="model-selector-trigger"]')?.getAttribute('aria-expanded')).toBe('false');
+    const radios = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Thinking"] [role="radio"]')];
     expect(radios.map((radio) => `${radio.textContent}:${radio.getAttribute('aria-checked')}`)).toEqual(['Low:true', 'High:false']);
     await act(async () => { radios[1].click(); });
     act(() => root.unmount());
     host.remove();
-    expect(selectEffort).toHaveBeenCalledExactlyOnceWith('cl', 'high');
+    expect(selectEffort).toHaveBeenCalledExactlyOnceWith('az', 'high');
   });
 
   it('marks no level on a model that has none picked after a pick on the previous model', async () => {
@@ -124,21 +119,19 @@ describe('thinking-level switch', () => {
     const show = (state: ChatState) => act(() => root.render(<ChatContext.Provider value={{ state, actions: { selectEffort: vi.fn() } as unknown as ChatActions }}><ComposerControls /></ChatContext.Provider>));
     const checked = () => [...document.querySelectorAll('[data-slot="model-selector-effort"] [role="radio"]')].map((radio) => radio.getAttribute('aria-checked'));
     show(two);
-    await act(async () => { host.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-    await act(async () => { document.querySelectorAll<HTMLElement>('[data-slot="model-selector-effort"] [role="radio"]')[1].click(); });
+    await act(async () => { host.querySelectorAll<HTMLElement>('[data-slot="model-selector-effort"] [role="radio"]')[1].click(); });
     show({ ...two, selectedModelId: 'b' });
     expect(checked()).toEqual(['false', 'false']);
     act(() => root.unmount());
     host.remove();
   });
 
-  it('shows no switch for a model without levels', async () => {
+  it('shows no switch for a model without levels', () => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     act(() => root.render(<ChatContext.Provider value={{ state: { ...named, selectedModelId: 'gen' }, actions: {} as ChatActions }}><ComposerControls /></ChatContext.Provider>));
-    await act(async () => { host.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-    expect(document.querySelector('[data-slot="model-selector-effort"]')).toBeNull();
+    expect(host.querySelector('[data-slot="model-selector-effort"]')).toBeNull();
     act(() => root.unmount());
     host.remove();
   });
@@ -188,6 +181,7 @@ describe('follow-up suggestions', () => {
       post({ type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] });
       post({ type: 'chat.state', models: [{ id: 'm', name: 'M', group: 'api-key' }], selectedModelId: 'm', busy: false, followups: [{ label: 'Go', prompt: 'Go on' }] });
       expect(stop()).toBeNull();
+      expect(host.querySelector('[aria-label="Add Attachment"], input[type="file"], .aui-composer-attachments')).toBeNull();
       // A send before the host reports its turn offers no Stop that could only be dropped.
       await act(async () => { [...(host?.querySelectorAll('button') ?? [])].find((el) => el.textContent === 'Go')?.click(); });
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.send', text: 'Go on' });

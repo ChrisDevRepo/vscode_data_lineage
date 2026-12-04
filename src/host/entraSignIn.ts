@@ -46,7 +46,7 @@ let provider: VSCodeAzureSubscriptionProvider | undefined;
  * @returns The session; `undefined` only for a `silent` request with no signed-in account.
  * @throws {@link MicrosoftSignInError} when the user cancels or the sign-in fails.
  */
-export async function signInForResource(
+async function signInForResource(
   resource: string,
   tenantId: string | undefined,
   options: vscode.AuthenticationGetSessionOptions,
@@ -131,7 +131,7 @@ export function defaultTenantId(account: vscode.AuthenticationSessionAccountInfo
 }
 
 /** A session and the directory it was issued for. */
-export interface AcquiredSession {
+interface AcquiredSession {
   readonly session: vscode.AuthenticationSession;
   /** The directory used; `undefined` when the account's default served. */
   readonly tenantId: string | undefined;
@@ -149,19 +149,19 @@ export interface AcquiredSession {
  * @throws {@link MicrosoftSignInError} when the user cancels, the sign-in fails or the saved
  *   account is no longer signed in to VS Code.
  */
-export async function acquireSession(
+async function acquireSession(
   resource: string,
   connection: { accountId?: string; tenantId?: string },
   logger: Pick<Logger, 'info' | 'warn' | 'debug'>,
   interaction: { createIfNone: true },
 ): Promise<AcquiredSession>;
-export async function acquireSession(
+async function acquireSession(
   resource: string,
   connection: { accountId?: string; tenantId?: string },
   logger: Pick<Logger, 'info' | 'warn' | 'debug'>,
   interaction: { silent: true },
 ): Promise<AcquiredSession | undefined>;
-export async function acquireSession(
+async function acquireSession(
   resource: string,
   connection: { accountId?: string; tenantId?: string },
   logger: Pick<Logger, 'info' | 'warn' | 'debug'>,

@@ -25,7 +25,8 @@
 - **A model is missing from the model picker.** VS Code's internal utility and dictation models and the Copilot CLI agent host's models are not offered. Pick a named chat model.
 - **Switching between Copilot (`vscode.lm`) and your own API key.** Set `dataLineageViz.ai.provider` to `"vscode-lm"` (default) to use VS Code language models, or to `"api-key"` to use only your own models in `dataLineageViz.ai.models` (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), signed in or with keys in VS Code secret storage. The footer at the bottom of the chat pane confirms the active mode.
 - **"No API key is stored".** Run **Data Lineage: Update AI Model Key** and pick the entry.
-- **"Not signed in" or "sign-in is no longer valid".** For an entry that signs in (Azure AI Foundry with Microsoft, OpenAI with ChatGPT), run **Data Lineage: Update AI Model Key**, pick the entry and sign in again. A ChatGPT sign-in also ends when its plan refuses (the chat shows the provider's message).
+- **"Not signed in" or "sign-in is no longer valid".** For an OpenAI entry using ChatGPT sign-in, run **Data Lineage: Update AI Model Key**, pick the entry and sign in again. A ChatGPT sign-in also ends when its plan refuses (the chat shows the provider's message).
+- **An Azure AI Foundry model saved with Microsoft sign-in.** In `dataLineageViz.ai.models`, set the entry's `auth` to `"api-key"`. Then run **Data Lineage: Update AI Model Key** and save the Azure resource key for that entry.
 - **A Responses API endpoint rejects a forced tool call.** Set `forcedToolChoice` to `false` on that entry; the extension then sends `auto`. Chat Completions entries always send `auto`, so the setting does not apply to them.
 
 ## Table statistics
