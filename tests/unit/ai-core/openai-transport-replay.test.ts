@@ -75,7 +75,7 @@ describe('OpenAI-compatible sampling settings', () => {
         id: 'api', name: 'API', url: 'https://example.test/v1', model: 'test-model', apiType,
         maxInputTokens: 1000, maxOutputTokens: 100,
         requestBody: { ...sampling, metadata: null, parallel_tool_calls: false },
-      }]).entries;
+      }]).entries as OpenAiModelEntry[];
       await createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens) })
         .generateToolTurn({ messages: [new HumanMessage('go')], tools: [], phase: 'test' });
     }

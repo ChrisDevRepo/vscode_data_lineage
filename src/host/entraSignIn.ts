@@ -1,6 +1,7 @@
 /**
- * Microsoft Entra sign-in for built-in connections through VS Code's Microsoft account, with
- * `@microsoft/vscode-azext-azureauth`, as the SQL Server (mssql) extension signs in.
+ * Microsoft Entra sign-in through VS Code's Microsoft account, with
+ * `@microsoft/vscode-azext-azureauth`, as the SQL Server (mssql) extension signs in: for built-in
+ * connections (Azure SQL) and for Azure AI Foundry model entries (Cognitive Services).
  */
 
 import * as vscode from 'vscode';
@@ -37,6 +38,36 @@ export interface EntraTenant {
 let provider: VSCodeAzureSubscriptionProvider | undefined;
 
 /**
+ * Signs in to `resource` with VS Code's Microsoft account; the library requests its `.default`
+ * scope, so `resource` ends with a slash.
+ *
+ * @param tenantId - Directory to sign in to; the account's default directory when omitted.
+ * @param options - VS Code session options, e.g. `createIfNone`, `silent` or `forceNewSession`.
+ * @returns The session; `undefined` only for a `silent` request with no signed-in account.
+ * @throws {@link MicrosoftSignInError} when the user cancels or the sign-in fails.
+ */
+export async function signInForResource(
+  resource: string,
+  tenantId: string | undefined,
+  options: vscode.AuthenticationGetSessionOptions,
+): Promise<vscode.AuthenticationSession | undefined> {
+  try {
+    return await getSessionFromVSCode(resource, tenantId, options);
+  } catch (err) {
+    throw new MicrosoftSignInError(errorMessage(err));
+  }
+}
+
+/** {@link sqlResource}; an unconfigured custom cloud is reported as a sign-in failure. */
+function sqlResourceOrFail(): string {
+  try {
+    return sqlResource();
+  } catch (err) {
+    throw new MicrosoftSignInError(errorMessage(err));
+  }
+}
+
+/**
  * Signs in for Azure SQL with VS Code's Microsoft account.
  *
  * @param tenantId - Directory to sign in to; the account's default directory when omitted.
@@ -47,12 +78,7 @@ export async function signInForSql(
   tenantId: string | undefined,
   options: vscode.AuthenticationGetSessionOptions,
 ): Promise<vscode.AuthenticationSession> {
-  let session: vscode.AuthenticationSession | undefined;
-  try {
-    session = await getSessionFromVSCode(sqlResource(), tenantId, options);
-  } catch (err) {
-    throw new MicrosoftSignInError(errorMessage(err));
-  }
+  const session = await signInForResource(sqlResourceOrFail(), tenantId, options);
   if (!session) throw new MicrosoftSignInError('no Microsoft account was signed in');
   return session;
 }
@@ -104,31 +130,65 @@ export function defaultTenantId(account: vscode.AuthenticationSessionAccountInfo
   return tenants.find((t) => t.tenantId === home)?.tenantId ?? tenants[0]?.tenantId;
 }
 
+/** A session and the directory it was issued for. */
+export interface AcquiredSession {
+  readonly session: vscode.AuthenticationSession;
+  /** The directory used; `undefined` when the account's default served. */
+  readonly tenantId: string | undefined;
+}
+
 /**
- * Gets an Azure SQL access token for a connection. A saved account and directory are used as is;
- * without an account the one VS Code remembers signs in; without a directory the account's
- * directories are listed and {@link defaultTenantId} chooses (the account's default when none is
- * listed).
+ * Gets a session for `resource`. A saved account and directory are used as is; without an account
+ * the one VS Code remembers signs in; without a directory the account's directories are listed and
+ * {@link defaultTenantId} chooses (the account's default when none is listed).
  *
- * @param logger - Receives a sign-in milestone at info level and directory/account diagnostics at
- *   debug level, never the token.
+ * @param interaction - `createIfNone` may prompt; `silent` never does and yields `undefined` while
+ *   no account is signed in.
+ * @param logger - Receives a sign-in milestone at info level (when it may prompt) and
+ *   directory/account diagnostics at debug level, never the token.
  * @throws {@link MicrosoftSignInError} when the user cancels, the sign-in fails or the saved
  *   account is no longer signed in to VS Code.
  */
+export async function acquireSession(
+  resource: string,
+  connection: { accountId?: string; tenantId?: string },
+  logger: Pick<Logger, 'info' | 'warn' | 'debug'>,
+  interaction: { createIfNone: true },
+): Promise<AcquiredSession>;
+export async function acquireSession(
+  resource: string,
+  connection: { accountId?: string; tenantId?: string },
+  logger: Pick<Logger, 'info' | 'warn' | 'debug'>,
+  interaction: { silent: true },
+): Promise<AcquiredSession | undefined>;
+export async function acquireSession(
+  resource: string,
+  connection: { accountId?: string; tenantId?: string },
+  logger: Pick<Logger, 'info' | 'warn' | 'debug'>,
+  interaction: { createIfNone: true } | { silent: true },
+): Promise<AcquiredSession | undefined> {
+  const { tenantId } = connection;
+  const account = connection.accountId ? await savedAccount(connection.accountId) : undefined;
+  let session = await signInForResource(resource, tenantId, { ...interaction, ...(account ? { account } : {}) });
+  if (!session) return undefined;
+  let used = tenantId;
+  if (!tenantId) {
+    used = defaultTenantId(session.account, await listTenants(session.account, logger));
+    if (used) {
+      session = await signInForResource(resource, used, { ...interaction, account: session.account });
+      if (!session) return undefined;
+    }
+  }
+  if ('createIfNone' in interaction) logger.info('Entra sign-in completed');
+  logger.debug(`Entra sign-in: tenant=${used ?? 'account default'}`);
+  logger.debug(`Entra sign-in: account=${session.account.label}`);
+  return { session, tenantId: used };
+}
+
+/** Gets an Azure SQL access token for a connection; see {@link acquireSession}. */
 export async function acquireSqlToken(
   connection: { accountId?: string; tenantId?: string },
   logger: Pick<Logger, 'info' | 'warn' | 'debug'>,
 ): Promise<string> {
-  const { tenantId } = connection;
-  const account = connection.accountId ? await savedAccount(connection.accountId) : undefined;
-  let session = await signInForSql(tenantId, { createIfNone: true, ...(account ? { account } : {}) });
-  let used = tenantId;
-  if (!tenantId) {
-    used = defaultTenantId(session.account, await listTenants(session.account, logger));
-    if (used) session = await signInForSql(used, { createIfNone: true, account: session.account });
-  }
-  logger.info('Entra sign-in completed');
-  logger.debug(`Entra sign-in: tenant=${used ?? 'account default'}`);
-  logger.debug(`Entra sign-in: account=${session.account.label}`);
-  return session.accessToken;
+  return (await acquireSession(sqlResourceOrFail(), connection, logger, { createIfNone: true })).session.accessToken;
 }

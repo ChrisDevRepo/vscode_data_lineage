@@ -93,20 +93,25 @@ export function modelsMissing(state: ChatState): boolean {
   return state.ready && state.models.length === 0;
 }
 
-/** Each picker group's heading; VS Code manages the models of the first two, the API-key group is ours. */
-const GROUP_HEADINGS: Record<ChatModelGroup, string> = { copilot: 'GitHub Copilot', 'vscode-byok': 'VS Code BYOK', 'api-key': 'API key' };
+/** Each group's heading; VS Code manages the models of the first two, the other two are ours. */
+const GROUP_HEADINGS: Record<ChatModelGroup, string> = {
+  copilot: 'GitHub Copilot',
+  'vscode-byok': 'VS Code BYOK',
+  provider: 'Azure AI Foundry, OpenAI, Anthropic',
+  'api-key': 'Other endpoints',
+};
 /** The picker's groups in display order, the order the host sorts its list in. */
 const MODEL_GROUPS = CHAT_MODEL_GROUPS.map((id) => ({ id, heading: GROUP_HEADINGS[id] }));
 
 /**
- * A group's management rows. API key: opens the host's Manage AI Models menu. A VS Code group:
+ * A group's management rows. Our groups: open the host's Manage AI Models menu. A VS Code group:
  * "Manage models" is disabled and "Manage in VS Code" opens VS Code's language models editor.
  */
 function ManageRows({ group }: { group: ChatModelGroup }) {
   const { actions } = useChatContext();
   const { setOpen } = useModelSelectorContext();
   const run = (command: 'manage' | 'manage-vscode') => { setOpen(false); actions.modelCommand(command); };
-  if (group === 'api-key') {
+  if (group === 'provider' || group === 'api-key') {
     return <CommandItem value="manage-models" onSelect={() => run('manage')}>Manage models…</CommandItem>;
   }
   return (
@@ -117,16 +122,24 @@ function ManageRows({ group }: { group: ChatModelGroup }) {
   );
 }
 
+/** A thinking level as the picker shows it: the host's id with a capital. */
+const levelName = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
+
 /**
- * Model picker (grouped by source, with each group's manage rows) in the composer's action row; an API key
- * model's name carries its `requestBody` thinking level in brackets. With no model configured, the notice and
- * the Add model button instead.
+ * Model picker (grouped by source, with each group's manage rows) in the composer's action row.
+ * A named provider's model offers a Thinking switch; another API key model's name carries its
+ * `requestBody` thinking level in brackets. With no model configured, the notice and the Add
+ * model button instead.
  */
 export function ComposerControls() {
   const { state, actions } = useChatContext();
   const groups = useMemo(() => MODEL_GROUPS.map(group => ({
     ...group,
-    models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({ id: model.id, name: model.name })),
+    models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({
+      id: model.id,
+      name: model.name,
+      ...(model.efforts ? { efforts: model.efforts.map(id => ({ id, name: levelName(id) })) } : {}),
+    })),
   })).filter(group => group.models.length > 0), [state.models]);
   const models = useMemo(() => groups.flatMap(group => group.models), [groups]);
   if (modelsMissing(state)) {
@@ -146,6 +159,9 @@ export function ComposerControls() {
       models={models}
       value={state.selectedModelId}
       onValueChange={actions.selectModel}
+      // Always controlled: an uncontrolled selector keeps the level picked on the previous model.
+      effort={state.models.find(model => model.id === state.selectedModelId)?.effort ?? ''}
+      onEffortChange={effort => actions.selectEffort(state.selectedModelId, effort)}
     >
       <div className="flex min-w-0 flex-wrap items-center">
         <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" />
@@ -162,6 +178,7 @@ export function ComposerControls() {
             </Fragment>
           ))}
         </ModelSelector.List>
+        <ModelSelector.Effort />
       </ModelSelector.Content>
     </ModelSelector.Root>
   );

@@ -31,7 +31,6 @@ import {
 } from '../observability/wireLog';
 import { toModelJsonSchema } from '../tools/jsonSchema';
 import {
-  formatProviderErrorDiagnostic,
   sanitizeProviderError,
   sanitizeProviderErrorDiagnostic,
 } from '../support/text';
@@ -116,6 +115,11 @@ export interface ProviderChat {
   ): ProviderRequest;
   /** Throws the {@link ModelPortError} of a chunk that ends the generation as the provider's failure. */
   check?(chunk: AIMessageChunk): void;
+  /**
+   * Throws the {@link ModelPortError} of a reply, joined from its chunks, that the provider did not
+   * complete.
+   */
+  finish?(message: AIMessageChunk): void;
 }
 
 /** Marks a message with the entry that produced it; a later request replays only provider state it owns. */
@@ -124,6 +128,11 @@ export const ENTRY_KEY = 'entryId';
 /** What a port reports to: logs, wire capture and the turn's token budget. */
 export interface ProviderModelPortOptions {
   readonly debugLog?: (message: string) => void;
+  /**
+   * Output-channel sink for a provider's failure ({@link providerErrorLine}); the failure also
+   * reaches the trace and the chat.
+   */
+  readonly errorLog?: (message: string) => void;
   /** Native request identifier shared by wire and runtime lifecycle records. */
   readonly requestId?: string;
   /**
@@ -173,7 +182,8 @@ export class ProviderModelPort implements ModelPort {
     this.id = chat.id;
     this.identity = chat.identity;
     const { id, vendor, family, version } = this.identity;
-    this.options.debugLog?.(`[AI] model id=${id} vendor=${vendor} family=${family} version=${version}`);
+    this.options.debugLog?.(`[AI] model id=${id} vendor=${vendor} family=${family} version=${version}`
+      + (chat.wire?.reasoningEffort ? ` effort=${chat.wire.reasoningEffort}` : ''));
   }
 
   /**
@@ -261,11 +271,7 @@ export class ProviderModelPort implements ModelPort {
       if (input.signal?.aborted || isCancellation(error)) {
         return cancelledToolTurnResult();
       }
-      const diagnostic = sanitizeProviderErrorDiagnostic(error, input.phase);
-      this.options.debugLog?.(
-        `[AI] provider-error ${formatProviderErrorDiagnostic(diagnostic)}`,
-      );
-      return errorToolTurnResult(error, diagnostic);
+      return errorToolTurnResult(error, sanitizeProviderErrorDiagnostic(error, input.phase));
     }
   }
 
@@ -431,6 +437,7 @@ export class ProviderModelPort implements ModelPort {
       }
       if (signal?.aborted) throw cancelledError();
       if (!received) throw new ModelPortError('unsupported_response', NO_EVENT_STREAM);
+      this.chat.finish?.(message);
       message.response_metadata = { ...message.response_metadata, [ENTRY_KEY]: this.identity.id };
       // The chunks keep the provider's call order and every call. LangChain files a call apart from
       // `tool_calls` when its text cannot be completed to JSON, and completes a cut text into
@@ -480,6 +487,7 @@ export class ProviderModelPort implements ModelPort {
     } catch (error) {
       const failure = toPortError(error, signal);
       if (!signal?.aborted && !isCancellation(failure)) {
+        this.options.errorLog?.(providerErrorLine(this.identity.vendor, failure, this.identity.id));
         const finish = message.response_metadata.finish_reason;
         this.options.debugLog?.(
           `[AI] usage phase=${phase ?? 'unknown'} outcome=failed call=${generation} code=${failure.code}`
@@ -727,6 +735,20 @@ export function toPortError(error: unknown, signal: AbortSignal | undefined, cod
   const named = code ?? failureCode(error);
   const text = error instanceof Error ? error.message : '';
   return new ModelPortError(named, sanitizeProviderError(text) || `Language model request failed (${named}).`, error);
+}
+
+/**
+ * The one line that states a provider's failure for the output channel: provider, entry, HTTP
+ * status, the provider's own error code (`code`, else Anthropic's `errorCode`, else `type`) and
+ * its message, redacted as every provider error text is. `entry` is absent for a model listing.
+ */
+export function providerErrorLine(provider: string, failure: ModelPortError, entry?: string): string {
+  const cause = isRecord(failure.cause) ? failure.cause : {};
+  const providerCode = [cause.code, cause.errorCode, cause.type].find((value) => typeof value === 'string' && value !== '');
+  return `[AI] provider-error provider=${provider}${entry === undefined ? '' : ` entry=${safeIdentifier(entry, { extraChars: '.:-', replacement: '_', maxLength: 128, fallback: 'unknown' })}`}`
+    + ` status=${typeof cause.status === 'number' ? cause.status : 'n/a'} port_code=${failure.code}`
+    + ` provider_code=${typeof providerCode === 'string' ? safeIdentifier(providerCode, { extraChars: '.:-', replacement: '_', maxLength: 64, fallback: 'unknown' }) : 'n/a'}`
+    + ` message=${JSON.stringify(sanitizeProviderError(failure.message))}`;
 }
 
 function isCancellation(error: unknown): boolean {

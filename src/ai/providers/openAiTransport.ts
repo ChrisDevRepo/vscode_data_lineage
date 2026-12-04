@@ -123,13 +123,24 @@ function responseMetadata(message: BaseMessage): Record<string, unknown> {
   return message.response_metadata as Record<string, unknown>;
 }
 
-function isOwnTurn(message: BaseMessage, entry: OpenAiModelEntry): boolean {
-  return responseMetadata(message)[ENTRY_KEY] === entry.id;
+function isOwnTurn(message: BaseMessage, entryId: string): boolean {
+  return responseMetadata(message)[ENTRY_KEY] === entryId;
 }
 
 /**
- * The messages one request sends. An assistant turn another endpoint produced loses its provider
- * state (reasoning, response items, ids), which only that endpoint can resolve. A Responses entry
+ * The messages one request sends: an assistant turn another endpoint produced loses its provider
+ * state (reasoning, response items, ids), which only that endpoint can resolve.
+ */
+export function ownProviderState(messages: readonly BaseMessage[], entryId: string): BaseMessage[] {
+  return messages.map((message) => (
+    AIMessage.isInstance(message) && !isOwnTurn(message, entryId)
+      ? new AIMessage({ content: message.content, tool_calls: message.tool_calls, name: message.name })
+      : message
+  ));
+}
+
+/**
+ * The messages one request sends, as {@link ownProviderState} leaves them. A Responses entry
  * whose `requestBody` sets `store: true` sends only what follows the last of its own responses and
  * names that response, as the request continues it.
  */
@@ -137,14 +148,10 @@ function projectMessages(
   messages: readonly BaseMessage[],
   entry: OpenAiModelEntry,
 ): { readonly messages: BaseMessage[]; readonly previousResponseId?: string } {
-  const projected = messages.map((message) => (
-    AIMessage.isInstance(message) && !isOwnTurn(message, entry)
-      ? new AIMessage({ content: message.content, tool_calls: message.tool_calls, name: message.name })
-      : message
-  ));
+  const projected = ownProviderState(messages, entry.id);
   if (entry.apiType !== 'responses' || entry.requestBody?.store !== true) return { messages: projected };
   let last = messages.length - 1;
-  while (last >= 0 && !(AIMessage.isInstance(messages[last]) && isOwnTurn(messages[last], entry))) last -= 1;
+  while (last >= 0 && !(AIMessage.isInstance(messages[last]) && isOwnTurn(messages[last], entry.id))) last -= 1;
   const id: unknown = last >= 0 ? responseMetadata(messages[last]).id : undefined;
   return typeof id === 'string' && id && last < messages.length - 1
     ? { messages: projected.slice(last + 1), previousResponseId: id }
@@ -152,7 +159,7 @@ function projectMessages(
 }
 
 /** Whether a chunk's metadata ends the generation on the provider's content filter (Chat Completions `finish_reason`, Responses `incomplete_details.reason`). */
-function isContentFilter(metadata: Record<string, unknown> | undefined): boolean {
+export function isContentFilter(metadata: Record<string, unknown> | undefined): boolean {
   const incomplete = metadata?.incomplete_details;
   return metadata?.finish_reason === 'content_filter'
     || (typeof incomplete === 'object' && incomplete !== null && (incomplete as { reason?: unknown }).reason === 'content_filter');

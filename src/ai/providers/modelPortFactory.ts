@@ -5,7 +5,8 @@
  */
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
-import { apiKeySecretName, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode } from './modelEntries';
+import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
+import { createNamedModelPort, type Credential } from './namedProviders';
 import { createProviderModelPort } from './openAiTransport';
 import { createVscodeLmChat, type LmModelInfo } from './vscodeLmTransport';
 import { NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
@@ -17,6 +18,15 @@ export interface ModelPortSources {
   /** The raw `dataLineageViz.ai.models` value. */
   readonly models: unknown;
   readonly secrets: { get(key: string): PromiseLike<string | undefined> };
+  /**
+   * The sign-in token of an entry with `auth: sign-in`, renewed as the host sees fit; asked for on
+   * every request.
+   */
+  readonly token?: (entry: NamedModelEntry) => Promise<string>;
+  /**
+   * The thinking level the chat picked for the entry; `undefined` leaves the entry's own `effort`.
+   */
+  readonly effort?: (entryId: string) => string | undefined;
   /** The language model a live selection id resolves to right now. */
   readonly lmModel: (id: string) => LmModelInfo | undefined;
 }
@@ -27,8 +37,9 @@ export interface ModelPortSources {
  * An `entryId` with the live-model prefix names a language model VS Code lists, which needs no
  * entry and sends no `modelOptions`.
  *
- * @throws `ModelPortError` `invalid_request` when no valid entry is selected, `no_permission` when
- * the entry has no stored key, `model_not_found` when no language model matches a live selection.
+ * @throws `ModelPortError` `invalid_request` when no valid entry is selected or the picked thinking
+ * level is not one it offers, `no_permission` when the entry has no stored key or the host no
+ * sign-in, `model_not_found` when no language model matches a live selection.
  */
 export async function createConfiguredModelPort(
   sources: ModelPortSources,
@@ -50,6 +61,12 @@ export async function createConfiguredModelPort(
       ? `Model entry "${named.name}" is invalid in ai.models.`
       : NO_MODEL_MESSAGE);
   }
+  if (isNamedEntry(entry) && entry.auth === 'sign-in') {
+    const { token } = sources;
+    if (!token) throw new ModelPortError('no_permission', `Model entry "${entry.id}" signs in, and this host offers no sign-in.`);
+    const credential: Credential = { kind: 'token', getToken: () => token(entry) };
+    return createNamedModelPort(entry, credential, sources.effort?.(entry.id), portOptions);
+  }
   const apiKey = (await sources.secrets.get(apiKeySecretName(entry.id)))?.trim();
   if (!apiKey) {
     throw new ModelPortError(
@@ -57,5 +74,7 @@ export async function createConfiguredModelPort(
       `No API key is stored for model entry "${entry.id}"; run Data Lineage: Update AI Model Key.`,
     );
   }
-  return createProviderModelPort(entry, apiKey, portOptions);
+  return isNamedEntry(entry)
+    ? createNamedModelPort(entry, { kind: 'api-key', apiKey }, sources.effort?.(entry.id), portOptions)
+    : createProviderModelPort(entry, apiKey, portOptions);
 }

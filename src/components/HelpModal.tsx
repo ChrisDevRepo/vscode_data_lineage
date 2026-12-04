@@ -323,9 +323,9 @@ function TabAI({ openExternal }: { openExternal: (url: string) => void }) {
           <h3 className="text-sm font-semibold ln-text">AI models</h3>
         </div>
         <p className="text-sm mb-3 ln-text-muted">
-          Run <span className="font-bold font-mono ln-text-link">Data Lineage: Add AI Model</span> (or <strong>Add model</strong> in the chat) to pick a model VS Code provides through its Language Model API (Copilot plan models, models added with <em>Chat: Manage Language Models</em>, or a provider extension), or to enter the endpoint, model and key of an OpenAI-compatible service and test the connection. Models are kept in <code>dataLineageViz.ai.models</code>; an endpoint key is kept in VS Code secret storage, never in settings.
+          The chat uses the models VS Code provides (Copilot plan models, models added with <em>Chat: Manage Language Models</em>, or a provider extension). To use your own, run <span className="font-bold font-mono ln-text-link">Data Lineage: Add AI Model</span> (or <strong>Add model</strong> in the chat) and choose <strong>Azure AI Foundry</strong>, <strong>OpenAI</strong>, <strong>Anthropic</strong> or <strong>Other OpenAI-compatible</strong>. Azure signs in with your Microsoft account and OpenAI with ChatGPT, or either takes an API key; Anthropic takes an API key. The wizard tests the connection before it saves. Models are kept in <code>dataLineageViz.ai.models</code>; a key is kept in VS Code secret storage, never in settings.
         </p>
-        <p className="text-xs mt-3 ln-text-muted">Open the chat with <strong>Chat</strong> on the right edge of the graph. Type <code>/</code> for <code>/search</code>, <code>/trace</code> and <code>/clear</code>; pick the model and effort in the composer.</p>
+        <p className="text-xs mt-3 ln-text-muted">Open the chat with <strong>Chat</strong> on the right edge of the graph. Type <code>/</code> for <code>/search</code>, <code>/trace</code> and <code>/clear</code>; pick the model, and for Azure, OpenAI and Anthropic models the thinking level, in the composer.</p>
         <p className="text-xs mt-3 ln-text-muted">The lineage tools read only the loaded graph and are inactive when none is loaded.</p>
       </div>
 
@@ -338,7 +338,7 @@ function TabAI({ openExternal }: { openExternal: (url: string) => void }) {
         <FeatureCard
           icon="M3.75 3v11.25A2.25 2.25 0 0 0 6 16.5h2.25M3.75 3h-1.5m1.5 0h16.5m0 0h1.5m-1.5 0v11.25A2.25 2.25 0 0 1 18 16.5h-2.25m-7.5 0h7.5m-7.5 0-1 3m8.5-3 1 3m0 0 .5 1.5m-.5-1.5h-9.5m0 0-.5 1.5m.75-9 3-3 2.148 2.148A12.061 12.061 0 0 1 16.5 7.605"
           title="Any Model"
-          desc="Any model VS Code provides, or any OpenAI-compatible endpoint (Chat Completions or Responses). Context is budgeted to the entry's input window."
+          desc="Any model VS Code provides, Azure AI Foundry, OpenAI, Anthropic, or any other OpenAI-compatible endpoint. Context is budgeted to the entry's input window."
         />
       </div>
 

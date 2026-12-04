@@ -33,7 +33,7 @@ function setup(options: { provider?: 'vscode-lm' | 'api-key'; models?: unknown[]
   const controller = new ChatController({
     runtime: { run: vi.fn(async ({ sink }) => { sink.result('ok'); return { outcome: 'ok' as const, modelCalls: 1 }; }), runSuggestions: vi.fn(), resumeGate: vi.fn() },
     getSession: () => new AiSession(),
-    modelSources: () => ({ provider: options.provider, models: options.models, secrets: { get: async () => undefined }, lmModel: () => undefined }),
+    modelSources: () => ({ provider: options.provider, models: options.models, secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} }, lmModel: () => undefined }),
     turnSettings: () => SETTINGS,
     lmCatalog: () => catalog,
     picks: lastPick,

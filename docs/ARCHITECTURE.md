@@ -2,19 +2,25 @@
 
 The extension builds an object-level lineage graph from a DACPAC file or a live
 database and draws it in a webview. The optional AI works on the loaded graph
-through read-only tools and the OpenAI-compatible model endpoints the user configures.
+through read-only tools and a model from VS Code or one the user configures: Azure AI Foundry,
+OpenAI, Anthropic or another OpenAI-compatible endpoint.
 
 Build, ingestion, and host/webview details: [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md).
 Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
 ## Architectural boundaries
 
-- The AI uses two provider kinds, each a LangChain chat model behind one model port: a VS Code language
-  model (Language Model API; a live model the chat lists, never an `ai.models` entry),
-  which needs no key; and, as the alternative, an OpenAI-compatible
-  endpoint (Chat Completions or Responses) listed in `dataLineageViz.ai.models`, whose
-  API key is kept in VS Code secret storage under the entry id, never in settings, logs
-  or the webview. Structured output is the forced synthetic tool on both.
+- The AI uses three model lanes, each a LangChain chat model behind one model port: a VS Code language
+  model (Language Model API; a live model the chat lists, never an `ai.models` entry), which needs no
+  key; a named provider in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`), spoken to through
+  its own LangChain class (`AzureChatOpenAI`, `ChatOpenAI` on the Responses API, `ChatAnthropic`) with
+  a picker-chosen thinking level; and any other OpenAI-compatible endpoint (Chat Completions or
+  Responses) whose entry settings go to the endpoint as written. A key is kept in VS Code secret
+  storage under the entry id, never in settings, logs or the webview. Sign-in replaces the key only
+  for Copilot (VS Code), Azure AI Foundry (Microsoft account, through VS Code's account) and OpenAI
+  (Sign in with ChatGPT); its tokens are kept in secret storage or by VS Code and never logged.
+  Structured output is the forced synthetic tool on the VS Code and OpenAI-compatible lanes and
+  LangChain's `withStructuredOutput` on the named providers.
 - AI code works on the loaded lineage model. It can read object and SQL
   definitions. It cannot connect to a database, run SQL, start an import, or
   start table statistics.

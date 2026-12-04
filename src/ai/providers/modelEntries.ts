@@ -1,16 +1,52 @@
 /**
- * The `dataLineageViz.ai.models` entry list: one entry per OpenAI-compatible endpoint. VS Code
- * language models are never entries; they come live from `vscode.lm`. Field names follow VS Code's
- * own custom-endpoint model entry. Keys never live in an entry; they sit in SecretStorage under
- * {@link apiKeySecretName}. No `vscode` import, so tests and the headless lane read entries the way
- * the extension does.
+ * The `dataLineageViz.ai.models` entry list: one entry per endpoint, either a named provider
+ * (`azure`, `openai`, `anthropic`; see `namedProviders.ts`) or, with no `provider` or
+ * `openai-compatible`, an OpenAI-compatible endpoint whose settings go to the endpoint as written.
+ * VS Code language models are never entries; they come live from `vscode.lm`. Field names follow
+ * VS Code's own custom-endpoint model entry. Keys never live in an entry; they sit in SecretStorage
+ * under {@link apiKeySecretName}. No `vscode` import, so tests and the headless lane read entries
+ * the way the extension does.
  */
-import * as yaml from 'js-yaml';
 import { z } from 'zod';
 import { isRecord } from '../../utils/isRecord';
 
 /** Wire formats of one endpoint: the OpenAI Chat Completions and Responses APIs. */
 const MODEL_API_TYPES = ['chat-completions', 'responses'] as const;
+
+/**
+ * The providers that have their own LangChain chat class; any other endpoint is OpenAI-compatible.
+ */
+export const NAMED_PROVIDER_IDS = ['azure', 'openai', 'anthropic'] as const;
+
+/** A provider with its own LangChain chat class. */
+export type NamedProviderId = (typeof NAMED_PROVIDER_IDS)[number];
+
+/** The account a sign-in token belongs to: a Microsoft (Entra) one, or a ChatGPT plan. */
+export type SignInAccount = 'microsoft' | 'chatgpt';
+
+/**
+ * What the user sees and what signing in means, per named provider; `signIn` is absent where the
+ * provider takes a key only. The provider table (`namedProviders.ts`) and the entry schema read it.
+ */
+const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: SignInAccount }>> = {
+  azure: { label: 'Azure AI Foundry', signIn: 'microsoft' },
+  openai: { label: 'OpenAI', signIn: 'chatgpt' },
+  anthropic: { label: 'Anthropic' },
+};
+
+/** The provider's name for the user. */
+export const providerLabel = (provider: NamedProviderId): string => NAMED_PROVIDER_FACTS[provider].label;
+
+/**
+ * The account the provider's `auth: sign-in` uses; `undefined` where the provider takes a key only.
+ */
+export const signInAccountOf = (provider: NamedProviderId): SignInAccount | undefined => NAMED_PROVIDER_FACTS[provider].signIn;
+
+/**
+ * How a named entry signs in: with a key from SecretStorage, or with a token the host obtains
+ * (Microsoft for `azure`, ChatGPT for `openai`).
+ */
+export const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
 
 /** Active AI transport modes: VS Code language models (`vscode.lm`) vs. direct OpenAI-compatible API keys. */
 export type AiProviderMode = 'vscode-lm' | 'api-key';
@@ -68,6 +104,7 @@ const EntryNameSchema = z.string().min(1).max(MAX_ENTRY_NAME_LENGTH);
 const ModelEntryFields = z.strictObject({
   id: EntryIdSchema,
   name: EntryNameSchema,
+  provider: z.literal('openai-compatible').optional(),
   /** Base URL of the OpenAI-compatible API, e.g. `https://host/openai/v1/`. */
   url: z.string().min(1),
   model: z.string().min(1),
@@ -85,7 +122,7 @@ const ModelEntryFields = z.strictObject({
   requestHeaders: z.record(z.string().min(1), z.string()).optional(),
 });
 
-const ModelEntrySchema = ModelEntryFields.superRefine((entry, ctx) => {
+const OpenAiEntrySchema = ModelEntryFields.superRefine((entry, ctx) => {
   const fault = baseUrlFault(entry.url);
   if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
   for (const key of Object.keys(entry.requestBody ?? {})) {
@@ -101,7 +138,67 @@ const ModelEntrySchema = ModelEntryFields.superRefine((entry, ctx) => {
 });
 
 /** A valid OpenAI-compatible entry. */
-export type OpenAiModelEntry = z.output<typeof ModelEntrySchema>;
+export type OpenAiModelEntry = z.output<typeof OpenAiEntrySchema>;
+
+/**
+ * A named-provider entry: the provider's own LangChain class sends the request, so the entry holds
+ * no request body, headers or wire format. `model` is the model name (Azure: the deployment name).
+ * `url` is the Azure resource endpoint (required there) or an override of the provider's address.
+ */
+const NamedEntrySchema = z.strictObject({
+  id: EntryIdSchema,
+  name: EntryNameSchema,
+  provider: z.enum(NAMED_PROVIDER_IDS),
+  model: z.string().min(1),
+  url: z.string().min(1).optional(),
+  auth: z.enum(ENTRY_AUTHS).optional(),
+  maxInputTokens: z.number().int().positive(),
+  maxOutputTokens: z.number().int().positive(),
+  /**
+   * The thinking levels the picker offers, as the provider's model listing reported them; absent:
+   * the provider's documented list, empty: none.
+   */
+  efforts: z.array(z.string().min(1)).optional(),
+  /** The thinking level used until the picker chooses one; absent: the provider's own default. */
+  effort: z.string().min(1).optional(),
+}).superRefine((entry, ctx) => {
+  if (entry.provider === 'azure' && !entry.url) {
+    ctx.addIssue({ code: 'custom', path: ['url'], message: 'url is required for azure (the resource endpoint)' });
+  }
+  const fault = entry.url === undefined ? undefined : baseUrlFault(entry.url);
+  if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
+  if (entry.auth === 'sign-in' && !signInAccountOf(entry.provider)) {
+    ctx.addIssue({ code: 'custom', path: ['auth'], message: `auth sign-in is not available for ${entry.provider}` });
+  }
+  if (entry.effort !== undefined && entry.efforts && !entry.efforts.includes(entry.effort)) {
+    ctx.addIssue({ code: 'custom', path: ['effort'], message: 'effort must be one of efforts' });
+  }
+});
+
+/** A valid named-provider entry. */
+export type NamedModelEntry = z.output<typeof NamedEntrySchema>;
+
+/** A valid entry of any provider. */
+export type ModelEntry = OpenAiModelEntry | NamedModelEntry;
+
+/** Whether the entry is spoken to through a named provider's LangChain class. */
+export function isNamedEntry(entry: ModelEntry): entry is NamedModelEntry {
+  return entry.provider !== undefined && entry.provider !== 'openai-compatible';
+}
+
+/**
+ * The thinking levels every model that takes the option accepts; a model listing or the entry's
+ * `efforts` narrows or widens them.
+ */
+const COMMON_EFFORTS: readonly string[] = ['low', 'medium', 'high'];
+
+/**
+ * The thinking levels the chat picker offers for an entry: its `efforts`, else the provider's
+ * documented levels. Empty for a generic entry, whose level is its own `requestBody`.
+ */
+export function effortLevels(entry: ModelEntry): readonly string[] {
+  return isNamedEntry(entry) ? entry.efforts ?? COMMON_EFFORTS : [];
+}
 
 /** An entry that failed validation, named so the user can find it; `issues` never echo a value. */
 interface InvalidModelEntry {
@@ -111,7 +208,7 @@ interface InvalidModelEntry {
 
 /** Result of reading the list: the entries to offer and the ones named as invalid. */
 export interface ModelEntryRead {
-  readonly entries: readonly OpenAiModelEntry[];
+  readonly entries: readonly ModelEntry[];
   readonly invalid: readonly InvalidModelEntry[];
 }
 
@@ -126,56 +223,30 @@ export function thinkingLevel(requestBody: Readonly<Record<string, unknown>> | u
   return typeof level === 'string' || typeof level === 'number' ? String(level) : undefined;
 }
 
-/**
- * One preset of the presets YAML: entry fields for a new entry whose base URL host is in `hosts`
- * (a subdomain matches too) and whose model is in `models`; an absent list admits any.
- */
-const ModelPresetSchema = z.strictObject({
-  id: z.string().min(1),
-  hosts: z.array(z.string().min(1)).optional(),
-  models: z.array(z.string().min(1)).optional(),
-  entry: ModelEntryFields.pick({ apiType: true, maxInputTokens: true, maxOutputTokens: true, forcedToolChoice: true, requestBody: true }).partial(),
-});
-
-/** A valid preset of the presets YAML. */
-export type ModelPreset = z.output<typeof ModelPresetSchema>;
-
-/**
- * Parses the presets YAML text read from `path`.
- * @throws Error naming `path` and each invalid field.
- */
-export function parseModelPresets(text: string, path: string): readonly ModelPreset[] {
-  const parsed = z.strictObject({ presets: z.array(ModelPresetSchema) }).safeParse(yaml.load(text));
-  if (!parsed.success) throw new Error(`Invalid AI model presets in ${path}: ${z.prettifyError(parsed.error)}`);
-  return parsed.data.presets;
-}
-
-/**
- * The fields of every preset that admits the base URL and model, merged so that a preset higher
- * in the file wins a field.
- */
-export function presetEntry(presets: readonly ModelPreset[], url: string, model: string): ModelPreset['entry'] {
-  const host = new URL(url).hostname;
-  const admits = ({ hosts, models }: ModelPreset) => (!hosts || hosts.some((name) => host === name || host.endsWith(`.${name}`)))
-    && (!models || models.includes(model));
-  return Object.assign({}, ...presets.filter(admits).reverse().map((preset) => preset.entry));
-}
-
 /** SecretStorage key of an entry's API key. */
 export function apiKeySecretName(entryId: string): string {
   return `dataLineageViz.ai.apiKey.${entryId}`;
+}
+
+/**
+ * The schema of the entry's provider; an unknown provider reads as a named entry, which names the
+ * valid ones.
+ */
+function entrySchema(item: unknown): typeof OpenAiEntrySchema | typeof NamedEntrySchema {
+  const provider = (item as { provider?: unknown } | null)?.provider;
+  return provider === undefined || provider === 'openai-compatible' ? OpenAiEntrySchema : NamedEntrySchema;
 }
 
 /** Reads the raw `ai.models` value: valid entries are offered, each invalid one is named. */
 export function parseModelEntries(raw: unknown): ModelEntryRead {
   if (raw === undefined) return { entries: [], invalid: [] };
   if (!Array.isArray(raw)) return { entries: [], invalid: [{ name: 'ai.models', issues: ['must be a list of entries'] }] };
-  const entries: OpenAiModelEntry[] = [];
+  const entries: ModelEntry[] = [];
   const invalid: InvalidModelEntry[] = [];
   raw.forEach((item: unknown, index) => {
     const idValue = (item as { id?: unknown } | null)?.id;
     const name = typeof idValue === 'string' && idValue ? idValue : `entry ${index + 1}`;
-    const parsed = ModelEntrySchema.safeParse(item);
+    const parsed = entrySchema(item).safeParse(item);
     if (!parsed.success) {
       invalid.push({ name, issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'entry'}: ${i.message}`) });
     } else if (entries.some((e) => e.id === parsed.data.id)) {

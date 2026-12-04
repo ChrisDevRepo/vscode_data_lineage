@@ -44,7 +44,7 @@ Once your model loads, the visual graph is ready to use — no language model re
 
 ## Optional AI lineage chat
 
-Microsoft has [deprecated chat participants](https://code.visualstudio.com/api/extension-guides/ai/chat), so the AI chat is now the extension's own pane in the graph view (click **Chat** on its right edge), replacing the `@lineage` participant of 1.2.x. It uses your Copilot models through VS Code's [Language Model API](https://code.visualstudio.com/api/extension-guides/ai/language-model): models from your Copilot plan, from the Language Models editor ([**Chat: Manage Language Models**](https://code.visualstudio.com/docs/copilot/customization/language-models), including "Bring your own language model key") or from a provider extension. Optionally, add an OpenAI-compatible endpoint whose key stays in VS Code's secret storage. The assistant works only on the loaded data model.
+Microsoft has [deprecated chat participants](https://code.visualstudio.com/api/extension-guides/ai/chat), so the AI chat is now the extension's own pane in the graph view (click **Chat** on its right edge), replacing the `@lineage` participant of 1.2.x. It uses your Copilot models through VS Code's [Language Model API](https://code.visualstudio.com/api/extension-guides/ai/language-model): models from your Copilot plan, from the Language Models editor ([**Chat: Manage Language Models**](https://code.visualstudio.com/docs/copilot/customization/language-models), including "Bring your own language model key") or from a provider extension. You can also add your own model with **Data Lineage: Add AI Model**: **Azure AI Foundry**, **OpenAI**, **Anthropic**, or any other OpenAI-compatible endpoint. Pick a model and, for these providers, a thinking level in the chat's model picker. Sign-in is available only for Copilot (through VS Code), Azure AI Foundry (your Microsoft account) and OpenAI (**Sign in with ChatGPT**); every other connection uses an API key, which stays in VS Code's secret storage, and JSON settings. The assistant works only on the loaded data model.
 
 ```text
 trace from Sales.SalesOrderDetail upstream to the source tables
@@ -65,7 +65,7 @@ The chat has three paths:
 - **Graph preview** — a bounded transient preview in the graph view, opened when you ask for one. Save it explicitly if you want a bookmark.
 - **Structured walkthrough** — `/trace`, a discovery scope that exceeds the configured budget, or the **Start deeper hop-by-hop analysis** follow-up first shows the planned scope and asks for confirmation. Once approved, the assistant walks the graph hop-by-hop and colours source / transform / target nodes in the result.
 
-Only the AI chat needs a language model: a Copilot plan model or any model in VS Code's Language Models editor, or optionally an OpenAI-compatible endpoint. The visual graph, search, trace, SQL preview, demo data, profiling, and export features work without one. Models and settings: [`docs/FEATURES.md`](docs/FEATURES.md#ai-chat-panel).
+Only the AI chat needs a language model: a Copilot plan model or any model in VS Code's Language Models editor, or optionally your own Azure AI Foundry, OpenAI, Anthropic or OpenAI-compatible model. The visual graph, search, trace, SQL preview, demo data, profiling, and export features work without one. Models and settings: [`docs/FEATURES.md`](docs/FEATURES.md#ai-chat-panel).
 
 ## Features
 

@@ -57,10 +57,11 @@ export type TurnEvent = z.infer<typeof TurnEventSchema>;
 
 /**
  * Where a picker model comes from: GitHub Copilot (vendor `copilot` on `vscode.lm`), another
- * `vscode.lm` provider VS Code manages (BYOK), or an `ai.models` API-key entry. The array is the
- * picker's group order, top to bottom.
+ * `vscode.lm` provider VS Code manages (BYOK), an `ai.models` entry of a named provider (Azure AI
+ * Foundry, OpenAI, Anthropic), or any other `ai.models` OpenAI-compatible entry (`api-key`). The
+ * array is the picker's group order, top to bottom.
  */
-export const CHAT_MODEL_GROUPS = ['copilot', 'vscode-byok', 'api-key'] as const;
+export const CHAT_MODEL_GROUPS = ['copilot', 'vscode-byok', 'provider', 'api-key'] as const;
 const ChatModelGroupSchema = z.enum(CHAT_MODEL_GROUPS);
 export type ChatModelGroup = z.infer<typeof ChatModelGroupSchema>;
 
@@ -68,6 +69,10 @@ const ChatModelSchema = z.object({
   id: z.string(),
   name: z.string(),
   group: ChatModelGroupSchema,
+  /** Thinking levels the picker offers for this model; absent: no level switch. */
+  efforts: z.array(z.string()).optional(),
+  /** The thinking level in use. */
+  effort: z.string().optional(),
 });
 
 /** One turn event; `turnId` is `<session id>:<request id>` and rides every turn message. */
@@ -128,6 +133,7 @@ export const ChatToExtensionMsgSchemas = [
   /** Opens the host's guided model commands: Add AI Model, the Manage AI Models menu, or VS Code's language models editor. */
   z.object({ type: z.literal('chat.modelCommand'), command: z.enum(['add', 'manage', 'manage-vscode']) }),
   z.object({ type: z.literal('chat.selectModel'), modelId: ChatIdSchema }),
+  z.object({ type: z.literal('chat.selectEffort'), modelId: ChatIdSchema, effort: ChatIdSchema }),
   z.object({ type: z.literal('chat.ready') }),
 ] as const;
 

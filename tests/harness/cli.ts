@@ -6,11 +6,10 @@ import type * as vscode from 'vscode';
 import { z } from 'zod';
 import { sanitizeProviderErrorDiagnostic } from '../../src/ai/support/text';
 import { AiTraceWriter } from '../../src/ai/observability/aiTraceWriter';
-import { parseModelEntries, type OpenAiModelEntry } from '../../src/ai/providers/modelEntries';
+import { apiKeySecretName, isNamedEntry, parseModelEntries, type ModelEntry } from '../../src/ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../../src/ai/providers/modelPortFactory';
-import { createProviderModelPort } from '../../src/ai/providers/openAiTransport';
 import { findLmModel, loadLmCatalog } from '../../src/ai/providers/vscodeLmTransport';
-import type { ProviderModelPortOptions } from '../../src/ai/model/providerModelPort';
+import type { ProviderModelPortOptions, ProviderModelPort } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
 import { followupButtons, runTraceRequest } from '../../src/bridge/followupButtons';
 import { MainPanelToExtensionMsgSchema } from '../../src/engine/shared/bridgeContract';
@@ -36,6 +35,7 @@ const HELP = `Optional testing toolset (no scoring):
   npm run test:db:smoke -- [--timeout-ms N]
 AI runs one model entry on the product provider port: AI_TEST_ENDPOINT (the entry url),
 AI_TEST_API_KEY, AI_TEST_MODEL, AI_TEST_API_TYPE (chat-completions|responses),
+or, for a named provider, AI_TEST_PROVIDER (azure|openai|anthropic; the url only where the provider needs one) and optional AI_TEST_EFFORT instead of AI_TEST_API_TYPE,
 AI_TEST_MAX_INPUT_TOKENS, AI_TEST_MAX_OUTPUT_TOKENS, optional AI_TEST_FORCED_TOOL_CHOICE
 (true sends a forced choice on responses) and AI_TEST_REQUEST_BODY (JSON, the thinking level included).
 A VS Code language model instead (only inside an extension host that lists it; the shim has no vscode.lm):
@@ -139,12 +139,15 @@ export function databaseConfig(env: NodeJS.ProcessEnv) {
  * The model entry the AI_TEST_* variables describe, read by the product's own entry schema (the
  * same validation `ai.models` gets). Faults name the variable, never a value.
  */
-export function aiTestEntry(env: NodeJS.ProcessEnv): OpenAiModelEntry {
+export function aiTestEntry(env: NodeJS.ProcessEnv): ModelEntry {
   const text = (key: string) => env[key]?.trim() || undefined;
-  const missing = ['AI_TEST_ENDPOINT', 'AI_TEST_MODEL', 'AI_TEST_API_TYPE', 'AI_TEST_MAX_INPUT_TOKENS', 'AI_TEST_MAX_OUTPUT_TOKENS']
-    .filter(key => !text(key));
+  const provider = text('AI_TEST_PROVIDER');
+  const wire = provider ? [] : ['AI_TEST_ENDPOINT', 'AI_TEST_API_TYPE'];
+  const missing = [...wire, 'AI_TEST_MODEL', 'AI_TEST_MAX_INPUT_TOKENS', 'AI_TEST_MAX_OUTPUT_TOKENS'].filter(key => !text(key));
   if (missing.length) throw new Error(`Set ${missing.join(', ')} for the headless AI run (npm run test:ai:headless).`);
   if (!text('AI_TEST_API_KEY')) throw new Error('Set AI_TEST_API_KEY for the headless AI run (npm run test:ai:headless).');
+  if (provider && text('AI_TEST_API_TYPE')) throw new Error('AI_TEST_API_TYPE does not apply to a named provider (AI_TEST_PROVIDER).');
+  if (!provider && text('AI_TEST_EFFORT')) throw new Error('AI_TEST_EFFORT needs AI_TEST_PROVIDER; a generic entry sets its level in AI_TEST_REQUEST_BODY.');
   const forced = text('AI_TEST_FORCED_TOOL_CHOICE');
   if (forced !== undefined && forced !== 'true' && forced !== 'false') throw new Error('AI_TEST_FORCED_TOOL_CHOICE must be true or false.');
   let requestBody: unknown;
@@ -154,7 +157,9 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): OpenAiModelEntry {
     throw new Error('AI_TEST_REQUEST_BODY must be JSON.');
   }
   const { entries, invalid } = parseModelEntries([{
-    id: 'headless', name: 'Headless', url: text('AI_TEST_ENDPOINT'), model: text('AI_TEST_MODEL'), apiType: text('AI_TEST_API_TYPE'),
+    id: 'headless', name: 'Headless', model: text('AI_TEST_MODEL'),
+    ...(text('AI_TEST_ENDPOINT') ? { url: text('AI_TEST_ENDPOINT') } : {}),
+    ...(provider ? { provider, ...(text('AI_TEST_EFFORT') ? { effort: text('AI_TEST_EFFORT') } : {}) } : { apiType: text('AI_TEST_API_TYPE') }),
     maxInputTokens: Number(text('AI_TEST_MAX_INPUT_TOKENS')), maxOutputTokens: Number(text('AI_TEST_MAX_OUTPUT_TOKENS')),
     ...(forced === undefined ? {} : { forcedToolChoice: forced === 'true' }),
     ...(requestBody === undefined ? {} : { requestBody }),
@@ -162,6 +167,17 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): OpenAiModelEntry {
   const [entry] = entries;
   if (!entry) throw new Error(`Invalid model entry: ${invalid.flatMap(entry => entry.issues).join('; ')}. Use --help.`);
   return entry;
+}
+
+/**
+ * The port of the entry `aiTestEntry` read, through the product's own factory: the key sits where
+ * SecretStorage holds a user's, and the entry's own `effort` is its thinking level.
+ */
+export function createAiTestPort(entry: ModelEntry, apiKey: string, options: ProviderModelPortOptions): Promise<ProviderModelPort> {
+  return createConfiguredModelPort(
+    { models: [entry], secrets: { get: async name => (name === apiKeySecretName(entry.id) ? apiKey : undefined) }, lmModel: () => undefined },
+    { ...options, entryId: entry.id },
+  );
 }
 
 const LmSelectorSchema = z.strictObject({
@@ -187,7 +203,7 @@ export function aiTestLmSelector(env: NodeJS.ProcessEnv): z.infer<typeof LmSelec
 export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<number> {
   if (args.includes('--help')) { console.log(HELP); return 0; }
   let options: ReturnType<typeof parseOptions>;
-  let entry: OpenAiModelEntry | undefined;
+  let entry: ModelEntry | undefined;
   let lmSelector: ReturnType<typeof aiTestLmSelector> | undefined;
   let db: ReturnType<typeof databaseConfig> | undefined;
   try {
@@ -267,7 +283,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
       if (lmSelector && !lmInfo) throw new Error('No VS Code language model matches AI_TEST_VSCODE_LM_SELECTOR.');
       const { session, budget } = await createHarnessSession({ dacpacPath: options.dacpac, contextWindow: lmInfo ? lmInfo.maxInputTokens : entry!.maxInputTokens });
       result.model = lmInfo ? lmInfo.id : entry!.model;
-      result.apiType = lmInfo ? 'vscode-lm' : entry!.apiType;
+      result.apiType = lmInfo ? 'vscode-lm' : isNamedEntry(entry!) ? entry.provider : entry!.apiType;
       const turns: Array<{ outcome: string; modelCalls: number; gates: unknown; unansweredCard?: true }> = [];
       let answeredCards = 0;
       for (const [index, step] of [options.prompt, ...options.followups].entries()) {
@@ -276,7 +292,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         const portOptions: ProviderModelPortOptions = { requestId, budget, traceVerbose: options.verbose, wireLog: record => { void traceWriter!.write(record); } };
         const port = lmInfo
           ? await createConfiguredModelPort({ models: [], secrets: { get: async () => undefined }, lmModel: id => findLmModel(lm, id) }, { ...portOptions, entryId: lmInfo.selectionId })
-          : createProviderModelPort(entry!, process.env.AI_TEST_API_KEY!.trim(), portOptions);
+          : await createAiTestPort(entry!, process.env.AI_TEST_API_KEY!.trim(), portOptions);
         const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.uiState === undefined ? {} : { uiState: options.uiState }), ...(options.storedRun ? { storedRun: options.storedRun } : {}), ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
         answeredCards += turn.gates.length;
         turns.push({ outcome: turn.outcome.outcome, modelCalls: turn.outcome.modelCalls, gates: turn.gates, ...(turn.unansweredCard ? { unansweredCard: true as const } : {}) });

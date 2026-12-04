@@ -26,8 +26,9 @@ interface InputOptions {
 }
 
 interface PickOptions<T extends vscode.QuickPickItem> {
-  step: number;
-  totalSteps: number;
+  /** Absent for a pick that stands before the numbered steps. */
+  step?: number;
+  totalSteps?: number;
   placeholder: string;
   items: T[];
   /** The item Enter takes; the first when absent. */

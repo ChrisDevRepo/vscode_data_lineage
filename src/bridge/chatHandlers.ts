@@ -14,7 +14,7 @@ import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummar
 import { expandShowGraphPreviewPrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
-import { LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, thinkingLevel, type AiProviderMode } from '../ai/providers/modelEntries';
+import { effortLevels, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, thinkingLevel, type AiProviderMode } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LmModelInfo } from '../ai/providers/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
@@ -24,6 +24,8 @@ import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogF
 import { FALLBACK_WINDOW_TOKENS, TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
+import type { SecretStore } from '../host/chatgptSignIn';
+import { modelSignIn } from '../host/modelSignIn';
 import { followupButtons, runTraceRequest } from './followupButtons';
 
 /** Window in which streamed text deltas are merged into one frame. */
@@ -40,6 +42,10 @@ interface ModelChoice {
   readonly group: ChatModelGroup;
   /** The input window the turn budget is sized from; an API entry's own, else the model's. */
   readonly maxInputTokens: number;
+  /** The thinking levels the picker offers for a named provider's entry. */
+  readonly efforts?: readonly string[];
+  /** The level the next turn uses: the user's pick for this model, else the entry's default. */
+  readonly effort?: string;
 }
 
 /** The chat surface: the docked pane of the graph webview. */
@@ -53,7 +59,7 @@ export interface ChatHostDeps {
   readonly runtime: Pick<LineageRuntime, 'run' | 'runSuggestions' | 'resumeGate'>;
   readonly getSession: () => AiSession;
   /** Current `ai.models` and SecretStorage; read afresh per use. */
-  readonly modelSources: () => ModelPortSources;
+  readonly modelSources: () => ModelPortSources & { readonly secrets: SecretStore };
   /** The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until first loaded. */
   readonly lmCatalog: () => readonly LmModelInfo[] | undefined;
   /** The model the user picked, kept across sessions. */
@@ -173,6 +179,16 @@ export class ChatController {
       case 'chat.modelCommand':
         Promise.resolve(this.deps.runModelCommand(msg.command)).catch((error: unknown) => logger.error('Chat model command', error));
         return;
+      case 'chat.selectEffort':
+        if (!this.choices().find((candidate) => candidate.id === msg.modelId)?.efforts?.includes(msg.effort)) {
+          logger.debug(`[Chat] thinking level rejected — entry ${msg.modelId} does not offer ${msg.effort}`);
+          return;
+        }
+        logger.info(`[Chat] thinking level changed ${this.deps.picks.effortOf(msg.modelId) ?? 'default'} -> ${msg.effort}`);
+        logger.debug(`[Chat] thinking level of entry ${msg.modelId} set to ${msg.effort}`);
+        this.deps.picks.selectEffort(msg.modelId, msg.effort);
+        this.post(this.stateMsg());
+        return;
       case 'chat.selectModel':
         if (!this.choices().some((candidate) => candidate.id === msg.modelId)) {
           logger.debug(`[Chat] model selection rejected — unknown entry ${msg.modelId}`);
@@ -255,11 +271,13 @@ export class ChatController {
       if (entry.maxInputTokens <= 0 && !this.tokenMargins.has(entry.id)) {
         this.deps.logger.info(`[Chat] a model reports no input window; sized from the fallback of ${FALLBACK_WINDOW_TOKENS} tokens`);
       }
+      turnLogger.debug(`[Chat] turn model=${entry.id}${entry.effort !== undefined ? ` effort=${entry.effort}` : ''}`);
       const trace = this.deps.traceWriter?.isEnabled() ? this.deps.traceWriter : undefined;
-      const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.deps.modelSources(), {
+      const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.portSources(entry), {
         entryId: entry.id,
         requestId,
         debugLog: (message) => turnLogger.debug(message),
+        errorLog: (message) => turnLogger.error(message, undefined),
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),
@@ -286,7 +304,7 @@ export class ChatController {
         // The error line stands alone in the Output channel: the stop's fields (source, code, phase,
         // tool, field paths, the redacted external message of a provider or network stop) and the
         // model entry. The message the chat shows can name catalog objects, so it and the sanitized
-        // cause chain go to debug.
+        // cause chain go to debug; a provider's own failure line comes from the port.
         notifyError(
           turnLogger,
           `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,
@@ -373,9 +391,19 @@ export class ChatController {
     const liveNameCounts = new Map<string, number>();
     for (const info of live) liveNameCounts.set(info.name, (liveNameCounts.get(info.name) ?? 0) + 1);
     return [
-      ...(mode === 'vscode-lm' ? [] : entries.map(({ id, name, maxInputTokens, requestBody }) => {
-        const level = thinkingLevel(requestBody);
-        return { id, name: level ? `${name} (${level})` : name, group: 'api-key' as const, maxInputTokens };
+      ...(mode === 'vscode-lm' ? [] : entries.map((entry) => {
+        // A generic entry carries its level in `requestBody`; a named provider's is switched here.
+        const level = 'requestBody' in entry ? thinkingLevel(entry.requestBody) : undefined;
+        const efforts = effortLevels(entry);
+        const picked = this.deps.picks.effortOf(entry.id);
+        const effort = picked !== undefined && efforts.includes(picked) ? picked : 'effort' in entry ? entry.effort : undefined;
+        return {
+          id: entry.id,
+          name: level ? `${entry.name} (${level})` : entry.name,
+          group: isNamedEntry(entry) ? 'provider' as const : 'api-key' as const,
+          maxInputTokens: entry.maxInputTokens,
+          ...(efforts.length > 0 ? { efforts, ...(effort !== undefined ? { effort } : {}) } : {}),
+        };
       })),
       ...live.map(({ selectionId, id, name, vendor, maxInputTokens }) => ({
         id: selectionId,
@@ -395,6 +423,13 @@ export class ChatController {
     const { picks, lmCatalog, modelSources } = this.deps;
     picks.prune(choices, lmCatalog() === undefined && parseAiProviderMode(modelSources().provider) !== 'api-key');
     return choices.find((choice) => choice.id === picks.get().model) ?? choices[0];
+  }
+
+  /** The sources of a turn on `choice`: entries and keys, the sign-in token and the level. */
+  private portSources(choice: ModelChoice): ModelPortSources {
+    const sources = this.deps.modelSources();
+    const signIn = modelSignIn(sources.secrets, this.deps.logger);
+    return { ...sources, token: (entry) => signIn.token(entry), effort: () => choice.effort };
   }
 
   /** The token margin of model entry `id`, created at the start value on its first turn. */
@@ -425,7 +460,7 @@ export class ChatController {
     return {
       type: 'chat.state',
       provider: this.activeProvider(selected),
-      models: choices.map(({ id, name, group }) => ({ id, name, group })),
+      models: choices.map(({ id, name, group, efforts, effort }) => ({ id, name, group, ...(efforts ? { efforts: [...efforts], ...(effort !== undefined ? { effort } : {}) } : {}) })),
       selectedModelId: selected?.id ?? '',
       busy: this.turn !== undefined,
       turnId: this.turn?.turnId,

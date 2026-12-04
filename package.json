@@ -191,11 +191,6 @@
         "command": "dataLineageViz.manageAiModels",
         "title": "Manage AI Models",
         "category": "Data Lineage"
-      },
-      {
-        "command": "dataLineageViz.ai.editModelPresets",
-        "title": "Edit AI Model Presets",
-        "category": "Data Lineage"
       }
     ],
     "keybindings": [],
@@ -611,31 +606,45 @@
             "order": 2,
             "enumDescriptions": [
               "VS Code Language Models (Copilot subscription, Chat: Manage Language Models, or provider extensions via vscode.lm).",
-              "Direct OpenAI-compatible API key endpoints configured in dataLineageViz.ai.models with keys in VS Code SecretStorage (vscode.lm is bypassed)."
+              "Your own models configured in dataLineageViz.ai.models (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), signed in or with keys in VS Code SecretStorage (vscode.lm is bypassed)."
             ],
-            "markdownDescription": "Applies when AI is on. Hard switch choosing the AI transport mode: `vscode-lm` (default, using the language models VS Code lists through `vscode.lm`, such as a Copilot subscription; no model setting is needed) or `api-key` (using your own OpenAI-compatible endpoints in `dataLineageViz.ai.models` with keys in VS Code secret storage, completely bypassing `vscode.lm`)."
+            "markdownDescription": "Applies when AI is on. Hard switch choosing the AI transport mode: `vscode-lm` (default, using the language models VS Code lists through `vscode.lm`, such as a Copilot subscription; no model setting is needed) or `api-key` (using your own models in `dataLineageViz.ai.models`, signed in or with keys in VS Code secret storage, completely bypassing `vscode.lm`)."
           },
           "dataLineageViz.ai.models": {
             "type": "array",
             "default": [],
             "scope": "application",
             "order": 3,
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use: OpenAI-compatible endpoints (Chat Completions or Responses). VS Code language models are not listed here; the chat offers the ones VS Code provides. Keys never belong here; they stay in VS Code secret storage. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.addAiModel) · [Edit](command:dataLineageViz.editAiModel) · [Update Key](command:dataLineageViz.updateAiModelKey) · [Remove](command:dataLineageViz.removeAiModel)",
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. Keys never belong here; they stay in VS Code secret storage. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.addAiModel) · [Edit](command:dataLineageViz.editAiModel) · [Update Key](command:dataLineageViz.updateAiModelKey) · [Remove](command:dataLineageViz.removeAiModel)",
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["id", "name", "url", "model", "apiType", "maxInputTokens", "maxOutputTokens"],
+              "required": ["id", "name", "model", "maxInputTokens", "maxOutputTokens"],
+              "allOf": [
+                {
+                  "if": { "anyOf": [{ "not": { "required": ["provider"] } }, { "properties": { "provider": { "const": "openai-compatible" } } }] },
+                  "then": { "required": ["url", "apiType"] }
+                },
+                {
+                  "if": { "properties": { "provider": { "const": "azure" } }, "required": ["provider"] },
+                  "then": { "required": ["url"] }
+                }
+              ],
               "properties": {
                 "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^(?!lm:)", "markdownDescription": "Stable identifier; also names the secret-store entry of the key. Must not start with `lm:`." },
                 "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Display name." },
-                "url": { "type": "string", "markdownDescription": "Base URL of the API, e.g. `https://host/openai/v1/`; https, or http on 127.0.0.1, localhost or [::1]. No query string." },
-                "model": { "type": "string", "minLength": 1, "description": "Model name sent in the request." },
-                "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Wire format of the endpoint." },
+                "provider": { "type": "string", "enum": ["openai-compatible", "azure", "openai", "anthropic"], "default": "openai-compatible", "description": "The provider of the model; absent means an OpenAI-compatible endpoint." },
+                "url": { "type": "string", "markdownDescription": "Generic: base URL of the API, e.g. `https://host/openai/v1/`. Azure: the resource endpoint, e.g. `https://<resource>.openai.azure.com`. OpenAI and Anthropic: optional override of the provider's address. https, or http on 127.0.0.1, localhost or [::1]. No query string." },
+                "model": { "type": "string", "minLength": 1, "markdownDescription": "Model name sent in the request; on Azure, the deployment name." },
+                "auth": { "type": "string", "enum": ["api-key", "sign-in"], "default": "api-key", "markdownDescription": "`azure` and `openai` only: `sign-in` uses the Microsoft account (Azure) or Sign in with ChatGPT (OpenAI) instead of a key." },
+                "efforts": { "type": "array", "items": { "type": "string" }, "markdownDescription": "Named providers: the thinking levels the chat picker offers; absent means the provider's documented levels." },
+                "effort": { "type": "string", "markdownDescription": "Named providers: the thinking level used until you pick another in the chat." },
+                "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },
                 "maxInputTokens": { "type": "integer", "minimum": 1, "description": "Input window of the model in tokens." },
-                "maxOutputTokens": { "type": "integer", "minimum": 1, "description": "Output limit of the model in tokens; sent as the API's output cap (`max_output_tokens` on Responses, `max_tokens` or `max_completion_tokens` on Chat Completions). A cap key in `requestBody` (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) makes the entry invalid." },
-                "forcedToolChoice": { "type": "boolean", "description": "True sends a forced tool choice (Responses API only; Chat Completions always sends `auto`); absent or false sends `auto`." },
-                "requestBody": { "type": "object", "markdownDescription": "Extra request parameters, sent unchanged. Use `null` for `temperature` or `top_p` to omit that parameter. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension. The thinking level is a key here (`reasoning_effort`, `reasoning.effort` or `thinking.budget_tokens`) and shows in brackets after the name in the chat's model picker." },
-                "requestHeaders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Extra request headers. Never a key." }
+                "maxOutputTokens": { "type": "integer", "minimum": 1, "description": "Output limit of the model in tokens; sent as the API's output cap. Generic: a cap key in `requestBody` (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) makes the entry invalid." },
+                "forcedToolChoice": { "type": "boolean", "description": "Generic endpoints: true sends a forced tool choice (Responses API only; Chat Completions always sends `auto`); absent or false sends `auto`." },
+                "requestBody": { "type": "object", "markdownDescription": "Generic endpoints: extra request parameters, sent unchanged. Use `null` for `temperature` or `top_p` to omit that parameter. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension. The thinking level is a key here (`reasoning_effort`, `reasoning.effort` or `thinking.budget_tokens`) and shows in brackets after the name in the chat's model picker." },
+                "requestHeaders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Generic endpoints: extra request headers. Never a key." }
               }
             }
           }
@@ -676,12 +685,14 @@
     "test:db:smoke": "node tests/tools/run-headless.mjs db"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
     "@assistant-ui/react": "0.15.38",
     "@dagrejs/dagre": "3.1.3",
     "@floating-ui/react": "0.27.20",
-    "@langchain/core": "1.5.1",
+    "@langchain/anthropic": "1.6.7",
+    "@langchain/core": "1.5.2",
     "@langchain/langgraph": "1.7.5",
-    "@langchain/openai": "1.8.5",
+    "@langchain/openai": "1.8.6",
     "@microsoft/vscode-azext-azureauth": "5.1.1",
     "@monaco-editor/react": "4.7.0",
     "@xyflow/react": "13.0.2",
@@ -702,6 +713,7 @@
     "lucide-react": "1.79.0",
     "marked": "18.2.1",
     "monaco-editor": "0.57.0",
+    "openai": "7.69.0",
     "radix-ui": "1.8.1",
     "react": "19.3.1",
     "react-arborist": "4.0.1",
