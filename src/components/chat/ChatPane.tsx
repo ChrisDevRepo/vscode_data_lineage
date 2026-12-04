@@ -108,21 +108,22 @@ const VSCODE_GROUPS: ReadonlySet<ChatModelGroup> = new Set(['copilot', 'vscode-b
 /** The picker's groups in display order, the order the host sorts its list in. */
 const MODEL_GROUPS = CHAT_MODEL_GROUPS.map((id) => ({ id, heading: GROUP_HEADINGS[id] }));
 
-/**
- * A group's management rows. Our groups: open the host's Manage AI Models menu. A VS Code group:
- * "Manage models" is disabled and "Manage in VS Code" opens VS Code's language models editor.
- */
-function ManageRows({ group }: { group: ChatModelGroup }) {
+/** A model command row: it closes the picker and sends the command to the host. */
+function ManageRow({ value, command, label }: { value: string; command: 'manage' | 'manage-vscode'; label: string }) {
   const { actions } = useChatContext();
   const { setOpen } = useModelSelectorContext();
-  const run = (command: 'manage' | 'manage-vscode') => { setOpen(false); actions.modelCommand(command); };
-  if (!VSCODE_GROUPS.has(group)) {
-    return <CommandItem value={`manage-models-${group}`} onSelect={() => run('manage')}>Manage models…</CommandItem>;
-  }
+  return <CommandItem value={value} onSelect={() => { setOpen(false); actions.modelCommand(command); }}>{label}</CommandItem>;
+}
+
+/**
+ * A VS Code group's management rows: "Manage models" is disabled and "Manage in VS Code" opens
+ * VS Code's language models editor. Our groups share one "Manage models" row at the list's end.
+ */
+function VsCodeManageRows({ group }: { group: ChatModelGroup }) {
   return (
     <>
       <CommandItem value={`manage-models-${group}`} disabled>Manage models…</CommandItem>
-      <CommandItem value={`manage-in-vscode-${group}`} onSelect={() => run('manage-vscode')}>Manage in VS Code</CommandItem>
+      <ManageRow value={`manage-in-vscode-${group}`} command="manage-vscode" label="Manage in VS Code" />
     </>
   );
 }
@@ -131,7 +132,7 @@ function ManageRows({ group }: { group: ChatModelGroup }) {
 const levelName = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
 
 /**
- * Model picker (grouped by source, with each group's manage rows) in the composer's action row.
+ * Model picker (grouped by source, with the manage rows) in the composer's action row.
  * A named provider's model offers a Thinking switch; another API key model's name carries its
  * `requestBody` thinking level in brackets. With no model configured, the notice and the Add
  * model button instead.
@@ -179,10 +180,16 @@ export function ComposerControls() {
               {index > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={heading} data-group={id}>
                 {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} />)}
-                <ManageRows group={id} />
+                {VSCODE_GROUPS.has(id) && <VsCodeManageRows group={id} />}
               </ModelSelector.Group>
             </Fragment>
           ))}
+          {groups.some(({ id }) => !VSCODE_GROUPS.has(id)) && (
+            <>
+              <ModelSelector.Separator />
+              <ManageRow value="manage-models" command="manage" label="Manage models…" />
+            </>
+          )}
         </ModelSelector.List>
       </ModelSelector.Content>
     </ModelSelector.Root>

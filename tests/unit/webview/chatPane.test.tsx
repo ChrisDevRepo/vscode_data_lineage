@@ -192,7 +192,7 @@ describe('follow-up suggestions', () => {
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.cancel', turnId: 's:r1' });
     });
 
-    it('groups the picker by source; one heading per named provider; the VS Code groups have Manage models disabled and a Manage in VS Code row, our groups keep Manage models', async () => {
+    it('groups the picker by source; one heading per named provider; the VS Code groups have Manage models disabled and a Manage in VS Code row, our groups share one Manage models row at the end', async () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
       (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => undefined;
       const postMessage = vi.fn();
@@ -218,7 +218,10 @@ describe('follow-up suggestions', () => {
       const rows = (group: Element) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].map((row) => [row.textContent, row.getAttribute('aria-disabled')]);
       expect(rows(groups[0])).toEqual([['Auto', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
       expect(rows(groups[1])).toEqual([['Byok', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
-      expect(groups.slice(2).map(rows)).toEqual(['Dep', 'Plan', 'GPT', 'Claude', 'Mine'].map((name) => [[name, 'false'], ['Manage models…', 'false']]));
+      expect(groups.slice(2).map(rows)).toEqual(['Dep', 'Plan', 'GPT', 'Claude', 'Mine'].map((name) => [[name, 'false']]));
+      const own = () => [...document.querySelectorAll<HTMLElement>('[cmdk-item]')].filter((item) => item.textContent === 'Manage models…' && item.getAttribute('aria-disabled') === 'false');
+      expect(own()).toHaveLength(1);
+      expect([...document.querySelectorAll('[cmdk-item]')].at(-1)).toBe(own()[0]);
 
       const row = (group: Element, text: string) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].find((item) => item.textContent === text);
       await act(async () => { row(groups[0], 'Manage models…')?.click(); });
@@ -226,7 +229,7 @@ describe('follow-up suggestions', () => {
       await act(async () => { row(groups[0], 'Manage in VS Code')?.click(); });
       expect(postMessage).toHaveBeenLastCalledWith({ type: 'chat.modelCommand', command: 'manage-vscode' });
       await act(async () => { host?.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-      await act(async () => { row(document.querySelector('[data-group="api-key"]')!, 'Manage models…')?.click(); });
+      await act(async () => { own()[0].click(); });
       expect(postMessage).toHaveBeenLastCalledWith({ type: 'chat.modelCommand', command: 'manage' });
     });
   });
