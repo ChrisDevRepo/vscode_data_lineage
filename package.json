@@ -636,7 +636,7 @@
                 "provider": { "type": "string", "enum": ["openai-compatible", "azure", "openai", "anthropic"], "default": "openai-compatible", "description": "The provider of the model; absent means an OpenAI-compatible endpoint." },
                 "url": { "type": "string", "markdownDescription": "Generic: base URL of the API, e.g. `https://host/openai/v1/`. Azure: the resource endpoint, e.g. `https://<resource>.openai.azure.com`. OpenAI and Anthropic: optional override of the provider's address. https, or http on 127.0.0.1, localhost or [::1]. No query string." },
                 "model": { "type": "string", "minLength": 1, "markdownDescription": "Model name sent in the request; on Azure, the deployment name." },
-                "auth": { "type": "string", "enum": ["api-key", "sign-in"], "default": "api-key", "markdownDescription": "`azure` and `openai` only: `sign-in` uses the Microsoft account (Azure) or Sign in with ChatGPT (OpenAI) instead of a key." },
+                "auth": { "type": "string", "enum": ["api-key", "sign-in"], "default": "api-key", "markdownDescription": "`sign-in` is available for `openai` and uses Sign in with ChatGPT. Azure AI Foundry and Anthropic use API keys." },
                 "efforts": { "type": "array", "items": { "type": "string" }, "markdownDescription": "Named providers: the thinking levels the chat picker offers; absent means the provider's documented levels." },
                 "effort": { "type": "string", "markdownDescription": "Named providers: the thinking level used until you pick another in the chat." },
                 "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },
@@ -721,8 +721,7 @@
     "react-dnd-html5-backend": "16.0.1",
     "react-dom": "19.3.1",
     "tedious": "20.3.9",
-    "zod": "4.6.7",
-    "zustand": "5.1.0"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

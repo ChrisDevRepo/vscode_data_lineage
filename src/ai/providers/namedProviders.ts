@@ -83,7 +83,7 @@ export interface NamedProvider {
 }
 
 /** What a listing reports to: the caller's cancellation and the two logs. */
-export interface ListOptions {
+interface ListOptions {
   readonly signal?: AbortSignal;
   /** The model count; never a key or an address. */
   readonly debugLog?: (message: string) => void;
@@ -107,7 +107,7 @@ type AnthropicEffort = NonNullable<NonNullable<ChatAnthropicInput['outputConfig'
 
 /** The credential's key; a provider that takes no sign-in token never receives one. */
 function apiKeyOf(credential: Credential, subject: string): string {
-  if (credential.kind !== 'api-key') throw new ModelPortError('invalid_request', `${subject} signs in with a key.`);
+  if (credential.kind !== 'api-key') throw new ModelPortError('invalid_request', `${subject} requires an API key.`);
   return credential.apiKey;
 }
 
@@ -154,8 +154,7 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
 function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
   return new ChatOpenAI({
     model: entry.model,
-    // The key or the Microsoft token goes as the bearer; a function is asked on every request.
-    apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, `Model entry "${entry.id}"`),
+    apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
     configuration: {
       baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}`,
       maxRetries: 2,
@@ -303,7 +302,7 @@ interface Offering {
  * picker chose, else the entry's `effort`.
  * @throws `ModelPortError` `invalid_request` when the level is not one the entry offers.
  */
-export function createNamedChat(entry: NamedModelEntry, credential: Credential, level?: string): ProviderChat {
+function createNamedChat(entry: NamedModelEntry, credential: Credential, level?: string): ProviderChat {
   const effort = level ?? entry.effort;
   if (effort !== undefined && !effortLevels(entry).includes(effort)) {
     throw new ModelPortError('invalid_request', `Thinking level "${effort}" is not offered for model entry "${entry.id}".`);

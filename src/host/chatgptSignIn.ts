@@ -23,7 +23,7 @@ const TOKEN_URL = `${ISSUER}/api/accounts/oauth/token`;
  * Inference: OpenID discovery names the JWKS that signs the id token; the docs do not name its URL.
  */
 const DISCOVERY_URL = `${ISSUER}/.well-known/openid-configuration`;
-export const CHATGPT_API_BASE = 'https://api.openai.com/v1';
+const CHATGPT_API_BASE = 'https://api.openai.com/v1';
 const BOOTSTRAP_CLIENT_ID = 'dynamic_agent_client';
 const SCOPE = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
 const INFERENCE_SCOPE = 'chatgpt.tokens.use.direct';
@@ -44,10 +44,10 @@ const TERMINAL_REFRESH_ERRORS = new Set([
   'invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused',
 ]);
 
-export const CHATGPT_SIGN_IN_REQUIRED = 'Your ChatGPT sign-in is no longer valid. Run "Data Lineage: Update AI Model Key" to sign in again.';
+const CHATGPT_SIGN_IN_REQUIRED = 'Your ChatGPT sign-in is no longer valid. Run "Data Lineage: Update AI Model Key" to sign in again.';
 
 /** A sign-in that failed or was cancelled; the message is safe to show. */
-export class SignInError extends Error {
+class SignInError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SignInError';

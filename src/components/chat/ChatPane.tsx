@@ -170,6 +170,7 @@ export function ComposerControls() {
     >
       <div className="flex min-w-0 flex-wrap items-center">
         <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" />
+        <ModelSelector.Effort className="min-w-0 flex-wrap justify-start gap-1 border-t-0 px-2.5 py-0 [&_[role=radiogroup]]:flex-wrap" />
       </div>
       <ModelSelector.Content>
         <ModelSelector.List>
@@ -183,7 +184,6 @@ export function ComposerControls() {
             </Fragment>
           ))}
         </ModelSelector.List>
-        <ModelSelector.Effort />
       </ModelSelector.Content>
     </ModelSelector.Root>
   );
