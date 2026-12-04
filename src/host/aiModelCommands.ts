@@ -100,11 +100,21 @@ const positiveInteger = (what: string) => (value: string): string | undefined =>
 /** The lane an existing entry belongs to. */
 const laneOf = (entry: ModelEntry): Lane => entry.provider ?? 'openai-compatible';
 
-/** Runs `task` under a cancellable progress notification; cancelling aborts the task's signal. */
-function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => Promise<T>): Thenable<T> {
-  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (_progress, token) => {
+/**
+ * A browser sign-in reports nothing back while the browser shows an error page, so its progress
+ * says where to finish and how to stop.
+ */
+const SIGN_IN_PROGRESS = 'Finish in the browser. If it shows an error, press Cancel and try again.';
+
+/**
+ * Runs `task` under a cancellable progress notification, showing `message` under the title;
+ * cancelling aborts the task's signal.
+ */
+function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => Promise<T>, message?: string): Thenable<T> {
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, token) => {
     const abort = new AbortController();
     token.onCancellationRequested(() => abort.abort());
+    progress.report({ message });
     return task(abort.signal);
   });
 }
@@ -268,7 +278,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       applies: () => adding && state.auth === 'sign-in' && !state.signedIn,
       run: async () => {
         try {
-          const who = await withCancellableProgress(`Signing in with ${ACCOUNT_NAMES[account()!]}…`, (signal) => signIn.signIn(account()!, signal));
+          const who = await withCancellableProgress(`Signing in with ${ACCOUNT_NAMES[account()!]}…`, (signal) => signIn.signInOrReuse(account()!, signal), SIGN_IN_PROGRESS);
           state.signedIn = true;
           void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
           return 'next';
@@ -466,7 +476,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
       const account = isNamedEntry(target) && target.auth === 'sign-in' ? signInAccountOf(target.provider) : undefined;
       if (account) {
         try {
-          const who = await withCancellableProgress(`Signing in for ${target.name}…`, (signal) => modelSignIn(context.secrets, logger).signIn(account, signal));
+          const who = await withCancellableProgress(`Signing in for ${target.name}…`, (signal) => modelSignIn(context.secrets, logger).signIn(account, signal), SIGN_IN_PROGRESS);
           void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
           return true;
         } catch (err) {

@@ -53,7 +53,7 @@ describe('chat frames to the webview', () => {
 
   it('requires a known group on every picker model', () => {
     const state = (model: object) => ({ type: 'chat.state', models: [model], selectedModelId: 'a', busy: false, followups: [] });
-    for (const group of ['copilot', 'vscode-byok', 'provider', 'api-key']) {
+    for (const group of ['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key']) {
       expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group })).success).toBe(true);
     }
     expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A' })).success).toBe(false);

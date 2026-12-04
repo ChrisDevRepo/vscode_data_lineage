@@ -57,11 +57,12 @@ export type TurnEvent = z.infer<typeof TurnEventSchema>;
 
 /**
  * Where a picker model comes from: GitHub Copilot (vendor `copilot` on `vscode.lm`), another
- * `vscode.lm` provider VS Code manages (BYOK), an `ai.models` entry of a named provider (Azure AI
- * Foundry, OpenAI, Anthropic), or any other `ai.models` OpenAI-compatible entry (`api-key`). The
- * array is the picker's group order, top to bottom.
+ * `vscode.lm` provider VS Code manages (BYOK), an `ai.models` entry of one named provider (Azure AI
+ * Foundry; an OpenAI entry that signs in with ChatGPT, else with a key; Anthropic), or any other
+ * `ai.models` OpenAI-compatible entry (`api-key`). The array is the picker's group order, top to
+ * bottom.
  */
-export const CHAT_MODEL_GROUPS = ['copilot', 'vscode-byok', 'provider', 'api-key'] as const;
+export const CHAT_MODEL_GROUPS = ['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key'] as const;
 const ChatModelGroupSchema = z.enum(CHAT_MODEL_GROUPS);
 export type ChatModelGroup = z.infer<typeof ChatModelGroupSchema>;
 

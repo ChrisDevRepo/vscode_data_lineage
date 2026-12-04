@@ -93,13 +93,18 @@ export function modelsMissing(state: ChatState): boolean {
   return state.ready && state.models.length === 0;
 }
 
-/** Each group's heading; VS Code manages the models of the first two, the other two are ours. */
+/** Each group's heading; VS Code manages the models of the first two, the others are ours. */
 const GROUP_HEADINGS: Record<ChatModelGroup, string> = {
   copilot: 'GitHub Copilot',
   'vscode-byok': 'VS Code BYOK',
-  provider: 'Azure AI Foundry, OpenAI, Anthropic',
+  azure: 'Azure AI Foundry',
+  chatgpt: 'ChatGPT',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
   'api-key': 'Other endpoints',
 };
+/** The groups whose models VS Code manages. */
+const VSCODE_GROUPS: ReadonlySet<ChatModelGroup> = new Set(['copilot', 'vscode-byok']);
 /** The picker's groups in display order, the order the host sorts its list in. */
 const MODEL_GROUPS = CHAT_MODEL_GROUPS.map((id) => ({ id, heading: GROUP_HEADINGS[id] }));
 
@@ -111,8 +116,8 @@ function ManageRows({ group }: { group: ChatModelGroup }) {
   const { actions } = useChatContext();
   const { setOpen } = useModelSelectorContext();
   const run = (command: 'manage' | 'manage-vscode') => { setOpen(false); actions.modelCommand(command); };
-  if (group === 'provider' || group === 'api-key') {
-    return <CommandItem value="manage-models" onSelect={() => run('manage')}>Manage models…</CommandItem>;
+  if (!VSCODE_GROUPS.has(group)) {
+    return <CommandItem value={`manage-models-${group}`} onSelect={() => run('manage')}>Manage models…</CommandItem>;
   }
   return (
     <>

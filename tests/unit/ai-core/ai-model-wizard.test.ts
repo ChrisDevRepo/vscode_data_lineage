@@ -42,7 +42,7 @@ vi.mock('vscode', async (importActual) => ({
     showWarningMessage: vi.fn(),
     showErrorMessage: (message: string) => { host.errors.push(message); },
     withProgress: async (_options: unknown, task: (progress: unknown, token: { isCancellationRequested: boolean; onCancellationRequested: () => { dispose: () => void } }) => unknown) =>
-      task({}, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => {} }) }),
+      task({ report: () => {} }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => {} }) }),
   },
   workspace: { getConfiguration: () => ({ get: (key?: string) => (key === 'models' ? host.models : undefined), update: async (_key: string, value: unknown[]) => { host.models = value; } }) },
   ConfigurationTarget: { Global: 1 },

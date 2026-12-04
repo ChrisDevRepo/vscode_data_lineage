@@ -49,6 +49,20 @@ export class ModelSignIn {
   }
 
   /**
+   * Signs in like {@link signIn} unless the account already holds a valid session, which is reused:
+   * a stored ChatGPT sign-in, or the Microsoft session VS Code's account prompt returns.
+   * @returns The account name to show, when known.
+   * @throws {@link SignInError} when the user cancels or the sign-in fails; `ModelPortError`
+   * `provider_error` when a due refresh of the stored ChatGPT sign-in fails.
+   */
+  async signInOrReuse(account: SignInAccount, signal: AbortSignal): Promise<string | undefined> {
+    const stored = account === 'chatgpt' ? await this.chatgpt.storedSession() : undefined;
+    if (!stored) return this.signIn(account, signal);
+    this.logger.info('ChatGPT sign-in reused');
+    return stored.email;
+  }
+
+  /**
    * Signs ChatGPT out. A Microsoft session belongs to VS Code's account list, which the user
    * manages there.
    */

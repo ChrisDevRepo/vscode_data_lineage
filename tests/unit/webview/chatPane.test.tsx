@@ -198,7 +198,7 @@ describe('follow-up suggestions', () => {
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.cancel', turnId: 's:r1' });
     });
 
-    it('groups the picker by source; the VS Code groups have Manage models disabled and a Manage in VS Code row, the API key group keeps Manage models', async () => {
+    it('groups the picker by source; one heading per named provider; the VS Code groups have Manage models disabled and a Manage in VS Code row, our groups keep Manage models', async () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
       (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => undefined;
       const postMessage = vi.fn();
@@ -210,8 +210,8 @@ describe('follow-up suggestions', () => {
       act(() => {
         window.dispatchEvent(new MessageEvent('message', { data: {
           protocolVersion: BRIDGE_PROTOCOL_VERSION, type: 'chat.state', models: [
-            { id: 'mine', name: 'Mine', group: 'api-key' },
-            { id: 'claude', name: 'Claude', group: 'provider' },
+            { id: 'mine', name: 'Mine', group: 'api-key' }, { id: 'claude', name: 'Claude', group: 'anthropic' }, { id: 'gpt', name: 'GPT', group: 'openai' },
+            { id: 'plan', name: 'Plan', group: 'chatgpt' }, { id: 'dep', name: 'Dep', group: 'azure' },
             { id: 'lm:other/b', name: 'Byok', group: 'vscode-byok' },
             { id: 'lm:copilot/a', name: 'Auto', group: 'copilot' },
           ], selectedModelId: 'lm:copilot/a', busy: false, followups: [],
@@ -219,13 +219,12 @@ describe('follow-up suggestions', () => {
       });
       await act(async () => { host?.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
       const groups = [...document.querySelectorAll('[data-slot="model-selector-group"]')];
-      expect(groups.map((group) => group.getAttribute('data-group'))).toEqual(['copilot', 'vscode-byok', 'provider', 'api-key']);
-      expect(groups.map((group) => group.querySelector('[cmdk-group-heading]')?.textContent)).toEqual(['GitHub Copilot', 'VS Code BYOK', 'Azure AI Foundry, OpenAI, Anthropic', 'Other endpoints']);
+      expect(groups.map((group) => group.getAttribute('data-group'))).toEqual(['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key']);
+      expect(groups.map((group) => group.querySelector('[cmdk-group-heading]')?.textContent)).toEqual(['GitHub Copilot', 'VS Code BYOK', 'Azure AI Foundry', 'ChatGPT', 'OpenAI', 'Anthropic', 'Other endpoints']);
       const rows = (group: Element) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].map((row) => [row.textContent, row.getAttribute('aria-disabled')]);
       expect(rows(groups[0])).toEqual([['Auto', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
       expect(rows(groups[1])).toEqual([['Byok', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
-      expect(rows(groups[2])).toEqual([['Claude', 'false'], ['Manage models…', 'false']]);
-      expect(rows(groups[3])).toEqual([['Mine', 'false'], ['Manage models…', 'false']]);
+      expect(groups.slice(2).map(rows)).toEqual(['Dep', 'Plan', 'GPT', 'Claude', 'Mine'].map((name) => [[name, 'false'], ['Manage models…', 'false']]));
 
       const row = (group: Element, text: string) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].find((item) => item.textContent === text);
       await act(async () => { row(groups[0], 'Manage models…')?.click(); });

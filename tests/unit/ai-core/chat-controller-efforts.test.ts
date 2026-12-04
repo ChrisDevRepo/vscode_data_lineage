@@ -54,7 +54,7 @@ describe('thinking level of a named entry', () => {
   it("offers the entry's levels and its own level, the provider's documented levels without efforts, and none for a generic entry", async () => {
     const { state } = setup([AZURE, CLAUDE, GENERIC]);
     const shown = await state();
-    expect(byId(shown, 'cl')).toMatchObject({ group: 'provider', efforts: ['low', 'high'], effort: 'low' });
+    expect(byId(shown, 'cl')).toMatchObject({ group: 'anthropic', efforts: ['low', 'high'], effort: 'low' });
     const azure = byId(shown, 'az') as { efforts?: string[]; effort?: string };
     expect(azure.efforts).toEqual(['low', 'medium', 'high']);
     expect(azure.effort).toBeUndefined();
