@@ -93,7 +93,7 @@ describe('no configured model', () => {
 describe('thinking-level switch', () => {
   const named: ChatState = {
     ...initialChatState, ready: true, provider: 'api-key', selectedModelId: 'az',
-    models: [{ id: 'az', name: 'Azure AI Foundry deployment', group: 'provider', efforts: ['low', 'high'], effort: 'low' }, { id: 'gen', name: 'Generic', group: 'api-key' }],
+    models: [{ id: 'az', name: 'Azure AI Foundry deployment', group: 'azure', efforts: ['low', 'high'], effort: 'low' }, { id: 'gen', name: 'Generic', group: 'api-key' }],
   };
 
   it('offers the selected Azure deployment’s thinking levels beside the closed model picker', async () => {
