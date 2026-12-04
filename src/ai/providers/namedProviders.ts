@@ -147,6 +147,10 @@ function createAzure(entry: NamedModelEntry, credential: Credential, effort: str
     azureOpenAIEndpoint: withoutTrailingSlash(entry.url ?? ''),
     azureOpenAIApiVersion: AZURE_API_VERSION,
     ...(credential.kind === 'token' ? { azureADTokenProvider: credential.getToken } : { azureOpenAIApiKey: apiKeyOf(credential, `Model entry "${entry.id}"`) }),
+    // Responses: Azure's Chat Completions route refuses function tools with a reasoning effort.
+    useResponsesApi: true,
+    // The Responses API makes a function tool strict unless told otherwise.
+    supportsStrictToolCalling: false,
     maxTokens: entry.maxOutputTokens,
     streaming: true,
     maxRetries: 2,
@@ -244,7 +248,7 @@ async function listOpenAi(credential: Credential, url: string | undefined, signa
 /** The named providers, keyed by the entry's `provider`. */
 export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> = {
   azure: {
-    api: `AzureChatOpenAI/chat-completions/${AZURE_API_VERSION}`,
+    api: `AzureChatOpenAI/responses/${AZURE_API_VERSION}`,
     create: createAzure,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     forcedToolChoiceWithEffort: true,
