@@ -1,6 +1,7 @@
 /** The Add / Edit AI Model wizard: the lanes, step numbering, what each lane asks, sign-in, and the saved key Edit keeps or deletes. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerAiModelCommands } from '../../../src/host/aiModelCommands';
+import { ModelSignIn } from '../../../src/host/modelSignIn';
 import { Logger } from '../../../src/utils/log';
 
 const host = vi.hoisted(() => ({
@@ -42,7 +43,7 @@ vi.mock('vscode', async (importActual) => ({
     showWarningMessage: vi.fn(),
     showErrorMessage: (message: string) => { host.errors.push(message); },
     withProgress: async (_options: unknown, task: (progress: unknown, token: { isCancellationRequested: boolean; onCancellationRequested: () => { dispose: () => void } }) => unknown) =>
-      task({}, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => {} }) }),
+      task({ report: () => {} }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => {} }) }),
   },
   workspace: { getConfiguration: () => ({ get: (key?: string) => (key === 'models' ? host.models : undefined), update: async (_key: string, value: unknown[]) => { host.models = value; } }) },
   ConfigurationTarget: { Global: 1 },
@@ -64,6 +65,7 @@ beforeEach(() => {
   host.errors = [];
   host.port = undefined;
   host.getSession.mockReset();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -103,25 +105,26 @@ describe('Add AI Model', () => {
     expect(secrets.store).toHaveBeenCalledWith('dataLineageViz.ai.apiKey.claude-x', 'sk-ant-test');
   });
 
-  it('Azure with Microsoft sign-in signs in, asks the deployment name and stores no key', async () => {
+  it('Azure AI Foundry asks for an API key, then the deployment name', async () => {
     const { secrets, run } = register();
-    host.getSession.mockResolvedValue({ accessToken: 'entra-token', account: { id: 'oid.tid', label: 'user@example.com' } });
     host.port = passingPort();
-    host.picks = [lane('azure'), choose('auth', 'sign-in')];
-    host.inputs = [() => 'https://res.openai.azure.com', () => 'my-deployment', keep, () => '128000', () => '16000'];
+    host.picks = [lane('azure')];
+    host.inputs = [() => 'https://res.openai.azure.com', ({ password }) => {
+      expect(password).toBe(true);
+      return 'dummy-key';
+    }, () => 'my-deployment', keep, () => '128000', () => '16000'];
     expect(await run('dataLineageViz.addAiModel')).toBe('my-deployment');
-    expect(host.getSession).toHaveBeenCalledWith('microsoft', ['https://cognitiveservices.azure.com/.default'], { createIfNone: true });
-    expect(host.models).toEqual([{ id: 'my-deployment', name: 'my-deployment', provider: 'azure', model: 'my-deployment', url: 'https://res.openai.azure.com', auth: 'sign-in', maxInputTokens: 128000, maxOutputTokens: 16000 }]);
-    expect(secrets.store).not.toHaveBeenCalled();
+    expect(host.getSession).not.toHaveBeenCalled();
+    expect(host.models).toEqual([{ id: 'my-deployment', name: 'my-deployment', provider: 'azure', model: 'my-deployment', url: 'https://res.openai.azure.com', maxInputTokens: 128000, maxOutputTokens: 16000 }]);
+    expect(secrets.store).toHaveBeenCalledWith('dataLineageViz.ai.apiKey.my-deployment', 'dummy-key');
   });
 
   it('a failed sign-in is reported and returns to the connection choice, saving nothing', async () => {
     const { run } = register();
-    host.getSession.mockRejectedValue(new Error('User did not consent'));
-    host.picks = [lane('azure'), choose('auth', 'sign-in'), () => undefined];
-    host.inputs = [() => 'https://res.openai.azure.com'];
+    vi.spyOn(ModelSignIn.prototype, 'signIn').mockRejectedValue(new Error('User did not consent'));
+    host.picks = [lane('openai'), choose('auth', 'sign-in'), () => undefined];
     expect(await run('dataLineageViz.addAiModel')).toBeUndefined();
-    expect(host.errors).toEqual(['Microsoft sign-in did not complete: User did not consent']);
+    expect(host.errors).toEqual(['User did not consent']);
     expect(host.models).toEqual([]);
   });
 

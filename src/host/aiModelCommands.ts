@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
 import {
   apiKeySecretName, baseUrlFault, isNamedEntry, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseAiProviderMode, parseModelEntries, providerLabel, signInAccountOf,
-  type ModelEntry, type NamedModelEntry, type NamedProviderId, type SignInAccount,
+  type ModelEntry, type NamedModelEntry, type NamedProviderId,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
 import { NAMED_PROVIDERS, type Credential, type ListedModel } from '../ai/providers/namedProviders';
@@ -44,14 +44,10 @@ const TEST_PROMPT = 'Reply with the single word OK.';
 type NamedLane = NamedProviderId;
 type Lane = NamedLane | 'openai-compatible';
 
-/** What the user signs in with, in the words of the sign-in step. */
-const ACCOUNT_NAMES: Readonly<Record<SignInAccount, string>> = { microsoft: 'Microsoft', chatgpt: 'ChatGPT' };
-
 const LANES: readonly (vscode.QuickPickItem & { lane: Lane })[] = [
-  ...NAMED_PROVIDER_IDS.map((lane) => {
-    const account = signInAccountOf(lane);
-    return { lane, label: providerLabel(lane), description: account ? `Sign in with ${ACCOUNT_NAMES[account]} or API key` : 'API key' };
-  }),
+  ...NAMED_PROVIDER_IDS.map((lane) => ({
+    lane, label: providerLabel(lane), description: signInAccountOf(lane) ? 'Sign in with ChatGPT or API key' : 'API key',
+  })),
   { lane: 'openai-compatible', label: 'Other OpenAI-compatible', description: 'Any endpoint you give a base URL, such as a local server' },
 ];
 
@@ -100,11 +96,21 @@ const positiveInteger = (what: string) => (value: string): string | undefined =>
 /** The lane an existing entry belongs to. */
 const laneOf = (entry: ModelEntry): Lane => entry.provider ?? 'openai-compatible';
 
-/** Runs `task` under a cancellable progress notification; cancelling aborts the task's signal. */
-function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => Promise<T>): Thenable<T> {
-  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (_progress, token) => {
+/**
+ * A browser sign-in reports nothing back while the browser shows an error page, so its progress
+ * says where to finish and how to stop.
+ */
+const SIGN_IN_PROGRESS = 'Finish in the browser. If it shows an error, press Cancel and try again.';
+
+/**
+ * Runs `task` under a cancellable progress notification, showing `message` under the title;
+ * cancelling aborts the task's signal.
+ */
+function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => Promise<T>, message?: string): Thenable<T> {
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, token) => {
     const abort = new AbortController();
     token.onCancellationRequested(() => abort.abort());
+    progress.report({ message });
     return task(abort.signal);
   });
 }
@@ -155,8 +161,7 @@ function profileLimits(lane: NamedLane, model: string, url: string): Pick<Listed
 async function loadListing(state: WizardState, signIn: ModelSignIn, logger: Logger): Promise<readonly ListedModel[] | undefined> {
   const { lane } = state;
   if (lane === 'openai-compatible') return undefined;
-  const account = signInAccountOf(lane);
-  const credential: Credential = state.auth === 'sign-in' && account ? { kind: 'token', getToken: () => signIn.accountToken(account) } : { kind: 'api-key', apiKey: state.key! };
+  const credential: Credential = state.auth === 'sign-in' && signInAccountOf(lane) ? { kind: 'token', getToken: () => signIn.accessToken() } : { kind: 'api-key', apiKey: state.key! };
   try {
     const listed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Loading models…' }, async () => (
       NAMED_PROVIDERS[lane].listModels?.(credential, state.url || undefined, { debugLog: (message) => logger.debug(message), errorLog: (message) => logger.error(message, undefined) })
@@ -202,8 +207,6 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     : { lane: 'openai-compatible', url: '', model: '', name: '', auth: 'api-key', signedIn: false };
   const adding = existing === undefined;
   const generic = () => state.lane === 'openai-compatible';
-  /** The account the lane signs in with; `undefined` for a lane that takes a key only. */
-  const account = (): SignInAccount | undefined => (generic() ? undefined : signInAccountOf(state.lane as NamedLane));
   /** A named entry's model changed in Edit; a generic entry keeps its stored limits. */
   const modelChanged = () => existing !== undefined && !generic() && state.model !== existing.model;
 
@@ -249,10 +252,10 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       },
     },
     {
-      applies: () => adding && account() !== undefined,
+      applies: () => adding && state.lane !== 'openai-compatible' && signInAccountOf(state.lane) !== undefined,
       run: async (step, totalSteps) => {
         const items = [
-          { auth: 'sign-in' as const, label: `Sign in with ${ACCOUNT_NAMES[account()!]}`, description: 'No key to store' },
+          { auth: 'sign-in' as const, label: 'Sign in with ChatGPT', description: 'No key to store' },
           { auth: 'api-key' as const, label: 'API key', description: 'Stored in the VS Code secret store' },
         ];
         const answer = await askPick({ step, totalSteps, canGoBack: true, placeholder: 'How do you want to connect?', items, active: items.find((item) => item.auth === state.auth) });
@@ -268,7 +271,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       applies: () => adding && state.auth === 'sign-in' && !state.signedIn,
       run: async () => {
         try {
-          const who = await withCancellableProgress(`Signing in with ${ACCOUNT_NAMES[account()!]}…`, (signal) => signIn.signIn(account()!, signal));
+          const who = await withCancellableProgress('Signing in with ChatGPT…', (signal) => signIn.signInOrReuse(signal), SIGN_IN_PROGRESS);
           state.signedIn = true;
           void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
           return 'next';
@@ -463,10 +466,9 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
       }
       const target = await entryFromArg(arg, 'Select the model the key belongs to', logger);
       if (!target) return false;
-      const account = isNamedEntry(target) && target.auth === 'sign-in' ? signInAccountOf(target.provider) : undefined;
-      if (account) {
+      if (isNamedEntry(target) && target.auth === 'sign-in' && signInAccountOf(target.provider)) {
         try {
-          const who = await withCancellableProgress(`Signing in for ${target.name}…`, (signal) => modelSignIn(context.secrets, logger).signIn(account, signal));
+          const who = await withCancellableProgress(`Signing in for ${target.name}…`, (signal) => modelSignIn(context.secrets, logger).signIn(signal), SIGN_IN_PROGRESS);
           void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
           return true;
         } catch (err) {

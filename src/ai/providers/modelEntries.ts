@@ -21,15 +21,12 @@ export const NAMED_PROVIDER_IDS = ['azure', 'openai', 'anthropic'] as const;
 /** A provider with its own LangChain chat class. */
 export type NamedProviderId = (typeof NAMED_PROVIDER_IDS)[number];
 
-/** The account a sign-in token belongs to: a Microsoft (Entra) one, or a ChatGPT plan. */
-export type SignInAccount = 'microsoft' | 'chatgpt';
-
 /**
  * What the user sees and what signing in means, per named provider; `signIn` is absent where the
  * provider takes a key only. The provider table (`namedProviders.ts`) and the entry schema read it.
  */
-const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: SignInAccount }>> = {
-  azure: { label: 'Azure AI Foundry', signIn: 'microsoft' },
+const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: 'chatgpt' }>> = {
+  azure: { label: 'Azure AI Foundry' },
   openai: { label: 'OpenAI', signIn: 'chatgpt' },
   anthropic: { label: 'Anthropic' },
 };
@@ -40,13 +37,13 @@ export const providerLabel = (provider: NamedProviderId): string => NAMED_PROVID
 /**
  * The account the provider's `auth: sign-in` uses; `undefined` where the provider takes a key only.
  */
-export const signInAccountOf = (provider: NamedProviderId): SignInAccount | undefined => NAMED_PROVIDER_FACTS[provider].signIn;
+export const signInAccountOf = (provider: NamedProviderId): 'chatgpt' | undefined => NAMED_PROVIDER_FACTS[provider].signIn;
 
 /**
  * How a named entry signs in: with a key from SecretStorage, or with a token the host obtains
- * (Microsoft for `azure`, ChatGPT for `openai`).
+ * for a ChatGPT plan.
  */
-export const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
+const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
 
 /** Active AI transport modes: VS Code language models (`vscode.lm`) vs. direct OpenAI-compatible API keys. */
 export type AiProviderMode = 'vscode-lm' | 'api-key';
@@ -168,7 +165,7 @@ const NamedEntrySchema = z.strictObject({
   const fault = entry.url === undefined ? undefined : baseUrlFault(entry.url);
   if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
   if (entry.auth === 'sign-in' && !signInAccountOf(entry.provider)) {
-    ctx.addIssue({ code: 'custom', path: ['auth'], message: `auth sign-in is not available for ${entry.provider}` });
+    ctx.addIssue({ code: 'custom', path: ['auth'], message: `${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.` });
   }
   if (entry.effort !== undefined && entry.efforts && !entry.efforts.includes(entry.effort)) {
     ctx.addIssue({ code: 'custom', path: ['effort'], message: 'effort must be one of efforts' });

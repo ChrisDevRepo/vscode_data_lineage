@@ -93,31 +93,37 @@ export function modelsMissing(state: ChatState): boolean {
   return state.ready && state.models.length === 0;
 }
 
-/** Each group's heading; VS Code manages the models of the first two, the other two are ours. */
+/** Each group's heading; VS Code manages the models of the first two, the others are ours. */
 const GROUP_HEADINGS: Record<ChatModelGroup, string> = {
   copilot: 'GitHub Copilot',
   'vscode-byok': 'VS Code BYOK',
-  provider: 'Azure AI Foundry, OpenAI, Anthropic',
+  azure: 'Azure AI Foundry',
+  chatgpt: 'ChatGPT',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
   'api-key': 'Other endpoints',
 };
+/** The groups whose models VS Code manages. */
+const VSCODE_GROUPS: ReadonlySet<ChatModelGroup> = new Set(['copilot', 'vscode-byok']);
 /** The picker's groups in display order, the order the host sorts its list in. */
 const MODEL_GROUPS = CHAT_MODEL_GROUPS.map((id) => ({ id, heading: GROUP_HEADINGS[id] }));
 
-/**
- * A group's management rows. Our groups: open the host's Manage AI Models menu. A VS Code group:
- * "Manage models" is disabled and "Manage in VS Code" opens VS Code's language models editor.
- */
-function ManageRows({ group }: { group: ChatModelGroup }) {
+/** A model command row: it closes the picker and sends the command to the host. */
+function ManageRow({ value, command, label }: { value: string; command: 'manage' | 'manage-vscode'; label: string }) {
   const { actions } = useChatContext();
   const { setOpen } = useModelSelectorContext();
-  const run = (command: 'manage' | 'manage-vscode') => { setOpen(false); actions.modelCommand(command); };
-  if (group === 'provider' || group === 'api-key') {
-    return <CommandItem value="manage-models" onSelect={() => run('manage')}>Manage models…</CommandItem>;
-  }
+  return <CommandItem value={value} onSelect={() => { setOpen(false); actions.modelCommand(command); }}>{label}</CommandItem>;
+}
+
+/**
+ * A VS Code group's management rows: "Manage models" is disabled and "Manage in VS Code" opens
+ * VS Code's language models editor. Our groups share one "Manage models" row at the list's end.
+ */
+function VsCodeManageRows({ group }: { group: ChatModelGroup }) {
   return (
     <>
       <CommandItem value={`manage-models-${group}`} disabled>Manage models…</CommandItem>
-      <CommandItem value={`manage-in-vscode-${group}`} onSelect={() => run('manage-vscode')}>Manage in VS Code</CommandItem>
+      <ManageRow value={`manage-in-vscode-${group}`} command="manage-vscode" label="Manage in VS Code" />
     </>
   );
 }
@@ -126,7 +132,7 @@ function ManageRows({ group }: { group: ChatModelGroup }) {
 const levelName = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
 
 /**
- * Model picker (grouped by source, with each group's manage rows) in the composer's action row.
+ * Model picker (grouped by source, with the manage rows) in the composer's action row.
  * A named provider's model offers a Thinking switch; another API key model's name carries its
  * `requestBody` thinking level in brackets. With no model configured, the notice and the Add
  * model button instead.
@@ -165,6 +171,7 @@ export function ComposerControls() {
     >
       <div className="flex min-w-0 flex-wrap items-center">
         <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" />
+        <ModelSelector.Effort className="min-w-0 flex-wrap justify-start gap-1 border-t-0 px-2.5 py-0 [&_[role=radiogroup]]:flex-wrap" />
       </div>
       <ModelSelector.Content>
         <ModelSelector.List>
@@ -173,12 +180,17 @@ export function ComposerControls() {
               {index > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={heading} data-group={id}>
                 {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} />)}
-                <ManageRows group={id} />
+                {VSCODE_GROUPS.has(id) && <VsCodeManageRows group={id} />}
               </ModelSelector.Group>
             </Fragment>
           ))}
+          {groups.some(({ id }) => !VSCODE_GROUPS.has(id)) && (
+            <>
+              <ModelSelector.Separator />
+              <ManageRow value="manage-models" command="manage" label="Manage models…" />
+            </>
+          )}
         </ModelSelector.List>
-        <ModelSelector.Effort />
       </ModelSelector.Content>
     </ModelSelector.Root>
   );

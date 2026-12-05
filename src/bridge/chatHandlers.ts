@@ -14,7 +14,9 @@ import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummar
 import { expandShowGraphPreviewPrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
-import { effortLevels, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, thinkingLevel, type AiProviderMode } from '../ai/providers/modelEntries';
+import {
+  effortLevels, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, signInAccountOf, thinkingLevel, type AiProviderMode, type ModelEntry,
+} from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LmModelInfo } from '../ai/providers/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
@@ -46,6 +48,15 @@ interface ModelChoice {
   readonly efforts?: readonly string[];
   /** The level the next turn uses: the user's pick for this model, else the entry's default. */
   readonly effort?: string;
+}
+
+/**
+ * The picker group of an `ai.models` entry: its named provider, an OpenAI entry that signs in under
+ * ChatGPT, any other entry under Other endpoints.
+ */
+function entryGroup(entry: ModelEntry): ChatModelGroup {
+  if (!isNamedEntry(entry)) return 'api-key';
+  return entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt' ? 'chatgpt' : entry.provider;
 }
 
 /** The chat surface: the docked pane of the graph webview. */
@@ -400,7 +411,7 @@ export class ChatController {
         return {
           id: entry.id,
           name: level ? `${entry.name} (${level})` : entry.name,
-          group: isNamedEntry(entry) ? 'provider' as const : 'api-key' as const,
+          group: entryGroup(entry),
           maxInputTokens: entry.maxInputTokens,
           ...(efforts.length > 0 ? { efforts, ...(effort !== undefined ? { effort } : {}) } : {}),
         };

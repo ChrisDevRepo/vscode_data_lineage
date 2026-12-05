@@ -7,7 +7,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatContext } from '../../../src/components/chat/ChatContext';
 import ChatPane, { ComposerControls, modelsMissing, toContent, toThreadMessage } from '../../../src/components/chat/ChatPane';
 import { initialChatState, type ChatMessage, type ChatState } from '../../../src/components/chat/chatStore';
@@ -92,28 +92,23 @@ describe('no configured model', () => {
 
 describe('thinking-level switch', () => {
   const named: ChatState = {
-    ...initialChatState, ready: true, provider: 'api-key', selectedModelId: 'cl',
-    models: [{ id: 'cl', name: 'Claude', group: 'api-key', efforts: ['low', 'high'], effort: 'low' }, { id: 'gen', name: 'Generic', group: 'api-key' }],
+    ...initialChatState, ready: true, provider: 'api-key', selectedModelId: 'az',
+    models: [{ id: 'az', name: 'Azure AI Foundry deployment', group: 'azure', efforts: ['low', 'high'], effort: 'low' }, { id: 'gen', name: 'Generic', group: 'api-key' }],
   };
 
-  beforeEach(() => {
-    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    Element.prototype.scrollIntoView = () => {};
-  });
-
-  it('offers the host levels of a named model, marks the level in use, and posts the one picked for that model', async () => {
+  it('offers the selected Azure deployment’s thinking levels beside the closed model picker', async () => {
     const selectEffort = vi.fn();
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     act(() => root.render(<ChatContext.Provider value={{ state: named, actions: { selectEffort } as unknown as ChatActions }}><ComposerControls /></ChatContext.Provider>));
-    await act(async () => { host.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-    const radios = [...document.querySelectorAll<HTMLElement>('[data-slot="model-selector-effort"] [role="radio"]')];
+    expect(host.querySelector('[data-slot="model-selector-trigger"]')?.getAttribute('aria-expanded')).toBe('false');
+    const radios = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="Thinking"] [role="radio"]')];
     expect(radios.map((radio) => `${radio.textContent}:${radio.getAttribute('aria-checked')}`)).toEqual(['Low:true', 'High:false']);
     await act(async () => { radios[1].click(); });
     act(() => root.unmount());
     host.remove();
-    expect(selectEffort).toHaveBeenCalledExactlyOnceWith('cl', 'high');
+    expect(selectEffort).toHaveBeenCalledExactlyOnceWith('az', 'high');
   });
 
   it('marks no level on a model that has none picked after a pick on the previous model', async () => {
@@ -124,21 +119,19 @@ describe('thinking-level switch', () => {
     const show = (state: ChatState) => act(() => root.render(<ChatContext.Provider value={{ state, actions: { selectEffort: vi.fn() } as unknown as ChatActions }}><ComposerControls /></ChatContext.Provider>));
     const checked = () => [...document.querySelectorAll('[data-slot="model-selector-effort"] [role="radio"]')].map((radio) => radio.getAttribute('aria-checked'));
     show(two);
-    await act(async () => { host.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-    await act(async () => { document.querySelectorAll<HTMLElement>('[data-slot="model-selector-effort"] [role="radio"]')[1].click(); });
+    await act(async () => { host.querySelectorAll<HTMLElement>('[data-slot="model-selector-effort"] [role="radio"]')[1].click(); });
     show({ ...two, selectedModelId: 'b' });
     expect(checked()).toEqual(['false', 'false']);
     act(() => root.unmount());
     host.remove();
   });
 
-  it('shows no switch for a model without levels', async () => {
+  it('shows no switch for a model without levels', () => {
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);
     act(() => root.render(<ChatContext.Provider value={{ state: { ...named, selectedModelId: 'gen' }, actions: {} as ChatActions }}><ComposerControls /></ChatContext.Provider>));
-    await act(async () => { host.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-    expect(document.querySelector('[data-slot="model-selector-effort"]')).toBeNull();
+    expect(host.querySelector('[data-slot="model-selector-effort"]')).toBeNull();
     act(() => root.unmount());
     host.remove();
   });
@@ -188,6 +181,7 @@ describe('follow-up suggestions', () => {
       post({ type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] });
       post({ type: 'chat.state', models: [{ id: 'm', name: 'M', group: 'api-key' }], selectedModelId: 'm', busy: false, followups: [{ label: 'Go', prompt: 'Go on' }] });
       expect(stop()).toBeNull();
+      expect(host.querySelector('[aria-label="Add Attachment"], input[type="file"], .aui-composer-attachments')).toBeNull();
       // A send before the host reports its turn offers no Stop that could only be dropped.
       await act(async () => { [...(host?.querySelectorAll('button') ?? [])].find((el) => el.textContent === 'Go')?.click(); });
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.send', text: 'Go on' });
@@ -198,7 +192,7 @@ describe('follow-up suggestions', () => {
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.cancel', turnId: 's:r1' });
     });
 
-    it('groups the picker by source; the VS Code groups have Manage models disabled and a Manage in VS Code row, the API key group keeps Manage models', async () => {
+    it('groups the picker by source; one heading per named provider; the VS Code groups have Manage models disabled and a Manage in VS Code row, our groups share one Manage models row at the end', async () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
       (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => undefined;
       const postMessage = vi.fn();
@@ -210,8 +204,8 @@ describe('follow-up suggestions', () => {
       act(() => {
         window.dispatchEvent(new MessageEvent('message', { data: {
           protocolVersion: BRIDGE_PROTOCOL_VERSION, type: 'chat.state', models: [
-            { id: 'mine', name: 'Mine', group: 'api-key' },
-            { id: 'claude', name: 'Claude', group: 'provider' },
+            { id: 'mine', name: 'Mine', group: 'api-key' }, { id: 'claude', name: 'Claude', group: 'anthropic' }, { id: 'gpt', name: 'GPT', group: 'openai' },
+            { id: 'plan', name: 'Plan', group: 'chatgpt' }, { id: 'dep', name: 'Dep', group: 'azure' },
             { id: 'lm:other/b', name: 'Byok', group: 'vscode-byok' },
             { id: 'lm:copilot/a', name: 'Auto', group: 'copilot' },
           ], selectedModelId: 'lm:copilot/a', busy: false, followups: [],
@@ -219,13 +213,15 @@ describe('follow-up suggestions', () => {
       });
       await act(async () => { host?.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
       const groups = [...document.querySelectorAll('[data-slot="model-selector-group"]')];
-      expect(groups.map((group) => group.getAttribute('data-group'))).toEqual(['copilot', 'vscode-byok', 'provider', 'api-key']);
-      expect(groups.map((group) => group.querySelector('[cmdk-group-heading]')?.textContent)).toEqual(['GitHub Copilot', 'VS Code BYOK', 'Azure AI Foundry, OpenAI, Anthropic', 'Other endpoints']);
+      expect(groups.map((group) => group.getAttribute('data-group'))).toEqual(['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key']);
+      expect(groups.map((group) => group.querySelector('[cmdk-group-heading]')?.textContent)).toEqual(['GitHub Copilot', 'VS Code BYOK', 'Azure AI Foundry', 'ChatGPT', 'OpenAI', 'Anthropic', 'Other endpoints']);
       const rows = (group: Element) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].map((row) => [row.textContent, row.getAttribute('aria-disabled')]);
       expect(rows(groups[0])).toEqual([['Auto', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
       expect(rows(groups[1])).toEqual([['Byok', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
-      expect(rows(groups[2])).toEqual([['Claude', 'false'], ['Manage models…', 'false']]);
-      expect(rows(groups[3])).toEqual([['Mine', 'false'], ['Manage models…', 'false']]);
+      expect(groups.slice(2).map(rows)).toEqual(['Dep', 'Plan', 'GPT', 'Claude', 'Mine'].map((name) => [[name, 'false']]));
+      const own = () => [...document.querySelectorAll<HTMLElement>('[cmdk-item]')].filter((item) => item.textContent === 'Manage models…' && item.getAttribute('aria-disabled') === 'false');
+      expect(own()).toHaveLength(1);
+      expect([...document.querySelectorAll('[cmdk-item]')].at(-1)).toBe(own()[0]);
 
       const row = (group: Element, text: string) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].find((item) => item.textContent === text);
       await act(async () => { row(groups[0], 'Manage models…')?.click(); });
@@ -233,7 +229,7 @@ describe('follow-up suggestions', () => {
       await act(async () => { row(groups[0], 'Manage in VS Code')?.click(); });
       expect(postMessage).toHaveBeenLastCalledWith({ type: 'chat.modelCommand', command: 'manage-vscode' });
       await act(async () => { host?.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });
-      await act(async () => { row(document.querySelector('[data-group="api-key"]')!, 'Manage models…')?.click(); });
+      await act(async () => { own()[0].click(); });
       expect(postMessage).toHaveBeenLastCalledWith({ type: 'chat.modelCommand', command: 'manage' });
     });
   });

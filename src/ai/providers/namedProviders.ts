@@ -17,7 +17,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
-import type { BaseMessage } from '@langchain/core/messages';
+import { ChatMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
+import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
 import {
   ProviderModelPort,
@@ -29,7 +30,6 @@ import {
 } from '../model/providerModelPort';
 import { effortLevels, signInAccountOf, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { isContentFilter, ownProviderState } from './openAiTransport';
-import { isRecord } from '../../utils/isRecord';
 
 /**
  * What an entry authenticates with: a key, or a token the host obtains and renews (asked per
@@ -83,7 +83,7 @@ export interface NamedProvider {
 }
 
 /** What a listing reports to: the caller's cancellation and the two logs. */
-export interface ListOptions {
+interface ListOptions {
   readonly signal?: AbortSignal;
   /** The model count; never a key or an address. */
   readonly debugLog?: (message: string) => void;
@@ -107,7 +107,7 @@ type AnthropicEffort = NonNullable<NonNullable<ChatAnthropicInput['outputConfig'
 
 /** The credential's key; a provider that takes no sign-in token never receives one. */
 function apiKeyOf(credential: Credential, subject: string): string {
-  if (credential.kind !== 'api-key') throw new ModelPortError('invalid_request', `${subject} signs in with a key.`);
+  if (credential.kind !== 'api-key') throw new ModelPortError('invalid_request', `${subject} requires an API key.`);
   return credential.apiKey;
 }
 
@@ -116,6 +116,14 @@ const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
 
 /** Whether the entry signs in with a ChatGPT plan, whose requests follow the plan-usage rules. */
 const isChatGptSignIn = (entry: NamedModelEntry) => entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt';
+
+/**
+ * ChatGPT plan usage rejects a `system` input item and takes the system text as a developer
+ * message; `ChatOpenAI` sends `developer` only for model names it reads as reasoning models.
+ */
+const asDeveloperMessage = (message: BaseMessage): BaseMessage => (
+  SystemMessage.isInstance(message) ? new ChatMessage({ role: 'developer', content: message.content }) : message
+);
 
 function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
   const signedIn = isChatGptSignIn(entry);
@@ -146,8 +154,7 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
 function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
   return new ChatOpenAI({
     model: entry.model,
-    // The key or the Microsoft token goes as the bearer; a function is asked on every request.
-    apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, `Model entry "${entry.id}"`),
+    apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
     configuration: {
       baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}`,
       maxRetries: 2,
@@ -230,8 +237,16 @@ async function listAnthropic(credential: Credential, url: string | undefined, si
 }
 
 /**
- * OpenAI's list is ids only. With a ChatGPT sign-in token the list holds `slug` (what `model`
- * carries), `display_name` and a `visibility`, of which only `list` is offered.
+ * The model list a ChatGPT sign-in token gets from `/models`: a `models` array, not the API's
+ * `data` page. `slug` is what `model` carries; only `visibility: "list"` is offered.
+ */
+const ChatgptModelListSchema = z.object({
+  models: z.array(z.object({ slug: z.string(), display_name: z.string(), visibility: z.string() })),
+});
+
+/**
+ * OpenAI's list is ids only. An OpenAI token is a ChatGPT sign-in's, whose list has its own shape
+ * ({@link ChatgptModelListSchema}), in the server's order.
  */
 async function listOpenAi(credential: Credential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
   const client = new OpenAI({
@@ -240,15 +255,12 @@ async function listOpenAi(credential: Credential, url: string | undefined, signa
     organization: null,
     project: null,
   });
-  const models: ListedModel[] = [];
-  for await (const model of client.models.list({ signal })) {
-    const listed: unknown = model;
-    if (isRecord(listed) && typeof listed.slug === 'string') {
-      if (listed.visibility === 'list') models.push({ id: listed.slug, name: typeof listed.display_name === 'string' ? listed.display_name : listed.slug });
-    } else {
-      models.push({ id: model.id, name: model.id });
-    }
+  if (credential.kind === 'token') {
+    const { models } = ChatgptModelListSchema.parse(await client.get('/models', { signal }));
+    return models.filter((model) => model.visibility === 'list').map((model) => ({ id: model.slug, name: model.display_name }));
   }
+  const models: ListedModel[] = [];
+  for await (const model of client.models.list({ signal })) models.push({ id: model.id, name: model.id });
   return models;
 }
 
@@ -290,7 +302,7 @@ interface Offering {
  * picker chose, else the entry's `effort`.
  * @throws `ModelPortError` `invalid_request` when the level is not one the entry offers.
  */
-export function createNamedChat(entry: NamedModelEntry, credential: Credential, level?: string): ProviderChat {
+function createNamedChat(entry: NamedModelEntry, credential: Credential, level?: string): ProviderChat {
   const effort = level ?? entry.effort;
   if (effort !== undefined && !effortLevels(entry).includes(effort)) {
     throw new ModelPortError('invalid_request', `Thinking level "${effort}" is not offered for model entry "${entry.id}".`);
@@ -298,6 +310,7 @@ export function createNamedChat(entry: NamedModelEntry, credential: Credential, 
   const provider = NAMED_PROVIDERS[entry.provider];
   const chat: NamedChatModel = provider.create(entry, credential, effort);
   const offering: Offering = chat;
+  const chatgpt = isChatGptSignIn(entry);
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
@@ -314,7 +327,7 @@ export function createNamedChat(entry: NamedModelEntry, credential: Credential, 
         : tools.length > 0 && choice !== undefined ? offering.bindTools([...tools], { tool_choice: choice }) : chat;
       return {
         model,
-        messages: ownProviderState(messages, entry.id),
+        messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
         options: structured && choice !== undefined ? { tool_choice: choice } : {},
       };
     },
@@ -326,7 +339,7 @@ export function createNamedChat(entry: NamedModelEntry, credential: Credential, 
       // A vendor safety refusal ends the turn: resending the flagged text only repeats it.
       if (isContentFilter(metadata) || metadata?.finish_reason === 'refusal') throw new ModelPortError('blocked', 'Model declined to respond.');
     },
-    finish: isChatGptSignIn(entry)
+    finish: chatgpt
       ? (message) => {
         // Only `response.completed` ends a ChatGPT response; a failed, incomplete or cut stream
         // fails.

@@ -14,11 +14,11 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   model (Language Model API; a live model the chat lists, never an `ai.models` entry), which needs no
   key; a named provider in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`), spoken to through
   its own LangChain class (`ChatOpenAI` on the Responses API, for Azure on its v1 route, and `ChatAnthropic`) with
-  a picker-chosen thinking level; and any other OpenAI-compatible endpoint (Chat Completions or
+  a thinking level selected beside the model picker; and any other OpenAI-compatible endpoint (Chat Completions or
   Responses) whose entry settings go to the endpoint as written. A key is kept in VS Code secret
-  storage under the entry id, never in settings, logs or the webview. Sign-in replaces the key only
-  for Copilot (VS Code), Azure AI Foundry (Microsoft account, through VS Code's account) and OpenAI
-  (Sign in with ChatGPT); its tokens are kept in secret storage or by VS Code and never logged.
+  storage under the entry id, never in settings, logs or the webview. Azure AI Foundry and
+  Anthropic use keys. OpenAI also supports Sign in with ChatGPT and keeps its tokens in secret
+  storage. VS Code owns Copilot sign-in.
   Structured output is the forced synthetic tool on the VS Code and OpenAI-compatible lanes and
   LangChain's `withStructuredOutput` on the named providers.
 - AI code works on the loaded lineage model. It can read object and SQL
