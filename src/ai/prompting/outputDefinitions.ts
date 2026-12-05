@@ -106,7 +106,7 @@ export function applyOutputDefinitions(defs: Readonly<Record<string, OutputDefin
   return unknown;
 }
 
-/** Restores the built-in sentences and spec 05 sides. */
+/** Restores the built-in sentences and the column-transform sides. */
 export function resetOutputDefinitions(): void {
   for (const key of OUTPUT_DEFINITION_KEYS) text[key] = FALLBACK_TEXT[key];
   for (const name of COLUMN_TRANSFORM_CLASSES) sides[name] = FALLBACK_SIDES[name];
