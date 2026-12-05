@@ -8,12 +8,12 @@
 #   sections:     business_capture / technical_capture only, optional: the ordered bold labels the recipe
 #                 writes. Synthesis lists the active angle's labels where `general` says {{sections}}.
 #   example:      sample for you to read. Never sent to the AI.
-# Neither ignored field warns you. No `instruction:` or definition `text:` / `sides:` changed = nothing changed.
+# Output guidance comes from `instruction:`, `sections:`, and definition `text:`.
 #
 # report — the instruction keys below.
 # definitions — the block at the end of this file. Each key is marked shared, bb, or ct.
 #   text:   served where the code names that key.
-#   sides:  Direct or Indirect for a column class. The engine classifies from these.
+#   sides:  legacy metadata accepted for compatibility. The extension fixes each class's direction.
 # Routing, which tool, the JSON message, rejection and repair are not in this file.
 #
 # The three stages, and which blocks fire in each:

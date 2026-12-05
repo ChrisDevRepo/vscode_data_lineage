@@ -8,7 +8,6 @@
  * serves, so the overlay replaces the built-in sentence.
  */
 import { globalRegistry, type ZodType } from 'zod';
-import { applyColumnTransformSides, COLUMN_TRANSFORM_CLASSES, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 
 export const OUTPUT_DEFINITION_KEYS = [
   'evidence_grounding',
@@ -22,7 +21,6 @@ export type OutputDefinitionKey = typeof OUTPUT_DEFINITION_KEYS[number];
 
 export interface OutputDefinitionPatch {
   readonly text?: string;
-  readonly sides?: Readonly<Partial<Record<string, 'DIRECT' | 'INDIRECT'>>>;
 }
 
 const FALLBACK_TEXT: Readonly<Record<OutputDefinitionKey, string>> = {
@@ -42,17 +40,7 @@ const FALLBACK_TEXT: Readonly<Record<OutputDefinitionKey, string>> = {
     + '[] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope.',
 };
 
-/** Built-in sides: pass_through, compute and aggregate direct; combine and filter indirect. */
-const FALLBACK_SIDES: Readonly<Record<ColumnTransformClass, 'DIRECT' | 'INDIRECT'>> = {
-  pass_through: 'DIRECT',
-  compute: 'DIRECT',
-  aggregate: 'DIRECT',
-  combine: 'INDIRECT',
-  filter: 'INDIRECT',
-};
-
 const text: Record<OutputDefinitionKey, string> = { ...FALLBACK_TEXT };
-const sides: Record<ColumnTransformClass, 'DIRECT' | 'INDIRECT'> = { ...FALLBACK_SIDES };
 const described = new Map<OutputDefinitionKey, ZodType>();
 
 /** Bumped when served definition text changes, so a cached JSON Schema is rebuilt. */
@@ -64,7 +52,6 @@ function isKey(key: string): key is OutputDefinitionKey {
 
 function publish(): void {
   for (const [key, schema] of described) globalRegistry.add(schema, { description: text[key] });
-  applyColumnTransformSides(sides);
   outputDefinitionEpoch += 1;
 }
 
@@ -83,8 +70,8 @@ export function registerDefinitionSchema(key: OutputDefinitionKey, schema: ZodTy
 }
 
 /**
- * Applies definition `text` and column-class `sides` from a parsed template file. Unknown keys are
- * returned and not applied. A missing patch leaves the current sentence and side.
+ * Applies definition `text` from a parsed template file and returns unknown keys. A missing patch
+ * leaves the current sentence.
  */
 export function applyOutputDefinitions(defs: Readonly<Record<string, OutputDefinitionPatch>> | undefined): string[] {
   if (!defs) return [];
@@ -95,12 +82,6 @@ export function applyOutputDefinitions(defs: Readonly<Record<string, OutputDefin
       continue;
     }
     if (typeof patch.text === 'string') text[key] = patch.text.trim();
-    if (key === 'column_transform_classes' && patch.sides) {
-      for (const name of COLUMN_TRANSFORM_CLASSES) {
-        const side = patch.sides[name];
-        if (side === 'DIRECT' || side === 'INDIRECT') sides[name] = side;
-      }
-    }
   }
   publish();
   return unknown;
