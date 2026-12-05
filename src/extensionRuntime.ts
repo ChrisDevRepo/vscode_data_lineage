@@ -20,6 +20,7 @@ import { AiTraceWriter } from './ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './utils/migration';
 import { loadRules } from './engine/sqlBodyParser';
 import { DEFAULT_AI_ENABLED, parseAiOutputTemplatesYaml, parseParseRulesYaml, readAiOutputSections, readDeclaredNumericSetting, REQUIRED_AI_TEMPLATE_KEYS } from './configCore';
+import { applyOutputDefinitions, OUTPUT_DEFINITION_KEYS } from './ai/prompting/outputDefinitions';
 import { resolveWorkspacePath, persistAbsolutePath } from './utils/paths';
 import { ModelPickStore } from './bridge/modelPickStore';
 import { buildExtensionConfig } from './bridge/messageHandlers';
@@ -366,6 +367,9 @@ async function loadAiOutputTemplates(
       }
     }
     sections = readAiOutputSections(parsed).sections;
+    for (const key of applyOutputDefinitions(parsed.definitions)) {
+      logger.debug(`Skipped AI definition '${key}': built-in key is not one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
+    }
   } catch (err) {
     notifyErrorOnce(
       logger,
@@ -420,7 +424,8 @@ async function loadAiOutputTemplates(
     if (parsed && typeof parsed === 'object') {
       const required = new Set<string>(REQUIRED_AI_TEMPLATE_KEYS);
       for (const key of Object.keys(parsed)) {
-        if (key === 'schemaVersion') continue; // structural metadata, not a template key
+        // Structural metadata, not a template key.
+        if (key === 'schemaVersion' || key === 'definitions') continue;
         if (!required.has(key)) {
           logger.warn(`Skipped AI template '${key}': unknown key — must be one of ${REQUIRED_AI_TEMPLATE_KEYS.join(', ')}`);
         }
@@ -440,6 +445,9 @@ async function loadAiOutputTemplates(
       logger.warn(`Skipped AI template '${key}' sections: must be a non-empty list of section labels — keeping the built-in labels`);
     }
     sections = { ...sections, ...custom.sections };
+    for (const key of applyOutputDefinitions(parsed.definitions)) {
+      logger.warn(`Skipped AI definition '${key}': unknown key — must be one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
+    }
     await persistAbsolutePath('ai.outputTemplateFile', customPath, resolved);
     logger.info(`Applied AI templates: ${builtInKeys.length} loaded from built-in, ${overlaid.length} overlaid from custom (${overlaid.join(', ') || 'none'})`);
   } catch (err) {

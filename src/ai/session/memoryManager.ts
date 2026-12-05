@@ -71,8 +71,6 @@ export interface DetailSlot {
    * `short_term_memory`.
    */
   summary: string;
-  /** Optional hop-time role hint for synthesis; not rendered directly. */
-  badge_label?: string;
   /** The specific reason or question that triggered the analysis of this node. */
   reason_for_visit?: string;
 }
@@ -201,13 +199,13 @@ export class AiMemoryManager {
    * verbatim. Column-flow notes remain on their structural records.
    *
    * @param summary - One-line digest of the whole node, shared across hops via `short_term_memory`.
-   * @param meta - Optional synthesis metadata: `badge_label`, `reason_for_visit`.
+   * @param meta - Optional visit question stored with the slot.
    */
   public storeDetail(
     node: LineageNode,
     sections: CapturedSection[],
     summary: string,
-    meta?: { badge_label?: string; reason_for_visit?: string },
+    meta?: { reason_for_visit?: string },
   ): void {
     this.detailSlots.set(node.id, {
       nodeId: node.id,
@@ -216,7 +214,6 @@ export class AiMemoryManager {
       type: node.type,
       sections: [...sections],
       summary,
-      badge_label: meta?.badge_label,
       reason_for_visit: meta?.reason_for_visit,
     });
   }

@@ -303,13 +303,26 @@ export type ColumnTransformClass = typeof COLUMN_TRANSFORM_CLASSES[number];
  * both, so a renderer can key a distinct edge treatment off this map alone; a class added to
  * {@link COLUMN_TRANSFORM_CLASSES} without an entry fails to typecheck.
  */
-export const COLUMN_TRANSFORM_DIRECTION: Readonly<Record<ColumnTransformClass, 'DIRECT' | 'INDIRECT'>> = {
+export const COLUMN_TRANSFORM_DIRECTION: Record<ColumnTransformClass, 'DIRECT' | 'INDIRECT'> = {
   pass_through: 'DIRECT',
   compute:      'DIRECT',
   aggregate:    'DIRECT',
   combine:      'INDIRECT',
   filter:       'INDIRECT',
 };
+
+/**
+ * Replaces class sides from `definitions.column_transform_classes.sides`. A class the patch omits
+ * keeps its current side. Built-in sides name combine and filter indirect.
+ */
+export function applyColumnTransformSides(
+  sides: Readonly<Partial<Record<ColumnTransformClass, 'DIRECT' | 'INDIRECT'>>>,
+): void {
+  for (const name of COLUMN_TRANSFORM_CLASSES) {
+    const side = sides[name];
+    if (side === 'DIRECT' || side === 'INDIRECT') COLUMN_TRANSFORM_DIRECTION[name] = side;
+  }
+}
 
 /**
  * Whether a classified column only shaped which rows appear (every class INDIRECT). `transforms`

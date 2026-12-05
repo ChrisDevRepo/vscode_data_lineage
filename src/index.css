@@ -1052,19 +1052,13 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-md a {
   color: var(--ln-text-link);
 }
-/* Engine-assembled Objects footnote — one small muted line at section end; label and links
-   share the same small size */
+/* Engine-assembled object line. Size is the `<small>` tag the assembler writes; this rule only
+   mutes the line so it stays quieter than the section title. */
 .ln-ai-description-md .ln-ai-objects {
-  font-size: var(--ln-ai-description-code-font-size);
   color: var(--ln-fg-muted);
   border-top: 1px solid var(--ln-border-light);
   margin: 12px 0 2px;
   padding-top: 6px;
-}
-.ln-ai-description-md .ln-ai-objects .ln-ai-objects-label {
-  font-weight: 600;
-  margin-right: 6px;
-  color: var(--ln-fg-muted);
 }
 /* Engine-assembled CT column chain: collapsed supporting evidence, smaller and muted so the
    written report leads. The summary keeps the global focus ring. */

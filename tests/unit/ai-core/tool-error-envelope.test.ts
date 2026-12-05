@@ -19,10 +19,10 @@ describe("tool-error-envelope", () => {
   it("typed fields ride the rejection, never a walk over detail", () => {
     const made = makeRejection({
       code: 'validation',
-      issuePaths: ['sections.0.body', 'not a path!', 'sections.0.body', 'badge_label'],
+      issuePaths: ['sections.0.body', 'not a path!', 'sections.0.body', 'summary'],
       entryIds: ['[dbo].[a]'],
     });
-    expect(made.issuePaths, 'paths: grammar-checked and deduped at the source').toEqual(['sections.0.body', 'badge_label']);
+    expect(made.issuePaths, 'paths: grammar-checked and deduped at the source').toEqual(['sections.0.body', 'summary']);
     const r = readToolError(JSON.parse(JSON.stringify(made)));
     expect(r!.entryIds).toEqual(['[dbo].[a]']);
     expect(makeRejection({ code: 'x', issuePaths: Array.from({ length: 40 }, (_, i) => `p${i}`) }).issuePaths, 'every path is kept').toHaveLength(40);

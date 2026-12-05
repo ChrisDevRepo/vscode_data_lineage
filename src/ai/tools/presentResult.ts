@@ -840,13 +840,14 @@ export function expandEvidenceRefs(
 /**
  * Builds the rendered description markdown from the AI's structured parts. The sole path producing
  * the blob shown in `AiDescriptionOverlay`; section numbering (`## N {label}`), badge chips and the
- * `### Objects [name](#focus-node:id)` footnote are engine-owned.
+ * object line are engine-owned.
  *
  * Numbered badges are emitted only for `sections[].node_ids[]`, in narrative order, so chips align
  * with `## N` headings. A node linked from several sections is normalized, not rejected: the first
  * section wins the badge and object link, later links are returned in `droppedSectionLinks` for
- * logging, and no text changes. Object links render as a footnote at the end of each section body,
- * which the renderer restyles into a small muted paragraph rather than a competing heading.
+ * logging, and no text changes. Each section ends with one `<small>Objects:` line. That tag is the
+ * size, smaller than the `##` title, on the panel, in chat and in the markdown export. In the panel
+ * the names stay focus links.
  *
  * `title`, `intro`, `closing` and section text arrive with evidence references already expanded
  * ({@link expandEvidenceRefs}), so none reaches the document as an unresolved fence.
@@ -864,7 +865,7 @@ export function orderAndAssemble(
     /** Engine-owned block (e.g. the CT column chain) inserted between intro and first section. */
     preface?: string;
     closing?: string;
-    /** Optional node lookup for injecting clickable object-link footnotes per section. */
+    /** Optional node lookup for the per-section object line. */
     nodeMap?: Map<string, { id: string; name: string }>;
   },
 ): {
@@ -903,17 +904,17 @@ export function orderAndAssemble(
     const n = labelToNumber.get(label)!;
     const text = sectionMap.get(label) ?? '';
     const nodeIds = labelToNodeIds.get(label) ?? [];
-    let objectFootnote = '';
+    let objectLine = '';
     if (opts?.nodeMap && nodeIds.length > 0) {
       const links = nodeIds
         .map(id => opts.nodeMap!.get(id))
         .filter((node): node is { id: string; name: string } => !!node)
         .map(node => `[${node.name}](${FOCUS_NODE_HREF_PREFIX}${encodeFocusNodeId(node.id)})`);
-      if (links.length > 0) objectFootnote = `### Objects ${links.join(', ')}`;
+      if (links.length > 0) objectLine = `<small>Objects: ${links.join(', ')}</small>`;
     }
     let section = `## ${n} ${label}`;
-    if (text)          section += `\n\n${text}`;
-    if (objectFootnote) section += `\n\n${objectFootnote}`;
+    if (text)       section += `\n\n${text}`;
+    if (objectLine) section += `\n\n${objectLine}`;
     parts.push(section);
   }
   if (opts?.closing) parts.push(`---\n\n${opts.closing}`);

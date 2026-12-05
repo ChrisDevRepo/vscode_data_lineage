@@ -282,8 +282,17 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   anthropic: {
     api: 'ChatAnthropic/messages',
     create: createAnthropic,
-    // Adaptive thinking with the effort the picker chose: the model decides how much to think.
-    effort: (level) => ({ thinking: { type: 'adaptive' }, outputConfig: { effort: level as AnthropicEffort } }),
+    // The picked effort is adaptive thinking. A later call in the turn changes the
+    // prompt and tools, so a thinking block signed earlier is another conversation:
+    // drop that block and continue. The beta header is what makes the drop legal.
+    effort: (level) => ({
+      thinking: {
+        type: 'adaptive',
+        block_binding: { prefix_mismatch_behavior: 'drop_block' },
+      } as ChatAnthropicInput['thinking'],
+      outputConfig: { effort: level as AnthropicEffort },
+      clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
+    }),
     forcedToolChoiceWithEffort: false,
     listModels: logged('anthropic', listAnthropic),
   },

@@ -327,6 +327,7 @@ export function renderScopeCardMd(
   lines.push(`- **Depth:** ${depth}${approximate ? ' (≈ is not a limit)' : ''}`);
   lines.push(`- **Scope:** ≈${plural(summary.hopCount, 'hop')} · ≈${plural(summary.scopeCount, 'node')}`);
   lines.push(`- **Schemas:** ${schemasLine(summary, CARD_SCHEMA_NAMES)}`);
+  if (summary.analysisMode === 'ct') lines.push(`- **Start object:** ${code(summary.origin)}`);
   const columns = summary.analysisMode === 'ct' && summary.targetColumns?.length
     ? ` — columns: ${summary.targetColumns.map(code).join(', ')}`
     : '';

@@ -188,10 +188,8 @@ export interface HopContext {
 
 /** One `prune_neighbors` entry: an unvisited neighbor removed on this node's SQL alone. */
 interface PruneNeighbor {
-  /** Neighbor id from `<hop_context>`. */
+  /** Neighbor id from `<hop_context>`. The id is what removes the neighbor. */
   id: string;
-  /** Why this node's SQL shows the neighbor is off the answer. */
-  reason: string;
 }
 
 /** One `questions` entry: a specific check the neighbor's own hop should establish. */
@@ -223,14 +221,12 @@ export interface HopFindingKept {
   /** The relevance verdict for the focus node. */
   verdict: 'analyze' | 'passthrough';
   /**
-   * Unvisited neighbors removed on this node's SQL alone, each with a reason; the cut takes what
-   * only they lead to.
+   * Unvisited neighbors removed on this node's SQL alone. The id removes the neighbor.
+   * The cut takes what only they lead to.
    */
   prune_neighbors?: PruneNeighbor[];
   /** Optional per-neighbor checks, attached to that neighbor's queued hop. */
   questions?: NeighborQuestion[];
-  /** Optional hop-time role hint for synthesis; not rendered directly. */
-  badge_label?: string;
   /** Structured column-level data-flow attribution; required on CT hops, else ignored. */
   column_flow?: ColumnFlowEntry[];
 }
@@ -678,7 +674,7 @@ export type EngineAspectMode =  { kind: 'bb' } | { kind: 'ct' };
 export interface HeldSubmissionParts {
   readonly sections: readonly CaptureAngle[];
   readonly summary: boolean;
-  /** Names of the other held fields (`badge_label`, `prune_neighbors`, `questions`, `column_flow`). */
+  /** Names of the other held fields (`prune_neighbors`, `questions`, `column_flow`). */
   readonly fields: readonly string[];
   /** Top-level fields the held draft failed; none of them is listed as held. */
   readonly failed: readonly string[];

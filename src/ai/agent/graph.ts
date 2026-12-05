@@ -44,6 +44,7 @@ import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolPro
 import { detectSlashRoute } from './slashCommands';
 import { buildNodeMap } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
+import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { selectInitialAgentStage } from './entryRouting';
 import { captureDiscoveryWalkFromObservations, detectOverBudgetFromResult, queueDiscoveryBudgetNotice } from './discoveryCapture';
 import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
@@ -226,12 +227,14 @@ export interface AgentGraphDeps {
 }
 
 
-/** The canonical node id when every object a `/trace` names resolves to the same one node; else `null`. */
-function resolveTraceOrigin(origins: string[], model: ReturnType<AgentGraphDeps['getSession']>['model']): string | null {
-  if (!model) return null;
-  const nodeMap = buildNodeMap(model);
-  const resolved = new Set(origins.map(id => resolveModelNodeId(id, nodeMap, model.identifierCaseSensitive)));
-  return resolved.size === 1 ? [...resolved][0] : null;
+/** Deduplicate qualified trace origins by catalog identity, including distinct unknown names. */
+function resolveTraceOrigins(origins: string[], model: ReturnType<AgentGraphDeps['getSession']>['model']): Map<string, string | null> {
+  const nodeMap = model ? buildNodeMap(model) : new Map();
+  const caseSensitive = model?.identifierCaseSensitive;
+  return new Map(origins.map(id => {
+    const resolved = resolveModelNodeId(id, nodeMap, caseSensitive);
+    return [resolved ?? normalizeName(id, caseSensitive), resolved];
+  }));
 }
 
 /** One graph node: the state in, its update out. */
@@ -554,7 +557,13 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       return { ctx, messages, entry: 'visual_render', targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
     }
     if (slash) {
-      const resolvedOrigin = resolveTraceOrigin(slash.origins, sess.model);
+      const origins = resolveTraceOrigins(slash.targetColumns ? slash.columnOrigins : slash.origins, sess.model);
+      if (slash.targetColumns && origins.size > 1) {
+        const reply = 'Choose one table or view as the start object and name its columns to trace.';
+        deps.sink.stream(reply);
+        return { ctx, messages: [...messages, modelAssistantMessage(reply)], outcome: 'ok', toolAttempt: null, phase: 'done' };
+      }
+      const resolvedOrigin = origins.size === 1 ? origins.values().next().value ?? null : null;
       return { ctx, messages, entry: slash.entry, executionTrigger: slash.trigger, targetColumns: slash.targetColumns, resolvedOrigin, phase: 'detect_entry' };
     }
 

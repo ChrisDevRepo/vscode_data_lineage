@@ -1,13 +1,20 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # AI Output Specification — what the AI chat writes, and how.
 #
-# EDIT `instruction:` — it is the only text sent to the AI. In every block below:
+# EDIT `instruction:` and a definition's `text:` — those are the texts sent to the AI.
+# In every report block below:
 #   instruction:  sent to the AI. Change this to change the output.
 #   stages:       label only. Routing is decided in code; editing it does nothing.
 #   sections:     business_capture / technical_capture only, optional: the ordered bold labels the recipe
 #                 writes. Synthesis lists the active angle's labels where `general` says {{sections}}.
 #   example:      sample for you to read. Never sent to the AI.
-# Neither ignored field warns you. No `instruction:` changed = nothing changed.
+# Neither ignored field warns you. No `instruction:` or definition `text:` / `sides:` changed = nothing changed.
+#
+# report — the instruction keys below.
+# definitions — the block at the end of this file. Each key is marked shared, bb, or ct.
+#   text:   served where the code names that key.
+#   sides:  Direct or Indirect for a column class. The engine classifies from these.
+# Routing, which tool, the JSON message, rejection and repair are not in this file.
 #
 # The three stages, and which blocks fire in each:
 #
@@ -206,7 +213,7 @@ structural_callouts:
 column_trace_capture:
   stages: [active]
   instruction: |
-    Resolve this hop's Active columns from the SQL and record their in-scope relations in `column_flow`. Explain the full transformation sequence, including intermediate CTE renames, calculations, predicates and grain, in the shared section fields. Continue through the same neighbor decisions as whole-object analysis; columns add precision, not a different graph. Unresolved mappings remain questions.
+    Resolve this hop's Active columns from the SQL and record their in-scope relations in `column_flow`.
 
 # Per-angle section assembly (business / technical / both) is governed by
 # buildSynthesisPrompt() in src/ai/prompting/prompts.ts. No separate per-angle templates
@@ -251,3 +258,28 @@ loading_pattern:
     INSERT — each run rebuilds `FactCircA` from scratch with no
     delta tracking. Downstream consumers must tolerate full-replace
     semantics; there is no incremental-load fallback.
+
+# ── definitions ────────────────────────────────────────────────────────────────
+# Meanings and which details belong. Each key is marked shared, bb, or ct.
+definitions:
+  evidence_grounding:
+    scope: shared
+    text: "Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence."
+  calculation_grounding:
+    scope: shared
+    text: "Ground claims in supplied evidence; explain a calculation only from its supplied defining expression."
+  column_trace_details:
+    scope: ct
+    text: "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead."
+  column_transform_classes:
+    scope: ct
+    text: "Classify this source column’s own role for out_col, end to end; omit when SQL does not determine it. pass_through: out_col takes this column’s value unchanged. compute: input of the expression that yields out_col, including a CASE condition operand. aggregate: argument of the aggregate that yields out_col. combine: join, grouping, partition or ordering key. filter: predicate selecting contributing rows. Grouping, partition and ordering keys are not aggregate value inputs; display-only sorting contributes no role. A column that is no input of the expression or aggregate that yields out_col takes only combine or filter, even when an expression or aggregate changes it first."
+    sides:
+      pass_through: DIRECT
+      compute: DIRECT
+      aggregate: DIRECT
+      combine: INDIRECT
+      filter: INDIRECT
+  upstream_column_kinds:
+    scope: ct
+    text: "List each source column that determines out_col, of two kinds. Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, caller-bound value inputs). Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. Exclude unused expressions. The entry’s own writes_to column is never a source, even when a predicate compares incoming rows with its existing values; state that comparison in the section fields. Every other join or filter column stays listed. Resolve parameters and computed aliases to their source columns. [] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope."

@@ -7,6 +7,7 @@
  * project.
  */
 import { z } from 'zod';
+import { outputDefinitionEpoch } from '../prompting/outputDefinitions';
 
 type JsonSchemaNode = Record<string, unknown>;
 
@@ -15,9 +16,9 @@ type JsonSchemaNode = Record<string, unknown>;
  * `z.object(...)` constants (`toolSchemas.ts`), passed on every provider attempt of a self-looping
  * phase (up to `MAX_TOOL_PROVIDER_CALLS` per hop). Keying on schema identity (never a derived
  * string) lets an unrelated schema be collected normally, and the pure, options-invariant
- * conversion runs at most once per distinct schema per process.
+ * conversion runs at most once per distinct schema until output definitions change.
  */
-const modelJsonSchemaCache = new WeakMap<z.ZodType, JsonSchemaNode>();
+const modelJsonSchemaCache = new WeakMap<z.ZodType, { epoch: number; node: JsonSchemaNode }>();
 
 /**
  * Generates a fidelity-preserving model-facing JSON Schema fragment (runtime constraints intact, no
@@ -25,11 +26,11 @@ const modelJsonSchemaCache = new WeakMap<z.ZodType, JsonSchemaNode>();
  */
 export function toModelJsonSchema(schema: z.ZodType): JsonSchemaNode {
   const cached = modelJsonSchemaCache.get(schema);
-  if (cached) return cached;
+  if (cached && cached.epoch === outputDefinitionEpoch) return cached.node;
   const raw = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'throw' }) as JsonSchemaNode;
   const fragment = { ...raw };
   delete fragment.$schema;
-  modelJsonSchemaCache.set(schema, fragment);
+  modelJsonSchemaCache.set(schema, { epoch: outputDefinitionEpoch, node: fragment });
   return fragment;
 }
 

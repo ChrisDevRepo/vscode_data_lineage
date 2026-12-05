@@ -7,6 +7,7 @@ import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
 import { jsonPointer, rowIssue, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { toModelJsonSchema } from './jsonSchema';
+import { definitionText, registerDefinitionSchema } from '../prompting/outputDefinitions';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
 import type { HeldSubmissionParts, HopFinding, HopFindingHeld, HopSubmission } from '../sm/smTypes';
@@ -397,10 +398,9 @@ const PRUNE_NEIGHBORS_DESCRIPTION =
 /** Single source for the neighbor id describe text of `prune_neighbors[].id` and `questions[].nodeId`. */
 const NEIGHBOR_ID_DESCRIPTION = 'A neighbor id from `<hop_context>`.';
 
-/** One `prune_neighbors[]` entry: the neighbour and why this node's SQL shows it is off-answer. */
+/** One `prune_neighbors[]` entry. The id is what removes the neighbor. */
 export const PruneNeighborSchema = z.object({
   id: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
-  reason: z.string().min(1).describe('What in this node\'s SQL shows the neighbor is off the answer.'),
 }).strict();
 
 /** Single source of the `questions` describe text; CT adds the column-continuation clause, BB has none. */
@@ -423,31 +423,17 @@ const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
   }).strict().optional().describe('For a column-trace function investigation, declare the real current caller output whose contribution its supplied SQL must establish. The caller SQL is supplied at the function hop to bind actual arguments; this declaration creates no column edge or function column.'),
 }).strict();
 
-/** Hard cap on `badge_label`, a schema bound. */
-const SUBMIT_FINDINGS_BADGE_LABEL_MAX = 50;
-
-/**
- * Single source for the `badge_label` describe text, shared by the strict per-mode
- * `submit_findings` schemas and the permissive provider union so the two never restate the
- * same fact with different wording. The soft target (a 2-4 word label) lives here and nowhere
- * else: `badge_label` is a per-hop tool field, not template-governed content.
- */
-const BADGE_LABEL_DESCRIPTION = '2-4 word label for this node.';
-
 /** Hard cap on `column_flow[].upstream_columns[].note`, a schema bound. */
 const COLUMN_FLOW_NOTE_MAX = 200;
+
+/** Served from `definitions.column_transform_classes` (scope ct). */
+const columnTransformClassDescription = z.array(ColumnTransformClassSchema).optional()
+  .describe(definitionText('column_transform_classes'));
 
 const ColumnRefSchema = z.object({
   node: ModelNodeIdSchema.describe('The neighbor that supplies the source column.'),
   col: z.string().describe('The source column on that neighbor.'),
-  transforms: z.array(ColumnTransformClassSchema).optional().describe(
-    'Classify this source column’s own role for out_col, end to end; omit when SQL does not determine it. ' +
-    'pass_through: out_col takes this column’s value unchanged. compute: input of the expression that yields out_col, including a CASE condition operand. aggregate: argument of the aggregate that yields out_col. ' +
-    'combine: join, grouping, partition or ordering key. filter: predicate ' +
-    'selecting contributing rows. Grouping, partition and ordering keys are not aggregate value inputs; ' +
-    'display-only sorting contributes no role. ' +
-    'A column that is no input of the expression or aggregate that yields out_col takes only combine or filter, even when an expression or aggregate changes it first.',
-  ),
+  transforms: columnTransformClassDescription,
   note: z.string().max(COLUMN_FLOW_NOTE_MAX).optional().describe(
     'The deciding expression, at most ~12 words.',
   ),
@@ -463,19 +449,19 @@ const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task
 
 const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the SQL copies or computes the written value from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; omit when the procedure itself creates the value (a constant or system function) or all its sources are listed.';
 
+/** Served from `definitions.upstream_column_kinds` (scope ct). */
+const upstreamColumnKindDescription = z.array(ColumnRefSchema).describe(definitionText('upstream_column_kinds'));
+
 const ColumnFlowEntrySchema = z.object({
   out_col: z.string().describe(OUT_COL_DESCRIPTION),
   writes_to: ColumnFlowWritesToObject.nullish().describe('Actual destination object and column for this procedure\'s output, as declared by its SQL; null when it writes no table or only a table outside the approved scope.'),
   source_outside_scope: z.boolean().optional().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
   returns_to: ColumnFlowWritesToObject.optional().describe('Real caller output supplied in caller_output_targets for this scalar-return task; never a table write.'),
-  upstream_columns: z.array(ColumnRefSchema).describe(
-    'List each source column that determines out_col, of two kinds. ' +
-    'Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, caller-bound value inputs). ' +
-    'Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. ' +
-    'Exclude unused expressions. The entry’s own writes_to column is never a source, even when a predicate compares incoming rows with its existing values; state that comparison in the section fields. Every other join or filter column stays listed. Resolve parameters and computed aliases to their source columns. ' +
-    '[] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope.',
-  ),
+  upstream_columns: upstreamColumnKindDescription,
 }).strict();
+
+registerDefinitionSchema('column_transform_classes', columnTransformClassDescription);
+registerDefinitionSchema('upstream_column_kinds', upstreamColumnKindDescription);
 
 /**
  * `verdict` field for `submit_findings`: one definition set for BB, CT and the provider union.
@@ -506,17 +492,13 @@ const SUMMARY_DESCRIPTION =
 const HopFindingBaseSchema = z.object({
   verdict: HopVerdictSchema,
   summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
-  badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
-    .refine(value => value.trim().length > 0, rowIssue('invalid', 'badge_label'))
-    .optional()
-    .describe(BADGE_LABEL_DESCRIPTION),
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
   questions: z.array(NeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(QUESTIONS_DESCRIPTION),
   // Declared last: a model emits arguments in schema order, so the long prose closes the object.
   ...SECTION_FIELDS,
 }).strict();
 
-const { summary, badge_label, prune_neighbors } = HopFindingBaseSchema.shape;
+const { summary, prune_neighbors } = HopFindingBaseSchema.shape;
 
 /**
  * CT form: the BB form plus `column_flow` (served-required — always in the served `required` list,
@@ -526,11 +508,10 @@ const { summary, badge_label, prune_neighbors } = HopFindingBaseSchema.shape;
  * several thousand characters of section text tends to drop on the longest `analyze` generations.
  */
 const HopFindingCtBaseSchema = HopFindingBaseSchema
-  .omit({ business_section: true, technical_section: true, summary: true, badge_label: true, prune_neighbors: true, questions: true })
+  .omit({ business_section: true, technical_section: true, summary: true, prune_neighbors: true, questions: true })
   .extend({
     column_flow: ColumnFlowSchema,
     summary,
-    badge_label,
     prune_neighbors,
     questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
     ...SECTION_FIELDS,
@@ -585,7 +566,6 @@ export function toHopFinding(value: FlatSubmitFindings): HopSubmission {
     sections: extractRawSectionAngles(value),
     summary: value.summary ?? '',
   };
-  if (value.badge_label !== undefined) kept.badge_label = value.badge_label;
   if (value.prune_neighbors !== undefined) kept.prune_neighbors = value.prune_neighbors;
   if (value.questions !== undefined) kept.questions = value.questions;
   if (value.column_flow !== undefined) kept.column_flow = value.column_flow;
@@ -1421,10 +1401,6 @@ export const SubmitFindingsModelSchema = z.object({
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
   questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
   column_flow: ColumnFlowSchema.optional(),
-  badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
-    .refine(value => value.trim().length > 0, rowIssue('invalid', 'badge_label'))
-    .optional()
-    .describe(BADGE_LABEL_DESCRIPTION),
   ...SECTION_FIELDS,
 }).strict();
 
