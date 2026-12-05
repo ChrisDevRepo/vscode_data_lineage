@@ -140,7 +140,7 @@ export type OpenAiModelEntry = z.output<typeof OpenAiEntrySchema>;
 /**
  * A named-provider entry: the provider's own LangChain class sends the request, so the entry holds
  * no request body, headers or wire format. `model` is the model name (Azure: the deployment name).
- * `url` is the Azure resource endpoint (required there) or an override of the provider's address.
+ * `url` is the required Azure resource endpoint or an API-key provider endpoint override.
  */
 const NamedEntrySchema = z.strictObject({
   id: EntryIdSchema,
@@ -164,8 +164,12 @@ const NamedEntrySchema = z.strictObject({
   }
   const fault = entry.url === undefined ? undefined : baseUrlFault(entry.url);
   if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
-  if (entry.auth === 'sign-in' && !signInAccountOf(entry.provider)) {
-    ctx.addIssue({ code: 'custom', path: ['auth'], message: `${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.` });
+  if (entry.auth === 'sign-in') {
+    if (!signInAccountOf(entry.provider)) {
+      ctx.addIssue({ code: 'custom', path: ['auth'], message: `${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.` });
+    } else if (entry.url !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['url'], message: 'Sign in requires the provider endpoint. Remove url.' });
+    }
   }
   if (entry.effort !== undefined && entry.efforts && !entry.efforts.includes(entry.effort)) {
     ctx.addIssue({ code: 'custom', path: ['effort'], message: 'effort must be one of efforts' });

@@ -98,7 +98,7 @@ function declaredVendors(): string[] {
  * The models the host lists to this extension, asked vendor by vendor so the agent host's
  * {@link AGENT_HOST_VENDOR} is never waited on. Models {@link hiddenReason} names are left out.
  * Every listed model, offered or hidden, gets one debug line with the window it reports.
- * Copilot Auto is logged as family `auto`. The host family is catalog metadata of a model Copilot may not route to.
+ * Copilot Auto logs family `auto` because the catalog family can differ from the routed model.
  */
 export async function loadLmCatalog(logger?: Logger): Promise<readonly LmModelInfo[]> {
   const byVendor = await Promise.all(declaredVendors().map((vendor) => vscode.lm.selectChatModels({ vendor })));
