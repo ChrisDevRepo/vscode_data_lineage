@@ -15,6 +15,7 @@
 - Database connect waits for an idle Azure SQL database to resume, with progress, retry and cancel.
 - Saved connections and column-trace edges.
 - AI analysis: indirect lineage in answers, neighbor questions and column roles.
+- AI chat: the `Hop x/y` counter follows pruned and added hops and no longer counts objects that get no hop.
 - Detail Search also finds matches in function bodies, the same objects `lineage_search_ddl` finds.
 
 ### Dependencies
