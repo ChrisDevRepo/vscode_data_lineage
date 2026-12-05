@@ -304,12 +304,11 @@ function safeDiagnosticToken(value: string, fallback: string): string {
 /**
  * Strips overlay-only `#focus-node:` anchors from a cached AI-preview description before it is
  * replayed into a chat transcript, which has no target for them and would render dead links. Every
- * `[label](#focus-node:...)` becomes plain `label`, and the `### Objects` transport line is demoted
- * to `*Objects: …*` so chat never renders a heading-scale object list.
+ * `[label](#focus-node:...)` becomes plain `label`. The `<small>Objects:` line stays, so chat shows
+ * the same smaller line as the panel and the markdown export.
  */
 export function sanitizeDescriptionForChat(description: string): string {
-  return stripFocusNodeLinks(description)
-    .replace(/^### Objects\s+(.+)$/gm, (_m, tail: string) => `*Objects: ${tail}*`);
+  return stripFocusNodeLinks(description);
 }
 
 /**

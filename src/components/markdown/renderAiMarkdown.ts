@@ -3,8 +3,8 @@ import katex from 'katex';
 import { Marked, type Token, type Tokens } from 'marked';
 import { markedKatexExtension } from './markedKatexExtension';
 
-/** Leading text of the engine-assembled `### Objects <links>` footnote line. */
-const OBJECTS_HEADING_PREFIX = 'Objects ';
+/** Opening of the engine-assembled object line. `<small>` is smaller than a `##` title. */
+const OBJECT_LINE_PREFIX = '<small>Objects:';
 
 /** Unnumbered heading of the engine-assembled CT column chain, collapsed as supporting evidence. */
 const COLUMN_CHAIN_HEADING = 'Column Chain';
@@ -68,6 +68,9 @@ const marked = new Marked({ gfm: true, breaks: false })
     }],
     renderer: {
       html(token: Tokens.HTML | Tokens.Tag): string {
+        // Bare small tags are the object line's size. Any other tag, including a small tag that
+        // carries attributes, stays literal text.
+        if (token.text === '<small>' || token.text === '</small>') return token.text;
         return escapeHtml(token.text);
       },
       // A SQL block is aligned and marked for the overlay's Monaco colorizer (`colorizeSql.ts`); other blocks keep the default.
@@ -75,11 +78,12 @@ const marked = new Marked({ gfm: true, breaks: false })
         if (token.lang?.trim().toLowerCase() !== 'sql') return false;
         return `<pre><code class="language-sql" data-lang="sql">${escapeHtml(alignSqlExcerpt(token.text))}</code></pre>\n`;
       },
+      paragraph(token: Tokens.Paragraph): string | false {
+        if (!token.raw.startsWith(OBJECT_LINE_PREFIX)) return false;
+        return `<p class="ln-ai-objects">${this.parser.parseInline(token.tokens)}</p>\n`;
+      },
       heading(token: Tokens.Heading): string {
         const body = this.parser.parseInline(token.tokens);
-        if (token.depth === 3 && body.startsWith(OBJECTS_HEADING_PREFIX)) {
-          return `<p class="ln-ai-objects"><span class="ln-ai-objects-label">Objects</span>${body.slice(OBJECTS_HEADING_PREFIX.length)}</p>\n`;
-        }
         if (token.depth === 2) {
           const sectionNumber = /^\s*(\d+)\s/.exec(token.text ?? '');
           if (sectionNumber) return `<h2 id="${AI_SECTION_ID_PREFIX}${sectionNumber[1]}">${body}</h2>\n`;

@@ -8,6 +8,7 @@
  * Navigation-mode prompts live in `smPrompts.ts` (Universal Markdown blocks).
  */
 
+import { definitionText } from './outputDefinitions';
 import { escapePromptText } from '../support/text';
 import { ADD_NODE_IDS_REVEALS } from '../tools/presentResult';
 import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
@@ -182,7 +183,8 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
   return [
     '# Active hop',
     'This hop reads one SQL object, `focus_node` in `<hop_context>`. Read its `bb_ddl`, where present. Neighbors carry no SQL; a question about a neighbor\'s logic belongs to its own hop. `<short_term_memory>` is neighbor summaries only, not evidence for this one.',
-    'Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence.',
+    // definitions.evidence_grounding (shared): which claims the evidence supports.
+    definitionText('evidence_grounding'),
     '',
     '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
@@ -270,12 +272,15 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
     ...(isCt
       ? [
         '- In a column trace, every Column Trace Chain node in `result.scope.node_ids` without a captured detail slot appears in a section or a note.',
-        '- The backend inserts the Column Chain from validated column-flow edges after the intro and owns column-lineage tables and inventories. Do not add a Column mapping table, exhaustive lineage list or separate trace block; explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead.',
+        '- The backend inserts the Column Chain from validated column-flow edges after the intro and owns column-lineage tables and inventories. Do not add a Column mapping table, exhaustive lineage list or separate trace block; '
+          // definitions.column_trace_details (ct)
+          + definitionText('column_trace_details'),
       ]
       : []),
     '- Id fields take only ids from `result.scope.node_ids`; name any other object in section text.',
     '- When business and technical were both captured, state each fact once, under the angle whose question it answers.',
-    '- Ground claims in supplied evidence; explain a calculation only from its supplied defining expression.',
+    // definitions.calculation_grounding (shared)
+    `- ${definitionText('calculation_grounding')}`,
     '- Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.',
     ...(capturedSql
       ? ['- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.']

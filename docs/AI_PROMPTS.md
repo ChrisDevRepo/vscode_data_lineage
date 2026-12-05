@@ -60,10 +60,17 @@ Each key is used only at its own step:
 
 ### What can be changed
 
-The wording of every `instruction` and the `sections` label lists. The
-extension builds the title markup, section headings, numbering, graph
-badges, object links and the column chain of a column trace itself; an
-instruction that asks for a different structure does not change them.
+The wording of every `instruction`, the `sections` label lists, and a
+definition's `text` and `sides`. The extension builds the title markup,
+section headings, numbering, graph badges, object links and the column chain
+of a column trace itself; an instruction that asks for a different structure
+does not change them.
+
+| Part | What it holds |
+| --- | --- |
+| report | The `instruction` keys in this file: what the answer writes at each step. |
+| definitions | Meanings and which details belong. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` names Direct or Indirect for a column class. |
+| protocol | Routing, tool choice, the JSON message, rejection and repair. Those stay in code and are not in this file. |
 
 Empty values are skipped. Keep each instruction self-contained: it should not
 refer to another template by position ("above", "below").

@@ -12,16 +12,24 @@ import { contributes } from '../package.json';
 
 /**
  * Shape of `assets/aiOutputTemplates.yaml` and any custom overlay file: an optional `schemaVersion`
- * scalar plus one template object (`{ instruction?: string, ...extra }`) per key; `catchall`
- * rejects any other scalar.
+ * scalar, an optional `definitions` map, plus one template object per report key
+ * (`{ instruction?: string, ...extra }`); `catchall` rejects any other scalar.
  *
  * `schemaVersion` is coerced to a number (`"1"` → `1`), since hand-authored YAML may quote it and
  * the `extension.ts` gate compares it with strict `!==`; a `number | string` union would always
  * fail that and silently disable the overlay. A capture recipe's optional `sections` is read by
  * {@link readAiOutputSections}, which validates per key so a malformed list costs only that list.
  */
+const OutputDefinitionSchema = z.object({
+  scope: z.enum(['shared', 'bb', 'ct']).optional(),
+  text: z.string().optional(),
+  sides: z.record(z.string(), z.enum(['DIRECT', 'INDIRECT'])).optional(),
+}).passthrough();
+
 const AiOutputTemplatesConfigSchema = z.object({
   schemaVersion: z.coerce.number().optional(),
+  /** Meanings and which details belong. Report instruction keys stay beside this key. */
+  definitions: z.record(z.string(), OutputDefinitionSchema).optional(),
 }).catchall(z.object({
   instruction: z.string().optional(),
   sections: z.unknown().optional(),
