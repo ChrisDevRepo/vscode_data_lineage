@@ -2723,6 +2723,7 @@ export class NavigationEngine {
           lineageQuestions: columnQuestions,
           freshScopeExpansion: isFreshExpansion,
           admitContractedBodiedTarget: !targetIsBodied,
+          keptEndWhenUntraced: !!this.tracer,
         });
       }
       const added = this._agenda.length - agendaSizeBefore;
@@ -3020,8 +3021,9 @@ export class NavigationEngine {
     const retain = (nodeId: string, analysis: RemovalAnalysis): void => {
       this.memory.recordRejection(nodeId, routeText({ kind: 'prune_refused', variant: analysis.rejection ?? 'support', facts: { visited: analysis.disconnectedVisited.join(', ') } }), this.hopCount);
       this.log('debug', `[Prune] reject id=${nodeId} reason=${analysis.rejection ?? 'visited_support'} count=${analysis.disconnectedVisited.length}`);
-      // Route a refused prune like any other kept neighbour, with no column carry.
-      this.enqueueHop(nodeId, this.memory.getUserQuestion() ?? '', 0, 2, { carry: { kind: 'carry', columns: [] } });
+      // A refused prune stays in scope and routes like any other kept neighbour. In a column
+      // trace it names no question, so an arrival with no traced column is a kept end node.
+      this.enqueueHop(nodeId, this.tracer ? '' : this.memory.getUserQuestion() ?? '', 0, 2, { carry: { kind: 'carry', columns: [] }, keptEndWhenUntraced: !!this.tracer });
     };
     const batch = ready.filter(({ nodeId }) => {
       const alone = this.removalSupport(this.removedSet, new Set([...this.removedSet, nodeId]));
@@ -3155,6 +3157,11 @@ export class NavigationEngine {
        * `route_outcomes`, so a route with no effect is stated, never left `accepted:true`.
        */
       readonly dispositions?: Map<string, RouteSkipDisposition>;
+      /**
+       * Column-trace route of a committed hop: an arrival with no traced column and no question
+       * is a kept end node, not a hop. Contraction recursion inherits the flag.
+       */
+      readonly keptEndWhenUntraced?: boolean;
     },
   ): void {
     const {
@@ -3170,6 +3177,7 @@ export class NavigationEngine {
       parentTaskId,
       admitContractedBodiedTarget = false,
       dispositions,
+      keptEndWhenUntraced = false,
     } = opts;
     if (!this.scopeNodeIds.has(targetId) && priority !== 3) {
       const contractedTarget = this.nodeMap.get(targetId);
@@ -3314,7 +3322,7 @@ export class NavigationEngine {
       this.enqueueHop(nid, forwarded, depth + 1, priority, {
         carry: neighborCarry, lineageQuestions: continues ? lineageQuestions : undefined,
         visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: tracks && carriedRefs?.length ? carriedRefs : undefined,
-        traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions,
+        traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions, keptEndWhenUntraced,
       });
     }
   }
