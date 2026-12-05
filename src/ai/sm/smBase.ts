@@ -304,7 +304,7 @@ export class NavigationEngine {
   private _totalNodes = 0;
   /** Hops that left `_totalNodes` since `init` through a settled prune or the cut after it. */
   private planHopsPruned = 0;
-  /** The pruned count and the total at the dispatch of the hop in flight: the base of its report. */
+  /** The pruned count and the total at the dispatch of the hop in flight: its report's base. */
   private hopStart: { pruned: number; total: number } | null = null;
   /** What the previous hop moved in the total: its prunes, and any other rise as adds. */
   private lastHopDelta = { pruned: 0, added: 0 };
