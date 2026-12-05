@@ -16,6 +16,7 @@
 - Saved connections and column-trace edges.
 - AI analysis: indirect lineage in answers, neighbor questions and column roles.
 - AI chat: the `Hop x/y` counter follows pruned and added hops and no longer counts objects that get no hop.
+- AI report docked right: its header buttons stay clickable while the chat is collapsed.
 - Detail Search also finds matches in function bodies, the same objects `lineage_search_ddl` finds.
 
 ### Dependencies
