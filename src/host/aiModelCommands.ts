@@ -56,6 +56,8 @@ const API_TYPES: readonly (vscode.QuickPickItem & { apiType: 'chat-completions' 
   { apiType: 'responses', label: 'Responses' },
 ];
 
+const MODEL_LIMIT_FIELDS = ['maxInputTokens', 'maxOutputTokens'] as const;
+
 interface WizardState {
   lane: Lane;
   /** Base URL (generic), resource endpoint (Azure) or optional override; empty when unset. */
@@ -71,8 +73,8 @@ interface WizardState {
   maxInputTokens?: number;
   maxOutputTokens?: number;
   efforts?: readonly string[];
-  /** True once a named lane's model step ran, so its limits are known or asked. */
-  modelChosen?: boolean;
+  /** Limits the selected named model did not supply, including ones the user has entered. */
+  limitsToAsk?: ReadonlyArray<(typeof MODEL_LIMIT_FIELDS)[number]>;
   /** The provider's model list, loaded once the credential is known. */
   listing?: readonly ListedModel[];
 }
@@ -302,12 +304,13 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         state.model = (listed?.id ?? answer as string).trim();
         // A new model has other limits and levels than the old one: they are read again, and
         // asked when unknown.
-        state.modelChosen = false;
+        state.limitsToAsk = undefined;
         if (state.lane !== 'openai-compatible' && (adding || modelChanged())) {
-          const known = listed?.maxInputTokens !== undefined && listed.maxOutputTokens !== undefined ? listed : { ...listed, ...profileLimits(state.lane, state.model, state.url) };
-          logger.debug(`Add AI Model: limits from ${listed?.maxInputTokens !== undefined && listed.maxOutputTokens !== undefined ? 'the listing' : 'the model profile'}; ${known.maxInputTokens === undefined || known.maxOutputTokens === undefined ? 'a limit is still missing and is asked' : 'complete'}`);
-          Object.assign(state, { efforts: listed?.efforts, maxInputTokens: listed?.maxInputTokens ?? known.maxInputTokens, maxOutputTokens: listed?.maxOutputTokens ?? known.maxOutputTokens });
-          state.modelChosen = true;
+          const listedLimits = listed?.maxInputTokens !== undefined && listed.maxOutputTokens !== undefined;
+          const profile = listedLimits ? undefined : profileLimits(state.lane, state.model, state.url);
+          Object.assign(state, { efforts: listed?.efforts, maxInputTokens: listed?.maxInputTokens ?? profile?.maxInputTokens, maxOutputTokens: listed?.maxOutputTokens ?? profile?.maxOutputTokens });
+          state.limitsToAsk = MODEL_LIMIT_FIELDS.filter((field) => state[field] === undefined);
+          logger.debug(`Add AI Model: limits from ${listedLimits ? 'the listing' : 'the model profile'}; ${state.limitsToAsk.length ? 'a limit is still missing and is asked' : 'complete'}`);
           if (listed) state.name = listed.name;
         }
         return 'next';
@@ -333,8 +336,8 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         return outcome(answer);
       },
     },
-    ...(['maxInputTokens', 'maxOutputTokens'] as const).map((field): WizardStep => ({
-      applies: () => (generic() ? adding : state.modelChosen === true && state[field] === undefined),
+    ...MODEL_LIMIT_FIELDS.map((field): WizardStep => ({
+      applies: () => (generic() ? adding : state.limitsToAsk?.includes(field) === true),
       run: async (step, totalSteps) => {
         const what = field === 'maxInputTokens' ? 'Input window of the model in tokens' : 'Output limit of the model in tokens';
         const answer = await askInput({ step, totalSteps, canGoBack: true, value: state[field]?.toString(), prompt: what, validate: positiveInteger(what) });
