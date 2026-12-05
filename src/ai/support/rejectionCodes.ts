@@ -162,6 +162,8 @@ export const REJECTION_CODES = {
   resultTooLarge: 'result_too_large',
   /** `start_exploration.targetColumns` names columns the origin does not carry (`smBase.ts`). */
   unknownColumns: 'unknown_columns',
+  /** `start_exploration.origin` resolves to an object type that cannot start a CT walk. */
+  ctOriginType: 'ct_origin_type',
   /** `start_exploration.targetColumns` names loaded-model objects instead of columns (`smBase.ts`). */
   targetColumnsNameObjects: 'target_columns_name_objects',
   /** `excludeNodeIds`/`passNodeIds` name nodes absent from the loaded model (`smBase.ts`). */

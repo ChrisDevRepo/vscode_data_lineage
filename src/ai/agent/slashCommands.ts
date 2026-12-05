@@ -18,6 +18,8 @@ interface SlashRoute {
   readonly targetColumns: string[] | null;
   /** Object ids the command names, in bracket form and first-seen order: a 3+ part chain minus its column, a 2-part id whole. */
   readonly origins: string[];
+  /** Object ids qualifying the requested columns. Object-only references are excluded. */
+  readonly columnOrigins: string[];
 }
 
 const SLASH_RE = /^\s*\/(trace|search)\b[ \t]*/i;
@@ -52,10 +54,10 @@ export function detectSlashRoute(prompt: string): SlashRoute | null {
   const match = SLASH_RE.exec(prompt);
   if (!match) return null;
   if (match[1].toLowerCase() === 'search') {
-    return { entry: 'discovery', trigger: 'free_text', targetColumns: null, origins: [] };
+    return { entry: 'discovery', trigger: 'free_text', targetColumns: null, origins: [], columnOrigins: [] };
   }
-  const { columns, origins } = parseTraceNames(prompt.slice(match[0].length));
-  return { entry: columns ? 'column_trace' : 'discovery', trigger: 'slash_trace', targetColumns: columns, origins };
+  const { columns, origins, columnOrigins } = parseTraceNames(prompt.slice(match[0].length));
+  return { entry: columns ? 'column_trace' : 'discovery', trigger: 'slash_trace', targetColumns: columns, origins, columnOrigins };
 }
 
 /**
@@ -65,13 +67,19 @@ export function detectSlashRoute(prompt: string): SlashRoute | null {
  * neither. Two ids named separately in one sentence never combine into a fabricated chain.
  * `columns` is `null` when none were named.
  */
-function parseTraceNames(text: string): { columns: string[] | null; origins: string[] } {
+function parseTraceNames(text: string): { columns: string[] | null; origins: string[]; columnOrigins: string[] } {
   const columns: string[] = [];
   const origins = new Set<string>();
+  const columnOrigins = new Set<string>();
   for (const chainMatch of text.matchAll(BRACKET_CHAIN_RE)) {
     const tokens = [...chainMatch[0].matchAll(BRACKET_TOKEN_RE)].map(m => m[0]);
-    if (tokens.length >= 3) columns.push(stripBrackets(tokens[tokens.length - 1]).trim());
-    origins.add((tokens.length >= 3 ? tokens.slice(0, -1) : tokens).join('.'));
+    const hasColumn = tokens.length >= 3;
+    const origin = (hasColumn ? tokens.slice(0, -1) : tokens).join('.');
+    if (hasColumn) {
+      columns.push(stripBrackets(tokens[tokens.length - 1]).trim());
+      columnOrigins.add(origin);
+    }
+    origins.add(origin);
   }
-  return { columns: columns.length > 0 ? columns : null, origins: [...origins] };
+  return { columns: columns.length > 0 ? columns : null, origins: [...origins], columnOrigins: [...columnOrigins] };
 }

@@ -53,6 +53,31 @@ export function directionFromDepth(depth: { upstream: DepthSideValue; downstream
 }
 
 /**
+ * Resolves per-side ceilings, published budget and enforcement of an approved depth intent. A
+ * `levels: 0` side is closed; otherwise only an `'exact'` side binds and an `'approximate'` side
+ * is `Infinity`. Budget is the larger finite ceiling; enforcement is `'strict'` once either side
+ * is finite.
+ * @internal
+ */
+export function resolveDepthBorder(depthIntent: { upstream: DepthSideValue; downstream: DepthSideValue }): {
+  limits: { upstream: number; downstream: number };
+  budget: number | null;
+  enforcement: 'strict' | 'silent';
+} {
+  const sideCap = (side: DepthSideValue): number => {
+    if (side.levels !== 0 && side.exactness !== 'exact') return Number.POSITIVE_INFINITY;
+    return side.levels === 'all' ? Number.POSITIVE_INFINITY : side.levels;
+  };
+  const limits = { upstream: sideCap(depthIntent.upstream), downstream: sideCap(depthIntent.downstream) };
+  const bothFinite = Number.isFinite(limits.upstream) && Number.isFinite(limits.downstream);
+  return {
+    limits,
+    budget: bothFinite ? Math.max(limits.upstream, limits.downstream) : null,
+    enforcement: Number.isFinite(limits.upstream) || Number.isFinite(limits.downstream) ? 'strict' : 'silent',
+  };
+}
+
+/**
  * Required starting depth for `lineage_start_exploration`, one verdict per side, with `levels` in
  * the given encoding. There is no "unstated" side and no backend default: every call carrying
  * `depth` names a level and an exactness for both `upstream` and `downstream`. `bothClosed` is the

@@ -568,6 +568,15 @@ export const ISSUES = {
     label: 'not an object in the loaded model',
     text: { reason: NOT_IN_MODEL, hint: ORIGIN_REPAIR },
   },
+  [REJECTION_CODES.ctOriginType]: {
+    category: 'reference',
+    fact: true,
+    label: 'column trace requires a table or view',
+    text: {
+      reason: 'A column trace must start at a table or view.',
+      hint: 'Use the table or view and columns the user named. If they did not name exactly one eligible start object, ask them to choose one.',
+    },
+  },
   [REJECTION_CODES.outOfScopeOrNotNeighbor]: {
     category: 'reference',
     fact: true,

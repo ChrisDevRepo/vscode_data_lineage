@@ -6,7 +6,7 @@
  *   visual requests, follow-ups and routes that bypass entry detection.
  * - `sm_entry`: get_screen_state, search_objects, get_object_detail (resolves all columns for a CT
  *   start), start_exploration (resolves the origin and opens the consent gate).
- * - `active` (sm_bb): submit_findings. `active` (sm_ct): submit_findings, get_neighbor_columns.
+ * - `active`: submit_findings and get_neighbor_columns in both modes.
  * - `synthesis`: present_result.
  * - `completed`: present_result, start_exploration (a fresh proposal only), and every discovery
  *   read tool (no graph preview: `present_result` owns the rendered graph).
@@ -26,7 +26,7 @@ export type LmStage =
    * `get_object_detail`, `start_exploration`).
    */
   | { kind: 'sm_entry' }
-  /** Hop loop. `mode` scopes the tool set to SM BB, or SM CT. */
+  /** Hop loop. `mode` selects the findings schema on the shared command set. */
   | { kind: 'active'; mode: ActiveMode }
   /** Post-agenda-drain report authoring. */
   | { kind: 'synthesis' }
@@ -94,11 +94,8 @@ export function getAllowedLmToolNames(stage: LmStage): ReadonlySet<string> {
       return new Set(SYNTHESIS_TOOLS);
     case 'completed':
       return new Set(COMPLETED_TOOLS);
-    case 'active': {
-      return new Set(stage.mode === 'sm_ct'
-        ? ['lineage_submit_findings', 'lineage_get_neighbor_columns']
-        : ['lineage_submit_findings']);
-    }
+    case 'active':
+      return new Set(['lineage_submit_findings', 'lineage_get_neighbor_columns']);
     default:
       return assertNever(stage);
   }
