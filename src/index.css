@@ -794,6 +794,14 @@ body.vscode-reduce-motion *::after {
   padding: 8px 14px;
   border-bottom: 1px solid var(--ln-border-light);
 }
+/* The collapsed chat tab sits on the right edge of the graph, 96 px down and about 31 × 59 px, over
+   the top-right corner of a right-docked report. The report header keeps that corner free, so its
+   controls stay clickable; the left and bottom docks, an open chat pane and the maximized report do
+   not meet the tab. */
+.ln-chat-dock-host:not([data-open]) .ln-ai-description-anchor:not(.ln-ai-description-anchor-left, .ln-ai-description-anchor-bottom, .ln-ai-description-anchor-maximized) .ln-ai-description-header {
+  min-height: 64px;
+  padding-right: 48px;
+}
 .ln-ai-description-title {
   min-width: 0;
   overflow: hidden;

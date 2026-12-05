@@ -13,7 +13,11 @@ import type { ToolRejection } from '../support/toolErrorEnvelope';
 import type { SmNodeState } from './navigationSnapshotSchema';
 
 
-/** Live hop-loop progress: completed AI hops, queued nodes, display-safe total work, prunes. */
+/**
+ * The chat counter `Hop x/y` and what the previous hop moved in `y`. `current` is the hop in flight
+ * and `total` the hops the walk will take: done, running and still expected. `pruned` is the hops a
+ * settled prune or its cut took out; `added` is every other rise of `total`.
+ */
 export type HopProgress = { current: number; open: number; total: number; pruned: number; added: number };
 
 /** State and constraints for the column-tracing aspect of an exploration. */

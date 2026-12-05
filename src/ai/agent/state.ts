@@ -108,8 +108,6 @@ export const AgentState = Annotation.Root({
   gate: Annotation<PendingGate | null>({ reducer: lastValue, default: () => null }),
   gateDecision: Annotation<GateDecision | null>({ reducer: lastValue, default: () => null }),
   activeHopCount: Annotation<number>({ reducer: lastValue, default: () => 0 }),
-  /** Cumulative prune count at the previous hop start, used to show per-hop prune deltas. */
-  lastPruned: Annotation<number>({ reducer: lastValue, default: () => 0 }),
   phase: Annotation<AgentGraphPhase>({ reducer: lastValue, default: () => 'init' }),
   outcome: Annotation<TurnOutcome | null>({ reducer: lastValue, default: () => null }),
   errorCode: Annotation<AgentErrorCode | null>({ reducer: lastValue, default: () => null }),

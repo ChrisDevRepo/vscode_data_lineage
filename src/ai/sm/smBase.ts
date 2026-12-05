@@ -297,10 +297,17 @@ export class NavigationEngine {
   /** Count of bodied (view/proc/function) nodes in scope — maintained incrementally. */
   private _bodiedScopeSize = 0;
   /**
-   * Acknowledged bodied nodes: `bodiedScopeSize` at gate approval, +1 per out-of-scope expansion,
-   * −1 per prune.
+   * The hops the walk will take: `bodiedScopeSize` at gate approval, +1 per out-of-scope expansion
+   * and per kept end node that later gets a hop, −1 per prune, cut, kept end node, folded table and
+   * passed node.
    */
   private _totalNodes = 0;
+  /** Hops that left `_totalNodes` since `init` through a settled prune or the cut after it. */
+  private planHopsPruned = 0;
+  /** The pruned count and the total at the dispatch of the hop in flight: the base of its report. */
+  private hopStart: { pruned: number; total: number } | null = null;
+  /** What the previous hop moved in the total: its prunes, and any other rise as adds. */
+  private lastHopDelta = { pruned: 0, added: 0 };
   /** Breadth-first search depth for nodes from the origin. */
   protected depthFromOrigin = new Map<string, number>();
   protected depthBudget: number | null = null;
@@ -980,6 +987,16 @@ export class NavigationEngine {
     return this.nodeStates.get(nodeId)?.reason === 'kept_end_node';
   }
 
+  /**
+   * A bodied node of the scope as it was approved: its hop was part of the expected total from the
+   * start, unlike a node the walk admitted later.
+   */
+  private isApprovedScopeHop(nodeId: string): boolean {
+    const node = this.nodeMap.get(nodeId);
+    return !!node && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(nodeId)
+      && !this.budgetExpansions.some(expansion => expansion.nodeId === nodeId);
+  }
+
   /** Per-hop diagnostic snapshot for structured logging and AI-visible fields — safe to log. */
   public getHopDiagnostics(): DiagnosticsSnapshot {
     const focusId = this.currentFocusNodeId ?? '';
@@ -1001,7 +1018,7 @@ export class NavigationEngine {
       routedDeferred: this.lastRoutedDeferred,
       deferredQueued: this.deferredQuestions.length,
       agendaRemaining: this._agenda.length,
-      tally: { ...this.memory.getVerdictCounts(), prune: this.hopProgress.pruned },
+      tally: { ...this.memory.getVerdictCounts(), prune: this.pruneStateCount() },
       scopeExpansions: this.budgetExpansions.length,
       allowedSchemaCount: this.sessionAllowedSchemas.size,
       ...(this.tracer ? {
@@ -1415,16 +1432,32 @@ export class NavigationEngine {
     return this._bodiedScopeSize;
   }
 
-  /**
-   * Live hop progress: completed AI hops, queued nodes, display-safe total work, prunes, last-hop
-   * routed count.
-   */
+  /** The chat counter `Hop x/y` ({@link HopProgress}). */
   public get hopProgress(): HopProgress {
+    return { current: this.hopCount, open: this._agenda.length, total: this.expectedTotal(), ...this.lastHopDelta };
+  }
+
+  /** The hops the walk will take; never below the hop in flight plus the queue. */
+  private expectedTotal(): number {
+    return Math.max(this._totalNodes, this.hopCount + this._agenda.length);
+  }
+
+  /**
+   * Called as a hop is dispatched: the hop in flight reports what the previous one moved in the
+   * total, its own prunes and every other rise as adds.
+   */
+  private openHopReport(): void {
+    const total = this.expectedTotal();
+    const pruned = this.hopStart ? this.planHopsPruned - this.hopStart.pruned : 0;
+    this.lastHopDelta = { pruned, added: this.hopStart ? Math.max(0, total - this.hopStart.total + pruned) : 0 };
+    this.hopStart = { pruned: this.planHopsPruned, total };
+  }
+
+  /** Nodes in the `prune` state: the AI's prunes and the cuts that follow them. */
+  private pruneStateCount(): number {
     let pruned = 0;
     for (const s of this.nodeStates.values()) if (s.action === 'prune') pruned++;
-    const open = this._agenda.length;
-    const total = Math.max(this._totalNodes, this.hopCount + open);
-    return { current: this.hopCount, open, total, pruned, added: this.lastRoutedNew };
+    return pruned;
   }
 
   private set bodiedScopeSize(v: number) {
@@ -1926,6 +1959,9 @@ export class NavigationEngine {
     }
     this.bodiedScopeSize = (breakdown.view ?? 0) + (breakdown.procedure ?? 0) + (breakdown.function ?? 0);
     this._totalNodes = this.bodiedScopeSize;
+    this.planHopsPruned = 0;
+    this.hopStart = null;
+    this.lastHopDelta = { pruned: 0, added: 0 };
     const annotateProvenance = (items: Set<string>, gui: Set<string>, nl: string[]): string => {
       if (items.size === 0) return 'none';
       const nlSet = new Set(nl.map(t => t.toLowerCase()));
@@ -2110,6 +2146,7 @@ export class NavigationEngine {
     this.visited.add(entry.nodeId);
     this.pruneBallots.delete(entry.nodeId);
     this.hopCount++;
+    this.openHopReport();
     this.heldFindingDraft.clear();
     this.currentFocusNodeId = entry.nodeId;
     this.currentFocusTaskIds = [...entry.taskIds];
@@ -2567,7 +2604,10 @@ export class NavigationEngine {
       if (queued) this.completeTasks(queued.taskIds);
       this.markNodeState(id, 'prune', 'engine', 'bb_prune_neighbor', { viaNodeId: cutNodeId, atHop: this.hopCount });
       const node = this.nodeMap.get(id);
-      if (node && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(id)) this._totalNodes--;
+      if (node && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(id)) {
+        this._totalNodes--;
+        this.planHopsPruned++;
+      }
     }
     if (dropped.length > 0) {
       this.log('debug', `[Cut] hop=${this.hopCount} via=${cutNodeId} dropped=[${dropped.join(', ')}] (total → ${this._totalNodes})`);
@@ -3000,6 +3040,7 @@ export class NavigationEngine {
       this.markNodeState(nodeId, 'prune', 'ai', 'bb_prune_neighbor', { viaNodeId: voters.at(-1) ?? nodeId, atHop: this.hopCount });
       if (!this.visited.has(nodeId) && SCRIPT_TYPES.has(this.nodeMap.get(nodeId)!.type) && this.scopeNodeIds.has(nodeId)) {
         this._totalNodes--;
+        this.planHopsPruned++;
         this.log('debug', `[Prune] prune_neighbor ${nodeId} — bodied scope node (total −1 → ${this._totalNodes})`);
       }
       this.log('debug', `[Prune] resolve id=${nodeId} removed votes=${voters.length}/${voters.length}`);
@@ -3175,16 +3216,33 @@ export class NavigationEngine {
     if (!this.tracer && activeColumns?.length) {
       throw new Error('BB agenda tasks must not carry active columns');
     }
+    if (keptEndWhenUntraced && !activeColumns?.length && !question.trim()) {
+      if (!this.nodeStates.has(targetId)) {
+        this.markNodeState(targetId, 'passthrough', 'engine', 'kept_end_node', { viaNodeId: this.currentFocusNodeId ?? this.originNodeId ?? undefined, atHop: this.hopCount });
+        // It takes no hop: it leaves the expected total until a question or a traced column queues
+        // one.
+        if (this.isApprovedScopeHop(targetId)) this._totalNodes--;
+      }
+      this.log('debug', `[Agenda] kept end node hop=${this.hopCount} id=${targetId} — no traced column, no question`);
+      return;
+    }
+
     if (SCRIPT_TYPES.has(node.type)) {
       if (this.tracer && node.type === 'function' && !activeColumns?.length && !getNodeColumns(node.id, this.nodeMap, this.store ?? undefined)?.length) {
         question = `${question}${question ? '\n' : ''}No declared scalar caller output binding is available for this function. This visit does not resolve a caller's column contribution; do not invent function columns or return destinations.`;
       }
       const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
+      // A kept end node of the approved scope was taken out of the expected total; a queued hop
+      // puts it back.
+      const backFromKeptEnd = this.isKeptEndNode(targetId) && this.isApprovedScopeHop(targetId);
       const alreadyQueued = this._agenda.has(targetId);
-      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
+      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : []) });
       if (!alreadyQueued && freshScopeExpansion) {
         this._totalNodes++;
         this.log('debug', `[Agenda] enqueue ${targetId} — out-of-scope expansion (total +1 → ${this._totalNodes})`);
+      } else if (!alreadyQueued && backFromKeptEnd) {
+        this._totalNodes++;
+        this.log('debug', `[Agenda] enqueue ${targetId} — kept end node, a hop (total +1 → ${this._totalNodes})`);
       }
       return;
     }

@@ -1007,10 +1007,10 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
     const progress = engine.hopProgress;
     const focusLabel = focusId.split('.').pop()?.replace(/[[\]]/g, '') ?? focusId;
-    const prunedThisStep = Math.max(0, progress.pruned - state.lastPruned);
+    // What the previous hop moved in y.
     const deltas = [
       progress.added > 0 ? `+${progress.added} added` : null,
-      prunedThisStep > 0 ? `−${prunedThisStep} pruned` : null,
+      progress.pruned > 0 ? `−${progress.pruned} pruned` : null,
     ].filter((d): d is string => d !== null);
     const deltaNote = deltas.length > 0 ? ` (${deltas.join(', ')})` : '';
     const priorAttempt = attemptStateFor(state, 'active');
@@ -1104,13 +1104,13 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       // Escape only the display copy: formulas and identifiers are literal summary text.
       const display = truncAtWordBoundary(committedFinding.value.summary.replace(/\s+/g, ' ').trim(), 135);
       const summary = escapeMarkdownText(display);
-      deps.sink.stream(hopProgressBlock(progress.current, progress.total, focusLabel, summary));
+      // The hop's own prunes and adds have settled: the block shows the total as of its commit.
+      deps.sink.stream(hopProgressBlock(progress.current, engine.hopProgress.total, focusLabel, summary));
     }
     const anchor = modelUserMessage(buildActiveContinuationAnchor());
     return {
       messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), anchor],
       activeHopCount: state.activeHopCount + 1,
-      lastPruned: progress.pruned,
       toolAttempt: null,
       phase: 'active_coordinator',
     };
