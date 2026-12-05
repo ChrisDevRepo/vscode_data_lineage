@@ -123,9 +123,10 @@ const DetailSlotSchema = z.object({
   type: NonEmptyString,
   sections: z.array(z.object({ angle: z.enum(['business', 'technical']), text: NonEmptyString }).strict()),
   summary: z.string(),
+  // A snapshot saved before the field was removed is read and dropped.
   badge_label: NonEmptyString.optional(),
   reason_for_visit: NonEmptyString.optional(),
-}).strict();
+}).strict().transform(({ badge_label: _legacyBadgeLabel, ...slot }) => slot);
 
 const MemorySnapshotSchema = z.object({
   userQuestion: z.string(),

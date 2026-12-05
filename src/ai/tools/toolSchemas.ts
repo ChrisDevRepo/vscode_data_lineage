@@ -397,10 +397,9 @@ const PRUNE_NEIGHBORS_DESCRIPTION =
 /** Single source for the neighbor id describe text of `prune_neighbors[].id` and `questions[].nodeId`. */
 const NEIGHBOR_ID_DESCRIPTION = 'A neighbor id from `<hop_context>`.';
 
-/** One `prune_neighbors[]` entry: the neighbour and why this node's SQL shows it is off-answer. */
+/** One `prune_neighbors[]` entry. The id is what removes the neighbor. */
 export const PruneNeighborSchema = z.object({
   id: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
-  reason: z.string().min(1).describe('What in this node\'s SQL shows the neighbor is off the answer.'),
 }).strict();
 
 /** Single source of the `questions` describe text; CT adds the column-continuation clause, BB has none. */
@@ -422,17 +421,6 @@ const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
     col: z.string().min(1).describe('The tracked output column of that object the function contributes to.'),
   }).strict().optional().describe('For a column-trace function investigation, declare the real current caller output whose contribution its supplied SQL must establish. The caller SQL is supplied at the function hop to bind actual arguments; this declaration creates no column edge or function column.'),
 }).strict();
-
-/** Hard cap on `badge_label`, a schema bound. */
-const SUBMIT_FINDINGS_BADGE_LABEL_MAX = 50;
-
-/**
- * Single source for the `badge_label` describe text, shared by the strict per-mode
- * `submit_findings` schemas and the permissive provider union so the two never restate the
- * same fact with different wording. The soft target (a 2-4 word label) lives here and nowhere
- * else: `badge_label` is a per-hop tool field, not template-governed content.
- */
-const BADGE_LABEL_DESCRIPTION = '2-4 word label for this node.';
 
 /** Hard cap on `column_flow[].upstream_columns[].note`, a schema bound. */
 const COLUMN_FLOW_NOTE_MAX = 200;
@@ -506,17 +494,13 @@ const SUMMARY_DESCRIPTION =
 const HopFindingBaseSchema = z.object({
   verdict: HopVerdictSchema,
   summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
-  badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
-    .refine(value => value.trim().length > 0, rowIssue('invalid', 'badge_label'))
-    .optional()
-    .describe(BADGE_LABEL_DESCRIPTION),
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
   questions: z.array(NeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(QUESTIONS_DESCRIPTION),
   // Declared last: a model emits arguments in schema order, so the long prose closes the object.
   ...SECTION_FIELDS,
 }).strict();
 
-const { summary, badge_label, prune_neighbors } = HopFindingBaseSchema.shape;
+const { summary, prune_neighbors } = HopFindingBaseSchema.shape;
 
 /**
  * CT form: the BB form plus `column_flow` (served-required — always in the served `required` list,
@@ -526,11 +510,10 @@ const { summary, badge_label, prune_neighbors } = HopFindingBaseSchema.shape;
  * several thousand characters of section text tends to drop on the longest `analyze` generations.
  */
 const HopFindingCtBaseSchema = HopFindingBaseSchema
-  .omit({ business_section: true, technical_section: true, summary: true, badge_label: true, prune_neighbors: true, questions: true })
+  .omit({ business_section: true, technical_section: true, summary: true, prune_neighbors: true, questions: true })
   .extend({
     column_flow: ColumnFlowSchema,
     summary,
-    badge_label,
     prune_neighbors,
     questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
     ...SECTION_FIELDS,
@@ -585,7 +568,6 @@ export function toHopFinding(value: FlatSubmitFindings): HopSubmission {
     sections: extractRawSectionAngles(value),
     summary: value.summary ?? '',
   };
-  if (value.badge_label !== undefined) kept.badge_label = value.badge_label;
   if (value.prune_neighbors !== undefined) kept.prune_neighbors = value.prune_neighbors;
   if (value.questions !== undefined) kept.questions = value.questions;
   if (value.column_flow !== undefined) kept.column_flow = value.column_flow;
@@ -1421,10 +1403,6 @@ export const SubmitFindingsModelSchema = z.object({
   prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
   questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
   column_flow: ColumnFlowSchema.optional(),
-  badge_label: z.string().max(SUBMIT_FINDINGS_BADGE_LABEL_MAX).min(1)
-    .refine(value => value.trim().length > 0, rowIssue('invalid', 'badge_label'))
-    .optional()
-    .describe(BADGE_LABEL_DESCRIPTION),
   ...SECTION_FIELDS,
 }).strict();
 

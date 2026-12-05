@@ -105,7 +105,7 @@ const SCALAR_BINDING_CHANGED = "Exploration stopped: a queued scalar function re
 const COLUMN_SOURCE_MISSING = 'Exploration stopped: a queued column investigation has no qualified source column to continue from. Start a new analysis.';
 
 /** Kept-verdict fields a held draft restores when a retry omits them; `reason` is never held. */
-const HELD_CARRIED_FIELDS = ['badge_label', 'prune_neighbors', 'questions', 'column_flow'] as const;
+const HELD_CARRIED_FIELDS = ['prune_neighbors', 'questions', 'column_flow'] as const;
 
 /**
  * The rejection of a start check on `field`: its row's text alone, with the `variant`, `facts` and
@@ -978,23 +978,6 @@ export class NavigationEngine {
   /** A CT neighbour kept without a hop: no carrier, yet it can still become a sender. */
   private isKeptEndNode(nodeId: string): boolean {
     return this.nodeStates.get(nodeId)?.reason === 'kept_end_node';
-  }
-
-  /**
-   * Emits a session-end diagnostic summarizing badge_label diversity across analyzed verdicts. Low
-   * diversity indicates the AI is not distinguishing functional roles, so the final view won't
-   * group variants usefully.
-   */
-  private logLabelDiversity(): void {
-    const labels: string[] = [];
-    for (const slot of this.memory.getResult().detail_slots) {
-      if (slot.badge_label && slot.badge_label.trim().length > 0) labels.push(slot.badge_label);
-    }
-    if (labels.length === 0) return;
-    const distinct = new Set(labels).size;
-    const diversity = distinct / labels.length;
-    const flag = diversity < 0.3 ? ' (low — variants not distinguished)' : '';
-    this.log('debug', `[Labels] distinct=${distinct} labeled=${labels.length} diversity=${diversity.toFixed(2)}${flag}`);
   }
 
   /** Per-hop diagnostic snapshot for structured logging and AI-visible fields — safe to log. */
@@ -2121,7 +2104,6 @@ export class NavigationEngine {
       if (this._agenda.length > 0) return this.getHopContext();
       this._status = 'complete';
       this._totalNodes = this.hopCount;
-      this.logLabelDiversity();
       return { done: true };
     }
 
@@ -2640,7 +2622,6 @@ export class NavigationEngine {
       stagedSections,
       finding.summary,
       {
-        badge_label: finding.badge_label,
         reason_for_visit: this.currentFocusQuestion || undefined,
       },
     );

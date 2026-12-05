@@ -171,7 +171,6 @@ export const ISSUES = {
       angle_once: 'Each capture angle occurs once.',
       node_id_control: { reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
       ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
-      badge_label: 'badge_label must contain non-whitespace text',
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source.',
       index_once: (_p, f) => `${f.entry} index is duplicated. Send each index once.`,
