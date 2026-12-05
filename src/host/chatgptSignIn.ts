@@ -207,8 +207,23 @@ async function awaitCallback(loopback: Loopback, signal: AbortSignal, open: () =
 export class ChatgptSignIn {
   /** Serializes refreshes: the refresh token rotates on every use. */
   private refreshing: Promise<string> | undefined;
+  private sessionVersion = 0;
+  private sessionOperations = Promise.resolve();
 
   constructor(private readonly secrets: SecretStore, private readonly logger: Logger) {}
+
+  /** Order credential reads and writes without holding the queue over browser or provider I/O. */
+  private withSession<T>(run: () => Promise<T>): Promise<T> {
+    const operation = this.sessionOperations.then(run);
+    this.sessionOperations = operation.then(() => {}, () => {});
+    return operation;
+  }
+
+  /** A sign-in or sign-out supersedes refresh work for the previous credentials. */
+  private advanceSession(): void {
+    this.sessionVersion += 1;
+    this.refreshing = undefined;
+  }
 
   private async load(): Promise<Stored> {
     const raw = await this.secrets.get(SESSION_SECRET);
@@ -228,7 +243,9 @@ export class ChatgptSignIn {
    * @throws {@link SignInError} when the user cancels, the browser flow fails or a check fails.
    */
   async signIn(signal: AbortSignal): Promise<string | undefined> {
-    const stored = await this.load();
+    const { stored, version } = await this.withSession(async () => ({
+      stored: await this.load(), version: this.sessionVersion,
+    }));
     const verifier = base64url(randomBytes(32));
     const state = base64url(randomBytes(16));
     const nonce = base64url(randomBytes(16));
@@ -275,14 +292,18 @@ export class ChatgptSignIn {
       if (stored.sub !== undefined && stored.sub !== sub) {
         throw new SignInError('The ChatGPT sign-in returned another account than the one this install signed in with; sign in with that account.');
       }
-      await this.save({
-        hostId: stored.hostId,
-        clientId,
-        sub,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
-        expiresAt: Date.now() + tokens.expires_in * 1000,
-        ...(email ? { email } : {}),
+      await this.withSession(async () => {
+        if (version !== this.sessionVersion) throw new SignInError('The ChatGPT sign-in was superseded.');
+        await this.save({
+          hostId: stored.hostId,
+          clientId,
+          sub,
+          accessToken: tokens.access_token,
+          refreshToken: tokens.refresh_token,
+          expiresAt: Date.now() + tokens.expires_in * 1000,
+          ...(email ? { email } : {}),
+        });
+        this.advanceSession();
       });
       this.logger.info('ChatGPT sign-in succeeded');
       return email;
@@ -304,11 +325,19 @@ export class ChatgptSignIn {
    * revoked.
    */
   async accessToken(): Promise<string> {
-    const stored = await this.load();
-    if (!stored.accessToken || !stored.refreshToken) throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
-    if (stored.expiresAt !== undefined && stored.expiresAt - REFRESH_MARGIN_MS > Date.now()) return stored.accessToken;
-    this.refreshing ??= this.refresh(stored).finally(() => { this.refreshing = undefined; });
-    return this.refreshing;
+    // Keep the refresh promise inside the result so the queue releases before the request settles.
+    const { token } = await this.withSession(async () => {
+      if (this.refreshing) return { token: this.refreshing };
+      const stored = await this.load();
+      if (!stored.accessToken || !stored.refreshToken) throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
+      if (stored.expiresAt !== undefined && stored.expiresAt - REFRESH_MARGIN_MS > Date.now()) return { token: stored.accessToken };
+      const refresh = this.refresh(stored, this.sessionVersion).finally(() => {
+        if (this.refreshing === refresh) this.refreshing = undefined;
+      });
+      this.refreshing = refresh;
+      return { token: refresh };
+    });
+    return token;
   }
 
   /**
@@ -325,7 +354,8 @@ export class ChatgptSignIn {
       if (error instanceof ModelPortError && error.code === 'no_permission') return undefined;
       throw error;
     }
-    const { email } = await this.load();
+    const { email, accessToken } = await this.withSession(() => this.load());
+    if (!accessToken) return undefined;
     return email ? { email } : {};
   }
 
@@ -341,11 +371,21 @@ export class ChatgptSignIn {
    * Signs out: the stored tokens are deleted, so no entry can use the account until a new sign-in.
    */
   async signOut(): Promise<void> {
-    await this.clearTokens(await this.load());
+    await this.withSession(async () => {
+      await this.clearTokens(await this.load());
+      this.advanceSession();
+    });
     this.logger.info('ChatGPT sign-out: the stored tokens were cleared');
   }
 
-  private async refresh(stored: Stored): Promise<string> {
+  private commitRefresh(version: number, commit: () => Promise<void>): Promise<void> {
+    return this.withSession(async () => {
+      if (version !== this.sessionVersion) throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
+      await commit();
+    });
+  }
+
+  private async refresh(stored: Stored, version: number): Promise<string> {
     const response = await postToken({
       grant_type: 'refresh_token', refresh_token: stored.refreshToken!, resource: CHATGPT_API_BASE, client_id: stored.clientId!,
     });
@@ -353,15 +393,17 @@ export class ChatgptSignIn {
       const code = await tokenErrorCode(response);
       this.logger.error(`ChatGPT token refresh failed — provider=openai step=refresh status=${response.status} code=${code}`, new Error(`HTTP ${response.status}`));
       if (TERMINAL_REFRESH_ERRORS.has(code)) {
+        await this.commitRefresh(version, () => this.clearTokens(stored));
         this.logger.info('ChatGPT sign-in expired; the stored tokens were cleared');
-        await this.clearTokens(stored);
         throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
       }
       throw new ModelPortError('provider_error', `The ChatGPT sign-in could not be refreshed (${code}).`);
     }
     const tokens = TokenResponseSchema.parse(await response.json());
     // The refresh token rotated: it is stored before anything else uses the new access token.
-    await this.save({ ...stored, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
+    await this.commitRefresh(version, () => this.save({
+      ...stored, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000,
+    }));
     this.logger.info('ChatGPT access token refreshed');
     this.logger.debug(`ChatGPT access token valid for ${tokens.expires_in} s`);
     return tokens.access_token;
