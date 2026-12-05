@@ -3,8 +3,8 @@
  * `ChatOpenAI` client over Chat Completions or Responses. Azure is a `/openai/v1/` base URL and
  * Anthropic its `/v1/` chat-completions URL; nothing here branches on a vendor. The client uses
  * the host's `globalThis.fetch` (VS Code patches it for proxy support; the plain client wraps it
- * with `validatedFetch` to reject non-JSON bodies), so no agent is injected; the retry and the
- * request timeout are the SDK's (see `createChatModel`). The key reaches only the client's
+ * with `validatedFetch` to reject non-JSON bodies), so no agent is injected; the retry is the SDK's and
+ * no request timeout is set (see `createChatModel`). The key reaches only the client's
  * `Authorization` header.
  */
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
@@ -60,8 +60,9 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
  * The client for one entry. Its retry is the OpenAI SDK's own: connection errors, timeouts and
  * 408/409/429/5xx, with backoff, `retry-after`, and the turn's signal ending a pending wait.
  * LangChain builds the SDK client with retries off, so `configuration.maxRetries` restores the
- * SDK's default of 2; the request timeout is the SDK's default, and a plain request is one
- * response, so it bounds the whole generation. `maxRetries: 0` turns off LangChain's second layer,
+ * SDK's default of 2. No request timeout is set (the SDK aborts at once on 0, so its longest timer
+ * stands in): a plain request is one response whose length a local model's generation sets, so only the
+ * turn's signal ends a stalled call. `maxRetries: 0` turns off LangChain's second layer,
  * which would also retry other 4xx. `organization` and `project` are `null` so ambient OpenAI env
  * vars never attach headers to another endpoint unless named in `requestHeaders`. The output cap is
  * the entry's `maxOutputTokens` alone: the client writes the cap key (`max_tokens`, or
@@ -78,6 +79,7 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     configuration: {
       baseURL: entry.url,
       maxRetries: 2,
+      timeout: NO_REQUEST_TIMEOUT,
       organization: null,
       project: null,
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
@@ -95,6 +97,9 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     modelKwargs: requestBody,
   });
 }
+
+/** The SDK's longest timer (about 24 days): no request timeout in practice. */
+const NO_REQUEST_TIMEOUT = 2 ** 31 - 1;
 
 type Verbosity = 'low' | 'medium' | 'high';
 
