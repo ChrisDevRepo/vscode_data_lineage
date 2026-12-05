@@ -25,11 +25,6 @@ export function buildPassthroughReAnchor(passthroughId: string, focusId: string,
   return tracedColumn ? `${reAnchor} Ground that in the traced column.)` : `${reAnchor})`;
 }
 
-/** Adds the relevance check to the original question forwarded through the start table. */
-export function buildStartTableRelevanceCheck(startId: string, focusId: string): string {
-  return `\n(Relevance check through start table ${startId}: Does ${focusId} have a role relevant to the user's question?)`;
-}
-
 /**
  * Spec-02 relevance check for a writer reached through a passthrough table whose write to the table
  * only deletes rows: that write supplies no direct lineage, so the writer's CT hop gets the check

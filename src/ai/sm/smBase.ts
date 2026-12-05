@@ -14,7 +14,7 @@ import { bothSidesClosed, directionFromDepth, resolveDepthBorder, type DepthSide
 import type { SerializedFilterState } from '../../engine/projectStore';
 import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
 import { buildNodeMap, getNodeColumns, getNodeDdl } from '../support/graphUtils';
-import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor, buildStartTableRelevanceCheck } from '../prompting/smPrompts';
+import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor } from '../prompting/smPrompts';
 import { edgeApiType, presentColumnCompact } from '../support/aiPresenter';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type LogFn, type RemovalAnalysis } from '../../engine/graphGuards';
 import { trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
@@ -3310,15 +3310,17 @@ export class NavigationEngine {
       const tracks = continues || deleteOnly;
       const neighborCarry = tracks ? forwardedCarry : { kind: 'carry' as const, columns: [] };
       const needsReAnchor = continues && neighbor && SCRIPT_TYPES.has(neighbor.type);
-      const reAnchor = deleteOnly
+      // A table origin forwards the user's question. A relevance check is only for a table passed
+      // through later, or for a delete-only writer reached through one.
+      const reAnchor = deleteOnly && !startTable
         ? buildDeleteOnlyRelevanceCheck(targetId, nid, carried ?? [])
-        : needsReAnchor && startTable ? buildStartTableRelevanceCheck(targetId, nid)
-          : needsReAnchor && !atOrigin ? buildPassthroughReAnchor(targetId, nid, tracks && Boolean(carried?.length), question.trim().length > 0)
-            : '';
+        : needsReAnchor && !atOrigin
+          ? buildPassthroughReAnchor(targetId, nid, tracks && Boolean(carried?.length), question.trim().length > 0)
+          : '';
       if (!continues) {
         this.log('debug', `[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
       }
-      const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? (startTable ? `${question}\n${reAnchor}` : reAnchor) : '';
+      const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? reAnchor : '';
       this.enqueueHop(nid, forwarded, depth + 1, priority, {
         carry: neighborCarry, lineageQuestions: continues ? lineageQuestions : undefined,
         visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: tracks && carriedRefs?.length ? carriedRefs : undefined,
