@@ -17,8 +17,8 @@ function currentOptions(controls: TraceNodeControls | undefined, action: TraceNe
   return controls?.[side][action] ?? [];
 }
 
-function sameOptionIds(a: readonly TraceNeighborOption[], b: readonly TraceNeighborOption[]): boolean {
-  return a.length === b.length && a.every((option, i) => option.id === b[i].id);
+function sameChoices(a: readonly TraceNeighborOption[], b: readonly TraceNeighborOption[]): boolean {
+  return a.length === b.length && a.every((option, i) => option.id === b[i].id && option.disabledReason === b[i].disabledReason);
 }
 
 /**
@@ -29,7 +29,7 @@ function sameOptionIds(a: readonly TraceNeighborOption[], b: readonly TraceNeigh
  */
 export function useTraceNeighborPicker(traceControls: TraceNodeControls | undefined) {
   const [opened, setOpened] = useState<TraceNeighborPicker | null>(null);
-  const picker = opened && sameOptionIds(opened.options, currentOptions(traceControls, opened.action, opened.side)) ? opened : null;
+  const picker = opened && sameChoices(opened.options, currentOptions(traceControls, opened.action, opened.side)) ? opened : null;
 
   useEffect(() => {
     if (opened && !picker) setOpened(null);
@@ -39,7 +39,7 @@ export function useTraceNeighborPicker(traceControls: TraceNodeControls | undefi
     if (!traceControls || options.length === 0) return;
     if (options.length === 1) {
       if (action === 'add') traceControls.onAdd(options[0].id);
-      else traceControls.onPrune(options[0].id);
+      else traceControls.onPrune(options[0].id, side);
       setOpened(null);
       return;
     }
@@ -53,7 +53,7 @@ export function useTraceNeighborPicker(traceControls: TraceNodeControls | undefi
   const selectPickerOption = (option: TraceNeighborOption) => {
     if (!picker) return;
     if (picker.action === 'add') traceControls?.onAdd(option.id);
-    else traceControls?.onPrune(option.id);
+    else traceControls?.onPrune(option.id, picker.side);
     setOpened(null);
   };
 

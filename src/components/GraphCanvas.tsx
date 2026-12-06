@@ -77,7 +77,7 @@ import {
 
 import { createEdgeDecorationCache, decorateFlowEdges, edgeDensity } from '../engine/edgeDecoration';
 import { ColumnHoverProvider, type ColumnHoverState } from '../contexts/ColumnHoverContext';
-import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths } from '../engine/traceScope';
+import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths, type TracePruneIntent } from '../engine/traceScope';
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
 import { notifyUser } from '../utils/notify';
 import { normalizeColName, schemaKey } from '../utils/sql';
@@ -419,13 +419,18 @@ function buildTraceSideControls(
   modelNodeMap: ReadonlyMap<string, ModelNode>,
   modelNodeMapLower: ReadonlyMap<string, ModelNode>,
   sides: ReadonlyArray<RemovalSide>,
+  growableTraceNodeIds: ReadonlySet<string> | undefined,
 ): TraceNodeControls['in'] {
   const neighborOptions = buildTraceNeighborOptions(
     directNeighborIds(model, nodeId, side),
     modelNodeMap,
     modelNodeMapLower,
   );
-  const add = neighborOptions.filter(option => !visibleIds.has(option.id));
+  const add = neighborOptions.filter(option => !visibleIds.has(option.id)).map(option => (
+    growableTraceNodeIds && !growableTraceNodeIds.has(option.id)
+      ? { ...option, disabledReason: 'Outside filters' }
+      : option
+  ));
   const visibleNeighbors = neighborOptions.filter(option => visibleIds.has(option.id));
   const pruneChecks = traceSidePruneChoices(
     graph, originNodeId, visibleIds, nodeId, side, visibleNeighbors.map(option => option.id), sides,
@@ -441,11 +446,13 @@ function buildTraceSideControls(
   const noPruneReason = visibleNeighbors.length === 0
     ? `No ${sideLabel} node in the trace to remove`
     : 'This is the trace source — it cannot be removed';
+  const addDisabledReason = add.length === 0 ? `All ${sideLabel} neighbors are already shown`
+    : add.every(option => option.disabledReason) ? 'Neighbors are outside the filters' : '';
 
   return {
     add,
     prune,
-    addDisabledReason: `All ${sideLabel} neighbors are already shown`,
+    addDisabledReason,
     pruneDisabledReason: prune.length > 0 ? '' : noPruneReason,
     neighborCount: neighborOptions.length,
     visibleNeighborCount: visibleNeighbors.length,
@@ -454,7 +461,7 @@ function buildTraceSideControls(
 
 function serializeSideAffordance(side: TraceSideControls): TraceAffordanceSideSnapshot {
   return {
-    add: side.add.map(o => o.id),
+    add: side.add.filter(option => !option.disabledReason).map(option => option.id),
     prune: side.prune.map(o => o.id),
     addDisabledReason: side.addDisabledReason,
     pruneDisabledReason: side.pruneDisabledReason,
@@ -544,6 +551,8 @@ interface GraphCanvasProps {
   onResetTrace?: () => void;
   /** Loads one level from the given grow candidates. */
   onAddTraceNeighbors?: (candidateIds: string[]) => void;
+  onShrinkTraceLevel?: (nodeIds: string[]) => void;
+  growableTraceNodeIds?: ReadonlySet<string>;
   model?: DatabaseModel | null;
   infoBarNodeId?: string | null;
   onCloseInfoBar?: () => void;
@@ -628,7 +637,7 @@ interface GraphCanvasProps {
   filteredOutCount?: number;
   onTraceAddNeighbor?: (nodeId: string) => void;
   /** Prunes one safe node from the current trace scope. */
-  onTracePruneNode?: (nodeId: string) => void;
+  onTracePruneNode?: (nodeId: string, intent?: TracePruneIntent) => void;
   /** Opens expanded schema view for a node's schema without changing the schema filter. */
   onOpenExpandedSchemaViewForNode?: (nodeId: string) => void;
   /** Expands a collapsed schema cluster into objects without changing the schema filter. */
@@ -709,6 +718,8 @@ export function GraphCanvas({
   navigatorTrace,
   onResetTrace,
   onAddTraceNeighbors,
+  onShrinkTraceLevel,
+  growableTraceNodeIds,
   model,
   infoBarNodeId,
   onCloseInfoBar,
@@ -1563,13 +1574,16 @@ export function GraphCanvas({
     const sides = traceRemovalSides(trace.upstreamLevels, trace.downstreamLevels);
 
     controls.set(targetNode.id, {
-      in: buildTraceSideControls(model, modelGraph, targetNode.id, 'in', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides),
-      out: buildTraceSideControls(model, modelGraph, targetNode.id, 'out', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides),
+      in: buildTraceSideControls(model, modelGraph, targetNode.id, 'in', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides, growableTraceNodeIds),
+      out: buildTraceSideControls(model, modelGraph, targetNode.id, 'out', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides, growableTraceNodeIds),
       onAdd: onTraceAddNeighbor,
-      onPrune: onTracePruneNode,
+      onPrune: (id, side) => {
+        if (id === targetNode.id) onTracePruneNode(id);
+        else onTracePruneNode(id, { clickedNodeId: targetNode.id, side });
+      },
     });
     return controls;
-  }, [localNodes, model, modelGraph, modelNodeMap, modelNodeMapLower, onTraceAddNeighbor, onTracePruneNode, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.tracedNodeIds, highlightedNodeId, canEditTraceScope]);
+  }, [localNodes, model, modelGraph, modelNodeMap, modelNodeMapLower, onTraceAddNeighbor, onTracePruneNode, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.tracedNodeIds, highlightedNodeId, canEditTraceScope, growableTraceNodeIds]);
 
   const handleColumnHover = useCallback((nodeId: string, column: string | null) => {
     setHoveredColumn(column === null ? null : { nodeId, column });
@@ -2227,7 +2241,9 @@ export function GraphCanvas({
                         editCounts={traceEditCounts}
                         onResetTrace={onResetTrace ?? (() => {})}
                         onGrowLevel={onAddTraceNeighbors ?? (() => {})}
-                        canGrow={isEditableTraceMode(trace.mode)}
+                        onShrinkLevel={onShrinkTraceLevel ?? (() => {})}
+                        growableNodeIds={growableTraceNodeIds}
+                        canGrow={canEditTraceScope}
                       />
                     ) : null}
                   </Panel>

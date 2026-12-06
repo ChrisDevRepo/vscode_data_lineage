@@ -8,7 +8,7 @@ import type Graph from 'graphology';
 import type { DatabaseModel, LineageEdge, TraceState } from './types';
 import { bfsFromNode } from 'graphology-traversal';
 import { buildGraphologyGraph } from './graphBuilder';
-import { analyzeRemoval, bfsReachable, type NeighborSide, type RemovalSide } from './graphGuards';
+import { analyzeRemoval, bfsReachable, directedScopeReachable, type NeighborSide, type RemovalSide } from './graphGuards';
 
 /**
  * Whether a trace mode permits manual add/prune edits: only an applied or filter-narrowed trace;
@@ -156,11 +156,9 @@ function reachable(
   startId: string,
   mode: 'inbound' | 'outbound',
   stopId: string,
-  scope?: ReadonlySet<string>,
 ): Set<string> {
   const seen = new Set<string>();
   bfsFromNode(graph, startId, (id) => {
-    if (scope && !scope.has(id)) return true;
     seen.add(id);
     return id === stopId;
   }, { mode });
@@ -176,8 +174,8 @@ export function traceRemovalSides(upstreamLevels: number, downstreamLevels: numb
 }
 
 /**
- * Previews the shared directed self-prune policy for one visible trace node. The clicked node is
- * the self-prune candidate; other visible nodes have no committed AI analysis, so the trace
+ * Previews shared directed pruning for a visible trace node or a batch in its outer level.
+ * Trace nodes have no committed AI analysis, so the trace
  * supplies no visited anchors. Surviving directed joins stop the open cut. Preview and application
  * must supply the same levels through {@link traceRemovalSides}; the origin is always protected. A
  * visible node outside the directed legs (a manually added neighbour) that this removal leaves with
@@ -187,6 +185,7 @@ export function traceRemovalSides(upstreamLevels: number, downstreamLevels: numb
  * @param graph - Full directed model graph; traversal is restricted to the visible scope.
  * @param visibleNodeIds - Current scope, including manually added nodes.
  * @param sides - Open direction legs from the trace levels.
+ * @param requested - Entire level for an atomic edit, including the primary candidate.
  * @returns Prune verdict and exclusive open nodes that leave with the clicked node.
  */
 export function canPruneTraceNode(
@@ -195,27 +194,49 @@ export function canPruneTraceNode(
   visibleNodeIds: ReadonlySet<string>,
   candidateNodeId: string,
   sides: ReadonlyArray<RemovalSide>,
+  requested: ReadonlySet<string> = new Set([candidateNodeId]),
+): TracePruneCheck {
+  return checkTraceRemoval(graph, originNodeId, visibleNodeIds, candidateNodeId, sides, requested);
+}
+
+function checkTraceRemoval(
+  graph: Graph,
+  originNodeId: string | null,
+  visibleNodeIds: ReadonlySet<string>,
+  candidateNodeId: string,
+  sides: ReadonlyArray<RemovalSide>,
+  removed: ReadonlySet<string>,
 ): TracePruneCheck {
   if (!originNodeId || candidateNodeId === originNodeId) return { safe: false, reason: 'origin' };
   if (!visibleNodeIds.has(candidateNodeId) || !graph.hasNode(candidateNodeId)) return { safe: false, reason: 'not-visible' };
   if (!visibleNodeIds.has(originNodeId) || !graph.hasNode(originNodeId)) return { safe: false, reason: 'origin' };
   const analysis = analyzeRemoval(graph, {
     originId: originNodeId, scope: visibleNodeIds, removedBefore: new Set(),
-    removedAfter: new Set([candidateNodeId]), currentNodeId: candidateNodeId, visited: new Set(), sides,
+    removedAfter: removed, currentNodeId: candidateNodeId, visited: new Set(), sides,
   });
   if (analysis.rejection) return { safe: false, reason: analysis.rejection === 'origin' ? 'origin' : 'not-visible' };
-  const leaving = new Set([candidateNodeId, ...analysis.cutIds]);
+  const leaving = new Set([...removed, ...analysis.cutIds]);
   const linkedBefore = bfsReachable(graph, originNodeId, new Set(), undefined, visibleNodeIds);
   const linkedAfter = bfsReachable(graph, originNodeId, leaving, undefined, visibleNodeIds);
   const stranded = [...linkedBefore].filter(id => !leaving.has(id) && !linkedAfter.has(id));
-  return { safe: true, cutNodeIds: [...analysis.cutIds, ...stranded] };
+  const arm = [...removed].filter(id => id !== candidateNodeId);
+  return { safe: true, cutNodeIds: [...arm, ...analysis.cutIds, ...stranded] };
+}
+
+/** Canvas rail context for resolving a neighbor prune against the current trace scope. */
+export interface TracePruneIntent {
+  clickedNodeId: string;
+  side: NeighborSide;
+}
+
+function reverseLeg(side: RemovalSide): RemovalSide {
+  return side === 'upstream' ? 'downstream' : 'upstream';
 }
 
 /**
- * Previews a node's minus choices on one trace side. A visible neighbor with an origin route
- * toward the clicked node targets the clicked node itself, including a return edge to an
- * earlier part of that route. A manually added connector whose removal would take the clicked
- * node with it also targets the clicked node.
+ * Previews the minus choices on one trace side. A branch toward the origin can be removed up to
+ * the split that still supports the clicked node. The last origin-facing arm targets the clicked
+ * node itself. Each choice uses the shared graph cut for its proposed removals.
  */
 export function traceSidePruneChoices(
   graph: Graph,
@@ -227,22 +248,53 @@ export function traceSidePruneChoices(
   sides: ReadonlyArray<RemovalSide>,
 ): ReadonlyMap<string, TracePruneCheck> {
   const choices = new Map<string, TracePruneCheck>();
-  if (visibleNeighborIds.length === 0 || !graph.hasNode(originNodeId)) return choices;
-  const originLeg = side === 'in' ? 'outbound' : 'inbound';
-  const returnLeg = side === 'in' ? 'inbound' : 'outbound';
-  const towardOrigin = reachable(graph, originNodeId, originLeg, nodeId, visibleNodeIds);
-  const returnLegSupport = reachable(graph, originNodeId, returnLeg, nodeId, visibleNodeIds);
-  const returnLegAncestors = reachable(graph, nodeId, originLeg, originNodeId, visibleNodeIds);
+  if (visibleNeighborIds.length === 0 || !graph.hasNode(originNodeId) || !visibleNodeIds.has(nodeId)) return choices;
+  const walk = (start: string, leg: RemovalSide, removed: ReadonlySet<string>) =>
+    directedScopeReachable(graph, start, leg, visibleNodeIds, removed);
+  const inwardLeg = side === 'in' ? 'downstream' : 'upstream';
+  const returnLeg = reverseLeg(inwardLeg);
+  const beforeClicked = new Set([nodeId]);
+  const withoutOrigin = new Set([originNodeId]);
+  const inwardSupport = sides.includes(inwardLeg) ? walk(originNodeId, inwardLeg, beforeClicked) : new Set<string>();
+  const returnSupport = sides.includes(returnLeg) ? walk(originNodeId, returnLeg, beforeClicked) : new Set<string>();
+  const returnAncestors = returnSupport.size > 0 ? walk(nodeId, inwardLeg, withoutOrigin) : new Set<string>();
+  const hasIndirectRoute = () => [...returnAncestors].some(id => returnSupport.has(id))
+    || (inwardSupport.size > 0 && [...walk(nodeId, returnLeg, withoutOrigin)].some(id => inwardSupport.has(id)));
   const preview = (id: string) => canPruneTraceNode(graph, originNodeId, visibleNodeIds, id, sides);
 
   for (const neighborId of visibleNeighborIds) {
-    const loopsBack = returnLegSupport.has(neighborId) && returnLegAncestors.has(neighborId);
-    const neighborCheck = towardOrigin.has(neighborId) || loopsBack ? undefined : preview(neighborId);
-    if (!neighborCheck || neighborCheck.cutNodeIds?.includes(nodeId)) {
+    // A direct origin edge has no arm nodes to remove while an indirect route survives.
+    if (neighborId === originNodeId && hasIndirectRoute()) continue;
+    const neighborCheck = preview(neighborId);
+    if (neighborCheck.reason === 'origin' || neighborCheck.cutNodeIds?.includes(nodeId)) {
       if (!choices.has(nodeId)) choices.set(nodeId, preview(nodeId));
       continue;
     }
-    choices.set(neighborId, neighborCheck);
+    const inward = inwardSupport.has(neighborId);
+    const loop = returnSupport.has(neighborId) && returnAncestors.has(neighborId);
+    if (!neighborCheck.safe || (!inward && !loop)) {
+      choices.set(neighborId, neighborCheck);
+      continue;
+    }
+
+    const leg = inward ? inwardLeg : returnLeg;
+    const support = inward ? inwardSupport : returnSupport;
+    const omittedNeighbor = new Set([neighborId]);
+    const bypass = new Set([originNodeId, neighborId]);
+    const protectedNodes = new Set([originNodeId]);
+    // Keep every ancestor on a surviving origin-to-clicked route, even on the opposite leg.
+    for (const activeLeg of sides) {
+      const otherSupport = walk(originNodeId, activeLeg, omittedNeighbor);
+      for (const id of walk(nodeId, reverseLeg(activeLeg), bypass)) {
+        if (otherSupport.has(id)) protectedNodes.add(id);
+      }
+    }
+    const arm = new Set([...walk(neighborId, reverseLeg(leg), beforeClicked)]
+      .filter(id => support.has(id) && !protectedNodes.has(id)));
+    const check = arm.size > 1
+      ? checkTraceRemoval(graph, originNodeId, visibleNodeIds, neighborId, sides, arm)
+      : neighborCheck;
+    choices.set(neighborId, check);
   }
   return choices;
 }

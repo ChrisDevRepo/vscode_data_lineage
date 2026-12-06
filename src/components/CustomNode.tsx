@@ -24,21 +24,22 @@ function traceActionLabel(action: TraceNeighborAction, side: NeighborSide, optio
 
 /** Cut-size suffix shown on a prune candidate that would also remove other visible trace nodes. */
 function formatPruneCutSuffix(option: TraceNeighborOption): string {
-  return option.cutCount && option.cutCount > 0 ? ` (+${option.cutCount} reachable only through it)` : '';
+  return option.cutCount && option.cutCount > 0 ? ` (+${option.cutCount} removed with it)` : '';
 }
 
 function traceActionTooltip(
   action: TraceNeighborAction,
   side: NeighborSide,
   options: TraceNeighborOption[],
+  availableCount: number,
   disabledReason: string,
 ): string {
-  if (options.length === 0) return disabledReason;
+  if (availableCount === 0) return disabledReason;
 
   const label = traceActionLabel(action, side, options);
   return options.length === 1
     ? `${label}: ${options[0].schema}.${options[0].label}${action === 'prune' ? formatPruneCutSuffix(options[0]) : ''}`
-    : `${label}: choose one of ${options.length}`;
+    : `${label}: ${availableCount} available`;
 }
 
 /** One add/prune control on a trace node; hidden when that side has no neighbors at all. */
@@ -58,13 +59,14 @@ function TraceActionButton({
   disabledReason: string;
   onAction: (action: TraceNeighborAction, side: NeighborSide, options: TraceNeighborOption[]) => void;
 }) {
-  const enabled = options.length > 0;
+  const availableCount = options.filter(option => !option.disabledReason).length;
+  const enabled = availableCount > 0;
   if (!enabled && !hasContext) return null;
 
   const label = traceActionLabel(action, side, options);
   return (
     <>
-      <Tooltip content={traceActionTooltip(action, side, options, disabledReason)} placement="top" asChild>
+      <Tooltip content={traceActionTooltip(action, side, options, availableCount, disabledReason)} placement="top" asChild>
         <button
           type="button"
           aria-label={label}
@@ -86,7 +88,7 @@ function TraceActionButton({
         </button>
       </Tooltip>
       {action === 'add' && enabled && (
-        <span className={`ln-trace-node-action-count ln-trace-node-action-count--${side}`}>+{options.length}</span>
+        <span className={`ln-trace-node-action-count ln-trace-node-action-count--${side}`}>+{availableCount}</span>
       )}
     </>
   );
@@ -121,12 +123,14 @@ export function TraceNeighborPickerToolbar({
             key={option.id}
             type="button"
             className="ln-trace-node-picker__row"
+            disabled={!!option.disabledReason}
             onClick={() => onSelect(option)}
           >
             <span className="ln-trace-node-picker__type">{SHORT_TYPE_LABELS[option.objectType]}</span>
             <span className="ln-trace-node-picker__name">
               [{option.schema}].{option.label}
               {picker.action === 'prune' ? formatPruneCutSuffix(option) : ''}
+              {option.disabledReason && <span className="ln-trace-node-picker__reason"> {option.disabledReason}</span>}
             </span>
           </button>
         ))}

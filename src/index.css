@@ -1355,8 +1355,15 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
   font-size: 12px;
   color: var(--ln-fg);
 }
-.ln-trace-node-picker__row:hover {
+.ln-trace-node-picker__row:not(:disabled):hover {
   background: var(--ln-hover-bg);
+}
+.ln-trace-node-picker__row:disabled {
+  color: var(--vscode-disabledForeground, var(--ln-fg-muted));
+}
+.ln-trace-node-picker__reason {
+  margin-left: 6px;
+  font-size: 10px;
 }
 .ln-trace-node-picker__type {
   flex-shrink: 0;
@@ -2043,6 +2050,7 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
 /* Trace tree navigator — the analysis sidebar's shell, sections, active row and footer */
 /** Card as tall as its rows, up to the canvas height; the transparent panel beneath passes pointer events through. */
 .ln-trace-tree {
+  max-width: calc(100vw - 32px);
   max-height: 100%;
   overflow: hidden;
   display: flex;
@@ -2151,18 +2159,24 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
 }
 .ln-tree-section {
   flex: 1;
-  font-size: 10px;
+  padding-left: 8px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--ln-fg-muted);
 }
-.ln-tree-grow {
+.ln-tree-level-actions {
+  display: flex;
+  align-items: center;
   flex: none;
+  margin-left: 4px;
+  border: 1px solid var(--ln-border-light);
+  border-radius: 4px;
 }
-.ln-tree-grow:disabled {
+.ln-tree-level-actions button:disabled {
   opacity: 0.35;
-  cursor: default;
+  pointer-events: none;
 }
 .ln-tree-chevron {
   width: 20px;
@@ -2209,8 +2223,28 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
   max-width: 100%;
   font-size: 12px;
 }
+.ln-tree-object {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+}
+.ln-tree-schema {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 35%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--ln-fg-muted);
+}
 .ln-tree-row[data-trace-tree-kind="level"] .ln-tree-name {
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ln-fg-muted);
 }
 .ln-tree-detail {
   font-size: 11px;

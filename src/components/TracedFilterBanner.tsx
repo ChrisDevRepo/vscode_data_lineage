@@ -69,7 +69,7 @@ export const TracedFilterBanner = memo(function TracedFilterBanner({
   );
 
   const filterToggle = (
-    <Tooltip content="When enabled, trace ignores schema/type filters and shows all dependencies">
+    <Tooltip content="When enabled, the trace can include objects outside the active filters">
       <label className="flex items-center gap-1 text-xs ln-text-muted cursor-pointer select-none whitespace-nowrap">
         <input
           type="checkbox"

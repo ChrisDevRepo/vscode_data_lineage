@@ -122,8 +122,8 @@ Right-click a node and select **Trace Levels** to explore upstream (inputs) or d
 
 After running **Trace Levels**, refine the result on the graph without re-running it:
 
-- **Add a neighbour** — the **+** control on a node adds one of its direct upstream/downstream neighbours that the trace did not include.
-- **Prune** — the **−** control on a node removes one of its neighbours; right-click **Remove from trace** removes the node itself. Objects that are reachable only through the removed node leave with it. The trace origin cannot be removed.
+- **Add a neighbour** — the **+** control adds a direct upstream or downstream neighbour. Filtered neighbours are greyed out. Enable **Include objects outside the filters** in the trace banner to allow them.
+- **Prune** — a **−** facing away from the origin removes the chosen neighbour. A **−** facing the origin removes the chosen arm up to the shared junction if the clicked node has another route to the origin. On its last route, it removes the clicked node. **Remove from trace** in the context menu removes the clicked node directly. The origin stays, and objects that lose their last path to it leave with the cut.
 - The trace navigator footer lists the edit counts and a **Reset** button that restores the starting scope. <kbd>Esc</kbd> exits the trace.
 
 Editing applies to Trace Levels results, not to a computed shortest path.
@@ -134,7 +134,7 @@ While a trace or path is shown, the navigator panel (top left) lists it as a tre
 
 - Click a row to light up the routes from the starting point to that node.
 - Check rows (or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+click) to show only the routes to the checked nodes. **Show all** restores the trace.
-- **+** on a section loads one more level (Trace Levels results only); **Expand all** / **Collapse all** open or close every level.
+- **+** on a section loads one more level through the active filters. **−** removes that side's outermost level. **Expand all** and **Collapse all** control which levels are open in the tree.
 - <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd> in the panel finds objects.
 
 ### Find path

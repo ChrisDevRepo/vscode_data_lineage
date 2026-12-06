@@ -3,7 +3,7 @@ import Graph from 'graphology';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { TraceState, ExtensionConfig, DEFAULT_CONFIG, AnalysisType, DatabaseModel, type CustomNodeData } from '../engine/types';
 import { applyTraceToFlow, buildGraphologyGraph } from '../engine/graphBuilder';
-import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, unionConnectingPaths } from '../engine/traceScope';
+import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths, type TracePruneIntent } from '../engine/traceScope';
 import { notifyUser } from '../utils/notify';
 import { directNeighborIds } from '../engine/graphGuards';
 import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../engine/shared/lineageTrace';
@@ -42,7 +42,7 @@ interface UseInteractiveTraceReturn {
   /** Adds one direct neighbor into the current trace scope. */
   addTraceNeighbor: (nodeId: string) => void;
   /** Removes one safe node from the current trace scope. */
-  pruneTraceNode: (nodeId: string) => void;
+  pruneTraceNode: (nodeId: string, intent?: TracePruneIntent) => void;
   /** Node count a trace from the current origin at these depths would render; BFS, no layout. */
   estimateTraceSize: (upstreamLevels: number, downstreamLevels: number) => number;
   /**
@@ -62,6 +62,10 @@ interface UseInteractiveTraceReturn {
   resetTraceToStart: () => void;
   /** Adds a batch of direct scope neighbors in one update (tree level growth). */
   addTraceNeighbors: (nodeIds: string[]) => void;
+  /** Nodes eligible for interactive trace additions under the active outer filters. */
+  growableTraceNodeIds: ReadonlySet<string>;
+  /** Prunes an outer level in one edit through the shared removal policy. */
+  pruneTraceLevel: (nodeIds: string[]) => void;
   /** Traversal graph over the trace scope for tree path lighting and focus paths; null if none. */
   traceScopeGraph: Graph | null;
   /** Unfiltered traversal graph over the whole model; null until a model is loaded. */
@@ -119,6 +123,7 @@ export function useInteractiveTrace(
   const [focus, setFocus] = useState<{ previous: TraceState; targetIds: readonly string[] } | null>(null);
 
   const fullGraph = useMemo(() => model ? buildGraphologyGraph(model) : null, [model]);
+  const growableTraceNodeIds = useMemo(() => new Set((useFullModel ? fullGraph : graph)?.nodes()), [useFullModel, fullGraph, graph]);
 
   const useFullModelRef = useRef(useFullModel);
   useFullModelRef.current = useFullModel;
@@ -285,13 +290,16 @@ export function useInteractiveTrace(
     });
 
     setTrace(prev => {
+      const manualAddedNodeIds = next ? prev.manualAddedNodeIds
+        : new Set([...prev.manualAddedNodeIds].filter(id => graph?.hasNode(id)));
       const scope = model
-        ? buildVisibleTraceScope(nodeIds, prev.manualAddedNodeIds, prev.manualPrunedNodeIds, model.edges)
+        ? buildVisibleTraceScope(nodeIds, manualAddedNodeIds, prev.manualPrunedNodeIds, model.edges)
         : { nodeIds, edgeIds };
       return {
         ...prev,
         baseNodeIds: nodeIds,
         baseEdgeIds: edgeIds,
+        manualAddedNodeIds,
         tracedNodeIds: scope.nodeIds,
         tracedEdgeIds: scope.edgeIds,
         autoPromoted,
@@ -299,12 +307,17 @@ export function useInteractiveTrace(
     });
   }, [graph, fullGraph, model, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels]);
 
-  const pruneTraceNode = useCallback((nodeId: string) => {
-    if (!model || !fullGraph) return;
+  const pruneTraceNodes = useCallback((nodeIds: string[], intent?: TracePruneIntent) => {
+    const [nodeId] = nodeIds;
+    if (!model || !fullGraph || nodeId === undefined) return;
     setTrace(prev => {
-      if (!isEditableTraceMode(prev.mode) || nodeId === prev.selectedNodeId) return prev;
-      const check = canPruneTraceNode(fullGraph, prev.selectedNodeId, prev.tracedNodeIds, nodeId, traceRemovalSides(prev.upstreamLevels, prev.downstreamLevels));
-      if (!check.safe) return prev;
+      const originId = prev.selectedNodeId;
+      if (!isEditableTraceMode(prev.mode) || !originId || nodeId === originId) return prev;
+      const sides = traceRemovalSides(prev.upstreamLevels, prev.downstreamLevels);
+      const check = intent
+        ? traceSidePruneChoices(fullGraph, originId, prev.tracedNodeIds, intent.clickedNodeId, intent.side, [nodeId], sides).get(nodeId)
+        : canPruneTraceNode(fullGraph, originId, prev.tracedNodeIds, nodeId, sides, new Set(nodeIds));
+      if (!check?.safe) return prev;
       const manualAddedNodeIds = new Set(prev.manualAddedNodeIds);
       const manualPrunedNodeIds = new Set(prev.manualPrunedNodeIds);
       manualAddedNodeIds.delete(nodeId);
@@ -323,6 +336,10 @@ export function useInteractiveTrace(
       };
     });
   }, [model, fullGraph]);
+
+  const pruneTraceNode = useCallback((nodeId: string, intent?: TracePruneIntent) => {
+    pruneTraceNodes([nodeId], intent);
+  }, [pruneTraceNodes]);
 
   const endTrace = useCallback(() => {
     setTrace(createInitialTrace(config));
@@ -459,6 +476,7 @@ export function useInteractiveTrace(
       const manualPrunedNodeIds = new Set(prev.manualPrunedNodeIds);
       let changed = false;
       for (const nodeId of nodeIds) {
+        if (!growableTraceNodeIds.has(nodeId)) continue;
         if (!isDirectNeighborOfScope(model, prev.tracedNodeIds, nodeId)) continue;
         manualAddedNodeIds.add(nodeId);
         manualPrunedNodeIds.delete(nodeId);
@@ -474,9 +492,9 @@ export function useInteractiveTrace(
         tracedEdgeIds: scope.edgeIds,
       };
     });
-  }, [model]);
+  }, [model, growableTraceNodeIds]);
 
   const addTraceNeighbor = useCallback((nodeId: string) => addTraceNeighbors([nodeId]), [addTraceNeighbors]);
 
-  return { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount, addTraceNeighbor, pruneTraceNode, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths: focus !== null, focusTargetIds: focus?.targetIds ?? NO_TARGETS, navigatorTrace: focus?.previous ?? trace, resetTraceToStart, addTraceNeighbors, traceScopeGraph, fullGraph };
+  return { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount, addTraceNeighbor, pruneTraceNode, pruneTraceLevel: pruneTraceNodes, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths: focus !== null, focusTargetIds: focus?.targetIds ?? NO_TARGETS, navigatorTrace: focus?.previous ?? trace, resetTraceToStart, addTraceNeighbors, growableTraceNodeIds, traceScopeGraph, fullGraph };
 }

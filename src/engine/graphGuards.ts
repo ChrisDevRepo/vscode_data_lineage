@@ -58,6 +58,24 @@ export function bfsReachable(
 /** A fixed directed lineage leg; combining legs never permits changing direction mid-walk. */
 export type RemovalSide = 'upstream' | 'downstream';
 
+/** Nodes supported on one fixed lineage leg through the given scope, omitting removed nodes. */
+export function directedScopeReachable(
+  graph: Graph,
+  startId: string,
+  side: RemovalSide,
+  scope: ReadonlySet<string>,
+  removed: ReadonlySet<string>,
+): Set<string> {
+  const found = new Set<string>();
+  bfsFromNode(graph, startId, id => {
+    if (!scope.has(id) || removed.has(id)) return true;
+    found.add(id);
+    return false;
+  }, { mode: side === 'upstream' ? 'inbound' : 'outbound' });
+  return found;
+}
+
+
 /** Shared inputs for pruning one or more nodes from an existing lineage scope. */
 export interface RemovalContext {
   originId: string;
@@ -105,21 +123,11 @@ export function analyzeRemoval(graph: Graph, context: RemovalContext): RemovalAn
   if (starts.some(id => !graph.hasNode(id))) return invalid('unknown-node');
   if (starts.some(id => !scope.has(id))) return invalid('invalid-scope');
   if (starts.some(id => visited.has(id) && id !== currentNodeId)) return invalid('visited');
-  const modeFor = (side: RemovalSide): 'inbound' | 'outbound' => side === 'upstream' ? 'inbound' : 'outbound';
-  const support = (removed: ReadonlySet<string>, side: RemovalSide): Set<string> => {
-    const found = new Set<string>();
-    bfsFromNode(graph, originId, id => {
-      if (!scope.has(id) || removed.has(id)) return true;
-      found.add(id);
-      return false;
-    }, { mode: modeFor(side) });
-    return found;
-  };
   const before = new Set<string>([originId]);
   const after = new Set<string>([originId]);
   for (const side of new Set(sides)) {
-    for (const id of support(removedBefore, side)) before.add(id);
-    for (const id of support(removedAfter, side)) after.add(id);
+    for (const id of directedScopeReachable(graph, originId, side, scope, removedBefore)) before.add(id);
+    for (const id of directedScopeReachable(graph, originId, side, scope, removedAfter)) after.add(id);
   }
   const lost = [...before].filter(id => !after.has(id) && !removedAfter.has(id));
   const disconnectedVisited = lost.filter(id => visited.has(id));

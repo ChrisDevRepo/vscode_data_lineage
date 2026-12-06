@@ -592,15 +592,17 @@ export type TraceNeighborOption = {
   schema: string;
   /** Object kind used for compact type badges in the picker. */
   objectType: ObjectType;
-  /** For a prune candidate, the number of other visible trace nodes reachable only through it. */
+  /** For a prune candidate, the number of other visible trace nodes removed along with it. */
   cutCount?: number;
   /** Whether the candidate is the selected node itself. */
   selfPrune?: boolean;
+  /** Reason an add candidate is unavailable under the active filters. */
+  disabledReason?: string;
 };
 
 /** Add/prune candidates and disabled-copy for one lineage side of a node. */
 export type TraceSideControls = {
-  /** Direct neighbors that can be added on this side. */
+  /** Out-of-scope direct neighbors, with filtered neighbors disabled. */
   add: TraceNeighborOption[];
   /** Visible trace nodes that can be pruned on this side. */
   prune: TraceNeighborOption[];
@@ -622,7 +624,7 @@ export type TraceNodeControls = {
   out: TraceSideControls;
   onAdd: (nodeId: string) => void;
   /** Removes the selected node from the current trace scope when safe. */
-  onPrune: (nodeId: string) => void;
+  onPrune: (nodeId: string, side: 'in' | 'out') => void;
 };
 
 /** The business data associated with a single node in the React Flow canvas. */
