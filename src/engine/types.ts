@@ -584,7 +584,7 @@ export interface SchemaNodeData extends Record<string, unknown> {
   toolbarActive?: boolean;
 }
 
-/** One selectable direct neighbor for interactive trace add/prune controls. */
+/** One selectable node for interactive trace add/prune controls. */
 export type TraceNeighborOption = {
   /** Stable node ID passed back to trace edit handlers. */
   id: string;
@@ -594,6 +594,8 @@ export type TraceNeighborOption = {
   objectType: ObjectType;
   /** For a prune candidate, the number of other visible trace nodes reachable only through it. */
   cutCount?: number;
+  /** Whether the candidate is the selected node itself. */
+  selfPrune?: boolean;
 };
 
 /** Add/prune candidates and disabled-copy for one lineage side of a node. */

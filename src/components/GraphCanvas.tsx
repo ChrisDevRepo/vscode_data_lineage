@@ -77,7 +77,7 @@ import {
 
 import { createEdgeDecorationCache, decorateFlowEdges, edgeDensity } from '../engine/edgeDecoration';
 import { ColumnHoverProvider, type ColumnHoverState } from '../contexts/ColumnHoverContext';
-import { canPruneTraceNode, isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, unionConnectingPaths, type TracePruneCheck } from '../engine/traceScope';
+import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths } from '../engine/traceScope';
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
 import { notifyUser } from '../utils/notify';
 import { normalizeColName, schemaKey } from '../utils/sql';
@@ -409,23 +409,6 @@ function buildTraceNeighborOptions(
     .sort((a, b) => traceNeighborSortKey(a).localeCompare(traceNeighborSortKey(b)));
 }
 
-/**
- * Human-readable reason the prune control is unavailable. Every candidate is visible and a prune
- * cascade-removes its subtree, so {@link canPruneTraceNode} refuses only the trace origin; the
- * blocking cases are nothing to remove on this side, or only the origin.
- *
- * @param sideLabel - "upstream" or "downstream", for the empty-context message.
- * @returns Empty string when at least one neighbor is prunable, else the reason.
- */
-function derivePruneDisabledReason(
-  pruneChecks: ReadonlyArray<{ check: TracePruneCheck }>,
-  sideLabel: string,
-): string {
-  if (pruneChecks.some(p => p.check.safe)) return '';
-  if (pruneChecks.length === 0) return `No ${sideLabel} node in the trace to remove`;
-  return 'This is the trace source — it cannot be removed';
-}
-
 function buildTraceSideControls(
   model: DatabaseModel,
   graph: Graph,
@@ -444,20 +427,26 @@ function buildTraceSideControls(
   );
   const add = neighborOptions.filter(option => !visibleIds.has(option.id));
   const visibleNeighbors = neighborOptions.filter(option => visibleIds.has(option.id));
-  const pruneChecks = visibleNeighbors.map(option => ({
-    option,
-    check: canPruneTraceNode(graph, originNodeId, visibleIds, option.id, sides),
+  const pruneChecks = traceSidePruneChoices(
+    graph, originNodeId, visibleIds, nodeId, side, visibleNeighbors.map(option => option.id), sides,
+  );
+  const prune = buildTraceNeighborOptions(
+    [...pruneChecks].filter(([, check]) => check.safe).map(([id]) => id), modelNodeMap, modelNodeMapLower,
+  ).map(option => ({
+    ...option,
+    cutCount: pruneChecks.get(option.id)?.cutNodeIds?.length,
+    selfPrune: option.id === nodeId,
   }));
-  const prune = pruneChecks
-    .filter(p => p.check.safe)
-    .map(p => ({ ...p.option, cutCount: p.check.cutNodeIds?.length }));
   const sideLabel = side === 'in' ? 'upstream' : 'downstream';
+  const noPruneReason = visibleNeighbors.length === 0
+    ? `No ${sideLabel} node in the trace to remove`
+    : 'This is the trace source — it cannot be removed';
 
   return {
     add,
     prune,
     addDisabledReason: `All ${sideLabel} neighbors are already shown`,
-    pruneDisabledReason: derivePruneDisabledReason(pruneChecks, sideLabel),
+    pruneDisabledReason: prune.length > 0 ? '' : noPruneReason,
     neighborCount: neighborOptions.length,
     visibleNeighborCount: visibleNeighbors.length,
   };

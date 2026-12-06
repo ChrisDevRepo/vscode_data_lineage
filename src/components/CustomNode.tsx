@@ -15,8 +15,11 @@ export function isZoomBelowSimpleThreshold(zoom: number): boolean {
   return zoom < SIMPLE_NODE_ZOOM_THRESHOLD;
 }
 
-function traceActionLabel(action: TraceNeighborAction, side: NeighborSide): string {
-  return `${action === 'add' ? 'Add' : 'Prune'} ${side === 'in' ? 'inbound' : 'outbound'} neighbor`;
+function traceActionLabel(action: TraceNeighborAction, side: NeighborSide, options: TraceNeighborOption[]): string {
+  const direction = side === 'in' ? 'inbound' : 'outbound';
+  if (action === 'add') return `Add ${direction} neighbor`;
+  if (options.length === 1 && options[0].selfPrune) return `Prune this node (${direction})`;
+  return options.some(option => option.selfPrune) ? `Prune node (${direction})` : `Prune ${direction} neighbor`;
 }
 
 /** Cut-size suffix shown on a prune candidate that would also remove other visible trace nodes. */
@@ -32,7 +35,7 @@ function traceActionTooltip(
 ): string {
   if (options.length === 0) return disabledReason;
 
-  const label = traceActionLabel(action, side);
+  const label = traceActionLabel(action, side, options);
   return options.length === 1
     ? `${label}: ${options[0].schema}.${options[0].label}${action === 'prune' ? formatPruneCutSuffix(options[0]) : ''}`
     : `${label}: choose one of ${options.length}`;
@@ -58,7 +61,7 @@ function TraceActionButton({
   const enabled = options.length > 0;
   if (!enabled && !hasContext) return null;
 
-  const label = traceActionLabel(action, side);
+  const label = traceActionLabel(action, side, options);
   return (
     <>
       <Tooltip content={traceActionTooltip(action, side, options, disabledReason)} placement="top" asChild>
@@ -103,7 +106,7 @@ export function TraceNeighborPickerToolbar({
     <NodeToolbar position={Position.Bottom} align="center" offset={22} isVisible>
       <div className="ln-trace-node-picker" onClick={(e) => e.stopPropagation()}>
         <div className="ln-trace-node-picker__header">
-          <span>{picker.action === 'add' ? 'Add neighbor' : 'Prune neighbor'}</span>
+          <span>{picker.action === 'add' ? 'Add neighbor' : 'Prune node'}</span>
           <button
             type="button"
             aria-label="Close"

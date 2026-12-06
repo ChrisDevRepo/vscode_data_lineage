@@ -8,7 +8,7 @@ import type Graph from 'graphology';
 import type { DatabaseModel, LineageEdge, TraceState } from './types';
 import { bfsFromNode } from 'graphology-traversal';
 import { buildGraphologyGraph } from './graphBuilder';
-import { analyzeRemoval, bfsReachable, type RemovalSide } from './graphGuards';
+import { analyzeRemoval, bfsReachable, type NeighborSide, type RemovalSide } from './graphGuards';
 
 /**
  * Whether a trace mode permits manual add/prune edits: only an applied or filter-narrowed trace;
@@ -151,9 +151,16 @@ function pathsBetween(graph: Graph, sourceId: string, sinkId: string): { nodeIds
 }
 
 /** Nodes reachable from `startId` in `mode`, never expanding past `stopId`. */
-function reachable(graph: Graph, startId: string, mode: 'inbound' | 'outbound', stopId: string): Set<string> {
+function reachable(
+  graph: Graph,
+  startId: string,
+  mode: 'inbound' | 'outbound',
+  stopId: string,
+  scope?: ReadonlySet<string>,
+): Set<string> {
   const seen = new Set<string>();
   bfsFromNode(graph, startId, (id) => {
+    if (scope && !scope.has(id)) return true;
     seen.add(id);
     return id === stopId;
   }, { mode });
@@ -202,4 +209,40 @@ export function canPruneTraceNode(
   const linkedAfter = bfsReachable(graph, originNodeId, leaving, undefined, visibleNodeIds);
   const stranded = [...linkedBefore].filter(id => !leaving.has(id) && !linkedAfter.has(id));
   return { safe: true, cutNodeIds: [...analysis.cutIds, ...stranded] };
+}
+
+/**
+ * Previews a node's minus choices on one trace side. A visible neighbor with an origin route
+ * toward the clicked node targets the clicked node itself, including a return edge to an
+ * earlier part of that route. A manually added connector whose removal would take the clicked
+ * node with it also targets the clicked node.
+ */
+export function traceSidePruneChoices(
+  graph: Graph,
+  originNodeId: string,
+  visibleNodeIds: ReadonlySet<string>,
+  nodeId: string,
+  side: NeighborSide,
+  visibleNeighborIds: readonly string[],
+  sides: ReadonlyArray<RemovalSide>,
+): ReadonlyMap<string, TracePruneCheck> {
+  const choices = new Map<string, TracePruneCheck>();
+  if (visibleNeighborIds.length === 0 || !graph.hasNode(originNodeId)) return choices;
+  const originLeg = side === 'in' ? 'outbound' : 'inbound';
+  const returnLeg = side === 'in' ? 'inbound' : 'outbound';
+  const towardOrigin = reachable(graph, originNodeId, originLeg, nodeId, visibleNodeIds);
+  const returnLegSupport = reachable(graph, originNodeId, returnLeg, nodeId, visibleNodeIds);
+  const returnLegAncestors = reachable(graph, nodeId, originLeg, originNodeId, visibleNodeIds);
+  const preview = (id: string) => canPruneTraceNode(graph, originNodeId, visibleNodeIds, id, sides);
+
+  for (const neighborId of visibleNeighborIds) {
+    const loopsBack = returnLegSupport.has(neighborId) && returnLegAncestors.has(neighborId);
+    const neighborCheck = towardOrigin.has(neighborId) || loopsBack ? undefined : preview(neighborId);
+    if (!neighborCheck || neighborCheck.cutNodeIds?.includes(nodeId)) {
+      if (!choices.has(nodeId)) choices.set(nodeId, preview(nodeId));
+      continue;
+    }
+    choices.set(neighborId, neighborCheck);
+  }
+  return choices;
 }
