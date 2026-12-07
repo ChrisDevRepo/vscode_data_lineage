@@ -123,7 +123,7 @@ export class AiMemoryManager {
   private userQuestion = '';
   private missionBrief = '';
   private scopeNotes: string[] = [];
-  private verdictCounts = { analyze: 0, passthrough: 0, prune: 0 };
+  private verdictCounts = { analyze: 0, passthrough: 0 };
   private recentRejections: RecentRejection[] = [];
 
   /** Clears every field so the manager can be reused across sessions. */
@@ -132,13 +132,13 @@ export class AiMemoryManager {
     this.userQuestion = '';
     this.missionBrief = '';
     this.scopeNotes = [];
-    this.verdictCounts = { analyze: 0, passthrough: 0, prune: 0 };
+    this.verdictCounts = { analyze: 0, passthrough: 0 };
     this.recentRejections = [];
   }
 
   /**
-   * Records one focus verdict against the running tally. The `prune` count is not fed from here;
-   * the engine reports pruned nodes from node lifecycle.
+   * Records one focus verdict against the running tally. Pruned nodes are not tallied here; the
+   * engine reports them from node lifecycle.
    */
   public recordVerdict(verdict: 'analyze' | 'passthrough'): void {
     this.verdictCounts[verdict]++;
@@ -312,8 +312,8 @@ export class AiMemoryManager {
     return Array.from(this.detailSlots.keys());
   }
 
-  /** Cloned A/P/prune verdict tally for diagnostics / logging. */
-  public getVerdictCounts(): { analyze: number; passthrough: number; prune: number } {
+  /** Cloned analyze/passthrough verdict tally for diagnostics / logging. */
+  public getVerdictCounts(): { analyze: number; passthrough: number } {
     return { ...this.verdictCounts };
   }
 

@@ -22,7 +22,7 @@ interface StoredAiRunSection {
 /** Persisted checkpoint of one presented AI run, written on bookmark save and read back. */
 export interface StoredAiRun {
   /** Fail-closed contract version of this record. */
-  readonly schemaVersion: 1;
+  readonly schemaVersion: 2;
   /** Identifier of the run that authored the presented view. */
   readonly runId: string;
   /** ISO timestamp of the save that produced this record. */
@@ -74,7 +74,7 @@ const StoredAiRunSectionSchema = z.object({
 }).strict();
 
 const StoredAiRunSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   runId: z.string().min(1),
   savedAt: z.string(),
   origin: z.string().nullable().catch(null),
@@ -141,7 +141,7 @@ export function buildStoredRun(
   const ddlHashes: Record<string, string> = Object.fromEntries(scopeNodeIds.map(id => [id, hashDdl(getDdl(id))]));
   const sections = toStoredSections(artifact.sections);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId,
     savedAt: new Date().toISOString(),
     origin: checkpoint.engineInternals?.initSnapshot?.origin ?? null,
@@ -165,7 +165,7 @@ export function buildLiveRun(
   if (!artifact?.runId || !checkpoint) return undefined;
   const sections = toStoredSections(artifact.sections ?? fallbackSections ?? undefined);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     runId: artifact.runId,
     savedAt: new Date().toISOString(),
     origin: checkpoint.engineInternals?.initSnapshot?.origin ?? null,
