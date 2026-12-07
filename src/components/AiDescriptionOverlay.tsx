@@ -13,6 +13,18 @@ import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
 export type AiDockPosition = 'right' | 'left' | 'bottom';
 
 /**
+ * The panel's whole box in px (border box: with its padding, which holds the strip under the
+ * collapsed chat tab). GraphCanvas leaves exactly this free beside the panel; a content box would
+ * leave the padding to the panel and the graph to overlap it.
+ */
+export function panelBorderBox(entry: ResizeObserverEntry): { width: number; height: number } {
+  const box = entry.borderBoxSize?.[0];
+  if (box) return { width: Math.round(box.inlineSize), height: Math.round(box.blockSize) };
+  const rect = entry.target.getBoundingClientRect();
+  return { width: Math.round(rect.width), height: Math.round(rect.height) };
+}
+
+/**
  * Dock choices in menu order. One dropdown, not three buttons: the trigger's icon already shows the
  * current edge, and the menu matches VS Code's "Move Panel To" shape.
  */
@@ -119,7 +131,9 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
     const el = anchorRef.current;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) onPanelResize(Math.round(entry.contentRect.width), Math.round(entry.contentRect.height));
+      if (!entry) return;
+      const { width, height } = panelBorderBox(entry);
+      onPanelResize(width, height);
     });
     observer.observe(el);
     return () => observer.disconnect();
