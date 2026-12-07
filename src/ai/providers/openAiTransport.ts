@@ -197,12 +197,13 @@ export function checkFinish(metadata: Record<string, unknown> | undefined, block
 type WireToolChoice = NonNullable<Parameters<ChatOpenAI['bindTools']>[1]>['tool_choice'];
 
 /**
- * Maps a non-suppressed tool choice to its wire form. Only Responses entries reach this with a
- * forced choice (`'any'` or a tool name); the Responses client drops string `'any'`, so a
- * required call goes as `allowed_tools` with mode `required`.
+ * Maps a non-suppressed tool choice to its wire form. A forced choice (`'any'` or a tool name)
+ * reaches this only for an entry with `forcedToolChoice`. Chat Completions takes `'any'` as
+ * `required`; the Responses client drops string `'any'`, so a required call goes there as
+ * `allowed_tools` with mode `required`.
  */
-function wireToolChoice(choice: string | undefined, tools: readonly ChatTool[]): WireToolChoice {
-  if (choice !== 'any') return choice;
+function wireToolChoice(choice: string | undefined, tools: readonly ChatTool[], apiType: OpenAiModelEntry['apiType']): WireToolChoice {
+  if (choice !== 'any' || apiType === 'chat-completions') return choice;
   return {
     type: 'allowed_tools',
     mode: 'required',
@@ -232,12 +233,10 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
       return {
         model: streamed ? models.streamed : models.plain,
         messages: request.messages,
-        // Chat Completions has no forced form every compatible endpoint accepts, so forced requests
-        // go as `auto` and graph feedback handles a turn without a call. Responses sends its
-        // `allowed_tools` form only when the entry sets `forcedToolChoice`.
-        toolChoice: forced && (entry.apiType === 'chat-completions' || !entry.forcedToolChoice)
-          ? 'auto'
-          : wireToolChoice(toolChoice, tools),
+        // A generic endpoint has no forced form every compatible server accepts, so a forced request
+        // goes as `auto` and graph feedback handles a turn without a call, unless the entry sets
+        // `forcedToolChoice`.
+        toolChoice: forced && !entry.forcedToolChoice ? 'auto' : wireToolChoice(toolChoice, tools, entry.apiType),
         options: {
           ...(verbosity ? { verbosity } : {}),
           ...(request.previousResponseId ? { previous_response_id: request.previousResponseId } : {}),

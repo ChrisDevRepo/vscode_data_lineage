@@ -27,7 +27,7 @@
 - **"No API key is stored".** Run **Data Lineage: Update AI Model Key** and pick the entry.
 - **"Not signed in" or "sign-in is no longer valid".** For an OpenAI entry using ChatGPT sign-in, run **Data Lineage: Update AI Model Key**, pick the entry and sign in again. A ChatGPT sign-in also ends when its plan refuses (the chat shows the provider's message).
 - **An Azure AI Foundry model saved with Microsoft sign-in.** In `dataLineageViz.ai.models`, set the entry's `auth` to `"api-key"`. Then run **Data Lineage: Update AI Model Key** and save the Azure resource key for that entry.
-- **A Responses API endpoint rejects a forced tool call.** Set `forcedToolChoice` to `false` on that entry; the extension then sends `auto`. Chat Completions entries always send `auto`, so the setting does not apply to them.
+- **An endpoint rejects a forced tool call.** Set `forcedToolChoice` to `false` on that entry; the extension then sends `auto`.
 
 ## Table statistics
 

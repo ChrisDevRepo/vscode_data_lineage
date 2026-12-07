@@ -119,8 +119,8 @@ const OpenAiEntrySchema = EntryBase.extend({
   url: z.string().min(1),
   apiType: z.enum(MODEL_API_TYPES),
   /**
-   * True sends a forced tool choice on a Responses endpoint; absent or false sends `auto`.
-   * Chat Completions always sends `auto`.
+   * True sends a forced tool choice on a Chat Completions or Responses endpoint; absent or false
+   * sends `auto`.
    */
   forcedToolChoice: z.boolean().optional(),
   /** Extra request parameters, sent unchanged; a null temperature or top_p omits that parameter. */

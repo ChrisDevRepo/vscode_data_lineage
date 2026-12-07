@@ -639,7 +639,7 @@
                 "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },
                 "maxInputTokens": { "type": "integer", "minimum": 1, "description": "Input window of the model in tokens." },
                 "maxOutputTokens": { "type": "integer", "minimum": 1, "description": "Output limit of the model in tokens; sent as the API's output cap. Generic: a cap key in `requestBody` (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) makes the entry invalid." },
-                "forcedToolChoice": { "type": "boolean", "description": "Generic endpoints: true sends a forced tool choice (Responses API only; Chat Completions always sends `auto`); absent or false sends `auto`." },
+                "forcedToolChoice": { "type": "boolean", "description": "Generic endpoints: true sends a forced tool choice (Responses and Chat Completions); absent or false sends `auto`." },
                 "requestBody": { "type": "object", "markdownDescription": "Generic endpoints: extra request parameters, sent unchanged. Use `null` for `temperature` or `top_p` to omit that parameter. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension. The thinking level is a key here (`reasoning_effort`, `reasoning.effort` or `thinking.budget_tokens`) and shows in brackets after the name in the chat's model picker." },
                 "requestHeaders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Generic endpoints: extra request headers. Never a key." }
               }
