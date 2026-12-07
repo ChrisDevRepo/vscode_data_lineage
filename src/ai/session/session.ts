@@ -441,7 +441,6 @@ export class AiSession {
     observations: readonly DiscoveryEvidenceObservation[] = [],
   ): void {
     const readObservation = observations.some((observation) => {
-      if ('refused' in observation && (observation as { refused?: boolean }).refused) return false;
       try { return !readToolError(JSON.parse(observation.result)); } catch { return false; }
     });
     const scope = readObservation && this.discoveryScopeArtifact?.roundId === this.currentRoundId ? this.discoveryScopeArtifact : null;

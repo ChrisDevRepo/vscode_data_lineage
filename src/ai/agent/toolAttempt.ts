@@ -59,7 +59,6 @@ import {
 } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
-import { storedEvidenceKindTokens } from '../support/tokenBudget';
 import { sensitiveTraceReason } from '../providers/traceSecurity';
 import { modelToolDefinitions, type IToolRegistry } from '../tools/registry';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
@@ -67,22 +66,6 @@ import { classifyRejectionCode } from '../tools/toolProvider';
 import { sanitizeForLog } from '../../utils/log';
 import { isCancellationOutcome } from '../support/cancellation';
 import { safeIdentifier } from '../support/logIdentifier';
-
-/**
- * The stored stand-in for an accepted result that does not fit the evidence share: a "too big"
- * reply in the tool-error shape the model already repairs from, never a prefix of the body.
- *
- * @param tokens - Tokens of the refused body.
- * @param heldTokens - Tokens of observation bodies already held for this phase/hop.
- * @param budget - The evidence share both sizes were measured against, in tokens.
- */
-function resultTooLargeReply(toolName: string, tokens: number, heldTokens: number, budget: number): string {
-  return JSON.stringify(makeRejection({
-    code: REJECTION_CODES.resultTooLarge,
-    faults: [{ code: REJECTION_CODES.resultTooLarge }],
-    detail: { tool: toolName, tokens, held_tokens: heldTokens, budget },
-  }));
-}
 
 /**
  * Model replies in a row without progress allowed in one logical phase/hop — the one stuck-step
@@ -100,16 +83,12 @@ const FEEDBACK_LEVELS = MAX_TOOL_PROVIDER_CALLS - 1;
 const MAX_REJECTION_DETAIL_BYTES = 2_048;
 
 /*
- * The per-kind stored-evidence share (`storedEvidenceKindTokens()`, `support/tokenBudget.ts`) is
- * counted with the model port's own token counter.
- *
  * The re-projection IS the delivery: every attempt is a fresh request, so a body the store shrinks
- * is a body the model never receives. An accepted body is therefore stored whole or not at all —
- * `executeToolGenerationAttempt` measures the held observations plus the candidate against the
- * evidence share and, when the candidate does not fit, stores a `result_too_large` reply that hands
- * the read to the hop-by-hop path. Held bodies are never shrunk and never dropped. Every attempt's
- * own generation and dispatch batch appends to the phase transcript exactly once, and every
- * follow-up attempt is served that whole transcript.
+ * is a body the model never receives. An accepted body is therefore stored whole, with no evidence
+ * budget: a request too large for the model passes the provider's error through. Held
+ * bodies are never shrunk and never dropped. Every attempt's own generation and dispatch batch
+ * appends to the phase transcript exactly once, and every follow-up attempt is served that whole
+ * transcript.
  */
 
 interface OmittedStructuredValue {
@@ -163,7 +142,7 @@ interface ToolAttemptRejection {
 
 type ToolOutcomeIdentity = Pick<GeneratedToolCall, 'callId' | 'toolName'>;
 type ToolOutcomeData =
-  | { readonly status: 'executed'; readonly detail: { readonly result: string; readonly observe: boolean; readonly acceptedCallKey?: string; readonly input?: unknown; readonly refused?: boolean } }
+  | { readonly status: 'executed'; readonly detail: { readonly result: string; readonly observe: boolean; readonly acceptedCallKey?: string; readonly input?: unknown } }
   | {
     readonly status: 'rejected';
     readonly code: string;
@@ -199,17 +178,12 @@ export interface ToolAttemptObservation {
   readonly callId: string;
   /** Accepted non-terminal tool name. */
   readonly toolName: string;
-  /** The canonical registry result, whole, or the `result_too_large` reply that replaced it. */
+  /** The canonical registry result, whole. */
   readonly result: string;
   /** The accepted call's own input, exactly as the provider sent it. */
   readonly input: unknown;
   /** Private identity used to reuse an equivalent accepted read without dispatching it again. */
   readonly acceptedCallKey?: string;
-  /**
-   * Set when the body was refused storage for size: the observation holds no evidence and adds no
-   * progress.
-   */
-  readonly refused?: boolean;
 }
 
 /** Ordered disposition of one provider-emitted call. */
@@ -443,7 +417,7 @@ export function recordToolAttempt(
   terminalTool?: string,
 ): ToolPhaseAttemptState {
   const providerCalls = state.providerCalls + attempt.providerCalls;
-  const stored = attempt.observations.some(observation => !observation.refused);
+  const stored = attempt.observations.length > 0;
   // A text-only reply right after a rejected call is the nudge to call, not a new fault: it takes no level. An empty reply is a fault.
   const nudge = attempt.rejections.length > 0
     && attempt.rejections.every(rejection => rejection.callId === '' && rejection.code === REJECTION_CODES.missingRequiredToolCall)
@@ -654,12 +628,7 @@ function recordToolOutcome(
         result: outcome.detail.result,
         input: outcome.detail.input,
         ...(outcome.detail.acceptedCallKey ? { acceptedCallKey: outcome.detail.acceptedCallKey } : {}),
-        ...(outcome.detail.refused ? { refused: true } : {}),
       });
-    }
-    if (outcome.detail.refused) {
-      const refusal = readToolErrorText(outcome.detail.result);
-      if (refusal) return { resultText: renderRejection(refusal, call, feedbackLevel(priorState), previousReplyRejections(priorState)), status: 'error', artifact: refusal };
     }
     return { resultText: renderObservationResultContent(outcome.detail.result), status: 'success' };
   }
@@ -847,7 +816,6 @@ function emitSynthesizedRejection(
  * Everything {@link dispatchToolCallBatch} reads before its first call, explicit not closed over.
  */
 interface ToolCallDispatchLoopInput {
-  readonly model: SingleGenerationModelPort;
   readonly input: ToolGenerationAttemptInput;
   /** One provider generation's ordered tool calls, dispatched in this same order. */
   readonly toolCalls: readonly GeneratedToolCall[];
@@ -861,12 +829,6 @@ interface ToolCallDispatchLoopInput {
   readonly priorObservationKeys: ReadonlySet<string>;
   /** Offered zero-arg read tools already present in `priorObservationKeys`. */
   readonly alreadyRead: readonly string[];
-  /**
-   * Observation tokens already held for this phase/hop, before this batch's own accepted reads. An
-   * accepted body is stored whole or not at all, so this running total is what each candidate is
-   * measured against as the batch proceeds.
-   */
-  readonly heldObservationTokens: number;
 }
 
 /** Accumulated outcome of dispatching one provider batch of tool calls, in order, to completion. */
@@ -899,7 +861,7 @@ interface ToolCallDispatchLoopResult {
  * exit leaving siblings unanswered; the caller then appends no message group.
  */
 async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<ToolCallDispatchLoopResult> {
-  const { model, input, toolCalls, servedSchemas, reusableObservations, priorObservationKeys, alreadyRead } = loop;
+  const { input, toolCalls, servedSchemas, reusableObservations, priorObservationKeys, alreadyRead } = loop;
   const feedback = feedbackStep(input, alreadyRead);
   const calls: ToolAttemptCall[] = [];
   const observations: ToolAttemptObservation[] = [];
@@ -912,7 +874,6 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
   let cancelled = false;
   // The closer's kind: an accepted commit or control signal, versus a backend-fault rejection.
   let closedBy: { readonly callId: string; readonly toolName: string; readonly accepted: boolean } | null = null;
-  let heldObservationTokens = loop.heldObservationTokens;
   const evaluatedOncePerReply = new Map<string, string>();
 
   for (const emitted of toolCalls) {
@@ -996,15 +957,9 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     if (reused) {
       if (reusableKey && priorObservationKeys.has(reusableKey)) {
         input.onToolResult?.(call.toolName, call.input, false, reused.result);
-        // A held body that is itself an error envelope (a `result_too_large` reply) carries no answer material: the hint restates that error.
-        const held = readToolErrorText(reused.result);
         const outcome = recordToolOutcome(feedbackCall, outcomeOfRejection(makeRejection({
           code: REJECTION_CODES.duplicateRead,
-          faults: [{
-            code: REJECTION_CODES.duplicateRead,
-            facts: held ? { heldCode: held.code, held: [held.reason, held.hint].filter(Boolean).join(' ') } : {},
-            typed: false,
-          }],
+          faults: [{ code: REJECTION_CODES.duplicateRead, typed: false }],
           detail: { acceptedCallId: reused.callId },
         })), calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
         toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
@@ -1028,9 +983,9 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     const { resultText } = invoked;
 
     const detectedGate = input.detectGate?.(call.toolName, resultText) ?? null;
-    let detectedReroute = input.detectReroute?.(call.toolName, resultText) ?? false;
+    const detectedReroute = input.detectReroute?.(call.toolName, resultText) ?? false;
     const detectedRefusal = input.detectRefusal?.(call.toolName, resultText) ?? null;
-    let controlSuccess = detectedGate !== null || detectedReroute || detectedRefusal !== null;
+    const controlSuccess = detectedGate !== null || detectedReroute || detectedRefusal !== null;
     const resultRejection = controlSuccess ? null : rejectionFromResult(resultText);
     const isError = resultRejection !== null;
     const terminalSuccess = !isError && (
@@ -1045,39 +1000,15 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       if (classifyRejectionCode(outcome.rejection!.code) === 'backend_fault') closedBy = { callId: call.callId, toolName: call.toolName, accepted: false };
     } else {
-      let observe = !controlSuccess && !terminalSuccess;
-      let storedResult = resultText;
-      let refused = false;
-      if (observe) {
-        const candidateTokens = await model.getNumTokens(resultText);
-        if (heldObservationTokens + candidateTokens > storedEvidenceKindTokens(model.budget)) {
-          refused = true;
-          storedResult = resultTooLargeReply(call.toolName, candidateTokens, heldObservationTokens, storedEvidenceKindTokens(model.budget));
-          input.debugLog?.(
-            `[Observation] result too big phase=${safeLogIdentifier(input.phase, 'unknown')}`
-            + ` tool=${safeLogIdentifier(call.toolName, 'unknown')}`
-            + ` callId=${safeCallId(call.callId)}`
-            + ` tokens=${candidateTokens}`
-            + ` held=${heldObservationTokens}`
-            + ` budget=${storedEvidenceKindTokens(model.budget)}`,
-          );
-          if (input.detectReroute?.(call.toolName, storedResult)) {
-            detectedReroute = true;
-            controlSuccess = true;
-            observe = false;
-          }
-        }
-        if (observe) heldObservationTokens += await model.getNumTokens(storedResult);
-      }
-      input.onToolResult?.(call.toolName, call.input, refused && !controlSuccess, storedResult);
+      const observe = !controlSuccess && !terminalSuccess;
+      input.onToolResult?.(call.toolName, call.input, false, resultText);
       const outcome = recordToolOutcome(
         feedbackCall,
         {
           status: 'executed',
           detail: {
-            result: storedResult,
+            result: resultText,
             observe,
-            ...(refused ? { refused } : {}),
             input: call.input,
             ...(observe && reusableKey ? { acceptedCallKey: reusableKey } : {}),
           },
@@ -1168,26 +1099,19 @@ async function executeToolGenerationAttempt(
   }
 
   const reusableObservations = new Map<string, ToolAttemptObservation>();
-  let heldObservationTokens = 0;
   for (const observation of input.priorObservations ?? []) {
-    const key = observation.acceptedCallKey;
-    if (key === undefined || !reusableObservations.has(key)) {
-      heldObservationTokens += await model.getNumTokens(observation.result);
-    }
-    if (key !== undefined) reusableObservations.set(key, observation);
+    if (observation.acceptedCallKey !== undefined) reusableObservations.set(observation.acceptedCallKey, observation);
   }
   const priorObservationKeys = new Set(reusableObservations.keys());
   const alreadyRead = offeredToolNames(input.registry).filter(name => priorObservationKeys.has(acceptedCallKey(name, {})));
 
   const batch = await dispatchToolCallBatch({
-    model,
     input,
     toolCalls: generated.toolCalls,
     servedSchemas: new Map(tools.map(tool => [tool.name, tool.inputSchema])),
     reusableObservations,
     priorObservationKeys,
     alreadyRead,
-    heldObservationTokens,
   });
   const { calls, observations, gate, reroute, refusal, phaseComplete, cancelled, toolMessages } = batch;
   const rejections = batch.rejections;

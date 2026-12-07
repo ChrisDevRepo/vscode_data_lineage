@@ -394,11 +394,9 @@ export interface SingleGenerationModelPort {
   readonly budget: TurnTokenBudget;
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
   generateToolTurn(input: ToolGenerationInput): Promise<ToolGenerationResult>;
-  /** Counts tokens for one message's content on the exact model this port wraps. */
-  getNumTokens(content: MessageContent): Promise<number>;
 }
 
-/** Flattens LangChain `MessageContent` (string or content blocks) into text for a token counter. */
+/** Flattens LangChain `MessageContent` (string or content blocks) into its text. */
 export function messageContentToText(content: MessageContent): string {
   if (typeof content === 'string') return content;
   return content.map((block) => (typeof block === 'string' ? block : 'text' in block && typeof block.text === 'string' ? block.text : '')).join('');

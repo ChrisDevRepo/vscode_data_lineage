@@ -1,5 +1,5 @@
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
-import { AIMessage, AIMessageChunk, SystemMessage, ToolMessage, type BaseMessage, type MessageContent } from '@langchain/core/messages';
+import { AIMessage, AIMessageChunk, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import {
   type CompleteTextInput,
   type GeneratedToolCall,
@@ -34,7 +34,7 @@ import {
   sanitizeProviderError,
   sanitizeProviderErrorDiagnostic,
 } from '../support/text';
-import { countTokens, countableText, rawTokens } from '../support/tokenCount';
+import { countableText, rawTokens } from '../support/tokenCount';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import type { TurnTokenBudget } from '../support/tokenBudget';
 import { coerceStringifiedArguments, parseJson } from '../support/inputNormalization';
@@ -222,14 +222,6 @@ export class ProviderModelPort implements ModelPort {
     const { id, vendor, family, version } = this.identity;
     this.options.debugLog?.(`[AI] model id=${id} vendor=${vendor} family=${family} version=${version}`
       + (chat.wire?.reasoningEffort ? ` effort=${chat.wire.reasoningEffort}` : ''));
-  }
-
-  /**
-   * {@link SingleGenerationModelPort.getNumTokens}; the one shared counter scaled by this port's
-   * calibrated margin. Carries no cancellation: it runs outside any generation.
-   */
-  public getNumTokens(content: MessageContent): Promise<number> {
-    return Promise.resolve(countTokens(messageContentToText(content), this.budget.tokenMargin.value));
   }
 
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
@@ -430,10 +422,10 @@ export class ProviderModelPort implements ModelPort {
     const startedAt = Date.now();
     let message = new AIMessageChunk({ content: '' });
     const sentMessages = system ? [new SystemMessage(system), ...history] : history;
-    // Counted as the block budgets count (message text and call arguments), so the margin's ratio
-    // scales those counts to the provider's tokens. Each message is counted alone (a held text is
-    // encoded once, never again per request) plus one token per join; the session margin absorbs the
-    // few tokens a join can merge or split.
+    // Counted as countTokens counts (message text and call arguments), so the margin's ratio
+    // scales the trace estimate and the switch counts to the provider's tokens. Each message is
+    // counted alone (a held text is encoded once, never again per request) plus one token per join;
+    // the session margin absorbs the few tokens a join can merge or split.
     const toolTokens = structured || tools.length > 0 ? rawTokens(JSON.stringify(structured ?? tools)) : 0;
     const requestTokens = messageTokens(sentMessages).reduce((sum, count) => sum + count, Math.max(0, sentMessages.length - 1)) + toolTokens;
     const fit = {
@@ -442,7 +434,7 @@ export class ProviderModelPort implements ModelPort {
       tokenMargin: this.budget.tokenMargin.value,
       toolTokens,
     };
-    const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens}`
+    const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens || 'n/a'}`
       + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
     try {
       const requiresTool = choice === 'required' || typeof choice === 'object';

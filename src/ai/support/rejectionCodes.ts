@@ -158,8 +158,6 @@ export const REJECTION_CODES = {
   queryNotAName: 'query_not_a_name',
   /** A search query too short to be a name fragment (`tools.ts`). */
   queryTooShort: 'query_too_short',
-  /** A tool result over the turn budget's evidence share, replaced by this reply. */
-  resultTooLarge: 'result_too_large',
   /** `start_exploration.targetColumns` names columns the origin does not carry (`smBase.ts`). */
   unknownColumns: 'unknown_columns',
   /** `start_exploration.origin` resolves to an object type that cannot start a CT walk. */

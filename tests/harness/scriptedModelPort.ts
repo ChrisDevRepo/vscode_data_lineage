@@ -19,9 +19,7 @@ import { StructuredOutputError } from '../../src/ai/providers/structuredOutput';
 import { REJECTION_CODES } from '../../src/ai/support/rejectionCodes';
 import { rejectionFromZodError } from '../../src/ai/support/toolErrorEnvelope';
 import { calibrateTurnBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
-import { countTokens } from '../../src/ai/support/tokenCount';
-import { errorToolTurnResult, messageContentToText, ModelPortError, modelToolCallMessage } from '../../src/ai/model/modelPort';
-import type { MessageContent } from '@langchain/core/messages';
+import { errorToolTurnResult, ModelPortError, modelToolCallMessage } from '../../src/ai/model/modelPort';
 
 /** One queued provider generation replayed by {@link ScriptedModelPort} in script order. */
 export interface ScriptedGeneration {
@@ -84,11 +82,6 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
   /** {@inheritDoc SingleGenerationModelPort.modelCalls} */
   public get modelCalls(): number {
     return this.calls;
-  }
-
-  /** The shipped counter, so a test predicts trim boundaries as the transports count them. */
-  public async getNumTokens(content: MessageContent): Promise<number> {
-    return countTokens(messageContentToText(content), this.budget.tokenMargin.value);
   }
 
   /** Replays the next queued text-only reply, standing in for `ModelPort.completeText`. */

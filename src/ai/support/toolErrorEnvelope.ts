@@ -224,7 +224,7 @@ export const ISSUES = {
     correction: 'Answer from the result already in the conversation, or call a different read.',
     text: {
       reason: 'This call repeats an accepted call; its result is already in the observations.',
-      hint: (_p, f) => (f.held ? `The accepted result of that call is itself a rejection (${f.heldCode}): ${f.held}` : 'Answer from it, or call a different tool.'),
+      hint: 'Answer from it, or call a different tool.',
     },
   },
   [REJECTION_CODES.noRunMemory]: {
@@ -607,15 +607,6 @@ export const ISSUES = {
     label: 'query too short to match a name',
     text: { reason: 'The query is empty.', hint: `Send a name fragment — any part of an object or column name. ${LIST_SCHEMA_REPAIR}` },
   },
-  /** Names no tool: the reply can reach any stage. */
-  [REJECTION_CODES.resultTooLarge]: {
-    category: 'stage',
-    label: 'result larger than this step holds',
-    text: {
-      reason: 'This result is larger than the evidence this step can hold, so none of it was stored.',
-      hint: 'Narrow the request — fewer levels, one direction, or fewer objects — or answer from what is already held.',
-    },
-  },
   [REJECTION_CODES.unknownColumns]: {
     category: 'reference',
     fact: true,
@@ -787,7 +778,7 @@ const withChecks = (detail: unknown, checks: readonly CheckFact[] | undefined): 
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
 type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts' | 'example'>>;
 /** Facts only a text states ({@link routeText}, {@link TextFault}); never an `errors` entry. */
-type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers' | 'tool' | 'fields' | 'verdict' | 'field' | 'heldCode' | 'held' | 'reason' | 'hint' | 'detail' | 'repair' | 'id' | 'ids' | 'connectors', string | number | boolean | null>>>;
+type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers' | 'tool' | 'fields' | 'verdict' | 'field' | 'reason' | 'hint' | 'detail' | 'repair' | 'id' | 'ids' | 'connectors', string | number | boolean | null>>>;
 
 type FaultTemplate = (pointer: string, facts: TextFacts) => string | undefined;
 /** The text of a reason or a hint: fixed, or a template over the fault's own facts. */
