@@ -115,7 +115,7 @@ A custom file is applied only when its `schemaVersion` equals the version the
 installed release expects. The version changes only when a key or field is
 retyped or a field is removed; adding or removing a key, or changing wording,
 does not. A key the release no longer reads is skipped with a log line.
-Version 3 adds `shared_capture` and moves the grain and plan-evidence coverage
+Version 3 adds `shared_capture` and moves the grain coverage
 into it, so a version 2 file is rejected with the warning.
 
 On a mismatch the extension shows a warning that names the expected version

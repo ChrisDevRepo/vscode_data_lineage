@@ -63,7 +63,7 @@ The app has one markdown and KaTeX rendering path (`src/components/markdown/rend
 2. `npm_config_ignore_scripts=true npx --yes shadcn@4.23.0 add -y https://r.assistant-ui.com/{thread,markdown-text,model-selector,follow-up-suggestions,reasoning,tool-fallback,tool-group,tooltip-icon-button,utils}.json` (use the new pinned CLI version when updating it, and record it above).
 3. Copy the scratch `src/components/chat/vendor/` over this directory; move the scratch `src/lib/utils.ts` to `lib/utils.ts`. Delete `components/assistant-ui/elements/syntax-highlighter.tsx` and `hooks/use-copy-to-clipboard.ts`. Restore the owned `markdown-text.tsx`. Reapply the follow-up-suggestions patch above on the new upstream file (`git diff` against the previous copy shows what upstream changed; keep the upstream scroll-fade code). Reapply the Thread adaptation and remove its unused attachment files as listed above.
 4. `git diff` now shows upstream changes only. Update `@assistant-ui/react` and the other dependencies the new files import to the exact versions in `package.json` (no `--before` pin; latest stable), and the version rows above.
-5. `npm run build`, `npm run typecheck`, `npm run lint`, `npm run knip`, `npm run deps:audit`; run `node scripts/generate-third-party-notices.mjs`.
+5. `npm run build`, `npm run typecheck`, `npm run lint`, `npm run knip`; run `node scripts/generate-third-party-notices.mjs`.
 
 ## Dependencies the vendored files import
 

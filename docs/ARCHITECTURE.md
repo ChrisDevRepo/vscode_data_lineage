@@ -19,8 +19,9 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   storage under the entry id, never in settings, logs or the webview. Azure AI Foundry and
   Anthropic use keys. OpenAI also supports Sign in with ChatGPT and keeps its tokens in secret
   storage. VS Code owns Copilot sign-in.
-  Structured output is the forced synthetic tool on the VS Code and OpenAI-compatible lanes and
-  LangChain's `withStructuredOutput` on the named providers.
+  Structured output goes through LangChain's `withStructuredOutput`: a synthetic tool, forced on
+  Azure and OpenAI and on an OpenAI-compatible entry only with `forcedToolChoice`; JSON-schema
+  output on Anthropic.
 - AI code works on the loaded lineage model. It can read object and SQL
   definitions. It cannot connect to a database, run SQL, start an import, or
   start table statistics.
@@ -91,13 +92,14 @@ Sign-in methods, credential storage and connection settings are in
 ## History, privacy, and no-egress boundary
 
 - Conversation history is ordered user and assistant text, bounded by turn
-  count and bytes. Tool calls and results are not replayed across turns; a later
-  turn reads facts again through the read tools.
+  count, plus the latest accepted discovery tool results, bounded by count.
 - The extension sends data only to the databases the user connects to and, for
-  AI, to the endpoint of the model entry in use. A hosted model receives the
+  AI, to the model in use: a VS Code language model or the endpoint of the model
+  entry. A hosted model receives the
   prompt, the conversation history, and the object metadata and SQL the tools return.
   Entra sign-in contacts Microsoft through VS Code and also calls Azure Resource
   Manager to list directories ([`SECURITY.md`](../SECURITY.md#connections)).
+  Sign in with ChatGPT contacts `auth.openai.com`.
 - The extension has no telemetry and makes no other network calls. LangChain's
   `langsmith` dependency is replaced by an inert local stub and tracing flags
   are rejected.

@@ -2,24 +2,26 @@
 
 ## [1.3.0] - Unreleased
 
-### Changed
-- AI: Microsoft deprecated chat participants, so the `@lineage` Copilot participant is replaced by an embedded chat pane in the graph view (`/search`, `/trace`, model picker, approval before hop-by-hop exploration). Copilot is now only a model source: the chat uses the language models VS Code provides (Copilot plan, Language Models editor, provider extensions); **Data Lineage: Add AI Model** optionally adds your own model: Azure AI Foundry (API key), OpenAI (Sign in with ChatGPT or API key), Anthropic (API key) or another OpenAI-compatible endpoint, side by side under one picker heading per provider. Models with selectable thinking levels show **Thinking** beside the model picker. **Add AI Model** tests the connection and **Manage models…** lets you edit saved entries. Keys stay in VS Code secret storage. The provider presets file and the **Edit AI Model Presets** command are removed.
-- Column traces show join and filter columns as indirect sources.
-- AI follow-ups that name a border table bring in its next-level objects.
-- AI: the chat lists the VS Code language models and starts on your last pick, else a Copilot model, so an upgraded 1.2.7 user needs no setup.
+### Added
+- AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration.
+- Your own AI models (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI (key or Sign in with ChatGPT), Anthropic or an OpenAI-compatible endpoint.
 
 ### Removed
-- AI previews and saved views no longer offer Remove from view; use a trace to add or remove objects.
+- Microsoft deprecated chat participants: the chat panel replaces `@lineage` and its `#` tools; Copilot models need no setup.
+- **Remove from view** in AI previews and saved views; use a trace.
+
+### Changed
+- Column traces show join and filter columns as indirect sources.
+- AI follow-ups that name a border table bring in its next-level objects.
 
 ### Fixed
-- Database connect waits for an idle Azure SQL database to resume, with progress, retry and cancel.
-- Saved connections and column-trace edges.
-- AI analysis: indirect lineage in answers, neighbor questions and column roles.
-- AI chat: the `Hop x/y` counter follows pruned and added hops and no longer counts objects that get no hop.
-- AI report docked right: its header buttons stay clickable while the chat is collapsed.
-- Detail Search also finds matches in function bodies, the same objects `lineage_search_ddl` finds.
+- Database connect waits for an idle Azure SQL database to resume.
+- Saved connections, column traces and AI analysis.
+- Chat hop counter, docked report buttons, Detail Search in function bodies.
 
 ### Dependencies
+- Security updates: dompurify, minimatch.
+- New for the chat panel: @assistant-ui/react, @langchain/openai, @langchain/anthropic, openai, @anthropic-ai/sdk.
 - Build and test tooling: Vite 8, TypeScript 6, Vitest 5.
 
 ## [1.2.6] - 2026-11-21

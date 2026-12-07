@@ -17,8 +17,8 @@ Files you can edit without touching TypeScript:
 | [VS Code](https://code.visualstudio.com/) | `^1.101.0` | `engines.vscode` in [`package.json`](../package.json) |
 
 The CI workflow runs on Node 22. No database, model provider or credentials
-are needed to build, run or test. A model endpoint and its API key are only
-needed to try the AI.
+are needed to build, run or test. A model (one VS Code provides, or your own
+endpoint) is only needed to try the AI.
 
 ## Clone and install
 
@@ -160,7 +160,9 @@ flowchart LR
 Extraction regexes are in
 [`assets/defaultParseRules.yaml`](../assets/defaultParseRules.yaml).
 [`src/engine/sqlBodyParser.ts`](../src/engine/sqlBodyParser.ts) runs the
-built-in passes, the rules and dependency resolution. Metadata suppression is
+built-in passes and the rules;
+[`src/engine/modelBuilder.ts`](../src/engine/modelBuilder.ts) resolves the
+captures against the catalog. Metadata suppression is
 in [`src/engine/shared/sqlMetadata.ts`](../src/engine/shared/sqlMetadata.ts).
 
 ## Host and webview boundary
@@ -201,7 +203,7 @@ What the AI may and may not do:
 
 Prompts and templates: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
-The read tools' names, descriptions, Zod input schemas, handlers, registry (`src/ai/tools/registry.ts`) and rejection text are defined once in `toolDefs.ts`, `toolSchemas.ts` and `toolProvider.ts`. The chat's stage policy (`toolPolicy.ts`) serves trace and path in discover and completed and the graph preview in discover. The graph preview takes the `present_result` view fields (highlight groups, sections, notes, layout) from the same schemas and builds the view with the same renderer (`orderAndAssemble`, `buildPreviewMetadata`).
+The read tools' names, descriptions, Zod input schemas and handlers are defined once in `toolDefs.ts`, `toolSchemas.ts` and `toolProvider.ts`; the registry is `src/ai/tools/registry.ts` and the rejection text `src/ai/support/toolErrorEnvelope.ts`. The chat's stage policy (`toolPolicy.ts`) serves trace and path in discover and completed and the graph preview in discover. The graph preview takes the `present_result` view fields (highlight groups, sections, notes, layout) from the same schemas and builds the view with the same renderer (`orderAndAssemble`, `buildPreviewMetadata`).
 
 ## Test
 
@@ -220,10 +222,11 @@ No VS Code window opens.
 | `npm run test:scale` | Layout of a 1,500-node graph. |
 | `npm run gate` | The full pre-push check, described below. |
 
-`npm run gate` runs the product, unit and harness type checks, lint, the
-template-version check, the layer-direction check, core coverage, the runtime
-tests, the build, and the package-content and LangSmith-absence checks. Run it
-before you push. CI runs it on pull requests.
+`npm run gate` runs the product, unit and harness type checks, lint, knip, the
+template-version check, the test-tooling and repository checks, the
+layer-direction check, core coverage, the runtime tests, the build, and the
+package-content and LangSmith-absence checks. Run it before you push. CI runs it
+on pull requests.
 
 Optional checks run only when you start them:
 

@@ -20,13 +20,12 @@
 
 ## AI model endpoints
 
-- **A model entry is not offered.** An entry with `apiType` `vscode-lm` is invalid: delete it, the chat lists VS Code's models itself. The warning names the entry in `dataLineageViz.ai.models` and what is wrong with it. Token limits are required. An OpenAI-compatible entry (no `provider`) needs an `https` URL (or `http` on `127.0.0.1`, `localhost` or `[::1]`) and an `apiType` of `chat-completions` or `responses`; an `azure` entry needs the resource endpoint as `url`. Keys never belong in an entry.
-- **No model in the chat on a fresh install.** With `ai.models` empty, the chat lists the models VS Code provides; with none installed it shows **Add model**.
+- **A model entry is not offered.** The warning names the entry in `dataLineageViz.ai.models` and what is wrong with it. Token limits are required. An OpenAI-compatible entry (no `provider`) needs an `https` URL (or `http` on `127.0.0.1`, `localhost` or `[::1]`) and an `apiType` of `chat-completions` or `responses`; an `azure` entry needs the resource endpoint as `url`. Keys never belong in an entry.
+- **No model in the chat on a fresh install.** In `vscode-lm` mode the chat lists the models VS Code provides and says when there is none; in `api-key` mode with `ai.models` empty it shows **Add model**.
 - **A model is missing from the model picker.** VS Code's internal utility and dictation models and the Copilot CLI agent host's models are not offered. Pick a named chat model.
 - **Switching between Copilot (`vscode.lm`) and your own API key.** Set `dataLineageViz.ai.provider` to `"vscode-lm"` (default) to use VS Code language models, or to `"api-key"` to use only your own models in `dataLineageViz.ai.models` (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), signed in or with keys in VS Code secret storage. The footer at the bottom of the chat pane confirms the active mode.
 - **"No API key is stored".** Run **Data Lineage: Update AI Model Key** and pick the entry.
-- **"Not signed in" or "sign-in is no longer valid".** For an OpenAI entry using ChatGPT sign-in, run **Data Lineage: Update AI Model Key**, pick the entry and sign in again. A ChatGPT sign-in also ends when its plan refuses (the chat shows the provider's message).
-- **An Azure AI Foundry model saved with Microsoft sign-in.** In `dataLineageViz.ai.models`, set the entry's `auth` to `"api-key"`. Then run **Data Lineage: Update AI Model Key** and save the Azure resource key for that entry.
+- **"Your ChatGPT sign-in is no longer valid".** For an OpenAI entry using ChatGPT sign-in, run **Data Lineage: Update AI Model Key**, pick the entry and sign in again. When the ChatGPT plan refuses a request, the chat shows the provider's message.
 - **An endpoint rejects a forced tool call.** Set `forcedToolChoice` to `false` on that entry; the extension then sends `auto`.
 
 ## Table statistics

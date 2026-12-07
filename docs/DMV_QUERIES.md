@@ -62,7 +62,7 @@ queries:
     description: "..."
     sql: |
       SELECT ...
-  - name: all-objects      # Phase 1 — full object catalog (no DDL), optional
+  - name: all-objects      # Phase 2, unfiltered — full object catalog (no DDL), optional
     phase: 1
     description: "..."
     sql: |
@@ -121,7 +121,7 @@ A query is expected to return the columns below. During import, column names are
 | `type_code` | string | Object type code (see table below) |
 | `object_count` | int | Number of objects of that type in the schema |
 
-### `all-objects` — full object catalog (Phase 1, optional)
+### `all-objects` — full object catalog (Phase 2, optional)
 
 Used to identify dependencies into unselected schemas and preserve schema casing.
 

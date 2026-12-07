@@ -109,8 +109,8 @@ Defaults and ranges are listed in
 
 Open **View -> Output -> Data Lineage Viz** and set the channel log level to
 **Debug**. `[Stats]` entries describe the profiling lifecycle and `[DB]` entries
-show the first 300 characters of each query. Object and column identifiers may
-appear in the log.
+show the first 300 characters of the row-count and aggregate queries. Object and
+column identifiers may appear in the log.
 
 ## Reference
 
