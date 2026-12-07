@@ -51,6 +51,10 @@ interface IssueText extends RowTexts {
   readonly step?: string;
   /** The code of a rejection whose route faults are all this row's ({@link routeCode}). */
   readonly wire?: RegistryCode;
+  /** The correction of a fault at the named field, where it differs from the row's `correction` (a variant only that field reaches). */
+  readonly correctionAt?: Readonly<Record<string, string>>;
+  /** The field of the fault's list entry its accepted values (`accepts`) are for, where the fault sits on another field of it. */
+  readonly acceptsAt?: string;
 }
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
@@ -388,6 +392,8 @@ export const ISSUES = {
     deletable: true,
     label: 'not a tracked column of this hop',
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list.',
+    correctionAt: { upstream_columns: 'Attach each link to a tracked column.' },
+    acceptsAt: 'out_col',
     texts: {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: 'attaches to no tracked column of this hop.',
@@ -726,13 +732,15 @@ const ToolErrorShape = z.object({
    * as its repair.
    */
   taken: z.array(z.string()).optional(),
+  /** The values the check accepts at the fault's field: a check fact, never a sent value. */
+  accepts: z.array(z.string()).optional(),
 }).strict();
 
 /** One independently decidable fault of a rejection. */
 export type ToolError = z.infer<typeof ToolErrorShape>;
 
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
-type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
+type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts'>>;
 /** Facts only a text states ({@link routeText}, {@link TextFault}); never an `errors` entry. */
 type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers' | 'tool' | 'fields' | 'verdict' | 'field' | 'heldCode' | 'held' | 'reason' | 'hint' | 'detail' | 'repair' | 'id' | 'ids' | 'connectors', string | number | boolean | null>>>;
 
@@ -1105,6 +1113,9 @@ function schemaPath(path: string): PropertyKey[] {
   return path.split('.').filter(Boolean).map(key => (/^\d+$/.test(key) ? Number(key) : key));
 }
 
+/** The correction a row keys to the faulted field of the dotted `path`, if any. */
+const fieldCorrection = (row: IssueText, path: string | undefined): string | undefined => (path ? row.correctionAt?.[path.split('.').at(-1)!] : undefined);
+
 /**
  * The repair of one fault: the direct send of a mistyped object or array, else its table
  * correction, and for a mistyped or missing field that accepts `null` the null exit after it.
@@ -1115,7 +1126,7 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
   const row: IssueText = ISSUES[error.code];
   const correction = object
     ? 'Send the object directly.'
-    : (error.code === 'type' || error.code === 'json_text') && error.types?.[0] === 'array' ? 'Send the array directly.' : row.correction;
+    : (error.code === 'type' || error.code === 'json_text') && error.types?.[0] === 'array' ? 'Send the array directly.' : fieldCorrection(row, error.path) ?? row.correction;
   const lines = correction === undefined ? [] : [correction];
   return node && acceptsNull(node) ? [...lines, NULL_EXIT] : lines;
 }
@@ -1126,10 +1137,11 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
  * every label of that path; paths with the same text share one line. A Zod fault's correction
  * rides its reason line instead (`stated`).
  *
- * In `pattern` mode the lines carry no value of the call, for a context that no longer holds its
- * reason: each list index reads `*`, every path has a line (a stated fault with its table
- * correction, a path without one with its label alone) and an unknown key has one only when the
- * served schema defines that key.
+ * In `pattern` mode the lines are the `<recent_rejections>` lines, for a context that no longer
+ * holds the feedback: each list index reads `*`. A reason line led by pointers is served as
+ * feedback 1 states it, then its faults' table corrections ({@link pointerLedReasons}); every other path has a line (a stated fault with
+ * its table correction, a path without one with its label alone), and an unknown key has one only
+ * when the served schema defines that key.
  *
  * @param schema - The tool's input schema as served when the rejection renders; names the shape of a
  *   mistyped object and the null exit of a nullable field.
@@ -1141,9 +1153,11 @@ export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType 
     const at = schemaPath(path);
     return at.length > 0 && !jsonSchemaNodeAt(served, at) && root !== undefined && definesKey(root, String(at.at(-1)));
   };
+  const led = mode.pattern ? pointerLedReasons(rejection) : [];
+  const named = new Set(led.flatMap(line => [...line.pointers, ...line.sides]));
   const byPath = new Map<string, ToolError[]>();
   for (const error of rejection.errors ?? []) {
-    if (mode.pattern && error.code === 'unknown_key' && !keyOfSchema(error.path)) continue;
+    if (mode.pattern && (named.has(jsonPointer(error.path.split('.'))) || (error.code === 'unknown_key' && !keyOfSchema(error.path)))) continue;
     byPath.set(error.path, [...(byPath.get(error.path) ?? []), error]);
   }
   const lines = new Map<string, string[]>();
@@ -1155,7 +1169,34 @@ export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType 
     lines.set(text, [...(lines.get(text) ?? []), path]);
   }
   const pointer = (path: string) => (mode.pattern ? wildcardIndexes(jsonPointer(path.split('.'))) : jsonPointer(path.split('.')));
-  return [...lines].map(([text, paths]) => [[...new Set(paths.filter(Boolean).map(pointer))].join(', '), text].filter(Boolean).join(': '));
+  const faultLines = [...lines].map(([text, paths]) => [[...new Set(paths.filter(Boolean).map(pointer))].join(', '), text].filter(Boolean).join(': '));
+  const reasonLines = led.map(({ pointers, sides, text }) => {
+    const corrections = [...new Set((rejection.errors ?? []).filter(error => pointers.includes(jsonPointer(error.path.split('.')))).flatMap(error => faultCorrection(error, served)))];
+    return `${[...new Set([...pointers, ...sides].map(wildcardIndexes))].join(', ')}: ${[text, ...corrections].join(' ').replace(POINTER_TOKEN, wildcardIndexes)}`;
+  });
+  return [...new Set([...faultLines, ...reasonLines])];
+}
+
+/** A JSON Pointer inside a sentence. */
+const POINTER_TOKEN = /\/[^\s,;:.]+/g;
+
+/**
+ * The reason lines of a rejection led by pointers (`p1, p2: text`), each also led by the entry
+ * pointers its text names under an issue path no typed fault and no other line names (the other
+ * side of a conflict).
+ */
+function pointerLedReasons(rejection: ToolRejection): Array<{ pointers: string[]; sides: string[]; text: string }> {
+  const led = rejection.reason.split('\n').flatMap(line => {
+    const header = /^(\/[^:]+): /.exec(line)?.[1];
+    const pointers = header?.split(', ') ?? [];
+    return header && pointers.every(pointer => /^\/\S*$/.test(pointer)) ? [{ pointers, text: line.slice(header.length + 2) }] : [];
+  });
+  const named = new Set([...led.flatMap(line => line.pointers), ...(rejection.errors ?? []).map(error => jsonPointer(error.path.split('.')))]);
+  const sides = (rejection.issuePaths ?? []).map(path => jsonPointer(path.split('.'))).filter(side => !named.has(side));
+  return led.map(({ pointers, text }) => {
+    const tokens = text.match(POINTER_TOKEN) ?? [];
+    return { pointers, sides: tokens.filter(token => sides.some(side => token.startsWith(`${side}/`))), text };
+  });
 }
 
 /**
@@ -1902,7 +1943,7 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
   const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
   const second = [
     ...faults,
-    ...added(checkFacts(rejection.detail)),
+    ...added(checkFacts(rejection)),
     ...hint,
     ...added(renderFeedbackFacts(rejection, call.schema, context)),
     ...after,
@@ -1919,10 +1960,12 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
 }
 
 /**
- * The facts a failed check holds as data: the actual columns of an object, the ids the check
- * accepts at a path (`available_routes`), or the current result graph's accepted node ids.
+ * The facts a failed check holds: the values each fault's check accepts at its field (`accepts`,
+ * at the row's {@link IssueText.acceptsAt} field of its entry), and as data the actual columns of
+ * an object, the ids a check accepts at a path with no fault of its own (`available_routes`), or
+ * the current result graph's accepted node ids.
  */
-function checkFacts(detail: unknown): string[] {
+function checkFacts({ detail, errors }: ToolRejection): string[] {
   type CheckFault = { id?: string; path?: string; actual_columns?: string[]; available_routes?: string[]; routes_omitted?: number };
   const more = (omitted: number | undefined): string => (omitted ? ` and ${omitted} more` : '');
   const factItems = Array.isArray(detail)
@@ -1933,6 +1976,12 @@ function checkFacts(detail: unknown): string[] {
   const columnFacts: string[] = [];
   // Fields that accept the same ids share one line: `/a/0, /b/0 take one of "x".`
   const accepted = new Map<string, string[]>();
+  for (const { path, code, accepts } of errors ?? []) {
+    if (!accepts?.length) continue;
+    const at = ROWS[code]?.acceptsAt;
+    const list = `one of ${quoteIds(accepts)}`;
+    accepted.set(list, [...(accepted.get(list) ?? []), jsonPointer(at ? [...path.split('.').slice(0, -1), at] : path.split('.'))]);
+  }
   for (const entry of factItems ?? []) {
     const { id, path, actual_columns: columns, available_routes: routes, routes_omitted: omitted } = (entry ?? {}) as CheckFault;
     if (columns) columnFacts.push(`Actual columns of ${id}: ${columns.join(', ') || '(none)'}.`);
@@ -1941,7 +1990,10 @@ function checkFacts(detail: unknown): string[] {
       accepted.set(list, [...(accepted.get(list) ?? []), jsonPointer(path.split('.'))]);
     }
   }
-  const facts = [...columnFacts, ...[...accepted].map(([list, pointers]) => `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list}.`)];
+  const facts = [...columnFacts, ...[...accepted].map(([list, all]) => {
+    const pointers = [...new Set(all)];
+    return `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list}.`;
+  })];
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
     const paths = (detail as { paths?: Array<{ accepted_node_ids?: string[]; accepted_omitted?: number }> }).paths;
     const entry = Array.isArray(paths) ? paths.find(item => Array.isArray(item?.accepted_node_ids)) : undefined;
@@ -2523,12 +2575,6 @@ function routeCode(errors: readonly FatalRoute[]): string {
   return rows.length === 1 ? FAULT_ROW[rows[0]].wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
 }
 
-/**
- * Repair order for an `untracked_out_col` whose links attach to no tracked column (path
- * `.upstream_columns`).
- */
-const DETACHED_LINK_DIRECTIVE = 'Attach each link to a tracked column.';
-
 /** The fields a prune conflict names besides its path: neither action is valid held content. */
 const CONFLICT_FIELDS: Partial<Record<InvalidRouteKind, readonly string[]>> = {
   prune_column_conflict: ['prune_neighbors', 'column_flow'],
@@ -2551,24 +2597,19 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
       id: e.id,
       ...(e.path ? { path: e.path } : {}),
       reason: e.reason,
-      ...(e.available_columns ? { available_columns: e.available_columns } : {}),
       ...(e.actual_columns ? { actual_columns: e.actual_columns } : {}),
       ...(e.available_routes ? { available_routes: e.available_routes } : {}),
     })),
     issuePaths: [...located, ...errors.flatMap(e => CONFLICT_FIELDS[e.kind] ?? [])],
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), stated: true as const }] : [])),
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), stated: true as const }] : [])),
   });
 }
 
-/** The verb-led corrective order of each distinct failure kind. */
+/** The verb-led correction of each fault, each once: the row-level ones, then the ones a faulted field names. */
 function routeDirectives(errors: readonly FatalRoute[]): string[] {
-  const kinds = [...new Set(errors.map(e => e.kind))];
-  return [
-    ...kinds.filter(kind => kind !== 'untracked_out_col'
-      || errors.some(error => error.kind === kind && error.path?.endsWith('.out_col')))
-      .flatMap(kind => FAULT_ROW[routeRow(kind)].correction ?? []),
-    errors.some(error => error.kind === 'untracked_out_col' && error.path?.endsWith('.upstream_columns')) ? DETACHED_LINK_DIRECTIVE : '',
-  ].filter(Boolean);
+  const row = (e: FatalRoute) => FAULT_ROW[routeRow(e.kind)];
+  const own = (e: FatalRoute) => fieldCorrection(row(e), e.path);
+  return [...new Set([...errors.filter(e => !own(e)).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) ?? [])])];
 }
 
 /** Longest object key quoted whole; a longer key is reported by length alone, never as a prefix. */

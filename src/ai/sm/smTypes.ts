@@ -648,11 +648,6 @@ export interface InvalidRoute {
     reason: string;
     /** Exact submit_findings field path that must be corrected. */
     path?: string;
-    /**
-     * Valid column set for a column-content failure, or the tracked columns a refused prune
-     * carries.
-     */
-    available_columns?: string[];
     /** Complete catalog column names of this object, never tracked subsets or input unions. */
     actual_columns?: string[];
     /**
@@ -660,6 +655,8 @@ export interface InvalidRoute {
      * (`question_not_neighbor`, `question_closed`) or prune (`prune_absent`).
      */
     available_routes?: string[];
+    /** The columns the check accepts at the entry's `out_col`: the hop's Active columns. */
+    accepts?: string[];
     /** Entries the call's `column_flow` held, for a failure at one of its entries. */
     listed?: number;
 }

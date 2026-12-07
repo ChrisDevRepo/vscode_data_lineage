@@ -287,7 +287,7 @@ export class ColumnTracer {
     const identifierKey = (id: string): string => schemaKey(id, model.identifierCaseSensitive);
     const invalidRoutes: InvalidRoute[] = [];
     const stagedEdges: ColumnEdge[] = [];
-    const columnsOf = (node: LineageNode, valid: ReadonlySet<string>) => ({ available_columns: Array.from(valid).sort(), ...(node.type !== 'procedure' ? { actual_columns: (getNodeColumns(node.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+    const columnsOf = (node: LineageNode) => (node.type !== 'procedure' ? { actual_columns: (getNodeColumns(node.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {});
 
     const columnFlow = finding.column_flow ?? [];
     const callIndex = (entryIndex: number): number => callIndexes?.[entryIndex] ?? entryIndex;
@@ -340,8 +340,8 @@ export class ColumnTracer {
       if (traceDirection === 'upstream' && incomingDownstreamRefs.length === 0 && !activeNorm.includes(outNorm)) {
         const existsOnNode = validFocusCols.size > 0 && validFocusCols.has(outNorm);
         invalidRoutes.push(routeFault(existsOnNode
-          ? { kind: 'untracked_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'declared', facts: { focus: focusId }, available_columns: [...this.aspect.active_columns] }
-          : { kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'inactive', available_columns: [...this.aspect.active_columns], ...(validFocusCols.size > 0 && focusNode.type !== 'procedure' ? { actual_columns: (getNodeColumns(focusNode.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) }));
+          ? { kind: 'untracked_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'declared', facts: { focus: focusId }, accepts: [...this.aspect.active_columns] }
+          : { kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'inactive', accepts: [...this.aspect.active_columns], ...(validFocusCols.size > 0 ? columnsOf(focusNode) : {}) }));
         continue;
       }
 
@@ -350,7 +350,7 @@ export class ColumnTracer {
         continue;
       }
       if (!entry.returns_to && validFocusCols.size > 0 && !validFocusCols.has(outNorm)) {
-        invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'focus', facts: { focus: focusId }, ...columnsOf(focusNode, validFocusCols) }));
+        invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'focus', facts: { focus: focusId }, ...columnsOf(focusNode) }));
         continue;
       }
 
@@ -388,7 +388,7 @@ export class ColumnTracer {
           continue;
         }
         if (toCols.size > 0 && !toCols.has(this.columnKey(toCol))) {
-          invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to', ...columnsOf(toNodeObj, toCols) }));
+          invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to', ...columnsOf(toNodeObj) }));
           continue;
         }
       }
@@ -437,7 +437,7 @@ export class ColumnTracer {
 
         const validNeighborCols = new Set<string>((getNodeColumns(neighbor.id, nodeMap, store ?? undefined) || []).map(c => this.columnKey(c.name)));
         if (validNeighborCols.size > 0 && !validNeighborCols.has(this.columnKey(cont.col))) {
-          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'source', ...columnsOf(neighbor, validNeighborCols) }));
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'source', ...columnsOf(neighbor) }));
           continue;
         }
         if (validNeighborCols.size === 0 && !allowsMissingColumnMetadata(neighbor)) {
@@ -451,7 +451,7 @@ export class ColumnTracer {
             (getNodeColumns(inId, nodeMap, store ?? undefined) || []).forEach(c => inboundCols.add(this.columnKey(c.name)));
           }
           if (inboundCols.size > 0 && !inboundCols.has(this.columnKey(cont.col))) {
-            invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'inbound', available_columns: Array.from(inboundCols).sort() }));
+            invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'inbound' }));
             continue;
           }
         }
@@ -524,7 +524,7 @@ export class ColumnTracer {
         id: focusId,
         path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
         variant: detached.length > 0 ? 'detached' : 'disconnected',
-        available_columns: [...this.aspect.active_columns],
+        accepts: [...this.aspect.active_columns],
       }));
     };
 
