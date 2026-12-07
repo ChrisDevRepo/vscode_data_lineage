@@ -86,7 +86,7 @@ export class TokenMargin {
  * `tokenMargin` is the model entry's session margin, which the port calibrates.
  */
 export interface TurnTokenBudget {
-  /** Input window of the model the turn selected; {@link FALLBACK_WINDOW_TOKENS} when the provider reports none. */
+  /** Input window of the model the turn selected, for the trace only; 0 when the provider reports none. */
   readonly modelWindowTokens: number;
   /** Pre-consent catalog-request caps. */
   readonly discovery: PhaseScopeBudget;
@@ -98,12 +98,6 @@ export interface TurnTokenBudget {
    */
   readonly tokenMargin: TokenMargin;
 }
-
-/**
- * Input window, in tokens, of a model whose provider reports none (a `maxInputTokens` of 0 or less).
- * The one fallback: large enough for a hop's calls, and a window most current models support.
- */
-export const FALLBACK_WINDOW_TOKENS = 131_072;
 
 /**
  * Discovery scope budget check, fired per scope-expanding catalog request and run BEFORE the
@@ -162,21 +156,12 @@ export type DiscoveryBudgetRejection = ToolRejection & {
  */
 export const MIN_OFFERED_WINDOW_TOKENS = 32_000;
 
-/**
- * Token budget for one stored evidence kind (observations or rejections): an eighth of the model's
- * window less 1 024 tokens, never below 1 024 tokens, and 0 on a window of 8 192 tokens or less.
- */
-export function storedEvidenceKindTokens(budget: TurnTokenBudget): number {
-  const share = Math.floor(budget.modelWindowTokens / 8);
-  return share > 1_024 ? Math.max(1_024, share - 1_024) : 0;
-}
-
 
 /**
  * One turn's immutable budget for a model of `windowTokens` and the workspace settings. Each omitted
- * setting falls back to its shipped default. A non-positive window means the provider reported none:
- * {@link FALLBACK_WINDOW_TOKENS}. The window rides the budget; it does not change the discovery
- * token budget, which is the setting as given.
+ * setting falls back to its shipped default. A non-positive window means the provider reported none
+ * and is carried as 0: no limit is sized from the window, so a request too large for the model
+ * passes the provider's error through. The discovery token budget is the setting as given.
  */
 export function calibrateTurnBudget(
   windowTokens: number,
@@ -188,9 +173,8 @@ export function calibrateTurnBudget(
     readonly tokenMargin?: TokenMargin;
   } = {},
 ): TurnTokenBudget {
-  const window = windowTokens > 0 ? windowTokens : FALLBACK_WINDOW_TOKENS;
   return Object.freeze({
-    modelWindowTokens: window,
+    modelWindowTokens: Math.max(0, windowTokens),
     discovery: Object.freeze({
       nodeCap: Math.max(1, (settings.discoveryNodeCap ?? DEFAULT_DISCOVERY_NODE_CAP) | 0),
       tokenBudget: Math.max(1000, (settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET) | 0),

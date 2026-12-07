@@ -38,9 +38,9 @@ const OverBudgetResultView = z.object({
   }).loose().optional(),
 }).loose();
 
-/** Includes the `result_too_large` stand-in on `lineage_get_scope_bundle`. */
+/** The over-budget refusal by its code alone, whatever its detail carries. */
 const ScopeRerouteResultView = z.object({
-  code: z.enum([REJECTION_CODES.overDiscoveryBudget, REJECTION_CODES.resultTooLarge]),
+  code: z.literal(REJECTION_CODES.overDiscoveryBudget),
 }).loose();
 
 const ObjectDetailIdView = z.object({ id: z.string().trim().min(1) }).loose();

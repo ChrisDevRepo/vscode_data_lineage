@@ -185,8 +185,8 @@ const WILDCARD_ALL_TOKENS = new Set(['*', '.*', '%']);
 /**
  * Validates a substring-mode search query. The query is matched literally, so one of only regex
  * punctuation matches nothing (the second rejection); "matches everything" is true only of a
- * regex-mode pattern. Length is not limited: one character is a servable substring and volume is
- * owned by the evidence-share measurement that answers an oversized result with `result_too_large`.
+ * regex-mode pattern. Length is not limited: one character is a servable substring, and a result
+ * too large for the model passes the provider's error through.
  * Punctuation-only queries land on `query_not_a_name`, which names the mode that serves them.
  *
  * @returns `null` for a usable query; otherwise the rejection naming the fix.
