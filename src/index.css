@@ -532,14 +532,20 @@ body.vscode-reduce-motion *::after {
 /* The graph with the chat pane docked on its right edge. ChatDock sets --ln-chat-width (the
    user's width) and the limits; the rail is that width held between them, and it is both the
    space the graph column leaves free and the pane's width. The column scrolls when its content
-   is wider than the space left. */
+   is wider than the space left. Collapsed, the chat takes no room: its tab lies over the column's
+   right edge, and `--ln-chat-cover` is the width of that strip (0 while the pane is open, which
+   sits beside the column). The report panel and its rail end at the strip, so the tab never
+   lies over their controls. */
 .ln-chat-dock-host {
   --ln-chat-rail: clamp(var(--ln-chat-min), var(--ln-chat-width), var(--ln-chat-max));
+  --ln-chat-tab: 2.25rem;
+  --ln-chat-cover: var(--ln-chat-tab);
   position: relative;
   height: 100vh;
   box-sizing: border-box;
 }
 .ln-chat-dock-host[data-open] {
+  --ln-chat-cover: 0px;
   padding-right: var(--ln-chat-rail);
 }
 .ln-chat-dock-main {
@@ -628,7 +634,12 @@ body.vscode-reduce-motion *::after {
   right: 0;
   z-index: 20;
   writing-mode: vertical-rl;
-  padding: 14px 5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--ln-chat-tab);
+  padding: 14px 0;
   border: 1px solid var(--ln-border-light);
   border-right: none;
   border-radius: 8px 0 0 8px;
@@ -656,7 +667,10 @@ body.vscode-reduce-motion *::after {
   max-width: 75vw;
   display: flex;
   flex-direction: column;
-  padding: 8px 0;
+  /* The right padding is the strip under the collapsed chat tab. The overlay measures the panel's
+     border box (panelBorderBox), so the inset GraphCanvas leaves beside the panel is the whole box,
+     this strip and the 8px padding included: the graph never reaches under the panel or the tab. */
+  padding: 8px var(--ln-chat-cover) 8px 0;
   z-index: 10;
   pointer-events: auto;
   resize: horizontal;
@@ -666,6 +680,7 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-anchor-left {
   left: 0;
   right: auto;
+  padding-right: 0;
 }
 .ln-ai-description-anchor-bottom {
   top: auto;
@@ -699,7 +714,7 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-railwrap {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: var(--ln-chat-cover);
   transform: translateY(-50%);
   z-index: 10;
 }
@@ -777,7 +792,7 @@ body.vscode-reduce-motion *::after {
 }
 .ln-ai-description-overlay-maximized {
   position: fixed;
-  inset: 12px;
+  inset: 12px calc(var(--ln-chat-cover) + 12px) 12px 12px;
   flex: none;
   width: auto;
   max-width: none;
@@ -793,14 +808,6 @@ body.vscode-reduce-motion *::after {
   gap: 12px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--ln-border-light);
-}
-/* The collapsed chat tab sits on the right edge of the graph, 96 px down and about 31 × 59 px, over
-   the top-right corner of a right-docked report. The report header keeps that corner free, so its
-   controls stay clickable; the left and bottom docks, an open chat pane and the maximized report do
-   not meet the tab. */
-.ln-chat-dock-host:not([data-open]) .ln-ai-description-anchor:not(.ln-ai-description-anchor-left, .ln-ai-description-anchor-bottom, .ln-ai-description-anchor-maximized) .ln-ai-description-header {
-  min-height: 64px;
-  padding-right: 48px;
 }
 .ln-ai-description-title {
   min-width: 0;

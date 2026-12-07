@@ -23,8 +23,6 @@ export interface NodeDecorationInputs {
   /** Current trace mode, which decides whether the trace origin keeps its highlight. */
   traceMode: TraceState['mode'];
   traceSelectedNodeId: string | null;
-  /** Whether the zoom level is close enough to show AI notes. */
-  notesVisible: boolean;
   /** Interactive trace controls, populated for the highlighted node only. */
   traceControlsByNode: ReadonlyMap<string, TraceNodeControls>;
   /** AI-authored highlight styling by node id. */
@@ -200,7 +198,7 @@ export function computeNodeDecoration(
     traceControls: inputs.traceControlsByNode.get(nodeId),
     aiHighlight: inputs.aiHighlightMap.get(nodeId),
     aiBadge: inputs.aiBadgeMap.get(nodeId),
-    aiNote: inputs.notesVisible ? inputs.aiNoteMap.get(nodeId) : undefined,
+    aiNote: inputs.aiNoteMap.get(nodeId),
   };
 }
 

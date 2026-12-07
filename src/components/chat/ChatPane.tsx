@@ -126,8 +126,9 @@ const levelName = (id: string): string => id.charAt(0).toUpperCase() + id.slice(
 
 /**
  * Model picker (grouped by source, with the manage rows) in the composer's action row.
- * A named provider's model offers a Thinking switch; another API key model's name carries its
- * `requestBody` thinking level in brackets. With no model configured, the notice and the Add
+ * A named provider's model offers a Thinking switch. A name arrives with its known thinking level
+ * and input capacity in brackets; a name too long for the picker is cut with an ellipsis and
+ * keeps its full text in the title. With no model configured, the notice and the Add
  * model button instead.
  * @internal
  */
@@ -164,7 +165,7 @@ export function ComposerControls() {
       onEffortChange={effort => actions.selectEffort(state.selectedModelId, effort)}
     >
       <div className="flex min-w-0 flex-wrap items-center">
-        <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" />
+        <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" title={models.find(model => model.id === state.selectedModelId)?.name} />
         <ModelSelector.Effort className="min-w-0 flex-wrap justify-start gap-1 border-t-0 px-2.5 py-0 [&_[role=radiogroup]]:flex-wrap" />
       </div>
       <ModelSelector.Content>
@@ -173,7 +174,7 @@ export function ComposerControls() {
             <Fragment key={id}>
               {index > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={heading} data-group={id}>
-                {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} />)}
+                {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} title={model.name} />)}
                 {VSCODE_GROUPS.has(id) && <ManageRow value={`manage-in-vscode-${id}`} command="manage-vscode" label="Manage in VS Code" />}
               </ModelSelector.Group>
             </Fragment>

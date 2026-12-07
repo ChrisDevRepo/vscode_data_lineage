@@ -37,8 +37,9 @@ export function parseSectionBadge(text: string): { n: number; label: string } | 
 
 /**
  * Top-of-node AI badge shared by object and column view renderers. The chip shows the section
- * number, matching the report's numbered chips; the tooltip and accessible name carry the full
- * label. `emphasis` carries the report's section focus: the focused section's labels read lit and
+ * number and label text (`"N label"`), matching the report's numbered chips; a label wider than the
+ * badge's 180px maximum truncates with a CSS ellipsis, and the tooltip and accessible name carry the full text.
+ * `emphasis` carries the report's section focus: the focused section's labels read lit and
  * the rest step back, without touching how nodes are drawn. A child of the node's positioned box,
  * so it scales and pans with the node.
  */
@@ -47,7 +48,7 @@ export function AiBadgeToolbar({ text, emphasis }: AiBadge) {
   return (
     <div style={badgeStyle}>
       <Tooltip content={text} placement="top">
-        <div className={className} role="note" aria-label={text}>{parseSectionBadge(text)?.n ?? text}</div>
+        <div className={className} role="note" aria-label={text}>{text}</div>
       </Tooltip>
     </div>
   );
