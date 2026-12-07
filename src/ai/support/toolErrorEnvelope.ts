@@ -7,7 +7,7 @@
  * the tool result. {@link readToolError} reads that shape back. Provider-pure.
  */
 import { z } from 'zod';
-import { schemaBranches, toModelJsonSchema, type JsonSchemaShape } from '../tools/jsonSchema';
+import { schemaBranches, toParseJsonSchema, type JsonSchemaShape } from '../tools/jsonSchema';
 import { locateJsonTextFault, parseJson } from './inputNormalization';
 import { REJECTION_CODES } from './rejectionCodes';
 import { sectionField } from '../session/classification';
@@ -1991,7 +1991,7 @@ export const NOTHING_HELD = 'Nothing is held';
  * draft, the full call is resent with every field the served retry schema requires (this call's
  * failed ones first, the fault lines state their correction); otherwise the fields the served
  * retry schema requires are required, this call's failed ones first (a required list that did not
- * fail and is served without `minItems` may be resent empty; a failed list is never offered empty),
+ * fail and lacks parse-schema `minItems` may be resent empty; a failed list is never sent empty),
  * and the held ones (a held draft's restored fields) may be omitted or resent. A failed list without a keyed resend rule is resent whole: one sentence with
  * the rest of the rule.
  */
@@ -2291,17 +2291,17 @@ export function unsentRequiredFields(schema: () => z.ZodType | undefined, input:
   return requiredFields(schema()).filter(field => sent[field] === undefined);
 }
 
-/** Whether the served top-level `field` is a list with no `minItems`: `[]` is a valid value. */
+/** Whether top-level `field` is a list without parse-schema `minItems`: `[]` is valid. */
 function acceptsEmptyList(schema: () => z.ZodType | undefined, field: string): boolean {
   const node = jsonSchemaNodeAt(schema(), [field]);
   const list = node && listBranch(node);
   return list !== undefined && !list.minItems;
 }
 
-/** The JSON Schema node `path` addresses in `schema`; `undefined` if the path leaves the schema. */
+/** The parse JSON Schema node (bounds kept) at `path` in `schema`; `undefined` off-schema. */
 function jsonSchemaNodeAt(schema: z.ZodType | undefined, path: readonly PropertyKey[]): JsonSchemaShape | undefined {
   if (!schema) return undefined;
-  let node = toModelJsonSchema(schema) as JsonSchemaShape;
+  let node = toParseJsonSchema(schema) as JsonSchemaShape;
   for (const key of path) {
     const next: JsonSchemaShape | undefined = schemaBranches(node)
       .map((variant) => (typeof key === 'number' ? variant.items : variant.properties?.[String(key)]))

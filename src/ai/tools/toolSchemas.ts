@@ -25,11 +25,14 @@ const MissionBriefValueSchema = z.string()
   .regex(/\S/, 'Mission brief must contain non-whitespace content.')
   .describe('Compact investigation goal and relevance criteria preserved verbatim across exploration hops. Keep it compact (a few sentences); length is never a rejection axis.');
 
+/** Cap on `scopeNotes`, stated in its description: the strict subsets serve no `maxItems`. */
+const SCOPE_NOTES_MAX = 8;
+
 const ScopeNotesValueSchema = z.array(z.string().min(1).regex(/\S/, 'A scope note must contain non-whitespace content.'))
-  .max(8)
+  .max(SCOPE_NOTES_MAX)
   .describe(
     'Constraints the user stated that no filter field expresses (e.g. "ignore filter criteria"), one short note '
-    + "each in the user's terms; echoed at the approval gate and carried to every hop.",
+    + `each in the user's terms, at most ${SCOPE_NOTES_MAX}; echoed at the approval gate and carried to every hop.`,
   );
 
 /** Canonical answer-lens values and primary-intent instruction shared by the tool schemas. @internal */
@@ -1097,7 +1100,7 @@ const PRESENT_RESULT_SECTIONS_DESCRIPTION =
 export const PresentResultModelSchema = z.object({
   name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().min(1, 'name is required').describe('Short name for the generated lineage view — aim for ~60 chars.'),
   summary: z.string().trim().min(1, 'summary is required — one-line graph purpose (~120 chars)').describe('One-line summary shown with the generated view.'),
-  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).optional().describe('Optional report heading.'),
+  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).optional().describe(`Optional report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters.`),
   intro: SectionBodySchema.optional().describe('Optional grounded introduction to the final report.'),
   closing: SectionBodySchema.optional().describe('Closing synthesis. Length is never a rejection axis.'),
   prune_node_ids: z.array(NodeIdSchema).optional().describe('ONLY permitted during Completed Phase follow-ups. Strictly forbidden during the initial Synthesis Phase.'),
@@ -1131,7 +1134,7 @@ const PreviewNoteSchema = NoteSchema.extend({ caption: NoteSchema.shape.caption.
 export const CreateGraphPreviewInputSchema = PresentResultModelSchema.pick({
   name: true, summary: true, layout_direction: true,
 }).partial({ summary: true }).extend({
-  ids: z.array(z.string()).min(1).max(DEFAULT_DISCOVERY_NODE_CAP).describe('Canonical object IDs the preview shows; highlight_groups, sections and notes reference only these.'),
+  ids: z.array(z.string()).min(1).max(DEFAULT_DISCOVERY_NODE_CAP).describe(`Canonical object IDs the preview shows, at most ${DEFAULT_DISCOVERY_NODE_CAP}; highlight_groups, sections and notes reference only these.`),
   highlight_groups: z.array(PreviewHighlightGroupSchema).min(1).optional().describe('Color groups: each colors its nodes by role or status.'),
   sections: sectionListWithHint(PreviewSectionSchema).optional()
     .describe('Labelled sections: each label is a numbered badge on its nodes and a heading in the preview summary window.'),
