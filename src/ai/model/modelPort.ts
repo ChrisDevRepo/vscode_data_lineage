@@ -26,86 +26,6 @@ export function modelAssistantMessage(text: string): AIMessage {
 }
 
 /**
- * The assistant turn to append for one generation: its message with no call replayed as LangChain
- * repaired it. A call whose streamed input is no JSON object keeps empty arguments here (LangChain
- * would complete a cut text into `tool_calls`, and a provider rejects a history call whose
- * arguments are no JSON object; the rejection result carries the fault to the model), and a call
- * the message lacks gets empty arguments too, so every call keeps the tool result that answers it.
- * The turn keeps `response_metadata`: it names the endpoint and response the provider chains the
- * next request on, with any raw `output` `function_call` arguments sanitized the same way when an
- * unchained Responses request replays `response_metadata.output`.
- */
-export function transcriptTurn(message: AIMessage, calls: readonly GeneratedToolCall[]): AIMessage {
-  const rawCalls = message.tool_calls ?? [];
-  const callIdsInTurn = new Set(calls.map((call) => call.callId));
-  const keptIds = new Set<string>();
-  const kept: typeof rawCalls = [];
-  for (const call of rawCalls) {
-    const id = call.id ?? '';
-    if (id && callIdsInTurn.has(id) && !keptIds.has(id)) {
-      keptIds.add(id);
-      kept.push(call);
-    }
-  }
-  const missing = calls.filter((call) => !keptIds.has(call.callId));
-  const notObjects = new Set(calls.filter((call) => call.input !== undefined && !isRecord(call.input)).map((call) => call.callId));
-  const rawOutput = message.response_metadata?.output;
-  const sanitizedOutput = sanitizeResponseOutput(rawOutput, calls, notObjects);
-  if (
-    kept.length === rawCalls.length
-    && missing.length === 0
-    && !kept.some((call) => notObjects.has(call.id ?? ''))
-    && sanitizedOutput === rawOutput
-  ) {
-    return message;
-  }
-  const { tool_calls: _rawToolCalls, ...additionalKwargs } = message.additional_kwargs;
-  const responseMetadata = sanitizedOutput !== rawOutput
-    ? { ...message.response_metadata, output: sanitizedOutput }
-    : message.response_metadata;
-  const callOrder = new Map(calls.map((call, index) => [call.callId, index]));
-  return new AIMessage({
-    content: message.content,
-    additional_kwargs: additionalKwargs,
-    response_metadata: responseMetadata,
-    tool_calls: [
-      ...kept.map((call) => (notObjects.has(call.id ?? '') ? { ...call, args: {} } : call)),
-      ...missing.map((call) => ({ id: call.callId, name: call.toolName, args: {}, type: 'tool_call' as const })),
-    ].sort((a, b) => (callOrder.get(a.id ?? '') ?? 0) - (callOrder.get(b.id ?? '') ?? 0)),
-  });
-}
-
-function sanitizeResponseOutput(
-  rawOutput: unknown,
-  calls: readonly GeneratedToolCall[],
-  notObjects: ReadonlySet<string>,
-): unknown {
-  if (!Array.isArray(rawOutput)) return rawOutput;
-  const seenCallIds = new Set<string>();
-  let fcIndex = 0;
-  let changed = false;
-  const updated = rawOutput.map((item) => {
-    if (!isRecord(item) || item.type !== 'function_call' || typeof item.call_id !== 'string') {
-      return item;
-    }
-    const currentIndex = fcIndex;
-    fcIndex += 1;
-    const duplicate = seenCallIds.has(item.call_id);
-    const nextCallId = duplicate ? (calls[currentIndex]?.callId ?? item.call_id) : item.call_id;
-    seenCallIds.add(nextCallId);
-    const clearArgs = duplicate || notObjects.has(nextCallId);
-    if (!duplicate && !clearArgs) return item;
-    changed = true;
-    return {
-      ...item,
-      ...(nextCallId !== item.call_id ? { call_id: nextCallId } : {}),
-      ...(clearArgs ? { arguments: '{}' } : {}),
-    };
-  });
-  return changed ? updated : rawOutput;
-}
-
-/**
  * Creates an assistant message containing validated JSON-object tool calls.
  *
  * @throws {@link ModelPortError} when a call input is not a JSON object.
@@ -284,13 +204,15 @@ export interface InvalidGeneratedToolCall {
    * unproductive resend. Never dispatched, replayed or logged raw.
    */
   readonly input?: unknown;
-  /** Rejection category: tool-call notation in text, unknown tool, or duplicate call id. */
+  /** Rejection category: tool-call notation in text, unknown tool, or a call of a reply the transcript cannot record whole. */
   readonly code:
     | typeof REJECTION_CODES.toolCallNotation
     | typeof REJECTION_CODES.unknownTool
-    | typeof REJECTION_CODES.duplicateCallId;
+    | typeof REJECTION_CODES.duplicateCallId
+    | typeof REJECTION_CODES.replyNotRecorded
+    | typeof REJECTION_CODES.callNotRecorded;
   /** The faults its rejection states: the notation found per path, else the code's own fault. */
-  readonly faults: readonly TextFault<typeof REJECTION_CODES.toolCallNotation>[] | readonly (Fault<typeof REJECTION_CODES.unknownTool> | Fault<typeof REJECTION_CODES.duplicateCallId>)[];
+  readonly faults: readonly TextFault<typeof REJECTION_CODES.toolCallNotation>[] | readonly (Fault<typeof REJECTION_CODES.unknownTool> | Fault<typeof REJECTION_CODES.duplicateCallId> | Fault<typeof REJECTION_CODES.replyNotRecorded> | Fault<typeof REJECTION_CODES.callNotRecorded>)[];
   /** Paths of the offending fields that rejected the input, when known. */
   readonly issuePaths?: readonly string[];
 }
@@ -322,10 +244,11 @@ export type ToolGenerationResult =
       readonly status: 'completed';
       /**
        * The model's own turn as the provider returned it (text, every tool call with its own
-       * arguments, and provider metadata), appended to the transcript unchanged, except that a call
-       * whose input is no JSON object is recorded with `{}` (tool-call arguments must be an object;
-       * its paired rejection names the input kind). {@link text} and {@link toolCalls} are views of
-       * it (`toolCalls` adds each call's outcome).
+       * arguments, and provider metadata), appended to the transcript unchanged. A call whose input
+       * is no JSON object is not in its `tool_calls` (LangChain files it apart), and a cut call
+       * holds completed arguments there: the caller appends the message only when it holds every
+       * call as sent. {@link text} and {@link toolCalls} are views of it (`toolCalls` adds each
+       * call's outcome).
        */
       readonly message: AIMessage;
       readonly content: readonly ToolGenerationContent[];

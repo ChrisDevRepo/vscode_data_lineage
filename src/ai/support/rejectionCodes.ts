@@ -11,9 +11,16 @@ export const REJECTION_CODES = {
   alreadyStarted: 'already_started',
   /**
    * Provider/SDK emitted one tool-call id twice in a generation: a transport artifact, not charged
-   * to the model.
+   * to the model. The reply is rejected as a whole ({@link replyNotRecorded}).
    */
   duplicateCallId: 'duplicate_call_id',
+  /**
+   * A valid call of a reply the transcript cannot record whole (a call the message does not hold,
+   * cut arguments, a repeated call id): not executed, to be sent again.
+   */
+  replyNotRecorded: 'reply_not_recorded',
+  /** A valid call the transcript cannot record itself (the message does not hold it): not executed, to be sent again. */
+  callNotRecorded: 'call_not_recorded',
   /**
    * Provider returned neither a tool call nor any text; recorded as a rejection and counted toward
    * `noProgressCalls` in `toolAttempt.ts`.

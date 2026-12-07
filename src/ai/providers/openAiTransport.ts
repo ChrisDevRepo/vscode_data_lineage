@@ -181,15 +181,16 @@ function isContentFilter(metadata: Record<string, unknown> | undefined): boolean
 
 /**
  * Ends the turn on a chunk whose metadata names a provider failure or a vendor safety refusal
- * (`blockedFinish`, a `finish_reason` besides `content_filter` that also ends it); resending the
- * flagged text only repeats it.
+ * (`blockedFinish`, a `finish_reason` besides `content_filter` that also ends it, or `refused`, a
+ * Responses refusal, which LangChain files as `additional_kwargs.refusal` under a completed
+ * status); resending the flagged text only repeats it.
  */
-export function checkFinish(metadata: Record<string, unknown> | undefined, blockedFinish?: string): void {
+export function checkFinish(metadata: Record<string, unknown> | undefined, blockedFinish?: string, refused = false): void {
   // A choice that finished with `error` is the provider's failure, whatever it streamed before.
   if (metadata?.finish_reason === 'error') {
     throw new ModelPortError('provider_error', 'Provider ended the generation with finish_reason error.');
   }
-  if (isContentFilter(metadata) || (blockedFinish !== undefined && metadata?.finish_reason === blockedFinish)) {
+  if (refused || isContentFilter(metadata) || (blockedFinish !== undefined && metadata?.finish_reason === blockedFinish)) {
     throw new ModelPortError('blocked', 'Model declined to respond.');
   }
 }

@@ -44,7 +44,10 @@ export function plainBody(frames: readonly (Frame | '[DONE]')[]): Frame {
   return { id: first.id, object: 'chat.completion', model: first.model, choices, ...(usage ? { usage } : {}) };
 }
 
-/** Whether the request an endpoint stub received asked for a stream. */
+/**
+ * @internal test seam: a provider stub reads it to answer a request the way it asked for.
+ * Whether the request an endpoint stub received asked for a stream.
+ */
 export function asksStream(init: { body?: unknown } | undefined): boolean {
   return typeof init?.body === 'string' && (JSON.parse(init.body) as { stream?: boolean }).stream === true;
 }
