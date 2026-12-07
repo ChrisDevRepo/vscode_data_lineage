@@ -4,6 +4,7 @@ import type { TableStatsState } from '../components/TableDetailPanel';
 import type { StatsMode } from '../engine/profilingEngine';
 import { TableDetailPanel } from '../components/TableDetailPanel';
 import { MonacoSqlView } from './MonacoSqlView';
+import { detailLayout } from './detailLayout';
 import { BRIDGE_PROTOCOL_VERSION, ExtensionToDetailMsgSchema, parseRejectionLogs, validateBridgeFrame, type DetailConfig } from '../engine/shared/bridgeContract';
 
 /** Represents the complete state of the detail panel for a specific node. */
@@ -95,8 +96,7 @@ export function DetailApp() {
   }
 
   const { node, findQuery, config } = detail;
-  const isTable = node.type === 'table' || node.type === 'external';
-  const hasColumnsAndDdl = !!(node.columns?.length && node.bodyScript);
+  const layout = detailLayout(node);
 
   function handleRequestStats(mode: StatsMode) {
     vscodeApi.current.postMessage({
@@ -113,7 +113,7 @@ export function DetailApp() {
     vscodeApi.current.postMessage({ type: 'close-detail' });
   }
 
-  if (isTable) {
+  if (layout === 'table') {
     return (
       <TableDetailPanel
         schema={node.schema}
@@ -134,7 +134,28 @@ export function DetailApp() {
     );
   }
 
-  if (hasColumnsAndDdl) {
+  const columnsPanel = (
+    <TableDetailPanel
+      schema={node.schema}
+      objectName={node.name}
+      objectType={node.type as 'view' | 'function'}
+      columns={node.columns ?? []}
+      fks={[]}
+      statsState={{ phase: 'idle' }}
+      onClose={handleClose}
+      onRequestStats={() => {}}
+      isDbMode={false}
+      statsEnabled={false}
+      excludeExternalTables={false}
+      standardModeEnabled={false}
+      findQuery={findQuery}
+      compactColumns
+    />
+  );
+
+  if (layout === 'columns') return columnsPanel;
+
+  if (layout === 'tabs') {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
         <div className="ln-detail-tab-bar">
@@ -149,22 +170,7 @@ export function DetailApp() {
         </div>
         <div style={{ flex: 1, overflow: 'hidden' }}>
           {detailMode === 'columns' ? (
-            <TableDetailPanel
-              schema={node.schema}
-              objectName={node.name}
-              objectType={node.type as 'view' | 'function'}
-              columns={node.columns ?? []}
-              fks={[]}
-              statsState={{ phase: 'idle' }}
-              onClose={handleClose}
-              onRequestStats={() => {}}
-              isDbMode={false}
-              statsEnabled={false}
-              excludeExternalTables={false}
-              standardModeEnabled={false}
-                    findQuery={findQuery}
-              compactColumns
-            />
+            columnsPanel
           ) : (
             <MonacoSqlView node={node} findQuery={findQuery} />
           )}
