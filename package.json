@@ -165,27 +165,27 @@
         "category": "Data Lineage"
       },
       {
-        "command": "dataLineageViz.addAiModel",
+        "command": "dataLineageViz.ai.addModel",
         "title": "Add AI Model",
         "category": "Data Lineage"
       },
       {
-        "command": "dataLineageViz.editAiModel",
+        "command": "dataLineageViz.ai.editModel",
         "title": "Edit AI Model",
         "category": "Data Lineage"
       },
       {
-        "command": "dataLineageViz.removeAiModel",
+        "command": "dataLineageViz.ai.removeModel",
         "title": "Remove AI Model",
         "category": "Data Lineage"
       },
       {
-        "command": "dataLineageViz.updateAiModelKey",
+        "command": "dataLineageViz.ai.updateModelKey",
         "title": "Update AI Model Key",
         "category": "Data Lineage"
       },
       {
-        "command": "dataLineageViz.manageAiModels",
+        "command": "dataLineageViz.ai.manageModels",
         "title": "Manage AI Models",
         "category": "Data Lineage"
       }
@@ -612,7 +612,7 @@
             "default": [],
             "scope": "application",
             "order": 3,
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. Keys never belong here; they stay in VS Code secret storage. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.addAiModel) · [Edit](command:dataLineageViz.editAiModel) · [Update Key](command:dataLineageViz.updateAiModelKey) · [Remove](command:dataLineageViz.removeAiModel)",
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. Keys never belong here; they stay in VS Code secret storage. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.ai.addModel) · [Edit](command:dataLineageViz.ai.editModel) · [Update Key](command:dataLineageViz.ai.updateModelKey) · [Remove](command:dataLineageViz.ai.removeModel)",
             "items": {
               "type": "object",
               "additionalProperties": false,

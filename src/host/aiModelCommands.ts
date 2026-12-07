@@ -24,11 +24,11 @@ import { rawId, readRawList, rewriteRawList } from './rawSettingList';
 import { modelSignIn, type ModelSignIn } from './modelSignIn';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
 
-export const ADD_AI_MODEL_COMMAND = 'dataLineageViz.addAiModel';
-export const MANAGE_AI_MODELS_COMMAND = 'dataLineageViz.manageAiModels';
-const EDIT_AI_MODEL_COMMAND = 'dataLineageViz.editAiModel';
-const REMOVE_AI_MODEL_COMMAND = 'dataLineageViz.removeAiModel';
-const UPDATE_AI_MODEL_KEY_COMMAND = 'dataLineageViz.updateAiModelKey';
+export const ADD_AI_MODEL_COMMAND = 'dataLineageViz.ai.addModel';
+export const MANAGE_AI_MODELS_COMMAND = 'dataLineageViz.ai.manageModels';
+const EDIT_AI_MODEL_COMMAND = 'dataLineageViz.ai.editModel';
+const REMOVE_AI_MODEL_COMMAND = 'dataLineageViz.ai.removeModel';
+const UPDATE_AI_MODEL_KEY_COMMAND = 'dataLineageViz.ai.updateModelKey';
 
 const OPEN_SETTINGS_JSON = 'workbench.action.openSettingsJson';
 const OPEN_SETTINGS = 'Open settings.json';

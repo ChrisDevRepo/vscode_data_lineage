@@ -72,7 +72,7 @@ suite('Bare environment — no model entry or database extension', () => {
     );
 
     assert.ok(
-      ['addAiModel', 'editAiModel', 'removeAiModel', 'updateAiModelKey', 'manageAiModels'].every((name) => commands.includes(`dataLineageViz.${name}`)),
+      ['ai.addModel', 'ai.editModel', 'ai.removeModel', 'ai.updateModelKey', 'ai.manageModels'].every((name) => commands.includes(`dataLineageViz.${name}`)),
       'the AI model commands must be registered without a model entry or key',
     );
   });
