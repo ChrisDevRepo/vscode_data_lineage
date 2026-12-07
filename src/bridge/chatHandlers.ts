@@ -39,7 +39,10 @@ const normalizeTrigger = (value: string): string => value.trim().toLocaleLowerCa
 /** One model the picker offers and a turn runs on: an API entry or a live VS Code model. */
 interface ModelChoice {
   readonly id: string;
+  /** The display name, told apart from a same-named model by its `[id]`; the list sorts by it. */
   readonly name: string;
+  /** The picker text: the name and, in brackets, the known thinking level and input capacity. */
+  readonly label: string;
   /** The picker group: the source the model comes from. */
   readonly group: ChatModelGroup;
   /** The input window the turn budget is sized from; an API entry's own, else the model's. */
@@ -57,6 +60,29 @@ interface ModelChoice {
 function entryGroup(entry: ModelEntry): ChatModelGroup {
   if (!isNamedEntry(entry)) return 'api-key';
   return entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt' ? 'chatgpt' : entry.provider;
+}
+
+/**
+ * An input window as the picker writes it: thousands rounded to `K`, millions to `M` with one
+ * decimal at most (921790 gives `922K`, 1000000 gives `1M`); `undefined` for a window that is not
+ * positive, which is unknown.
+ */
+export function formatInputCapacity(tokens: number): string | undefined {
+  if (!Number.isFinite(tokens) || tokens <= 0) return undefined;
+  if (tokens < 1_000) return String(Math.round(tokens));
+  const thousands = Math.round(tokens / 1_000);
+  return thousands < 1_000 ? `${thousands}K` : `${Number((tokens / 1_000_000).toFixed(1))}M`;
+}
+
+/**
+ * The picker text of a model: `name`, then its known thinking level and input capacity in
+ * brackets (`Sonnet (Medium · 200K input)`). The window is the input window, not the model's
+ * total context. An unknown value is left out, and with none known there are no brackets.
+ */
+function pickerLabel(name: string, effort: string | undefined, maxInputTokens: number): string {
+  const capacity = formatInputCapacity(maxInputTokens);
+  const known = [effort && effort.charAt(0).toUpperCase() + effort.slice(1), capacity && `${capacity} input`].filter(Boolean);
+  return known.length > 0 ? `${name} (${known.join(' · ')})` : name;
 }
 
 /** The chat surface: the docked pane of the graph webview. */
@@ -388,8 +414,9 @@ export class ChatController {
 
   /**
    * What the picker offers: in `vscode-lm` mode only live VS Code models; in `api-key` mode only
-   * the `ai.models` entries. Duplicate live-model display names get bracketed
-   * disambiguation (`Name [id]`). An invalid entry is named in one warning and not offered.
+   * the `ai.models` entries. Duplicate display names get bracketed disambiguation (`Name [id]`);
+   * each text then ends with the known thinking level and input capacity. An invalid entry is
+   * named in one warning and not offered.
    */
   private choices(): ModelChoice[] {
     const sources = this.deps.modelSources();
@@ -405,31 +432,38 @@ export class ChatController {
         this.deps.showWarningMessage,
       );
     }
-    const live = catalog ?? [];
-    const liveNameCounts = new Map<string, number>();
-    for (const info of live) liveNameCounts.set(info.name, (liveNameCounts.get(info.name) ?? 0) + 1);
-    return [
+    // `shown` is the level the picker text names; `tag` tells a same-named model apart (`Name [tag]`).
+    const offered = [
       ...(mode === 'vscode-lm' ? [] : entries.map((entry) => {
-        // A generic entry carries its level in `requestBody`; a named provider's is switched here.
-        const level = 'requestBody' in entry ? thinkingLevel(entry.requestBody) : undefined;
         const efforts = effortLevels(entry);
         const picked = this.deps.picks.effortOf(entry.id);
         const effort = picked !== undefined && efforts.includes(picked) ? picked : 'effort' in entry ? entry.effort : undefined;
         return {
           id: entry.id,
-          name: level ? `${entry.name} (${level})` : entry.name,
+          name: entry.name,
           group: entryGroup(entry),
           maxInputTokens: entry.maxInputTokens,
+          // A generic entry carries its level in `requestBody`; a named provider's is switched here.
+          shown: 'requestBody' in entry ? thinkingLevel(entry.requestBody) : effort,
+          tag: entry.id,
           ...(efforts.length > 0 ? { efforts, ...(effort !== undefined ? { effort } : {}) } : {}),
         };
       })),
-      ...live.map(({ selectionId, id, name, vendor, maxInputTokens }) => ({
+      ...(catalog ?? []).map(({ selectionId, id, name, vendor, maxInputTokens }) => ({
         id: selectionId,
-        name: (liveNameCounts.get(name) ?? 0) > 1 ? `${name} [${id}]` : name,
+        name,
         group: vendor === 'copilot' ? 'copilot' as const : 'vscode-byok' as const,
         maxInputTokens,
+        shown: undefined,
+        tag: id,
       })),
-    ].sort((a, b) => CHAT_MODEL_GROUPS.indexOf(a.group) - CHAT_MODEL_GROUPS.indexOf(b.group) || a.name.localeCompare(b.name, 'en'));
+    ];
+    const nameCounts = new Map<string, number>();
+    for (const { name } of offered) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+    return offered.map(({ shown, tag, ...choice }) => {
+      const name = (nameCounts.get(choice.name) ?? 0) > 1 ? `${choice.name} [${tag}]` : choice.name;
+      return { ...choice, name, label: pickerLabel(name, shown, choice.maxInputTokens) };
+    }).sort((a, b) => CHAT_MODEL_GROUPS.indexOf(a.group) - CHAT_MODEL_GROUPS.indexOf(b.group) || a.name.localeCompare(b.name, 'en'));
   }
 
   /**
@@ -468,7 +502,7 @@ export class ChatController {
     return {
       type: 'chat.state',
       provider: this.deps.modelSources().provider,
-      models: choices.map(({ id, name, group, efforts, effort }) => ({ id, name, group, ...(efforts ? { efforts: [...efforts], ...(effort !== undefined ? { effort } : {}) } : {}) })),
+      models: choices.map(({ id, label, group, efforts, effort }) => ({ id, name: label, group, ...(efforts ? { efforts: [...efforts], ...(effort !== undefined ? { effort } : {}) } : {}) })),
       selectedModelId: selected?.id ?? '',
       busy: this.turn !== undefined,
       turnId: this.turn?.turnId,
