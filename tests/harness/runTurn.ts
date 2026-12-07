@@ -15,6 +15,7 @@ import { Logger } from '../../src/utils/log';
 import {
   answerExpectation,
   approvalWorkload,
+  gateRound,
   type ApprovalWorkload,
   type GateExpectationReceipt,
   type GateRoundPolicy,
@@ -206,7 +207,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
   /** Answers one card with the next declared round: a missed `expect` is recorded, never refused. */
   async function answerCard(event: GateEvent): Promise<void> {
     const policyIndex = (options.gateOffset ?? 0) + gates.length;
-    const round = options.gate === undefined ? APPROVE : options.gate[policyIndex];
+    const round = options.gate === undefined ? APPROVE : gateRound(options.gate, policyIndex);
     if (!round) {
       // `hold` ends the turn with the card open, as a user who leaves it: the caller sees `unansweredCard`.
       unansweredCard = true;
