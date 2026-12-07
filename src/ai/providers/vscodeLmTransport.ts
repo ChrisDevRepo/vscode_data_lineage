@@ -213,6 +213,7 @@ interface VscodeLmCallOptions extends BaseChatModelCallOptions {
  * tool calls, and a last chunk whose `usage_metadata` is the last readable usage data part and
  * which, only once a usage part arrived, names a `finish_reason`. A failure is a
  * {@link ModelPortError}.
+ * @internal
  */
 export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
   public constructor(private readonly model: vscode.LanguageModelChat) {

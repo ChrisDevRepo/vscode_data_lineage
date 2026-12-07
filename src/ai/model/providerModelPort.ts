@@ -48,7 +48,7 @@ import {
   StructuredOutputError,
   type StructuredOutputErrorCode,
 } from '../providers/structuredOutput';
-import { makeRejection, structuredFault, type Fault, type TextFault } from '../support/toolErrorEnvelope';
+import { makeRejection, rejectionFromZodError, type Fault } from '../support/toolErrorEnvelope';
 
 /** One tool offered on a generation, in the OpenAI function form every chat model takes. */
 export interface ChatTool {
@@ -72,7 +72,7 @@ type ProviderReply = BaseMessage | { readonly raw: BaseMessage; readonly parsed?
  * call of the structured-output tool, or JSON text in the output format the request sets, which
  * the pipeline parses.
  */
-export type StructuredMethod = 'functionCalling' | 'jsonSchema';
+type StructuredMethod = 'functionCalling' | 'jsonSchema';
 
 /** A chat model as the port calls it: a reply as one stream or one plain request/response. */
 interface ProviderRunnable {
@@ -337,8 +337,7 @@ export class ProviderModelPort implements ModelPort {
       : undefined;
     const notation = toolCallNotationFault(decoded);
     if (notation) {
-      const { reason, hint } = makeRejection({ code: REJECTION_CODES.invalidStructuredOutput, faults: notation.faults, hintGroup: 'each' });
-      throw new StructuredOutputError(reason, REJECTION_CODES.invalidStructuredOutput, hint!);
+      throw new StructuredOutputError(makeRejection({ code: REJECTION_CODES.invalidStructuredOutput, faults: notation.faults, hintGroup: 'each' }), REJECTION_CODES.invalidStructuredOutput);
     }
     const parsed = payloads.length === 1 ? input.schema.safeParse(decoded) : undefined;
     if (parsed?.success) return parsed.data;
@@ -350,7 +349,8 @@ export class ProviderModelPort implements ModelPort {
     if (payloads.length > 1) {
       throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: 'multiple' });
     }
-    throw structuredError(structuredFault(parsed?.error, decoded, input.schema));
+    if (!parsed) throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: 'missing' });
+    throw new StructuredOutputError(rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidStructuredOutput, input: decoded, schema: input.schema }), REJECTION_CODES.invalidStructuredOutput);
   }
 
   /** Decodes JSON-string array/object arguments against the tool's schema and logs each decode. */
@@ -735,10 +735,9 @@ function rejectedCall(code: typeof REJECTION_CODES.unknownTool | typeof REJECTIO
   return { valid: false, callId, toolName, input, code, faults: [{ code }] };
 }
 
-/** The failure of a structured-output generation: the reason and repair its fault's row states. */
-function structuredError(fault: Fault<StructuredOutputErrorCode> | TextFault<StructuredOutputErrorCode>): StructuredOutputError {
-  const { reason, hint } = makeRejection({ fault });
-  return new StructuredOutputError(reason, fault.code, hint!);
+/** The failure of a structured-output generation: the rejection its fault's row states. */
+function structuredError(fault: Fault<StructuredOutputErrorCode>): StructuredOutputError {
+  return new StructuredOutputError(makeRejection({ fault }), fault.code);
 }
 
 function hasCallId(call: { readonly id?: string }): call is IdentifiedToolCall {

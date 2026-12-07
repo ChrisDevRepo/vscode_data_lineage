@@ -631,7 +631,7 @@ export function rejectionLevel(priorState: ToolPhaseAttemptState): number {
 }
 
 /** The feedback level (1 to {@link FEEDBACK_LEVELS}) a rejected reply is answered with; 1 first. */
-function feedbackLevel(priorState?: ToolPhaseAttemptState): number {
+export function feedbackLevel(priorState?: ToolPhaseAttemptState): number {
   return priorState ? Math.min(FEEDBACK_LEVELS, rejectionLevel(priorState)) : 1;
 }
 

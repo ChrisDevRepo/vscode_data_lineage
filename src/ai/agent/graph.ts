@@ -39,7 +39,7 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
 import { toEngineLog } from '../support/engineLog';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { renderStructuredCorrection } from '../support/toolErrorEnvelope';
+import { renderRejection } from '../support/toolErrorEnvelope';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { buildNodeMap } from '../support/graphUtils';
@@ -60,7 +60,7 @@ import {
   type StageSystemInstruction,
 } from './stagePrompts';
 import { buildSmCompletionEnvelope } from '../prompting/smPrompts';
-import { StructuredOutputError } from '../providers/structuredOutput';
+import { STRUCTURED_OUTPUT_TOOL, StructuredOutputError } from '../providers/structuredOutput';
 import {
   compileInstructionPlan,
   executeInstructionPlan,
@@ -71,6 +71,7 @@ import {
 } from './instructionPlan';
 import {
   executeToolAttempt,
+  feedbackLevel,
   initialToolPhaseAttemptState,
   MAX_TOOL_PROVIDER_CALLS,
   recordToolAttempt,
@@ -663,10 +664,14 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
           toolName: 'entry_detection',
           code: error.code,
           reason: error.reason,
-          hint: error.hint,
+          ...(error.rejection.hint ? { hint: error.rejection.hint } : {}),
         }],
         messages: [
-          modelUserMessage(renderStructuredCorrection(error.reason, error.hint)),
+          modelUserMessage(renderRejection(
+            error.rejection,
+            { toolName: STRUCTURED_OUTPUT_TOOL, schema: () => EntryDetectionSchema, stepEnding: new Set([STRUCTURED_OUTPUT_TOOL]) },
+            feedbackLevel(priorAttempt),
+          )),
         ],
       });
       deps.logger?.debug(

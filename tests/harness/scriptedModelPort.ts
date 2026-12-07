@@ -17,7 +17,7 @@ import type {
 } from '../../src/ai/model/modelPort';
 import { StructuredOutputError } from '../../src/ai/providers/structuredOutput';
 import { REJECTION_CODES } from '../../src/ai/support/rejectionCodes';
-import { ISSUES } from '../../src/ai/support/toolErrorEnvelope';
+import { rejectionFromZodError } from '../../src/ai/support/toolErrorEnvelope';
 import { calibrateTurnBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
 import { countTokens } from '../../src/ai/support/tokenCount';
 import { errorToolTurnResult, messageContentToText, ModelPortError, modelToolCallMessage } from '../../src/ai/model/modelPort';
@@ -111,11 +111,8 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
     }
     const parsed = input.schema.safeParse(reply);
     if (!parsed.success) {
-      throw new StructuredOutputError(
-        `scripted structured reply failed schema: ${parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`,
-        REJECTION_CODES.invalidStructuredOutput,
-        ISSUES[REJECTION_CODES.invalidStructuredOutput].correction,
-      );
+      const code = REJECTION_CODES.invalidStructuredOutput;
+      throw new StructuredOutputError(rejectionFromZodError(parsed.error, { code, input: reply, schema: input.schema }), code);
     }
     return parsed.data;
   }

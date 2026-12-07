@@ -3,6 +3,7 @@ import type { ModelMessage } from '../model/modelPort';
 import { z } from 'zod';
 import { AiGateRefineSchema, type AiGateRefine } from '../../engine/shared/bridgeContract';
 import { ColumnIdentifierSchema } from '../tools/toolSchemas';
+import { rowIssue } from '../support/toolErrorEnvelope';
 import type { TurnOutcome } from '../core/agentCore';
 import type { StagePromptContext } from '../prompting/hostPrompts';
 import type { PendingGate } from '../session/sessionPhase';
@@ -31,10 +32,10 @@ export const EntryDetectionSchema = z.object({
     .describe('Explicit user-named columns for column_trace; null for discovery or visual_render.'),
 }).strict().superRefine((value, ctx) => {
   if (value.entry === 'column_trace' && (!value.targetColumns || value.targetColumns.length === 0)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: 'column_trace requires at least one explicitly named column.' });
+    ctx.addIssue(rowIssue('invalid', 'entry_ct_columns', ['targetColumns']));
   }
   if (value.entry !== 'column_trace' && value.targetColumns != null) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['targetColumns'], message: `${value.entry === 'discovery' ? 'Discovery' : 'Visual render'} does not take \`targetColumns\`. Call detect_entry again with \`targetColumns\` null.` });
+    ctx.addIssue(rowIssue('invalid', 'entry_other_columns', ['targetColumns']));
   }
 });
 /**

@@ -1,5 +1,6 @@
 /** Provider-neutral names and the rejection error for forced structured-output calls. */
 import { REJECTION_CODES } from '../support/rejectionCodes';
+import type { ToolRejection } from '../support/toolErrorEnvelope';
 
 /** Synthetic tool every provider is offered for a forced structured-output call. */
 export const STRUCTURED_OUTPUT_TOOL = 'structured_output';
@@ -15,14 +16,16 @@ export type StructuredOutputErrorCode =
 
 /** Bounded semantic failure returned to LangGraph without retaining raw provider output. */
 export class StructuredOutputError extends Error {
+  public readonly reason: string;
+
   constructor(
-    public readonly reason: string,
+    /** The rejection the feedback ladder renders, as for a tool call. */
+    public readonly rejection: ToolRejection,
     /** Stable classification used by graph retry policy. */
     public readonly code: StructuredOutputErrorCode,
-    /** Repair instruction: the schema-derived one, else the fixed correction of the code. */
-    public readonly hint: string,
   ) {
-    super(`Structured output was rejected: ${reason}.`);
+    super(`Structured output was rejected: ${rejection.reason}.`);
+    this.reason = rejection.reason;
     this.name = 'StructuredOutputError';
   }
 }

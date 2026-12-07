@@ -127,6 +127,7 @@ const ORIGIN_REPAIR = 'Resolve /origin with lineage_search_objects.';
 /**
  * Every issue code's fixed category and fault/correction text: each registry code and each schema
  * fault code. A fault on a rejection's `errors` names one of these keys.
+ * @internal
  */
 export const ISSUES = {
   type: {
@@ -166,6 +167,8 @@ export const ISSUES = {
     texts: {
       refine_bb: 'BB refinement cannot name target columns.',
       refine_ct: 'A BB-to-CT refinement requires named target columns.',
+      entry_ct_columns: 'column_trace requires at least one explicitly named column.',
+      entry_other_columns: 'Only column_trace takes a /targetColumns list.',
       depth_both: 'Use either depth or the asymmetric depth fields, not both.',
       depth_pair: 'Provide both upstream_depth and downstream_depth.',
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
@@ -544,7 +547,6 @@ export const ISSUES = {
     texts: {
       missing: `missing ${STRUCTURED_OUTPUT_TOOL} tool call`,
       multiple: `multiple ${STRUCTURED_OUTPUT_TOOL} tool calls`,
-      fields: { reason: (_p, f) => `invalid ${STRUCTURED_OUTPUT_TOOL} fields: ${passThrough(f.reason)}`, hint: (_p, f) => passThrough(f.hint) },
     },
   },
   [REJECTION_CODES.extraCallNotEvaluated]: {
@@ -1122,7 +1124,7 @@ const NULL_EXIT = 'Send null when it does not apply.';
  * Parses leading comma-joined pattern JSON Pointers (where `*` indexes array items as `0`) from
  * a fault line; returns `null` when the line carries no leading pointer header.
  */
-export function faultLinePointerPaths(line: string): PropertyKey[][] | null {
+function faultLinePointerPaths(line: string): PropertyKey[][] | null {
   const match = /^(\/[^:]+):(?:\s|$)/.exec(line);
   if (!match) return null;
   const pointers = match[1]!.split(', ').map(token => token.trim());
@@ -2785,30 +2787,4 @@ function renderZod({ code, failure, input, schema, resend }: ZodSource): GroupSo
   const hint = resend === undefined ? repair : [repair, resend].filter(Boolean).join(' ');
   const proven = schema ? errors.map(error => withProvenExample(error, input, schema)) : errors;
   return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors: proven });
-}
-
-/**
- * The fault of a missing (`error` undefined) or schema-invalid synthetic tool call. The schema-invalid case goes
- * through {@link rejectionFromZodError}, the sole producer of auto-generated Zod reasons, and its
- * fault lines lead the hint, so the model receives the violated predicate
- * (`"<dottedPath>: <message>"`) and each fault's repair as on the tool path.
- *
- * @param input - The parsed payload that failed validation; enables measured-size and type-mismatch
- *   text.
- * @param schema - The schema the payload failed; enables the hints that name what it accepts.
- */
-export function structuredFault(
-  error: z.ZodError | undefined,
-  input?: unknown,
-  schema?: z.ZodType,
-): Fault<typeof REJECTION_CODES.invalidStructuredOutput> | TextFault<typeof REJECTION_CODES.invalidStructuredOutput> {
-  const code = REJECTION_CODES.invalidStructuredOutput;
-  if (!error) return { code, variant: 'missing' };
-  const rejection = rejectionFromZodError(error, { code, input, schema });
-  return { code, variant: 'fields', facts: { reason: rejection.reason, hint: [...renderFaults(rejection, () => schema), rejection.hint].filter(Boolean).join('\n') }, typed: false };
-}
-
-/** The correction a rejected entry-detection output is answered with: its reason, then its hint. */
-export function renderStructuredCorrection(reason: string, hint: string): string {
-  return `Correction for entry_detection: ${reason} ${hint}`;
 }
