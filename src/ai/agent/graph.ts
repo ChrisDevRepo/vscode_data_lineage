@@ -70,13 +70,11 @@ import {
   type InstructionPhase,
 } from './instructionPlan';
 import {
-  droppedFaultLines,
   executeToolAttempt,
   initialToolPhaseAttemptState,
   MAX_TOOL_PROVIDER_CALLS,
   recordToolAttempt,
   rejectionLevel,
-  renderToolAttemptContext,
   type SyntheticRejectionTrace,
   type ToolAttemptResult,
   type ToolPhaseAttemptState,
@@ -426,25 +424,17 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }
   };
 
-  /** The phase's retry context: the one budget trim of its transcript, logged once. */
-  const retryContextOf = (priorState: ToolPhaseAttemptState) =>
-    renderToolAttemptContext(priorState, deps.model, message => deps.logger?.debug(message));
-
   /**
    * Executes one compiled tool plan: one attempt; the calling node decides the disposition of a failure.
    * `presentResultRepairDraftContext` names the held draft's fields for the resend rule
    * ({@link heldDraftForRepair}).
-   *
-   * @param retryContext - The prior state's retry context ({@link retryContextOf}).
    */
   const runToolAttempt = async (
     plan: ConverseInstructionPlan,
     priorState: ToolPhaseAttemptState,
-    retryContext: readonly ModelMessage[],
   ): Promise<ToolAttemptResult> => {
     return executeToolAttempt(deps.model, plan, {
       priorState,
-      retryContext,
       debugLog: message => deps.logger?.debug(message),
       errorLog: message => deps.logger?.error(message, undefined),
       traceSyntheticRejection: deps.traceSyntheticRejection,
@@ -524,7 +514,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       },
     });
     const startedAt = Date.now();
-    const result = await withLmStage(draft.stage, async () => runToolAttempt(plan, priorAttempt, await retryContextOf(priorAttempt)));
+    const result = await withLmStage(draft.stage, async () => runToolAttempt(plan, priorAttempt));
     if (result.stop === 'cancelled') {
       const terminal: AgentStateUpdate = { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
       return { terminal, nextAttempt: priorAttempt };
@@ -645,7 +635,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const base = state.messages.length > 0
       ? state.messages
       : [modelUserMessage(state.prompt)];
-    const detectorMessages = [...base, ...await retryContextOf(priorAttempt)];
+    const detectorMessages = [...base, ...priorAttempt.messages];
     const callsBefore = deps.model.modelCalls;
     let entry: z.infer<typeof EntryDetectionSchema>;
     try {
@@ -779,7 +769,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         proseGate: 'buffer-until-tool',
         // The budget reroute promises one approval card: a text-only reply is repaired toward it.
         ...(requiredTerminalTool ? { requiredTerminalTool } : {}),
-    }), priorAttempt, await retryContextOf(priorAttempt)));
+    }), priorAttempt));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, 'sm_entry', startedAt, requiredTerminalTool);
@@ -870,7 +860,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       detectGate: detectGateFromToolResult,
       detectRefusal: detectRefusalFromToolResult,
       proseGate: 'buffer-until-tool',
-    }), priorAttempt, await retryContextOf(priorAttempt)));
+    }), priorAttempt));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, 'gate_refine', refineStartedAt);
@@ -1019,8 +1009,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       deps.sink.status('scoping', `${hopHeader}${deltaNote}`);
     }
 
-    const retryContext = await retryContextOf(priorAttempt);
-    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId, droppedFaultLines(priorAttempt, retryContext, engine.heldFailed));
+    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId);
     const hopMessage = modelUserMessage(hopInstruction.message);
 
     let submitted = false;
@@ -1062,7 +1051,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
           committedFinding.value = { summary: summary ?? '', verdict: finding.verdict };
         }
       },
-    }), priorAttempt, retryContext));
+    }), priorAttempt));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, `active hop=${engine.currentHop}`, hopStartedAt, 'lineage_submit_findings');

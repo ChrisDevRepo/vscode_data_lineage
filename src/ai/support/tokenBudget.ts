@@ -154,9 +154,6 @@ export type DiscoveryBudgetRejection = ToolRejection & {
 };
 
 
-/** Fraction of the selected model's input window one bounded prompt block (the retry context) may claim. */
-const WINDOW_SHARE = 0.125;
-
 /**
  * The smallest input window a Copilot subscription model may report and still be offered: a low
  * boundary that keeps mini models out (`hiddenReason`, `vscodeLmTransport.ts`). It applies only when
@@ -165,28 +162,13 @@ const WINDOW_SHARE = 0.125;
  */
 export const MIN_OFFERED_WINDOW_TOKENS = 32_000;
 
-/** Headroom reserved inside a block for identity fields, so one item never fills the block. */
-const CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS = 1_024;
-
 /**
- * Tokens one bounded prompt block may hold on the turn's model: its share of the window. A block is measured
- * with the one token counter (`countTokens` in `tokenCount.ts`), never by its size in bytes.
- */
-export function contextBlockTokens(budget: TurnTokenBudget): number {
-  return Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, Math.floor(budget.modelWindowTokens * WINDOW_SHARE));
-}
-
-/**
- * Token budget for one stored evidence kind (observations or rejections), held below {@link contextBlockTokens} so one entry cannot fill the block. On small-window
- * models (above 8k tokens) where subtracting {@link CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS} would starve
- * discovery below {@link CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS}, at least
- * {@link CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS} is kept.
+ * Token budget for one stored evidence kind (observations or rejections): an eighth of the model's
+ * window less 1 024 tokens, never below 1 024 tokens, and 0 on a window of 8 192 tokens or less.
  */
 export function storedEvidenceKindTokens(budget: TurnTokenBudget): number {
-  const block = contextBlockTokens(budget);
-  return block > CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS
-    ? Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS, block - CONTEXT_BLOCK_ITEM_HEADROOM_TOKENS)
-    : 0;
+  const share = Math.floor(budget.modelWindowTokens / 8);
+  return share > 1_024 ? Math.max(1_024, share - 1_024) : 0;
 }
 
 

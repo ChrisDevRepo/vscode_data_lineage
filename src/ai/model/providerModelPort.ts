@@ -226,8 +226,7 @@ export class ProviderModelPort implements ModelPort {
 
   /**
    * {@link SingleGenerationModelPort.getNumTokens}; the one shared counter scaled by this port's
-   * calibrated margin. Carries no cancellation: the caller is `trimMessages`' counter, run
-   * outside any generation.
+   * calibrated margin. Carries no cancellation: it runs outside any generation.
    */
   public getNumTokens(content: MessageContent): Promise<number> {
     return Promise.resolve(countTokens(messageContentToText(content), this.budget.tokenMargin.value));

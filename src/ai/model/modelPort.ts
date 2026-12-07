@@ -394,10 +394,7 @@ export interface SingleGenerationModelPort {
   readonly budget: TurnTokenBudget;
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
   generateToolTurn(input: ToolGenerationInput): Promise<ToolGenerationResult>;
-  /**
-   * Counts tokens for one message's content on the exact model this port wraps; the same
-   * provider-reported count `trimMessages` uses to bound the retry transcript.
-   */
+  /** Counts tokens for one message's content on the exact model this port wraps. */
   getNumTokens(content: MessageContent): Promise<number>;
 }
 

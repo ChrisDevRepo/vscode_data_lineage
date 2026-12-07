@@ -203,13 +203,8 @@ interface ActiveHopInstruction {
   readonly classificationGatedKeys: readonly string[];
 }
 
-/**
- * Builds the active-hop user message with its focus-sensitive YAML provenance.
- *
- * @param droppedLines - The fault lines of this hop's dropped attempts (`droppedFaultLines`); a ring
- *   fault line among them is served once, as this hop's.
- */
-export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string, droppedLines: readonly string[]): ActiveHopInstruction {
+/** Builds the active-hop user message with its focus-sensitive YAML provenance. */
+export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string): ActiveHopInstruction {
   const classification = sess.requireLockedClassification();
   const isCtMode = engine.currentAnalysisMode === 'ct';
   const freshSubmission = (engine.heldFindingFocus ?? null) === null;
@@ -229,14 +224,9 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
   const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
   const focus = buildWorkerHopMessage(hop, focusId);
-  const applicableDropped = droppedLines.filter(reason => faultLineAppliesToSchema(reason, servedSchema));
-  const recentRejections = [
-    ...sess.memory.getRecentRejections().filter(rejection =>
-      rejection.atHop < engine.currentHop
-      && (rejection.nodeId !== undefined || (faultLineAppliesToSchema(rejection.reason, servedSchema) && !applicableDropped.includes(rejection.reason))),
-    ),
-    ...applicableDropped.map(reason => ({ reason })),
-  ];
+  const recentRejections = sess.memory.getRecentRejections().filter(rejection =>
+    rejection.atHop < engine.currentHop
+    && (rejection.nodeId !== undefined || faultLineAppliesToSchema(rejection.reason, servedSchema)));
   const rejectionsBlock = buildRecentRejectionsBlock(recentRejections);
   const neighborIds = hop?.neighbors?.map(neighbor => neighbor.id) ?? [];
   const memory = buildMemoryBlock(sess.memory.getShortTermMemory(neighborIds));
