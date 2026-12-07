@@ -538,6 +538,8 @@ export function createMessageHandlers(
               }
             } else if (m.type === 'close-detail') {
               detailPanel?.dispose();
+            } else if (m.type === 'log') {
+              handlers.log(m);
             } else if (m.type === 'error') {
               await handlers.error(m);
             } else if (m.type === 'show-warning') {
