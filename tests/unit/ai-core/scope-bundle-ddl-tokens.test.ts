@@ -8,7 +8,8 @@ import { Tiktoken } from 'js-tiktoken/lite';
 import o200kBase from 'js-tiktoken/ranks/o200k_base';
 import { describe, expect, it } from 'vitest';
 import { getNodeDdl } from '../../../src/ai/support/graphUtils';
-import { TokenMargin, calibrateTurnBudget, type TurnTokenBudget } from '../../../src/ai/support/tokenBudget';
+import { TokenMargin, type TurnTokenBudget } from '../../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from '../../harness/turnBudget';
 import { getScopeBundle } from '../../../src/ai/tools/tools';
 import { makeGraph } from '../helpers/testUtils';
 import { makeModel, makeNode } from './helpers/fixtures';
@@ -69,16 +70,16 @@ const bundle = (budget: TurnTokenBudget, include_ddl = false) =>
 
 describe('scope bundle DDL token estimate', () => {
   it('counts the definition with the o200k counter, within the counter\'s safety margin', () => {
-    const { scope } = bundle(calibrateTurnBudget(0, { discoveryTokenBudget: 100_000 }));
+    const { scope } = bundle(shippedTurnBudget(0, { discoveryTokenBudget: 100_000 }));
     expect(Math.ceil(scope.estimated_ddl_chars / 4), 'the chars/4 guess is below the real count').toBeLessThan(o200kTokens);
     expect(scope.estimated_ddl_tokens).toBeGreaterThanOrEqual(o200kTokens);
     expect(scope.estimated_ddl_tokens).toBeLessThanOrEqual(Math.ceil(o200kTokens * 1.2));
   });
 
   it('refuses a definition whose real token count exceeds the budget although chars/4 fits it', () => {
-    const { scope } = bundle(calibrateTurnBudget(0, { discoveryTokenBudget: 100_000 }));
+    const { scope } = bundle(shippedTurnBudget(0, { discoveryTokenBudget: 100_000 }));
     expect(Math.ceil(scope.estimated_ddl_chars / 4)).toBeLessThanOrEqual(o200kTokens - 1);
-    expect(bundle(calibrateTurnBudget(0, { discoveryTokenBudget: o200kTokens - 1 }), true)).toMatchObject({ code: 'over_discovery_budget' });
+    expect(bundle(shippedTurnBudget(0, { discoveryTokenBudget: o200kTokens - 1 }), true)).toMatchObject({ code: 'over_discovery_budget' });
   });
 });
 
@@ -91,13 +92,13 @@ function marginOf(ratio: number): TokenMargin {
 
 describe('the budget\'s session margin', () => {
   it('sizes the scope bundle\'s definition estimate', () => {
-    const { scope } = bundle(calibrateTurnBudget(0, { discoveryTokenBudget: 100_000, tokenMargin: marginOf(2) }));
+    const { scope } = bundle(shippedTurnBudget(0, { discoveryTokenBudget: 100_000, tokenMargin: marginOf(2) }));
     expect(scope.estimated_ddl_tokens).toBe(Math.ceil(o200kTokens * 2));
   });
 
   it('admits a definition a lower margin fits and refuses it at a higher one', () => {
     const limit = Math.ceil(o200kTokens * 1.2);
-    expect(bundle(calibrateTurnBudget(0, { discoveryTokenBudget: limit, tokenMargin: marginOf(1) }), true).include_ddl).toBe(true);
-    expect(bundle(calibrateTurnBudget(0, { discoveryTokenBudget: limit, tokenMargin: marginOf(3) }), true).code).toBe('over_discovery_budget');
+    expect(bundle(shippedTurnBudget(0, { discoveryTokenBudget: limit, tokenMargin: marginOf(1) }), true).include_ddl).toBe(true);
+    expect(bundle(shippedTurnBudget(0, { discoveryTokenBudget: limit, tokenMargin: marginOf(3) }), true).code).toBe('over_discovery_budget');
   });
 });

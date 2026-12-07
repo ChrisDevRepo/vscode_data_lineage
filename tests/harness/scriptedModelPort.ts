@@ -18,7 +18,8 @@ import type {
 import { StructuredOutputError } from '../../src/ai/providers/structuredOutput';
 import { REJECTION_CODES } from '../../src/ai/support/rejectionCodes';
 import { rejectionFromZodError } from '../../src/ai/support/toolErrorEnvelope';
-import { calibrateTurnBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
+import { type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from './turnBudget';
 import { errorToolTurnResult, ModelPortError, modelToolCallMessage } from '../../src/ai/model/modelPort';
 
 /** One queued provider generation replayed by {@link ScriptedModelPort} in script order. */
@@ -74,7 +75,7 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
     /** Queued parsed payloads for `generateStructured` — structured classification calls. */
     structuredScript: readonly unknown[] = [],
     /** Budget this scripted turn runs under; the shipped defaults unless a case sizes them. */
-    public readonly budget: TurnTokenBudget = calibrateTurnBudget(0),
+    public readonly budget: TurnTokenBudget = shippedTurnBudget(0),
   ) {
     this.structuredScript = structuredScript;
   }

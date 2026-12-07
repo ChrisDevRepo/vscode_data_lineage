@@ -5,7 +5,7 @@ import { StructuredOutputError } from '../../../src/ai/providers/structuredOutpu
 import { createNamedModelPort } from '../../../src/ai/providers/namedProviders';
 import type { NamedModelEntry } from '../../../src/ai/providers/modelEntries';
 import { toModelJsonSchema } from '../../../src/ai/tools/jsonSchema';
-import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from '../../harness/turnBudget';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { replyTo } from '../../harness/providerReply';
 
@@ -92,7 +92,7 @@ function portFor(provider: Provider, reply: Reply, wire?: WireRecord[]) {
     return provider === 'anthropic' ? anthropicReply(reply) : responsesReply(reply);
   }));
   const port = createNamedModelPort(ENTRIES[provider], { kind: 'api-key', apiKey: 'test-key' }, undefined, {
-    budget: calibrateTurnBudget(0),
+    budget: shippedTurnBudget(0),
     ...(wire ? { wireLog: (record: WireRecord) => wire.push(record) } : {}),
   });
   return { port, bodies };

@@ -7,7 +7,7 @@
  * is hard-rejected with a hint. The exploration admission limits (`ai.maxRounds`,
  * `ai.maxTraceColumns`) live in {@link checkScopeAdmission}.
  */
-import { readTurnSettings, type TurnSettings } from '../../configCore';
+import type { TurnSettings } from '../../configCore';
 import { REJECTION_CODES } from './rejectionCodes';
 import { makeRejection, type TextFault, type ToolRejection } from './toolErrorEnvelope';
 
@@ -143,16 +143,16 @@ export const MIN_OFFERED_WINDOW_TOKENS = 32_000;
 
 /**
  * One turn's immutable budget for a model of `windowTokens` and the turn's settings. The settings
- * come from `readTurnSettings`, which holds each to its manifest range; one omitted here is its
- * manifest default. A non-positive window means the provider reported none and is carried as 0: no
+ * come from `readTurnSettings`, which holds each to its manifest range; the budget has no default of
+ * them. A non-positive window means the provider reported none and is carried as 0: no
  * limit is sized from the window, so a request too large for the model passes the provider's error
  * through.
  */
 export function calibrateTurnBudget(
   windowTokens: number,
-  settings: Partial<TurnSettings> & { readonly tokenMargin?: TokenMargin } = {},
+  settings: TurnSettings & { readonly tokenMargin?: TokenMargin },
 ): TurnTokenBudget {
-  const { discoveryNodeCap, discoveryTokenBudget, maxRounds, maxTraceColumns } = { ...readTurnSettings({ get: () => undefined }), ...settings };
+  const { discoveryNodeCap, discoveryTokenBudget, maxRounds, maxTraceColumns } = settings;
   return Object.freeze({
     modelWindowTokens: Math.max(0, windowTokens),
     discovery: Object.freeze({ nodeCap: discoveryNodeCap, tokenBudget: discoveryTokenBudget }),

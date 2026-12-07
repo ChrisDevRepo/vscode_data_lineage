@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { assertToolPairingWellFormed } from '../../../src/ai/model/messageWellFormed';
 import { STRUCTURED_OUTPUT_TOOL, StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
 import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
-import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from '../../harness/turnBudget';
 import { scriptedChat } from './helpers/scriptedChat';
 import { rejectionFromZodError } from '../../../src/ai/support/toolErrorEnvelope';
 
@@ -22,7 +22,7 @@ function portStreaming(argChunks: string[], toolName = 'lineage_present_result')
       tool_call_chunks: [{ type: 'tool_call_chunk', index: 0, id: index === 0 ? 'call_1' : undefined, name: index === 0 ? toolName : undefined, args }],
     })),
     new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
-  ]), { budget: calibrateTurnBudget(0) });
+  ]), { budget: shippedTurnBudget(0) });
 }
 
 const turn = (port: ProviderModelPort) => port.generateToolTurn({
@@ -52,7 +52,7 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
     const port = new ProviderModelPort(scriptedChat([
       new AIMessageChunk({ content: '', tool_call_chunks: [{ type: 'tool_call_chunk', index: 0, name: 'lineage_present_result', args: '{"sections":{"technical":"x"}}' }] }),
       new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
-    ]), { budget: calibrateTurnBudget(0) });
+    ]), { budget: shippedTurnBudget(0) });
     const result = await turn(port);
     expect(result.status).toBe('completed');
     expect(result.toolCalls[0]).toMatchObject({ valid: true, callId: '', toolName: 'lineage_present_result' });

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { LIVE_MODEL_ID_PREFIX, parseModelEntries } from '../../../src/ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../../../src/ai/providers/modelPortFactory';
-import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from '../../harness/turnBudget';
 import type { LmModelInfo } from '../../../src/ai/providers/vscodeLmTransport';
 
 /**
@@ -42,7 +42,7 @@ describe('createConfiguredModelPort for a live VS Code model', () => {
     const get = vi.fn();
     const port = await createConfiguredModelPort(
       { provider: 'vscode-lm', models: undefined, secrets: { get }, lmModel: (id) => (id === 'lm:copilot/gpt' ? info() : undefined) },
-      { entryId: 'lm:copilot/gpt', budget: calibrateTurnBudget(5000) },
+      { entryId: 'lm:copilot/gpt', budget: shippedTurnBudget(5000) },
     );
     expect(get).not.toHaveBeenCalled();
     expect(port.identity).toMatchObject({ id: 'lm:copilot/gpt', name: 'GPT' });
@@ -51,7 +51,7 @@ describe('createConfiguredModelPort for a live VS Code model', () => {
   it('names a live selection that is gone', async () => {
     await expect(createConfiguredModelPort(
       { provider: 'vscode-lm', models: undefined, secrets: { get: vi.fn() }, lmModel: () => undefined },
-      { entryId: 'lm:copilot/gone', budget: calibrateTurnBudget(0) },
+      { entryId: 'lm:copilot/gone', budget: shippedTurnBudget(0) },
     )).rejects.toMatchObject({ code: 'model_not_found' });
   });
 });

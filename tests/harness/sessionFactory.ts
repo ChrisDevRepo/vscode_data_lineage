@@ -8,7 +8,8 @@ import { loadRules } from '../../src/engine/sqlBodyParser';
 import { buildBareGraph } from '../../src/ai/support/graphUtils';
 import { AiSession } from '../../src/ai/session/session';
 import { EMPTY_AI_TEMPLATES, type AiOutputTemplates, type AiOutputTemplateSet } from '../../src/ai/session/types';
-import { calibrateTurnBudget, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
+import { type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from './turnBudget';
 
 /** Repository root: launchers run with the repository as their working directory. */
 export function repoPath(...segments: string[]): string {
@@ -96,6 +97,6 @@ export async function createHarnessSession(options: HarnessSessionOptions): Prom
   }
   session.model = model;
   session.graph = buildBareGraph(model);
-  const budget = calibrateTurnBudget(options.contextWindow);
+  const budget = shippedTurnBudget(options.contextWindow);
   return { session, budget };
 }

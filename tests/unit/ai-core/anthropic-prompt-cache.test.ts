@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNamedModelPort } from '../../../src/ai/providers/namedProviders';
 import type { NamedModelEntry } from '../../../src/ai/providers/modelEntries';
-import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from '../../harness/turnBudget';
 
 /**
  * Pins prompt caching on the named Anthropic lane: the request carries the library's `cache_control`
@@ -31,7 +31,7 @@ describe('named Anthropic prompt caching', () => {
       return reply();
     }));
     const lines: string[] = [];
-    const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, undefined, { budget: calibrateTurnBudget(0), debugLog: (line) => lines.push(line) });
+    const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, undefined, { budget: shippedTurnBudget(0), debugLog: (line) => lines.push(line) });
     const result = await port.generateToolTurn({ messages: [], tools: [], phase: 'test' });
     expect(result.status).toBe('completed');
     expect(bodies).toHaveLength(1);

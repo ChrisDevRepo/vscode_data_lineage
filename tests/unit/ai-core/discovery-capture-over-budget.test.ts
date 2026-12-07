@@ -6,9 +6,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { detectOverBudget, queueDiscoveryBudgetNotice } from '../../../src/ai/agent/discoveryCapture';
 import { REJECTION_CODES } from '../../../src/ai/support/rejectionCodes';
 import { readToolError } from '../../../src/ai/support/toolErrorEnvelope';
-import { checkScopeTokens, calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
+import { checkScopeTokens } from '../../../src/ai/support/tokenBudget';
+import { shippedTurnBudget } from '../../harness/turnBudget';
 
-const budget = calibrateTurnBudget(0);
+const budget = shippedTurnBudget(0);
 const envelope = readToolError(checkScopeTokens(budget, 1_000_000, 0, 0))!;
 
 describe('over-budget refusal readers', () => {
