@@ -40,7 +40,7 @@ import {
 import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, PresentResultDraftSchema, type PresentResultRepairField } from '../../tools/toolSchemas';
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
-import { resolveModelNodeId, resolveModelNodeIds } from '../../support/inputNormalization';
+import { normalizePresentResultNodeIds, resolveModelNodeId } from '../../support/inputNormalization';
 import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { isRecord } from '../../../utils/isRecord';
@@ -480,35 +480,10 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const unknownEntries = (field: string, ids: readonly string[]): string => ids
     .flatMap((id, index) => (resolveModelNodeId(id, modelNodeMap, model.identifierCaseSensitive) ? [] : [`/${field}/${index}`])).join(', ');
 
-  const canonicalNodeId = (id: string, field: string): string => {
-    const resolved = resolveModelNodeId(id, modelNodeMap, model.identifierCaseSensitive) ?? id;
-    if (resolved !== id) {
-      s.logger.debug(
-        `[Normalize] tool=present_result field=${field} from=${sanitizeForLog(id)} to=${sanitizeForLog(resolved)}`,
-      );
-    }
-    return resolved;
-  };
-  if (Array.isArray(presentInput.sections) && presentInput.sections.length > 0) {
-    presentInput.sections = presentInput.sections.map((sec, secIndex) => {
-      if (!Array.isArray(sec.node_ids) || sec.node_ids.length === 0) return sec;
-      const normalizedNodeIds = sec.node_ids.map((id, idIndex) =>
-        canonicalNodeId(id, `sections.${secIndex}.node_ids.${idIndex}`));
-      return { ...sec, node_ids: normalizedNodeIds };
-    });
-  }
-  if (Array.isArray(presentInput.notes) && presentInput.notes.length > 0) {
-    presentInput.notes = presentInput.notes.map((note, noteIndex) => ({
-      ...note,
-      node_id: canonicalNodeId(note.node_id, `notes.${noteIndex}.node_id`),
-    }));
-  }
-  if (Array.isArray(presentInput.highlight_groups) && presentInput.highlight_groups.length > 0) {
-    presentInput.highlight_groups = presentInput.highlight_groups.map((group, groupIndex) => ({
-      ...group,
-      node_ids: group.node_ids.map((id, idIndex) =>
-        canonicalNodeId(id, `highlight_groups.${groupIndex}.node_ids.${idIndex}`)),
-    }));
+  const normalized = normalizePresentResultNodeIds(presentInput, modelNodeMap, model.identifierCaseSensitive);
+  presentInput = normalized.input;
+  for (const { field, from, to } of normalized.normalizations) {
+    s.logger.debug(`[Normalize] tool=present_result field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`);
   }
 
   const unknownEdit = (field: 'add_node_ids' | 'prune_node_ids', ids: readonly string[], routes?: readonly string[]): PresentResultViolation => {
@@ -527,14 +502,13 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   };
   if (sess.phase.kind === 'completed' && presentInput.add_node_ids?.length) {
     const currentSet = new Set(resolvedNodeIds);
-    const addResolution = resolveModelNodeIds(presentInput.add_node_ids, modelNodeMap, model.identifierCaseSensitive);
-    const toAdd = addResolution.resolved.filter(id => !currentSet.has(id));
+    const toAdd = [...new Set(presentInput.add_node_ids)].filter(id => !currentSet.has(id));
     const engine = sess.stateMachine;
     const scope = engine ? new Set(engine.toJSON().scopeNodeIds) : null;
     const outOfScope = engine && scope
       ? toAdd.filter(id => !scope.has(id) && !engine.provesFollowUpNode(id))
       : [];
-    if (addResolution.unresolved.length > 0) {
+    if (presentInput.add_node_ids.some(id => !modelNodeMap.has(id))) {
       graphEditViolations.push(unknownEdit('add_node_ids', presentInput.add_node_ids));
     } else if (outOfScope.length > 0) {
       graphEditViolations.push({
@@ -555,12 +529,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   }
 
   if (sess.phase.kind === 'completed' && presentInput.prune_node_ids?.length) {
-    const pruneResolution = resolveModelNodeIds(presentInput.prune_node_ids, modelNodeMap, model.identifierCaseSensitive);
-    if (pruneResolution.unresolved.length > 0) {
+    if (presentInput.prune_node_ids.some(id => !modelNodeMap.has(id))) {
       // The view's nodes other than the origin are the ids a prune accepts (feedback 2).
       graphEditViolations.push(unknownEdit('prune_node_ids', presentInput.prune_node_ids, resolvedNodeIds.filter(node => node !== resultGraph.originNodeId)));
     } else {
-      const pruned = prunePreserveOnly(resolvedNodeIds, resolvedEdges, pruneResolution.resolved);
+      const pruned = prunePreserveOnly(resolvedNodeIds, resolvedEdges, presentInput.prune_node_ids);
       resolvedNodeIds = pruned.nodeIds;
       resolvedEdges = pruned.edges;
       graphEdited = true;

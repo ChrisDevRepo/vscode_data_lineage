@@ -14,8 +14,8 @@ import type { SubmitFindingsHopColumns } from '../tools/toolSchemas';
  */
 export { resolveModelNodeId };
 
-/** One field-level ID or column canonicalization applied to a cloned `submit_findings` payload. */
-interface SubmitFindingsIdNormalization {
+/** One field-level ID or column canonicalization applied to a cloned tool payload. */
+interface IdNormalization {
   /** Dot-path of the normalized field in the cloned input. */
   readonly field: string;
   /** Original model-supplied spelling. */
@@ -29,7 +29,7 @@ export interface SubmitFindingsNormalizationResult {
   /** Cloned payload passed to strict mode-specific Zod validation (unchanged if non-object). */
   readonly input: unknown;
   /** Canonicalization events emitted for debug logging. */
-  readonly normalizations: SubmitFindingsIdNormalization[];
+  readonly normalizations: IdNormalization[];
 }
 
 /** Context for pre-parse `submit_findings` ID and column canonicalization. */
@@ -42,32 +42,47 @@ export interface SubmitFindingsNormalizationOptions {
   readonly identifierCaseSensitive?: boolean;
 }
 
+/** The node id fields of a `present_result` call the model may spell in any delimiter or letter case form. */
+interface PresentResultNodeIds {
+  readonly sections?: ReadonlyArray<{ readonly node_ids?: readonly string[] }>;
+  readonly notes?: ReadonlyArray<{ readonly node_id: string }>;
+  readonly highlight_groups?: ReadonlyArray<{ readonly node_ids?: readonly string[] }>;
+  readonly add_node_ids?: readonly string[];
+  readonly prune_node_ids?: readonly string[];
+}
+
 /**
- * Resolves multiple node ids, preserving order and removing duplicates; returns resolved and
- * unresolved id arrays.
+ * The one canonicalization of a `present_result` call's node ids (`sections[].node_ids`,
+ * `notes[].node_id`, `highlight_groups[].node_ids`, `add_node_ids`, `prune_node_ids`) to the model's
+ * ids, before validation. Like {@link normalizeSubmitFindingsInput} it changes only the spelling of
+ * an id the model holds: an id it does not resolve stays as sent so the validation names it, and
+ * `input` is never mutated. Repeated ids stay where the model sent them.
  *
  * @param identifierCaseSensitive - Proven source policy; missing/false retains legacy
  *   case-insensitive lookup.
  */
-export function resolveModelNodeIds(
-  raws: string[],
+export function normalizePresentResultNodeIds<T extends PresentResultNodeIds>(
+  input: T,
   nodeMap: Map<string, unknown>,
   identifierCaseSensitive = false,
-): { resolved: string[]; unresolved: string[] } {
-  const resolved: string[] = [];
-  const unresolved: string[] = [];
-  const seenResolved = new Set<string>();
-  for (const raw of raws) {
-    const id = resolveModelNodeId(raw, nodeMap, identifierCaseSensitive);
-    if (!id) {
-      unresolved.push(raw);
-      continue;
-    }
-    if (seenResolved.has(id)) continue;
-    seenResolved.add(id);
-    resolved.push(id);
-  }
-  return { resolved, unresolved };
+): { readonly input: T; readonly normalizations: IdNormalization[] } {
+  const normalizations: IdNormalization[] = [];
+  const canonical = (id: string, field: string): string => {
+    const to = resolveModelNodeId(id, nodeMap, identifierCaseSensitive) ?? id;
+    if (to !== id) normalizations.push({ field, from: id, to });
+    return to;
+  };
+  const ids = (list: readonly string[] | undefined, field: string): string[] | undefined => list?.map((id, at) => canonical(id, `${field}.${at}`));
+  const normalized: PresentResultNodeIds = {
+    sections: input.sections?.map((sec, at) => (sec.node_ids ? { ...sec, node_ids: ids(sec.node_ids, `sections.${at}.node_ids`) } : sec)),
+    notes: input.notes?.map((note, at) => ({ ...note, node_id: canonical(note.node_id, `notes.${at}.node_id`) })),
+    highlight_groups: input.highlight_groups?.map((group, at) => (group.node_ids ? { ...group, node_ids: ids(group.node_ids, `highlight_groups.${at}.node_ids`) } : group)),
+    add_node_ids: ids(input.add_node_ids, 'add_node_ids'),
+    prune_node_ids: ids(input.prune_node_ids, 'prune_node_ids'),
+  };
+  // A field the call lacks stays absent.
+  const present = Object.fromEntries(Object.entries(normalized).filter(([key]) => key in input && (input as Record<string, unknown>)[key] !== undefined));
+  return { input: { ...input, ...present }, normalizations };
 }
 
 /**
@@ -89,7 +104,7 @@ export function normalizeSubmitFindingsInput(
   rawInput: unknown,
   options: SubmitFindingsNormalizationOptions,
 ): SubmitFindingsNormalizationResult {
-  const normalizations: SubmitFindingsIdNormalization[] = [];
+  const normalizations: IdNormalization[] = [];
   if (!isRecord(rawInput)) return { input: rawInput, normalizations };
 
   const cs = options.identifierCaseSensitive ?? false;

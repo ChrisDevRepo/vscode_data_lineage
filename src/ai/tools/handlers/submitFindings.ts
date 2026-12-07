@@ -33,6 +33,56 @@ export function columnRefSuffix(columnFlow: readonly ColumnFlowEntry[] | undefin
   return ` refs=${refs.length} refs_no_note=${noNote} role_mixed=${mixed}`;
 }
 
+/** The one normalization of a hop submission: ids and columns spelled to the hop's served values. */
+function normalizeHopSubmission(input: unknown, engine: NavigationEngine, nodeMap: Map<string, unknown> | undefined) {
+  return normalizeSubmitFindingsInput(input, { hop: engine.hopSubmitColumns, nodeMap, identifierCaseSensitive: engine.identifierCaseSensitive });
+}
+
+/**
+ * The one rejection of a hop submission that failed its parse: the schema faults of the normalized
+ * input (those at a `notation` path aside, the notation rejection names them), united with the
+ * route faults, holding the valid fields for the retry.
+ *
+ * @param served - The parse of the normalized input against the served schema; absent when no
+ *   schema is served.
+ * @param notation - The pre-dispatch `tool_call_notation` fault of the call, when it carries one.
+ */
+function rejectSubmission(
+  input: unknown,
+  served: z.ZodSafeParseResult<unknown> | undefined,
+  schema: z.ZodType | undefined,
+  engine: NavigationEngine,
+  notation?: Pick<InvalidGeneratedToolCall, 'code' | 'faults' | 'issuePaths'>,
+): { readonly rejection: ToolRejection; readonly unsent?: readonly string[] } {
+  const at = notation?.issuePaths ?? [];
+  const own = (path: string) => at.some(owned => path === owned || path.startsWith(`${owned}.`));
+  const issues = (served && !served.success ? served.error.issues : []).flatMap((issue): z.core.$ZodIssue[] => {
+    if (issue.code !== 'unrecognized_keys') return own(issue.path.join('.')) ? [] : [issue];
+    const keys = issue.keys.filter(key => !own([...issue.path, key].join('.')));
+    return keys.length > 0 ? [{ ...issue, keys }] : [];
+  });
+  const faults = issues.length > 0 ? new z.ZodError(issues) : null;
+  const routes = engine.submissionRouteFaults(input);
+  const lead = notation && makeRejection({
+    code: notation.code,
+    faults: notation.faults,
+    hintGroup: 'each',
+    errors: at.map(path => ({ path, code: REJECTION_CODES.toolCallNotation, stated: true })),
+  });
+  const others = [
+    ...(faults ? [rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input, schema, checks: missingOutColChecks(faults, input, engine.hopSubmitColumns) })] : []),
+    ...(routes.length > 0 ? [buildRouteValidationRejection(routes)] : []),
+  ];
+  const parts = [...(lead ? [lead] : []), ...others];
+  const held = engine.holdRejectedSubmission(input, parts.flatMap(part => part.issuePaths ?? []));
+  const heldFields = held ? heldSubmissionFields(held) : undefined;
+  // A notation fault alone is stated by its own faults, as the typed lines of a united rejection would repeat it.
+  const rejection = notation && others.length === 0
+    ? makeRejection({ code: notation.code, faults: notation.faults, hintGroup: 'each', held: heldFields })
+    : combineToolRejections(parts, { held: heldFields });
+  return held ? { rejection, unsent: held.failed } : { rejection };
+}
+
 /**
  * Handles a pre-dispatch `tool_call_notation` rejection for `lineage_submit_findings`:
  * normalizes raw arguments once at the boundary, runs the served schema and route checks,
@@ -44,40 +94,8 @@ export function rejectSubmitFindingsNotation(
   engine: NavigationEngine,
   nodeMap?: Map<string, unknown>,
 ): { readonly rejection: ToolRejection; readonly unsent?: readonly string[] } {
-  const { input: normalizedInput } = normalizeSubmitFindingsInput(call.input, {
-    hop: engine.hopSubmitColumns,
-    nodeMap,
-    identifierCaseSensitive: engine.identifierCaseSensitive,
-  });
-  const served = schema?.safeParse(normalizedInput);
-  const notation = call.issuePaths ?? [];
-  const own = (path: string) => notation.some(at => path === at || path.startsWith(`${at}.`));
-  const issues = (served && !served.success ? served.error.issues : []).flatMap((issue): z.core.$ZodIssue[] => {
-    if (issue.code !== 'unrecognized_keys') return own(issue.path.join('.')) ? [] : [issue];
-    const keys = issue.keys.filter(key => !own([...issue.path, key].join('.')));
-    return keys.length > 0 ? [{ ...issue, keys }] : [];
-  });
-  const routes = engine.submissionRouteFaults(normalizedInput);
-  const routeRejection = routes.length > 0 ? buildRouteValidationRejection(routes) : null;
-  const schemaPaths = served && !served.success ? served.error.issues.map(issue => issue.path.join('.')) : [];
-  const routePaths = routeRejection?.issuePaths ?? [];
-  const held = engine.holdRejectedSubmission(normalizedInput, [...notation, ...schemaPaths, ...routePaths]);
-  const heldFields = held ? heldSubmissionFields(held) : undefined;
-
-  const faults = issues.length > 0 ? new z.ZodError(issues) : null;
-  const rejection = issues.length > 0 || routeRejection
-    ? combineToolRejections([
-      makeRejection({
-        code: call.code,
-        faults: call.faults,
-        hintGroup: 'each',
-        errors: notation.map(path => ({ path, code: REJECTION_CODES.toolCallNotation, stated: true })),
-      }),
-      ...(faults ? [rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema, checks: missingOutColChecks(faults, normalizedInput, engine.hopSubmitColumns) })] : []),
-      ...(routeRejection ? [routeRejection] : []),
-    ], { held: heldFields })
-    : makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each', held: heldFields });
-  return held ? { rejection, unsent: held.failed } : { rejection };
+  const { input } = normalizeHopSubmission(call.input, engine, nodeMap);
+  return rejectSubmission(input, schema?.safeParse(input), schema, engine, call);
 }
 
 /**
@@ -95,26 +113,14 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
 
   const model = s.requireModel();
   const modelNodeMap = getModelNodeMap(model);
-  const hop = engine.hopSubmitColumns;
-  const { input: normalizedInput, normalizations } = normalizeSubmitFindingsInput(input, {
-    hop,
-    nodeMap: modelNodeMap,
-    identifierCaseSensitive: engine.identifierCaseSensitive,
-  });
+  const { input: normalizedInput, normalizations } = normalizeHopSubmission(input, engine, modelNodeMap);
   for (const { field, from, to } of normalizations) {
     s.logger.debug(
       `[Normalize] tool=submit_findings field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`,
     );
   }
   const parsed = servedSchema.safeParse(normalizedInput);
-  if (!parsed.success) {
-    const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema, checks: missingOutColChecks(parsed.error, normalizedInput, hop) });
-    const routes = engine.submissionRouteFaults(normalizedInput);
-    const parts = [schemaFault, ...(routes.length > 0 ? [buildRouteValidationRejection(routes)] : [])];
-    const held = engine.holdRejectedSubmission(normalizedInput, parts.flatMap(part => part.issuePaths ?? []));
-    const rejection = combineToolRejections(parts, { held: held ? heldSubmissionFields(held) : undefined });
-    return s.logAndReturn('lineage_submit_findings', rejection, input);
-  }
+  if (!parsed.success) return s.logAndReturn('lineage_submit_findings', rejectSubmission(normalizedInput, parsed, servedSchema, engine).rejection, input);
   const finding = toHopFinding(parsed.data as FlatSubmitFindings);
   const acceptedFocus = engine.currentFocus;
 
