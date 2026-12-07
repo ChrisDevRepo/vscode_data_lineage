@@ -141,6 +141,19 @@ function testConnection(entry: ModelEntry, apiKey: string | undefined, signIn: M
   });
 }
 
+const AZURE_ORIGIN_FORMS = 'https://<resource>.openai.azure.com or https://<resource>.services.ai.azure.com';
+
+/**
+ * Why a typed Azure endpoint cannot be used; `undefined` when it is a resource origin. A pasted
+ * Foundry project endpoint or Target URI carries a path (or query) the client would build its
+ * route on, so it is refused with the expected form named, not cut down.
+ */
+function azureEndpointFault(value: string): string | undefined {
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  if (url && (url.pathname !== '/' || url.search || url.hash)) return `must be the resource origin, ${AZURE_ORIGIN_FORMS}, without a path, query or fragment`;
+  return baseUrlFault(value);
+}
+
 /** The limits LangChain's profile knows for a named provider's model; absent when it knows none. */
 function profileLimits(lane: NamedLane, model: string, url: string): Pick<ListedModel, 'maxInputTokens' | 'maxOutputTokens'> {
   // The placeholder limits and key only build the chat object whose `profile` is read; nothing
@@ -238,9 +251,9 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       run: async (step, totalSteps) => {
         const answer = await askInput({
           step, totalSteps, canGoBack: step > 1, value: state.url,
-          prompt: generic() ? 'Base URL of the OpenAI-compatible API, e.g. https://host/v1/' : 'Endpoint of the Azure resource, e.g. https://<resource>.openai.azure.com',
+          prompt: generic() ? 'Base URL of the OpenAI-compatible API, e.g. https://host/v1/' : `Origin of the Azure resource: ${AZURE_ORIGIN_FORMS}`,
           validate: (v) => {
-            const fault = v.trim() ? baseUrlFault(v.trim()) : 'is required';
+            const fault = v.trim() ? (generic() ? baseUrlFault : azureEndpointFault)(v.trim()) : 'is required';
             return fault ? `The ${generic() ? 'base URL' : 'endpoint'} ${fault}.` : undefined;
           },
         });
