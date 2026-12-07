@@ -1,18 +1,23 @@
 import { AIMessage, AIMessageChunk, HumanMessage, ToolMessage } from '@langchain/core/messages';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { assertToolPairingWellFormed } from '../../../src/ai/model/messageWellFormed';
 import { transcriptTurn } from '../../../src/ai/model/modelPort';
 import { STRUCTURED_OUTPUT_TOOL, StructuredOutputError } from '../../../src/ai/providers/structuredOutput';
 import { ProviderModelPort } from '../../../src/ai/model/providerModelPort';
+import { parseModelEntries, type OpenAiModelEntry } from '../../../src/ai/providers/modelEntries';
+import { createProviderModelPort } from '../../../src/ai/providers/openAiTransport';
 import { calibrateTurnBudget } from '../../../src/ai/support/tokenBudget';
 import { scriptedChat } from './helpers/scriptedChat';
 import { rejectionFromZodError } from '../../../src/ai/support/toolErrorEnvelope';
+import { asksStream, replyTo } from '../../harness/providerReply';
 
 /**
  * Pins the streamed tool-call decode of the provider port: a call whose arguments are not valid
  * JSON must not end the turn. It reaches the tool boundary with the text as streamed, and that
- * boundary rejects it by call id.
+ * boundary rejects it by call id. A replayed turn goes out with empty JSON-object arguments for such
+ * a call and for a duplicate call id (providers reject a history call whose arguments are no JSON),
+ * on both API types.
  */
 const schema = z.object({ sections: z.object({ technical: z.string() }) });
 
@@ -171,5 +176,115 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
       new ToolMessage({ tool_call_id: 'call_1', content: 'ok' }),
       new ToolMessage({ tool_call_id: 'call_1', content: 'extra' }),
     ])).toThrow(/duplicate/i);
+  });
+});
+
+const API_TYPES = ['chat-completions', 'responses'] as const;
+type ApiType = (typeof API_TYPES)[number];
+const CUT = '{"sections":{"technical":"cu';
+const OK = '{"sections":{"technical":"x"}}';
+const tools = [{ name: 'lineage_present_result', description: 'd', inputSchema: schema }];
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+function entryOf(apiType: ApiType): OpenAiModelEntry {
+  return parseModelEntries([{
+    id: 'e', name: 'e', url: 'http://localhost/v1', model: 'gpt-x', apiType, maxInputTokens: 1000, maxOutputTokens: 100,
+    ...(apiType === 'responses' ? { requestBody: { store: false } } : {}),
+  }]).entries[0] as OpenAiModelEntry;
+}
+
+/** The calls and tool results a request body replays: `{ id, name, arguments }` and the result ids. */
+function replayedIn(apiType: ApiType, body: Record<string, unknown>) {
+  if (apiType === 'chat-completions') {
+    const messages = body.messages as Array<{ role: string; tool_call_id?: string; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> }>;
+    return {
+      calls: messages.flatMap((message) => message.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })),
+      results: messages.filter((message) => message.role === 'tool').map((message) => message.tool_call_id),
+    };
+  }
+  const input = body.input as Array<{ type: string; call_id?: string; name?: string; arguments?: string }>;
+  return {
+    calls: input.filter((item) => item.type === 'function_call').map((call) => ({ id: call.call_id, name: call.name, arguments: call.arguments })),
+    results: input.filter((item) => item.type === 'function_call_output').map((item) => item.call_id),
+  };
+}
+
+/** Streams `frames` for the first request, then refuses the second: the first turn's replay is the second body. */
+function endpointReplying(frames: readonly (Record<string, unknown> | '[DONE]')[]): Array<Record<string, unknown>> {
+  const bodies: Array<Record<string, unknown>> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
+    bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+    return bodies.length === 1
+      ? replyTo(asksStream(init), frames)
+      : new Response('{"error":{"message":"stop"}}', { status: 400, headers: { 'content-type': 'application/json' } });
+  }));
+  return bodies;
+}
+
+const chatFrames = (calls: Array<[string, string]>) => [
+  ...calls.map(([id, args], index) => ({ choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index, id, type: 'function', function: { name: 'lineage_present_result', arguments: args } }] }, finish_reason: null }] })),
+  { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] },
+].map((frame) => ({ id: 'c', object: 'chat.completion.chunk', model: 'gpt-x', ...frame }));
+
+function responsesFrames(calls: Array<[string, string]>) {
+  const items = calls.map(([id, args], index) => ({ id: `fc_${index}`, type: 'function_call', call_id: id, name: 'lineage_present_result', status: 'completed', arguments: args }));
+  const reply = (status: string, output: unknown[] = []) => ({ id: 'resp_1', object: 'response', created_at: 1, model: 'gpt-x', status, output });
+  return [
+    { type: 'response.created', sequence_number: 0, response: reply('in_progress') },
+    ...items.flatMap((item, index) => [
+      { type: 'response.output_item.added', sequence_number: 1 + 3 * index, output_index: index, item: { ...item, status: 'in_progress', arguments: '' } },
+      { type: 'response.function_call_arguments.delta', sequence_number: 2 + 3 * index, item_id: item.id, output_index: index, delta: item.arguments },
+      { type: 'response.output_item.done', sequence_number: 3 + 3 * index, output_index: index, item },
+    ]),
+    { type: 'response.completed', sequence_number: 99, response: reply('completed', items) },
+  ];
+}
+
+const framesOf = (apiType: ApiType, calls: Array<[string, string]>) =>
+  (apiType === 'responses' ? responsesFrames(calls) : [...chatFrames(calls), '[DONE]' as const]);
+
+/** The second request body: the first turn streamed `calls`, its tool results follow, `own` marks it as this entry's turn. */
+async function replayOf(apiType: ApiType, calls: Array<[string, string]>, results: Array<[string, string, boolean]>, own: boolean) {
+  const bodies = endpointReplying(framesOf(apiType, calls));
+  const entry = entryOf(apiType);
+  const port = createProviderModelPort(entry, 'key', { budget: calibrateTurnBudget(entry.maxInputTokens) });
+  const first = await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
+  if (first.status !== 'completed') throw new Error('first turn failed');
+  if (!own) delete first.message.response_metadata.entryId;
+  const dupId = first.toolCalls[1].callId;
+  const messages = [
+    new HumanMessage('go'),
+    transcriptTurn(first.message, first.toolCalls),
+    ...results.map(([id, content, error]) => new ToolMessage({ tool_call_id: id === 'dup' ? dupId : id, content, ...(error ? { status: 'error' as const } : {}) })),
+  ];
+  assertToolPairingWellFormed(messages);
+  await port.generateToolTurn({ messages, tools, phase: 'test' });
+  return { first, dupId, sent: replayedIn(apiType, bodies[1]!) };
+}
+
+describe('OpenAI transport replay of a malformed or duplicate tool call', () => {
+  it.each(API_TYPES.flatMap((apiType) => [[apiType, false], [apiType, true]] as const))(
+    '%s replays a cut call with empty object arguments, beside the valid call (own turn: %s)',
+    async (apiType, own) => {
+      const { sent } = await replayOf(apiType, [['call_ok', OK], ['call_cut', CUT]], [['call_ok', 'ok', false], ['call_cut', 'rejected', true]], own);
+      expect(sent.calls).toEqual([
+        { id: 'call_ok', name: 'lineage_present_result', arguments: OK },
+        { id: 'call_cut', name: 'lineage_present_result', arguments: '{}' },
+      ]);
+      expect(sent.results).toEqual(['call_ok', 'call_cut']);
+    },
+  );
+
+  it.each(API_TYPES)('%s replays a duplicate provider call id with a distinct id and empty arguments on the duplicate', async (apiType) => {
+    const { first, dupId, sent } = await replayOf(apiType, [['call_dup', OK], ['call_dup', '{"sections":{"technical":"y"}}']], [['call_dup', 'ok', false], ['dup', 'duplicate', true]], true);
+    expect(first.toolCalls[0]).toMatchObject({ valid: true, callId: 'call_dup' });
+    expect(first.toolCalls[1]).toMatchObject({ valid: false, code: 'duplicate_call_id' });
+    expect(dupId).not.toBe('call_dup');
+    expect(sent.calls).toEqual([
+      { id: 'call_dup', name: 'lineage_present_result', arguments: OK },
+      { id: dupId, name: 'lineage_present_result', arguments: '{}' },
+    ]);
+    expect(sent.results).toEqual(['call_dup', dupId]);
   });
 });
