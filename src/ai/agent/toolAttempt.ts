@@ -12,9 +12,12 @@
  * returned it, followed by one `ToolMessage` per call in call order — the accepted result, or the
  * rejection (reason and hint as text, the whole rejection in `artifact`). A reply with no tool call
  * (missing required call, empty generation) appends the model's own text `AIMessage` followed by
- * one `HumanMessage` correction. Rendering the retry context for a follow-up generation is
- * therefore concatenation, not reconstruction. `rejections` stays a small policy ledger —
- * duplicate-read identity and input hashes — read by dispatch, never rendered to the model.
+ * one `HumanMessage` correction. A reply the transcript cannot carry (a repeated call id, a call
+ * the message does not hold or whose input is no JSON object) appends no `AIMessage`, runs no call
+ * and gets one `HumanMessage` with each call's correction. Rendering the retry context for a
+ * follow-up generation is therefore concatenation, not reconstruction. `rejections` stays a small
+ * policy ledger — duplicate-read identity and input hashes — read by dispatch, never rendered to
+ * the model.
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -23,7 +26,6 @@ import {
   messageContentToText,
   modelToolResultMessage,
   modelUserMessage,
-  transcriptTurn,
   type ModelMessage,
 } from '../model/modelPort';
 import { assertToolPairingWellFormed } from '../model/messageWellFormed';
@@ -63,6 +65,7 @@ import { sensitiveTraceReason } from '../providers/traceSecurity';
 import { modelToolDefinitions, type IToolRegistry } from '../tools/registry';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
 import { classifyRejectionCode } from '../tools/toolProvider';
+import { isRecord } from '../../utils/isRecord';
 import { sanitizeForLog } from '../../utils/log';
 import { isCancellationOutcome } from '../support/cancellation';
 import { safeIdentifier } from '../support/logIdentifier';
@@ -219,8 +222,10 @@ interface ToolAttemptBody {
    * This attempt's delta onto the phase's append-only transcript: the model's `AIMessage` (text,
    * every tool call, provider parts) followed by one `ToolMessage` per call in call order, or, when
    * the generation carried no tool call, its text `AIMessage` followed by one `HumanMessage`
-   * correction. Empty when the generation was cancelled (including between two calls of one batch),
-   * errored or output-limited before any call dispatched.
+   * correction. A reply the transcript cannot carry ({@link carriesWhole}) has no `AIMessage` and
+   * no `ToolMessage`: one `HumanMessage` holds each call's correction. Empty when the generation
+   * was cancelled (including between two calls of one batch), errored or output-limited before any
+   * call dispatched.
    */
   readonly messages: readonly ModelMessage[];
   readonly text: string;
@@ -773,6 +778,43 @@ interface SynthesizedRejectionSpec {
  */
 type SynthesizedRejectionMessages = readonly ModelMessage[];
 
+/** The call ids the message holds; an empty id is no id (a provider rejects a history call or result with it). */
+const heldIds = (message: AIMessage): ReadonlySet<string | undefined> => new Set((message.tool_calls ?? []).map(call => call.id).filter(id => id !== ''));
+
+/**
+ * Whether the transcript can hold the reply's calls as the provider sent them: each call id once,
+ * in the message's `tool_calls` and with arguments that are a JSON object. LangChain files a call
+ * whose input is no object apart from `tool_calls` and completes cut arguments there, and a
+ * provider rejects a history with a call that has no result or an id twice.
+ */
+function carriesWhole(message: AIMessage, calls: readonly GeneratedToolCall[]): boolean {
+  const held = heldIds(message);
+  return calls.every((call, at) => held.has(call.callId) && isRecord(call.input) && calls.findIndex(other => other.callId === call.callId) === at);
+}
+
+/**
+ * The calls of a reply the transcript cannot carry ({@link carriesWhole}), as dispatched: none
+ * runs. A repeated id is rejected; a call whose input is no object meets its own boundary
+ * rejection; a valid call the message does not hold is rejected for itself, and every other valid
+ * call as a sibling of the one that could not be recorded; each is named for resend.
+ */
+function withheldCalls(message: AIMessage, calls: readonly GeneratedToolCall[]): GeneratedToolCall[] {
+  const held = heldIds(message);
+  return calls.map(call => {
+    const rejected = (code: typeof REJECTION_CODES.duplicateCallId | typeof REJECTION_CODES.replyNotRecorded | typeof REJECTION_CODES.callNotRecorded): GeneratedToolCall => (
+      { valid: false, callId: call.callId, toolName: call.toolName, input: call.input, code, faults: [{ code }] });
+    if (call.callId !== '' && calls.filter(other => other.callId === call.callId).length > 1) return rejected(REJECTION_CODES.duplicateCallId);
+    if (!call.valid || !isRecord(call.input)) return call;
+    return rejected(held.has(call.callId) ? REJECTION_CODES.replyNotRecorded : REJECTION_CODES.callNotRecorded);
+  });
+}
+
+/** The one correction of a reply that was not carried: each call's rejection text, named by its tool (the model no longer sees the call). */
+function correctionsOf(calls: readonly GeneratedToolCall[], results: readonly ModelMessage[]): string {
+  const texts = results.map(result => messageContentToText(result.content));
+  return texts.map((text, at) => `${calls[at]!.toolName}: ${text}`).join('\n\n');
+}
+
 /**
  * Builds, records, logs and traces one synthesized (no-call) rejection: the same build, debug-log,
  * trace contract and feedback levels ({@link renderRejection}) as a dispatched-call reject,
@@ -1108,9 +1150,10 @@ async function executeToolGenerationAttempt(
     .filter(tool => tool.defaultRead && priorObservationKeys.has(acceptedCallKey(tool.name, tool.defaultRead)))
     .map(tool => tool.name);
 
+  const carried = carriesWhole(generated.message, generated.toolCalls);
   const batch = await dispatchToolCallBatch({
     input,
-    toolCalls: generated.toolCalls,
+    toolCalls: carried ? generated.toolCalls : withheldCalls(generated.message, generated.toolCalls),
     servedSchemas: new Map(tools.map(tool => [tool.name, tool.inputSchema])),
     reusableObservations,
     priorObservationKeys,
@@ -1120,7 +1163,7 @@ async function executeToolGenerationAttempt(
   const rejections = batch.rejections;
   const messages: ModelMessage[] = [];
   if (generated.toolCalls.length > 0 && !cancelled) {
-    messages.push(transcriptTurn(generated.message, generated.toolCalls), ...toolMessages);
+    messages.push(...(carried ? [generated.message, ...toolMessages] : [modelUserMessage(correctionsOf(generated.toolCalls, toolMessages))]));
   }
 
   if (nudgedTool !== undefined) {

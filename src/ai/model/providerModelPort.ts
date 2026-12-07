@@ -1,4 +1,5 @@
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
+import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { AIMessage, AIMessageChunk, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import {
   type CompleteTextInput,
@@ -69,11 +70,11 @@ export interface ChatTool {
 type ProviderReply = BaseMessage | { readonly raw: BaseMessage; readonly parsed?: unknown };
 
 /**
- * How a chat model returns a structured result (LangChain's `withStructuredOutput` method): one
- * call of the structured-output tool, or JSON text in the output format the request sets, which
- * the pipeline parses.
+ * How a chat model returns a structured result (LangChain's `withStructuredOutput` options):
+ * `functionCalling`, one call of the structured-output tool, or `jsonSchema`, JSON text in the
+ * output format the request sets, which the pipeline parses.
  */
-type StructuredMethod = 'functionCalling' | 'jsonSchema';
+type StructuredOutputOptions = Pick<StructuredOutputMethodOptions, 'method' | 'strict'>;
 
 /** A chat model as the port calls it: a reply as one stream or one plain request/response. */
 interface ProviderRunnable {
@@ -86,7 +87,7 @@ interface ProviderChatModel extends ProviderRunnable {
   bindTools(tools: ChatTool[]): ProviderRunnable;
   withStructuredOutput(
     schema: Record<string, unknown>,
-    config: { name: string; method: StructuredMethod; includeRaw: true },
+    config: StructuredOutputOptions & { name: string; includeRaw: true },
   ): ProviderRunnable;
 }
 
@@ -134,7 +135,7 @@ export interface ProviderChat {
   /** Lane, effort and output cap the `wire-request` record states beside the identity; absent where unknown. */
   readonly wire?: Pick<WireModelFacts, 'lane' | 'reasoningEffort' | 'maxOutputTokens'>;
   /** How the port asks for a structured result; absent for `functionCalling`. */
-  readonly structuredMethod?: StructuredMethod;
+  readonly structuredOutput?: StructuredOutputOptions;
   /**
    * The schema form the class's `withStructuredOutput` takes: `function`, the OpenAI function
    * `{ name, description, parameters }`; absent, the schema with the description at its root.
@@ -256,19 +257,11 @@ export class ProviderModelPort implements ModelPort {
       const text = messageContentToText(message.content);
       const content: ToolGenerationContent[] = text ? [{ type: 'text', text }] : [];
       const toolCalls: GeneratedToolCall[] = [];
-      const allEmittedIds = new Set(emittedCalls.map((emitted) => emitted.id));
-      const callIds = new Set<string>();
-
-      for (const { id: rawCallId, name: toolName, args } of emittedCalls) {
-        const duplicate = callIds.has(rawCallId);
-        const callId = duplicate ? mintDuplicateCallId(rawCallId, allEmittedIds, callIds) : rawCallId;
-        callIds.add(callId);
+      for (const { id: callId, name: toolName, args } of emittedCalls) {
         const definition = definitionsByName.get(toolName);
         let call: GeneratedToolCall;
-        if (duplicate) {
-          call = rejectedCall(REJECTION_CODES.duplicateCallId, callId, toolName, args);
-        } else if (!definition) {
-          call = rejectedCall(REJECTION_CODES.unknownTool, callId, toolName, args);
+        if (!definition) {
+          call = rejectedCall(callId, toolName, args);
         } else {
           const decodedArgs = this.decodeStringifiedArguments(toolName, args, toModelJsonSchema(definition.inputSchema));
           call = { valid: true, callId, toolName, input: decodedArgs };
@@ -312,7 +305,7 @@ export class ProviderModelPort implements ModelPort {
     const outputSchema = toModelJsonSchema(input.schema);
     // A `jsonSchema` lane answers in reply text: its format description and rejections name no
     // tool call.
-    const jsonReply = this.chat.structuredMethod === 'jsonSchema';
+    const jsonReply = this.chat.structuredOutput?.method === 'jsonSchema';
     const { toolCalls, parsed: textParse } = await this.collectGeneration(
       input.messages,
       input.system,
@@ -393,7 +386,7 @@ export class ProviderModelPort implements ModelPort {
     structured?: ProviderStructuredOutput,
   ): Promise<{
     message: AIMessageChunk;
-    /** The message's tool calls, each verified to carry a call ID. */
+    /** The message's tool calls, in the provider's order; the ID is empty on a call the provider gave none. */
     toolCalls: readonly IdentifiedToolCall[];
     finishReason: 'tool-calls' | 'stop' | 'unknown';
     /** Provider-reported usage of the generation; absent when none. */
@@ -454,23 +447,23 @@ export class ProviderModelPort implements ModelPort {
         structured?.name ?? (tools.length > 0 || requiresTool ? toToolChoice(choice) : undefined),
         { streamed: onTextDelta !== undefined, forced: structured !== undefined || requiresTool },
       );
-      const method = this.chat.structuredMethod ?? 'functionCalling';
+      const structuredOutput: StructuredOutputOptions = this.chat.structuredOutput ?? { method: 'functionCalling' };
       // The tool choice goes with every request that offers a tool; a `jsonSchema` result offers
       // none.
-      const offersTool = structured ? method === 'functionCalling' : tools.length > 0;
+      const offersTool = structured ? structuredOutput.method === 'functionCalling' : tools.length > 0;
       const model = structured
         ? request.model.withStructuredOutput(
           this.chat.structuredSchema === 'function'
             ? { name: structured.name, description: structured.description, parameters: structured.schema }
             : { ...structured.schema, description: structured.description },
-          { name: structured.name, method, includeRaw: true },
+          { name: structured.name, includeRaw: true, ...structuredOutput },
         )
         : tools.length > 0 ? request.model.bindTools([...tools]) : request.model;
       const callOptions = {
         ...request.options,
         ...(offersTool ? { tool_choice: request.toolChoice } : {}),
         signal,
-        ...(emitWire ? { callbacks: [wireRequestCapture(emitWire, tools, structured !== undefined)] } : {}),
+        ...(emitWire ? { callbacks: [wireRequestCapture(emitWire, tools)] } : {}),
       };
       // Only text the user reads as it arrives is streamed. Any other call is one plain request, so
       // the SDK's retry covers a provider 5xx; once a stream has started a failure ends the call.
@@ -500,30 +493,26 @@ export class ProviderModelPort implements ModelPort {
       // Streamed chunks keep the provider's call order and every call. LangChain files a call apart
       // from `tool_calls` when its text cannot be completed to JSON, and completes a cut text into
       // `tool_calls`; the chunks carry the text as streamed. A text that is no JSON stays that text,
-      // and the receiving boundary rejects the call by its ID instead of the turn failing.
-      const toolCalls = completeCalls ?? (message.tool_call_chunks ?? []).map((chunk) => ({
+      // and the receiving boundary rejects the call by its ID instead of the turn failing. A call
+      // the provider sent with no ID has the empty one, and the attempt counts an empty ID as held
+      // by no message: it rejects that call for itself, as any call the transcript cannot record.
+      const toolCalls: IdentifiedToolCall[] = (completeCalls ?? (message.tool_call_chunks ?? []).map((chunk) => ({
         id: chunk.id,
         name: chunk.name ?? '',
         args: parseStreamedArguments(chunk.args),
-      }));
+      }))).map((call) => ({ id: call.id ?? '', name: call.name, args: call.args }));
       const providerFinish = message.response_metadata.finish_reason;
       const finishReason = observedFinishReason(message.response_metadata, toolCalls.length);
       const usage = toUsage(message.usage_metadata);
       emitWire?.({
         type: 'wire-response',
         text: messageContentToText(message.content),
-        toolCalls: toolCalls.map((call) => ({ callId: call.id ?? '', name: call.name, input: call.args })),
+        toolCalls: toolCalls.map((call) => ({ callId: call.id, name: call.name, input: call.args })),
         finishReason: typeof providerFinish === 'string' ? providerFinish : undefined,
         usage,
       });
       if (finishReason === 'length' || (finishReason === 'unknown' && toolCalls.length === 0 && !messageContentToText(message.content).trim())) {
         throw incompleteReplyError(finishReason, this.chat.wire?.maxOutputTokens);
-      }
-      if (!toolCalls.every(hasCallId)) {
-        throw new ModelPortError(
-          'unsupported_response',
-          'Language model returned an incomplete tool call.',
-        );
       }
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
         && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens);
@@ -604,17 +593,17 @@ const messageTokens = (messages: readonly BaseMessage[]): number[] => messages.m
  * (`awaitHandlers`), with the messages the provider takes, the call options and the model's own
  * `invocation_params`, so the trace states the wire, not a re-derivation of it.
  */
-function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonly ChatTool[], structured: boolean): BaseCallbackHandler {
+function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonly ChatTool[]): BaseCallbackHandler {
   const handler = BaseCallbackHandler.fromMethods({
     handleChatModelStart: (_llm, [sent], _runId, _parentRunId, extra) => {
       const params = isRecord(extra?.invocation_params) ? extra.invocation_params : {};
       const body = Object.fromEntries(WIRE_BODY_FIELDS.filter((field) => params[field] !== undefined).map((field) => [field, params[field]]));
-      const definitions = structured && Array.isArray(params.tools)
+      const definitions: ReadonlyArray<{ name: string; description: string; parameters: unknown; strict?: boolean }> = Array.isArray(params.tools)
         ? params.tools.flatMap((tool: unknown) => {
             if (!isRecord(tool)) return [];
             const definition = isRecord(tool.function) ? tool.function : tool;
             return typeof definition.name === 'string' && typeof definition.description === 'string'
-              ? [{ name: definition.name, description: definition.description, parameters: definition.parameters }]
+              ? [{ name: definition.name, description: definition.description, parameters: definition.parameters ?? definition.input_schema, ...(typeof definition.strict === 'boolean' ? { strict: definition.strict } : {}) }]
               : [];
           })
         : tools.map(({ function: tool }) => tool);
@@ -627,6 +616,7 @@ function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonl
           descriptionHash: systemPromptHash(tool.description),
           description: tool.description,
           inputSchema: tool.parameters,
+          ...(tool.strict === undefined ? {} : { strict: tool.strict }),
         })),
         toolMode: definitions.length > 0 ? (isRecord(extra?.options) && extra.options.tool_choice === 'auto' ? 1 : 2) : undefined,
         ...(Object.keys(body).length > 0 ? { body } : {}),
@@ -637,9 +627,9 @@ function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonl
   return handler;
 }
 
-/** The body fields a trace states: the ones that steer sampling, output length, reasoning and tool use, never a header. */
+/** The body fields a trace states: the ones that steer sampling, output length, output format, reasoning and tool use, never a header. */
 const WIRE_BODY_FIELDS = [
-  'tool_choice', 'reasoning_effort', 'reasoning', 'output_config', 'thinking',
+  'tool_choice', 'reasoning_effort', 'reasoning', 'text', 'output_config', 'thinking',
   'temperature', 'top_p', 'max_tokens', 'max_completion_tokens', 'max_output_tokens',
 ] as const;
 
@@ -719,40 +709,22 @@ function parseStreamedArguments(text: string | undefined): unknown {
   return parsed === undefined ? text : parsed;
 }
 
-/** A tool call whose provider call ID is present; `args` is the input exactly as streamed. */
+/** A tool call with its provider call ID, empty when the provider sent none; `args` is the input exactly as streamed. */
 interface IdentifiedToolCall {
   readonly id: string;
   readonly name: string;
   readonly args: unknown;
 }
 
-/** A provider call rejected before dispatch: its code's own fault. */
-function rejectedCall(code: typeof REJECTION_CODES.unknownTool | typeof REJECTION_CODES.duplicateCallId, callId: string, toolName: string, input: unknown): InvalidGeneratedToolCall {
+/** A provider call that names no offered tool, rejected before dispatch. */
+function rejectedCall(callId: string, toolName: string, input: unknown): InvalidGeneratedToolCall {
+  const code = REJECTION_CODES.unknownTool;
   return { valid: false, callId, toolName, input, code, faults: [{ code }] };
 }
 
 /** The failure of a structured-output generation: the rejection its fault's row states. */
 function structuredError(fault: Fault<StructuredOutputErrorCode>): StructuredOutputError {
   return new StructuredOutputError(makeRejection({ fault }), fault.code);
-}
-
-function hasCallId(call: { readonly id?: string }): call is IdentifiedToolCall {
-  return typeof call.id === 'string' && call.id.length > 0;
-}
-
-/** Mints a deterministic unique call ID for a provider-repeated tool call without colliding with emitted or prior IDs. */
-function mintDuplicateCallId(
-  rawCallId: string,
-  allEmittedIds: ReadonlySet<string>,
-  usedCallIds: ReadonlySet<string>,
-): string {
-  let dupIndex = 1;
-  let candidate = `${rawCallId}_dup_${dupIndex}`;
-  while (allEmittedIds.has(candidate) || usedCallIds.has(candidate)) {
-    dupIndex += 1;
-    candidate = `${rawCallId}_dup_${dupIndex}`;
-  }
-  return candidate;
 }
 
 /**

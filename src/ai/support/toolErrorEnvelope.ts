@@ -207,8 +207,17 @@ export const ISSUES = {
   [REJECTION_CODES.duplicateCallId]: {
     category: 'protocol',
     label: 'call id already used in this reply',
-    correction: 'Use a new, unique call id for this tool call.',
-    text: 'The provider repeated a tool call identifier.',
+    text: { reason: 'The provider repeated a tool call identifier.', hint: 'Send this call again.' },
+  },
+  [REJECTION_CODES.callNotRecorded]: {
+    category: 'protocol',
+    label: 'not executed: this call could not be recorded',
+    text: { reason: 'Not executed: this call could not be recorded.', hint: 'Send this call again.' },
+  },
+  [REJECTION_CODES.replyNotRecorded]: {
+    category: 'protocol',
+    label: 'not executed: another call of this reply could not be recorded',
+    text: { reason: 'Not executed: another call of this reply could not be recorded.', hint: 'Send this call again.' },
   },
   [REJECTION_CODES.emptyGeneration]: {
     category: 'stage',

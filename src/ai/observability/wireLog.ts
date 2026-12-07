@@ -79,12 +79,15 @@ export type WireEvent =
         readonly descriptionHash: string;
         readonly description?: string;
         readonly inputSchema: unknown;
+        /** Whether the request asked for strict arguments on this tool; absent when it states none. */
+        readonly strict?: boolean;
       }>;
       /** 1 when the request offers tools, 2 when it forces a call; absent when it carries no tools. */
       readonly toolMode?: number;
       /**
        * The request fields that steer the model, as the chat model's own `invocation_params` state
-       * them: the port's `WIRE_BODY_FIELDS` (tool choice, reasoning, sampling and output cap).
+       * them: the port's `WIRE_BODY_FIELDS` (tool choice, reasoning, output format, sampling and
+       * output cap).
        * Never a header or key; not the HTTP body, which is `provider-raw` and verbose only.
        */
       readonly body?: Readonly<Record<string, unknown>>;

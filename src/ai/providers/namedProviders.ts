@@ -17,6 +17,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import type { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
+import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { ChatMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
@@ -67,14 +68,19 @@ export interface NamedProvider {
   create(entry: NamedModelEntry, credential: Credential, effort: string | undefined): NamedChatModel;
   /** The class option that sets a picker level. */
   effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
+  /** Call options of every request to the provider; `strict` makes every tool's arguments schema-bound. */
+  readonly callOptions: Record<string, unknown>;
   /**
    * Whether the provider accepts a forced tool call (`any` or a named tool). Anthropic refuses it
-   * (400 on its current models, thinking or not): a forced call goes as `auto`, and a structured
-   * result as the output format's JSON text (`jsonSchema`) instead of a forced tool call.
+   * (400 on its current models, thinking or not): a forced call goes as `auto`.
    */
   readonly forcedToolChoice: boolean;
-  /** The schema form its `withStructuredOutput` takes ({@link ProviderChat.structuredSchema}). */
-  readonly structuredSchema?: ProviderChat['structuredSchema'];
+  /**
+   * How `withStructuredOutput` asks for a structured result: the output format's JSON text
+   * (`jsonSchema`), strict where the class takes it (the Anthropic class throws on `strict`
+   * there).
+   */
+  readonly structuredOutput: Pick<StructuredOutputMethodOptions, 'method' | 'strict'>;
   /**
    * The wire the class speaks; the first `wire-request` of a trace names it as
    * `<class>/<api>/<auth>`.
@@ -143,8 +149,6 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
     zdrEnabled: signedIn,
     maxTokens: signedIn ? -1 : entry.maxOutputTokens,
     streaming: true,
-    // The Responses API makes a function tool strict unless told otherwise.
-    supportsStrictToolCalling: false,
     ...(effort ? NAMED_PROVIDERS.openai.effort(effort) : {}),
   });
 }
@@ -155,8 +159,6 @@ function createAzure(entry: NamedModelEntry, credential: Credential, effort: str
     apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
     configuration: { baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}` },
     useResponsesApi: true,
-    // The Responses API makes a function tool strict unless told otherwise.
-    supportsStrictToolCalling: false,
     maxTokens: entry.maxOutputTokens,
     streaming: true,
     ...(effort ? NAMED_PROVIDERS.azure.effort(effort) : {}),
@@ -261,15 +263,17 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     api: 'ChatOpenAI/responses/azure-v1',
     create: createAzure,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
+    callOptions: { strict: true },
     forcedToolChoice: true,
-    structuredSchema: 'function',
+    structuredOutput: { method: 'jsonSchema', strict: true },
   },
   openai: {
     api: 'ChatOpenAI/responses',
     create: createOpenAi,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
+    callOptions: { strict: true },
     forcedToolChoice: true,
-    structuredSchema: 'function',
+    structuredOutput: { method: 'jsonSchema', strict: true },
     listModels: logged('openai', listOpenAi),
   },
   anthropic: {
@@ -287,6 +291,11 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
       clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
     }),
     forcedToolChoice: false,
+    // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
+    // caches the request up to its last cacheable block, so the static system and tools prefix is
+    // read from the cache.
+    callOptions: { cache_control: { type: 'ephemeral' }, strict: true },
+    structuredOutput: { method: 'jsonSchema' },
     listModels: logged('anthropic', listAnthropic),
   },
 };
@@ -308,15 +317,15 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
-    structuredMethod: provider.forcedToolChoice ? 'functionCalling' : 'jsonSchema',
-    structuredSchema: provider.structuredSchema,
+    structuredOutput: provider.structuredOutput,
     request: (messages: readonly BaseMessage[], _tools, toolChoice, { forced }) => ({
       model: chat,
       messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
+      options: provider.callOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),
-    check: (chunk) => checkFinish(chunk.response_metadata, 'refusal'),
+    check: (chunk) => checkFinish(chunk.response_metadata, 'refusal', Boolean(chunk.additional_kwargs.refusal)),
     finish: chatgpt
       ? (message) => {
         // Only `response.completed` ends a ChatGPT response; a failed, incomplete or cut stream
