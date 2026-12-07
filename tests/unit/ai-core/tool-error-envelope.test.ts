@@ -116,7 +116,9 @@ describe("tool-error-envelope", () => {
         ['/flow/0/out', '/flow/1/out', '"Qty"'], []],
     ])('%s', (_name, schema, payload, errors, offers, never) => {
       const rejection = reject(schema, payload);
-      expect(rejection.errors).toEqual(errors);
+      expect(rejection.errors?.map(({ example: _example, ...error }) => error)).toEqual(errors);
+      // Feedback 3's example is a value the schema accepts there, never one another entry holds.
+      for (const error of rejection.errors ?? []) if (error.example) expect(error.values?.filter(value => !error.taken?.includes(value))).toContain(error.example.value);
       expect(rejection.issuePaths).toEqual(errors.map((error) => error.path));
       for (const text of offers) expect(rejection.hint).toContain(text);
       for (const text of never) expect(rejection.hint).not.toContain(text);
@@ -134,7 +136,7 @@ describe("tool-error-envelope", () => {
 
     it('an absent enum field lists its allowed values on the reason line, not in a value hint', () => {
       const rejection = reject(flowSchema, {});
-      expect(rejection.errors).toEqual([{ path: 'verdict', code: 'missing', values: ['pass', 'fail'] }]);
+      expect(rejection.errors).toEqual([{ path: 'verdict', code: 'missing', values: ['pass', 'fail'], example: { path: 'verdict', value: 'pass' } }]);
       expect(rejection.reason).toContain('"pass"');
       expect(rejection.reason).toContain('"fail"');
       expect(rejection.hint).toBeUndefined();

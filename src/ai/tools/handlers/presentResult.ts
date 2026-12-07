@@ -186,7 +186,7 @@ function unknownEvidenceViolation(scan: EvidenceScan, blocks: ReadonlyMap<string
       paths: [field],
       entryIds: [...new Set(own.map(({ id }) => id))],
       faults: paths.map(path => ({ path, code: REJECTION_CODES.evidenceIdUnknown, stated: true as const, ...(ids.length > 0 ? { values: [ids[0]!] } : {}) })),
-      ...(ids.length > 0 ? { checks: paths.map(path => ({ path, available_routes: capped.ids, ...(capped.omitted > 0 ? { routes_omitted: capped.omitted } : {}) })) } : {}),
+      ...(ids.length > 0 ? { checks: paths.map(path => ({ path, accepts: capped.ids, ...(capped.omitted > 0 ? { omitted: capped.omitted } : {}) })) } : {}),
     };
   });
 }
@@ -218,7 +218,7 @@ function rawEvidenceRejection(input: unknown, sess: AiSession): ToolRejection | 
     fault: { code: REJECTION_CODES.validation, variant: 'messages', facts: { reason: violations.flatMap(violation => violation.messages).join('\n') }, typed: false },
     issuePaths,
     ...(errors ? { errors } : {}),
-    ...(checks.length > 0 ? { detail: { checks } } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
   });
 }
 
@@ -253,7 +253,7 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
     .filter(({ path }, at, all) => all.findIndex(other => fieldOf(other.path) === fieldOf(path)) === at);
   const check = (site: { path: string; id: unknown }, accepted: readonly string[]) => {
     const { ids, omitted } = cappedAcceptedIds(accepted, site.id);
-    return { path: site.path, available_routes: ids, ...(omitted > 0 ? { routes_omitted: omitted } : {}) };
+    return { path: site.path, accepts: ids, ...(omitted > 0 ? { omitted } : {}) };
   };
   const checks = [
     ...(prune ? [check(prune, view.filter(id => id !== sess.resultGraph?.originNodeId))] : []),
@@ -262,7 +262,7 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
   return makeRejection({
     code: REJECTION_CODES.validation,
     faults: unknown.map(({ path }) => ({ code: REJECTION_CODES.validation, variant: path.startsWith('add_node_ids') ? 'unknown_add' : 'unknown_id', path: path.split('.'), typed: false })),
-    ...(checks.length > 0 ? { detail: checks } : {}),
+    ...(checks.length > 0 ? { checks } : {}),
   });
 }
 
@@ -531,7 +531,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           ...(routes ? {} : { hint: UNKNOWN_ID_TEXT.hint }),
           repairFields: [field],
           paths: unknownAt.map(at => `${field}.${at}`),
-          ...(capped ? { checks: [{ path: `${field}.${index}`, available_routes: capped.ids, ...(capped.omitted > 0 ? { routes_omitted: capped.omitted } : {}) }] } : {}),
+          ...(capped ? { checks: [{ path: `${field}.${index}`, accepts: capped.ids, ...(capped.omitted > 0 ? { omitted: capped.omitted } : {}) }] } : {}),
         };
       };
       if (sess.phase.kind === 'completed' && presentInput.add_node_ids?.length) {
@@ -584,7 +584,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           typed: false,
         },
         issuePaths: [...violation.paths],
-        ...(violation.checks ? { detail: [...violation.checks] } : {}),
+        ...(violation.checks ? { checks: [...violation.checks] } : {}),
       }));
       /** A fault found after the graph edits joins the call's id faults in one rejection. */
       const rejectWithCallFaults = (...found: ToolRejection[]): string => {

@@ -42,19 +42,16 @@ interface IssueText extends RowTexts {
   readonly fact?: true | 'checked';
   /** Whether its correction sends content to the answer's prose fields, so feedback 2 names them ({@link renderFeedbackFacts}). */
   readonly prose?: true;
-  /**
-   * Whether deleting the faulted list entry repairs it: feedback 3 serves that step and, where the
-   * list accepts none, `[]` as the example ({@link renderFeedbackSteps}, {@link renderFeedbackExample}).
-   */
-  readonly deletable?: true;
   /** Feedback 3's step, where one fixed action repairs the fault ({@link renderFeedbackSteps}). */
-  readonly step?: string;
+  readonly step?: string | ((pointer: string) => string);
   /** The code of a rejection whose route faults are all this row's ({@link routeCode}). */
   readonly wire?: RegistryCode;
   /** The correction of a fault at the named field, where it differs from the row's `correction` (a variant only that field reaches). */
   readonly correctionAt?: Readonly<Record<string, string>>;
   /** The field of the fault's list entry its accepted values (`accepts`) are for, where the fault sits on another field of it. */
   readonly acceptsAt?: string;
+  /** Feedback 3's example of a rule between two fields: the value of the other field (`field`, dotted from the fault's entry) that meets it. */
+  readonly example?: { readonly field: string; readonly value: string };
 }
 
 type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
@@ -188,9 +185,9 @@ export const ISSUES = {
   },
   repeated_node_id: {
     category: 'value',
-    deletable: true,
     label: 'node_id of an earlier entry',
     correction: 'Send one entry per node_id.',
+    step: 'Merge the /notes entries with the same /notes/*/node_id into one entry with one caption.',
     texts: { notes: 'repeats the node_id of an earlier /notes entry' },
   },
   control_character: {
@@ -305,7 +302,8 @@ export const ISSUES = {
   [REJECTION_CODES.ctFieldForbiddenInBb]: {
     category: 'value',
     label: '/targetColumns sent with /analysisMode "bb"',
-    correction: 'Omit /targetColumns.',
+    correction: 'Send /targetColumns only with /analysisMode "ct".',
+    example: { field: 'analysisMode', value: 'ct' },
     texts: { schema: 'analysisMode "bb" is whole-object lineage and does not accept targetColumns.' },
   },
   [REJECTION_CODES.noActiveSession]: {
@@ -389,7 +387,6 @@ export const ISSUES = {
   },
   [REJECTION_CODES.outColNotTracked]: {
     category: 'reference',
-    deletable: true,
     label: 'not a tracked column of this hop',
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list.',
     correctionAt: { upstream_columns: 'Attach each link to a tracked column.' },
@@ -459,12 +456,12 @@ export const ISSUES = {
   [REJECTION_CODES.sectionNodeUncovered]: {
     category: 'value',
     label: 'a detail slot id in no section',
-    step: 'Put each detail slot id named above in a new /sections entry with its own label and text.',
+    step: 'Put each detail slot id named above in a /sections entry whose label no held section uses, with its text.',
   },
   [REJECTION_CODES.chainNodeUncovered]: {
     category: 'value',
     label: 'a column-chain node in no section or note',
-    step: 'Put each column-chain node named above in a new /sections entry with its own label and text, or in one grounded /notes entry.',
+    step: 'Put each column-chain node named above in a /sections entry whose label no held section uses, with its text.',
   },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
@@ -527,6 +524,7 @@ export const ISSUES = {
   [REJECTION_CODES.toolCallNotation]: {
     category: 'shape',
     label: 'value carries tool-call notation',
+    step: pointer => `In ${pointer}, send the field's own text only, with no tool-call tag in it.`,
     texts: {
       key: { reason: NOTATION_REASON, hint: 'Send each argument under its own field name, without the notation.' },
       attached: { reason: NOTATION_REASON, hint: p => `End \`${p}\` before the notation and send the argument after it under its own field name.` },
@@ -628,7 +626,7 @@ export const ISSUES = {
   [REJECTION_CODES.targetColumnsNameObjects]: {
     category: 'value',
     label: 'names objects in the loaded model, not columns',
-    correction: 'To trace an object, omit /targetColumns and set /analysisMode to "bb". To trace columns, name the user-named columns of the origin instead.',
+    correction: 'To trace an object, send it as /origin with /analysisMode "bb". To trace columns, name the user-named columns of the origin instead.',
     text: '/targetColumns names objects in the loaded model, not columns.',
   },
   [REJECTION_CODES.unknownNodeIds]: {
@@ -689,10 +687,10 @@ export type NoticeCode = keyof typeof NOTICES;
  */
 export const EVIDENCE_ID_TEXT = {
   fault: (pointers: string, captured: boolean): string =>
-    `Evidence id(s) in ${pointers} ${ISSUES[REJECTION_CODES.evidenceIdUnknown].label}; ${captured ? 'use a captured id or write the SQL.' : 'none was captured; remove the id or write the SQL.'}`,
+    `Evidence id(s) in ${pointers} ${ISSUES[REJECTION_CODES.evidenceIdUnknown].label}; ${captured ? 'use a captured id or write the SQL.' : 'none was captured; open the block as ```sql and write the SQL.'}`,
   step: (pointer: string, captured: boolean): string => captured
     ? `In ${pointer}, replace the id with a captured id whose SQL supports this item, or write the SQL between the fences.`
-    : `In ${pointer}, delete the \`\`\`sql <id> fence line and its closing fence, or write the SQL between them.`,
+    : `In ${pointer}, open each such block as \`\`\`sql and write its SQL between the fences.`,
   example: (pointer: string, id: string): string => `Example for ${pointer}: the opening line \`\`\`sql ${id}.`,
 } as const;
 
@@ -734,13 +732,58 @@ const ToolErrorShape = z.object({
   taken: z.array(z.string()).optional(),
   /** The values the check accepts at the fault's field: a check fact, never a sent value. */
   accepts: z.array(z.string()).optional(),
+  /**
+   * Feedback 3's example: a value its producer applied at `path` (dotted) to the sent call and saw
+   * clear the fault (the served schema re-parsed, or the check re-run); never a sent value.
+   */
+  example: z.object({ path: z.string(), value: z.unknown() }).strict().optional(),
 }).strict();
 
 /** One independently decidable fault of a rejection. */
 export type ToolError = z.infer<typeof ToolErrorShape>;
 
+/**
+ * A fact a failed check states beside its faults (feedback 2 and 3), never a sent value: the
+ * values it accepts at `path` (dotted; `omitted` more not listed; `graph`: the current result
+ * graph's ids), the actual columns of `object`, or that `path` holds ids no node links.
+ */
+const CheckFactShape = z.object({
+  path: z.string(),
+  accepts: z.array(z.string()).optional(),
+  omitted: z.number().int().positive().optional(),
+  graph: z.literal(true).optional(),
+  object: z.string().optional(),
+  columns: z.array(z.string()).optional(),
+  unlinkable: z.literal(true).optional(),
+}).strict();
+export type CheckFact = z.infer<typeof CheckFactShape>;
+
+/**
+ * The check facts a rejection carries. They ride `detail.checks` (the one field the tool-attempt
+ * outcome forwards beside the faults), folded in by {@link makeRejection}, possibly inside a
+ * group's detail list or a held draft's detail; each is parsed against {@link CheckFactShape}.
+ */
+function checksOf({ detail }: Pick<ToolRejection, 'detail'>): CheckFact[] {
+  const collect = (value: unknown): CheckFact[] => {
+    if (Array.isArray(value)) return value.flatMap(collect);
+    if (value === null || typeof value !== 'object') return [];
+    const fact = CheckFactShape.safeParse(value);
+    return fact.success ? [fact.data] : collect((value as { checks?: unknown }).checks);
+  };
+  return collect(detail);
+}
+
+/** A detail with check facts folded into `checks` (see {@link checksOf}). */
+const withChecks = (detail: unknown, checks: readonly CheckFact[] | undefined): unknown => {
+  if (!checks?.length) return detail;
+  if (detail === undefined) return { checks: [...checks] };
+  if (Array.isArray(detail)) return [...detail, { checks: [...checks] }];
+  const own = (detail as { checks?: unknown[] }).checks ?? [];
+  return { ...(detail as object), checks: [...own, ...checks] };
+};
+
 /** What a check, the loaded model or the served schema states about a fault; never a sent value. */
-type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts'>>;
+type FaultFacts = Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts' | 'example'>>;
 /** Facts only a text states ({@link routeText}, {@link TextFault}); never an `errors` entry. */
 type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'entry' | 'axis' | 'depth' | 'limit' | 'visited' | 'closed' | 'named' | 'origin' | 'columns' | 'revision' | 'classification' | 'required' | 'missing' | 'refine' | 'cleared' | 'reached' | 'wayOut' | 'section' | 'count' | 'connecting' | 'at' | 'source' | 'offered' | 'committed' | 'kept' | 'markers' | 'tool' | 'fields' | 'verdict' | 'field' | 'heldCode' | 'held' | 'reason' | 'hint' | 'detail' | 'repair' | 'id' | 'ids' | 'connectors', string | number | boolean | null>>>;
 
@@ -975,7 +1018,7 @@ declare const GROUP: unique symbol;
  * ({@link joinRejections}), the Zod failure it reads ({@link renderZod}) or the route checks it
  * states ({@link renderRoutes}). Branded: only these renderers build one.
  */
-type GroupFields = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'>;
+type GroupFields = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'> & { checks?: readonly CheckFact[] };
 type GroupSource = GroupFields & { readonly [GROUP]: true };
 const grouped = (fields: GroupFields) => fields as GroupSource;
 
@@ -1008,6 +1051,7 @@ interface Stated {
   reasonGroup?: ReasonGroup;
   hintGroup?: HintGroup;
   detail?: unknown;
+  checks?: readonly CheckFact[];
   issuePaths?: readonly string[];
   entryIds?: readonly string[];
   errors?: readonly ToolError[];
@@ -1048,7 +1092,7 @@ export function makeRejection<C extends IssueCode>(input: (
   const texts = faults.flatMap(fault => faultText(fault, 'hint') ?? []);
   const hints = input.hintGroup === 'each' ? texts : [...new Set(texts)];
   const hint = group ? group.hint : hints.length > 0 ? hints.join(' ') : undefined;
-  const detail = group?.detail ?? input.detail;
+  const detail = withChecks(group?.detail ?? input.detail, group?.checks ?? input.checks);
   const entryIds = group?.entryIds ?? input.entryIds;
   return {
     code,
@@ -1203,7 +1247,7 @@ function pointerLedReasons(rejection: ToolRejection): Array<{ pointers: string[]
  * A fault the feedback levels answer: its dotted path and issue or rejection code, with the facts
  * a schema fault carries.
  */
-type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken'>>;
+type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts' | 'example'>>;
 
 /** The faults of a rejection: its typed errors, else its code at each issue path. */
 function levelFaults(rejection: ToolRejection): LevelFault[] {
@@ -1219,7 +1263,7 @@ function levelFaults(rejection: ToolRejection): LevelFault[] {
  */
 export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; constraints: LevelFault[] } {
   const faults = levelFaults(rejection);
-  return { facts: faults.filter(fault => isFactFault(fault, rejection.detail)), constraints: faults.filter(fault => !isFactFault(fault, rejection.detail)) };
+  return { facts: faults.filter(fault => isFactFault(fault, checksOf(rejection))), constraints: faults.filter(fault => !isFactFault(fault, checksOf(rejection))) };
 }
 
 /**
@@ -1228,9 +1272,9 @@ export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; c
  * check's facts cover its path. Every other fault is a constraint the served schema or the check's
  * own rule decides.
  */
-function isFactFault(fault: LevelFault, detail: unknown): boolean {
+function isFactFault(fault: LevelFault, checks: readonly CheckFact[] = []): boolean {
   const fact = ROWS[fault.code]?.fact;
-  return fact === true || (fact === 'checked' && checkedPaths(detail).some(checked => coversPath(checked, fault.path)));
+  return fact === true || (fact === 'checked' && (fault.accepts !== undefined || checks.some(check => (check.accepts || check.columns || check.unlinkable) && coversPath(check.path, fault.path))));
 }
 
 /**
@@ -1241,16 +1285,6 @@ function isFactFault(fault: LevelFault, detail: unknown): boolean {
 function coversPath(checked: string, path: string): boolean {
   const field = (value: string) => value.split('.').map(segment => (/^\d+$/.test(segment) ? '*' : segment)).join('.');
   return field(checked) === field(path);
-}
-
-/** The paths a failed check holds facts for: ids it accepts or could not link, columns it lists. */
-function checkedPaths(detail: unknown): string[] {
-  const items = Array.isArray(detail) ? detail : detail && typeof detail === 'object'
-    ? [...((detail as { checks?: unknown[] }).checks ?? []), ...((detail as { paths?: unknown[] }).paths ?? [])] : [];
-  return items.flatMap(entry => {
-    const { path, available_routes: routes, actual_columns: columns, unlinkable_node_ids: unlinkable } = (entry ?? {}) as { path?: unknown; available_routes?: unknown; actual_columns?: unknown; unlinkable_node_ids?: unknown };
-    return typeof path === 'string' && (routes || columns || unlinkable) ? [path] : [];
-  });
 }
 
 /**
@@ -1327,7 +1361,7 @@ export function renderFeedbackFacts(
     }
   }
   const home = answerHomes(root);
-  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, rejection.detail) || ROWS[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
+  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, checksOf(rejection)) || ROWS[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
   // A shape inside another listed shape is already served by it.
   const outermost = [...shapes].filter(([at]) => ![...shapes.keys()].some(other => other !== '' && other !== at && at.startsWith(`${other}/`)));
   return [
@@ -1337,7 +1371,7 @@ export function renderFeedbackFacts(
       .map(([at, shape]) => `${at ? `${at} is` : 'The call is'} shaped ${shape}.`),
     ...placeless,
     ...mergeIndexed([...meanings].flatMap(([at, texts]) => texts.map(text => [at, text.slice(at.length)] as const))).map(([at, tail]) => `${at}${tail}`),
-    ...factReaders(rejection.detail, context),
+    ...factReaders(checksOf(rejection), context),
   ];
 }
 
@@ -1374,18 +1408,12 @@ const isNodeIdPath = (path: unknown): boolean => typeof path === 'string' && /(?
  * offers it and its zero-arg read is not already visible in context: the node ids on screen (when
  * a check accepts node ids), the columns of the focus's neighbors.
  */
-function factReaders(detail: unknown, context: FeedbackContext): string[] {
+function factReaders(checks: readonly CheckFact[], context: FeedbackContext): string[] {
   const offered = (tool: string) => context.offered?.includes(tool) === true && !context.alreadyRead?.includes(tool);
-  const paths = detail && typeof detail === 'object' && !Array.isArray(detail) ? (detail as { paths?: Array<{ accepted_node_ids?: unknown }> }).paths : undefined;
-  const checks = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? (detail as { checks?: unknown[] }).checks : undefined;
   return [
-    ...((Array.isArray(paths) && paths.some(entry => Array.isArray(entry?.accepted_node_ids))
-      || (Array.isArray(checks) && checks.some(entry => {
-        const check = entry as { path?: unknown; available_routes?: unknown } | undefined;
-        return isNodeIdPath(check?.path) && Array.isArray(check?.available_routes);
-      }))) && offered('lineage_get_screen_state')
+    ...(checks.some(check => check.graph || (isNodeIdPath(check.path) && check.accepts)) && offered('lineage_get_screen_state')
       ? ['`lineage_get_screen_state` returns every node id on screen.'] : []),
-    ...(Array.isArray(checks) && checks.some(entry => Array.isArray((entry as { actual_columns?: unknown })?.actual_columns)) && offered('lineage_get_neighbor_columns')
+    ...(checks.some(check => check.columns) && offered('lineage_get_neighbor_columns')
       ? ['`lineage_get_neighbor_columns` returns the columns of the focus\'s neighbors.'] : []),
   ];
 }
@@ -1491,143 +1519,114 @@ function exampleOf(node: JsonSchemaShape, at: string, known: ReadonlyMap<string,
   return `<text${bound}>`;
 }
 
-/**
- * Whether an example shows a shape: a bare placeholder text or an empty object or list shows none.
- */
-function showsShape(example: unknown): boolean {
-  if (typeof example === 'string') return !PLACEHOLDER.test(example);
-  if (Array.isArray(example)) return example.length > 0;
-  return typeof example === 'object' && example !== null ? Object.keys(example).length > 0 : true;
-}
+/** Whether an example holds a free-text placeholder anywhere: a value no fact or schema gives. */
+const holdsPlaceholder = (value: unknown): boolean =>
+  typeof value === 'string' ? PLACEHOLDER.test(value) : typeof value === 'object' && value !== null && Object.values(value).some(holdsPlaceholder);
 
 /**
- * Whether an example carries a value beyond free-text placeholders; a placeholder-only one
- * restates feedback 2's shape.
+ * A schema fault with its feedback-3 example, when one clears it: an enum's first value no other
+ * entry holds, else a value the served schema alone gives (a number within the bound, an object
+ * or list of such values; never free text), applied at the fault's path to the sent call and kept
+ * only when the served schema, parsed again, no longer faults that path or below it.
  */
-function carriesValue(example: unknown): boolean {
-  if (typeof example === 'string') return !PLACEHOLDER.test(example);
-  if (Array.isArray(example)) return example.some(carriesValue);
-  return typeof example === 'object' && example !== null ? Object.values(example).some(carriesValue) : true;
-}
-
-/**
- * The first value each check accepts at its path, from the rejection's check facts
- * (`available_routes`, `actual_columns`).
- */
-function acceptedValues(detail: unknown): Map<string, string> {
-  type CheckFact = { id?: string; path?: string; available_routes?: string[]; actual_columns?: string[] };
-  const factItems = Array.isArray(detail)
-    ? detail
-    : detail && typeof detail === 'object' && Array.isArray((detail as { checks?: unknown[] }).checks)
-      ? (detail as { checks: unknown[] }).checks
-      : undefined;
-  const entries = new Map<string, string>();
-  if (factItems) {
-    for (const entry of factItems) {
-      const { id, path, available_routes: routes, actual_columns: columns } = (entry ?? {}) as CheckFact;
-      const value = routes?.[0] ?? columns?.[0];
-      if (!path || value === undefined) continue;
-      entries.set(path, value);
-      if (columns?.[0] !== undefined) {
-        entries.set(`${path}.0`, columns[0]);
-        entries.set(`${path}.col`, columns[0]);
-        if (typeof id === 'string' && id) entries.set(`${path}.node`, id);
-      }
+function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType): ToolError {
+  if (error.example) return error;
+  // A key the object does not take: the example is the object's accepted shape, without it.
+  const key = error.code === 'unknown_key' || error.code === 'never';
+  const segments = key ? schemaPath(error.path).slice(0, -1) : schemaPath(error.path);
+  const path = segments.join('.');
+  const node = jsonSchemaNodeAt(schema, segments);
+  if (!node) return error;
+  const free = error.values?.find(value => !error.taken?.includes(value));
+  const value = error.code === 'enum' ? free : exampleOf(node, path, new Map(), true);
+  const noArgument = segments.length === 0 && Object.keys(objectBranch(node)?.properties ?? {}).length === 0;
+  if (value === undefined || (!noArgument && isRemoval(value)) || holdsPlaceholder(value)) return error;
+  if (segments.length === 0) return schema.safeParse(value).success ? { ...error, example: { path, value } } : error;
+  if (input === null || typeof input !== 'object') return error;
+  const repaired = structuredClone(input) as Record<PropertyKey, unknown>;
+  let at: Record<PropertyKey, unknown> = repaired;
+  for (const [index, segment] of segments.entries()) {
+    if (index === segments.length - 1) at[segment] = value;
+    else {
+      if (at[segment] === null || typeof at[segment] !== 'object') at[segment] = typeof segments[index + 1] === 'number' ? [] : {};
+      at = at[segment] as Record<PropertyKey, unknown>;
     }
   }
-  const paths = detail && typeof detail === 'object'
-    ? (detail as { paths?: Array<{ path?: string; accepted_node_ids?: string[] }> }).paths
-    : undefined;
-  const accepted = Array.isArray(paths)
-    ? paths.find(entry => Array.isArray(entry?.accepted_node_ids))?.accepted_node_ids?.[0]
-    : undefined;
-  if (Array.isArray(paths) && accepted !== undefined) {
-    for (const entry of paths) if (entry?.path?.endsWith('.node_id')) entries.set(entry.path, accepted);
-  }
-  return entries;
+  const after = schema.safeParse(repaired);
+  const still = !after.success && after.error.issues.some(issue => { const at = issue.path.join('.'); return at === path || at.startsWith(`${path}.`); });
+  return still ? error : { ...error, example: { path, value } };
 }
 
-/** First accepted view node id carried in a rejection's `detail` facts, when any. */
-function acceptedNodeId(detail: unknown): string | undefined {
-  const containers = Array.isArray(detail) ? detail : detail && typeof detail === 'object' ? [detail] : [];
-  for (const item of containers) {
-    if (!item || typeof item !== 'object') continue;
-    const paths = (item as { paths?: Array<{ accepted_node_ids?: unknown[] }> }).paths;
-    if (Array.isArray(paths)) {
-      const first = paths.find(entry => Array.isArray(entry?.accepted_node_ids) && typeof entry.accepted_node_ids[0] === 'string')?.accepted_node_ids?.[0];
-      if (typeof first === 'string') return first;
-    }
-    const entry = item as { path?: unknown; available_routes?: unknown[] };
-    if (isNodeIdPath(entry.path) && Array.isArray(entry.available_routes) && typeof entry.available_routes[0] === 'string') {
-      return entry.available_routes[0];
-    }
-    const checks = (item as { checks?: Array<{ path?: unknown; available_routes?: unknown[] }> }).checks;
-    if (Array.isArray(checks)) {
-      const first = checks.find(check => isNodeIdPath(check?.path) && Array.isArray(check?.available_routes) && typeof check.available_routes[0] === 'string')?.available_routes?.[0];
-      if (typeof first === 'string') return first;
-    }
+/** Whether a value clears its field by removal: `null`, an empty list or an empty object. */
+const isRemoval = (value: unknown): boolean =>
+  value === null || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0);
+
+/** Feedback 3's example of one fault: the pointer it is for, its line, and whether its step links to it (a value a check fact or an enum gives). */
+interface FaultExample { readonly pointer: string; readonly line: string; readonly link: boolean }
+
+const exampleLine = (at: readonly PropertyKey[], value: unknown, link: boolean): FaultExample => ({
+  link,
+  pointer: jsonPointer(at),
+  line: `Example for ${jsonPointer(at) || 'the call'}: \`${JSON.stringify(value)}\`.`,
+});
+
+/**
+ * The example of one fault, never a sent value, a removal (`null`, `[]`, `{}`), a placeholder or
+ * a literal of free text: the value its producer applied to the sent call and saw clear the fault
+ * (`example`: the served schema re-parsed, or the check re-run), else a value the check accepts at
+ * the field (`accepts`, at the row's {@link IssueText.acceptsAt} field or its own; a list field
+ * takes one accepted entry), else the row's own rule between two fields. An unknown key, a field
+ * the call may not carry and a conflict have none.
+ */
+function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: readonly CheckFact[]): FaultExample | undefined {
+  const { path, code, values, taken } = fault;
+  const segments = schemaPath(path);
+  const pointer = jsonPointer(segments);
+  // A check's example, or a value the served schema lists, is what the step sets; a number or shape has its own step.
+  if (fault.example) {
+    const at = schemaPath(fault.example.path);
+    const listed = schemaBranches(jsonSchemaNodeAt(served, at) ?? {}).some(branch => branch.enum?.includes(fault.example!.value as never) || (branch.const !== undefined && branch.const === fault.example!.value));
+    return exampleLine(at, fault.example.value, !SCHEMA_ISSUE_CODES.has(fault.code) || listed);
   }
-  return undefined;
+  if (code === 'unknown_key' || code === 'never' || code in CONFLICT_FIELDS) return undefined;
+  // An evidence id: the opening line of a captured block shows the shape.
+  if (code === REJECTION_CODES.evidenceIdUnknown) {
+    const id = values?.[0];
+    return id === undefined ? undefined : { pointer, line: EVIDENCE_ID_TEXT.example(pointer, id), link: false };
+  }
+  if (code === 'control_character') return { pointer, line: controlCharacterExample(pointer), link: true };
+  const free = (list: readonly string[] | undefined) => list?.find(value => !taken?.includes(value));
+  const at = ROWS[code]?.acceptsAt;
+  if (at && fault.accepts?.length) return exampleLine([...segments.slice(0, -1), at], fault.accepts[0], true);
+  const own = free(fault.accepts) ?? free(checks.find(check => check.path === path)?.accepts);
+  if (own !== undefined) return exampleLine(segments, own, true);
+  // A list field whose entries a check accepts: one accepted entry.
+  const entry = checks.find(check => check.path === `${path}.0`)?.accepts?.[0];
+  if (entry !== undefined && servedType(jsonSchemaNodeAt(served, segments)) === 'array') return exampleLine(segments, [entry], true);
+  const rule = ROWS[code]?.example;
+  return rule ? exampleLine([...segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1), ...schemaPath(rule.field)], rule.value, true) : undefined;
+}
+
+/** The constraint faults of a rejection (and the fact faults the call cannot leave out) with their examples. */
+function faultExamples(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined): Array<{ fault: LevelFault; example?: FaultExample }> {
+  const served = schema?.();
+  const root = jsonSchemaNodeAt(served, []) ?? {};
+  const checks = checksOf(rejection);
+  return levelFaults(rejection)
+    .filter(fault => !isFactFault(fault, checks) || isRequiredFact(fault.path, root, schema))
+    .map(fault => ({ fault, example: faultExample(fault, served, checks) }));
 }
 
 /**
- * Feedback 3, the example: a value the check facts accept at the first faulted pointer, the
- * object an unknown key was sent in or the field a keyword failed (never a sent value); for a
- * schema fault the served schema's own values count as facts, for a content check only the values
- * its facts give ({@link exampleOf}), and an example one of them cannot fill is not served. A bare
- * value is shown inside the object around it (the empty object of a call that takes no argument is
- * its own example); an example of free-text placeholders only is not served.
+ * Feedback 3, the examples: one per faulted field a constraint decides, each a value the check
+ * facts or the served schema accept there ({@link faultExample}); a fact fault has the exit
+ * instead, unless the call cannot leave its item out.
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  * @internal
  */
 export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined): string[] {
-  const served = schema?.();
-  const known = acceptedValues(rejection.detail);
-  const root = jsonSchemaNodeAt(served, []) ?? {};
-  // A fact fault that leaves an item out has the exit instead; one the call cannot omit shows the values its check facts give.
-  const faults = levelFaults(rejection);
-  for (const { path, code, listed, values, taken } of faults.filter(fault => !isFactFault(fault, rejection.detail) || isRequiredFact(fault.path, root, schema))) {
-    const schemaFault = SCHEMA_ISSUE_CODES.has(code);
-    const segments = schemaPath(path);
-    // A value another entry holds is no example: the first accepted one no entry holds, else none.
-    if (taken) {
-      const free = values?.find(value => !taken.includes(value));
-      if (free === undefined) continue;
-      known.set(path, free);
-    }
-    // An evidence id: the opening line of a captured block shows the shape.
-    if (code === REJECTION_CODES.evidenceIdUnknown) {
-      const id = values?.[0];
-      if (id !== undefined) return [EVIDENCE_ID_TEXT.example(jsonPointer(segments), id)];
-      continue;
-    }
-    if (code === REJECTION_CODES.sectionTextRequired || code === REJECTION_CODES.sectionNodeUncovered || code === REJECTION_CODES.chainNodeUncovered) {
-      const id = values?.[0] ?? acceptedNodeId(rejection.detail);
-      return [`Example for /sections: \`[{"label": "<section label>", "node_ids": ${JSON.stringify(id ? [id] : [])}, "text": "<section prose>"}]\`.`];
-    }
-    if (code === 'control_character') return [controlCharacterExample(jsonPointer(segments))];
-    // A list that accepts no entry at all and whose every sent entry is faulted for deletion: `[]` is the example no check fact needs.
-    const emptied = ROWS[code]?.deletable ? entryListOf(served, segments) : undefined;
-    if (emptied?.empty && listed !== undefined && namedEntries(faults, emptied.list) >= listed) return [`Example for ${jsonPointer(emptied.list)}: \`[]\`.`];
-    const start = code === 'unknown_key' && !jsonSchemaNodeAt(served, segments) ? segments.slice(0, -1) : segments;
-    // Walk outward only past unshaped containers; a free-text field itself breaks here rather
-    // than wrapping unrelated sibling enum/number fields around `<text>`.
-    for (let at = start; ; at = at.slice(0, -1)) {
-      const node = jsonSchemaNodeAt(served, at);
-      const example = node ? exampleOf(node, at.join('.'), known, schemaFault) : undefined;
-      // The empty object is the real example of a call that takes no argument.
-      const noArgument = at.length === 0 && node !== undefined && Object.keys(objectBranch(node)?.properties ?? {}).length === 0;
-      // A container holds the value no fact gives, so no outer one serves it either.
-      if (node && example === undefined) break;
-      if (node && (showsShape(example) || noArgument || !carriesValue(example))) {
-        if (noArgument || carriesValue(example)) return [`Example for ${jsonPointer(at) || 'the call'}: \`${JSON.stringify(example)}\`.`];
-        break;
-      }
-      if (at.length === 0) break;
-    }
-  }
-  return [];
+  return [...new Set(faultExamples(rejection, schema).flatMap(({ example }) => (example ? [example.line] : [])))];
 }
 
 /**
@@ -1640,39 +1639,35 @@ function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[])
   return type === undefined ? undefined : words[type];
 }
 
-/** How many entries of `list` the deletable faults name. */
-function namedEntries(faults: readonly LevelFault[], list: readonly PropertyKey[]): number {
-  const indexes = faults.flatMap(fault => {
-    const segments = schemaPath(fault.path);
-    const index = segments[list.length];
-    const row = ROWS[fault.code];
-    return row?.deletable && typeof index === 'number' && list.every((segment, at) => segments[at] === segment) ? [index] : [];
-  });
-  return new Set(indexes).size;
-}
-
 /**
- * The list a fault's entry belongs to (the segments before its first index) and whether that list
- * accepts `[]` (no minimum length); `undefined` when the fault is not under a list entry.
+ * The step that repairs one fault: the row's own step, else the link to its example, else from
+ * its code and the served schema. No step deletes or empties the faulted item: an unknown key's
+ * content moves to the field that defines it, else to the answer's prose.
  */
-function entryListOf(served: z.ZodType | undefined, segments: readonly PropertyKey[]): { list: PropertyKey[]; empty: boolean } | undefined {
-  const index = segments.findIndex(segment => typeof segment === 'number');
-  if (index < 1) return undefined;
-  const list = segments.slice(0, index);
-  const node = jsonSchemaNodeAt(served, list);
-  const branch = node && listBranch(node);
-  return branch ? { list, empty: !branch.minItems } : undefined;
-}
-
-/** The step that repairs one fault, from its code and the served schema. */
-function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, faults: readonly LevelFault[]): string | undefined {
+function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, example: FaultExample | undefined): string | undefined {
   const segments = schemaPath(fault.path);
   const node = jsonSchemaNodeAt(served, segments);
   const pointer = jsonPointer(segments);
-  // A fault of the call itself: an unknown key is stated by its fault line; any other names the fields the call requires.
+  const row = ROWS[fault.code];
+  if (row?.step) return typeof row.step === 'string' ? row.step : row.step(pointer);
+  if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
+  if (example?.link) return example.pointer ? `Set ${example.pointer} as in the example.` : 'Send the call as in the example.';
+  const prose = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field)).map(field => jsonPointer([field]));
+  // The fields an object takes, for a key it does not: `/column_flow/0 takes only "out_col", "upstream_columns".`
+  // When feedback 2 already states the parent's shape, the step points at it instead of listing the fields again.
+  const takesOnly = (at: readonly PropertyKey[]) => {
+    const fields = Object.keys(propertiesOf(jsonSchemaNodeAt(served, at)));
+    const parent = jsonPointer(at) || 'The call';
+    if (fields.length === 0) return `${parent} takes no field.`;
+    if (stated.includes(`${parent} is shaped `)) return `${parent} takes only the fields its shape above names.`;
+    return `${parent} takes only ${fields.map(field => JSON.stringify(field)).join(', ')}.`;
+  };
+  // A fault of the call itself: an unknown key the parent's fields answer; any other names the fields the call requires.
   if (fault.path === '') {
-    if (fault.code === 'unknown_key') return undefined;
-    return (root.required?.length ?? 0) > 0 ? `Send ${root.required!.map(field => jsonPointer([field])).join(', ')}.` : undefined;
+    if (fault.code === 'unknown_key') return takesOnly([]);
+    if ((root.required?.length ?? 0) > 0) return `Send ${root.required!.map(field => jsonPointer([field])).join(', ')}.`;
+    const type = typeWords(root, fault.types);
+    return type ? `Send the call as ${type}.` : undefined;
   }
   const as = (verb: string, tail = '') => {
     const type = typeWords(node, fault.types);
@@ -1681,26 +1676,15 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   switch (fault.code) {
     case 'unknown_key': {
       const key = node ? undefined : String(segments.at(-1));
-      const at = key === undefined ? segments : segments.slice(0, -1);
-      const home = key === undefined ? undefined : ancestorHome(served, at, key);
-      const prose = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field));
-      const exit = home ? ` Put its content in ${jsonPointer(home)}.` : prose.length > 0 ? ` Put prose in ${prose.map(field => jsonPointer([field])).join(' or ')}.` : '';
-      return `Delete ${pointer}.${exit}`;
+      const home = key === undefined ? undefined : ancestorHome(served, segments.slice(0, -1), key);
+      if (home) return `Move the content of ${pointer} to ${jsonPointer(home)}.`;
+      return prose.length > 0 ? `Move the content of ${pointer} to ${prose.join(' or ')}.` : takesOnly(segments.slice(0, -1));
     }
-    case 'enum': {
-      const values = fault.values ?? node?.enum?.map(String) ?? [];
-      // A value another entry holds is never offered; with none left, the entry goes where its
-      // list keeps its minimum without the flagged entries.
-      const free = values.filter(value => !fault.taken?.includes(value));
-      if (free.length > 0) return `Set ${pointer} to one of ${free.map(value => JSON.stringify(value)).join(', ')}.`;
-      const list = segments.slice(0, -2);
-      const sameList = (other: LevelFault) => other.code === 'enum' && schemaPath(other.path).slice(0, -2).join('.') === list.join('.');
-      const flagged = new Set(faults.filter(sameList).map(other => schemaPath(other.path).at(-2))).size;
-      if (fault.taken && keepsMinimum(jsonSchemaNodeAt(served, list), fault.listed, flagged)) {
-        return `Delete ${jsonPointer(segments.slice(0, -1))}: other entries already hold every accepted value.`;
-      }
-      return `Correct ${pointer}.`;
-    }
+    case 'never':
+      return takesOnly(segments.slice(0, -1));
+    case 'enum':
+      // Every accepted value is held by another entry: the entry repeats one.
+      return fault.taken ? `Merge ${jsonPointer(segments.slice(0, -1))} into the entry that holds the same value.` : `Correct ${pointer}.`;
     case 'json_text':
       return as('Send', ', not as text');
     case 'type':
@@ -1709,41 +1693,23 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       return as('Add');
     case 'size':
       return fault.bound ? `Bring ${pointer} within ${fault.bound.keyword} ${fault.bound.limit}.` : `Bring ${pointer} within its bound.`;
-    case 'never':
-      return `Omit ${pointer}.`;
-    case 'control_character':
-      return undefined; // the check's hint states the fix from feedback 1
-    default: {
-      // A rule the reason or hint states has no step of its own; a specific content rule (a pattern that does not compile) states its label.
+    default:
+      // A rule the reason or hint states has no step of its own; the label is the step only where no earlier line states it.
       if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput
-        || fault.code === 'question_not_neighbor' || fault.code === 'prune_absent') return undefined;
-      const row = ROWS[fault.code];
-      // An evidence id no captured block carries: `values` holds the captured ids' first, when any.
-      if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
-      if (row?.step) return row.step;
-      // A list entry whose deletion repairs it: the entries the fault lines name go, and the list is sent empty when it accepts that.
-      const entries = row?.deletable ? entryListOf(served, segments) : undefined;
-      if (entries) {
-        const list = jsonPointer(entries.list);
-        return `Delete each ${list} entry named above${entries.empty ? `; send ${list} as [] when none remains` : ''}.`;
-      }
-      // The label is the step only where no earlier line (a fault line, the reason) already states it.
+        || fault.code === 'question_not_neighbor' || fault.code === 'prune_absent' || fault.code === 'control_character') return undefined;
       return row?.category === 'value' && !stated.includes(row.label) ? `Correct ${pointer}: ${row.label}.` : undefined;
-    }
   }
 }
 
 /**
  * The way out of the loop other than repairing the call: end the step with the tool it requires,
  * else (a step that takes a text answer) call another tool or answer without a tool call; the
- * rejected tool is no way out, even when the step requires it. A line an earlier level already
- * holds is not served again: the required tool named anywhere in `stated` but the tools list.
+ * rejected tool is no way out, even when the step requires it.
  */
-function wayOut(context: FeedbackContext, stated = ''): string[] {
+function wayOut(context: FeedbackContext): string[] {
   if (!context.terminal) return ['Alternative: call another tool this step offers, or answer without a tool call.'];
   if (context.terminal.tool === context.toolName) return ['Alternative: call another tool this step offers.'];
-  const named = stated.split('\n').some(line => line.includes(context.terminal!.tool) && !line.startsWith(OFFERED_TOOLS_PREFIX));
-  return named ? [] : [`Alternative: end the step with ${context.terminal.tool}.`];
+  return [`Alternative: end the step with ${context.terminal.tool}.`];
 }
 
 /** The call-out under which a left-out item is recorded in the answer text. */
@@ -1853,21 +1819,18 @@ export function renderFeedbackSteps(
 ): string[] {
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []) ?? {};
-  const faults = levelFaults(rejection);
-  if (faults.length === 0) return wayOut(context, stated);
+  if (levelFaults(rejection).length === 0) return wayOut(context);
   const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // A fault of the call itself (no field) has no step of its own: the example shows the call.
   const isStated = (fault: LevelFault, step: string): boolean => {
     if (stated.includes(step)) return true;
-    if (fault.code !== 'enum' || !step.startsWith('Set ')) return false;
+    if (fault.code !== 'enum' || !step.startsWith('Set ') || step.endsWith(' as in the example.')) return false;
     const pointer = jsonPointer(schemaPath(fault.path));
     return new RegExp(`(?:Set |, )${escape(pointer)}(?:,| to one of )`).test(stated);
   };
   // Two steps at one field are two branches of its union: one step offers both.
   const byField = new Map<string, Set<string>>();
-  for (const fault of faults) {
-    if (isFactFault(fault, rejection.detail)) continue;
-    const step = stepOf(fault, served, root, stated, faults);
+  for (const { fault, example } of faultExamples(rejection, schema)) {
+    const step = stepOf(fault, served, root, stated, example);
     if (step === undefined || isStated(fault, step)) continue;
     const field = jsonPointer(schemaPath(fault.path));
     byField.set(field, (byField.get(field) ?? new Set<string>()).add(step));
@@ -1880,7 +1843,7 @@ export function renderFeedbackSteps(
     const key = step.split(field).join(wildcardIndexes(field));
     merged.set(key, [...(merged.get(key) ?? []), step]);
   }
-  return [...merged].map(([key, steps], index) => `${index + 1}. ${steps.length > 1 ? key : steps[0]}`);
+  return [...new Set([...merged].map(([key, steps]) => (steps.length > 1 ? key : steps[0]!)))].map((step, index) => `${index + 1}. ${step}`);
 }
 
 /**
@@ -1962,44 +1925,31 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
 /**
  * The facts a failed check holds: the values each fault's check accepts at its field (`accepts`,
  * at the row's {@link IssueText.acceptsAt} field of its entry), and as data the actual columns of
- * an object, the ids a check accepts at a path with no fault of its own (`available_routes`), or
+ * an object, the ids a check accepts at a path with no fault of its own (typed `checks`), or
  * the current result graph's accepted node ids.
  */
-function checkFacts({ detail, errors }: ToolRejection): string[] {
-  type CheckFault = { id?: string; path?: string; actual_columns?: string[]; available_routes?: string[]; routes_omitted?: number };
+function checkFacts(rejection: ToolRejection): string[] {
+  const { errors } = rejection;
+  const checks = checksOf(rejection);
   const more = (omitted: number | undefined): string => (omitted ? ` and ${omitted} more` : '');
-  const factItems = Array.isArray(detail)
-    ? detail
-    : detail && typeof detail === 'object' && Array.isArray((detail as { checks?: unknown[] }).checks)
-      ? (detail as { checks: unknown[] }).checks
-      : undefined;
-  const columnFacts: string[] = [];
+  const columnFacts = checks.flatMap(check => (check.columns ? [`Actual columns of ${check.object}: ${check.columns.join(', ') || '(none)'}.`] : []));
   // Fields that accept the same ids share one line: `/a/0, /b/0 take one of "x".`
   const accepted = new Map<string, string[]>();
+  const add = (list: string, pointer: string) => accepted.set(list, [...(accepted.get(list) ?? []), pointer]);
+  const listOf = (accepts: readonly string[], omitted?: number) => (accepts.length > 0 ? `one of ${quoteIds(accepts)}${more(omitted)}` : 'no id: no neighbor of the focus is open to it');
   for (const { path, code, accepts } of errors ?? []) {
-    if (!accepts?.length) continue;
+    if (!accepts) continue;
     const at = ROWS[code]?.acceptsAt;
-    const list = `one of ${quoteIds(accepts)}`;
-    accepted.set(list, [...(accepted.get(list) ?? []), jsonPointer(at ? [...path.split('.').slice(0, -1), at] : path.split('.'))]);
+    if (accepts.length === 0 && at) continue;
+    add(listOf(accepts), jsonPointer(at ? [...path.split('.').slice(0, -1), at] : path.split('.')));
   }
-  for (const entry of factItems ?? []) {
-    const { id, path, actual_columns: columns, available_routes: routes, routes_omitted: omitted } = (entry ?? {}) as CheckFault;
-    if (columns) columnFacts.push(`Actual columns of ${id}: ${columns.join(', ') || '(none)'}.`);
-    if (routes && path) {
-      const list = routes.length > 0 ? `one of ${quoteIds(routes)}${more(omitted)}` : 'no id: no neighbor of the focus is open to it';
-      accepted.set(list, [...(accepted.get(list) ?? []), jsonPointer(path.split('.'))]);
-    }
-  }
+  for (const { path, accepts, omitted, graph } of checks) if (accepts && !graph) add(listOf(accepts, omitted), jsonPointer(path.split('.')));
   const facts = [...columnFacts, ...[...accepted].map(([list, all]) => {
     const pointers = [...new Set(all)];
     return `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list}.`;
   })];
-  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-    const paths = (detail as { paths?: Array<{ accepted_node_ids?: string[]; accepted_omitted?: number }> }).paths;
-    const entry = Array.isArray(paths) ? paths.find(item => Array.isArray(item?.accepted_node_ids)) : undefined;
-    if (entry?.accepted_node_ids) return [...facts, `Accepted ids (current result graph): ${quoteIds(entry.accepted_node_ids)}${more(entry.accepted_omitted)}.`];
-  }
-  return facts;
+  const graph = checks.find(check => check.graph && check.accepts);
+  return graph ? [...facts, `Accepted ids (current result graph): ${quoteIds(graph.accepts!)}${more(graph.omitted)}.`] : facts;
 }
 
 /**
@@ -2507,14 +2457,6 @@ function invalidValueRepairHint(error: z.ZodError, input: unknown): string | und
   return hints.length > 0 ? hints.join(' ') : undefined;
 }
 
-/**
- * Whether a list stays within its served minimum once its `flagged` entries are removed; an
- * unknown entry count reads as yes.
- */
-function keepsMinimum(list: JsonSchemaShape | undefined, entries: number | undefined, flagged: number): boolean {
-  return entries === undefined || entries - flagged >= ((list ? unwrapNullable(list) : undefined)?.minItems ?? 0);
-}
-
 /** Whether a schema refinement states the repair of its custom issue on `params.hint`. */
 function issueStatesRepair(issue: z.core.$ZodIssue): boolean {
   return issue.code === 'custom' && typeof (issue.params as { hint?: unknown } | undefined)?.hint === 'string';
@@ -2597,11 +2539,10 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
       id: e.id,
       ...(e.path ? { path: e.path } : {}),
       reason: e.reason,
-      ...(e.actual_columns ? { actual_columns: e.actual_columns } : {}),
-      ...(e.available_routes ? { available_routes: e.available_routes } : {}),
     })),
+    checks: errors.flatMap(e => (e.columns ? [{ path: e.path ?? '', object: e.id, columns: e.columns }] : [])),
     issuePaths: [...located, ...errors.flatMap(e => CONFLICT_FIELDS[e.kind] ?? [])],
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), stated: true as const }] : [])),
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}), stated: true as const }] : [])),
   });
 }
 
@@ -2842,7 +2783,8 @@ function renderZod({ code, failure, input, schema, resend }: ZodSource): GroupSo
   });
   const repair = zodFieldRepairHint(failure, input, schema);
   const hint = resend === undefined ? repair : [repair, resend].filter(Boolean).join(' ');
-  return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors });
+  const proven = schema ? errors.map(error => withProvenExample(error, input, schema)) : errors;
+  return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors: proven });
 }
 
 /**

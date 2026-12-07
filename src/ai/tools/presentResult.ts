@@ -9,7 +9,7 @@ import {
   type PresentResultRepairField,
 } from './toolSchemas';
 import { RepairDraftStore } from '../support/repairDraftStore';
-import { jsonPointer, makeRejection, repairHint, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { jsonPointer, makeRejection, repairHint, type CheckFact, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
@@ -235,8 +235,8 @@ export interface PresentResultViolation {
   readonly hint?: string;
   /** The typed faults of the violation, by their own path (a fault the path of `paths` does not name), for feedback 3's steps. */
   readonly faults?: readonly ToolError[];
-  /** The ids a failed path accepts, for feedback 2 (`detail.checks`). */
-  readonly checks?: ReadonlyArray<{ readonly path: string; readonly available_routes: readonly string[]; readonly routes_omitted?: number }>;
+  /** The ids a failed path accepts, for feedback 2 and 3. */
+  readonly checks?: readonly CheckFact[];
 }
 
 /** Identity of a held section: its normalized label. */
@@ -1288,8 +1288,8 @@ export function validatePresentResult(
       const accepted = index === 0 ? cappedAcceptedIds(resolvedNodeIds, ids[0]) : undefined;
       return {
         path,
-        unlinkable_node_ids: ids.map(id => ({ node_id: id, state: PRESENT_NODE_ID_STATE_TEXT[stateOf(id)] })),
-        ...(accepted ? { accepted_node_ids: accepted.ids, ...(accepted.omitted > 0 ? { accepted_omitted: accepted.omitted } : {}) } : {}),
+        unlinkable: true as const,
+        ...(accepted ? { accepts: accepted.ids, graph: true as const, ...(accepted.omitted > 0 ? { omitted: accepted.omitted } : {}) } : {}),
       };
     });
     const typedFaults = mergedFaults(issuePaths, externalViolations.flatMap(violation => violation.faults ?? []));
@@ -1300,7 +1300,7 @@ export function validatePresentResult(
         issuePaths: [...issuePaths],
         entryIds: [...new Set([...pathEntryIds.values()].flat())],
         ...(typedFaults ? { errors: typedFaults } : {}),
-        ...(unlinkable.length > 0 || checks.length > 0 ? { detail: { ...(unlinkable.length > 0 ? { paths: unlinkable } : {}), ...(checks.length > 0 ? { checks } : {}) } } : {}),
+        ...(unlinkable.length > 0 || checks.length > 0 ? { checks: [...checks, ...unlinkable] } : {}),
       });
     };
     return {

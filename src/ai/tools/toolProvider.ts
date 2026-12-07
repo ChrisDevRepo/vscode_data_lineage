@@ -424,12 +424,12 @@ class ToolHandler implements ToolServices {
       // The ids a call may send ride the rejection as a check's facts (`engine.scopeNeighborIds`, the one owner), for the feedback levels.
       const acceptedIds = (path: string) => {
         const { ids: neighbors, omitted } = cappedAcceptedIds(engine.scopeNeighborIds());
-        return neighbors.length > 0 ? { path, available_routes: neighbors, ...(omitted > 0 ? { routes_omitted: omitted } : {}) } : undefined;
+        return neighbors.length > 0 ? { path, accepts: neighbors, ...(omitted > 0 ? { omitted } : {}) } : undefined;
       };
       if (!parsed.ok) {
         // The call never reaches the id check, so the type fault carries the ids for its example.
         const check = acceptedIds('ids.0');
-        return this.logAndReturn('lineage_get_neighbor_columns', check ? { ...parsed.error, detail: [check] } : parsed.error, input);
+        return this.logAndReturn('lineage_get_neighbor_columns', check ? { ...parsed.error, detail: { checks: [check] } } : parsed.error, input);
       }
 
       const model = this.requireModel();
@@ -448,7 +448,8 @@ class ToolHandler implements ToolServices {
         return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({
           code: REJECTION_CODES.outOfScopeOrNotNeighbor,
           faults: invalidAt.map(index => ({ code: REJECTION_CODES.outOfScopeOrNotNeighbor, path: ['ids', index], typed: false })),
-          detail: { invalid_ids: invalidIds, checks: [acceptedIds(`ids.${invalidAt[0]}`)].flatMap(check => check ?? []) },
+          detail: { invalid_ids: invalidIds },
+          checks: [acceptedIds(`ids.${invalidAt[0]}`)].flatMap(check => check ?? []),
         }), input);
       }
 

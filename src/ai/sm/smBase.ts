@@ -34,7 +34,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, jsonPointer, makeRejection, routeText, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
+import { combineToolRejections, jsonPointer, makeRejection, routeText, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -111,8 +111,8 @@ const HELD_CARRIED_FIELDS = ['prune_neighbors', 'questions', 'column_flow'] as c
  * The rejection of a start check on `field`: its row's text alone, with the `variant`, `facts` and
  * `detail` it states.
  */
-const startFault = <C extends IssueCode>(code: C, field: string, { detail, ...fault }: { variant?: VariantOf<C>; facts?: TextFault['facts']; detail?: unknown } = {}): ToolRejection =>
-  makeRejection({ fault: { code, path: [field], facts: {}, ...fault, typed: false }, reasonGroup: 'plain', detail });
+const startFault = <C extends IssueCode>(code: C, field: string, { detail, checks, ...fault }: { variant?: VariantOf<C>; facts?: TextFault['facts']; detail?: unknown; checks?: readonly CheckFact[] } = {}): ToolRejection =>
+  makeRejection({ fault: { code, path: [field], facts: {}, ...fault, typed: false }, reasonGroup: 'plain', detail, checks });
 
 type HeldDraftAuthorization = {
   readonly failed: readonly string[];
@@ -553,10 +553,28 @@ export class NavigationEngine {
   private validateFindingColumnFlow(tracer: ColumnTracer, focusId: string, entries: ReadonlyArray<{ readonly index: number; readonly entry: ColumnFlowEntry }>) {
     const mixedSides = this.mixedColumnSides();
     const callerTargets = this.getCurrentTasks().flatMap(task => task.callerContext && task.nodeId && this.validFunctionCallerContext(task.nodeId, task.callerContext) ? [{ node: task.callerContext.node, col: task.callerContext.col }] : []);
-    const finding = { column_flow: entries.map(item => item.entry) };
     const callIndexes = entries.map(item => item.index);
-    const validated = tracer.validateColumnFlow(focusId, finding, this.nodeMap, this.model, this.store ?? null, this.log, this.removedSet, this.columnTraceDirection(), this.incomingColumnRefs(mixedSides ? 'upstream' : undefined), this.currentReturnTargets(), callerTargets, mixedSides ? this.incomingColumnRefs('downstream') : [], this.columnRoots(), this.columnContributorIds(focusId), callIndexes);
-    return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes, callIndexes)] };
+    const check = (flow: ColumnFlowEntry[]) => {
+      const finding = { column_flow: flow };
+      const validated = tracer.validateColumnFlow(focusId, finding, this.nodeMap, this.model, this.store ?? null, this.log, this.removedSet, this.columnTraceDirection(), this.incomingColumnRefs(mixedSides ? 'upstream' : undefined), this.currentReturnTargets(), callerTargets, mixedSides ? this.incomingColumnRefs('downstream') : [], this.columnRoots(), this.columnContributorIds(focusId), callIndexes);
+      return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes, callIndexes)] };
+    };
+    const flow = entries.map(item => item.entry);
+    const validated = check(flow);
+    // Feedback 3's example is kept only where the same check, run again with it applied, no longer faults that path.
+    const clears = (route: InvalidRoute): boolean => {
+      const [, at, ...field] = route.example!.path.split('.');
+      const local = callIndexes.indexOf(Number(at));
+      if (local < 0 || field.length === 0) return false;
+      const repaired = structuredClone(flow);
+      let target: Record<string, unknown> = repaired[local] as unknown as Record<string, unknown>;
+      for (const [index, key] of field.entries()) {
+        if (index === field.length - 1) target[key] = structuredClone(route.example!.value);
+        else target = (target[key] ??= /^\d+$/.test(field[index + 1]!) ? [] : {}) as Record<string, unknown>;
+      }
+      return !check(repaired).invalidRoutes.some(other => other.path === route.path);
+    };
+    return { ...validated, invalidRoutes: validated.invalidRoutes.map(route => (route.example && !clears(route) ? (({ example: _dropped, ...rest }) => rest)(route) : route)) };
   }
 
   /**
@@ -634,7 +652,7 @@ export class NavigationEngine {
     const focusNeighbors = this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : [];
     const prunable = focusNeighbors.filter(id => this.neighborCapabilities(focusId, id).can_prune);
     for (const target of pruneTargets.filter(({ resolved }) => !resolved)) {
-      invalidRoutes.push(routeFault({ kind: 'prune_absent', id: target.raw, path: target.path, available_routes: prunable }));
+      invalidRoutes.push(routeFault({ kind: 'prune_absent', id: target.raw, path: target.path, accepts: prunable }));
     }
     for (const target of pruneTargets) {
       if (!target.resolved || target.resolved === focusId || !columnEndpoints.has(target.resolved)) continue;
@@ -650,12 +668,12 @@ export class NavigationEngine {
       const nid = resolveModelNodeId(q.nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? q.nodeId;
       const path = `questions.${q.index}.nodeId`;
       if (!focusNeighborIds.has(nid)) {
-        invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, available_routes: availableRoutes }));
+        invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, accepts: availableRoutes }));
         continue;
       }
       if (this.visited.has(nid) || this.removedSet.has(nid)) {
         const closed = this.removedSet.has(nid) ? 'pruned' : 'visited';
-        invalidRoutes.push(routeFault({ kind: 'question_closed', id: nid, path, facts: { closed }, available_routes: availableRoutes }));
+        invalidRoutes.push(routeFault({ kind: 'question_closed', id: nid, path, facts: { closed }, accepts: availableRoutes }));
         continue;
       }
       if (pruneNeighborIds.has(nid)) {
@@ -675,7 +693,7 @@ export class NavigationEngine {
             kind: 'bad_caller_context',
             id: focusId,
             path: `questions.${q.index}.caller_context`,
-            ...(activeOutputs.length > 0 ? { actual_columns: activeOutputs } : {}),
+            ...(activeOutputs.length > 0 ? { columns: activeOutputs } : {}),
           }));
           continue;
         }
@@ -1872,7 +1890,7 @@ export class NavigationEngine {
         this.log('debug', `[AI] [CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
         return startFault(REJECTION_CODES.unknownColumns, 'targetColumns', {
           facts: { origin: originNode.id, columns: declaredNames.length },
-          detail: declaredNames.length > 0 ? [{ id: originNode.id, path: 'targetColumns', actual_columns: declaredNames }] : undefined,
+          checks: declaredNames.length > 0 ? [{ path: 'targetColumns', object: originNode.id, columns: declaredNames }] : undefined,
         });
       }
       this.log('debug', `[Admit] guard=ct_target_columns phase=init focus=${originNode.id} active=${resolved.length} — tracing [${resolved.join(', ')}]`);

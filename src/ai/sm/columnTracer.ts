@@ -287,7 +287,7 @@ export class ColumnTracer {
     const identifierKey = (id: string): string => schemaKey(id, model.identifierCaseSensitive);
     const invalidRoutes: InvalidRoute[] = [];
     const stagedEdges: ColumnEdge[] = [];
-    const columnsOf = (node: LineageNode) => (node.type !== 'procedure' ? { actual_columns: (getNodeColumns(node.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {});
+    const columnsOf = (node: LineageNode) => (node.type !== 'procedure' ? { columns: (getNodeColumns(node.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {});
 
     const columnFlow = finding.column_flow ?? [];
     const callIndex = (entryIndex: number): number => callIndexes?.[entryIndex] ?? entryIndex;
@@ -313,10 +313,10 @@ export class ColumnTracer {
       { node: edge.from_node, col: edge.from_col },
       { node: edge.to_node, col: edge.to_col },
     ]);
-    const anchors = new Set((incomingRefs ?? committedRefs).map(ref => endpointKey(ref.node, ref.col)));
-    if (incomingRefs === undefined && committedRefs.length === 0) {
-      for (const col of this.aspect.active_columns) anchors.add(endpointKey(focusId, col));
-    }
+    const anchorRefs = incomingRefs === undefined && committedRefs.length === 0
+      ? this.aspect.active_columns.map(col => ({ node: focusId, col }))
+      : incomingRefs ?? committedRefs;
+    const anchors = new Set(anchorRefs.map(ref => endpointKey(ref.node, ref.col)));
 
     for (let entryIndex = 0; entryIndex < columnFlow.length; entryIndex++) {
       const entry = columnFlow[entryIndex];
@@ -518,6 +518,14 @@ export class ColumnTracer {
     // Only a direct link must attach; an indirect fact rides on its entry.
     const detachedIn = (edges: ColumnEdge[], closure: ColumnAttachment): ColumnEdge[] =>
       edges.filter(edge => !isIndirectOnly(edge.transforms) && !closure.attaches(edge));
+    // The entry field a link attaches through: a tracked column of the focus is the entry's out_col; one of another object is the
+    // destination of an upstream link (writes_to) and the source of a downstream one. The caller keeps it only where it clears the fault.
+    const attachExample = (entryIndex: number, ref: { node: string; col: string } | undefined): InvalidRoute['example'] => {
+      if (!ref) return undefined;
+      const entry = `column_flow.${callIndex(entryIndex)}`;
+      if (identifierKey(ref.node) === identifierKey(focusId)) return { path: `${entry}.out_col`, value: ref.col };
+      return traceDirection === 'downstream' ? { path: `${entry}.upstream_columns.0`, value: { node: ref.node, col: ref.col } } : { path: `${entry}.writes_to`, value: { node: ref.node, col: ref.col } };
+    };
     const rejectDetached = (entryIndex: number, detached: ColumnEdge[]): void => {
       invalidRoutes.push(routeFault({
         kind: 'untracked_out_col',
@@ -525,6 +533,7 @@ export class ColumnTracer {
         path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
         variant: detached.length > 0 ? 'detached' : 'disconnected',
         accepts: [...this.aspect.active_columns],
+        ...(attachExample(entryIndex, anchorRefs[0]) ? { example: attachExample(entryIndex, anchorRefs[0]) } : {}),
       }));
     };
 

@@ -649,14 +649,15 @@ export interface InvalidRoute {
     /** Exact submit_findings field path that must be corrected. */
     path?: string;
     /** Complete catalog column names of this object, never tracked subsets or input unions. */
-    actual_columns?: string[];
+    columns?: string[];
     /**
-     * The ids the check accepts at `path`: the neighbours the focus may still question
-     * (`question_not_neighbor`, `question_closed`) or prune (`prune_absent`).
+     * The values the check accepts: at `path`, the neighbours the focus may still question
+     * (`question_not_neighbor`, `question_closed`) or prune (`prune_absent`); at the entry's
+     * `out_col` (its row's `acceptsAt`), the hop's Active columns.
      */
-    available_routes?: string[];
-    /** The columns the check accepts at the entry's `out_col`: the hop's Active columns. */
     accepts?: string[];
+    /** Feedback 3's example: a value at `path` (dotted) that the re-run check accepts there, a tracked endpoint the link attaches to. */
+    example?: { path: string; value: unknown };
     /** Entries the call's `column_flow` held, for a failure at one of its entries. */
     listed?: number;
 }
