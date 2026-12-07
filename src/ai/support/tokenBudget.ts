@@ -87,7 +87,7 @@ export interface TurnTokenBudget {
  * Discovery scope budget check, fired per scope-expanding catalog request and run BEFORE the
  * catalog handler; on overflow the caller returns the structured rejection instead (no truncation,
  * the whole request is refused). In discovery an oversized `lineage_get_scope_bundle` never reaches
- * the model: `detectOverBudget` makes it a reroute terminal, the turn leaves discovery for
+ * the model: its `reroute` control makes it a reroute terminal, the turn leaves discovery for
  * SM entry and the consent gate opens there; a follow-up on a presented result gets it as a
  * correction instead (refused, not rerouted). The caller counts the request's DDL tokens
  * (`countTokens` in `tokenCount.ts`), so the check and the request's own token figure share one

@@ -32,9 +32,9 @@ import { type SerializedFilterState } from '../../engine/projectStore';
 import { countShownNodes } from '../../engine/shared/modelFilters';
 import { getAllowedLmToolNames, activeModeOf, type LmStage } from '../tools/toolPolicy';
 import type { z } from 'zod';
-import { ToolRegistry, type ToolCallContext } from '../tools/registry';
+import { ToolRegistry, toolResult, type ToolCallContext, type ToolResult } from '../tools/registry';
 import { TOOL_DEFS, type ToolName } from '../tools/toolDefs';
-import { readToolError, isConsentGateRejection, makeRejection, NoProjectLoadedError } from '../support/toolErrorEnvelope';
+import { isConsentGateRejection, makeRejection, NoProjectLoadedError } from '../support/toolErrorEnvelope';
 import { type TurnTokenBudget } from '../support/tokenBudget';
 import { buildLiveRun, type StoredRunReader } from '../session/runStore';
 import { appliedBookmarkNodeIds, presentRunRecall, presentScreenState } from './screenStatePresenter';
@@ -153,9 +153,10 @@ class ToolHandler implements ToolServices {
     return g;
   }
 
-  public logAndReturn(toolName: ToolName, data: object, input?: unknown): string {
+  public logAndReturn(toolName: ToolName, data: object, input?: unknown): ToolResult {
     const sess = this.getSession();
-    const json = JSON.stringify(data);
+    const result = toolResult(data);
+    const { text: json, rejection } = result;
     const chars = json.length;
     const preview = trunc(sanitizeForLog(json), LOG_TRUNC_JSON);
 
@@ -166,7 +167,6 @@ class ToolHandler implements ToolServices {
 
     // The hop log is the chat turn's record.
     sess.hopLog.push({ tool: toolName, input: input, output: data, timestamp: new Date().toISOString() });
-    const rejection = readToolError(data);
     if (rejection) {
       const hintPart = rejection.hint ? ` hint=${trunc(sanitizeForLog(rejection.hint), LOG_TRUNC_REJECTION)}` : '';
       const paths = rejection.issuePaths ?? [];
@@ -179,7 +179,7 @@ class ToolHandler implements ToolServices {
     } else {
       this.logger.debug(`${toolName} → ${chars} chars: ${preview}`);
     }
-    return json;
+    return result;
   }
 
   public buildActiveFilter(sess: AiSession): SerializedFilterState | null {
@@ -318,13 +318,15 @@ class ToolHandler implements ToolServices {
     sess.storeDiscoveryScope({ roundId: sess.currentRoundId, origin: scope.origin, direction, nodeIds, edges });
   }
 
-  public getScopeBundle(input: unknown) {
+  public getScopeBundle(input: unknown): ToolResult {
     const parsed = parseToolInput(GetScopeBundleInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
     const sess = this.getSession();
     const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, this.deriveLmStage(sess).kind === 'completed', sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
     this.storeScopeWhenDiscovering(sess, bundle, (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional');
-    return this.logAndReturn('lineage_get_scope_bundle', bundle, input);
+    const result = this.logAndReturn('lineage_get_scope_bundle', bundle, input);
+    // An over-budget scope is too large to answer inline: a discovery turn walks it hop by hop.
+    return result.rejection?.code === REJECTION_CODES.overDiscoveryBudget ? { ...result, control: { kind: 'reroute' } } : result;
   }
 
   public startExploration(input: unknown, servedSchema: z.ZodType) {
@@ -418,10 +420,7 @@ class ToolHandler implements ToolServices {
 
 }
 
-/** Provider-neutral JSON text returned by every canonical lineage tool. */
-type LineageToolOutput = string;
-
-type ToolExecutor = (input: unknown, context?: ToolCallContext) => LineageToolOutput | Promise<LineageToolOutput>;
+type ToolExecutor = (input: unknown, context?: ToolCallContext) => ToolResult | Promise<ToolResult>;
 
 /**
  * The schema the model was served for a call of `name`; a dispatch without one is a runtime
@@ -451,7 +450,7 @@ export function buildAiToolRegistry(
   outputChannel: LogChannel,
   getPanel: () => ResultPanel | undefined,
   host: { getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisConfig: () => AnalysisHostConfig; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
-): ToolRegistry<LineageToolOutput> {
+): ToolRegistry {
   const handler = new ToolHandler(getSession, outputChannel, getPanel, host.analysisConfig, host.getStoredRun, host.model, host.signal, host.budget, host.authorName, host.turn);
 
   const dispatch = {
@@ -471,14 +470,14 @@ export function buildAiToolRegistry(
     lineage_create_graph_preview: (input) => handler.createGraphPreview(input),
   } satisfies Record<ToolName, ToolExecutor>;
 
-  const registry = new ToolRegistry<LineageToolOutput>();
+  const registry = new ToolRegistry();
   let effectQueue: Promise<void> = Promise.resolve();
   for (const def of TOOL_DEFS) {
     const execute = dispatch[def.name];
     registry.register({
       ...def,
       execute: async (input: unknown, context?: ToolCallContext) => {
-        const invoke = async (): Promise<LineageToolOutput> => {
+        const invoke = async (): Promise<ToolResult> => {
           host.signal?.throwIfAborted();
           const result = await execute(input, context);
           host.signal?.throwIfAborted();

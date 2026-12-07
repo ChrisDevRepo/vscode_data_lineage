@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolAttemptObservation } from './toolAttempt';
 import type { AiSession } from '../session/session';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { OVER_DISCOVERY_BUDGET_HINT, readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
+import type { ToolRejection } from '../support/toolErrorEnvelope';
 
 /** The captured walk used to seed the SM-offer pill / `lineage_start_exploration`. */
 interface DiscoveryWalk {
@@ -17,12 +17,6 @@ interface DiscoveryWalk {
 
 const OBJECT_DETAIL_TOOL = 'lineage_get_object_detail';
 
-/**
- * The one tool whose over-budget rejection means "this scope is too large to answer inline": an
- * oversized *scope* request is a neighbourhood that must be walked hop by hop.
- */
-const SCOPE_BUNDLE_TOOL = 'lineage_get_scope_bundle';
-
 const NodeCountsView = z.object({ nodes: z.number() }).loose();
 
 /**
@@ -31,7 +25,6 @@ const NodeCountsView = z.object({ nodes: z.number() }).loose();
  */
 const OverBudgetResultView = z.object({
   code: z.literal(REJECTION_CODES.overDiscoveryBudget),
-  hint: z.string().optional(),
   detail: z.object({
     counts: NodeCountsView.optional(),
     scope_proposal: z.object({ origin: z.string().trim().min(1) }).loose().optional(),
@@ -55,15 +48,7 @@ export function captureDiscoveryWalkFromObservations(
   const inspected: string[] = [];
   for (const observation of observations) {
     if (observation.toolName !== OBJECT_DETAIL_TOOL) continue;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(observation.result);
-    } catch {
-      onMalformed?.(observation.toolName, observation.callId);
-      continue;
-    }
-    if (readToolError(raw)) continue;
-    const view = ObjectDetailIdView.safeParse(raw);
+    const view = ObjectDetailIdView.safeParse(observation.data);
     if (!view.success) {
       onMalformed?.(observation.toolName, observation.callId);
       continue;
@@ -75,29 +60,22 @@ export function captureDiscoveryWalkFromObservations(
   return { walkCount: distinct.size, origin: inspected[0], answer };
 }
 
-/** Whether a tool's rejection means "scope too large to answer inline, reroute to SM": the over-budget code, by its code alone, whatever its detail carries. */
-export function detectOverBudget(toolName: string, rejection: ToolRejection): boolean {
-  return toolName === SCOPE_BUNDLE_TOOL && rejection.code === REJECTION_CODES.overDiscoveryBudget;
-}
-
 /** A parsed `over_discovery_budget` rejection from any catalog tool; drives the user notice. */
 interface OverBudgetNotice {
   /** Tool whose result carried the rejection envelope. */
   readonly toolName: string;
   /** Projected node count from the envelope, when the emitting guard provided one. */
   readonly nodes: number | null;
-  /** The envelope's AI-facing hint, or the shipped default when omitted. */
-  readonly hint: string;
 }
 
 /**
- * Reads an `over_discovery_budget` rejection from any tool. Unlike {@link detectOverBudget} it is
- * tool-agnostic: it reads the rejection of whichever tool carried it. `null` for anything else.
+ * Reads an `over_discovery_budget` rejection from any tool: the rejection of whichever tool carried
+ * it. `null` for anything else.
  */
 function readOverBudgetNotice(toolName: string, rejection: ToolRejection): OverBudgetNotice | null {
   const view = OverBudgetResultView.safeParse(rejection);
   if (!view.success) return null;
-  return { toolName, nodes: view.data.detail?.counts?.nodes ?? null, hint: view.data.hint?.trim() || OVER_DISCOVERY_BUDGET_HINT };
+  return { toolName, nodes: view.data.detail?.counts?.nodes ?? null };
 }
 
 /**
@@ -106,15 +84,15 @@ function readOverBudgetNotice(toolName: string, rejection: ToolRejection): OverB
  * whenever the model does not mention it; it is recoverable, so it renders inline with the answer
  * rather than claiming the turn's error presentation.
  *
- * Outside a follow-up, {@link SCOPE_BUNDLE_TOOL} is excluded: an oversized scope there is the
- * mechanical reroute into the consent-gated exploration path ({@link detectOverBudget})
- * and the approval gate that opens next is the signal; a notice would announce an inline answer the
- * turn will not give. A follow-up refuses the scope without a reroute, so its notice is queued.
+ * A result a phase honored as a control (the scope bundle's `reroute` in discovery: the mechanical
+ * reroute into the consent-gated exploration path, whose approval gate is the signal) is no error and
+ * queues no notice, which would announce an inline answer the turn will not give. A follow-up
+ * refuses the scope without a reroute, so its notice is queued.
  *
- * @param followUp - The turn is a follow-up on a presented result.
+ * @param isError - The result ended the call as a rejection.
  */
-export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, followUp: boolean, toolName: string, rejection: ToolRejection | null): void {
-  if (toolName === SCOPE_BUNDLE_TOOL && !followUp) return;
+export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, toolName: string, isError: boolean, rejection: ToolRejection | null): void {
+  if (!isError) return;
   const notice = rejection && readOverBudgetNotice(toolName, rejection);
   if (!notice) return;
   const scope = notice.nodes !== null && notice.nodes > 0 ? ` (${notice.nodes} projected nodes)` : '';

@@ -3,10 +3,12 @@
  * surface and authoritative list of the AI tool catalog: the host builds one, binds each entry's
  * `execute` to its handler and serves its tools to the agent loop, so no
  * parallel array can drift. VS Code-free and Map-backed, so it is unit-testable and usable from a
- * model transport or a LangGraph node; generic over the result `O`.
+ * model transport or a LangGraph node.
  */
 import type { z } from 'zod';
 import type { ModelToolDefinition } from '../model/modelPort';
+import type { PendingGate } from '../session/sessionPhase';
+import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
  * The VS Code-free registry shape for a tool. Canonical entries come from the richer `ToolContract`
@@ -46,33 +48,56 @@ export interface ToolCallContext {
   readonly servedSchema?: z.ZodType;
 }
 
-/** A registered tool: a {@link ToolDefinition} plus its bound handler; `O` is the result type. */
-export interface RegisteredTool<O = unknown> extends ToolDefinition {
+/** What a call decided beyond its text, declared by the tool that owns the decision. */
+export type ToolControl =
+  | { readonly kind: 'gate'; readonly gate: PendingGate }
+  | { readonly kind: 'reroute' }
+  | { readonly kind: 'refusal'; readonly text: string };
+
+/** The result of one dispatch: the text the model is served and what the tool meant by it. */
+export interface ToolResult {
+  /** The JSON text served to the model. */
+  readonly text: string;
+  /** The value `text` serializes. */
+  readonly data: object;
+  /** The rejection `data` is; a gate, reroute and refusal are rejection-shaped too. */
+  readonly rejection: ToolRejection | null;
+  /** The decision a gate, reroute or refusal result carries; the turn's phase honors it or reads the rejection. */
+  readonly control?: ToolControl;
+}
+
+/** The result serving `data`: its JSON text and the rejection it is, if any. */
+export function toolResult(data: object, control?: ToolControl): ToolResult {
+  return { text: JSON.stringify(data), data, rejection: readToolError(data), ...(control ? { control } : {}) };
+}
+
+/** A registered tool: a {@link ToolDefinition} plus its bound handler. */
+export interface RegisteredTool extends ToolDefinition {
   /**
    * Runs the tool with the raw, model-supplied input unchanged, so handler boundary validation and
    * policy guards stay authoritative and the registry adds no second validation path.
    */
-  execute(input: unknown, context?: ToolCallContext): O | Promise<O>;
+  execute(input: unknown, context?: ToolCallContext): ToolResult | Promise<ToolResult>;
 }
 
 /** Provider-neutral tool dispatch + lookup surface. */
-export interface IToolRegistry<O = unknown> {
+export interface IToolRegistry {
   /** Registers a tool; throws on a duplicate name (drift/typo guard). */
-  register(tool: RegisteredTool<O>): void;
+  register(tool: RegisteredTool): void;
   /** Dispatches `name` with the raw input and returns the handler's result; throws if unknown. */
-  invoke(name: string, input: unknown, callId?: string, context?: ToolCallContext): O | Promise<O>;
+  invoke(name: string, input: unknown, callId?: string, context?: ToolCallContext): ToolResult | Promise<ToolResult>;
   /** All registered tools, in registration order. */
-  getTools(): readonly RegisteredTool<O>[];
-  get(name: string): RegisteredTool<O> | undefined;
+  getTools(): readonly RegisteredTool[];
+  get(name: string): RegisteredTool | undefined;
   has(name: string): boolean;
 }
 
 /** Map-backed {@link IToolRegistry}. */
-export class ToolRegistry<O = unknown> implements IToolRegistry<O> {
-  private readonly tools = new Map<string, RegisteredTool<O>>();
+export class ToolRegistry implements IToolRegistry {
+  private readonly tools = new Map<string, RegisteredTool>();
 
   /** {@inheritDoc IToolRegistry.register} */
-  public register(tool: RegisteredTool<O>): void {
+  public register(tool: RegisteredTool): void {
     if (this.tools.has(tool.name)) {
       throw new Error(`ToolRegistry: duplicate tool registration for "${tool.name}"`);
     }
@@ -80,19 +105,19 @@ export class ToolRegistry<O = unknown> implements IToolRegistry<O> {
   }
 
   /** {@inheritDoc IToolRegistry.invoke} */
-  public invoke(name: string, input: unknown, _callId?: string, context?: ToolCallContext): O | Promise<O> {
+  public invoke(name: string, input: unknown, _callId?: string, context?: ToolCallContext): ToolResult | Promise<ToolResult> {
     const tool = this.tools.get(name);
     if (!tool) throw new Error(`ToolRegistry: no tool registered under "${name}"`);
     return tool.execute(input, context);
   }
 
   /** {@inheritDoc IToolRegistry.getTools} */
-  public getTools(): readonly RegisteredTool<O>[] {
+  public getTools(): readonly RegisteredTool[] {
     return [...this.tools.values()];
   }
 
   /** {@inheritDoc IToolRegistry.get} */
-  public get(name: string): RegisteredTool<O> | undefined {
+  public get(name: string): RegisteredTool | undefined {
     return this.tools.get(name);
   }
 
@@ -109,7 +134,7 @@ export class ToolRegistry<O = unknown> implements IToolRegistry<O> {
  * are filtered, so a phase-disallowed name fails as an unknown tool; the single dispatch surface is
  * preserved and `register` is disabled because the view is immutable.
  */
-export function filterRegistry<O>(reg: IToolRegistry<O>, allowed: ReadonlySet<string>): IToolRegistry<O> {
+export function filterRegistry(reg: IToolRegistry, allowed: ReadonlySet<string>): IToolRegistry {
   const ensure = (name: string): void => {
     if (!allowed.has(name)) throw new Error(`ToolRegistry: no tool registered under "${name}"`);
   };
@@ -123,10 +148,10 @@ export function filterRegistry<O>(reg: IToolRegistry<O>, allowed: ReadonlySet<st
 }
 
 /** Returns a read-only registry view with provider schemas replaced for selected visible tools. */
-export function overrideRegistrySchemas<O>(
-  reg: IToolRegistry<O>,
+export function overrideRegistrySchemas(
+  reg: IToolRegistry,
   overrides: ReadonlyMap<string, z.ZodType>,
-): IToolRegistry<O> {
+): IToolRegistry {
   return resolveRegistrySchemas(
     reg,
     new Map([...overrides].map(([name, schema]) => [name, () => schema])),
@@ -138,11 +163,11 @@ export function overrideRegistrySchemas<O>(
  * the projection seam for runtime facts resolved immediately before one model generation. Dispatch
  * stays delegated to the unchanged backing registry.
  */
-export function resolveRegistrySchemas<O>(
-  reg: IToolRegistry<O>,
+export function resolveRegistrySchemas(
+  reg: IToolRegistry,
   resolvers: ReadonlyMap<string, () => z.ZodType>,
-): IToolRegistry<O> {
-  const projected = (tool: RegisteredTool<O>): RegisteredTool<O> => {
+): IToolRegistry {
+  const projected = (tool: RegisteredTool): RegisteredTool => {
     const resolve = resolvers.get(tool.name);
     if (!resolve) return tool;
     return {
@@ -163,7 +188,7 @@ export function resolveRegistrySchemas<O>(
 }
 
 /** The registry's tools as the model port takes them: name, selection guidance (the name when none) and input schema. */
-export function modelToolDefinitions(registry: IToolRegistry<unknown>): ModelToolDefinition[] {
+export function modelToolDefinitions(registry: IToolRegistry): ModelToolDefinition[] {
   return registry.getTools().map((tool) => ({
     name: tool.name,
     description: tool.modelDescription || tool.name,

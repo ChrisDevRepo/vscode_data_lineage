@@ -44,6 +44,7 @@ import { normalizePresentResultNodeIds, resolveModelNodeId } from '../../support
 import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { isRecord } from '../../../utils/isRecord';
+import type { ToolResult } from '../registry';
 import { type ToolServices, getModelNodeMap } from './toolServices';
 import type { ResultGraph, PresentationArtifact } from '../../session/types';
 import type { SmState } from '../../sm/navigationSnapshotSchema';
@@ -348,13 +349,13 @@ function faultFields(faults: readonly Pick<ToolRejection, 'issuePaths'>[]): Set<
 const REPAIRABLE_FIELDS: readonly PresentResultRepairField[] = [...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS];
 
 /** Builds and persists the final lineage presentation for the active turn. */
-export async function executePresentResult(input: unknown, s: ToolServices): Promise<string> {
+export async function executePresentResult(input: unknown, s: ToolServices): Promise<ToolResult> {
   const sess = s.getSession();
   const rawInput = input;
   sess.beginPresentResultAttempt();
   const model = s.requireModel();
 
-  const reject = (rejection: ToolRejection): string => {
+  const reject = (rejection: ToolRejection): ToolResult => {
     return s.logAndReturn('lineage_present_result', rejection, rawInput);
   };
 
@@ -551,7 +552,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     ...(violation.checks ? { checks: [...violation.checks] } : {}),
   }));
   /** A fault found after the graph edits joins the call's id faults in one rejection. */
-  const rejectWithCallFaults = (...found: ToolRejection[]): string => {
+  const rejectWithCallFaults = (...found: ToolRejection[]): ToolResult => {
     const faults = [...found, ...callFaults(presentInput, s, sess, presentResultStage, false), ...graphEditFaults()];
     oweFailedFields(faults);
     return reject(combineToolRejections(faults));

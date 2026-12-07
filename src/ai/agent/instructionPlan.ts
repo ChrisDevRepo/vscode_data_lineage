@@ -23,6 +23,7 @@ import {
   overrideRegistrySchemas,
   resolveRegistrySchemas,
   type IToolRegistry,
+  type ToolControl,
 } from '../tools/registry';
 import { getAllowedLmToolNames, getStepEndingLmToolNames, type LmStage } from '../tools/toolPolicy';
 import {
@@ -110,13 +111,11 @@ type StructuredPlanDraft<T> = Omit<GenerateStructuredInput<T>, 'phase' | 'instru
 interface ConversePlanInput {
   readonly messages: ModelMessage[];
   readonly system?: string;
-  readonly registry: IToolRegistry<string>;
+  readonly registry: IToolRegistry;
   readonly sink: TurnEventSink;
   readonly signal?: AbortSignal;
-  readonly detectGate?: (toolName: string, rejection: ToolRejection) => unknown | null;
+  readonly controls?: readonly ToolControl['kind'][];
   readonly isPhaseComplete?: () => boolean;
-  readonly detectReroute?: (toolName: string, rejection: ToolRejection) => boolean;
-  readonly detectRefusal?: (toolName: string, rejection: ToolRejection) => string | null;
   readonly toolChoice?: ModelToolChoice;
   readonly requiredTerminalTool?: string;
   /** The tools whose accepted call ends the stage's step, from the tool policy. */
@@ -131,7 +130,7 @@ interface ConversePlanInput {
 export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionContext' | 'stepEndingTools'> & {
   readonly kind: 'converse';
   readonly stage: LmStage;
-  readonly registry: IToolRegistry<string>;
+  readonly registry: IToolRegistry;
   readonly facts?: InstructionPlanFacts;
   /** Phase-derived provider schema replacements; dispatch still uses the canonical registry. */
   readonly toolSchemaOverrides?: ReadonlyMap<string, z.ZodType>;
@@ -266,7 +265,7 @@ type ServedRegistryDraft = Pick<ConversePlanDraft,
  * The registry a stage serves: its policy tools, each with the schema variant the stage binds (the
  * live resolvers read at each provider step). The one source of the served tool set and schemas.
  */
-function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry<string> {
+function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry {
   const {
     stage,
     registry: sourceRegistry,

@@ -13,7 +13,6 @@ import type { IToolRegistry } from '../tools/registry';
 import type { TurnEventSink, TurnStatusPhase } from '../runtime/turnEventSink';
 import type { AiSession } from '../session/session';
 import type { ClassificationValue } from '../session/classification';
-import { PendingGateSchema } from '../session/sessionPhase';
 import { NavigationEngine } from '../sm/smBase';
 import { activeModeOf, type LmStage } from '../tools/toolPolicy';
 import {
@@ -36,14 +35,14 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
 import { toEngineLog } from '../support/engineLog';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { renderRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { renderRejection } from '../support/toolErrorEnvelope';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { buildNodeMap } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { selectInitialAgentStage } from './entryRouting';
-import { captureDiscoveryWalkFromObservations, detectOverBudget, queueDiscoveryBudgetNotice } from './discoveryCapture';
+import { captureDiscoveryWalkFromObservations, queueDiscoveryBudgetNotice } from './discoveryCapture';
 import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
 import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
 import { getModelNodeMap } from '../tools/handlers/toolServices';
@@ -201,7 +200,7 @@ export interface AgentGraphDeps {
   /** Provider-neutral model port for structured output, streaming, and tool calls. */
   readonly model: ModelPort;
   /** Text-adapted full registry; graph nodes filter it by phase. */
-  readonly registry: IToolRegistry<string>;
+  readonly registry: IToolRegistry;
   /** Turn event sink owned by the host runtime. */
   readonly sink: TurnEventSink;
   /** Cooperative cancellation signal from the host bridge. */
@@ -507,7 +506,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       signal: deps.signal,
       ...draft,
       onToolResult: (toolName, input, isError, rejection) => {
-        queueDiscoveryBudgetNotice(deps.getSession(), draft.stage.kind === 'completed', toolName, rejection);
+        queueDiscoveryBudgetNotice(deps.getSession(), toolName, isError, rejection);
         phaseHook?.(toolName, input, isError, rejection);
       },
     });
@@ -714,15 +713,14 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       facts: { templateKeys: discoveryInstruction.templateKeys, memorySections: [...discoveryInstruction.memorySections, 'conversation_history'] },
       messages,
       system: discoveryInstruction.system,
-      detectGate: detectGateFromRejection,
-      detectReroute: detectOverBudget,
+      controls: ['gate', 'reroute'],
       proseGate: 'buffer-until-tool',
     };
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'discover', draft, ['Discovery']);
     if (attempt.terminal) return attempt.terminal;
     const { result: res, nextAttempt } = attempt;
     if (res.stop === 'gate') {
-      return { gate: PendingGateSchema.parse(res.gate), toolAttempt: null, phase: 'gate' };
+      return { gate: res.gate, toolAttempt: null, phase: 'gate' };
     }
     if (res.stop === 'reroute') return { executionTrigger: 'discovery_budget', toolAttempt: null, phase: 'sm_entry' };
     if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'discover' };
@@ -731,7 +729,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const sess = deps.getSession();
     const walk = captureDiscoveryWalkFromObservations(nextAttempt.observations, res.text, (toolName, callId) =>
       deps.logger?.debug(`[AI] [Discovery] malformed canonical output tool=${toolName} callId=${trunc(sanitizeForLog(callId), 64)} — skipped for walk capture`));
-    sess.settleDiscoveryTurn(state.prompt, res.text, walk, nextAttempt.observations.length > 0, nextAttempt.observations);
+    sess.settleDiscoveryTurn(state.prompt, res.text, walk, nextAttempt.observations.length > 0);
     const assistantMessage = res.text
       ? [modelAssistantMessage(res.text)]
       : [];
@@ -766,8 +764,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin),
         sink: deps.sink,
         signal: deps.signal,
-        detectGate: detectGateFromRejection,
-        detectRefusal: detectRefusalFromRejection,
+        controls: ['gate', 'refusal'],
         proseGate: 'buffer-until-tool',
         // The budget reroute promises one approval card: a text-only reply is repaired toward it.
         ...(requiredTerminalTool ? { requiredTerminalTool } : {}),
@@ -779,7 +776,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       return { ...fail(res.turnStop), toolAttempt: nextAttempt };
     }
     if (res.stop === 'gate') {
-      return { gate: PendingGateSchema.parse(res.gate), toolAttempt: null, phase: 'gate' };
+      return { gate: res.gate, toolAttempt: null, phase: 'gate' };
     }
     if (res.stop === 'refused') return refusedTerminal(res.refusal);
     const stopped = attemptStop(nextAttempt, 'Exploration entry');
@@ -859,8 +856,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       system: buildGateRefineSystemPrompt(getCtx(state)),
       sink: deps.sink,
       signal: deps.signal,
-      detectGate: detectGateFromRejection,
-      detectRefusal: detectRefusalFromRejection,
+      controls: ['gate', 'refusal'],
       proseGate: 'buffer-until-tool',
     }), priorAttempt));
 
@@ -872,7 +868,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }
     if (res.stop === 'gate') {
       return {
-        gate: PendingGateSchema.parse(res.gate),
+        gate: res.gate,
         gateDecision: null,
         toolAttempt: null,
         phase: 'gate',
@@ -1214,14 +1210,13 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       facts: { memorySections: ['conversation_history'] },
       messages,
       system: buildHostStageSystemPrompt('completed', getCtx(state)),
-      detectGate: detectGateFromRejection,
-      detectRefusal: detectRefusalFromRejection,
+      controls: ['gate', 'refusal'],
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
       proseGate: 'buffer-until-tool',
     }, ['Follow-up', () => sess.presentResultRepairDraft.clear()]);
     if (attempt.terminal) return attempt.terminal;
     const { result: res, nextAttempt } = attempt;
-    if (res.stop === 'gate') return { gate: PendingGateSchema.parse(res.gate), toolAttempt: null, phase: 'gate' };
+    if (res.stop === 'gate') return { gate: res.gate, toolAttempt: null, phase: 'gate' };
     if (res.stop === 'refused') return refusedTerminal(res.refusal);
     if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'follow_up' };
     if (res.stop !== 'final' && res.stop !== 'phase_complete') {
@@ -1456,22 +1451,6 @@ function routeAfterSynthesis(state: AgentStateType): string {
     ? AGENT_NODES.synthesis
     : END;
 }
-
-/**
- * The consent gate a `lineage_start_exploration` result paused on, or `null` when it did not.
- *
- * @internal
- */
-export function detectGateFromRejection(toolName: string, rejection: ToolRejection): unknown | null {
-  if (toolName !== 'lineage_start_exploration' || rejection.code !== REJECTION_CODES.actionRequired) return null;
-  const gate = PendingGateSchema.safeParse(rejection.detail);
-  return gate.success ? gate.data : null;
-}
-
-function detectRefusalFromRejection(toolName: string, rejection: ToolRejection): string | null {
-  return toolName === 'lineage_start_exploration' && rejection.code === REJECTION_CODES.overActiveScopeBudget ? rejection.reason : null;
-}
-
 
 /**
  * Wraps the synthesis completion envelope for the model-facing message as a bannered, delimited,

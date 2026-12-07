@@ -21,6 +21,7 @@ import {
   evaluateParallelStartRule,
   resolveCanonicalQuestion,
 } from '../../interaction/rules/startExplorationRules';
+import type { ToolResult } from '../registry';
 import type { ToolServices } from './toolServices';
 import { composeDiscoverySummaryText } from './discoverySummary';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
@@ -36,7 +37,7 @@ const engineLevels = (levels: number | 'all'): number | 'all' => (levels === WHO
  * @param servedSchema - The schema the model was served for this call (fresh, refine or
  *   completed); the input is parsed against it and a rejection names its fields.
  */
-export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema: z.ZodType): Promise<string> {
+export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema: z.ZodType): Promise<ToolResult> {
   const loggedInput = redactMissionBriefForLog(input);
   const sess = s.getSession();
   const m = s.requireModel();
@@ -172,10 +173,11 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const refusal = checkScopeAdmission(s.budget, scopeMeasure);
   if (refusal) {
     s.logger.debug(`[ScopeBudget] refused limit=${refusal.limit} origin=${engine.currentOrigin ?? data.origin} nodes=${scopeMeasure.nodes} rounds=${scopeMeasure.rounds} columns=${scopeMeasure.columns}`);
-    return s.logAndReturn('lineage_start_exploration', makeRejection({
+    const rejection = makeRejection({
       fault: { code: REJECTION_CODES.overActiveScopeBudget, variant: isRefining ? 'refine' : 'fresh', facts: refusal, typed: false },
       detail: { limit: refusal.limit, nodes: scopeMeasure.nodes, rounds: scopeMeasure.rounds, columns: scopeMeasure.columns },
-    }), loggedInput);
+    });
+    return { ...s.logAndReturn('lineage_start_exploration', rejection, loggedInput), control: { kind: 'refusal', text: rejection.reason } };
   }
 
   const nextProposal = {
@@ -225,10 +227,11 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
       detail,
       proposalRevision,
     });
-    return s.logAndReturn('lineage_start_exploration', makeRejection({
+    const result = s.logAndReturn('lineage_start_exploration', makeRejection({
       fault: { code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange, detail: gate.detail }, typed: false },
       detail: gate,
     }), loggedInput);
+    return { ...result, control: { kind: 'gate', gate } };
   }
 
   const hopResult = engine.getHopContext();

@@ -57,7 +57,7 @@ export interface AgentRuntimeDeps {
   /** Provider-neutral model port for structured output, streaming, and tool calls. */
   readonly model: ModelPort;
   /** Text-adapted full registry; graph nodes filter it by phase. */
-  readonly registry: IToolRegistry<string>;
+  readonly registry: IToolRegistry;
   readonly sink: TurnEventSink;
   /** Abort signal cancelling this turn; re-checked before every graph invoke. */
   readonly signal?: AbortSignal;

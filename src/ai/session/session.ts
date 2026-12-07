@@ -16,8 +16,7 @@ import type { HopLogEntry, NavigationInitParams, ScopeSummary, SmResult } from '
 import type { SessionPhase, PendingGate } from '../session/sessionPhase';
 import { ClassificationSchema, type ClassificationValue } from '../session/classification';
 import { RepairDraftStore } from '../support/repairDraftStore';
-import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
-import { parseJson } from '../support/inputNormalization';
+import type { ToolRejection } from '../support/toolErrorEnvelope';
 import { sanitizeForLog, trunc } from '../../utils/log';
 import type { PresentResultInput, PresentResultRepairAuthorization } from '../tools/presentResult';
 import type { LmStage } from '../tools/toolPolicy';
@@ -75,16 +74,16 @@ const MAX_DISCOVERY_TRANSCRIPT_TURNS = 20;
 export interface DiscoveryEvidenceObservation {
   /** Name of the graph-owned tool that produced the result. */
   readonly toolName: string;
-  /** Serialized JSON result text accepted as evidence. */
-  readonly result: string;
+  /** The result value accepted as evidence. */
+  readonly data: object;
 }
 
-/** Bounded accepted discovery evidence kept for cross-turn grounding, parsed JSON as-is. */
+/** Bounded accepted discovery evidence kept for cross-turn grounding, the result value as-is. */
 interface RetainedDiscoveryEvidence {
   /** Name of the graph-owned tool that produced the result. */
   readonly toolName: string;
-  /** Parsed JSON result accepted as evidence. */
-  readonly result: unknown;
+  /** The result value accepted as evidence. */
+  readonly result: object;
 }
 
 /** One canonical user/final-assistant exchange retained in the bounded discovery transcript. */
@@ -419,13 +418,8 @@ export class AiSession {
     answer: string,
     detailWalk: { readonly origin: string; readonly walkCount: number } | null,
     readCatalog: boolean,
-    observations: readonly DiscoveryEvidenceObservation[] = [],
   ): void {
-    const readObservation = observations.some((observation) => {
-      const parsed = parseJson(observation.result);
-      return parsed !== undefined && !readToolError(parsed);
-    });
-    const scope = readObservation && this.discoveryScopeArtifact?.roundId === this.currentRoundId ? this.discoveryScopeArtifact : null;
+    const scope = readCatalog && this.discoveryScopeArtifact?.roundId === this.currentRoundId ? this.discoveryScopeArtifact : null;
     const walk = scope && scope.nodeIds.length >= 2
       ? { origin: scope.origin, walkCount: scope.nodeIds.length }
       : detailWalk;
@@ -459,7 +453,7 @@ export class AiSession {
 
   /**
    * Appends canonical conversation text and accepted discovery evidence. Provider-native tool calls
-   * and `tool` messages are never retained; evidence is accepted only as valid JSON from a
+   * and `tool` messages are never retained; evidence is the result value of a
    * successful graph-owned observation. The oldest evidence and transcript turns are evicted first
    * on their count bounds; every eviction or drop is normalize-with-log via `debugLog` when
    * supplied. No token bound applies: a history too large for the model is the provider's error.
@@ -504,20 +498,7 @@ export class AiSession {
         debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=missing_tool_name`);
         continue;
       }
-      const result = parseJson(observation.result);
-      if (result === undefined) {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=unparseable`);
-        continue;
-      }
-      if (result === null || typeof result !== 'object') {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=not_an_object`);
-        continue;
-      }
-      if (readToolError(result)) {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=error_envelope`);
-        continue;
-      }
-      this.discoveryEvidence.push({ toolName: observation.toolName, result });
+      this.discoveryEvidence.push({ toolName: observation.toolName, result: observation.data });
       while (this.discoveryEvidence.length > MAX_DISCOVERY_EVIDENCE_OBSERVATIONS) {
         const evicted = this.discoveryEvidence.shift();
         debugLog?.(`[AI] [Discovery] oldest evidence observation evicted — tool=${evicted ? trunc(sanitizeForLog(evicted.toolName), 64) : '(unknown)'} remaining=${this.discoveryEvidence.length}`);

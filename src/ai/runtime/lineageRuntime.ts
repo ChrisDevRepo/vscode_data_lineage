@@ -11,7 +11,6 @@ import type { TurnEventSink } from './turnEventSink';
 import type { GateDecision } from '../agent/state';
 import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
 import type { TurnOutcome } from '../core/agentCore';
-import { readToolErrorText, isConsentGateRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { describeTurnStop } from '../support/text';
 
@@ -58,7 +57,7 @@ export interface LineageRuntimeDeps {
     model: ModelPort,
     signal: AbortSignal | undefined,
     turn: { readonly turnId: string; readonly requestId: string },
-  ) => IToolRegistry<string>;
+  ) => IToolRegistry;
   readonly logger?: Logger;
   /** Optional per-turn model-step cap forwarded to the agent runtime. */
   readonly maxRounds?: number;
@@ -263,9 +262,9 @@ interface RegistryInstrumentation {
 }
 
 function instrumentRegistry(
-  registry: IToolRegistry<string>,
+  registry: IToolRegistry,
   instrumentation: RegistryInstrumentation,
-): IToolRegistry<string> {
+): IToolRegistry {
   return {
     register: (tool) => registry.register(tool),
     getTools: () => registry.getTools(),
@@ -285,12 +284,12 @@ function instrumentRegistry(
       };
       try {
         const result = await registry.invoke(name, payload, callId, context);
-        const rejection = readToolErrorText(result);
+        const { rejection } = result;
         const issuePaths = rejection?.issuePaths ?? [];
         void instrumentation.writer.write({
           ...base,
           status: rejection
-            ? (isConsentGateRejection(rejection.code) ? 'gate' : 'rejected')
+            ? (result.control?.kind === 'gate' ? 'gate' : 'rejected')
             : 'accepted',
           ...(rejection ? { rejectionCode: rejection.code } : {}),
           ...(issuePaths.length > 0 ? { issuePaths } : {}),

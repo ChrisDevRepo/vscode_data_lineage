@@ -14,6 +14,7 @@ import type { ModelPort } from '../../model/modelPort';
 import type { TurnTokenBudget } from '../../support/tokenBudget';
 import type { ExtensionToWebviewMsg } from '../../../engine/shared/bridgeContract';
 import type { ToolName } from '../toolDefs';
+import type { ToolResult } from '../registry';
 import type { PreviewDelivery } from '../../support/chatAnswer';
 
 /** The one webview message a tool handler may hand to the host for delivery. */
@@ -47,7 +48,7 @@ export interface ToolServices {
   /** Returns the loaded graphology graph, or throws the standard no-model error. */
   requireGraph(): Graph;
   /** Logs the tool call to the hop log and channel, then returns the result (standard path). */
-  logAndReturn(toolName: ToolName, data: object, input?: unknown): string;
+  logAndReturn(toolName: ToolName, data: object, input?: unknown): ToolResult;
   /** Materializes the session's partial filter into a fully-defaulted one for the engine. */
   buildActiveFilter(sess: AiSession): SerializedFilterState | null;
 }

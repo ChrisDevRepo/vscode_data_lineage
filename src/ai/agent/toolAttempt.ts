@@ -42,12 +42,9 @@ import type {
   ModelToolChoice,
 } from '../model/modelPort';
 import {
-  buildNoProjectLoadedError,
-  buildToolExecutionError,
   NoProjectLoadedError,
   issueCodes,
   makeRejection,
-  readToolErrorText,
   renderFaults,
   renderRejection,
   isServedField,
@@ -63,7 +60,8 @@ import {
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { sensitiveTraceReason } from '../providers/traceSecurity';
-import { modelToolDefinitions, type IToolRegistry } from '../tools/registry';
+import { modelToolDefinitions, toolResult, type IToolRegistry, type ToolControl, type ToolResult } from '../tools/registry';
+import type { PendingGate } from '../session/sessionPhase';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
 import { classifyRejectionCode } from '../tools/toolProvider';
 import { isRecord } from '../../utils/isRecord';
@@ -146,7 +144,7 @@ interface ToolAttemptRejection {
 
 type ToolOutcomeIdentity = Pick<GeneratedToolCall, 'callId' | 'toolName'>;
 type ToolOutcomeData =
-  | { readonly status: 'executed'; readonly detail: { readonly result: string; readonly observe: boolean; readonly acceptedCallKey?: string; readonly input?: unknown } }
+  | { readonly status: 'executed'; readonly detail: { readonly result: string; readonly data: object; readonly observe: boolean; readonly acceptedCallKey?: string; readonly input?: unknown } }
   | {
     readonly status: 'rejected';
     readonly code: string;
@@ -186,6 +184,8 @@ export interface ToolAttemptObservation {
   readonly toolName: string;
   /** The canonical registry result, whole. */
   readonly result: string;
+  /** The value `result` serializes. */
+  readonly data: object;
   /** The accepted call's own input, exactly as the provider sent it. */
   readonly input: unknown;
   /** Private identity used to reuse an equivalent accepted read without dispatching it again. */
@@ -233,7 +233,7 @@ interface ToolAttemptBody {
   readonly messages: readonly ModelMessage[];
   readonly text: string;
   /** Consent payload when a successful call opened a gate. */
-  readonly gate?: unknown;
+  readonly gate?: PendingGate;
   /** The user's refusal text when a successful call ended the request at admission. */
   readonly refusal?: string;
 }
@@ -257,7 +257,7 @@ interface ToolGenerationAttemptInput {
   /** Phase system instruction, kept separate where the provider supports it. */
   readonly system?: string;
   /** Canonical authorized registry view for this phase. */
-  readonly registry: IToolRegistry<string>;
+  readonly registry: IToolRegistry;
   /** Turn stream used for status and permitted prose. */
   readonly sink: TurnEventSink;
   /** Host cancellation propagated to the provider call. */
@@ -268,12 +268,8 @@ interface ToolGenerationAttemptInput {
   readonly instructionContext?: InstructionContext;
   readonly priorObservations?: readonly ToolAttemptObservation[];
   readonly priorState?: ToolPhaseAttemptState;
-  /** Recognizes a rejection-shaped registry result that opens consent. */
-  readonly detectGate?: (toolName: string, rejection: ToolRejection) => unknown | null;
-  /** Recognizes a rejection-shaped registry result that changes graph route. */
-  readonly detectReroute?: (toolName: string, rejection: ToolRejection) => boolean;
-  /** Recognizes a rejection-shaped registry result that refuses the request; returns the user's text. */
-  readonly detectRefusal?: (toolName: string, rejection: ToolRejection) => string | null;
+  /** The decisions a result's {@link ToolResult.control} may take in this phase; any other control result is its rejection. */
+  readonly controls?: readonly ToolControl['kind'][];
   /** Reads authoritative session state after dispatch to detect completion. */
   readonly isPhaseComplete?: () => boolean;
   readonly toolChoice?: ModelToolChoice;
@@ -515,14 +511,14 @@ function feedbackStep(
  * served schema refuses ({@link owedFields}; a nudged tool is a registered one); a schema that
  * refuses none (its refinement owes them) names its fields as a whole.
  */
-function nudgeFields(registry: IToolRegistry<string>, tool: string): string {
+function nudgeFields(registry: IToolRegistry, tool: string): string {
   const schema = registry.get(tool)!.inputSchema;
   const owed = owedFields(() => schema);
   return owed.length > 0 ? owed.map(field => jsonPointer([field])).join(', ') : 'every field of its schema';
 }
 
 /** The names of the tools the step offers. */
-function offeredToolNames(registry: IToolRegistry<string>): string[] {
+function offeredToolNames(registry: IToolRegistry): string[] {
   return registry.getTools().map(tool => tool.name);
 }
 
@@ -626,6 +622,7 @@ function recordToolOutcome(
         callId: outcome.callId,
         toolName: outcome.toolName,
         result: outcome.detail.result,
+        data: outcome.detail.data,
         input: outcome.detail.input,
         ...(outcome.detail.acceptedCallKey ? { acceptedCallKey: outcome.detail.acceptedCallKey } : {}),
       });
@@ -697,36 +694,28 @@ function rejectionPathsForLog(paths: readonly string[] | undefined): string {
   return paths.slice(0, 16).map(path => safeLogIdentifier(path, 'path')).join(',');
 }
 
-interface DispatchOutcome {
-  readonly resultText: string;
-  readonly cancelled: boolean;
-}
-
 /**
  * Invokes one registry tool. The one place an exception a tool raises is caught: a cancellation
- * ends the attempt, a closed project is its own typed rejection, any other exception is a
- * {@link buildToolExecutionError} rejection (a backend fault) with a secret-safe diagnostic logged.
+ * ends the attempt (`null`), a closed project is its own typed rejection, any other exception is a
+ * `tool_execution_error` rejection (a backend fault) with a secret-safe diagnostic logged.
  */
 async function dispatchRegistryTool(
   input: ToolGenerationAttemptInput,
   call: Extract<GeneratedToolCall, { valid: true }>,
   servedSchema: z.ZodType | undefined,
-): Promise<DispatchOutcome> {
+): Promise<ToolResult | null> {
   try {
-    const resultText = await input.registry.invoke(call.toolName, call.input, call.callId, { servedSchema });
-    return { resultText, cancelled: false };
+    return await input.registry.invoke(call.toolName, call.input, call.callId, { servedSchema });
   } catch (error) {
-    if (isCancellationOutcome(error, input.signal)) {
-      return { resultText: '', cancelled: true };
-    }
+    if (isCancellationOutcome(error, input.signal)) return null;
     if (error instanceof NoProjectLoadedError) {
       input.debugLog?.(`[AI] tool-no-project tool=${call.toolName} callId=${safeCallId(call.callId)}`);
-      return { resultText: buildNoProjectLoadedError(), cancelled: false };
+      return toolResult(makeRejection({ fault: { code: REJECTION_CODES.noProjectLoaded } }));
     }
     const diagnostic = sanitizeProviderErrorDiagnostic(error, input.phase);
     input.errorLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} class=${diagnostic.name}`);
     input.debugLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} callId=${safeCallId(call.callId)} ${formatProviderErrorDiagnostic(diagnostic)}`);
-    return { resultText: buildToolExecutionError(), cancelled: false };
+    return toolResult(makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError } }));
   }
 }
 
@@ -884,7 +873,7 @@ interface ToolCallDispatchLoopResult {
   readonly rejections: ToolAttemptRejection[];
   /** One `ToolMessage` per call, in the order of {@link ToolCallDispatchLoopInput.toolCalls}. */
   readonly toolMessages: ModelMessage[];
-  readonly gate: unknown | null;
+  readonly gate: PendingGate | null;
   readonly reroute: boolean;
   readonly refusal: string | null;
   readonly phaseComplete: boolean;
@@ -913,7 +902,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
   const observations: ToolAttemptObservation[] = [];
   const rejections: ToolAttemptRejection[] = [];
   const toolMessages: ModelMessage[] = [];
-  let gate: unknown | null = null;
+  let gate: PendingGate | null = null;
   let reroute = false;
   let refusal: string | null = null;
   let phaseComplete = false;
@@ -1017,7 +1006,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
         continue;
       }
       input.onToolResult?.(call.toolName, call.input, false, null);
-      const outcome = recordToolOutcome(feedbackCall, { status: 'executed', detail: { result: reused.result, observe: false } }, calls, observations, rejections);
+      const outcome = recordToolOutcome(feedbackCall, { status: 'executed', detail: { result: reused.result, data: reused.data, observe: false } }, calls, observations, rejections);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       input.debugLog?.(`[AI] tool-result-reused phase=${safeLogIdentifier(input.phase, 'unknown')} tool=${safeLogIdentifier(call.toolName, 'unknown')} callId=${safeCallId(call.callId)}`);
       continue;
@@ -1025,17 +1014,13 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     const progressLabel = definition ? definition.progressLabel : `Running ${call.toolName}…`;
     if (progressLabel) input.sink.status('tool', progressLabel);
     const invoked = await dispatchRegistryTool(input, call, servedSchema);
-    if (invoked.cancelled) {
+    if (!invoked) {
       cancelled = true;
       break;
     }
-    const { resultText } = invoked;
-
-    const resultEnvelope = readToolErrorText(resultText);
-    const detectedGate = resultEnvelope ? input.detectGate?.(call.toolName, resultEnvelope) ?? null : null;
-    const detectedReroute = resultEnvelope ? input.detectReroute?.(call.toolName, resultEnvelope) ?? false : false;
-    const detectedRefusal = resultEnvelope ? input.detectRefusal?.(call.toolName, resultEnvelope) ?? null : null;
-    const controlSuccess = detectedGate !== null || detectedReroute || detectedRefusal !== null;
+    const { text: resultText, data: resultData, rejection: resultEnvelope } = invoked;
+    const control = invoked.control && input.controls?.includes(invoked.control.kind) ? invoked.control : undefined;
+    const controlSuccess = control !== undefined;
     const resultRejection = controlSuccess ? null : resultEnvelope;
     const isError = resultRejection !== null;
     const terminalSuccess = !isError && (
@@ -1058,6 +1043,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
           status: 'executed',
           detail: {
             result: resultText,
+            data: resultData,
             observe,
             input: call.input,
             ...(observe && reusableKey ? { acceptedCallKey: reusableKey } : {}),
@@ -1075,9 +1061,9 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       }
     }
 
-    if (detectedGate !== null) gate = detectedGate;
-    if (detectedReroute) reroute = true;
-    if (detectedRefusal !== null) refusal = detectedRefusal;
+    if (control?.kind === 'gate') gate = control.gate;
+    if (control?.kind === 'reroute') reroute = true;
+    if (control?.kind === 'refusal') refusal = control.text;
     if (terminalSuccess) phaseComplete = true;
     if (!isError && (controlSuccess || terminalSuccess)) {
       closedBy = { callId: call.callId, toolName: call.toolName, accepted: true };
@@ -1095,7 +1081,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
  * batch may be partly answered and the turn ends without another send).
  *
  * @param model - Request-scoped model port; must record exactly one provider call.
- * @param input - Turn context: message history, registry, tool choice, phase/gate detectors.
+ * @param input - Turn context: message history, registry, tool choice, phase controls.
  * @throws When the model port records more or fewer than one provider call for this attempt.
  */
 async function executeToolGenerationAttempt(

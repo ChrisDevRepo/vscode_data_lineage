@@ -48,12 +48,12 @@ describe('tool handler info-log redaction', () => {
     const { session, services, lines } = completedWorld();
     session.resultGraph = { nodeIds: ['dbo.O'], edges: [], source: 'blackboard', originNodeId: 'dbo.O' };
     (services as { deliverPreview: unknown }).deliverPreview = vi.fn().mockResolvedValue('delivered');
-    const result = JSON.parse(await executePresentResult({
+    const { data: result } = await executePresentResult({
       name: 'Confidential payroll view', title: 'Payroll heading secret', summary: 'Origin only.',
       intro: null, closing: null, layout_direction: null, prune_node_ids: [], add_node_ids: [], notes: [],
       sections: [{ index: null, label: 'Origin', node_ids: ['dbo.O'], text: 'The origin view.' }],
       highlight_groups: [{ index: null, label: 'Origin', color: 'target', node_ids: ['dbo.O'] }],
-    }, services));
+    }, services);
     expect(result).toMatchObject({ success: true });
     const info = lines.info.join('\n');
     expect(info).toContain('nodes=1');

@@ -100,7 +100,7 @@ const PREVIEW_HINT = 'Add each to ids or remove it; keep each node in one sectio
 const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "", "schemas": ["<schema>"]}.';
 
 /** The fallback hint of a discovery read over its budget, served where the rejection carries none. */
-export const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
+const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
 const OVER_BUDGET = 'Scope exceeds the discovery budget.';
 
 /** The wordings of the model-port and ring rows several rows share. */
@@ -882,16 +882,6 @@ const RejectionShape = z.object({
 }).strict();
 
 /**
- * Write-side builder for the one tool-execution failure envelope both LM lanes record when a
- * handler throws; the run ends on it. Owning it here keeps the graph-owned dispatch result
- * provider-neutral.
- * @returns Generic JSON rejection safe to project into graph attempt state.
- */
-export function buildToolExecutionError(): string {
-  return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError } }));
-}
-
-/**
  * Thrown by a tool host's `requireModel`/`requireGraph` when no model/graph is loaded: the panel
  * closed mid-turn and cleared them (`panelProvider.ts`'s `onDidDispose`, the one site that nulls
  * them), or an external read tool ran with no project opened. One class and one code, not a guess
@@ -908,14 +898,6 @@ export class NoProjectLoadedError extends Error {
 }
 
 /**
- * Rejection for a tool call dispatched with no project loaded.
- * @returns JSON rejection carrying {@link REJECTION_CODES.noProjectLoaded} and the stable hint.
- */
-export function buildNoProjectLoadedError(): string {
-  return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.noProjectLoaded } }));
-}
-
-/**
  * Reader: the typed {@link ToolRejection} a tool result carries, or `null` when the payload is not
  * a refusal. Recognizes exactly one shape — the {@link makeRejection} shape every emit site uses.
  *
@@ -927,11 +909,6 @@ export function readToolError(data: unknown): ToolRejection | null {
   if (!parsed.success) return null;
   const { detail, ...rest } = parsed.data;
   return { ...rest, ...(detail !== undefined ? { detail } : {}) };
-}
-
-/** Reader over a tool result's text: the rejection it carries, or `null` for any other text, including unparseable JSON. */
-export function readToolErrorText(resultText: string): ToolRejection | null {
-  return readToolError(parseJson(resultText));
 }
 
 /** Longest one dotted-path segment: an identifier, or an index. */

@@ -2,9 +2,12 @@
 import { z } from 'zod';
 import {
   ToolRegistry,
+  toolResult,
   type IToolRegistry,
   type RegisteredTool,
+  type ToolControl,
 } from '../../src/ai/tools/registry';
+import type { PendingGate } from '../../src/ai/session/sessionPhase';
 import { TurnEventSink, type TurnEvent } from '../../src/ai/runtime/turnEventSink';
 import type {
   CompleteTextInput,
@@ -160,16 +163,26 @@ export interface RecordedInvocation {
   readonly input: unknown;
 }
 
-/** Declarative registry entry: a fixed result string, or one derived from the dispatched input. */
+/** Declarative registry entry: a fixed result value, or one derived from the dispatched input. */
 export interface ScriptedTool {
   readonly name: string;
-  /** Canonical JSON result text the handler returns, or a function of the dispatched input. */
-  readonly result: string | ((input: unknown) => string);
+  /** The value the handler returns (served as its JSON text), or a function of the dispatched input. */
+  readonly data: object | ((input: unknown) => object);
+  /** The gate, reroute or refusal the result carries, as the tool that owns it declares it. */
+  readonly control?: ToolControl;
   readonly progressLabel?: string;
-  readonly effect?: RegisteredTool<string>['effect'];
+  readonly effect?: RegisteredTool['effect'];
   /** Thrown instead of returning, to exercise the dispatcher's failure envelope. */
   readonly thrown?: unknown;
 }
+
+const GATE: PendingGate = { gate: 'confirm_sm_start', classes: [], nodeIds: [], detail: 'review revision 1', proposalRevision: 1 };
+
+/** A `lineage_start_exploration` result pausing at the consent gate of revision 1, as the tool declares it. */
+export const GATE_TOOL = {
+  data: { code: 'action_required', reason: GATE.detail, detail: GATE },
+  control: { kind: 'gate', gate: GATE },
+} satisfies Pick<ScriptedTool, 'data' | 'control'>;
 
 /**
  * Builds a real {@link ToolRegistry} whose handlers are scripted and whose dispatches are recorded.
@@ -181,22 +194,22 @@ export interface ScriptedTool {
  * @returns The registry plus the live ordered dispatch log.
  */
 export function scriptedRegistry(tools: readonly ScriptedTool[]): {
-  registry: IToolRegistry<string>;
+  registry: IToolRegistry;
   invocations: RecordedInvocation[];
 } {
-  const registry = new ToolRegistry<string>();
+  const registry = new ToolRegistry();
   const invocations: RecordedInvocation[] = [];
   for (const tool of tools) {
-    const registered: RegisteredTool<string> = {
+    const registered: RegisteredTool = {
       name: tool.name,
       inputSchema: z.object({}).passthrough(),
       modelDescription: `Scripted ${tool.name}`,
       ...(tool.progressLabel ? { progressLabel: tool.progressLabel } : {}),
       ...(tool.effect ? { effect: tool.effect } : {}),
-      execute: (input: unknown): string => {
+      execute: (input: unknown) => {
         invocations.push({ toolName: tool.name, input });
         if (tool.thrown !== undefined) throw tool.thrown;
-        return typeof tool.result === 'function' ? tool.result(input) : tool.result;
+        return toolResult(typeof tool.data === 'function' ? tool.data(input) : tool.data, tool.control);
       },
     };
     registry.register(registered);

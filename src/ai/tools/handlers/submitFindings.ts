@@ -15,6 +15,7 @@ import { normalizeSubmitFindingsInput } from '../../support/inputNormalization';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import type { ColumnFlowEntry } from '../../sm/smTypes';
 import { COLUMN_TRANSFORM_DIRECTION } from '../../../engine/shared/bridgeContract';
+import type { ToolResult } from '../registry';
 import { type ToolServices, getModelNodeMap } from './toolServices';
 
 /**
@@ -106,7 +107,7 @@ export function rejectSubmitFindingsNotation(
  *   the input is parsed against it (its output is the flat {@link FlatSubmitFindings} shape) and a
  *   rejection names its fields.
  */
-export function executeSubmitFindings(input: unknown, s: ToolServices, servedSchema: z.ZodType): string {
+export function executeSubmitFindings(input: unknown, s: ToolServices, servedSchema: z.ZodType): ToolResult {
   const sess = s.getSession();
   const engine = sess.stateMachine as NavigationEngine | null;
   if (!engine) return s.logAndReturn('lineage_submit_findings', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);

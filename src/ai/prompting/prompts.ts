@@ -155,8 +155,8 @@ const CHAT_MARKDOWN_FORMAT = [
  * mechanics in `lineage_get_scope_bundle`'s `.describe()` texts.
  *
  * The `over_discovery_budget` guard is unmentioned on purpose: in discovery only
- * `lineage_get_scope_bundle` can fire it, the discovery call site always wires the mechanical
- * `detectReroute` detector (`detectOverBudget`, `agent/discoveryCapture.ts`), and graph
+ * `lineage_get_scope_bundle` can fire it, the discovery call site always honors the scope bundle's
+ * `reroute` control (`ToolResult.control`, `tools/registry.ts`), and graph
  * dispatch hands the turn to SM entry and its consent gate, so prose about that path is never
  * reachable. A follow-up's refusal is a correction, not a reroute.
  *
