@@ -504,7 +504,7 @@ function deriveEnclosingPredicates(
   return result;
 }
 
-/** Finds nodes by column name; returns each node with its matching columns. */
+/** Finds nodes by column name; returns each node with its matching columns (tables, views, functions and external tables alike: any object with stored columns). */
 export function searchColumns(
   nodes: SearchableNode[],
   query: string,
@@ -514,7 +514,6 @@ export function searchColumns(
   const lower = query.toLowerCase();
   const matches: DdlMatch[] = [];
   for (const node of nodes) {
-    if (node.type !== 'table' && node.type !== 'external') continue;
     if (!node.columns?.length) continue;
     const matching = node.columns.filter(c => c.name.toLowerCase().includes(lower));
     if (matching.length === 0) continue;
@@ -523,6 +522,26 @@ export function searchColumns(
     if (matches.length >= limit) break;
   }
   return matches;
+}
+
+/**
+ * Joins body hits and column hits into one row per node, in body-then-column order.
+ *
+ * @remarks
+ * A view or function can match on both its body and a column name; the node then keeps its body
+ * row and appends the column snippet on a new line, so the column hit stays visible and the node
+ * id stays unique for the sidebar's row keys.
+ */
+export function mergeBodyAndColumnHits<T extends { node: { id: string }; snippet: string }>(
+  bodyHits: readonly T[],
+  columnHits: readonly T[],
+): T[] {
+  const merged = new Map<string, T>();
+  for (const hit of [...bodyHits, ...columnHits]) {
+    const earlier = merged.get(hit.node.id);
+    merged.set(hit.node.id, earlier ? { ...earlier, snippet: `${earlier.snippet}\n${hit.snippet}` } : hit);
+  }
+  return [...merged.values()];
 }
 
 /**

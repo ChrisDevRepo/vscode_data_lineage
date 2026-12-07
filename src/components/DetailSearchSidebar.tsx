@@ -1,7 +1,7 @@
 import { useState, useMemo, useDeferredValue, memo } from 'react';
 import { SCRIPT_TYPES, type ObjectType, type ColumnDef } from '../engine/types';
 import { SidePanel } from './SidePanel';
-import { compileSearchRegex, scanBodyMatches, searchColumns, type BodyScanShape } from '../utils/modelSearch';
+import { compileSearchRegex, mergeBodyAndColumnHits, scanBodyMatches, searchColumns, type BodyScanShape } from '../utils/modelSearch';
 import { escapeRegexLiteral } from '../utils/sql';
 import { highlightText } from './highlight';
 
@@ -153,7 +153,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
     const literal = q.length >= 2 ? compileSearchRegex(escapeRegexLiteral(q)) : null;
     const bodyResults = literal?.ok ? scanBodyMatches(allNodes, literal.regex, SCRIPT_TYPES, BODY_ROW_SHAPE).matches : [];
     const colResults = searchColumns(allNodes, q);
-    return [...bodyResults, ...colResults];
+    return mergeBodyAndColumnHits(bodyResults, colResults);
   }, [term, allNodes]);
 
   const { visible, clustered, outOfScope } = useMemo(() => {

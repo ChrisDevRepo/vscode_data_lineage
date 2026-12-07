@@ -5,6 +5,7 @@ import {
   regexRejectHint,
   scanBodyMatches,
   SEARCH_LINE_MAX_CHARS,
+  mergeBodyAndColumnHits,
   searchCatalog,
   searchColumns,
   type SearchableNode,
@@ -83,6 +84,15 @@ const nodes: SearchableNode[] = [
     schema: 'dbo',
     type: 'view',
     bodyScript: "CREATE VIEW dbo.ActiveCustomersView AS\nSELECT CustomerID FROM Customer WHERE Status = 'Active'",
+    columns: [column('CustomerID'), column('ViewOnlyStatus', 'nvarchar(20)')],
+  },
+  {
+    id: 'dbo.fn_pendingkeys',
+    name: 'fn_PendingKeys',
+    schema: 'dbo',
+    type: 'function',
+    bodyScript: 'CREATE FUNCTION dbo.fn_PendingKeys() RETURNS TABLE AS RETURN SELECT 1 AS PendingKeyId',
+    columns: [column('PendingKeyId')],
   },
   {
     id: 'hr.employee',
@@ -282,16 +292,39 @@ describe('model search', () => {
     expect(procedures[0].snippet.split('\n').length).toBeLessThanOrEqual(2);
   });
 
-  it('searches columns while excluding non-column object types', () => {
+  it('searches stored columns of every object that has them and skips objects without', () => {
     const results = searchColumns(nodes, 'orderid');
     expect(results.map(result => result.node.id)).toEqual([
       'sales.orderheader',
       'sales.orderdetail',
     ]);
     expect(results[0].snippet).toContain('OrderID');
-    expect(results.some(result =>
-      result.node.type === 'procedure' || result.node.type === 'view')).toBe(false);
+    expect(results.some(result => result.node.type === 'procedure')).toBe(false);
     expect(searchColumns(nodes, 'I')).toEqual([]);
+  });
+
+  it('finds view and table-function columns like table columns (DEF-1242)', () => {
+    const view = searchColumns(nodes, 'viewonlystatus');
+    expect(view.map(result => result.node.id)).toEqual(['dbo.activecustomersview']);
+    expect(view[0].snippet).toBe('ViewOnlyStatus (nvarchar(20))');
+    expect(searchColumns(nodes, 'pendingkeyid').map(result => result.node.id))
+      .toEqual(['dbo.fn_pendingkeys']);
+  });
+
+  it('gives a node matching on body and column one sidebar row that keeps both hits (DEF-1242)', () => {
+    const view = nodes.find(n => n.id === 'dbo.activecustomersview')!;
+    const bodyHits = sidebarRows(nodes, 'CustomerID');
+    const columnHits = searchColumns(nodes, 'CustomerID');
+    const bothIds = bodyHits.map(h => h.node.id).filter(id => columnHits.some(c => c.node.id === id));
+    expect(bothIds, 'the view matches on body and column').toContain(view.id);
+
+    const rows = mergeBodyAndColumnHits(bodyHits, columnHits);
+    const ids = rows.map(r => r.node.id);
+    expect(new Set(ids).size, 'one row per node: React keys are node ids').toBe(ids.length);
+    const viewRow = rows.find(r => r.node.id === view.id)!;
+    expect(viewRow.snippet).toContain('SELECT CustomerID');
+    expect(viewRow.snippet).toContain('CustomerID (int)');
+    expect(ids, 'a table with only a column hit keeps its row').toContain('sales.orderheader');
   });
 
   it('includes external columns and enforces result/snippet limits', () => {
