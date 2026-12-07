@@ -82,7 +82,9 @@ function portHandleStyle(view: ColumnTraceNodeData['view'], index: number, side:
   return { top: y - HANDLE_HALF, left: (side === 'source' ? cx + dx : cx - dx) - HANDLE_HALF };
 }
 
-/** One muted, ellipsized line of class counts (`combine 2 · filter 1`); the tooltip lists each fact. */
+/**
+ * One muted, ellipsized line of class counts (`combine 2 · filter 1`); the tooltip lists each fact.
+ */
 function FactSummary({ facts, style }: { facts: readonly ColumnTraceStepFact[]; style?: CSSProperties }) {
   const text = COLUMN_TRANSFORM_CLASSES
     .map(c => ({ c, count: facts.filter(f => f.classes.includes(c)).length }))

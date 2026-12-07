@@ -1,10 +1,13 @@
+import { z } from 'zod';
 import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
 
+const SavedPickSchema = z.object({
+  model: z.string().optional(),
+  efforts: z.record(z.string(), z.string()).optional(),
+});
+
 /** What the picker saved: the picked model and the thinking level last set on each model. */
-export interface SavedPick {
-  readonly model?: string;
-  readonly efforts?: Readonly<Record<string, string>>;
-}
+export type SavedPick = z.infer<typeof SavedPickSchema>;
 
 /** The part of `vscode.Memento` the store uses. */
 export interface PickMemento {
@@ -15,7 +18,7 @@ export interface PickMemento {
 /**
  * The user's model and per-model thinking-level picks in one Memento key, like a cookie. A write
  * that fails is reported to `onError`; the next read still sees the value, as the Memento keeps it
- * in memory.
+ * in memory. A stored value of the wrong shape is reported to `onError` and read as no pick.
  */
 export class ModelPickStore {
   constructor(
@@ -26,8 +29,11 @@ export class ModelPickStore {
 
   get(): SavedPick {
     const saved = this.memento.get(this.key);
-    if (typeof saved === 'string') return { model: saved }; // the pick of a release that kept the model id alone
-    return (saved as SavedPick | undefined) ?? {};
+    if (saved === undefined) return {};
+    const parsed = SavedPickSchema.safeParse(saved);
+    if (parsed.success) return parsed.data;
+    this.onError(parsed.error);
+    return {};
   }
 
   selectModel(model: string): void {

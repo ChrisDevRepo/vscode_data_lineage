@@ -16,7 +16,9 @@ export interface LogChannel {
 /** Name of the extension's output channel, as users see it in the Output view. */
 export const OUTPUT_CHANNEL_NAME = 'Data Lineage Viz';
 
-/** Where user-visible error text sends the reader for details; follows a dash or open parenthesis. */
+/**
+ * Where user-visible error text sends the reader for details; follows a dash or open parenthesis.
+ */
 export const OUTPUT_POINTER = `see the "${OUTPUT_CHANNEL_NAME}" Output channel for details`;
 
 /** Categories that tag extension log entries. */
@@ -102,8 +104,8 @@ export class Logger {
 
   /**
    * The same logger with ` turn=<turnId> requestId=<requestId>` ending every line: the log's join
-   * key to the NDJSON trace records, which carry the same `requestId`. Both ids are generated, never
-   * user content.
+   * key to the NDJSON trace records, which carry the same `requestId`. Both ids are generated,
+   * never user content.
    */
   forTurn(turnId: string, requestId: string): Logger {
     return new Logger(this.ch, this.cat, ` turn=${turnId} requestId=${requestId}`);

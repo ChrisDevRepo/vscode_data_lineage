@@ -52,7 +52,10 @@ export function resolveNodeHighlightStyle(
   };
 }
 
-/** Border, left accent and fill of a node card: a highlight colour replaces both borders, else the schema colour marks the left edge. */
+/**
+ * Border, left accent and fill of a node card: a highlight colour replaces both borders, else the
+ * schema colour marks the left edge.
+ */
 export function cardHighlightStyle(highlighted: boolean, highlightColor: string, schemaColor: string) {
   return {
     borderColor: highlighted ? highlightColor : 'var(--ln-node-border)',

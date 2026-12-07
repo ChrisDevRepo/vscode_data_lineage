@@ -1,7 +1,7 @@
 /**
- * The thinking-level switch of the chat host: levels offered for a named provider's entry, the level
- * in use (the pick for that model, else the entry's own), the pick kept per model, and the level
- * handed to the port factory. A generic entry has no switch.
+ * The thinking-level switch of the chat host: levels offered for a named provider's entry, the
+ * level in use (the pick for that model, else the entry's own), the pick kept per model, and the
+ * level handed to the port factory. A generic entry has no switch.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { ModelPort } from '../../../src/ai/model/modelPort';

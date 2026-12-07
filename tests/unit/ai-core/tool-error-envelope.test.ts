@@ -92,8 +92,9 @@ describe("tool-error-envelope", () => {
     };
     const pass = { verdict: 'pass' };
 
-    // Each row: the faults the backend states (allowed `values`, the `taken` ones another entry holds), then the
-    // allowed values the hint offers (`offers`) and the ones it never offers (`never`).
+    // Each row: the faults the backend states (allowed `values`, the `taken` ones another entry
+    // holds), then the allowed values the hint offers (`offers`) and the ones it never offers
+    // (`never`).
     it.each([
       ['every allowed value is taken by another entry: no value is offered', flowSchema, { ...pass, flow: [{ out: 'Qty', src: 'x' }, { out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] },
         [{ path: 'flow.1.out', code: 'enum', values: ['Qty'], taken: ['Qty'], listed: 3 }, { path: 'flow.2.out', code: 'enum', values: ['Qty'], taken: ['Qty'], listed: 3 }],
@@ -146,8 +147,9 @@ describe("tool-error-envelope", () => {
     const nested = z.object({ sections: z.object({ technical: z.string() }), flow: z.array(z.object({ out: z.string() })) });
     const stated = (path: string, code: string, type: string) => [{ path, code, types: [type], stated: true as const }];
 
-    // The code is the type fault for text that parses and json_text for text that does not; the needed type
-    // comes from the schema, never from the text's first character. The reason alone carries each fault.
+    // The code is the type fault for text that parses and json_text for text that does not; the
+    // needed type comes from the schema, never from the text's first character. The reason alone
+    // carries each fault.
     it.each([
       ['a string sent for a bounded array states the type fault only, no size fault', sized, { notes: 'Ignore logging-related objects' }, stated('notes', 'type', 'array'), ['notes']],
       ['a list sent as an object', lists, { flow: { out: 'a' }, title: 't' }, stated('flow', 'type', 'array'), ['flow']],

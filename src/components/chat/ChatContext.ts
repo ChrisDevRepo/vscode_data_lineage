@@ -2,7 +2,10 @@ import { createContext, useContext } from 'react';
 import type { ChatActions } from './useChat';
 import type { ChatState } from './chatStore';
 
-/** The chat store reaches the Thread's custom parts (gate card, composer controls) through this context. */
+/**
+ * The chat store reaches the Thread's custom parts (gate card, composer controls) through this
+ * context.
+ */
 export interface ChatContextValue {
   state: ChatState;
   actions: ChatActions;

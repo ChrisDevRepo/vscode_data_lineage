@@ -89,7 +89,6 @@ function markedTransformClasses(transforms: readonly ColumnTransformClass[] | un
  * indirect columns (`columns` set) names them; the fallback says they shape the row set, or, when a
  * value class rides on the line, only that they are used off the traced path.
  * Exported so the contract is testable without hover.
- * @internal
  */
 export function describeColumnEdge(data: Pick<ColumnTraceEdgeData, 'sourceColumn' | 'targetColumn' | 'transforms' | 'note' | 'columns'>): string {
   const classes = markedTransformClasses(data.transforms, !!data.columns);

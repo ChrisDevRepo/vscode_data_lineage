@@ -8,7 +8,7 @@
  */
 
 import * as vscode from 'vscode';
-import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
+import { modelUserMessage } from '../ai/model/modelPort';
 import {
   apiKeySecretName, baseUrlFault, isNamedEntry, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseAiProviderMode, parseModelEntries, providerLabel, signInAccountOf,
   type ModelEntry, type NamedModelEntry, type NamedProviderId,
@@ -133,15 +133,10 @@ function testConnection(entry: ModelEntry, apiKey: string | undefined, signIn: M
       return undefined;
     } catch (err) {
       if (signal.aborted) return 'cancelled';
-      if (err instanceof ModelPortError) {
-        // The user sees this message in the wizard's dialog; the error line keeps it too, redacted.
-        logger.error(`Test AI model connection — provider=${laneOf(entry)} step=connection-test message="${sanitizeProviderError(err.message)}"`, err);
-        return err.code === 'provider_error' && laneOf(entry) === 'openai-compatible'
-          ? `${err.message} The test sent maxOutputTokens ${entry.maxOutputTokens} for entry "${entry.id}"; lower it in ai.models if the endpoint rejects that cap.`
-          : err.message;
-      }
-      logger.error(`Test AI model connection — provider=${laneOf(entry)} step=connection-test`, err);
-      return 'The endpoint could not be reached.';
+      // The user sees this message in the wizard's dialog; the error line keeps it too.
+      const message = sanitizeProviderError(errorMessage(err));
+      logger.error(`Test AI model connection — provider=${laneOf(entry)} step=connection-test message="${message}"`, err);
+      return message;
     }
   });
 }
@@ -369,7 +364,8 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const candidate = { ...(existing && modelChanged() ? withoutLevels : stored), id, name: state.name, ...fields };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);
     if (!entry) throw new Error(`Invalid AI model: ${invalid.flatMap((item) => item.issues).join('; ')}`);
-    // An edit keeps the saved key only for the host it was saved for; the key of another host is never sent.
+    // An edit keeps the saved key only for the host it was saved for; the key of another host is
+    // never sent.
     const key = existing ? ((existing.url ?? '') === state.url ? savedKey : undefined) : state.key;
     const failure = key === undefined && state.auth === 'api-key' ? undefined : await testConnection(entry, key, signIn, logger);
     if (failure === 'cancelled') return undefined;

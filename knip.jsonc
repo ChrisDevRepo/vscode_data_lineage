@@ -33,7 +33,12 @@
     "*.{ts,mjs}",
   ],
   // Registry source kept as shipped: its unused exports are upstream's, not ours (see vendor/SOURCE.md).
-  "ignore": ["src/components/chat/vendor/**", "!src/components/chat/vendor/components/assistant-ui/elements/markdown-text.tsx"],
+  // The owned files (markdown-text, the patched follow-up-suggestions) are checked.
+  "ignore": [
+    "src/components/chat/vendor/**",
+    "!src/components/chat/vendor/components/assistant-ui/elements/markdown-text.tsx",
+    "!src/components/chat/vendor/components/assistant-ui/elements/follow-up-suggestions.aui.tsx"
+  ],
   // Exports tagged @internal are test seams, not product API.
   "tags": ["-internal"],
   // VS Code supplies this module; @types/vscode provides the build-time API.

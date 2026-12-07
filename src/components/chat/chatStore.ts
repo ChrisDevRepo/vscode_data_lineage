@@ -26,7 +26,10 @@ export interface ChatState {
   messages: ChatMessage[];
   /** The running turn, as the host reports it; undefined when none runs. */
   turnId: string | undefined;
-  /** True once the host has sent its first `chat.state`; before it the model list is unknown, not empty. */
+  /**
+   * True once the host has sent its first `chat.state`; before it the model list is unknown, not
+   * empty.
+   */
   ready: boolean;
   /** Active AI transport (`vscode-lm` vs `api-key`). */
   provider: 'vscode-lm' | 'api-key';

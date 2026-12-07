@@ -1,4 +1,7 @@
-/** The Add / Edit AI Model wizard: the lanes, step numbering, what each lane asks, sign-in, and the saved key Edit keeps or deletes. */
+/**
+ * The Add / Edit AI Model wizard: the lanes, step numbering, what each lane asks, sign-in, and the
+ * saved key Edit keeps or deletes.
+ */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerAiModelCommands } from '../../../src/host/aiModelCommands';
 import { ModelSignIn } from '../../../src/host/modelSignIn';
@@ -126,6 +129,15 @@ describe('Add AI Model', () => {
     expect(await run('dataLineageViz.addAiModel')).toBeUndefined();
     expect(host.errors).toEqual(['User did not consent']);
     expect(host.models).toEqual([]);
+  });
+
+  it('a failed connection test shows the provider error with secrets removed, with no endpoint hint added', async () => {
+    const { run } = register();
+    host.port = { completeText: async () => { throw new Error('Request failed: Bearer abc123def456 was refused'); } };
+    host.picks = [lane('openai-compatible'), choose('apiType', 'chat-completions')];
+    host.inputs = [() => 'https://api.example.com/v1', () => 'some-model', () => 'dummy-key', keep, () => '200000', () => '32000'];
+    expect(await run('dataLineageViz.addAiModel')).toBeUndefined();
+    expect(host.errors).toEqual(['Request failed: Bearer ‹redacted› was refused']);
   });
 
   it('a model list that fails leaves the user to type the model name', async () => {

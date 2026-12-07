@@ -4,7 +4,10 @@ import { renderAiMarkdown } from './renderAiMarkdown';
 import { useMarkdownLinks } from './useMarkdownLinks';
 import { useSqlColorizing } from './useSqlColorizing';
 
-/** Host markdown as every chat surface shows it: `renderAiMarkdown`, Monaco SQL colors and the shared link handling. */
+/**
+ * Host markdown as every chat surface shows it: `renderAiMarkdown`, Monaco SQL colors and the
+ * shared link handling.
+ */
 export function ChatMarkdown({ text }: { text: string }) {
   const html = useMemo(() => renderAiMarkdown(text), [text]);
   const mdRef = useRef<HTMLDivElement | null>(null);

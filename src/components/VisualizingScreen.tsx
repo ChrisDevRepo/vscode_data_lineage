@@ -18,7 +18,10 @@ interface VisualizingScreenProps {
   /** High-level summary stats (node/edge count) shown once parsing is complete. */
   stats: string | null;
   error: string | null;
-  /** The error is transient (the host classified it so): the countdown end retries once; otherwise it returns to the start view. */
+  /**
+   * The error is transient (the host classified it so): the countdown end retries once; otherwise
+   * it returns to the start view.
+   */
   autoRetry: boolean;
   /** Callback to cancel the current loading operation and stop extraction. */
   onCancel: () => void;
@@ -84,7 +87,9 @@ function PhaseIcon({ status }: { status: PhaseStatus }) {
 }
 
 const COUNTDOWN_MS = 8000;
-/** Automatic retries per visit, for a transient error only; each can cost up to the load timeout. */
+/**
+ * Automatic retries per visit, for a transient error only; each can cost up to the load timeout.
+ */
 const AUTO_RETRY_MAX = 1;
 /** User-facing failure strings (Microsoft style: what happened, the next step, no blame). */
 const RETRY_LABEL = 'Retry';

@@ -131,7 +131,10 @@ export const ChatToExtensionMsgSchemas = [
     message: 'A refine decision needs the requested change as text.',
   }),
   z.object({ type: z.literal('chat.newChat') }),
-  /** Opens the host's guided model commands: Add AI Model, the Manage AI Models menu, or VS Code's language models editor. */
+  /**
+   * Opens the host's guided model commands: Add AI Model, the Manage AI Models menu, or VS Code's
+   * language models editor.
+   */
   z.object({ type: z.literal('chat.modelCommand'), command: z.enum(['add', 'manage', 'manage-vscode']) }),
   z.object({ type: z.literal('chat.selectModel'), modelId: ChatIdSchema }),
   z.object({ type: z.literal('chat.selectEffort'), modelId: ChatIdSchema, effort: ChatIdSchema }),

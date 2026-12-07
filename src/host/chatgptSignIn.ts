@@ -225,10 +225,28 @@ export class ChatgptSignIn {
     this.refreshing = undefined;
   }
 
-  private async load(): Promise<Stored> {
+  /**
+   * The stored session, or a new one when none is stored. An unreadable value is a coded error;
+   * only an explicit sign-in, which replaces the whole value, passes `replaceUnreadable` and logs a
+   * warning instead.
+   */
+  private async load(replaceUnreadable = false): Promise<Stored> {
     const raw = await this.secrets.get(SESSION_SECRET);
-    const parsed = raw === undefined ? undefined : StoredSchema.safeParse(JSON.parse(raw));
-    return parsed?.success ? parsed.data : { hostId: `urn:uuid:${randomUUID()}` };
+    if (raw === undefined) return { hostId: `urn:uuid:${randomUUID()}` };
+    let value: unknown;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      value = undefined; // not JSON: the schema check below rejects it like any other wrong shape
+    }
+    const parsed = StoredSchema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    if (replaceUnreadable) {
+      this.logger.warn(`ChatGPT stored sign-in is unreadable and is replaced — provider=openai step=load message="${sanitizeProviderError(parsed.error.message)}"`);
+      return { hostId: `urn:uuid:${randomUUID()}` };
+    }
+    this.logger.error('ChatGPT stored sign-in is unreadable — provider=openai step=load', parsed.error);
+    throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
   }
 
   private async save(stored: Stored): Promise<void> {
@@ -244,7 +262,7 @@ export class ChatgptSignIn {
    */
   async signIn(signal: AbortSignal): Promise<string | undefined> {
     const { stored, version } = await this.withSession(async () => ({
-      stored: await this.load(), version: this.sessionVersion,
+      stored: await this.load(true), version: this.sessionVersion,
     }));
     const verifier = base64url(randomBytes(32));
     const state = base64url(randomBytes(16));
@@ -312,8 +330,9 @@ export class ChatgptSignIn {
         this.logger.error(`ChatGPT sign-in failed — provider=openai step=sign-in message="${error.message}"`, error);
         throw error;
       }
-      this.logger.error(`ChatGPT sign-in failed — provider=openai step=sign-in message="${sanitizeProviderError(errorMessage(error))}"`, error);
-      throw new SignInError(`The ChatGPT sign-in failed: ${errorMessage(error)}`);
+      const message = sanitizeProviderError(errorMessage(error));
+      this.logger.error(`ChatGPT sign-in failed — provider=openai step=sign-in message="${message}"`, error);
+      throw new SignInError(`The ChatGPT sign-in failed: ${message}`);
     } finally {
       loopback.close();
     }

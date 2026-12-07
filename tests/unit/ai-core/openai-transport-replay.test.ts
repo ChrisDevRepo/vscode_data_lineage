@@ -14,12 +14,12 @@ import { asksStream, replyTo } from '../../harness/providerReply';
 
 /**
  * Pins the wire shape of a replayed assistant turn: a call whose streamed arguments are no JSON
- * object goes out with empty JSON-object arguments (`function.arguments` / `function_call.arguments`),
- * never the model's cut text (providers reject a history call whose arguments are no JSON) and never
- * LangChain's completed object; the rejection result carries the fault to the model. Both API types,
- * an own turn and another endpoint's turn. A streamed reply's text, whatever its chunk shape (a
- * Responses `response.output_text.delta` event), reaches `onTextDelta` and the `wire-response`
- * record the same as a Chat Completions text delta.
+ * object goes out with empty JSON-object arguments (`function.arguments` /
+ * `function_call.arguments`), never the model's cut text (providers reject a history call whose
+ * arguments are no JSON) and never LangChain's completed object; the rejection result carries the
+ * fault to the model. Both API types, an own turn and another endpoint's turn. A streamed reply's
+ * text, whatever its chunk shape (a Responses `response.output_text.delta` event), reaches
+ * `onTextDelta` and the `wire-response` record the same as a Chat Completions text delta.
  */
 const CUT = '{"sections":{"technical":"cu';
 const schema = z.object({ sections: z.object({ technical: z.string() }) });

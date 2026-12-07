@@ -24,7 +24,10 @@ export interface ModeCapabilities {
   isTraceActive: boolean;
   /** Whether Delete adds the highlighted node to the exclusion filters (plain graph only). */
   canExcludeHighlightedNode: boolean;
-  /** Whether an AI preview or saved view stands alone: its objects are fixed, so nothing is removed from it. */
+  /**
+   * Whether an AI preview or saved view stands alone: its objects are fixed, so nothing is removed
+   * from it.
+   */
   isCuratedView: boolean;
   /** Whether direct-neighbor add/prune controls are enabled for the trace. */
   canEditTraceScope: boolean;
@@ -77,7 +80,8 @@ export type RemoveAction =
  *
  * @param capabilities - The active mode's capability set.
  * @param context - Per-node facts {@link ModeCapabilities} does not carry.
- * @returns The action to perform, a refusal with a user-facing reason, or `null` in a curated view, which offers no remove at all.
+ * @returns The action to perform, a refusal with a user-facing reason, or `null` in a curated
+ *   view, which offers no remove at all.
  */
 export function resolveRemoveAction(
   capabilities: Pick<ModeCapabilities, 'canExcludeHighlightedNode' | 'canEditTraceScope' | 'isCuratedView'>,

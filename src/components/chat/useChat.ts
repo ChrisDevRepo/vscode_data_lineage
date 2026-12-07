@@ -7,7 +7,10 @@ import { chatReducer, initialChatState, type ChatState, type GateDecision } from
 /** A guided model command the view can ask the host to run. */
 type ModelCommand = Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command'];
 
-/** What a chat view does with the transcript: every action posts to the host and updates local state. */
+/**
+ * What a chat view does with the transcript: every action posts to the host and updates local
+ * state.
+ */
 export interface ChatActions {
   send: (text: string) => void;
   followup: (offerId: string) => void;

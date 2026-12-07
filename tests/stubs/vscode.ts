@@ -50,7 +50,10 @@ export const extensions = {
   },
 };
 
-/** The language-model classes `vscodeLmTransport` constructs and reads; values match the VS Code API. */
+/**
+ * The language-model classes `vscodeLmTransport` constructs and reads; values match the VS Code
+ * API.
+ */
 export enum LanguageModelChatMessageRole {
   User = 1,
   Assistant = 2,
@@ -106,7 +109,9 @@ export class LanguageModelError extends Error {
   public static NotFound(message?: string): LanguageModelError { return new LanguageModelError(message ?? '', 'NotFound'); }
 }
 
-/** `vscode.lm`: the models a test registers in `models`, filtered by the selector as the host does. */
+/**
+ * `vscode.lm`: the models a test registers in `models`, filtered by the selector as the host does.
+ */
 export const lm = {
   models: [] as Array<Record<string, unknown>>,
   changeListeners: new Set<() => void>(),

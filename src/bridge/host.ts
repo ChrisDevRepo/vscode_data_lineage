@@ -79,8 +79,8 @@ function postValidated<S extends z.ZodTypeAny>(
   const parsed = schema.safeParse(msg);
   if (!parsed.success) {
     const type = (msg as { type?: string }).type ?? '?';
-    // The reason is part of the operation: an error line carries no message, and the toast sends the
-    // reader to this line for the detail.
+    // The reason is part of the operation: an error line carries no message, and the toast sends
+    // the reader to this line for the detail.
     const issues = parsed.error.issues.map(({ path, code }) => `${path.join('.') || '(root)'}:${code}`);
     const operation = `${label}(${type}) — dropped, failed validation issues=${issues.join(', ')}`;
     if (!notifyDrop) {

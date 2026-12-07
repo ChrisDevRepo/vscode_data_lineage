@@ -192,7 +192,7 @@ describe('follow-up suggestions', () => {
       expect(postMessage).toHaveBeenCalledWith({ type: 'chat.cancel', turnId: 's:r1' });
     });
 
-    it('groups the picker by source; one heading per named provider; the VS Code groups have Manage models disabled and a Manage in VS Code row, our groups share one Manage models row at the end', async () => {
+    it('groups the picker by source; one heading per named provider; the VS Code groups have a Manage in VS Code row, our groups share one Manage models row at the end', async () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
       (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = () => undefined;
       const postMessage = vi.fn();
@@ -216,16 +216,15 @@ describe('follow-up suggestions', () => {
       expect(groups.map((group) => group.getAttribute('data-group'))).toEqual(['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key']);
       expect(groups.map((group) => group.querySelector('[cmdk-group-heading]')?.textContent)).toEqual(['GitHub Copilot', 'VS Code BYOK', 'Azure AI Foundry', 'ChatGPT', 'OpenAI', 'Anthropic', 'Other endpoints']);
       const rows = (group: Element) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].map((row) => [row.textContent, row.getAttribute('aria-disabled')]);
-      expect(rows(groups[0])).toEqual([['Auto', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
-      expect(rows(groups[1])).toEqual([['Byok', 'false'], ['Manage models…', 'true'], ['Manage in VS Code', 'false']]);
+      expect(rows(groups[0])).toEqual([['Auto', 'false'], ['Manage in VS Code', 'false']]);
+      expect(rows(groups[1])).toEqual([['Byok', 'false'], ['Manage in VS Code', 'false']]);
       expect(groups.slice(2).map(rows)).toEqual(['Dep', 'Plan', 'GPT', 'Claude', 'Mine'].map((name) => [[name, 'false']]));
-      const own = () => [...document.querySelectorAll<HTMLElement>('[cmdk-item]')].filter((item) => item.textContent === 'Manage models…' && item.getAttribute('aria-disabled') === 'false');
+      const own = () => [...document.querySelectorAll<HTMLElement>('[cmdk-item]')].filter((item) => item.textContent === 'Manage models…');
       expect(own()).toHaveLength(1);
       expect([...document.querySelectorAll('[cmdk-item]')].at(-1)).toBe(own()[0]);
 
       const row = (group: Element, text: string) => [...group.querySelectorAll<HTMLElement>('[cmdk-item]')].find((item) => item.textContent === text);
-      await act(async () => { row(groups[0], 'Manage models…')?.click(); });
-      expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'chat.modelCommand' }));
+      expect(row(groups[0], 'Manage models…')).toBeUndefined();
       await act(async () => { row(groups[0], 'Manage in VS Code')?.click(); });
       expect(postMessage).toHaveBeenLastCalledWith({ type: 'chat.modelCommand', command: 'manage-vscode' });
       await act(async () => { host?.querySelector<HTMLElement>('[data-slot="model-selector-trigger"]')?.click(); });

@@ -30,7 +30,10 @@ declare const __BUILD_TIMESTAMP__: string;
 /** globalState key of the model and thinking-level picks the user made in the chat panel. */
 const LAST_MODEL_KEY = 'dataLineageViz.ai.lastModel';
 
-/** The command each chat model action runs; `workbench.action.chat.manage` is VS Code's "Manage Language Models" editor. */
+/**
+ * The command each chat model action runs; `workbench.action.chat.manage` is VS Code's "Manage
+ * Language Models" editor.
+ */
 const MODEL_COMMAND_IDS: Record<Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command'], string> = {
   add: ADD_AI_MODEL_COMMAND,
   manage: MANAGE_AI_MODELS_COMMAND,

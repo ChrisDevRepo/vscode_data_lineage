@@ -12,7 +12,8 @@ export interface MarkdownLinkHandlers {
 /**
  * Link activation for rendered AI markdown: a link never navigates the webview. A
  * `#focus-node:<nodeId>` link calls `onFocusNode` (ignored when the view has no graph to focus), an
- * `http(s)` link goes to the host to open externally, and Space activates a focused link like a click.
+ * `http(s)` link goes to the host to open externally, and Space activates a focused link like a
+ * click.
  */
 export function useMarkdownLinks(onFocusNode?: (nodeId: string) => void): MarkdownLinkHandlers {
   const vscodeApi = useVsCode();

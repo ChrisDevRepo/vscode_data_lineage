@@ -661,7 +661,8 @@ describe('regexRejectHint', () => {
     return regexRejectHint(pattern, compiled);
   }
 
-  // Each refusal class is repaired by one edit: the hint carries the quoted token that edit adds, removes or spells.
+  // Each refusal class is repaired by one edit: the hint carries the quoted token that edit adds,
+  // removes or spells.
   it.each([
     ['an inline flag', '(?s)order', '"(?s)"'],
     ['a Python-style named group', '(?P<name>foo)', '"(?<name>...)"'],

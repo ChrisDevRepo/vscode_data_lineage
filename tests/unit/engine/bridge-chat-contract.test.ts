@@ -1,4 +1,7 @@
-/** The chat frames of the bridge contract: what the host accepts from the webview and what it may send. */
+/**
+ * The chat frames of the bridge contract: what the host accepts from the webview and what it may
+ * send.
+ */
 import { describe, expect, it } from 'vitest';
 import {
   ExtensionToWebviewMsgSchema,

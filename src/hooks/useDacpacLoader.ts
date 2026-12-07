@@ -10,7 +10,10 @@ type StatusMessage = {
   text: string;
   /** The semantic type of the message, affecting UI styling (color, icons). */
   type: 'info' | 'success' | 'warning' | 'error';
-  /** An error the host classified as transient (the server may still be starting): one automatic retry can succeed. */
+  /**
+   * An error the host classified as transient (the server may still be starting): one automatic
+   * retry can succeed.
+   */
   transient?: boolean;
 };
 

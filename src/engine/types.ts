@@ -653,12 +653,18 @@ export type CustomNodeData = {
   aiBadge?: AiBadge;
   /** AI-authored note rendered below the node. */
   aiNote?: { text: string };
-  /** AI highlight group: colour for the node border and glow, label for the title hover text and accessible name. */
+  /**
+   * AI highlight group: colour for the node border and glow, label for the title hover text and
+   * accessible name.
+   */
   aiHighlight?: AiHighlight;
   traceControls?: TraceNodeControls;
 };
 
-/** A node's AI highlight: its group's label, with the theme colour, glow and shadow of the group's role. */
+/**
+ * A node's AI highlight: its group's label, with the theme colour, glow and shadow of the group's
+ * role.
+ */
 export type AiHighlight = {
   label: string;
   color: string;
@@ -694,7 +700,10 @@ export type ColumnTraceNodeData = {
   highlighted?: boolean | 'yellow';
   /** Whether the node is de-emphasized because a different node is selected. */
   dimmed?: boolean;
-  /** AI highlight group: colour for the node border and glow, label for the title hover text and accessible name. */
+  /**
+   * AI highlight group: colour for the node border and glow, label for the title hover text and
+   * accessible name.
+   */
   aiHighlight?: AiHighlight;
   /** AI-authored badge rendered above the node. */
   aiBadge?: AiBadge;

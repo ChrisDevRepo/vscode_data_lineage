@@ -1,8 +1,8 @@
 /**
  * The chat host's model list and start model with VS Code language models: the live models the
- * picker offers with no entry sorted by name per group, the first displayed entry as the start with no saved pick
- * the saved pick winning the start while the API entries and live models stay offered,
- * a stale saved pick deleted, and the provider switch.
+ * picker offers with no entry sorted by name per group, the first displayed entry as the start with
+ * no saved pick the saved pick winning the start while the API entries and live models stay
+ * offered, a stale saved pick deleted, and the provider switch.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { ModelPort } from '../../../src/ai/model/modelPort';

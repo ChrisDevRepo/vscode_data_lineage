@@ -57,7 +57,6 @@ export function directionFromDepth(depth: { upstream: DepthSideValue; downstream
  * `levels: 0` side is closed; otherwise only an `'exact'` side binds and an `'approximate'` side
  * is `Infinity`. Budget is the larger finite ceiling; enforcement is `'strict'` once either side
  * is finite.
- * @internal
  */
 export function resolveDepthBorder(depthIntent: { upstream: DepthSideValue; downstream: DepthSideValue }): {
   limits: { upstream: number; downstream: number };

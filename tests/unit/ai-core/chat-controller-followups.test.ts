@@ -43,7 +43,10 @@ function walkedSession(): AiSession {
   return session;
 }
 
-/** A walked session whose turn also captured the bounded scope a graph preview shows (a scope-bundle turn). */
+/**
+ * A walked session whose turn also captured the bounded scope a graph preview shows (a scope-bundle
+ * turn).
+ */
 function scopedSession(): AiSession {
   const session = walkedSession();
   session.storeDiscoveryScope({ roundId: session.currentRoundId, origin: 'dbo.Orders', direction: 'upstream', nodeIds: ['dbo.Orders', 'dbo.Raw'], edges: [['dbo.Raw', 'dbo.Orders', 'read']] });

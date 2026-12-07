@@ -194,8 +194,8 @@ export function planProfilingSample(
 
 /**
  * Assembles the full profiling SELECT. A `TOP` sample aggregates over a derived table of the first
- * rows, because `TOP` on the aggregate query would only limit the single result row. A sampled query
- * also returns the number of rows it read.
+ * rows, because `TOP` on the aggregate query would only limit the single result row. A sampled
+ * query also returns the number of rows it read.
  *
  * @param sample - Sampling decision from {@link planProfilingSample}.
  */
@@ -235,7 +235,10 @@ WHERE p.object_id = ${objectId}
   AND p.index_id IN (0, 1)`;
 }
 
-/** Sampling percentage for `TABLESAMPLE`, in `[1, 100]`; 100 when the row count is unknown or 0. @internal */
+/**
+ * Sampling percentage for `TABLESAMPLE`, in `[1, 100]`; 100 when the row count is unknown or 0.
+ * @internal
+ */
 export function computeSamplePercent(sampleSize: number, rowCount: number): number {
   if (rowCount <= 0) return 100;
   return Math.min(100, Math.ceil((sampleSize / rowCount) * 100));

@@ -29,8 +29,8 @@ const STATUS_TOOL = 'lineage_status';
 
 /**
  * The gate card and the progress line render as tool-call parts, the library's slot for custom
- * message parts. `human` shows the card standalone, outside the tool group; `backend` has nothing to
- * execute here, the host owns every turn.
+ * message parts. `human` shows the card standalone, outside the tool group; `backend` has nothing
+ * to execute here, the host owns every turn.
  */
 const NO_PARAMETERS = { type: 'object' } as const;
 const TOOLKIT: Toolkit = {
@@ -39,7 +39,9 @@ const TOOLKIT: Toolkit = {
 };
 const AUI_CONFIG = AuiConfig({ tools: Tools({ toolkit: TOOLKIT }) });
 
-/** The message content parts the library renders for a store message's parts (errors are not parts). */
+/**
+ * The message content parts the library renders for a store message's parts (errors are not parts).
+ */
 export function toContent(parts: readonly ChatPart[], turnId: string): Exclude<ThreadMessageLike['content'], string> {
   return parts.flatMap((part): Exclude<ThreadMessageLike['content'], string> => {
     switch (part.type) {
@@ -70,7 +72,8 @@ export function toContent(parts: readonly ChatPart[], turnId: string): Exclude<T
 }
 
 /**
- * Maps a store message to the library's message shape; an error part becomes the message's error status.
+ * Maps a store message to the library's message shape; an error part becomes the message's error
+ * status.
  */
 export function toThreadMessage(message: ChatMessage): ThreadMessageLike {
   const error = message.parts.filter(part => part.type === 'error').at(-1);
@@ -113,19 +116,6 @@ function ManageRow({ value, command, label }: { value: string; command: 'manage'
   const { actions } = useChatContext();
   const { setOpen } = useModelSelectorContext();
   return <CommandItem value={value} onSelect={() => { setOpen(false); actions.modelCommand(command); }}>{label}</CommandItem>;
-}
-
-/**
- * A VS Code group's management rows: "Manage models" is disabled and "Manage in VS Code" opens
- * VS Code's language models editor. Our groups share one "Manage models" row at the list's end.
- */
-function VsCodeManageRows({ group }: { group: ChatModelGroup }) {
-  return (
-    <>
-      <CommandItem value={`manage-models-${group}`} disabled>Manage models…</CommandItem>
-      <ManageRow value={`manage-in-vscode-${group}`} command="manage-vscode" label="Manage in VS Code" />
-    </>
-  );
 }
 
 /** A thinking level as the picker shows it: the host's id with a capital. */
@@ -180,7 +170,7 @@ export function ComposerControls() {
               {index > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={heading} data-group={id}>
                 {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} />)}
-                {VSCODE_GROUPS.has(id) && <VsCodeManageRows group={id} />}
+                {VSCODE_GROUPS.has(id) && <ManageRow value={`manage-in-vscode-${id}`} command="manage-vscode" label="Manage in VS Code" />}
               </ModelSelector.Group>
             </Fragment>
           ))}
@@ -205,7 +195,9 @@ const COMMAND_ADAPTER: TriggerAdapter = {
   search: query => COMMAND_ITEMS.filter(item => item.id.startsWith(query.toLowerCase())),
 };
 
-/** A picked command goes into the composer as the plain text the host parses; Enter then sends it. */
+/**
+ * A picked command goes into the composer as the plain text the host parses; Enter then sends it.
+ */
 const COMMAND_FORMATTER: DirectiveFormatter = {
   serialize: item => `/${item.id}`,
   parse: text => [{ kind: 'text', text }],

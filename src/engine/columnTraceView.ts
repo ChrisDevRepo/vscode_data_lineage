@@ -88,7 +88,9 @@ export interface ColumnTraceViewNode extends ColumnTraceViewObject {
   localFacts?: ColumnTraceStepFact[];
 }
 
-/** An indirect fact of a step, named by its neighbour's id and column, with the classes it plays. */
+/**
+ * An indirect fact of a step, named by its neighbour's id and column, with the classes it plays.
+ */
 export interface ColumnTraceStepFact {
   node: string;
   column: string;
@@ -309,9 +311,9 @@ export interface ColumnThreadIndex {
 /**
  * Indexes a column view's edges and port bridges by direction, once per view. A port bridge runs
  * `fromColumn → toColumn` as the value crosses the hop, so it is indexed like an edge; without it a
- * thread entering a renaming procedure would stop at its inbound port. A combined line's columns link
- * to the direct rows of the step using them, so a thread through the step lights its keys; no direct
- * edge ever leaves one.
+ * thread entering a renaming procedure would stop at its inbound port. A combined line's columns
+ * link to the direct rows of the step using them, so a thread through the step lights its keys; no
+ * direct edge ever leaves one.
  */
 export function buildColumnThreadIndex(view: Pick<ColumnTraceView, 'nodes' | 'edges' | 'objectEdges' | 'portBridges' | 'identifierCaseSensitive'>): ColumnThreadIndex {
   const index: ColumnThreadIndex = { down: new Map(), up: new Map() };
@@ -419,7 +421,9 @@ interface NodeAccumulator {
   localFacts: Map<string, ColumnTraceStepFact>;
 }
 
-/** Adds the column's row on first sight; `direct` false for a column only an indirect fact names. */
+/**
+ * Adds the column's row on first sight; `direct` false for a column only an indirect fact names.
+ */
 function touchRow(acc: NodeAccumulator, columnName: string, identifierCaseSensitive: boolean | undefined, direct = true): string {
   const rowKey = normalizeColName(columnName, identifierCaseSensitive);
   if (!acc.rowNames.has(rowKey)) {

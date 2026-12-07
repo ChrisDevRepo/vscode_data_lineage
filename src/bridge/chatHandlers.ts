@@ -1,8 +1,8 @@
 /**
  * Host side of the own chat panel. The controller handles the validated frames of the docked chat
  * view, runs each user turn through `LineageRuntime` on the `ai.models` entry the user picked, and
- * posts the turn's events to the view. It holds no model state beyond the selection and each model's
- * token margin; cross-turn memory is the session's own transcript.
+ * posts the turn's events to the view. It holds no model state beyond the selection and each
+ * model's token margin; cross-turn memory is the session's own transcript.
  */
 import { randomUUID } from 'node:crypto';
 import type { ModelPickStore } from './modelPickStore';
@@ -71,7 +71,10 @@ export interface ChatHostDeps {
   readonly getSession: () => AiSession;
   /** Current `ai.models` and SecretStorage; read afresh per use. */
   readonly modelSources: () => ModelPortSources & { readonly secrets: SecretStore };
-  /** The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until first loaded. */
+  /**
+   * The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until
+   * first loaded.
+   */
   readonly lmCatalog: () => readonly LmModelInfo[] | undefined;
   /** The model the user picked, kept across sessions. */
   readonly picks: ModelPickStore;
@@ -82,7 +85,10 @@ export interface ChatHostDeps {
     readonly maxRounds: number;
     readonly maxTraceColumns: number;
   };
-  /** Runs the host's guided model command the view asked for: Add AI Model, or the Manage AI Models menu. */
+  /**
+   * Runs the host's guided model command the view asked for: Add AI Model, or the Manage AI Models
+   * menu.
+   */
   readonly runModelCommand: (command: Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command']) => PromiseLike<unknown>;
   readonly logger: Logger;
   readonly showErrorMessage: (message: string) => unknown;
@@ -232,7 +238,10 @@ export class ChatController {
       .catch((error: unknown) => this.deps.logger.error('Chat gate decision', error));
   }
 
-  /** Aborts a running turn, waits for it to end, then starts a fresh session (memory, state machine, gate, results, transcript). */
+  /**
+   * Aborts a running turn, waits for it to end, then starts a fresh session (memory, state machine,
+   * gate, results, transcript).
+   */
   private async resetSession(): Promise<void> {
     if (this.turn) {
       this.turn.abort.abort();
@@ -302,7 +311,8 @@ export class ChatController {
         signal: turn.abort.signal,
       });
       turnLogger.info(`[${getSession().id}] chat turn terminal status=${result.outcome} modelCalls=${result.modelCalls}`);
-      // The runtime ends a failed turn by its result, not by a throw; the stop it reports is the failure to log.
+      // The runtime ends a failed turn by its result, not by a throw; the stop it reports is the
+      // failure to log.
       stop = result.outcome === 'error' ? result.failure.turnStop : undefined;
       shown = result.outcome === 'error' ? result.failure.message : undefined;
     } catch (error) {
@@ -312,10 +322,10 @@ export class ChatController {
     } finally {
       this.flushText(turn);
       if (sink.terminalStatus === 'error') {
-        // The error line stands alone in the Output channel: the stop's fields (source, code, phase,
-        // tool, field paths, the redacted external message of a provider or network stop) and the
-        // model entry. The message the chat shows can name catalog objects, so it and the sanitized
-        // cause chain go to debug; a provider's own failure line comes from the port.
+        // The error line stands alone in the Output channel: the stop's fields (source, code,
+        // phase, tool, field paths, the redacted external message of a provider or network stop)
+        // and the model entry. The message the chat shows can name catalog objects, so it and the
+        // sanitized cause chain go to debug; a provider's own failure line comes from the port.
         notifyError(
           turnLogger,
           `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,

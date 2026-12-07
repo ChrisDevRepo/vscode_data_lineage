@@ -5,7 +5,9 @@
 
 import * as vscode from 'vscode';
 
-/** What a step resolves to: the answer, {@link BACK}, or `undefined` when the user left the wizard. */
+/**
+ * What a step resolves to: the answer, {@link BACK}, or `undefined` when the user left the wizard.
+ */
 const BACK = Symbol('back');
 type Answer<T> = T | typeof BACK | undefined;
 
@@ -36,7 +38,10 @@ interface PickOptions<T extends vscode.QuickPickItem> {
   canGoBack: boolean;
 }
 
-/** One wizard step: `run` gets the 1-based step number and total applicable count shown in the title bar. */
+/**
+ * One wizard step: `run` gets the 1-based step number and total applicable count shown in the title
+ * bar.
+ */
 export interface WizardStep {
   applies: () => boolean;
   run: (stepNumber: number, totalSteps: number) => Promise<StepOutcome>;

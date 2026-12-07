@@ -130,10 +130,10 @@ function grantStatement(grant: string, user: string | undefined): string {
 
 /**
  * Describes a connection or query failure for the user. `message` is
- * `<connection name>: <original driver text>` with credential-shaped text removed. Actions depend on
- * the error class: those updating a connection are offered for a `builtIn` connection, and Retry is
- * offered only when the caller supplies a retry hook. Each action runs on the user's click and any retry is a single
- * attempt, never a loop.
+ * `<connection name>: <original driver text>` with credential-shaped text removed. Actions depend
+ * on the error class: those updating a connection are offered for a `builtIn` connection, and Retry
+ * is offered only when the caller supplies a retry hook. Each action runs on the user's click and
+ * any retry is a single attempt, never a loop.
  *
  * @param hooks - Caller-supplied capabilities the actions use.
  */
@@ -287,7 +287,10 @@ export function connectionFailure(err: unknown, session?: DbSession): { error: u
   return session && isDriverError(err) ? { error: err, target: targetFromStored(session.connectionInfo, session.provider) } : undefined;
 }
 
-/** Builds the error target for a stored connection record and the provider that is connecting. @internal */
+/**
+ * Builds the error target for a stored connection record and the provider that is connecting.
+ * @internal
+ */
 export function targetFromStored(info: StoredConnectionInfo, provider: ConnectionErrorTarget['provider']): ConnectionErrorTarget {
   const saved = provider === 'builtIn' && info.connectionId
     ? readBuiltInConnections().find((c) => c.id === info.connectionId)
