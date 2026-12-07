@@ -61,8 +61,18 @@ export interface ChatTool {
   };
 }
 
-/** What a model returns: a message, or a structured output's `raw` message with its parse. */
-type ProviderReply = BaseMessage | { readonly raw: BaseMessage };
+/**
+ * What a model returns: a message, or a structured output's `raw` message with its parse
+ * (`null` when the parse failed).
+ */
+type ProviderReply = BaseMessage | { readonly raw: BaseMessage; readonly parsed?: unknown };
+
+/**
+ * How a chat model returns a structured result (LangChain's `withStructuredOutput` method): one
+ * call of the structured-output tool, or JSON text in the output format the request sets, which
+ * the pipeline parses.
+ */
+export type StructuredMethod = 'functionCalling' | 'jsonSchema';
 
 /** One generation as its provider takes it. */
 interface ProviderRequest {
@@ -102,6 +112,8 @@ export interface ProviderChat {
   readonly identity: ModelIdentity;
   /** Lane, effort and output cap the `wire-request` record states beside the identity; absent where unknown. */
   readonly wire?: Pick<WireModelFacts, 'lane' | 'reasoningEffort' | 'maxOutputTokens'>;
+  /** How {@link request} asks for a structured result; absent for `functionCalling`. */
+  readonly structuredMethod?: StructuredMethod;
   /**
    * Maps a generation to the provider's request: the messages it takes and the model with `tools`
    * bound. `toolChoice` is `'auto'`, `'any'` (a tool call is required), `'none'` or the one tool the
@@ -280,7 +292,7 @@ export class ProviderModelPort implements ModelPort {
     if (input.signal?.aborted) throw cancelledError();
     this.modelCalls += 1;
     const outputSchema = toModelJsonSchema(input.schema);
-    const { toolCalls } = await this.collectGeneration(
+    const { toolCalls, parsed: textParse } = await this.collectGeneration(
       input.messages,
       input.system,
       [],
@@ -290,23 +302,27 @@ export class ProviderModelPort implements ModelPort {
       input.phase,
       { name: STRUCTURED_OUTPUT_TOOL, description: STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema },
     );
-    const calls = toolCalls.filter((call) => call.name === STRUCTURED_OUTPUT_TOOL);
-    const decoded = calls.length === 1
-      ? this.decodeStringifiedArguments(STRUCTURED_OUTPUT_TOOL, calls[0].args, outputSchema)
+    // A `jsonSchema` result is the pipeline's parse of the reply text, none when the text is no
+    // JSON; a `functionCalling` result is each structured-output call's input.
+    const payloads = this.chat.structuredMethod === 'jsonSchema'
+      ? (textParse === null || textParse === undefined ? [] : [textParse])
+      : toolCalls.filter((call) => call.name === STRUCTURED_OUTPUT_TOOL).map((call) => call.args);
+    const decoded = payloads.length === 1
+      ? this.decodeStringifiedArguments(STRUCTURED_OUTPUT_TOOL, payloads[0], outputSchema)
       : undefined;
     const notation = toolCallNotationFault(decoded);
     if (notation) {
       const { reason, hint } = makeRejection({ code: REJECTION_CODES.invalidStructuredOutput, faults: notation.faults, hintGroup: 'each' });
       throw new StructuredOutputError(reason, REJECTION_CODES.invalidStructuredOutput, hint!);
     }
-    const parsed = calls.length === 1 ? input.schema.safeParse(decoded) : undefined;
+    const parsed = payloads.length === 1 ? input.schema.safeParse(decoded) : undefined;
     if (parsed?.success) return parsed.data;
-    const emptyRequiredPayload = calls.length === 1
-      && isRecord(calls[0].args) && Object.keys(calls[0].args).length === 0;
+    const emptyRequiredPayload = payloads.length === 1
+      && isRecord(payloads[0]) && Object.keys(payloads[0]).length === 0;
     if (emptyRequiredPayload) {
       throw structuredError({ code: REJECTION_CODES.emptyStructuredOutput });
     }
-    if (calls.length > 1) {
+    if (payloads.length > 1) {
       throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: 'multiple' });
     }
     throw structuredError(structuredFault(parsed?.error, decoded, input.schema));
@@ -363,6 +379,8 @@ export class ProviderModelPort implements ModelPort {
     usage?: TokenUsage;
     /** The request's window fit as the `[AI] usage` line states it. */
     fitFields: string;
+    /** A structured output's parse; `null` when the parse failed, absent for a plain reply. */
+    parsed?: unknown;
   }> {
     const wireLog = this.options.wireLog;
     const generation = this.modelCalls;
@@ -425,8 +443,10 @@ export class ProviderModelPort implements ModelPort {
         ? await request.model.stream(request.messages, callOptions)
         : [await request.model.invoke(request.messages, callOptions)];
       let received = false;
+      let parsed: unknown;
       for await (const value of reply) {
         if (signal?.aborted) throw cancelledError();
+        if ('raw' in value) parsed = value.parsed;
         const chunk = toReplyChunk(value);
         received = true;
         // Joined before the check, so a chunk the check refuses still reaches the failure's usage line.
@@ -483,7 +503,7 @@ export class ProviderModelPort implements ModelPort {
         ...(usage ? { usage } : {}),
         ...(truncated ? { inputTruncated: true } : {}),
       });
-      return { message, toolCalls, finishReason, usage, fitFields };
+      return { message, toolCalls, finishReason, usage, fitFields, parsed };
     } catch (error) {
       const failure = toPortError(error, signal);
       if (!signal?.aborted && !isPortCancellation(failure)) {

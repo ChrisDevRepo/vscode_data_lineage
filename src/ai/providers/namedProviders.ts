@@ -27,6 +27,7 @@ import {
   type ChatTool,
   type ProviderChat,
   type ProviderModelPortOptions,
+  type StructuredMethod,
 } from '../model/providerModelPort';
 import { effortLevels, signInAccountOf, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { checkFinish, createChatOpenAi, ownProviderState } from './openAiTransport';
@@ -68,8 +69,12 @@ export interface NamedProvider {
   create(entry: NamedModelEntry, credential: Credential, effort: string | undefined): NamedChatModel;
   /** The class option that sets a picker level. */
   effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
-  /** Whether a request with a thinking level may force a tool call (Anthropic refuses it). */
-  readonly forcedToolChoiceWithEffort: boolean;
+  /**
+   * Whether the provider accepts a forced tool call (`any` or a named tool). Anthropic refuses it
+   * (400 on its current models, thinking or not): a forced call goes as `auto`, and a structured
+   * result as the output format's JSON text (`jsonSchema`) instead of a forced tool call.
+   */
+  readonly forcedToolChoice: boolean;
   /**
    * The wire the class speaks; the first `wire-request` of a trace names it as
    * `<class>/<api>/<auth>`.
@@ -256,13 +261,13 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     api: 'ChatOpenAI/responses/azure-v1',
     create: createAzure,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
-    forcedToolChoiceWithEffort: true,
+    forcedToolChoice: true,
   },
   openai: {
     api: 'ChatOpenAI/responses',
     create: createOpenAi,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
-    forcedToolChoiceWithEffort: true,
+    forcedToolChoice: true,
     listModels: logged('openai', listOpenAi),
   },
   anthropic: {
@@ -279,7 +284,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
       outputConfig: { effort: level as AnthropicEffort },
       clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
     }),
-    forcedToolChoiceWithEffort: false,
+    forcedToolChoice: false,
     listModels: logged('anthropic', listAnthropic),
   },
 };
@@ -289,7 +294,7 @@ type RequestModel = ReturnType<ProviderChat['request']>['model'];
 /** What `request` asks of the class: its two public ways to offer tools and a structured result. */
 interface Offering {
   bindTools(tools: ChatTool[], options: { tool_choice: string }): RequestModel;
-  withStructuredOutput(schema: Record<string, unknown>, config: { name: string; method: 'functionCalling'; includeRaw: true }): RequestModel;
+  withStructuredOutput(schema: Record<string, unknown>, config: { name: string; method: StructuredMethod; includeRaw: true }): RequestModel;
 }
 
 /**
@@ -306,24 +311,26 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
   const chat: NamedChatModel = provider.create(entry, credential, effort);
   const offering: Offering = chat;
   const chatgpt = isChatGptSignIn(entry);
+  const structuredMethod: StructuredMethod = provider.forcedToolChoice ? 'functionCalling' : 'jsonSchema';
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
+    structuredMethod,
     request(messages: readonly BaseMessage[], tools, toolChoice, { structured }) {
-      // A provider that refuses a forced tool call while thinking is on gets `auto`.
+      // A provider that refuses a forced tool call gets `auto`.
       const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
-      const choice = forced && effort && !provider.forcedToolChoiceWithEffort ? 'auto' : toolChoice;
+      const choice = forced && !provider.forcedToolChoice ? 'auto' : toolChoice;
       const model = structured
         ? offering.withStructuredOutput(
           { ...structured.schema, description: structured.description },
-          { name: structured.name, method: 'functionCalling', includeRaw: true },
+          { name: structured.name, method: structuredMethod, includeRaw: true },
         )
         : tools.length > 0 && choice !== undefined ? offering.bindTools([...tools], { tool_choice: choice }) : chat;
       return {
         model,
         messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
-        options: structured && choice !== undefined ? { tool_choice: choice } : {},
+        options: structured && structuredMethod === 'functionCalling' && choice !== undefined ? { tool_choice: choice } : {},
       };
     },
     check: (chunk) => checkFinish(chunk.response_metadata, 'refusal'),
