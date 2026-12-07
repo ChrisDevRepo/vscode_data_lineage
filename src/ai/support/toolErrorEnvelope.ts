@@ -1939,11 +1939,17 @@ function checkFacts(rejection: ToolRejection): string[] {
   const accepted = new Map<string, string[]>();
   const add = (list: string, pointer: string) => accepted.set(list, [...(accepted.get(list) ?? []), pointer]);
   const listOf = (accepts: readonly string[], omitted?: number) => (accepts.length > 0 ? `one of ${quoteIds(accepts)}${more(omitted)}` : 'no id: no neighbor of the focus is open to it');
-  for (const { path, code, accepts } of errors ?? []) {
+  for (const { path, code, accepts, example } of errors ?? []) {
     if (!accepts) continue;
     const at = ROWS[code]?.acceptsAt;
+    const field = at ? [...path.split('.').slice(0, -1), at] : path.split('.');
+    // The check's proven value at another field of the entry is what it accepts there (the endpoint a link attaches to).
+    if (at && example && example.path !== field.join('.')) {
+      add(JSON.stringify(example.value), jsonPointer(example.path.split('.')));
+      continue;
+    }
     if (accepts.length === 0 && at) continue;
-    add(listOf(accepts), jsonPointer(at ? [...path.split('.').slice(0, -1), at] : path.split('.')));
+    add(listOf(accepts), jsonPointer(field));
   }
   for (const { path, accepts, omitted, graph } of checks) if (accepts && !graph) add(listOf(accepts, omitted), jsonPointer(path.split('.')));
   const facts = [...columnFacts, ...[...accepted].map(([list, all]) => {
