@@ -827,7 +827,8 @@ interface ToolCallDispatchLoopInput {
    * is answered with a `duplicate_read` envelope instead of a silent replay.
    */
   readonly priorObservationKeys: ReadonlySet<string>;
-  /** Offered zero-arg read tools already present in `priorObservationKeys`. */
+  /** Offered tools whose default read (`ToolDefinition.defaultRead`) is in
+   * `priorObservationKeys`. */
   readonly alreadyRead: readonly string[];
 }
 
@@ -1103,7 +1104,9 @@ async function executeToolGenerationAttempt(
     if (observation.acceptedCallKey !== undefined) reusableObservations.set(observation.acceptedCallKey, observation);
   }
   const priorObservationKeys = new Set(reusableObservations.keys());
-  const alreadyRead = offeredToolNames(input.registry).filter(name => priorObservationKeys.has(acceptedCallKey(name, {})));
+  const alreadyRead = input.registry.getTools()
+    .filter(tool => tool.defaultRead && priorObservationKeys.has(acceptedCallKey(tool.name, tool.defaultRead)))
+    .map(tool => tool.name);
 
   const batch = await dispatchToolCallBatch({
     input,

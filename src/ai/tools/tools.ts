@@ -458,11 +458,10 @@ export function getObjectDetail(
 /**
  * A bounded BFS scope in one call, optionally with all DDL, so the AI can answer multi-object
  * lineage asks without chaining per-node detail calls. With `include_ddl` the discovery scope
- * budget guard is enforced before the payload is materialized. An omitted `include_ddl` attaches
- * the bodies only when they fit; otherwise the reply carries `ddl_withheld: 'over_budget'`, the
- * only signal that bodies exist but were held back, so the deeper analysis can be offered.
- * The walk and the count stay within the user filter, or run on the whole model when the origin is
- * outside it (as {@link getTrace}); each object is marked `in_user_filter`.
+ * budget guard is enforced before the payload is materialized; without it no body is attached and
+ * the reply still carries the DDL estimate. The walk and the count stay within the user filter, or
+ * run on the whole model when the origin is outside it (as {@link getTrace}); each object is marked
+ * `in_user_filter`.
  *
  * @param graph - The whole model's graph.
  * @param activeFilter - The user's filter, or null when none is set.
@@ -555,14 +554,10 @@ export function getScopeBundle(
     ddlChars += ddl.length;
     ddlTokens += countTokens(ddl, budget.tokenMargin.value);
   }
-  const ddlFits = checkScopeTokens(budget, 0, ddlTokens, ddlChars) === null;
-  if (includeDdl && !ddlFits) {
+  if (includeDdl) {
     const admission = overBudgetScope(scopeIds.size, ddlTokens, ddlChars);
     if (admission) return admission;
   }
-  const effectiveIncludeDdl = includeDdl === false
-    ? false
-    : (includeDdl === true || ddlChars > 0) && ddlFits;
 
   const edges = model.edges
     .filter(e => scopeIds.has(e.source) && scopeIds.has(e.target))
@@ -584,9 +579,9 @@ export function getScopeBundle(
         uh: upstreamDistance.get(n.id),
         dh: downstreamDistance.get(n.id),
       };
-      if (effectiveIncludeDdl && SCRIPT_TYPES.has(n.type)) {
+      if (includeDdl && SCRIPT_TYPES.has(n.type)) {
         payload.ddl = getNodeDdl(n.id, nodeMap, store) ?? null;
-      } else if (effectiveIncludeDdl) {
+      } else if (includeDdl) {
         const cols = getNodeColumns(n.id, nodeMap, store);
         if (cols?.length) payload.cols = cols.map(c => presentColumn(c));
       }
@@ -599,8 +594,7 @@ export function getScopeBundle(
     depth: direction === 'bidirectional' ? undefined : singleDepth,
     upstream_depth: direction === 'bidirectional' ? (upstreamDepth ?? null) : undefined,
     downstream_depth: direction === 'bidirectional' ? (downstreamDepth ?? null) : undefined,
-    include_ddl: effectiveIncludeDdl,
-    ...(includeDdl === undefined && ddlChars > 0 && !ddlFits ? { ddl_withheld: 'over_budget' as const } : {}),
+    include_ddl: includeDdl,
     scope: {
       nodes: nodes.length,
       edges: edges.length,
@@ -707,9 +701,7 @@ export function getPath(model: DatabaseModel, activeFilter: SerializedFilterStat
  * or in two sections is rejected with one fault line per path.
  */
 export function getGraphPreviewScope(model: DatabaseModel, activeFilter: SerializedFilterState | null, input: CreateGraphPreviewInput) {
-  const highlights = input.highlight_groups ?? [];
-  const sections = input.sections ?? [];
-  const notes = input.notes ?? [];
+  const { highlight_groups: highlights, sections, notes } = input;
   const located = [
     ...input.ids.map((id, i) => [id, `/ids/${i}`] as const),
     ...highlights.flatMap((group, g) => group.node_ids.map((id, i) => [id, `/highlight_groups/${g}/node_ids/${i}`] as const)),
@@ -895,7 +887,7 @@ const LONG_LINE_HINT = `These lines match but are longer than ${SEARCH_LINE_MAX_
 export async function searchDdl(
   model: DatabaseModel,
   query: string,
-  types?: ('view' | 'procedure' | 'function')[],
+  types: ('view' | 'procedure' | 'function')[],
   store?: import('../../engine/columnStore').ColumnStore,
   onDebug?: (msg: string) => void,
   signal?: AbortSignal,
@@ -909,9 +901,7 @@ export async function searchDdl(
     return invalidQuery('not_compiled', regexRejectHint(query, compiled));
   }
 
-  const ddlTypes: ObjectType[] = types
-    ? (types)
-    : [...SCRIPT_TYPES];
+  const ddlTypes: ObjectType[] = types.length > 0 ? types : [...SCRIPT_TYPES];
   const typeSet = new Set<ObjectType>(ddlTypes);
 
   const searchableNodes: SearchableNode[] = model.nodes.map(n => ({

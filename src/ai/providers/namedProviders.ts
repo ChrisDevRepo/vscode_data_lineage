@@ -73,6 +73,8 @@ export interface NamedProvider {
    * result as the output format's JSON text (`jsonSchema`) instead of a forced tool call.
    */
   readonly forcedToolChoice: boolean;
+  /** The schema form its `withStructuredOutput` takes ({@link ProviderChat.structuredSchema}). */
+  readonly structuredSchema?: ProviderChat['structuredSchema'];
   /**
    * The wire the class speaks; the first `wire-request` of a trace names it as
    * `<class>/<api>/<auth>`.
@@ -260,12 +262,14 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     create: createAzure,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     forcedToolChoice: true,
+    structuredSchema: 'function',
   },
   openai: {
     api: 'ChatOpenAI/responses',
     create: createOpenAi,
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     forcedToolChoice: true,
+    structuredSchema: 'function',
     listModels: logged('openai', listOpenAi),
   },
   anthropic: {
@@ -305,6 +309,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredMethod: provider.forcedToolChoice ? 'functionCalling' : 'jsonSchema',
+    structuredSchema: provider.structuredSchema,
     request: (messages: readonly BaseMessage[], _tools, toolChoice, { forced }) => ({
       model: chat,
       messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),

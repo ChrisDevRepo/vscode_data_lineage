@@ -43,6 +43,7 @@ import { isRecord } from '../../utils/isRecord';
 import { safeIdentifier } from '../support/logIdentifier';
 import { sanitizeForLog, trunc } from '../../utils/log';
 import {
+  STRUCTURED_OUTPUT_FORMAT_DESCRIPTION,
   STRUCTURED_OUTPUT_TOOL,
   STRUCTURED_OUTPUT_TOOL_DESCRIPTION,
   StructuredOutputError,
@@ -309,6 +310,9 @@ export class ProviderModelPort implements ModelPort {
     if (input.signal?.aborted) throw cancelledError();
     this.modelCalls += 1;
     const outputSchema = toModelJsonSchema(input.schema);
+    // A `jsonSchema` lane answers in reply text: its format description and rejections name no
+    // tool call.
+    const jsonReply = this.chat.structuredMethod === 'jsonSchema';
     const { toolCalls, parsed: textParse } = await this.collectGeneration(
       input.messages,
       input.system,
@@ -317,11 +321,11 @@ export class ProviderModelPort implements ModelPort {
       input.signal,
       undefined,
       input.phase,
-      { name: STRUCTURED_OUTPUT_TOOL, description: STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema },
+      { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema },
     );
     // A `jsonSchema` result is the pipeline's parse of the reply text, none when the text is no
     // JSON; a `functionCalling` result is each structured-output call's input.
-    const payloads = this.chat.structuredMethod === 'jsonSchema'
+    const payloads = jsonReply
       ? (textParse === null || textParse === undefined ? [] : [textParse])
       : toolCalls.filter((call) => call.name === STRUCTURED_OUTPUT_TOOL).map((call) => call.args);
     const decoded = payloads.length === 1
@@ -336,12 +340,12 @@ export class ProviderModelPort implements ModelPort {
     const emptyRequiredPayload = payloads.length === 1
       && isRecord(payloads[0]) && Object.keys(payloads[0]).length === 0;
     if (emptyRequiredPayload) {
-      throw structuredError({ code: REJECTION_CODES.emptyStructuredOutput });
+      throw structuredError({ code: REJECTION_CODES.emptyStructuredOutput, variant: jsonReply ? 'json' : 'call' });
     }
     if (payloads.length > 1) {
       throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: 'multiple' });
     }
-    if (!parsed) throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: 'missing' });
+    if (!parsed) throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: jsonReply ? 'no_json' : 'missing' });
     throw new StructuredOutputError(rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidStructuredOutput, input: decoded, schema: input.schema }), REJECTION_CODES.invalidStructuredOutput);
   }
 

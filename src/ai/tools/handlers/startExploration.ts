@@ -10,7 +10,7 @@ import { DEFAULT_EXPLORATION_QUESTION, type DepthIntent } from '../../sm/smTypes
 import { depthSidesDiffer, directionFromDepth, type DepthSideValue } from '../../../engine/shared/explorationDepthContract';
 import { sanitizeForLog, trunc } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
-import { parseToolInput, StartExplorationInputSchema, WHOLE_CHAIN_DEPTH } from '../../tools/toolSchemas';
+import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationCall } from '../../tools/toolSchemas';
 import { PendingGateSchema } from '../../session/sessionPhase';
 import { renderScopeSummaryMd } from '../../prompting/scopeSummaryRenderer';
 import { redactMissionBriefForLog } from '../../support/missionBriefDiagnostics';
@@ -34,10 +34,10 @@ const engineLevels = (levels: number | 'all'): number | 'all' => (levels === WHO
 /**
  * Validates an exploration proposal, then opens its approval gate or resumes an approved one.
  *
- * @param servedSchema - The schema the model was served for this call;
- *   a rejection names its fields.
+ * @param servedSchema - The schema the model was served for this call (fresh, refine or
+ *   completed); the input is parsed against it and a rejection names its fields.
  */
-export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema?: z.ZodType): Promise<string> {
+export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema: z.ZodType): Promise<string> {
     try {
       const loggedInput = redactMissionBriefForLog(input);
       const sess = s.getSession();
@@ -56,19 +56,19 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
         }
       }
 
-      const parsed = parseToolInput(StartExplorationInputSchema, input, servedSchema);
+      const parsed = parseToolInput(servedSchema, input);
       if (!parsed.ok) return s.logAndReturn('lineage_start_exploration', parsed.error, loggedInput);
-      const data = parsed.data;
-      if (data.mission_brief !== undefined) {
+      const data = parsed.data as StartExplorationCall;
+      if (data.mission_brief) {
         s.logger.debug(`[Mission] provenance=tool_payload len=${data.mission_brief.length}`);
       }
 
       const prior = sess.stateMachine as NavigationEngine | null;
 
       const revision = sess.pendingExploration?.revision;
-      if (isRefining ? data.proposalRevision !== revision : data.proposalRevision !== undefined) {
+      if (isRefining && data.proposalRevision !== revision) {
         return s.logAndReturn('lineage_start_exploration', makeRejection({
-          fault: { code: REJECTION_CODES.staleProposalRevision, variant: isRefining ? 'stale' : 'no_gate', path: ['proposalRevision'], facts: { revision }, typed: false },
+          fault: { code: REJECTION_CODES.staleProposalRevision, variant: 'stale', path: ['proposalRevision'], facts: { revision }, typed: false },
           reasonGroup: 'plain',
         }), loggedInput);
       }
@@ -88,10 +88,10 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
       const engine = new NavigationEngine(m, g, engineLog, { activeFilter }, sess.columnStore);
 
       const pendingInit = sess.pendingExploration?.init;
-      const listOr = (sent: readonly string[] | undefined, fallback: readonly string[] = []): string[] => [...(sent ?? fallback)];
+      const listOr = (sent: readonly string[] | null | undefined, fallback: readonly string[] = []): string[] => [...(sent ?? fallback)];
       // Exclusions start from the view's filters: a first proposal only adds to them, since
       // the AI never widens the scope by itself; a revision's lists replace them (the user's Change).
-      const exclusions = (sent: readonly string[] | undefined, pending: readonly string[] | undefined, view: readonly string[],
+      const exclusions = (sent: readonly string[] | null | undefined, pending: readonly string[] | undefined, view: readonly string[],
         key: (value: string) => string): string[] =>
         isRefining ? listOr(sent, pending ?? view) : [...new Map([...view, ...(sent ?? [])].map(value => [key(value), value])).values()];
       const excludeTypes = exclusions(data.excludeTypes, pendingInit?.excludeTypes, engine.getGuiHiddenTypes(), type => type.toLowerCase());
@@ -135,13 +135,14 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
         || !sameDepthIntent(depthIntent, pendingInit?.depthIntent)
       );
       const missionBriefClearedOnScopeChange = isRefining
-        && data.mission_brief === undefined
+        && data.mission_brief == null
         && refineScopeChanged
         && !!pendingInit?.mission_brief;
-      const refineMissionBrief = data.mission_brief !== undefined
-        ? data.mission_brief
+      // `""` is no brief: it clears a pending one.
+      const refineMissionBrief = data.mission_brief != null
+        ? data.mission_brief || undefined
         : (isRefining && !refineScopeChanged ? pendingInit?.mission_brief : undefined);
-      if (data.mission_brief === undefined && isRefining) {
+      if (data.mission_brief == null && isRefining) {
         if (missionBriefClearedOnScopeChange) {
           s.logger.debug('[Mission] provenance=cleared_on_scope_change');
         } else if (refineMissionBrief !== undefined) {

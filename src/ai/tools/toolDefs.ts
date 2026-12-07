@@ -41,6 +41,11 @@ export interface ToolContract<TSchema extends z.ZodType = z.ZodType> {
   readonly progressLabel?: string;
   /** Lifecycle mutation class used for execution serialization. */
   readonly effect: ToolEffect;
+  /**
+   * The input of the read that returns the tool's whole default view (the screen card); while its
+   * observation is visible, Feedback 2 does not name the tool as a fact reader.
+   */
+  readonly defaultRead?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -50,7 +55,7 @@ export interface ToolContract<TSchema extends z.ZodType = z.ZodType> {
  */
 export const TOOL_DEFS = [
   {
-    name: 'lineage_get_context', inputSchema: GetContextInputSchema, effect: 'read',
+    name: 'lineage_get_context', inputSchema: GetContextInputSchema, effect: 'read', defaultRead: {},
     modelDescription: 'Returns the current database context including loaded schemas, stats, and active UI filters.',
     progressLabel: 'Reading graph context…',
   },
@@ -99,8 +104,8 @@ export const TOOL_DEFS = [
     progressLabel: 'Inspecting neighbor columns…',
   },
   {
-    name: 'lineage_get_screen_state', inputSchema: GetScreenStateInputSchema, effect: 'read',
-    modelDescription: 'Returns what is on screen: active trace, graph analysis, applied bookmark, and view. `ids` or `filter` recall the stored run.',
+    name: 'lineage_get_screen_state', inputSchema: GetScreenStateInputSchema, effect: 'read', defaultRead: { target: 'screen', ids: [] },
+    modelDescription: 'Returns the screen card (active trace, graph analysis, applied bookmark, view) or recalls the stored run.',
     progressLabel: 'Reading screen state…',
   },
   {
