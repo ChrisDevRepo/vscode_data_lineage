@@ -175,7 +175,7 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): ModelEntry {
  */
 export function createAiTestPort(entry: ModelEntry, apiKey: string, options: ProviderModelPortOptions): Promise<ProviderModelPort> {
   return createConfiguredModelPort(
-    { models: [entry], secrets: { get: async name => (name === apiKeySecretName(entry.id) ? apiKey : undefined) }, lmModel: () => undefined },
+    { provider: 'api-key', models: [entry], secrets: { get: async name => (name === apiKeySecretName(entry.id) ? apiKey : undefined) }, lmModel: () => undefined },
     { ...options, entryId: entry.id },
   );
 }
@@ -291,7 +291,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         const requestId = randomUUID();
         const portOptions: ProviderModelPortOptions = { requestId, budget, traceVerbose: options.verbose, wireLog: record => { void traceWriter!.write(record); } };
         const port = lmInfo
-          ? await createConfiguredModelPort({ models: [], secrets: { get: async () => undefined }, lmModel: id => findLmModel(lm, id) }, { ...portOptions, entryId: lmInfo.selectionId })
+          ? await createConfiguredModelPort({ provider: 'vscode-lm', models: [], secrets: { get: async () => undefined }, lmModel: id => findLmModel(lm, id) }, { ...portOptions, entryId: lmInfo.selectionId })
           : await createAiTestPort(entry!, process.env.AI_TEST_API_KEY!.trim(), portOptions);
         const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.uiState === undefined ? {} : { uiState: options.uiState }), ...(options.storedRun ? { storedRun: options.storedRun } : {}), ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
         answeredCards += turn.gates.length;
