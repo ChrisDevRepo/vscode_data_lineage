@@ -174,7 +174,7 @@ export const ISSUES = {
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
       angle_once: 'Each capture angle occurs once.',
       node_id_control: { reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
-      ids_or_filter: 'Send either ids or filter, never both. Drop one of the two and call lineage_get_screen_state again.',
+      ids_or_filter: 'ids names objects with target "recall_ids" and is [] with any other target.',
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source.',
       index_once: (_p, f) => `${f.entry} index is duplicated. Send each index once.`,
@@ -323,7 +323,6 @@ export const ISSUES = {
     category: 'protocol',
     label: 'not the revision the approval card shows',
     texts: {
-      no_gate: { reason: '/proposalRevision is sent while no approval gate awaits refinement.', hint: 'Omit /proposalRevision and send a fresh proposal with /origin.' },
       stale: { reason: '/proposalRevision is not the revision of the pending approval gate.', hint: (_p, f) => `Set /proposalRevision to ${f.revision}.` },
     },
   },
@@ -470,7 +469,11 @@ export const ISSUES = {
     category: 'stage',
     label: 'required call arrived with empty arguments',
     correction: ENTRY_DETECTION_HINT,
-    text: `${STRUCTURED_OUTPUT_TOOL} arguments were empty`,
+    // A `jsonSchema` lane answers in reply text, a `functionCalling` lane in a tool call.
+    texts: {
+      call: `${STRUCTURED_OUTPUT_TOOL} arguments were empty`,
+      json: 'the JSON reply was empty',
+    },
   },
   [REJECTION_CODES.missingRequiredToolCall]: {
     category: 'stage',
@@ -547,6 +550,7 @@ export const ISSUES = {
     texts: {
       missing: `missing ${STRUCTURED_OUTPUT_TOOL} tool call`,
       multiple: `multiple ${STRUCTURED_OUTPUT_TOOL} tool calls`,
+      no_json: 'the reply text is not one JSON object',
     },
   },
   [REJECTION_CODES.extraCallNotEvaluated]: {
@@ -1398,7 +1402,7 @@ const isNodeIdPath = (path: unknown): boolean => typeof path === 'string' && /(?
 
 /**
  * Feedback 2, the read tool that returns facts a check holds but the reply lacks, when the step
- * offers it and its zero-arg read is not already visible in context: the node ids on screen (when
+ * offers it and its default read is not already visible in context: the node ids on screen (when
  * a check accepts node ids), the columns of the focus's neighbors.
  */
 function factReaders(checks: readonly CheckFact[], context: FeedbackContext): string[] {
@@ -1419,7 +1423,7 @@ export interface FeedbackContext {
   readonly terminal?: { readonly tool: string; readonly schema: () => z.ZodType | undefined };
   /** The names of the tools the step offers. */
   readonly offered?: readonly string[];
-  /** Offered tool names whose default zero-arg read observation is already visible in context. */
+  /** Offered tool names whose default read observation is already visible in context. */
   readonly alreadyRead?: readonly string[];
   /** Whether the rejected tool's call ends the step (the tool policy of its stage). */
   readonly endsStep: boolean;
@@ -1858,7 +1862,7 @@ export interface RejectedCall {
   readonly terminal?: FeedbackContext['terminal'];
   /** The names of the tools the step offers. */
   readonly offered?: FeedbackContext['offered'];
-  /** Offered tool names whose default zero-arg read observation is already visible in context. */
+  /** Offered tool names whose default read observation is already visible in context. */
   readonly alreadyRead?: FeedbackContext['alreadyRead'];
   /** The tools whose accepted call ends the step. */
   readonly stepEnding: ReadonlySet<string>;
@@ -1988,27 +1992,24 @@ export const NOTHING_HELD = 'Nothing is held';
 
 /**
  * The resend rule by JSON Pointer, from the held state only: with no held field and no held report
- * draft, the full call is resent with every field the served retry schema requires (this call's
- * failed ones first, the fault lines state their correction); otherwise the fields the served
- * retry schema requires are required, this call's failed ones first (a required list that did not
- * fail and lacks parse-schema `minItems` may be resent empty; a failed list is never sent empty),
- * and the held ones (a held draft's restored fields) may be omitted or resent. A failed list without a keyed resend rule is resent whole: one sentence with
- * the rest of the rule.
+ * draft, the full call is resent with the owed fields ({@link owedFields}: this call's failed ones
+ * first, the fault lines state their correction); otherwise the owed fields are required, this
+ * call's failed ones first, and the held ones (a held draft's restored fields) may be omitted or
+ * resent. A field the call may send in its empty form is named by neither. A failed list without a
+ * keyed resend rule is resent whole: one sentence with the rest of the rule.
  */
 function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined): string[] {
+  const owed = schema ? owedFields(schema).map(field => jsonPointer([field])) : [];
   if (held.length === 0 && !heldDraft) {
     if (failed.length === 0) return [];
-    const required = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : [];
-    const fields = [...failed, ...required.filter(pointer => !failed.includes(pointer))];
+    const fields = [...failed, ...owed.filter(pointer => !failed.includes(pointer))];
     return [`${NOTHING_HELD}: resend the full call with ${fields.join(', ')}${wholeList ? `; ${wholeList}` : ''}.`];
   }
-  const served = schema ? unsentRequiredFields(schema, {}).map(field => jsonPointer([field])) : failed;
-  const required = [...failed.filter(pointer => served.includes(pointer)), ...served.filter(pointer => !failed.includes(pointer))];
+  const served = schema ? requiredFields(schema()).map(field => jsonPointer([field])) : failed;
+  const required = [...failed.filter(pointer => served.includes(pointer)), ...owed.filter(pointer => !failed.includes(pointer))];
   const kept = [...new Set(held)].filter(pointer => !failed.includes(pointer) && !required.includes(pointer));
-  const empty = schema ? required.filter(pointer => !failed.includes(pointer) && acceptsEmptyList(schema, pointer.slice(1))) : [];
   const clauses = [
     ...(required.length > 0 ? [`required fields: ${required.join(', ')}`] : []),
-    ...(empty.length > 0 ? [`an empty list [] is a valid resend for ${empty.join(', ')}`] : []),
     ...(kept.length > 0 ? [`held fields may be omitted or resent: ${kept.join(', ')}`] : []),
     ...(wholeList ? [wholeList] : []),
   ].join('; ');
@@ -2289,6 +2290,38 @@ export function requiredFields(schema: z.ZodType | undefined): string[] {
 export function unsentRequiredFields(schema: () => z.ZodType | undefined, input: unknown): string[] {
   const sent = input !== null && typeof input === 'object' ? input as Record<string, unknown> : {};
   return requiredFields(schema()).filter(field => sent[field] === undefined);
+}
+
+/**
+ * The empty form of a top-level field's node: `null` where it accepts null, else `""` for a string
+ * that is no enum, `[]` for a list; `undefined` for any other node.
+ */
+function emptyForm(node: JsonSchemaShape | undefined): unknown {
+  if (!node) return undefined;
+  if (acceptsNull(node)) return null;
+  if (schemaBranches(node).some(variant => variant.enum || variant.const !== undefined)) return undefined;
+  const types = schemaBranches(node).flatMap(variant => [variant.type ?? []].flat());
+  if (types.includes('string')) return '';
+  return listBranch(node) ? [] : undefined;
+}
+
+/**
+ * The top-level fields a retry must send with a value: the served-required fields that have an
+ * empty form (`null`, `""` or `[]`) the parse schema rejects, in schema order. A field with no
+ * empty form (number, boolean, enum) is part of the full call and is named only when it failed.
+ * Derived from the parse of the empty forms, so no tool names its own.
+ */
+function owedFields(schema: () => z.ZodType | undefined): string[] {
+  const served = schema();
+  if (!served) return [];
+  const probe: Record<string, unknown> = {};
+  for (const field of requiredFields(served)) {
+    const empty = emptyForm(jsonSchemaNodeAt(served, [field]));
+    if (empty !== undefined) probe[field] = empty;
+  }
+  const result = served.safeParse(probe);
+  const rejected = new Set(result.success ? [] : result.error.issues.map(issue => String(issue.path[0])));
+  return Object.keys(probe).filter(field => rejected.has(field));
 }
 
 /** Whether top-level `field` is a list without parse-schema `minItems`: `[]` is valid. */

@@ -30,7 +30,7 @@ export function resolveCanonicalQuestion(sources: {
 }
 
 /** Rejects named columns inherited into a BB refine without mutating state; `null` if none. */
-export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | undefined): InteractionRuleResult {
+export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | null | undefined): InteractionRuleResult {
   if (!targetColumns?.length) return null;
   return makeRejection({ fault: { code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
 }

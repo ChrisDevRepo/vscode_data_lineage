@@ -236,16 +236,16 @@ class ToolHandler implements ToolServices {
         ? buildLiveRun(sess.presentationArtifact, sess.retainableReportSections())
         : undefined;
       const previewIds = sess.resultGraph?.nodeIds;
-      const { ids, filter } = parsed.data;
-      if (ids || filter) {
+      const { target, ids } = parsed.data;
+      if (target !== 'screen') {
         const nodeMap = getModelNodeMap(model);
         return this.logAndReturn('lineage_get_screen_state', presentRunRecall({
           uiState: sess.uiState,
           getStoredRun: this.getStoredRun,
           liveRun,
           previewIds,
+          target,
           ids,
-          filter,
           getDdl,
           isInModel: id => nodeMap.has(id),
           onIdNormalized: (raw, canonical) => this.logger.debug(`[AI] get_screen_state id resolved raw=${sanitizeForLog(raw)} resolved=${sanitizeForLog(canonical)}`),
@@ -274,7 +274,7 @@ class ToolHandler implements ToolServices {
       const parsed = parseToolInput(SearchObjectsInputSchema, input);
       if (!parsed.ok) return this.logAndReturn('lineage_search_objects', parsed.error, input);
       const { query, types, schemas, mode } = parsed.data;
-      return this.logAndReturn('lineage_search_objects', await searchObjects(this.requireModel(), this.offeredTools(), query, types, schemas, mode ?? 'substring', this.getSession().filter, msg => this.logger.debug(msg), this.signal), input);
+      return this.logAndReturn('lineage_search_objects', await searchObjects(this.requireModel(), this.offeredTools(), query, types, schemas, mode, this.getSession().filter, msg => this.logger.debug(msg), this.signal), input);
     } catch (err) {
       if ((err instanceof RegexSearchExecutionError && err.reason === 'cancelled') || this.signal?.aborted) throw err;
       return this.toolError('search_objects', err);
@@ -316,8 +316,9 @@ class ToolHandler implements ToolServices {
         type: 'ai-view-preview',
         name,
         nodeIds: scope.nodeIds,
+        // The view metadata leaves out what the preview does not set (a null summary or layout).
         aiMetadata: buildPreviewMetadata(
-          { summary, description, layout_direction, highlight_groups, badges, notes: notes.map(n => ({ nodeId: n.node_id, text: n.caption })) },
+          { summary: summary ?? undefined, description, layout_direction: layout_direction ?? undefined, highlight_groups, badges, notes: notes.map(n => ({ nodeId: n.node_id, text: n.caption })) },
           { modelName: this.authorName },
         ),
       });
@@ -349,15 +350,12 @@ class ToolHandler implements ToolServices {
       if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
       const sess = this.getSession();
       const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, this.deriveLmStage(sess).kind === 'completed', sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
-      if (parsed.data.include_ddl === undefined && bundle.include_ddl === true) {
-        this.logger.debug(`get_scope_bundle include_ddl omitted — auto-attached (origin=${trunc(String(bundle.origin), LOG_TRUNC_JSON)})`);
-      }
       this.storeScopeWhenDiscovering(sess, bundle, (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional');
       return this.logAndReturn('lineage_get_scope_bundle', bundle, input);
     } catch (err) { return this.toolError('get_scope_bundle', err); }
   }
 
-  public startExploration(input: unknown, servedSchema?: z.ZodType) {
+  public startExploration(input: unknown, servedSchema: z.ZodType) {
     return executeStartExploration(input, this, servedSchema);
   }
 
@@ -500,7 +498,7 @@ export function buildAiToolRegistry(
     lineage_get_screen_state: (input) => handler.getScreenState(input),
     lineage_search_objects: (input) => handler.searchObjects(input),
     lineage_get_scope_bundle: (input) => handler.getScopeBundle(input),
-    lineage_start_exploration: (input, context) => handler.startExploration(input, context?.servedSchema),
+    lineage_start_exploration: (input, context) => handler.startExploration(input, requireServedSchema('lineage_start_exploration', context)),
     lineage_submit_findings: (input, context) => handler.submitFindings(input, requireServedSchema('lineage_submit_findings', context)),
     lineage_present_result: (input) => handler.presentResult(input),
     lineage_get_object_detail: (input) => handler.getObjectDetail(input),

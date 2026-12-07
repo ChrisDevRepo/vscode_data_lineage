@@ -18,7 +18,6 @@ import { PendingGateSchema } from '../session/sessionPhase';
 import { NavigationEngine } from '../sm/smBase';
 import { activeModeOf, type LmStage } from '../tools/toolPolicy';
 import {
-  StartExplorationCompletedProviderInputSchema,
   StartExplorationFreshProviderInputSchema,
   StartExplorationRefineProviderInputSchema,
   SubmitFindingsModelSchema,
@@ -1218,7 +1217,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const messages = state.messages;
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'completed', {
       stage: { kind: 'completed' },
-      toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationCompletedProviderInputSchema]]),
+      toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationFreshProviderInputSchema]]),
       presentResultRepairFields: () => sess.presentResultRepairFields,
       presentResultRepairHighlightLabelIndexes: () => sess.presentResultRepairHighlightLabelIndexes,
       presentResultRepairSectionTextLeaves: () => sess.presentResultRepairSectionTextLeaves,

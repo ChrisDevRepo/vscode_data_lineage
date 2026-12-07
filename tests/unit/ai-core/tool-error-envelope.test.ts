@@ -1,5 +1,5 @@
 /** Deterministic production tool-error-envelope contract. */
-import { readToolError, isConsentGateRejection, makeRejection, rejectionFromZodError, renderFaults, repairHint, type Resend } from '../../../src/ai/support/toolErrorEnvelope';
+import { readToolError, isConsentGateRejection, makeRejection, rejectionFromZodError, renderFaults, renderRejection, repairHint, type Resend } from '../../../src/ai/support/toolErrorEnvelope';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -186,4 +186,36 @@ describe("tool-error-envelope", () => {
     });
   });
 
+  // The resend rule names the failed fields and the fields with an empty form (null, "" or []) the
+  // parse schema rejects; a served-required field that accepts its empty form is never named,
+  // whatever the tool (no per-tool list).
+  describe('renderRejection: the resend rule names only owed fields', () => {
+    const schema = z.object({
+      origin: z.string().min(1),
+      depth: z.number(),
+      mode: z.enum(['a', 'b']),
+      mission: z.string().nullable(),
+      tags: z.array(z.string()),
+      ids: z.array(z.string()).min(1),
+      sections: z.array(z.string()).refine(list => list.length > 0, 'at least one'),
+      note: z.string().nullable(),
+    }).strict();
+    const render = (failedPath: string, held: string[] = []) => renderRejection(
+      makeRejection({ code: 'validation', issuePaths: [failedPath], held }),
+      { toolName: 'lineage_x', schema: () => schema, stepEnding: new Set() },
+      1,
+    ).split('\n');
+
+    it('nothing held: the failed field and the fields that reject their empty form', () => {
+      expect(render('mission')).toContain('Nothing is held: resend the full call with /mission, /origin, /ids, /sections.');
+    });
+
+    it('a field with no empty form (number, enum) is named only when it failed', () => {
+      expect(render('depth')).toContain('Nothing is held: resend the full call with /depth, /origin, /ids, /sections.');
+    });
+
+    it('held: the required clause lists the same fields', () => {
+      expect(render('mission', ['/note'])).toContain('Required fields: /mission, /origin, /ids, /sections; held fields may be omitted or resent: /note.');
+    });
+  });
 });

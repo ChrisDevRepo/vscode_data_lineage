@@ -55,10 +55,11 @@ export interface RunRecallInput {
   readonly liveRun?: StoredAiRun;
   /** Node ids of the live run's preview, the set `lineage_present_result` edits. */
   readonly previewIds?: readonly string[];
-  /** Canonical object ids to recall; mutually exclusive with {@link RunRecallInput.filter}. */
-  readonly ids?: readonly string[];
-  /** One class of the stored run to list; mutually exclusive with {@link RunRecallInput.ids}. */
-  readonly filter?: 'pruned' | 'open_leads' | 'stale';
+  /** The recalled objects (`recall_ids`, by {@link RunRecallInput.ids}) or class of the stored
+   * run. */
+  readonly target: 'recall_ids' | 'pruned' | 'open_leads' | 'stale';
+  /** Canonical object ids to recall; empty unless `target` is `recall_ids`. */
+  readonly ids: readonly string[];
   /** Resolver for an object's current DDL text. */
   readonly getDdl?: (id: string) => string | undefined;
   /** Predicate telling whether an id still exists in the loaded model. */
@@ -327,7 +328,7 @@ function recallIds(run: StoredAiRun, input: RunRecallInput): Record<string, unkn
   const hashes = storedHashes(run);
   const historicalIds = new Map([...states.keys(), ...Object.keys(slots), ...Object.keys(hashes)].map(id => [id, undefined]));
   const stale = new Set(staleIds(run, input.getDdl));
-  return (input.ids ?? []).map(raw => {
+  return input.ids.map(raw => {
     const id = resolveModelNodeId(raw, historicalIds, snapshot?.identifierCaseSensitive === true) ?? raw;
     if (id !== raw) input.onIdNormalized?.(raw, id);
     const state = states.get(id);
@@ -411,9 +412,9 @@ export function presentRunRecall(input: RunRecallInput): Record<string, unknown>
     return makeRejection({ fault });
   }
   const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input)) };
-  const payload: Record<string, unknown> = input.ids ? { ...head, objects: recallIds(run, input) }
-    : input.filter === 'pruned' ? { ...head, pruned: recallPruned(run) }
-    : input.filter === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
+  const payload: Record<string, unknown> = input.target === 'recall_ids' ? { ...head, objects: recallIds(run, input) }
+    : input.target === 'pruned' ? { ...head, pruned: recallPruned(run) }
+    : input.target === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
     : { ...head, stale: recallStale(run, input.getDdl) };
   return payload;
 }

@@ -9,6 +9,9 @@ export const STRUCTURED_OUTPUT_TOOL = 'structured_output';
 export const STRUCTURED_OUTPUT_TOOL_DESCRIPTION =
   'Return the structured result. Call this tool exactly once with the required fields.';
 
+/** Model-facing description of the output format a `jsonSchema` lane answers in. */
+export const STRUCTURED_OUTPUT_FORMAT_DESCRIPTION = 'The structured result, with the required fields.';
+
 /** Stable structured-output rejection classifications used by graph recovery policy. */
 export type StructuredOutputErrorCode =
   | typeof REJECTION_CODES.invalidStructuredOutput

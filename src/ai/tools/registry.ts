@@ -33,6 +33,11 @@ export interface ToolDefinition {
    * unregistered tools fall back to a generic running label.
    */
   readonly progressLabel?: string;
+  /**
+   * The input of the read that returns the tool's whole default view (the screen card); while its
+   * observation is visible, Feedback 2 does not name the tool as a fact reader.
+   */
+  readonly defaultRead?: Readonly<Record<string, unknown>>;
 }
 
 /** What the caller of one dispatch knows about the call, beyond its input. */
