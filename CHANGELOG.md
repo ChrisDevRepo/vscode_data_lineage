@@ -17,7 +17,7 @@
 ### Fixed
 - Database connect waits for an idle Azure SQL database to resume.
 - Saved connections, column traces and AI analysis.
-- Chat hop counter, docked report buttons, Detail Search in function bodies.
+- Chat hop counter, docked report buttons, Detail Search in function bodies and in view and table-function columns.
 
 ### Dependencies
 - Security updates: dompurify, minimatch.
