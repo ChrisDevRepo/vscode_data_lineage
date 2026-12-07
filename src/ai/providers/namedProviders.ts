@@ -67,6 +67,8 @@ export interface NamedProvider {
   create(entry: NamedModelEntry, credential: Credential, effort: string | undefined): NamedChatModel;
   /** The class option that sets a picker level. */
   effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
+  /** Call options of every request to the provider. */
+  readonly callOptions?: Record<string, unknown>;
   /**
    * Whether the provider accepts a forced tool call (`any` or a named tool). Anthropic refuses it
    * (400 on its current models, thinking or not): a forced call goes as `auto`, and a structured
@@ -287,6 +289,10 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
       clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
     }),
     forcedToolChoice: false,
+    // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
+    // caches the request up to its last cacheable block, so the static system and tools prefix is
+    // read from the cache.
+    callOptions: { cache_control: { type: 'ephemeral' } },
     listModels: logged('anthropic', listAnthropic),
   },
 };
@@ -313,6 +319,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     request: (messages: readonly BaseMessage[], _tools, toolChoice, { forced }) => ({
       model: chat,
       messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
+      options: provider.callOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),
