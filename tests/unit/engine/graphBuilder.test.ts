@@ -11,9 +11,9 @@ import { readFileSync } from 'fs';
 import Graph from 'graphology';
 import { bfsFromNode } from 'graphology-traversal';
 import dagre from '@dagrejs/dagre';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extractDacpac } from '../../../src/engine/dacpacExtractor';
-import { AI_BADGE_BAND, AI_NOTE_BAND, NODE_HEIGHT, buildGraph, dagreLayout, setGraphLogSink } from '../../../src/engine/graphBuilder';
+import { AI_BADGE_BAND, AI_NOTE_BAND, NODE_HEIGHT, buildGraph, buildGraphologyGraph, buildSchemaGraph, dagreLayout, hasCachedLayout, runDagre, setGraphLogSink, type LayoutInput } from '../../../src/engine/graphBuilder';
 import { traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
 import { DEFAULT_CONFIG, type DatabaseModel } from '../../../src/engine/types';
 import { loadAdventureWorksModel, testPath } from '../helpers/testUtils';
@@ -31,6 +31,9 @@ function directedGraph(
   return graph;
 }
 
+
+const notifyUserMock = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/utils/notify', () => ({ notifyUser: notifyUserMock }));
 
 describe('buildGraph', () => {
   let model: DatabaseModel;
@@ -221,28 +224,42 @@ describe('traceNodeWithLevels — Synapse dacpac', () => {
   });
 });
 
-describe('dagreLayout — layout failure', () => {
-  function layoutThrowing(nodeIds: string[]): Map<string, { x: number; y: number }> {
-    const spy = vi.spyOn(dagre, 'layout').mockImplementation(() => {
+describe('layout failure', () => {
+  function throwingLayout(): ReturnType<typeof vi.spyOn> {
+    return vi.spyOn(dagre, 'layout').mockImplementation(() => {
       throw new Error('rank assignment failed');
     });
+  }
+
+  function layoutInput(nodeIds: string[]): LayoutInput {
+    return { nodeIds, edges: [{ source: nodeIds[0], target: nodeIds[1] }], config: DEFAULT_CONFIG };
+  }
+
+  beforeEach(() => { notifyUserMock.mockClear(); });
+
+  it('dagreLayout rethrows, stores no cache entry and tells the user', () => {
+    const input = layoutInput(['fail.a', 'fail.b']);
+    const spy = throwingLayout();
     try {
-      return dagreLayout({
-        nodeIds,
-        edges: [{ source: nodeIds[0], target: nodeIds[1] }],
-        config: DEFAULT_CONFIG,
-      });
+      expect(() => dagreLayout(input)).toThrow('rank assignment failed');
     } finally {
       spy.mockRestore();
     }
-  }
 
-  it('returns an empty map and reports the failure to the installed sink at error level, the message at debug', () => {
+    expect(hasCachedLayout(input)).toBe(false);
+    expect([...dagreLayout(input).keys()].sort()).toEqual(['fail.a', 'fail.b']);
+    expect(notifyUserMock).toHaveBeenCalledTimes(1);
+    expect(notifyUserMock.mock.calls[0][0]).toContain('layout');
+  });
+
+  it('dagreLayout reports the failure to the installed sink at error level, the message at debug', () => {
     const lines: Array<{ level: string; text: string }> = [];
     setGraphLogSink((level, text) => lines.push({ level, text }));
+    const spy = throwingLayout();
     try {
-      expect(layoutThrowing(['sink.a', 'sink.b']).size).toBe(0);
+      expect(() => dagreLayout(layoutInput(['sink.a', 'sink.b']))).toThrow();
     } finally {
+      spy.mockRestore();
       setGraphLogSink(() => {});
     }
 
@@ -252,8 +269,37 @@ describe('dagreLayout — layout failure', () => {
     expect(lines[1].text).toContain('rank assignment failed');
   });
 
-  it('swallows the failure when no sink is installed', () => {
-    expect(() => layoutThrowing(['default.a', 'default.b'])).not.toThrow();
+  it('runDagre throws without notifying, so a layout worker rejects instead of returning an empty map', () => {
+    const spy = throwingLayout();
+    try {
+      expect(() => runDagre(layoutInput(['worker.a', 'worker.b']))).toThrow('rank assignment failed');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(notifyUserMock).not.toHaveBeenCalled();
+  });
+
+  it('buildGraph throws and tells the user instead of placing every node at the origin', async () => {
+    const model = await loadAdventureWorksModel();
+    const spy = throwingLayout();
+    try {
+      expect(() => buildGraph({ ...model, nodes: model.nodes.slice(0, 5), edges: model.edges }, DEFAULT_CONFIG)).toThrow('rank assignment failed');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(notifyUserMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('buildSchemaGraph throws and tells the user instead of placing every schema at the origin', async () => {
+    const model = await loadAdventureWorksModel();
+    const graph = buildGraphologyGraph(model);
+    const spy = throwingLayout();
+    try {
+      expect(() => buildSchemaGraph(graph)).toThrow('rank assignment failed');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(notifyUserMock).toHaveBeenCalledTimes(1);
   });
 });
 

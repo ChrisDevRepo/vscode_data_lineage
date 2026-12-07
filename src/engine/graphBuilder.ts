@@ -8,6 +8,7 @@ import Graph from 'graphology';
 import dagre from '@dagrejs/dagre';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { DatabaseModel, LineageNode, TraceState, ExtensionConfig, DEFAULT_CONFIG, SchemaNodeData } from './types';
+import { notifyUser } from '../utils/notify';
 import { createSchemaColorMap, getExternalNodeColor, getSchemaColorFromMap, getSchemaDisplayColor, isExternalOnlyTypeBreakdown, type SchemaColorMap } from '../utils/schemaColors';
 import {
   projectExpandedSchemaView,
@@ -144,16 +145,26 @@ export function buildGraphologyGraph(model: DatabaseModel): Graph {
   return graph;
 }
 
+/** Position of every node in a view built without layout; see {@link buildGraphNoLayout}. */
+const ORIGIN = { x: 0, y: 0 };
+
+/** The laid-out position of `id`; a layout that omits a node is a defect, not a position of zero. */
+function positionOf(positions: ReadonlyMap<string, { x: number; y: number }>, id: string): { x: number; y: number } {
+  const position = positions.get(id);
+  if (!position) throw new Error(`Layout has no position for node "${id}"`);
+  return position;
+}
+
 function toFlowResult(
   model: DatabaseModel,
   graph: Graph,
-  positions: Map<string, { x: number; y: number }>,
+  positions: Map<string, { x: number; y: number }> | null,
   config: ExtensionConfig
 ): GraphResult {
   const flowNodes: FlowNode[] = model.nodes.map((node) => buildLineageFlowNode(
     node,
     graph,
-    positions.get(node.id) || { x: 0, y: 0 },
+    positions ? positionOf(positions, node.id) : ORIGIN,
   ));
   const flowEdges: FlowEdge[] = buildFlowEdges(model.edges, graph, config);
   return { flowNodes, flowEdges, graph };
@@ -173,7 +184,7 @@ export function buildGraph(model: DatabaseModel, config: ExtensionConfig = DEFAU
 /** Builds a graph without layout, preserving default (zeroed) positions. */
 export function buildGraphNoLayout(model: DatabaseModel, config: ExtensionConfig = DEFAULT_CONFIG): GraphResult {
   const graph = buildGraphologyGraph(model);
-  return toFlowResult(model, graph, new Map(), config);
+  return toFlowResult(model, graph, null, config);
 }
 
 function gridLayout(nodeIds: string[], cols: number = GRID_DEFAULT_COLS): Map<string, { x: number; y: number }> {
@@ -348,7 +359,7 @@ export function applyTraceToFlow(
 
   const nodes = filteredNodes.map((n) => ({
     ...n,
-    position: positions.get(n.id) || n.position,
+    position: positionOf(positions, n.id),
     data: {
       ...n.data,
       highlighted: n.id === trace.selectedNodeId
@@ -398,7 +409,20 @@ export function layoutCacheKey({ nodeIds, edges, config, ranker, direction, size
   return `${direction ?? config.layout.direction}|${config.layout.rankSeparation}|${config.layout.nodeSeparation}|${ranker ?? ''}|${sortedNodes.join(',')}|${sortedEdges.join(',')}|${sizes}|${annotated}`;
 }
 
-/** Dagre positions behind an LRU cache: top-left per node, or an empty map when Dagre fails. */
+/**
+ * Tells the user and the log that a main-thread layout failed. The caller rethrows, so no view is
+ * built with invented positions and no layout is cached.
+ */
+function reportLayoutFailure(what: string, e: unknown): void {
+  logSink('error', `[Graph] ${what} failed`);
+  logSink('debug', `[Graph] ${what} failed — ${e instanceof Error ? e.message : String(e)}`);
+  notifyUser(`The ${what.toLowerCase()} failed, so the graph cannot be positioned. See the Data Lineage output log for details.`);
+}
+
+/**
+ * Dagre positions behind an LRU cache: top-left per node. A Dagre failure reports to the user and
+ * rethrows; nothing is cached.
+ */
 export function dagreLayout(input: LayoutInput): Map<string, { x: number; y: number }> {
   const key = layoutCacheKey(input);
   const cached = layoutCache.find(e => e.key === key);
@@ -407,7 +431,13 @@ export function dagreLayout(input: LayoutInput): Map<string, { x: number; y: num
     layoutCache.unshift(cached);
     return cached.positions;
   }
-  const positions = runDagre(input);
+  let positions: Map<string, { x: number; y: number }>;
+  try {
+    positions = runDagre(input);
+  } catch (e) {
+    reportLayoutFailure('Dagre layout', e);
+    throw e;
+  }
   storeLayout(key, positions);
   return positions;
 }
@@ -420,7 +450,10 @@ function storeLayout(key: string, positions: Map<string, { x: number; y: number 
   if (layoutCache.length > LAYOUT_CACHE_SIZE) layoutCache.pop();
 }
 
-/** Runs Dagre on one layout input without the cache: the unit a layout worker runs off-thread. */
+/**
+ * Runs Dagre on one layout input without the cache: the unit a layout worker runs off-thread.
+ * Throws when Dagre fails, so a worker call rejects and the caller decides how to report it.
+ */
 export function runDagre({ nodeIds, edges, config, ranker, direction, sizeOf, annotatedNodeIds }: LayoutInput): Map<string, { x: number; y: number }> {
   const g = new dagre.graphlib.Graph();
   g.setGraph({
@@ -443,13 +476,7 @@ export function runDagre({ nodeIds, edges, config, ranker, direction, sizeOf, an
   }
   for (const { source, target } of edges) g.setEdge(source, target);
 
-  try {
-    dagre.layout(g);
-  } catch (e) {
-    logSink('error', `[Graph] Dagre layout failed`);
-    logSink('debug', `[Graph] Dagre layout failed — ${e instanceof Error ? e.message : String(e)}`);
-    return new Map();
-  }
+  dagre.layout(g);
 
   const positions = new Map<string, { x: number; y: number }>();
   for (const id of g.nodes()) {
@@ -464,8 +491,8 @@ export function runDagre({ nodeIds, edges, config, ranker, direction, sizeOf, an
  * {@link dagreLayout} for the same input skips Dagre.
  *
  * @param key - Precomputed cache key; derived from `input` when omitted.
- * @returns Whether the positions were stored. A result missing any input node (a failed worker
- *   layout returns an empty map) is not, so the view lays out on the main thread instead of serving
+ * @returns Whether the positions were stored. A result missing any input node (a malformed worker
+ *   reply) is not, so the view lays out on the main thread instead of serving
  *   a layout with no positions.
  */
 export function seedLayoutCache(
@@ -625,8 +652,8 @@ export function buildSchemaGraph(
   try {
     dagre.layout(g);
   } catch (e) {
-    logSink('error', `[Graph] Schema layout failed`);
-    logSink('debug', `[Graph] Schema layout failed — ${e instanceof Error ? e.message : String(e)}`);
+    reportLayoutFailure('Schema layout', e);
+    throw e;
   }
 
   const nodes: FlowNode<SchemaNodeData>[] = schemaIds.map((schema) => {
@@ -635,9 +662,7 @@ export function buildSchemaGraph(
     return {
       id: `__schema__${schema}`,
       type: 'schemaNode',
-      position: pos
-        ? { x: pos.x - SCHEMA_NODE_WIDTH / 2, y: pos.y - SCHEMA_NODE_HEIGHT / 2 }
-        : { x: 0, y: 0 },
+      position: { x: pos.x - SCHEMA_NODE_WIDTH / 2, y: pos.y - SCHEMA_NODE_HEIGHT / 2 },
       draggable: true,
       selectable: true,
       data: {
@@ -832,7 +857,7 @@ function buildExpandedSchemaViewFlowNodes(
     flowNodes.push(buildLineageFlowNode(
       source,
       graph,
-      positions.get(id) ?? { x: 0, y: 0 },
+      positionOf(positions, id),
       {
         highlighted: id === focusId,
         schemaColor: source.type === 'external' ? getExternalNodeColor() : getSchemaColorFromMap(source.schema, colorMap, graph.getAttribute('identifierCaseSensitive') === true),
@@ -844,7 +869,7 @@ function buildExpandedSchemaViewFlowNodes(
     flowNodes.push({
       id: expandedSchemaViewClusterId(schema),
       type: 'schemaNode',
-      position: positions.get(expandedSchemaViewClusterId(schema)) ?? { x: 0, y: 0 },
+      position: positionOf(positions, expandedSchemaViewClusterId(schema)),
       draggable: true,
       selectable: true,
       ...(hideClusters && { hidden: true }),

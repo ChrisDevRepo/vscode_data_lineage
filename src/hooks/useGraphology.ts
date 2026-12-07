@@ -142,32 +142,23 @@ export function useGraphology(): UseGraphologyReturn {
 
     const t0 = performance.now();
     let result: ReturnType<typeof buildGraph>;
-    let layoutFailed = false;
     try {
       result = buildGraph(visible, config, annotatedNodeIds);
     } catch (e) {
-      layoutFailed = true;
-      log('[Filter] Layout failed — rendering without positions', 'warn');
-      log(`[Filter] Layout failed — ${e instanceof Error ? e.message : String(e)}`);
-      try {
-        result = buildGraphNoLayout(visible, config);
-      } catch (e2) {
-        log('[Filter] Graph build completely failed', 'error');
-        log(`[Filter] Graph build failed — ${e2 instanceof Error ? e2.message : String(e2)}`);
-        setFlowNodes([]);
-        setFlowEdges([]);
-        setGraph(null);
-        setMetrics(null);
-        return count;
-      }
+      // The layout already told the user; render nothing rather than nodes at invented positions.
+      log('[Filter] Graph build failed', 'error');
+      log(`[Filter] Graph build failed — ${errorMessage(e)}`);
+      setFlowNodes([]);
+      setFlowEdges([]);
+      setGraph(null);
+      setMetrics(null);
+      return count;
     }
     setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
     setFlowEdges(result.flowEdges);
     setGraph(result.graph);
     setMetrics(getGraphMetrics(result.graph));
-    if (!layoutFailed) {
-      log(`[Filter] Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`, 'info');
-    }
+    log(`[Filter] Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`, 'info');
     return count;
   }, []);
 
