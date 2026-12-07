@@ -33,7 +33,6 @@ export function stubToolServices(options: StubToolServicesOptions): {
       returned = data;
       return JSON.stringify(data);
     },
-    toolError: (_tool: string, error: unknown) => { throw error; },
   } as unknown as ToolServices;
   return { services, getReturned: () => returned };
 }

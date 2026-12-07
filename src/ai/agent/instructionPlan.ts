@@ -14,6 +14,7 @@ import type {
   ModelToolChoice,
 } from '../model/modelPort';
 import type { ModelMessage } from '../model/modelPort';
+import type { ToolRejection } from '../support/toolErrorEnvelope';
 import type { z } from 'zod';
 import type { ClassificationValue } from '../session/classification';
 import type { TurnEventSink } from '../runtime/turnEventSink';
@@ -112,15 +113,15 @@ interface ConversePlanInput {
   readonly registry: IToolRegistry<string>;
   readonly sink: TurnEventSink;
   readonly signal?: AbortSignal;
-  readonly detectGate?: (toolName: string, resultText: string) => unknown | null;
+  readonly detectGate?: (toolName: string, rejection: ToolRejection) => unknown | null;
   readonly isPhaseComplete?: () => boolean;
-  readonly detectReroute?: (toolName: string, resultText: string) => boolean;
-  readonly detectRefusal?: (toolName: string, resultText: string) => string | null;
+  readonly detectReroute?: (toolName: string, rejection: ToolRejection) => boolean;
+  readonly detectRefusal?: (toolName: string, rejection: ToolRejection) => string | null;
   readonly toolChoice?: ModelToolChoice;
   readonly requiredTerminalTool?: string;
   /** The tools whose accepted call ends the stage's step, from the tool policy. */
   readonly stepEndingTools: ReadonlySet<string>;
-  readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, resultText: string) => void;
+  readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, rejection: ToolRejection | null) => void;
   readonly proseGate?: 'buffer-until-tool';
   readonly phase: InstructionPhase;
   readonly instructionContext: InstructionContext;

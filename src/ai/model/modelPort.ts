@@ -3,7 +3,6 @@ import {
   HumanMessage,
   ToolMessage,
   type BaseMessage,
-  type MessageContent,
 } from '@langchain/core/messages';
 import type { ZodType } from 'zod';
 import { REJECTION_CODES } from '../support/rejectionCodes';
@@ -315,12 +314,6 @@ export interface SingleGenerationModelPort {
   readonly budget: TurnTokenBudget;
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
   generateToolTurn(input: ToolGenerationInput): Promise<ToolGenerationResult>;
-}
-
-/** Flattens LangChain `MessageContent` (string or content blocks) into its text. */
-export function messageContentToText(content: MessageContent): string {
-  if (typeof content === 'string') return content;
-  return content.map((block) => (typeof block === 'string' ? block : 'text' in block && typeof block.text === 'string' ? block.text : '')).join('');
 }
 
 /** Full provider-neutral model boundary used by the lineage runtime. */

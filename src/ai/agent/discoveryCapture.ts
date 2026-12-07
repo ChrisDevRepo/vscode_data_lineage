@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolAttemptObservation } from './toolAttempt';
 import type { AiSession } from '../session/session';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { OVER_DISCOVERY_BUDGET_HINT, readToolError } from '../support/toolErrorEnvelope';
+import { OVER_DISCOVERY_BUDGET_HINT, readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /** The captured walk used to seed the SM-offer pill / `lineage_start_exploration`. */
 interface DiscoveryWalk {
@@ -36,11 +36,6 @@ const OverBudgetResultView = z.object({
     counts: NodeCountsView.optional(),
     scope_proposal: z.object({ origin: z.string().trim().min(1) }).loose().optional(),
   }).loose().optional(),
-}).loose();
-
-/** The over-budget refusal by its code alone, whatever its detail carries. */
-const ScopeRerouteResultView = z.object({
-  code: z.literal(REJECTION_CODES.overDiscoveryBudget),
 }).loose();
 
 const ObjectDetailIdView = z.object({ id: z.string().trim().min(1) }).loose();
@@ -80,14 +75,9 @@ export function captureDiscoveryWalkFromObservations(
   return { walkCount: distinct.size, origin: inspected[0], answer };
 }
 
-/** Whether a tool result means "scope too large to answer inline, reroute to SM". */
-export function detectOverBudgetFromResult(toolName: string, resultText: string): boolean {
-  if (toolName !== SCOPE_BUNDLE_TOOL) return false;
-  try {
-    return ScopeRerouteResultView.safeParse(JSON.parse(resultText)).success;
-  } catch {
-    return false;
-  }
+/** Whether a tool's rejection means "scope too large to answer inline, reroute to SM": the over-budget code, by its code alone, whatever its detail carries. */
+export function detectOverBudget(toolName: string, rejection: ToolRejection): boolean {
+  return toolName === SCOPE_BUNDLE_TOOL && rejection.code === REJECTION_CODES.overDiscoveryBudget;
 }
 
 /** A parsed `over_discovery_budget` rejection from any catalog tool; drives the user notice. */
@@ -101,18 +91,11 @@ interface OverBudgetNotice {
 }
 
 /**
- * Reads an `over_discovery_budget` rejection from any tool result. Unlike
- * {@link detectOverBudgetFromResult} it is tool-agnostic: it reads the envelope of whichever tool
- * carried it. `null` for anything else, including malformed JSON.
+ * Reads an `over_discovery_budget` rejection from any tool. Unlike {@link detectOverBudget} it is
+ * tool-agnostic: it reads the rejection of whichever tool carried it. `null` for anything else.
  */
-function readOverBudgetNotice(toolName: string, resultText: string): OverBudgetNotice | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(resultText);
-  } catch {
-    return null;
-  }
-  const view = OverBudgetResultView.safeParse(raw);
+function readOverBudgetNotice(toolName: string, rejection: ToolRejection): OverBudgetNotice | null {
+  const view = OverBudgetResultView.safeParse(rejection);
   if (!view.success) return null;
   return { toolName, nodes: view.data.detail?.counts?.nodes ?? null, hint: view.data.hint?.trim() || OVER_DISCOVERY_BUDGET_HINT };
 }
@@ -124,15 +107,15 @@ function readOverBudgetNotice(toolName: string, resultText: string): OverBudgetN
  * rather than claiming the turn's error presentation.
  *
  * Outside a follow-up, {@link SCOPE_BUNDLE_TOOL} is excluded: an oversized scope there is the
- * mechanical reroute into the consent-gated exploration path ({@link detectOverBudgetFromResult})
+ * mechanical reroute into the consent-gated exploration path ({@link detectOverBudget})
  * and the approval gate that opens next is the signal; a notice would announce an inline answer the
  * turn will not give. A follow-up refuses the scope without a reroute, so its notice is queued.
  *
  * @param followUp - The turn is a follow-up on a presented result.
  */
-export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, followUp: boolean, toolName: string, resultText: string): void {
+export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, followUp: boolean, toolName: string, rejection: ToolRejection | null): void {
   if (toolName === SCOPE_BUNDLE_TOOL && !followUp) return;
-  const notice = readOverBudgetNotice(toolName, resultText);
+  const notice = rejection && readOverBudgetNotice(toolName, rejection);
   if (!notice) return;
   const scope = notice.nodes !== null && notice.nodes > 0 ? ` (${notice.nodes} projected nodes)` : '';
   session.queueClosingNotice(

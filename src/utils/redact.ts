@@ -19,15 +19,50 @@ const MAX_BRACED_VALUE_LENGTH = 1024;
  * whitespace. An opening quote or brace without its closer takes the rest of the line up to `;`.
  */
 const SECRET_VALUE = String.raw`(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\{(?:[^}]|\}\}){0,${MAX_BRACED_VALUE_LENGTH}}\}|["'{][^;\r\n]*|[^;\s]+)`;
+/**
+ * Credential literals that identify themselves, with no key name before them: a vendor prefix and
+ * a long run. Precision over recall: each anchors on its prefix, every quantifier is bounded and
+ * none nested, so matching stays linear on adversarial input.
+ */
+const PREFIXED_CREDENTIALS: readonly RegExp[] = [
+  /\b(?:sk|key)-[A-Za-z0-9_-]{12,4096}/gi,
+  /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/g,
+  /\bgh[porsu]_[A-Za-z0-9]{20,255}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,255}\b/g,
+  /\bxox[abeprs]-[A-Za-z0-9-]{10,255}\b/g,
+];
+
+/**
+ * A provider key by its prefix and a shorter run (`api-`, `api_`, `sk_`, any case): too loose for
+ * the trace refusal, where a false positive drops lineage evidence, so only {@link redactSecrets}
+ * applies it.
+ */
+const PREFIXED_KEY_LOOSE = /\b(?:sk|key|api)[-_][A-Za-z0-9]{8,}\b/gi;
+
 /** Compiled once: {@link redactSecrets} runs on every bridge log line. */
 const KEY_EQUALS_VALUE = new RegExp(String.raw`\b(${SECRET_KEY})\s*=\s*${NOT_REDACTED_YET}${SECRET_VALUE}`, 'gi');
 const QUOTED_KEY_VALUE = new RegExp(String.raw`(["'])(${SECRET_KEY})\1(\s*:\s*)(["'])(?:(?!\4)[^\\]|\\.)*\4`, 'gi');
 const KEY_COLON_VALUE = new RegExp(String.raw`\b(${SECRET_KEY})\s*:\s*${NOT_REDACTED_YET}(?:"[^"\r\n]*"|'[^'\r\n]*'|${NOT_CLOSING_PUNCTUATION}[^;,\s]+)`, 'gi');
 
 /**
+ * Removes the credentials that identify themselves, whatever surrounds them: JWTs, bearer tokens
+ * and vendor-prefixed keys (`sk-`, `key-`, AWS, GitHub, Slack). The part of {@link redactSecrets}
+ * that needs no key name, so a caller that must not widen to `key=value` prose (the trace refusal,
+ * where a false positive drops lineage evidence) uses this alone.
+ */
+export function redactCredentialLiterals(text: string): string {
+  return PREFIXED_CREDENTIALS.reduce(
+    (redacted, pattern) => redacted.replace(pattern, '[token removed]'),
+    text
+      .replace(/(?<![\w-])(?=[\w-]*eyJ[\w-]{8})[\w-]+\.[\w-]{8,}\.[\w-]*/g, '[token removed]')
+      .replace(/\bBearer\s+[\w.~+/=-]{8,}/gi, 'Bearer [token removed]'),
+  );
+}
+
+/**
  * Removes credential-shaped text from a driver message: connection-string values (quoted, braced or
  * unterminated), JSON-like credential fields, `key=value` or `key: value` secrets, a SAS `sig`
- * value, URL userinfo, `Authorization: Basic` or bearer tokens, and JWTs.
+ * value, URL userinfo, `Authorization: Basic`, and the {@link redactCredentialLiterals} shapes.
  *
  * A bare `key: value` value cannot be told from prose, so a word after `token:` is removed even
  * when ordinary (`token: expired`); only a value made solely of closing brackets or `.!?` is kept
@@ -35,9 +70,8 @@ const KEY_COLON_VALUE = new RegExp(String.raw`\b(${SECRET_KEY})\s*:\s*${NOT_REDA
  * line up to the next `;`, error text included.
  */
 export function redactSecrets(text: string): string {
-  return text
-    .replace(/(?<![\w-])(?=[\w-]*eyJ[\w-]{8})[\w-]+\.[\w-]{8,}\.[\w-]*/g, '[token removed]')
-    .replace(/\bBearer\s+[\w.~+/=-]{8,}/gi, 'Bearer [token removed]')
+  return redactCredentialLiterals(text)
+    .replace(PREFIXED_KEY_LOOSE, '[token removed]')
     .replace(/(\bAuthorization\s*:\s*Basic\s+)[\w+/=-]{8,}/gi, '$1[token removed]')
     .replace(/(:\/\/)[^/?#\s@]+@/g, '$1[removed]@')
     .replace(KEY_EQUALS_VALUE, '$1=[removed]')

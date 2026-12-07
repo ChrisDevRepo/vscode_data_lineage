@@ -23,6 +23,7 @@ import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/linea
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
+import type { TurnSettings } from '../configCore';
 import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
@@ -105,12 +106,7 @@ export interface ChatHostDeps {
   /** The model the user picked, kept across sessions. */
   readonly picks: ModelPickStore;
   /** The `ai.*` numeric settings that size a turn. */
-  readonly turnSettings: () => {
-    readonly discoveryNodeCap: number;
-    readonly discoveryTokenBudget: number;
-    readonly maxRounds: number;
-    readonly maxTraceColumns: number;
-  };
+  readonly turnSettings: () => TurnSettings;
   /**
    * Runs the host's guided model command the view asked for: Add AI Model, or the Manage AI Models
    * menu.

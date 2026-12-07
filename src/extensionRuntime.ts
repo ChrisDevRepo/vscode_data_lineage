@@ -18,7 +18,7 @@ import { findLmModel, loadLmCatalog, onLmModelsChanged, type LmModelInfo } from 
 import { AiTraceWriter } from './ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './utils/migration';
 import { loadRules } from './engine/sqlBodyParser';
-import { DEFAULT_AI_ENABLED, parseAiOutputTemplatesYaml, parseParseRulesYaml, readAiOutputSections, readDeclaredNumericSetting, REQUIRED_AI_TEMPLATE_KEYS } from './configCore';
+import { DEFAULT_AI_ENABLED, parseAiOutputTemplatesYaml, parseParseRulesYaml, readAiOutputSections, readTurnSettings, REQUIRED_AI_TEMPLATE_KEYS } from './configCore';
 import { applyOutputDefinitions, OUTPUT_DEFINITION_KEYS } from './ai/prompting/outputDefinitions';
 import { resolveWorkspacePath, persistAbsolutePath } from './utils/paths';
 import { ModelPickStore } from './bridge/modelPickStore';
@@ -159,15 +159,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         },
         lmCatalog: () => lmCatalog,
         picks: new ModelPickStore(context.globalState, LAST_MODEL_KEY, (error) => aiLogger.error('Chat last model pick', error)),
-        turnSettings: () => {
-          const cfg = vscode.workspace.getConfiguration('dataLineageViz');
-          return {
-            discoveryNodeCap: readDeclaredNumericSetting(cfg, 'ai.discoveryNodeCap'),
-            discoveryTokenBudget: readDeclaredNumericSetting(cfg, 'ai.discoveryTokenBudget'),
-            maxRounds: readDeclaredNumericSetting(cfg, 'ai.maxRounds'),
-            maxTraceColumns: readDeclaredNumericSetting(cfg, 'ai.maxTraceColumns'),
-          };
-        },
+        turnSettings: () => readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz')),
         runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]),
         logger: aiLogger,
         showErrorMessage: (message) => vscode.window.showErrorMessage(message),

@@ -7,7 +7,7 @@
 import { AIMessage } from '@langchain/core/messages';
 import { Tiktoken } from 'js-tiktoken/lite';
 import o200kBase from 'js-tiktoken/ranks/o200k_base';
-import { messageContentToText, type ModelMessage } from '../model/modelPort';
+import type { ModelMessage } from '../model/modelPort';
 
 let encoder: Tiktoken | undefined;
 
@@ -50,7 +50,7 @@ export function countTokens(text: string, margin: number): number {
  * Counting `content` alone would leave that payload out of the trim and fit budgets entirely.
  */
 export function countableText(message: ModelMessage): string {
-  const text = messageContentToText(message.content);
+  const text = message.text;
   const calls = AIMessage.isInstance(message) ? message.tool_calls ?? [] : [];
   return calls.length === 0
     ? text

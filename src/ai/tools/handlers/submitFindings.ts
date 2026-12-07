@@ -89,78 +89,76 @@ export function rejectSubmitFindingsNotation(
  *   rejection names its fields.
  */
 export function executeSubmitFindings(input: unknown, s: ToolServices, servedSchema: z.ZodType): string {
-    try {
-      const sess = s.getSession();
-      const engine = sess.stateMachine as NavigationEngine | null;
-      if (!engine) return s.logAndReturn('lineage_submit_findings', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
+  const sess = s.getSession();
+  const engine = sess.stateMachine as NavigationEngine | null;
+  if (!engine) return s.logAndReturn('lineage_submit_findings', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
 
-      const model = s.requireModel();
-      const modelNodeMap = getModelNodeMap(model);
-      const hop = engine.hopSubmitColumns;
-      const { input: normalizedInput, normalizations } = normalizeSubmitFindingsInput(input, {
-        hop,
-        nodeMap: modelNodeMap,
-        identifierCaseSensitive: engine.identifierCaseSensitive,
-      });
-      for (const { field, from, to } of normalizations) {
-        s.logger.debug(
-          `[Normalize] tool=submit_findings field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`,
-        );
-      }
-      const parsed = servedSchema.safeParse(normalizedInput);
-      if (!parsed.success) {
-        const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema, checks: missingOutColChecks(parsed.error, normalizedInput, hop) });
-        const routes = engine.submissionRouteFaults(normalizedInput);
-        const parts = [schemaFault, ...(routes.length > 0 ? [buildRouteValidationRejection(routes)] : [])];
-        const held = engine.holdRejectedSubmission(normalizedInput, parts.flatMap(part => part.issuePaths ?? []));
-        const rejection = combineToolRejections(parts, { held: held ? heldSubmissionFields(held) : undefined });
-        return s.logAndReturn('lineage_submit_findings', rejection, input);
-      }
-      const finding = toHopFinding(parsed.data as FlatSubmitFindings);
-      const acceptedFocus = engine.currentFocus;
+  const model = s.requireModel();
+  const modelNodeMap = getModelNodeMap(model);
+  const hop = engine.hopSubmitColumns;
+  const { input: normalizedInput, normalizations } = normalizeSubmitFindingsInput(input, {
+    hop,
+    nodeMap: modelNodeMap,
+    identifierCaseSensitive: engine.identifierCaseSensitive,
+  });
+  for (const { field, from, to } of normalizations) {
+    s.logger.debug(
+      `[Normalize] tool=submit_findings field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`,
+    );
+  }
+  const parsed = servedSchema.safeParse(normalizedInput);
+  if (!parsed.success) {
+    const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema, checks: missingOutColChecks(parsed.error, normalizedInput, hop) });
+    const routes = engine.submissionRouteFaults(normalizedInput);
+    const parts = [schemaFault, ...(routes.length > 0 ? [buildRouteValidationRejection(routes)] : [])];
+    const held = engine.holdRejectedSubmission(normalizedInput, parts.flatMap(part => part.issuePaths ?? []));
+    const rejection = combineToolRejections(parts, { held: held ? heldSubmissionFields(held) : undefined });
+    return s.logAndReturn('lineage_submit_findings', rejection, input);
+  }
+  const finding = toHopFinding(parsed.data as FlatSubmitFindings);
+  const acceptedFocus = engine.currentFocus;
 
-      const result = engine.submitFindings(finding);
-      if ('code' in result) {
-        const detail = result.detail as Array<{ id?: string; reason?: string }> | undefined;
-        if (Array.isArray(detail)) {
-          for (const d of detail) {
-            if (d.reason) s.logger.debug(`[CT] rejection: id=${d.id ?? '?'} — ${d.reason}`);
-          }
-        }
-        return s.logAndReturn('lineage_submit_findings', result, normalizedInput);
+  const result = engine.submitFindings(finding);
+  if ('code' in result) {
+    const detail = result.detail as Array<{ id?: string; reason?: string }> | undefined;
+    if (Array.isArray(detail)) {
+      for (const d of detail) {
+        if (d.reason) s.logger.debug(`[CT] rejection: id=${d.id ?? '?'} — ${d.reason}`);
       }
+    }
+    return s.logAndReturn('lineage_submit_findings', result, normalizedInput);
+  }
 
-      const diag = engine.getHopDiagnostics();
-      const ctSuffix = diag.columnEdgeCount !== undefined
-        ? ` ct_edges=${diag.columnEdgeCount} cols=${diag.activeColumnCount} flow=${diag.columnFlowEntries}${columnRefSuffix(finding.column_flow)}`
-        : '';
-      s.logger.debug(
-        `[Hop ${diag.hop}] focus=${diag.focus} schema=${diag.schema} depth=${diag.depth}/${diag.depthBudget ?? '∞'} verdict=${diag.verdict ?? 'none'} ` +
-        `detail=${diag.detailChars} summary=${diag.summaryChars} archive=${diag.archiveChars} ` +
-        `routed=${diag.routedNew}/${diag.routedRejected} agenda=${diag.agendaRemaining} ` +
-        `tally=R${diag.tally.analyze}/P${diag.tally.passthrough}/I${diag.tally.prune} expansions=${diag.scopeExpansions} allowed_schemas=${diag.allowedSchemaCount}${ctSuffix}`
-      );
+  const diag = engine.getHopDiagnostics();
+  const ctSuffix = diag.columnEdgeCount !== undefined
+    ? ` ct_edges=${diag.columnEdgeCount} cols=${diag.activeColumnCount} flow=${diag.columnFlowEntries}${columnRefSuffix(finding.column_flow)}`
+    : '';
+  s.logger.debug(
+    `[Hop ${diag.hop}] focus=${diag.focus} schema=${diag.schema} depth=${diag.depth}/${diag.depthBudget ?? '∞'} verdict=${diag.verdict ?? 'none'} ` +
+    `detail=${diag.detailChars} summary=${diag.summaryChars} archive=${diag.archiveChars} ` +
+    `routed=${diag.routedNew}/${diag.routedRejected} agenda=${diag.agendaRemaining} ` +
+    `tally=R${diag.tally.analyze}/P${diag.tally.passthrough}/I${diag.tally.prune} expansions=${diag.scopeExpansions} allowed_schemas=${diag.allowedSchemaCount}${ctSuffix}`
+  );
 
-      const nextHop = engine.getHopContext();
-      if (nextHop.done) {
-        const finalResult = engine.getResult();
-        sess.storeSmResult(finalResult);
-        if (!sess.classification) throw new Error('classification missing at synthesis handoff — start_exploration contract violated');
-        const envelope = buildSmCompletionEnvelope(
-          finalResult,
-          sess.memory.getUserQuestion(),
-          sess.stateMachine?.deferredQuestions ?? [],
-          model.identifierCaseSensitive,
-        );
-        return s.logAndReturn('lineage_submit_findings', { ok: true, done: true, ...envelope }, normalizedInput);
-      }
-      return s.logAndReturn('lineage_submit_findings', {
-        ok: true,
-        done: false,
-        accepted_focus: acceptedFocus,
-        hop: nextHop.hop,
-        next_focus: nextHop.focus_node?.id,
-        ...(result.unaccounted_columns ? { unaccounted_columns: result.unaccounted_columns } : {}),
-      }, normalizedInput);
-    } catch (err) { return s.toolError('submit_findings', err); }
+  const nextHop = engine.getHopContext();
+  if (nextHop.done) {
+    const finalResult = engine.getResult();
+    sess.storeSmResult(finalResult);
+    if (!sess.classification) throw new Error('classification missing at synthesis handoff — start_exploration contract violated');
+    const envelope = buildSmCompletionEnvelope(
+      finalResult,
+      sess.memory.getUserQuestion(),
+      sess.stateMachine?.deferredQuestions ?? [],
+      model.identifierCaseSensitive,
+    );
+    return s.logAndReturn('lineage_submit_findings', { ok: true, done: true, ...envelope }, normalizedInput);
+  }
+  return s.logAndReturn('lineage_submit_findings', {
+    ok: true,
+    done: false,
+    accepted_focus: acceptedFocus,
+    hop: nextHop.hop,
+    next_focus: nextHop.focus_node?.id,
+    ...(result.unaccounted_columns ? { unaccounted_columns: result.unaccounted_columns } : {}),
+  }, normalizedInput);
 }

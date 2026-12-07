@@ -7,27 +7,11 @@
  * is hard-rejected with a hint. The exploration admission limits (`ai.maxRounds`,
  * `ai.maxTraceColumns`) live in {@link checkScopeAdmission}.
  */
-import { DEFAULT_MAX_ROUNDS } from '../core/agentCore';
+import { readTurnSettings, type TurnSettings } from '../../configCore';
 import { REJECTION_CODES } from './rejectionCodes';
 import { makeRejection, type TextFault, type ToolRejection } from './toolErrorEnvelope';
 
-/**
- * Default node cap for discovery-phase catalog requests — overridden via VS Code
- * `ai.discoveryNodeCap`.
- */
-export const DEFAULT_DISCOVERY_NODE_CAP = 10;
-
-/** Default for `ai.maxTraceColumns`: starting columns one column trace may select. */
-export const DEFAULT_MAX_TRACE_COLUMNS = 10;
-
-/**
- * Default DDL-token budget for discovery-phase catalog requests — overridden via
- * `ai.discoveryTokenBudget`.
- */
-export const DEFAULT_DISCOVERY_TOKEN_BUDGET = 10_000;
-
-
-/** The discovery phase's (nodeCap, tokenBudget) pair, clamped when the turn's budget is built. */
+/** The discovery phase's (nodeCap, tokenBudget) pair, from the turn's settings. */
 interface PhaseScopeBudget {
   /** Maximum scope nodes the phase admits. */
   readonly nodeCap: number;
@@ -103,7 +87,7 @@ export interface TurnTokenBudget {
  * Discovery scope budget check, fired per scope-expanding catalog request and run BEFORE the
  * catalog handler; on overflow the caller returns the structured rejection instead (no truncation,
  * the whole request is refused). In discovery an oversized `lineage_get_scope_bundle` never reaches
- * the model: `detectOverBudgetFromResult` makes it a reroute terminal, the turn leaves discovery for
+ * the model: `detectOverBudget` makes it a reroute terminal, the turn leaves discovery for
  * SM entry and the consent gate opens there; a follow-up on a presented result gets it as a
  * correction instead (refused, not rerouted). The caller counts the request's DDL tokens
  * (`countTokens` in `tokenCount.ts`), so the check and the request's own token figure share one
@@ -158,31 +142,21 @@ export const MIN_OFFERED_WINDOW_TOKENS = 32_000;
 
 
 /**
- * One turn's immutable budget for a model of `windowTokens` and the workspace settings. Each omitted
- * setting falls back to its shipped default. A non-positive window means the provider reported none
- * and is carried as 0: no limit is sized from the window, so a request too large for the model
- * passes the provider's error through. The discovery token budget is the setting as given.
+ * One turn's immutable budget for a model of `windowTokens` and the turn's settings. The settings
+ * come from `readTurnSettings`, which holds each to its manifest range; one omitted here is its
+ * manifest default. A non-positive window means the provider reported none and is carried as 0: no
+ * limit is sized from the window, so a request too large for the model passes the provider's error
+ * through.
  */
 export function calibrateTurnBudget(
   windowTokens: number,
-  settings: {
-    readonly discoveryNodeCap?: number;
-    readonly discoveryTokenBudget?: number;
-    readonly maxRounds?: number;
-    readonly maxTraceColumns?: number;
-    readonly tokenMargin?: TokenMargin;
-  } = {},
+  settings: Partial<TurnSettings> & { readonly tokenMargin?: TokenMargin } = {},
 ): TurnTokenBudget {
+  const { discoveryNodeCap, discoveryTokenBudget, maxRounds, maxTraceColumns } = { ...readTurnSettings({ get: () => undefined }), ...settings };
   return Object.freeze({
     modelWindowTokens: Math.max(0, windowTokens),
-    discovery: Object.freeze({
-      nodeCap: Math.max(1, (settings.discoveryNodeCap ?? DEFAULT_DISCOVERY_NODE_CAP) | 0),
-      tokenBudget: Math.max(1000, (settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET) | 0),
-    }),
-    exploration: Object.freeze({
-      maxRounds: Math.max(1, (settings.maxRounds ?? DEFAULT_MAX_ROUNDS) | 0),
-      maxTraceColumns: Math.max(1, (settings.maxTraceColumns ?? DEFAULT_MAX_TRACE_COLUMNS) | 0),
-    }),
+    discovery: Object.freeze({ nodeCap: discoveryNodeCap, tokenBudget: discoveryTokenBudget }),
+    exploration: Object.freeze({ maxRounds, maxTraceColumns }),
     tokenMargin: settings.tokenMargin ?? new TokenMargin(),
   });
 }

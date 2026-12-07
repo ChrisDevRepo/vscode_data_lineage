@@ -147,7 +147,7 @@ export function clampDeclaredNumericSetting(key: string, value: number | undefin
 export const DEFAULT_AI_ENABLED = true;
 
 /** The manifest `default` of a numeric `dataLineageViz.*` setting; throws for an undeclared key. */
-function declaredNumericDefault(key: string): number {
+export function declaredNumericDefault(key: string): number {
   const value = DECLARED_SETTINGS[`dataLineageViz.${key}`]?.default;
   if (typeof value !== 'number') throw new Error(`dataLineageViz.${key} declares no numeric default.`);
   return value;
@@ -177,4 +177,31 @@ export function readDeclaredNumericSetting(
   const value = cfg.get<unknown>(key);
   const clamped = typeof value === 'number' ? clampDeclaredNumericSetting(key, value) : undefined;
   return clamped !== undefined && Number.isFinite(clamped) ? clamped : fallback;
+}
+
+/** The `dataLineageViz.ai.*` numeric settings that size one AI turn, each held to its declaration. */
+export interface TurnSettings {
+  /** `ai.discoveryNodeCap`: maximum scope nodes one catalog request admits. */
+  readonly discoveryNodeCap: number;
+  /** `ai.discoveryTokenBudget`: maximum estimated DDL tokens one catalog request admits. */
+  readonly discoveryTokenBudget: number;
+  /** `ai.maxRounds`: maximum rounds of one exploration. */
+  readonly maxRounds: number;
+  /** `ai.maxTraceColumns`: maximum starting columns one column trace may select. */
+  readonly maxTraceColumns: number;
+}
+
+/**
+ * Reads the {@link TurnSettings} through {@link readDeclaredNumericSetting}, so each is rounded,
+ * clamped to its manifest range and, when unset, the manifest default.
+ *
+ * @param cfg - The `dataLineageViz` configuration section.
+ */
+export function readTurnSettings(cfg: NumericSettingReader): TurnSettings {
+  return {
+    discoveryNodeCap: readDeclaredNumericSetting(cfg, 'ai.discoveryNodeCap'),
+    discoveryTokenBudget: readDeclaredNumericSetting(cfg, 'ai.discoveryTokenBudget'),
+    maxRounds: readDeclaredNumericSetting(cfg, 'ai.maxRounds'),
+    maxTraceColumns: readDeclaredNumericSetting(cfg, 'ai.maxTraceColumns'),
+  };
 }

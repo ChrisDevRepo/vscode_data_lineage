@@ -770,7 +770,7 @@ export type CheckFact = z.infer<typeof CheckFactShape>;
 /**
  * The check facts a rejection carries. They ride `detail.checks` (the one field the tool-attempt
  * outcome forwards beside the faults), folded in by {@link makeRejection}, possibly inside a
- * group's detail list or a held draft's detail; each is parsed against {@link CheckFactShape}.
+ * group's detail list; each is parsed against {@link CheckFactShape}.
  */
 function checksOf({ detail }: Pick<ToolRejection, 'detail'>): CheckFact[] {
   const collect = (value: unknown): CheckFact[] => {
@@ -842,6 +842,8 @@ export interface ToolRejection {
   errors?: ToolError[];
   /** Fields the session holds for the retry; the last feedback names them. */
   held?: string[];
+  /** The held `lineage_present_result` repair draft the resend rule names: attached by the dispatcher (`toolAttempt.ts`), never part of a tool result. */
+  heldDraft?: HeldDraftRepairContent;
 }
 
 /**
@@ -1908,9 +1910,7 @@ export interface RejectedCall {
  * @param unsent - Fields the retry sends beyond the issue paths (see `correction.unsent`).
  */
 export function renderRejection(rejection: ToolRejection, call: RejectedCall, level: number, previousReply: readonly PriorRejection[] = [], unsent: readonly string[] = []): string {
-  const held = rejection.detail && typeof rejection.detail === 'object'
-    ? (rejection.detail as { held_draft?: HeldDraftRepairContent }).held_draft
-    : undefined;
+  const held = rejection.heldDraft;
   const failed = call.schema ? fieldsToCorrect(rejection.issuePaths ?? [], call.schema, unsent) : [];
   // A held draft's merged lists (keyed or indexed entries) are no whole-list resend.
   const wholeList = wholeListClause(rejection.issuePaths ?? [], failed.filter(pointer => !held?.merged.includes(pointer)), call.schema);

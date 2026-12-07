@@ -1,23 +1,18 @@
+import { redactCredentialLiterals } from '../../utils/redact';
+
 const FORBIDDEN_KEY = /(?:^|_)(?:authorization|api_?key|credential|password|secret|(?:request|response)_?headers?|headers?|endpoint|base_?url|uri|access_?token|refresh_?token|auth_?token)$/i;
 const SECRET_ENV_KEY = /(?:^|_)(?:api|api_?key|secret|password|token|credential)$/i;
 
 /**
- * Secret shapes refused before a value can reach a trace or a retry payload. Precision over recall,
- * deliberately: a false positive omits legitimate lineage evidence from the model's next attempt
- * (see `toolAttempt`), so each pattern anchors on a vendor prefix or an explicit credential
- * assignment, not entropy alone. Every quantifier is bounded and none nested, so matching stays
- * linear on adversarial input; patterns are case-sensitive wherever the real credential format is.
+ * Credential assignments refused beside the {@link redactCredentialLiterals} shapes. Precision over
+ * recall, deliberately: a false positive omits legitimate lineage evidence from the model's next
+ * attempt (see `toolAttempt`), so the trace refuses only these two assignments, not every
+ * credential-named `key=value` that the log redaction removes. Every quantifier is bounded and
+ * none nested, so matching stays linear on adversarial input.
  */
-const SECRET_VALUE_PATTERNS: readonly RegExp[] = [
-  /\bBearer\s+[A-Za-z0-9._~+\/-]{8,4096}/i,
-  /\b(?:sk|key)-[A-Za-z0-9_-]{12,4096}/i,
+const SECRET_ASSIGNMENT_PATTERNS: readonly RegExp[] = [
   /https?:\/\/\S{0,4096}(?:api[_-]?key|token|secret|password|authorization)=\S{1,4096}/i,
   /\b(?:password|pwd)\s*=\s*[^;&"'\s]{4,512}/i,
-  /\beyJ[A-Za-z0-9_-]{6,4096}\.[A-Za-z0-9_-]{6,4096}\.[A-Za-z0-9_-]{6,4096}/,
-  /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/,
-  /\bgh[porsu]_[A-Za-z0-9]{20,255}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,255}\b/,
-  /\bxox[abeprs]-[A-Za-z0-9-]{10,255}\b/,
 ];
 
 /**
@@ -55,7 +50,9 @@ function looksLikeBase64Secret(value: string): boolean {
 }
 
 function looksLikeSecretValue(value: string): boolean {
-  return SECRET_VALUE_PATTERNS.some(pattern => pattern.test(value)) || looksLikeBase64Secret(value);
+  return redactCredentialLiterals(value) !== value
+    || SECRET_ASSIGNMENT_PATTERNS.some(pattern => pattern.test(value))
+    || looksLikeBase64Secret(value);
 }
 
 function normalizedKey(key: string): string {

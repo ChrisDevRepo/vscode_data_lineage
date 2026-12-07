@@ -23,7 +23,6 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AIMessage } from '@langchain/core/messages';
 import {
-  messageContentToText,
   modelToolResultMessage,
   modelUserMessage,
   type ModelMessage,
@@ -43,7 +42,9 @@ import type {
   ModelToolChoice,
 } from '../model/modelPort';
 import {
+  buildNoProjectLoadedError,
   buildToolExecutionError,
+  NoProjectLoadedError,
   issueCodes,
   makeRejection,
   readToolErrorText,
@@ -82,7 +83,7 @@ export const MAX_TOOL_PROVIDER_CALLS = 4;
 /** Feedbacks served per hop: one per rejected reply but the last, which ends the hop. */
 const FEEDBACK_LEVELS = MAX_TOOL_PROVIDER_CALLS - 1;
 
-/** Byte bound for structured dispatcher rejection detail retained across graph attempts. */
+/** Byte bound for the rejection detail the phase state retains across graph attempts (never the detail the feedback renders). */
 const MAX_REJECTION_DETAIL_BYTES = 2_048;
 
 /*
@@ -156,6 +157,8 @@ type ToolOutcomeData =
       readonly entryIds?: readonly string[];
       readonly errors?: ToolError[];
       readonly held?: string[];
+      /** The held `lineage_present_result` draft the resend rule names ({@link ToolRejection.heldDraft}). */
+      readonly heldDraft?: HeldDraftRepairContent;
       /**
        * Fields the retry sends beyond the issue paths: the required fields a call rejected before
        * its schema check left unsent, or the failed fields of the held draft. The last feedback
@@ -265,12 +268,12 @@ interface ToolGenerationAttemptInput {
   readonly instructionContext?: InstructionContext;
   readonly priorObservations?: readonly ToolAttemptObservation[];
   readonly priorState?: ToolPhaseAttemptState;
-  /** Recognizes a successful registry result that opens consent. */
-  readonly detectGate?: (toolName: string, resultText: string) => unknown | null;
-  /** Recognizes a successful registry result that changes graph route. */
-  readonly detectReroute?: (toolName: string, resultText: string) => boolean;
-  /** Recognizes a successful registry result that refuses the request; returns the user's text. */
-  readonly detectRefusal?: (toolName: string, resultText: string) => string | null;
+  /** Recognizes a rejection-shaped registry result that opens consent. */
+  readonly detectGate?: (toolName: string, rejection: ToolRejection) => unknown | null;
+  /** Recognizes a rejection-shaped registry result that changes graph route. */
+  readonly detectReroute?: (toolName: string, rejection: ToolRejection) => boolean;
+  /** Recognizes a rejection-shaped registry result that refuses the request; returns the user's text. */
+  readonly detectRefusal?: (toolName: string, rejection: ToolRejection) => string | null;
   /** Reads authoritative session state after dispatch to detect completion. */
   readonly isPhaseComplete?: () => boolean;
   readonly toolChoice?: ModelToolChoice;
@@ -279,7 +282,7 @@ interface ToolGenerationAttemptInput {
   /** The tools whose accepted call ends the stage's step, from the tool policy. */
   readonly stepEndingTools: ReadonlySet<string>;
   /** Phase hook that observes each canonical dispatch result. */
-  readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, resultText: string) => void;
+  readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, rejection: ToolRejection | null) => void;
   /** Suppresses planning prose until a tool-bearing outcome is known. */
   readonly proseGate?: 'buffer-until-tool';
   /** Secret-safe single-line diagnostic sink for unexpected dispatch errors. */
@@ -330,7 +333,7 @@ interface ToolAttemptExecutionOptions {
    * Live resolver for the session's currently held `present_result` repair draft content, read
    * fresh at each retry (never copied into frame/context state). Returns
    * `null`/`undefined` when no repairable draft is held, in which case a present_result rejection
-   * carries no `held_draft` detail.
+   * carries no held draft.
    */
   readonly presentResultRepairDraftContext?: () => HeldDraftRepairContent | null | undefined;
   /**
@@ -478,23 +481,16 @@ const PRESENT_RESULT_TOOL = 'lineage_present_result';
 const ONE_CALL_PER_REPLY_TOOLS: ReadonlySet<string> = new Set([SUBMIT_FINDINGS_TOOL, PRESENT_RESULT_TOOL]);
 
 /**
- * Embeds the fields of the session's held `lineage_present_result` draft into a present_result
- * rejection's own `detail`, so the resend rule names them. A no-op for any status but `'rejected'` or
- * any tool but {@link PRESENT_RESULT_TOOL}.
+ * The rejection with the session's held `lineage_present_result` draft attached, which the resend
+ * rule names; any other tool's rejection, or one with no draft held, is returned as it is.
  */
-function withHeldDraftDetail(
-  data: ToolOutcomeData,
+function withHeldDraft(
+  rejection: ToolRejection,
   toolName: string,
   draftContext: (() => HeldDraftRepairContent | null | undefined) | undefined,
-): ToolOutcomeData {
-  if (data.status !== 'rejected' || toolName !== PRESENT_RESULT_TOOL) return data;
-  const held = draftContext?.();
-  if (!held) return data;
-  if (Array.isArray(data.detail)) return { ...data, detail: { checks: data.detail, held_draft: held } };
-  const baseDetail = data.detail && typeof data.detail === 'object'
-    ? data.detail as Record<string, unknown>
-    : {};
-  return { ...data, detail: { ...baseDetail, held_draft: held } };
+): ToolRejection {
+  const heldDraft = toolName === PRESENT_RESULT_TOOL ? draftContext?.() : undefined;
+  return heldDraft ? { ...rejection, heldDraft } : rejection;
 }
 
 /**
@@ -550,26 +546,20 @@ function checkToolCallNotation(call: GeneratedToolCall): GeneratedToolCall {
   };
 }
 
-function rejectionFromResult(resultText: string): ToolOutcomeData | null {
-  const rejection = readToolErrorText(resultText);
-  return rejection ? outcomeOfRejection(rejection) : null;
-}
-
-/** The rejected outcome of a {@link ToolRejection}, its detail bounded. */
+/** The rejected outcome of a {@link ToolRejection}, its detail whole: the feedback renders from it. */
 function outcomeOfRejection(rejection: ToolRejection): ToolOutcomeData {
   return {
     status: 'rejected',
     code: rejection.code,
     message: rejection.reason,
-    ...(rejection.detail !== undefined
-      ? { detail: boundStructuredValue(rejection.detail, MAX_REJECTION_DETAIL_BYTES) }
-      : {}),
+    ...(rejection.detail !== undefined ? { detail: rejection.detail } : {}),
     correction: {
       ...(rejection.hint ? { hint: rejection.hint } : {}),
       ...(rejection.issuePaths ? { issuePaths: rejection.issuePaths } : {}),
       ...(rejection.entryIds ? { entryIds: rejection.entryIds } : {}),
       ...(rejection.errors ? { errors: rejection.errors } : {}),
       ...(rejection.held ? { held: rejection.held } : {}),
+      ...(rejection.heldDraft ? { heldDraft: rejection.heldDraft } : {}),
     },
   };
 }
@@ -649,14 +639,14 @@ function recordToolOutcome(
       code: outcome.code,
       reason: outcome.message,
       ...(outcome.correction.hint ? { hint: outcome.correction.hint } : {}),
-      ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}),
       ...(outcome.correction.issuePaths ? { issuePaths: outcome.correction.issuePaths } : {}),
       ...(outcome.correction.errors ? { issueCodes: issueCodes(outcome.correction.errors) } : {}),
       ...(outcome.correction.entryIds ? { entryIds: outcome.correction.entryIds } : {}),
     };
     calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status });
-    const artifact = { ...recorded, ...(outcome.correction.errors ? { errors: outcome.correction.errors } : {}), ...(outcome.correction.held ? { held: outcome.correction.held } : {}) };
-    const rejection: ToolAttemptRejection = { ...recorded, faultLines: renderFaults(artifact, call.schema, { pattern: true }) };
+    const artifact = { ...recorded, ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}), ...(outcome.correction.errors ? { errors: outcome.correction.errors } : {}), ...(outcome.correction.held ? { held: outcome.correction.held } : {}), ...(outcome.correction.heldDraft ? { heldDraft: outcome.correction.heldDraft } : {}) };
+    // Only the copy the phase state retains is bounded; the feedback renders from the whole detail.
+    const rejection: ToolAttemptRejection = { ...recorded, ...(outcome.detail !== undefined ? { detail: boundStructuredValue(outcome.detail, MAX_REJECTION_DETAIL_BYTES) } : {}), faultLines: renderFaults(artifact, call.schema, { pattern: true }) };
     rejections.push(rejection);
     trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.code });
     return { resultText: renderRejection(artifact, call, feedbackLevel(priorState), previousReplyRejections(priorState), outcome.correction.unsent), status: 'error', rejection, artifact };
@@ -668,12 +658,12 @@ function recordToolOutcome(
 
 /** Bounds and normalizes a provider-controlled call id for single-line log surfaces. */
 function safeCallId(callId: string): string {
-  return safeIdentifier(callId, { extraChars: '.:-', replacement: '_', maxLength: 64, fallback: '' });
+  return safeIdentifier(callId, { replacement: '_', maxLength: 64, fallback: '' });
 }
 
 /** Bounds a provider-controlled identifier for key=value debug fields. */
 function safeLogIdentifier(value: string, fallback: string): string {
-  return safeIdentifier(value, { extraChars: '.:-', replacement: '_', maxLength: 100, fallback });
+  return safeIdentifier(value, { replacement: '_', maxLength: 100, fallback });
 }
 
 /**
@@ -710,9 +700,13 @@ function rejectionPathsForLog(paths: readonly string[] | undefined): string {
 interface DispatchOutcome {
   readonly resultText: string;
   readonly cancelled: boolean;
-  readonly failed: boolean;
 }
 
+/**
+ * Invokes one registry tool. The one place an exception a tool raises is caught: a cancellation
+ * ends the attempt, a closed project is its own typed rejection, any other exception is a
+ * {@link buildToolExecutionError} rejection (a backend fault) with a secret-safe diagnostic logged.
+ */
 async function dispatchRegistryTool(
   input: ToolGenerationAttemptInput,
   call: Extract<GeneratedToolCall, { valid: true }>,
@@ -720,15 +714,19 @@ async function dispatchRegistryTool(
 ): Promise<DispatchOutcome> {
   try {
     const resultText = await input.registry.invoke(call.toolName, call.input, call.callId, { servedSchema });
-    return { resultText, cancelled: false, failed: false };
+    return { resultText, cancelled: false };
   } catch (error) {
     if (isCancellationOutcome(error, input.signal)) {
-      return { resultText: '', cancelled: true, failed: false };
+      return { resultText: '', cancelled: true };
+    }
+    if (error instanceof NoProjectLoadedError) {
+      input.debugLog?.(`[AI] tool-no-project tool=${call.toolName} callId=${safeCallId(call.callId)}`);
+      return { resultText: buildNoProjectLoadedError(), cancelled: false };
     }
     const diagnostic = sanitizeProviderErrorDiagnostic(error, input.phase);
     input.errorLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} class=${diagnostic.name}`);
     input.debugLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} callId=${safeCallId(call.callId)} ${formatProviderErrorDiagnostic(diagnostic)}`);
-    return { resultText: buildToolExecutionError(), cancelled: false, failed: true };
+    return { resultText: buildToolExecutionError(), cancelled: false };
   }
 }
 
@@ -816,7 +814,7 @@ function withheldCalls(message: AIMessage, calls: readonly GeneratedToolCall[]):
 
 /** The one correction of a reply that was not carried: each call's rejection text, named by its tool (the model no longer sees the call). */
 function correctionsOf(calls: readonly GeneratedToolCall[], results: readonly ModelMessage[]): string {
-  const texts = results.map(result => messageContentToText(result.content));
+  const texts = results.map(result => result.text);
   return texts.map((text, at) => `${calls[at]!.toolName}: ${text}`).join('\n\n');
 }
 
@@ -846,7 +844,7 @@ function emitSynthesizedRejection(
     + ' issuePaths=none',
   );
   input.traceSyntheticRejection?.({ toolName: rejection.toolName, code: rejection.code });
-  const hasAttemptedTurn = messageContentToText(spec.attempted.content).trim().length > 0
+  const hasAttemptedTurn = spec.attempted.text.trim().length > 0
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
   // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
   const prior = spec.code !== REJECTION_CODES.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState;
@@ -969,7 +967,11 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       const schema = () => servedSchema;
       const isNotation = call.code === REJECTION_CODES.toolCallNotation;
       const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, servedSchema) ?? null : null;
-      let data = outcomeOfRejection(handled?.rejection ?? makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each' }));
+      let data = outcomeOfRejection(withHeldDraft(
+        handled?.rejection ?? makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each' }),
+        call.toolName,
+        input.presentResultRepairDraftContext,
+      ));
       // Notation in a key is found before the schema check: the key is no field to send, the
       // required fields it left unsent are.
       if (isNotation && data.status === 'rejected' && (call.issuePaths ?? []).some(path => !isServedField(schema, path.split('.')[0]))) {
@@ -979,7 +981,6 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       if (handled?.unsent && data.status === 'rejected') {
         data = { ...data, correction: { ...data.correction, unsent: handled.unsent } };
       }
-      data = withHeldDraftDetail(data, call.toolName, input.presentResultRepairDraftContext);
       const retrySchema = () => input.registry.get(call.toolName)?.inputSchema;
       const outcome = recordToolOutcome({ ...call, schema: retrySchema, ...feedback }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
       const rejection = outcome.rejection!;
@@ -1004,7 +1005,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     const reused = reusableKey ? reusableObservations.get(reusableKey) : undefined;
     if (reused) {
       if (reusableKey && priorObservationKeys.has(reusableKey)) {
-        input.onToolResult?.(call.toolName, call.input, false, reused.result);
+        input.onToolResult?.(call.toolName, call.input, false, null);
         const outcome = recordToolOutcome(feedbackCall, outcomeOfRejection(makeRejection({
           code: REJECTION_CODES.duplicateRead,
           faults: [{ code: REJECTION_CODES.duplicateRead, typed: false }],
@@ -1015,7 +1016,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
           `repeats accepted callId ${reused.callId}`);
         continue;
       }
-      input.onToolResult?.(call.toolName, call.input, false, reused.result);
+      input.onToolResult?.(call.toolName, call.input, false, null);
       const outcome = recordToolOutcome(feedbackCall, { status: 'executed', detail: { result: reused.result, observe: false } }, calls, observations, rejections);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       input.debugLog?.(`[AI] tool-result-reused phase=${safeLogIdentifier(input.phase, 'unknown')} tool=${safeLogIdentifier(call.toolName, 'unknown')} callId=${safeCallId(call.callId)}`);
@@ -1030,11 +1031,12 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     }
     const { resultText } = invoked;
 
-    const detectedGate = input.detectGate?.(call.toolName, resultText) ?? null;
-    const detectedReroute = input.detectReroute?.(call.toolName, resultText) ?? false;
-    const detectedRefusal = input.detectRefusal?.(call.toolName, resultText) ?? null;
+    const resultEnvelope = readToolErrorText(resultText);
+    const detectedGate = resultEnvelope ? input.detectGate?.(call.toolName, resultEnvelope) ?? null : null;
+    const detectedReroute = resultEnvelope ? input.detectReroute?.(call.toolName, resultEnvelope) ?? false : false;
+    const detectedRefusal = resultEnvelope ? input.detectRefusal?.(call.toolName, resultEnvelope) ?? null : null;
     const controlSuccess = detectedGate !== null || detectedReroute || detectedRefusal !== null;
-    const resultRejection = controlSuccess ? null : rejectionFromResult(resultText);
+    const resultRejection = controlSuccess ? null : resultEnvelope;
     const isError = resultRejection !== null;
     const terminalSuccess = !isError && (
       call.toolName === input.requiredTerminalTool
@@ -1042,14 +1044,14 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     );
 
     if (resultRejection) {
-      input.onToolResult?.(call.toolName, call.input, true, resultText);
-      const data = withHeldDraftDetail(resultRejection, call.toolName, input.presentResultRepairDraftContext);
+      input.onToolResult?.(call.toolName, call.input, true, resultRejection);
+      const data = outcomeOfRejection(withHeldDraft(resultRejection, call.toolName, input.presentResultRepairDraftContext));
       const outcome = recordToolOutcome({ ...call, schema: () => definition?.inputSchema, ...feedback }, data, calls, observations, rejections, undefined, input.priorState);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       if (classifyRejectionCode(outcome.rejection!.code) === 'backend_fault') closedBy = { callId: call.callId, toolName: call.toolName, accepted: false };
     } else {
       const observe = !controlSuccess && !terminalSuccess;
-      input.onToolResult?.(call.toolName, call.input, false, resultText);
+      input.onToolResult?.(call.toolName, call.input, false, resultEnvelope);
       const outcome = recordToolOutcome(
         feedbackCall,
         {

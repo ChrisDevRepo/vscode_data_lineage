@@ -15,6 +15,7 @@ import {
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
 import { NAMED_PROVIDERS, type Credential, type ListedModel } from '../ai/providers/namedProviders';
+import { readTurnSettings } from '../configCore';
 import { calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
 import { errorMessage } from '../utils/errorMessage';
@@ -131,7 +132,7 @@ function testConnection(entry: ModelEntry, apiKey: string | undefined, signIn: M
     try {
       const port = await createConfiguredModelPort(
         { provider: 'api-key', models: [entry], secrets: { get: async () => apiKey }, lmModel: () => undefined, token: (e) => signIn.token(e) },
-        { entryId: entry.id, budget: calibrateTurnBudget(entry.maxInputTokens) },
+        { entryId: entry.id, budget: calibrateTurnBudget(entry.maxInputTokens, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
       );
       await port.completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal });
       return undefined;

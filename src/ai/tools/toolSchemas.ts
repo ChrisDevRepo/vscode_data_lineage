@@ -4,7 +4,7 @@ import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
 import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
+import { declaredNumericDefault } from '../../configCore';
 import { jsonPointer, rowIssue, rejectionFromZodError, type CheckFact, type ToolRejection } from '../support/toolErrorEnvelope';
 import { definitionText, registerDefinitionSchema } from '../prompting/outputDefinitions';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
@@ -1097,8 +1097,11 @@ const PreviewSectionSchema = PresentResultSectionSchema.extend({
 });
 const PreviewNoteSchema = NoteSchema.extend({ caption: NoteSchema.shape.caption.describe('One-sentence caption.') });
 
+/** The most objects one preview shows: the manifest default of `ai.discoveryNodeCap`. */
+const DISCOVERY_NODE_CAP = declaredNumericDefault('ai.discoveryNodeCap');
+
 export const CreateGraphPreviewInputSchema = GraphViewFieldsSchema.extend({
-  ids: z.array(z.string()).min(1).max(DEFAULT_DISCOVERY_NODE_CAP).describe(`Canonical object IDs the preview shows, at most ${DEFAULT_DISCOVERY_NODE_CAP}; highlight_groups, sections and notes reference only these.`),
+  ids: z.array(z.string()).min(1).max(DISCOVERY_NODE_CAP).describe(`Canonical object IDs the preview shows, at most ${DISCOVERY_NODE_CAP}; highlight_groups, sections and notes reference only these.`),
   highlight_groups: z.array(PreviewHighlightGroupSchema).describe('Color groups; `[]` for none.'),
   sections: z.array(PreviewSectionSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label')))
     .describe('Labelled sections; `[]` for none.'),

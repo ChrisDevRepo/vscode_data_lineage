@@ -34,7 +34,7 @@ import { getAllowedLmToolNames, activeModeOf, type LmStage } from '../tools/tool
 import type { z } from 'zod';
 import { ToolRegistry, type ToolCallContext } from '../tools/registry';
 import { TOOL_DEFS, type ToolName } from '../tools/toolDefs';
-import { readToolError, isConsentGateRejection, makeRejection, NoProjectLoadedError, buildNoProjectLoadedError } from '../support/toolErrorEnvelope';
+import { readToolError, isConsentGateRejection, makeRejection, NoProjectLoadedError } from '../support/toolErrorEnvelope';
 import { type TurnTokenBudget } from '../support/tokenBudget';
 import { buildLiveRun, type StoredRunReader } from '../session/runStore';
 import { appliedBookmarkNodeIds, presentRunRecall, presentScreenState } from './screenStatePresenter';
@@ -47,7 +47,6 @@ import { executeSubmitFindings } from './handlers/submitFindings';
 import { executePresentResult } from './handlers/presentResult';
 import { buildPreviewMetadata, cappedAcceptedIds, orderAndAssemble } from './presentResult';
 import type { ModelPort } from '../model/modelPort';
-import { RegexSearchExecutionError } from '../support/isolatedRegexSearch';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
 type ResultPanel = WebviewPostTarget & { reveal(): void };
@@ -187,16 +186,6 @@ class ToolHandler implements ToolServices {
     return sess.filter;
   }
 
-  public toolError(toolName: string, err: unknown): string {
-    const noProject = err instanceof NoProjectLoadedError;
-    if (noProject) {
-      this.logger.info(`Tool ${toolName} ran with no project loaded`);
-      return buildNoProjectLoadedError();
-    }
-    this.logger.error(`Tool ${toolName} failed unexpectedly`, err);
-    return JSON.stringify(makeRejection({ fault: { code: REJECTION_CODES.internalError }, detail: { tool: toolName } }));
-  }
-
   /** The tools a result's hints may name: the chat stage's. */
   private offeredTools(): ReadonlySet<string> {
     return getAllowedLmToolNames(this.deriveLmStage(this.getSession()));
@@ -216,119 +205,104 @@ class ToolHandler implements ToolServices {
   }
 
   public getContext(input: unknown) {
-    try {
-      const parsed = parseToolInput(GetContextInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_get_context', parsed.error, input);
-      const sess = this.getSession();
-      const ctx = getContext(this.requireModel(), sess.filter, sess.projectName, appliedBookmarkNodeIds(sess.uiState));
-      return this.logAndReturn('lineage_get_context', ctx, input);
-    } catch (err) { return this.toolError('get_context', err); }
+    const parsed = parseToolInput(GetContextInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_get_context', parsed.error, input);
+    const sess = this.getSession();
+    const ctx = getContext(this.requireModel(), sess.filter, sess.projectName, appliedBookmarkNodeIds(sess.uiState));
+    return this.logAndReturn('lineage_get_context', ctx, input);
   }
 
   public getScreenState(input: unknown) {
-    try {
-      const parsed = parseToolInput(GetScreenStateInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_get_screen_state', parsed.error, input);
-      const sess = this.getSession();
-      const model = this.requireModel();
-      const getDdl = (id: string) => sess.columnStore.getDdl(id);
-      const liveRun = sess.phase.kind === 'completed'
-        ? buildLiveRun(sess.presentationArtifact, sess.retainableReportSections())
-        : undefined;
-      const previewIds = sess.resultGraph?.nodeIds;
-      const { target, ids } = parsed.data;
-      if (target !== 'screen') {
-        const nodeMap = getModelNodeMap(model);
-        return this.logAndReturn('lineage_get_screen_state', presentRunRecall({
-          uiState: sess.uiState,
-          getStoredRun: this.getStoredRun,
-          liveRun,
-          previewIds,
-          target,
-          ids,
-          getDdl,
-          isInModel: id => nodeMap.has(id),
-          onIdNormalized: (raw, canonical) => this.logger.debug(`[AI] get_screen_state id resolved raw=${sanitizeForLog(raw)} resolved=${sanitizeForLog(canonical)}`),
-          hasPendingProposal: sess.pendingExploration !== null,
-        }), input);
-      }
-      const bookmarkIds = appliedBookmarkNodeIds(sess.uiState);
-      const screen = presentScreenState({
+    const parsed = parseToolInput(GetScreenStateInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_get_screen_state', parsed.error, input);
+    const sess = this.getSession();
+    const model = this.requireModel();
+    const getDdl = (id: string) => sess.columnStore.getDdl(id);
+    const liveRun = sess.phase.kind === 'completed'
+      ? buildLiveRun(sess.presentationArtifact, sess.retainableReportSections())
+      : undefined;
+    const previewIds = sess.resultGraph?.nodeIds;
+    const { target, ids } = parsed.data;
+    if (target !== 'screen') {
+      const nodeMap = getModelNodeMap(model);
+      return this.logAndReturn('lineage_get_screen_state', presentRunRecall({
         uiState: sess.uiState,
-        renderState: sess.renderState,
-        graphMode: sess.graphMode,
-        visibleNodes: countShownNodes(model, sess.filter, bookmarkIds),
-        bookmarkEdges: bookmarkIds && edgesAmong(model, bookmarkIds),
-        totalNodes: model.nodes.length,
         getStoredRun: this.getStoredRun,
         liveRun,
         previewIds,
+        target,
+        ids,
         getDdl,
-      });
-      return this.logAndReturn('lineage_get_screen_state', screen, input);
-    } catch (err) { return this.toolError('get_screen_state', err); }
+        isInModel: id => nodeMap.has(id),
+        onIdNormalized: (raw, canonical) => this.logger.debug(`[AI] get_screen_state id resolved raw=${sanitizeForLog(raw)} resolved=${sanitizeForLog(canonical)}`),
+        hasPendingProposal: sess.pendingExploration !== null,
+      }), input);
+    }
+    const bookmarkIds = appliedBookmarkNodeIds(sess.uiState);
+    const screen = presentScreenState({
+      uiState: sess.uiState,
+      renderState: sess.renderState,
+      graphMode: sess.graphMode,
+      visibleNodes: countShownNodes(model, sess.filter, bookmarkIds),
+      bookmarkEdges: bookmarkIds && edgesAmong(model, bookmarkIds),
+      totalNodes: model.nodes.length,
+      getStoredRun: this.getStoredRun,
+      liveRun,
+      previewIds,
+      getDdl,
+    });
+    return this.logAndReturn('lineage_get_screen_state', screen, input);
   }
 
   public async searchObjects(input: unknown) {
-    try {
-      const parsed = parseToolInput(SearchObjectsInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_search_objects', parsed.error, input);
-      const { query, types, schemas, mode } = parsed.data;
-      return this.logAndReturn('lineage_search_objects', await searchObjects(this.requireModel(), this.offeredTools(), query, types, schemas, mode, this.getSession().filter, msg => this.logger.debug(msg), this.signal), input);
-    } catch (err) {
-      if ((err instanceof RegexSearchExecutionError && err.reason === 'cancelled') || this.signal?.aborted) throw err;
-      return this.toolError('search_objects', err);
-    }
+    const parsed = parseToolInput(SearchObjectsInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_search_objects', parsed.error, input);
+    const { query, types, schemas, mode } = parsed.data;
+    return this.logAndReturn('lineage_search_objects', await searchObjects(this.requireModel(), this.offeredTools(), query, types, schemas, mode, this.getSession().filter, msg => this.logger.debug(msg), this.signal), input);
   }
 
   public getTrace(input: unknown) {
-    try {
-      const parsed = parseToolInput(GetTraceInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_get_trace', parsed.error, input);
-      const sess = this.getSession();
-      const trace = getTrace(this.requireModel(), sess.filter, parsed.data) as Record<string, unknown>;
-      const { upstream_levels: up, downstream_levels: down } = parsed.data;
-      this.storeScopeWhenDiscovering(sess, trace, up !== 0 && down === 0 ? 'upstream' : up === 0 && down !== 0 ? 'downstream' : 'bidirectional');
-      return this.logAndReturn('lineage_get_trace', trace, input);
-    } catch (err) { return this.toolError('get_trace', err); }
+    const parsed = parseToolInput(GetTraceInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_get_trace', parsed.error, input);
+    const sess = this.getSession();
+    const trace = getTrace(this.requireModel(), sess.filter, parsed.data) as Record<string, unknown>;
+    const { upstream_levels: up, downstream_levels: down } = parsed.data;
+    this.storeScopeWhenDiscovering(sess, trace, up !== 0 && down === 0 ? 'upstream' : up === 0 && down !== 0 ? 'downstream' : 'bidirectional');
+    return this.logAndReturn('lineage_get_trace', trace, input);
   }
 
   public getPath(input: unknown) {
-    try {
-      const parsed = parseToolInput(GetPathInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_get_path', parsed.error, input);
-      return this.logAndReturn('lineage_get_path', getPath(this.requireModel(), this.getSession().filter, parsed.data), input);
-    } catch (err) { return this.toolError('get_path', err); }
+    const parsed = parseToolInput(GetPathInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_get_path', parsed.error, input);
+    return this.logAndReturn('lineage_get_path', getPath(this.requireModel(), this.getSession().filter, parsed.data), input);
   }
 
   /** Shows the validated scope as the AI graph preview in the graph view. */
   public async createGraphPreview(input: unknown) {
-    try {
-      const parsed = parseToolInput(CreateGraphPreviewInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_create_graph_preview', parsed.error, input);
-      const model = this.requireModel();
-      const scope = getGraphPreviewScope(model, this.getSession().filter, parsed.data);
-      if (!('nodeIds' in scope)) return this.logAndReturn('lineage_create_graph_preview', scope, input);
-      const { name, summary, layout_direction } = parsed.data;
-      const { highlight_groups, sections, notes } = scope.view;
-      const { badges, description } = orderAndAssemble(sections, { nodeMap: getModelNodeMap(model) });
-      const delivery = await this.deliverPreview({
-        type: 'ai-view-preview',
-        name,
-        nodeIds: scope.nodeIds,
-        // The view metadata leaves out what the preview does not set (a null summary or layout).
-        aiMetadata: buildPreviewMetadata(
-          { summary: summary ?? undefined, description, layout_direction: layout_direction ?? undefined, highlight_groups, badges, notes: notes.map(n => ({ nodeId: n.node_id, text: n.caption })) },
-          { modelName: this.authorName },
-        ),
-      });
-      if (delivery === 'no_panel') throw new NoProjectLoadedError();
-      if (delivery === 'post_failed') {
-        this.logger.warn('AI preview post failed');
-        return this.logAndReturn('lineage_create_graph_preview', makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError, variant: 'preview_refused' } }), input);
-      }
-      return this.logAndReturn('lineage_create_graph_preview', { name, nodes: scope.nodes, edges: scope.edges }, input);
-    } catch (err) { return this.toolError('create_graph_preview', err); }
+    const parsed = parseToolInput(CreateGraphPreviewInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_create_graph_preview', parsed.error, input);
+    const model = this.requireModel();
+    const scope = getGraphPreviewScope(model, this.getSession().filter, parsed.data);
+    if (!('nodeIds' in scope)) return this.logAndReturn('lineage_create_graph_preview', scope, input);
+    const { name, summary, layout_direction } = parsed.data;
+    const { highlight_groups, sections, notes } = scope.view;
+    const { badges, description } = orderAndAssemble(sections, { nodeMap: getModelNodeMap(model) });
+    const delivery = await this.deliverPreview({
+      type: 'ai-view-preview',
+      name,
+      nodeIds: scope.nodeIds,
+      // The view metadata leaves out what the preview does not set (a null summary or layout).
+      aiMetadata: buildPreviewMetadata(
+        { summary: summary ?? undefined, description, layout_direction: layout_direction ?? undefined, highlight_groups, badges, notes: notes.map(n => ({ nodeId: n.node_id, text: n.caption })) },
+        { modelName: this.authorName },
+      ),
+    });
+    if (delivery === 'no_panel') throw new NoProjectLoadedError();
+    if (delivery === 'post_failed') {
+      this.logger.warn('AI preview post failed');
+      return this.logAndReturn('lineage_create_graph_preview', makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError, variant: 'preview_refused' } }), input);
+    }
+    return this.logAndReturn('lineage_create_graph_preview', { name, nodes: scope.nodes, edges: scope.edges }, input);
   }
 
   /** Stores a walked scope (`origin`, `nodes`, `edges`) as the turn's discovery scope, in the discover stage only. */
@@ -345,14 +319,12 @@ class ToolHandler implements ToolServices {
   }
 
   public getScopeBundle(input: unknown) {
-    try {
-      const parsed = parseToolInput(GetScopeBundleInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
-      const sess = this.getSession();
-      const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, this.deriveLmStage(sess).kind === 'completed', sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
-      this.storeScopeWhenDiscovering(sess, bundle, (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional');
-      return this.logAndReturn('lineage_get_scope_bundle', bundle, input);
-    } catch (err) { return this.toolError('get_scope_bundle', err); }
+    const parsed = parseToolInput(GetScopeBundleInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
+    const sess = this.getSession();
+    const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, this.deriveLmStage(sess).kind === 'completed', sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
+    this.storeScopeWhenDiscovering(sess, bundle, (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional');
+    return this.logAndReturn('lineage_get_scope_bundle', bundle, input);
   }
 
   public startExploration(input: unknown, servedSchema: z.ZodType) {
@@ -369,39 +341,30 @@ class ToolHandler implements ToolServices {
   }
 
   public getObjectDetail(input: unknown) {
-    try {
-      const sess = this.getSession();
-      const parsed = parseToolInput(GetObjectDetailInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_get_object_detail', parsed.error, input);
-      const { id } = parsed.data;
-      const detail = getObjectDetail(this.requireModel(), id, sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
+    const sess = this.getSession();
+    const parsed = parseToolInput(GetObjectDetailInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_get_object_detail', parsed.error, input);
+    const { id } = parsed.data;
+    const detail = getObjectDetail(this.requireModel(), id, sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
 
-      return this.logAndReturn('lineage_get_object_detail', detail, input);
-    } catch (err) { return this.toolError('get_object_detail', err); }
+    return this.logAndReturn('lineage_get_object_detail', detail, input);
   }
 
   public runAnalysis(input: unknown) {
-    try {
-      const parsed = parseToolInput(DetectGraphPatternsInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_detect_graph_patterns', parsed.error, input);
-      const { type, min_degree, max_size } = parsed.data;
-      const sess = this.getSession();
-      const { analysis, maxNodes } = this.analysisConfig();
-      const thresholds = { ...analysis, hubMinDegree: min_degree ?? analysis.hubMinDegree, islandMaxSize: max_size ?? analysis.islandMaxSize };
-      return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireModel(), sess.filter, type, thresholds, maxNodes), input);
-    } catch (err) { return this.toolError('detect_graph_patterns', err); }
+    const parsed = parseToolInput(DetectGraphPatternsInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_detect_graph_patterns', parsed.error, input);
+    const { type, min_degree, max_size } = parsed.data;
+    const sess = this.getSession();
+    const { analysis, maxNodes } = this.analysisConfig();
+    const thresholds = { ...analysis, hubMinDegree: min_degree ?? analysis.hubMinDegree, islandMaxSize: max_size ?? analysis.islandMaxSize };
+    return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireModel(), sess.filter, type, thresholds, maxNodes), input);
   }
 
   public async searchDdl(input: unknown) {
-    try {
-      const parsed = parseToolInput(SearchDdlInputSchema, input);
-      if (!parsed.ok) return this.logAndReturn('lineage_search_ddl', parsed.error, input);
-      const { query, types } = parsed.data;
-      return this.logAndReturn('lineage_search_ddl', await searchDdl(this.requireModel(), query, types, this.getSession().columnStore, msg => this.logger.debug(msg), this.signal), input);
-    } catch (err) {
-      if ((err instanceof RegexSearchExecutionError && err.reason === 'cancelled') || this.signal?.aborted) throw err;
-      return this.toolError('search_ddl', err);
-    }
+    const parsed = parseToolInput(SearchDdlInputSchema, input);
+    if (!parsed.ok) return this.logAndReturn('lineage_search_ddl', parsed.error, input);
+    const { query, types } = parsed.data;
+    return this.logAndReturn('lineage_search_ddl', await searchDdl(this.requireModel(), query, types, this.getSession().columnStore, msg => this.logger.debug(msg), this.signal), input);
   }
 
   /**
@@ -411,48 +374,46 @@ class ToolHandler implements ToolServices {
    * out-of-scope exploration.
    */
   public getNeighborColumns(input: unknown) {
-    try {
-      const sess = this.getSession();
-      const engine = sess.stateMachine as NavigationEngine | null;
-      if (!engine) {
-        return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
-      }
+    const sess = this.getSession();
+    const engine = sess.stateMachine as NavigationEngine | null;
+    if (!engine) {
+      return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
+    }
 
-      const parsed = parseToolInput(GetNeighborColumnsInputSchema, input);
-      // The ids a call may send ride the rejection as a check's facts (`engine.scopeNeighborIds`, the one owner), for the feedback levels.
-      const acceptedIds = (path: string) => {
-        const { ids: neighbors, omitted } = cappedAcceptedIds(engine.scopeNeighborIds());
-        return neighbors.length > 0 ? { path, accepts: neighbors, ...(omitted > 0 ? { omitted } : {}) } : undefined;
-      };
-      if (!parsed.ok) {
-        // The call never reaches the id check, so the type fault carries the ids for its example.
-        const check = acceptedIds('ids.0');
-        return this.logAndReturn('lineage_get_neighbor_columns', check ? { ...parsed.error, detail: { checks: [check] } } : parsed.error, input);
-      }
+    const parsed = parseToolInput(GetNeighborColumnsInputSchema, input);
+    // The ids a call may send ride the rejection as a check's facts (`engine.scopeNeighborIds`, the one owner), for the feedback levels.
+    const acceptedIds = (path: string) => {
+      const { ids: neighbors, omitted } = cappedAcceptedIds(engine.scopeNeighborIds());
+      return neighbors.length > 0 ? { path, accepts: neighbors, ...(omitted > 0 ? { omitted } : {}) } : undefined;
+    };
+    if (!parsed.ok) {
+      // The call never reaches the id check, so the type fault carries the ids for its example.
+      const check = acceptedIds('ids.0');
+      return this.logAndReturn('lineage_get_neighbor_columns', check ? { ...parsed.error, detail: { checks: [check] } } : parsed.error, input);
+    }
 
-      const model = this.requireModel();
-      const nodeMap = getModelNodeMap(model);
-      const ids = parsed.data.ids.map((raw, index) => {
-        const canonical = resolveModelNodeId(raw, nodeMap, model.identifierCaseSensitive);
-        if (canonical && canonical !== raw) {
-          this.logger.debug(`[Normalize] tool=get_neighbor_columns field=ids.${index} from=${sanitizeForLog(raw)} to=${sanitizeForLog(canonical)}`);
-        }
-        return canonical ?? raw;
-      });
-      const invalidIds = engine.validateNeighborIds(ids);
-      if (invalidIds.length > 0) {
-        const invalidSet = new Set(invalidIds);
-        const invalidAt = ids.flatMap((id, index) => (invalidSet.has(id) ? [index] : []));
-        return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({
-          code: REJECTION_CODES.outOfScopeOrNotNeighbor,
-          faults: invalidAt.map(index => ({ code: REJECTION_CODES.outOfScopeOrNotNeighbor, path: ['ids', index], typed: false })),
-          detail: { invalid_ids: invalidIds },
-          checks: [acceptedIds(`ids.${invalidAt[0]}`)].flatMap(check => check ?? []),
-        }), input);
+    const model = this.requireModel();
+    const nodeMap = getModelNodeMap(model);
+    const ids = parsed.data.ids.map((raw, index) => {
+      const canonical = resolveModelNodeId(raw, nodeMap, model.identifierCaseSensitive);
+      if (canonical && canonical !== raw) {
+        this.logger.debug(`[Normalize] tool=get_neighbor_columns field=ids.${index} from=${sanitizeForLog(raw)} to=${sanitizeForLog(canonical)}`);
       }
+      return canonical ?? raw;
+    });
+    const invalidIds = engine.validateNeighborIds(ids);
+    if (invalidIds.length > 0) {
+      const invalidSet = new Set(invalidIds);
+      const invalidAt = ids.flatMap((id, index) => (invalidSet.has(id) ? [index] : []));
+      return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({
+        code: REJECTION_CODES.outOfScopeOrNotNeighbor,
+        faults: invalidAt.map(index => ({ code: REJECTION_CODES.outOfScopeOrNotNeighbor, path: ['ids', index], typed: false })),
+        detail: { invalid_ids: invalidIds },
+        checks: [acceptedIds(`ids.${invalidAt[0]}`)].flatMap(check => check ?? []),
+      }), input);
+    }
 
-      return this.logAndReturn('lineage_get_neighbor_columns', getNeighborColumns(model, ids, sess.columnStore), input);
-    } catch (err) { return this.toolError('get_neighbor_columns', err); }
+    return this.logAndReturn('lineage_get_neighbor_columns', getNeighborColumns(model, ids, sess.columnStore), input);
   }
 
 }

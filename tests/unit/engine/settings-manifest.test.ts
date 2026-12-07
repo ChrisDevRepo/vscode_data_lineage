@@ -7,12 +7,6 @@ import { describe, it, expect } from 'vitest';
 import { rootPath } from '../helpers/testUtils';
 import { DEFAULT_CONFIG } from '../../../src/engine/types';
 import { DEFAULT_AI_ENABLED } from '../../../src/configCore';
-import { DEFAULT_MAX_ROUNDS } from '../../../src/ai/core/agentCore';
-import {
-  DEFAULT_DISCOVERY_NODE_CAP,
-  DEFAULT_DISCOVERY_TOKEN_BUDGET,
-  DEFAULT_MAX_TRACE_COLUMNS,
-} from '../../../src/ai/support/tokenBudget';
 
 type Setting = { default?: unknown; order?: number; markdownDescription?: string };
 
@@ -49,10 +43,10 @@ const runtimeDefaults: Record<string, unknown> = {
   'dataLineageViz.dmvQueriesFile': '',
   'dataLineageViz.database.connections': [],
   'dataLineageViz.ai.enabled': DEFAULT_AI_ENABLED,
-  'dataLineageViz.ai.maxRounds': DEFAULT_MAX_ROUNDS,
-  'dataLineageViz.ai.maxTraceColumns': DEFAULT_MAX_TRACE_COLUMNS,
-  'dataLineageViz.ai.discoveryNodeCap': DEFAULT_DISCOVERY_NODE_CAP,
-  'dataLineageViz.ai.discoveryTokenBudget': DEFAULT_DISCOVERY_TOKEN_BUDGET,
+  'dataLineageViz.ai.maxRounds': 50,
+  'dataLineageViz.ai.maxTraceColumns': 10,
+  'dataLineageViz.ai.discoveryNodeCap': 10,
+  'dataLineageViz.ai.discoveryTokenBudget': 10_000,
   'dataLineageViz.ai.outputTemplateFile': '',
   'dataLineageViz.ai.provider': 'vscode-lm',
   'dataLineageViz.ai.models': [],

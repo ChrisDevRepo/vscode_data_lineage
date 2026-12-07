@@ -15,7 +15,6 @@ import { PendingGateSchema } from '../../session/sessionPhase';
 import { renderScopeSummaryMd } from '../../prompting/scopeSummaryRenderer';
 import { redactMissionBriefForLog } from '../../support/missionBriefDiagnostics';
 import { toEngineLog } from '../../support/engineLog';
-import { isCancellationOutcome } from '../../support/cancellation';
 import {
   evaluateBbTargetColumnsRule,
   evaluateAlreadyStartedRule,
@@ -38,205 +37,200 @@ const engineLevels = (levels: number | 'all'): number | 'all' => (levels === WHO
  *   completed); the input is parsed against it and a rejection names its fields.
  */
 export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema: z.ZodType): Promise<string> {
-    try {
-      const loggedInput = redactMissionBriefForLog(input);
-      const sess = s.getSession();
-      const m = s.requireModel();
-      const identifierKey = (value: string): string => schemaKey(value, m.identifierCaseSensitive);
-      const g = s.requireGraph();
+  const loggedInput = redactMissionBriefForLog(input);
+  const sess = s.getSession();
+  const m = s.requireModel();
+  const identifierKey = (value: string): string => schemaKey(value, m.identifierCaseSensitive);
+  const g = s.requireGraph();
 
-      const preCheckPrior = sess.stateMachine as NavigationEngine | null;
-      const preCheckLive  = !!preCheckPrior && preCheckPrior.status !== 'complete';
-      const isRefining = sess.pendingExploration !== null
-        && sess.phase.kind === 'awaiting_gate';
-      {
-        const alreadyStarted = evaluateAlreadyStartedRule(preCheckLive, isRefining);
-        if (alreadyStarted) {
-          return s.logAndReturn('lineage_start_exploration', alreadyStarted, loggedInput);
-        }
-      }
-
-      const parsed = parseToolInput(servedSchema, input);
-      if (!parsed.ok) return s.logAndReturn('lineage_start_exploration', parsed.error, loggedInput);
-      const data = parsed.data as StartExplorationCall;
-      if (data.mission_brief) {
-        s.logger.debug(`[Mission] provenance=tool_payload len=${data.mission_brief.length}`);
-      }
-
-      const prior = sess.stateMachine as NavigationEngine | null;
-
-      const revision = sess.pendingExploration?.revision;
-      if (isRefining && data.proposalRevision !== revision) {
-        return s.logAndReturn('lineage_start_exploration', makeRejection({
-          fault: { code: REJECTION_CODES.staleProposalRevision, variant: 'stale', path: ['proposalRevision'], facts: { revision }, typed: false },
-          reasonGroup: 'plain',
-        }), loggedInput);
-      }
-
-      const parallelViolation = evaluateParallelStartRule(sess.startExplorationRoundId, sess.currentRoundId);
-      if (parallelViolation && !isRefining) {
-        return s.logAndReturn('lineage_start_exploration', parallelViolation, loggedInput);
-      }
-      if (sess.phase.kind === 'completed' && prior && prior.status === 'complete') {
-        s.logger.debug(`[AI] [Proposal] completed result preserved during replacement review origin=${sanitizeForLog(data.origin ?? '')}`);
-      }
-      const activeFilter = isRefining
-        ? structuredClone(sess.pendingExploration!.activeFilter)
-        : s.buildActiveFilter(sess);
-
-      const engineLog = toEngineLog(s.logger);
-      const engine = new NavigationEngine(m, g, engineLog, { activeFilter }, sess.columnStore);
-
-      const pendingInit = sess.pendingExploration?.init;
-      const listOr = (sent: readonly string[] | null | undefined, fallback: readonly string[] = []): string[] => [...(sent ?? fallback)];
-      // Exclusions start from the view's filters: a first proposal only adds to them, since
-      // the AI never widens the scope by itself; a revision's lists replace them (the user's Change).
-      const exclusions = (sent: readonly string[] | null | undefined, pending: readonly string[] | undefined, view: readonly string[],
-        key: (value: string) => string): string[] =>
-        isRefining ? listOr(sent, pending ?? view) : [...new Map([...view, ...(sent ?? [])].map(value => [key(value), value])).values()];
-      const excludeTypes = exclusions(data.excludeTypes, pendingInit?.excludeTypes, engine.getGuiHiddenTypes(), type => type.toLowerCase());
-      const excludeSchemas = exclusions(data.excludeSchemas, pendingInit?.excludeSchemas, engine.getGuiHiddenSchemas(), identifierKey);
-      const excludeNodeIds = exclusions(data.excludeNodeIds, pendingInit?.excludeNodeIds, engine.getGuiExcludedNodeIds(), identifierKey);
-      const passNodeIds = listOr(data.passNodeIds, pendingInit?.passNodeIds);
-      const scopeNotes = listOr(data.scopeNotes, pendingInit?.scopeNotes);
-      const refineOrigin = isRefining ? (data.origin ?? pendingInit?.origin ?? '') : (data.origin ?? '');
-      const canonicalRefineQuestion = resolveCanonicalQuestion({
-        lastDiscoveryQuestion: sess.lastDiscoveryQuestion,
-        currentTurnPrompt: sess.currentTurnPrompt,
-        pendingInitQuestion: isRefining ? pendingInit?.question : undefined,
-      });
-      const refineQuestion = canonicalRefineQuestion ?? DEFAULT_EXPLORATION_QUESTION;
-      const refineAnalysisMode = data.analysisMode ?? pendingInit?.analysisMode;
-      const bbTargetConflict = refineAnalysisMode === 'bb'
-        ? evaluateBbTargetColumnsRule(data.targetColumns)
-        : null;
-      if (bbTargetConflict) return s.logAndReturn('lineage_start_exploration', bbTargetConflict, loggedInput);
-      const refineTargetColumns = refineAnalysisMode === 'ct'
-        ? (data.targetColumns ?? (isRefining ? pendingInit?.targetColumns : undefined))
-        : undefined;
-      if (refineAnalysisMode === 'bb' && isRefining && pendingInit?.targetColumns?.length) {
-        s.logger.debug(`[AI] [StartExploration] refine to BB drops proposal targetColumns cols=[${trunc(pendingInit.targetColumns.join(','), 120)}] origin=${sanitizeForLog(refineOrigin)}`);
-      }
-      const sameStringSet = (a?: string[], b?: string[]): boolean => {
-        const norm = (v?: string[]): string => [...(v ?? [])].map(identifierKey).sort().join('\u0000');
-        return norm(a) === norm(b);
-      };
-      const engineSide = (side: DepthSideValue): DepthSideValue => ({ ...side, levels: engineLevels(side.levels) });
-      const depthIntent: DepthIntent = data.depth
-        ? { upstream: engineSide(data.depth.upstream), downstream: engineSide(data.depth.downstream) }
-        : pendingInit!.depthIntent;
-      const refineDirection = directionFromDepth(depthIntent);
-      const sameDepthIntent = (a?: DepthIntent, b?: DepthIntent): boolean =>
-        !!a && !!b && !depthSidesDiffer(a.upstream, b.upstream) && !depthSidesDiffer(a.downstream, b.downstream);
-      const refineScopeChanged = isRefining && (
-        identifierKey(refineOrigin) !== identifierKey(pendingInit?.origin ?? '')
-        || refineAnalysisMode !== pendingInit?.analysisMode
-        || !sameStringSet(refineTargetColumns, pendingInit?.targetColumns)
-        || !sameDepthIntent(depthIntent, pendingInit?.depthIntent)
-      );
-      const missionBriefClearedOnScopeChange = isRefining
-        && data.mission_brief == null
-        && refineScopeChanged
-        && !!pendingInit?.mission_brief;
-      // `""` is no brief: it clears a pending one.
-      const refineMissionBrief = data.mission_brief != null
-        ? data.mission_brief || undefined
-        : (isRefining && !refineScopeChanged ? pendingInit?.mission_brief : undefined);
-      if (data.mission_brief == null && isRefining) {
-        if (missionBriefClearedOnScopeChange) {
-          s.logger.debug('[Mission] provenance=cleared_on_scope_change');
-        } else if (refineMissionBrief !== undefined) {
-          s.logger.debug(`[Mission] provenance=pending_proposal len=${refineMissionBrief.length}`);
-        }
-      }
-      const proposalInit = {
-        question: refineQuestion,
-        origin: refineOrigin,
-        analysisMode: refineAnalysisMode,
-        targetColumns: refineTargetColumns,
-        direction: refineDirection,
-        depthIntent,
-        excludeTypes,
-        excludeSchemas,
-        excludeNodeIds,
-        passNodeIds,
-        scopeNotes,
-        mission_brief: refineMissionBrief,
-      } satisfies import('../../sm/smTypes').NavigationInitParams;
-      const initResult = engine.init(proposalInit);
-
-      if ('code' in initResult) return s.logAndReturn('lineage_start_exploration', initResult, loggedInput);
-      const classification = data.classification ?? sess.pendingExploration!.classification;
-      engine.classification = classification;
-      const summary = engine.getScopeSummary();
-
-      const scopeMeasure = engine.measureAdmissionScope();
-      const refusal = checkScopeAdmission(s.budget, scopeMeasure);
-      if (refusal) {
-        s.logger.debug(`[ScopeBudget] refused limit=${refusal.limit} origin=${engine.currentOrigin ?? data.origin} nodes=${scopeMeasure.nodes} rounds=${scopeMeasure.rounds} columns=${scopeMeasure.columns}`);
-        return s.logAndReturn('lineage_start_exploration', makeRejection({
-          fault: { code: REJECTION_CODES.overActiveScopeBudget, variant: isRefining ? 'refine' : 'fresh', facts: refusal, typed: false },
-          detail: { limit: refusal.limit, nodes: scopeMeasure.nodes, rounds: scopeMeasure.rounds, columns: scopeMeasure.columns },
-        }), loggedInput);
-      }
-
-      const nextProposal = {
-        init: proposalInit,
-        classification,
-        activeFilter,
-        summary,
-      };
-      if (isRefining && sess.pendingExploration && sameExplorationProposal(nextProposal, sess.pendingExploration)) {
-        s.logger.debug(`[AI] [Proposal] no-op refine rejected revision=${sess.pendingExploration.revision}`);
-        return s.logAndReturn('lineage_start_exploration', makeRejection({ fault: { code: REJECTION_CODES.noOpRefine } }), loggedInput);
-      }
-      sess.storePendingExploration(nextProposal);
-      sess.startExplorationRoundId = sess.currentRoundId;
-      const proposalRevision = sess.pendingExploration!.revision;
-      s.logger.debug(`[AI] [Proposal] revision=${proposalRevision} origin=${sanitizeForLog(refineOrigin)} direction=${refineDirection} depth=${sanitizeForLog(JSON.stringify(depthIntent))}`);
-
-      if (sess.phase.kind === 'idle' || sess.phase.kind === 'completed' || isRefining) {
-        const classes = ['sliding_memory'];
-        const baseDetail = renderScopeSummaryMd(summary, proposalRevision, classification);
-        let discoverySummary: string | undefined;
-        if (sess.lastDiscoveryQuestion && sess.lastDiscoveryAnswer && s.textModel) {
-          discoverySummary = await composeDiscoverySummaryText(
-            s.textModel,
-            s.signal,
-            s.logger,
-            sess.lastDiscoveryQuestion,
-            sess.lastDiscoveryAnswer,
-            classification,
-            engine,
-          );
-          if (discoverySummary) {
-            sess.attachDiscoverySummary(proposalRevision, discoverySummary);
-          }
-        }
-        const detail = discoverySummary ? `${baseDetail}\n\n${discoverySummary}` : baseDetail;
-        s.logger.debug(
-          `[ScopeEstimate] origin=${engine.currentOrigin ?? data.origin} ` +
-          `scope_nodes=${summary.scopeCount} ` +
-          `estimated_ddl_chars=${summary.estimatedDdlChars}`
-        );
-
-        const gate = PendingGateSchema.parse({
-          gate: 'confirm_sm_start',
-          classes,
-          nodeIds: [],
-          detail,
-          proposalRevision,
-        });
-        return s.logAndReturn('lineage_start_exploration', makeRejection({
-          fault: { code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange, detail: gate.detail }, typed: false },
-          detail: gate,
-        }), loggedInput);
-      }
-
-      const hopResult = engine.getHopContext();
-      return s.logAndReturn('lineage_start_exploration', { ...initResult, ...hopResult }, loggedInput);
-    } catch (err) {
-      if (isCancellationOutcome(err, s.signal)) throw err;
-      return s.toolError('start_exploration', err);
+  const preCheckPrior = sess.stateMachine as NavigationEngine | null;
+  const preCheckLive  = !!preCheckPrior && preCheckPrior.status !== 'complete';
+  const isRefining = sess.pendingExploration !== null
+    && sess.phase.kind === 'awaiting_gate';
+  {
+    const alreadyStarted = evaluateAlreadyStartedRule(preCheckLive, isRefining);
+    if (alreadyStarted) {
+      return s.logAndReturn('lineage_start_exploration', alreadyStarted, loggedInput);
     }
+  }
+
+  const parsed = parseToolInput(servedSchema, input);
+  if (!parsed.ok) return s.logAndReturn('lineage_start_exploration', parsed.error, loggedInput);
+  const data = parsed.data as StartExplorationCall;
+  if (data.mission_brief) {
+    s.logger.debug(`[Mission] provenance=tool_payload len=${data.mission_brief.length}`);
+  }
+
+  const prior = sess.stateMachine as NavigationEngine | null;
+
+  const revision = sess.pendingExploration?.revision;
+  if (isRefining && data.proposalRevision !== revision) {
+    return s.logAndReturn('lineage_start_exploration', makeRejection({
+      fault: { code: REJECTION_CODES.staleProposalRevision, variant: 'stale', path: ['proposalRevision'], facts: { revision }, typed: false },
+      reasonGroup: 'plain',
+    }), loggedInput);
+  }
+
+  const parallelViolation = evaluateParallelStartRule(sess.startExplorationRoundId, sess.currentRoundId);
+  if (parallelViolation && !isRefining) {
+    return s.logAndReturn('lineage_start_exploration', parallelViolation, loggedInput);
+  }
+  if (sess.phase.kind === 'completed' && prior && prior.status === 'complete') {
+    s.logger.debug(`[AI] [Proposal] completed result preserved during replacement review origin=${sanitizeForLog(data.origin ?? '')}`);
+  }
+  const activeFilter = isRefining
+    ? structuredClone(sess.pendingExploration!.activeFilter)
+    : s.buildActiveFilter(sess);
+
+  const engineLog = toEngineLog(s.logger);
+  const engine = new NavigationEngine(m, g, engineLog, { activeFilter }, sess.columnStore);
+
+  const pendingInit = sess.pendingExploration?.init;
+  const listOr = (sent: readonly string[] | null | undefined, fallback: readonly string[] = []): string[] => [...(sent ?? fallback)];
+  // Exclusions start from the view's filters: a first proposal only adds to them, since
+  // the AI never widens the scope by itself; a revision's lists replace them (the user's Change).
+  const exclusions = (sent: readonly string[] | null | undefined, pending: readonly string[] | undefined, view: readonly string[],
+    key: (value: string) => string): string[] =>
+    isRefining ? listOr(sent, pending ?? view) : [...new Map([...view, ...(sent ?? [])].map(value => [key(value), value])).values()];
+  const excludeTypes = exclusions(data.excludeTypes, pendingInit?.excludeTypes, engine.getGuiHiddenTypes(), type => type.toLowerCase());
+  const excludeSchemas = exclusions(data.excludeSchemas, pendingInit?.excludeSchemas, engine.getGuiHiddenSchemas(), identifierKey);
+  const excludeNodeIds = exclusions(data.excludeNodeIds, pendingInit?.excludeNodeIds, engine.getGuiExcludedNodeIds(), identifierKey);
+  const passNodeIds = listOr(data.passNodeIds, pendingInit?.passNodeIds);
+  const scopeNotes = listOr(data.scopeNotes, pendingInit?.scopeNotes);
+  const refineOrigin = isRefining ? (data.origin ?? pendingInit?.origin ?? '') : (data.origin ?? '');
+  const canonicalRefineQuestion = resolveCanonicalQuestion({
+    lastDiscoveryQuestion: sess.lastDiscoveryQuestion,
+    currentTurnPrompt: sess.currentTurnPrompt,
+    pendingInitQuestion: isRefining ? pendingInit?.question : undefined,
+  });
+  const refineQuestion = canonicalRefineQuestion ?? DEFAULT_EXPLORATION_QUESTION;
+  const refineAnalysisMode = data.analysisMode ?? pendingInit?.analysisMode;
+  const bbTargetConflict = refineAnalysisMode === 'bb'
+    ? evaluateBbTargetColumnsRule(data.targetColumns)
+    : null;
+  if (bbTargetConflict) return s.logAndReturn('lineage_start_exploration', bbTargetConflict, loggedInput);
+  const refineTargetColumns = refineAnalysisMode === 'ct'
+    ? (data.targetColumns ?? (isRefining ? pendingInit?.targetColumns : undefined))
+    : undefined;
+  if (refineAnalysisMode === 'bb' && isRefining && pendingInit?.targetColumns?.length) {
+    s.logger.debug(`[AI] [StartExploration] refine to BB drops proposal targetColumns cols=[${trunc(pendingInit.targetColumns.join(','), 120)}] origin=${sanitizeForLog(refineOrigin)}`);
+  }
+  const sameStringSet = (a?: string[], b?: string[]): boolean => {
+    const norm = (v?: string[]): string => [...(v ?? [])].map(identifierKey).sort().join('\u0000');
+    return norm(a) === norm(b);
+  };
+  const engineSide = (side: DepthSideValue): DepthSideValue => ({ ...side, levels: engineLevels(side.levels) });
+  const depthIntent: DepthIntent = data.depth
+    ? { upstream: engineSide(data.depth.upstream), downstream: engineSide(data.depth.downstream) }
+    : pendingInit!.depthIntent;
+  const refineDirection = directionFromDepth(depthIntent);
+  const sameDepthIntent = (a?: DepthIntent, b?: DepthIntent): boolean =>
+    !!a && !!b && !depthSidesDiffer(a.upstream, b.upstream) && !depthSidesDiffer(a.downstream, b.downstream);
+  const refineScopeChanged = isRefining && (
+    identifierKey(refineOrigin) !== identifierKey(pendingInit?.origin ?? '')
+    || refineAnalysisMode !== pendingInit?.analysisMode
+    || !sameStringSet(refineTargetColumns, pendingInit?.targetColumns)
+    || !sameDepthIntent(depthIntent, pendingInit?.depthIntent)
+  );
+  const missionBriefClearedOnScopeChange = isRefining
+    && data.mission_brief == null
+    && refineScopeChanged
+    && !!pendingInit?.mission_brief;
+  // `""` is no brief: it clears a pending one.
+  const refineMissionBrief = data.mission_brief != null
+    ? data.mission_brief || undefined
+    : (isRefining && !refineScopeChanged ? pendingInit?.mission_brief : undefined);
+  if (data.mission_brief == null && isRefining) {
+    if (missionBriefClearedOnScopeChange) {
+      s.logger.debug('[Mission] provenance=cleared_on_scope_change');
+    } else if (refineMissionBrief !== undefined) {
+      s.logger.debug(`[Mission] provenance=pending_proposal len=${refineMissionBrief.length}`);
+    }
+  }
+  const proposalInit = {
+    question: refineQuestion,
+    origin: refineOrigin,
+    analysisMode: refineAnalysisMode,
+    targetColumns: refineTargetColumns,
+    direction: refineDirection,
+    depthIntent,
+    excludeTypes,
+    excludeSchemas,
+    excludeNodeIds,
+    passNodeIds,
+    scopeNotes,
+    mission_brief: refineMissionBrief,
+  } satisfies import('../../sm/smTypes').NavigationInitParams;
+  const initResult = engine.init(proposalInit);
+
+  if ('code' in initResult) return s.logAndReturn('lineage_start_exploration', initResult, loggedInput);
+  const classification = data.classification ?? sess.pendingExploration!.classification;
+  engine.classification = classification;
+  const summary = engine.getScopeSummary();
+
+  const scopeMeasure = engine.measureAdmissionScope();
+  const refusal = checkScopeAdmission(s.budget, scopeMeasure);
+  if (refusal) {
+    s.logger.debug(`[ScopeBudget] refused limit=${refusal.limit} origin=${engine.currentOrigin ?? data.origin} nodes=${scopeMeasure.nodes} rounds=${scopeMeasure.rounds} columns=${scopeMeasure.columns}`);
+    return s.logAndReturn('lineage_start_exploration', makeRejection({
+      fault: { code: REJECTION_CODES.overActiveScopeBudget, variant: isRefining ? 'refine' : 'fresh', facts: refusal, typed: false },
+      detail: { limit: refusal.limit, nodes: scopeMeasure.nodes, rounds: scopeMeasure.rounds, columns: scopeMeasure.columns },
+    }), loggedInput);
+  }
+
+  const nextProposal = {
+    init: proposalInit,
+    classification,
+    activeFilter,
+    summary,
+  };
+  if (isRefining && sess.pendingExploration && sameExplorationProposal(nextProposal, sess.pendingExploration)) {
+    s.logger.debug(`[AI] [Proposal] no-op refine rejected revision=${sess.pendingExploration.revision}`);
+    return s.logAndReturn('lineage_start_exploration', makeRejection({ fault: { code: REJECTION_CODES.noOpRefine } }), loggedInput);
+  }
+  sess.storePendingExploration(nextProposal);
+  sess.startExplorationRoundId = sess.currentRoundId;
+  const proposalRevision = sess.pendingExploration!.revision;
+  s.logger.debug(`[AI] [Proposal] revision=${proposalRevision} origin=${sanitizeForLog(refineOrigin)} direction=${refineDirection} depth=${sanitizeForLog(JSON.stringify(depthIntent))}`);
+
+  if (sess.phase.kind === 'idle' || sess.phase.kind === 'completed' || isRefining) {
+    const classes = ['sliding_memory'];
+    const baseDetail = renderScopeSummaryMd(summary, proposalRevision, classification);
+    let discoverySummary: string | undefined;
+    if (sess.lastDiscoveryQuestion && sess.lastDiscoveryAnswer && s.textModel) {
+      discoverySummary = await composeDiscoverySummaryText(
+        s.textModel,
+        s.signal,
+        s.logger,
+        sess.lastDiscoveryQuestion,
+        sess.lastDiscoveryAnswer,
+        classification,
+        engine,
+      );
+      if (discoverySummary) {
+        sess.attachDiscoverySummary(proposalRevision, discoverySummary);
+      }
+    }
+    const detail = discoverySummary ? `${baseDetail}\n\n${discoverySummary}` : baseDetail;
+    s.logger.debug(
+      `[ScopeEstimate] origin=${engine.currentOrigin ?? data.origin} ` +
+      `scope_nodes=${summary.scopeCount} ` +
+      `estimated_ddl_chars=${summary.estimatedDdlChars}`
+    );
+
+    const gate = PendingGateSchema.parse({
+      gate: 'confirm_sm_start',
+      classes,
+      nodeIds: [],
+      detail,
+      proposalRevision,
+    });
+    return s.logAndReturn('lineage_start_exploration', makeRejection({
+      fault: { code: REJECTION_CODES.actionRequired, facts: { refine: isRefining, cleared: missionBriefClearedOnScopeChange, detail: gate.detail }, typed: false },
+      detail: gate,
+    }), loggedInput);
+  }
+
+  const hopResult = engine.getHopContext();
+  return s.logAndReturn('lineage_start_exploration', { ...initResult, ...hopResult }, loggedInput);
 }

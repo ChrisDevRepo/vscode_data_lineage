@@ -18,7 +18,6 @@ import {
   cancelledToolTurnResult,
   errorToolTurnResult,
   isPortCancellation,
-  messageContentToText,
   type ModelPortErrorCode,
 } from './modelPort';
 import {
@@ -254,7 +253,7 @@ export class ProviderModelPort implements ModelPort {
         input.onTextDelta,
         input.phase,
       );
-      const text = messageContentToText(message.content);
+      const text = message.text;
       const content: ToolGenerationContent[] = text ? [{ type: 'text', text }] : [];
       const toolCalls: GeneratedToolCall[] = [];
       for (const { id: callId, name: toolName, args } of emittedCalls) {
@@ -372,7 +371,7 @@ export class ProviderModelPort implements ModelPort {
         'Text completion returned a tool call.',
       );
     }
-    return messageContentToText(message.content).trim();
+    return message.text.trim();
   }
 
   private async collectGeneration(
@@ -483,7 +482,7 @@ export class ProviderModelPort implements ModelPort {
         // A complete message is the whole reply: joining it would merge its calls that share an ID.
         message = calls ? chunk : message.concat(chunk);
         this.chat.check?.(chunk);
-        const delta = messageContentToText(chunk.content);
+        const delta = chunk.text;
         if (delta) onTextDelta?.(delta);
       }
       if (signal?.aborted) throw cancelledError();
@@ -506,12 +505,12 @@ export class ProviderModelPort implements ModelPort {
       const usage = toUsage(message.usage_metadata);
       emitWire?.({
         type: 'wire-response',
-        text: messageContentToText(message.content),
+        text: message.text,
         toolCalls: toolCalls.map((call) => ({ callId: call.id, name: call.name, input: call.args })),
         finishReason: typeof providerFinish === 'string' ? providerFinish : undefined,
         usage,
       });
-      if (finishReason === 'length' || (finishReason === 'unknown' && toolCalls.length === 0 && !messageContentToText(message.content).trim())) {
+      if (finishReason === 'length' || (finishReason === 'unknown' && toolCalls.length === 0 && !message.text.trim())) {
         throw incompleteReplyError(finishReason, this.chat.wire?.maxOutputTokens);
       }
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
@@ -538,7 +537,7 @@ export class ProviderModelPort implements ModelPort {
         const finish = message.response_metadata.finish_reason;
         this.options.debugLog?.(
           `[AI] usage phase=${phase ?? 'unknown'} outcome=failed call=${generation} code=${failure.code}`
-          + ` finish=${typeof finish === 'string' && finish !== '' ? safeIdentifier(finish, { extraChars: '.:-', replacement: '_', maxLength: 40, fallback: 'unknown' }) : 'none'}`
+          + ` finish=${typeof finish === 'string' && finish !== '' ? safeIdentifier(finish, { replacement: '_', maxLength: 40, fallback: 'unknown' }) : 'none'}`
           + ` duration_ms=${Date.now() - startedAt}${fitFields}${usageFields(toUsage(message.usage_metadata))}`,
         );
       }
@@ -767,8 +766,8 @@ export function toPortError(error: unknown, signal: AbortSignal | undefined, cod
 export function providerErrorLine(provider: string, failure: ModelPortError, entry?: string): string {
   const cause = isRecord(failure.cause) ? failure.cause : {};
   const providerCode = [cause.code, cause.errorCode, cause.type].find((value) => typeof value === 'string' && value !== '');
-  return `[AI] provider-error provider=${provider}${entry === undefined ? '' : ` entry=${safeIdentifier(entry, { extraChars: '.:-', replacement: '_', maxLength: 128, fallback: 'unknown' })}`}`
+  return `[AI] provider-error provider=${provider}${entry === undefined ? '' : ` entry=${safeIdentifier(entry, { replacement: '_', maxLength: 128, fallback: 'unknown' })}`}`
     + ` status=${typeof cause.status === 'number' ? cause.status : 'n/a'} port_code=${failure.code}`
-    + ` provider_code=${typeof providerCode === 'string' ? safeIdentifier(providerCode, { extraChars: '.:-', replacement: '_', maxLength: 64, fallback: 'unknown' }) : 'n/a'}`
+    + ` provider_code=${typeof providerCode === 'string' ? safeIdentifier(providerCode, { replacement: '_', maxLength: 64, fallback: 'unknown' }) : 'n/a'}`
     + ` message=${JSON.stringify(sanitizeProviderError(failure.message))}`;
 }

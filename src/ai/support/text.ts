@@ -1,11 +1,13 @@
 /**
  * Pure string helpers shared by the VS Code-free AI core, the provider adapters and the host
- * runners. Secret redaction lives here so every
- * provider-error path sanitizes before logging or emitting.
+ * runners. Provider-error paths sanitize here, on the `utils/redact.ts` owner, before logging or
+ * emitting.
  */
 
 import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
 import { OUTPUT_CHANNEL_NAME } from '../../utils/log';
+import { redactSecrets } from '../../utils/redact';
+import { safeIdentifier } from './logIdentifier';
 
 /** Max characters retained from a provider error before truncation (avoid dumping a body). */
 const PROVIDER_ERROR_MAX = 300;
@@ -85,14 +87,13 @@ export function escapeDelimitedJson(value: unknown, space?: number): string {
 
 /**
  * Redacts likely secrets from a provider error before it reaches a log, the webview or telemetry. A
- * `401`/`403` body can echo the `Authorization` header or API key, so it strips `Bearer <token>`,
- * `sk-`/`key-`/`api-` tokens and any long opaque run, then caps the length. Over-redaction is
- * acceptable: an error message never needs a 32+ char literal.
+ * `401`/`403` body can echo the `Authorization` header or API key, so it applies
+ * {@link redactSecrets} (the one credential owner), then strips any long opaque run, URLs and
+ * endpoint settings, and caps the length. Over-redaction is acceptable: an error message never needs
+ * a 32+ char literal.
  */
 export function sanitizeProviderError(message: string): string {
-  const redacted = message
-    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer ‹redacted›')
-    .replace(/\b(?:sk|key|api)[-_][A-Za-z0-9]{8,}\b/gi, '‹redacted-key›')
+  const redacted = redactSecrets(message)
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '‹redacted›')
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '‹redacted-url›')
     .replace(/\b(endpoint|uri|url|base[_-]?url)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1=‹redacted›')
@@ -298,7 +299,7 @@ export function describeTurnStop(stop: TurnStop, modelName: string): string {
 }
 
 function safeDiagnosticToken(value: string, fallback: string): string {
-  return sanitizeProviderError(value).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 100) || fallback;
+  return safeIdentifier(sanitizeProviderError(value), { replacement: '', maxLength: 100, fallback });
 }
 
 /**
