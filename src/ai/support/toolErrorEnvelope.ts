@@ -150,7 +150,10 @@ export const ISSUES = {
   missing: {
     category: 'required',
     label: 'required field',
-    texts: { verdict: (_p, f) => `required${f.verdict ? ` with verdict ${f.verdict}` : ''}.` },
+    texts: {
+      verdict: (_p, f) => `required${f.verdict ? ` with verdict ${f.verdict}` : ''}.`,
+      empty: { reason: 'required: it is empty, and nothing is held or committed to keep.', hint: 'Send its value.' },
+    },
   },
   enum: {
     category: 'value',
@@ -178,7 +181,8 @@ export const ISSUES = {
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source.',
       index_once: (_p, f) => `${f.entry} index is duplicated. Send each index once.`,
-      patch_field: (_p, f) => `Repair patch named no authorized field; send at least one of: ${f.named}.`,
+      index_unheld: { reason: 'This index names no held entry to replace.', hint: (_p, f) => (f.offered ? `Send one of ${f.offered}, or null.` : 'Send null.') },
+      index_mixed: { reason: 'Entries mix an index and null.', hint: 'Send an index on every entry to replace those entries, or null on every entry to replace the list.' },
       duplicate_label: { reason: DUPLICATE_LABEL, hint: ONE_PER_LABEL },
       duplicate_label_held: {
         reason: DUPLICATE_LABEL,
@@ -371,7 +375,7 @@ export const ISSUES = {
   bad_caller_context: {
     ...ROUTE_FAULT,
     label: 'caller_context must name an active real output of the current caller, which reads this loaded function',
-    correction: 'Use questions[].caller_context only for a neighboring function with supplied caller SQL and an active real caller output; otherwise omit caller_context and keep the question.',
+    correction: 'Use questions[].caller_context only for a neighboring function with supplied caller SQL and an active real caller output; otherwise send caller_context null and keep the question.',
   },
   question_not_neighbor: {
     ...CHECKED_INPUT,
@@ -509,7 +513,6 @@ export const ISSUES = {
       keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
       keep_label: { ...keepTexts, hint: (_p, f) => `Use a label from the committed report: ${f.committed}.` },
       remove_section: removalTexts('label', 'label'),
-      remove_note: removalTexts('note', 'node_id'),
       textless_new: {
         reason: 'sections[] names label(s) not on file with no text.',
         hint: (_p, f) => `To fix: add text: under the offending label, or move its node_ids into an exact held label.${f.kept ? '' : ' Nothing from the rejected call was stored.'}${f.repair ? ` ${f.repair}` : ''}`,
@@ -991,13 +994,14 @@ export const repairHint = (variant: VariantOf<typeof REJECTION_CODES.validation>
   variantText({ code: REJECTION_CODES.validation, variant, facts }, 'hint')! as Resend;
 
 /**
- * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` (else its label) as its message, its
- * hint where the variant states one on `params.hint`, and the row's code on `params.code`.
+ * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` (else its label)
+ * as its message, its hint where the variant states one on `params.hint`, the row's code on
+ * `params.code` and the values it accepts, if it names them, on `params.accepts`.
  */
-export const rowIssue = <C extends IssueCode>(code: C, variant?: VariantOf<C>, path: readonly PropertyKey[] = [], facts: TextFacts = {}) => {
+export const rowIssue = <C extends IssueCode>(code: C, variant?: VariantOf<C>, path: readonly PropertyKey[] = [], facts: TextFacts = {}, accepts?: readonly string[]) => {
   const fault = { code, variant, path, facts };
   const hint = variantText(fault, 'hint');
-  return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(hint === undefined ? {} : { hint }) } };
+  return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(hint === undefined ? {} : { hint }), ...(accepts ? { accepts } : {}) } };
 };
 
 /** `p1, p2: text`, one line per distinct text and its pointers (`shared`), or the text alone. */
@@ -1121,7 +1125,7 @@ export function combineToolRejections(rejections: readonly ToolRejection[], { re
   return rejections.length === 1 && resend === undefined && held === undefined ? rejections[0] : makeRejection({ group: joinRejections(rejections, resend), held });
 }
 
-/** The exit a missing or mistyped field that accepts `null` adds to its correction. */
+/** The exit a missing or mistyped field that takes `null` adds to its correction. */
 const NULL_EXIT = 'Send null when it does not apply.';
 
 /**
@@ -1178,7 +1182,9 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
     ? 'Send the object directly.'
     : (error.code === 'type' || error.code === 'json_text') && error.types?.[0] === 'array' ? 'Send the array directly.' : fieldCorrection(row, error.path) ?? row.correction;
   const lines = correction === undefined ? [] : [correction];
-  return node && acceptsNull(node) ? [...lines, NULL_EXIT] : lines;
+  // A field the call owes parses no `null`: the exit is for the fields that take it.
+  const owed = !error.path.includes('.') && owedFields(() => schema).includes(error.path);
+  return node && acceptsNull(node) && !owed ? [...lines, NULL_EXIT] : lines;
 }
 
 /**
@@ -1447,8 +1453,12 @@ function offeredTools(context: FeedbackContext): string[] {
 
 /** The tool that ends the step and its required fields by pointer; empty if it requires none. */
 function stepTerminal(terminal: NonNullable<FeedbackContext['terminal']>): string[] {
-  const required = jsonSchemaNodeAt(terminal.schema(), [])?.required ?? [];
-  return required.length > 0 ? [`This step ends with ${terminal.tool}; it requires ${required.map(field => jsonPointer([field])).join(', ')}.`] : [];
+  const root = jsonSchemaNodeAt(terminal.schema(), []);
+  const required = root?.required ?? [];
+  // Every served field is required (one static schema): three or more are named as a whole,
+  // as the no-call nudge does.
+  const whole = required.length > 2 && required.length === Object.keys(root?.properties ?? {}).length;
+  return required.length > 0 ? [`This step ends with ${terminal.tool}; it requires ${whole ? 'every field of its schema' : required.map(field => jsonPointer([field])).join(', ')}.`] : [];
 }
 
 /**
@@ -1591,7 +1601,8 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   // A check's example, or a value the served schema lists, is what the step sets; a number or shape has its own step.
   if (fault.example) {
     const at = schemaPath(fault.example.path);
-    const listed = schemaBranches(jsonSchemaNodeAt(served, at) ?? {}).some(branch => branch.enum?.includes(fault.example!.value as never) || (branch.const !== undefined && branch.const === fault.example!.value));
+    const listed = schemaBranches(jsonSchemaNodeAt(served, at) ?? {}).some(branch => branch.enum?.includes(fault.example!.value as never) || (branch.const !== undefined && branch.const === fault.example!.value))
+      || fault.values?.includes(String(fault.example!.value)) || checks.some(check => check.path === fault.example!.path && check.accepts?.includes(String(fault.example!.value)));
     return exampleLine(at, fault.example.value, !SCHEMA_ISSUE_CODES.has(fault.code) || listed);
   }
   if (code === 'unknown_key' || code === 'never' || code in CONFLICT_FIELDS) return undefined;
@@ -1854,12 +1865,13 @@ export function renderFeedbackSteps(
 
 /**
  * The held `lineage_present_result` repair draft as the resend rule names it, by JSON Pointer: the
- * fields it holds, and its lists whose resent entries merge into the held ones (by key or index),
- * so no whole-list clause applies to them.
+ * fields it holds, its lists whose resent entries merge into the held ones (by key or index), so no
+ * whole-list clause applies to them, and the held entries a repair replaces by `index`.
  */
 export interface HeldDraftRepairContent {
   readonly fields: readonly string[];
   readonly merged: readonly string[];
+  readonly entries?: readonly string[];
 }
 
 /** The call a rejection answers, as {@link renderRejection} renders it. */
@@ -1903,7 +1915,7 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
   // A held draft's merged lists (keyed or indexed entries) are no whole-list resend.
   const wholeList = wholeListClause(rejection.issuePaths ?? [], failed.filter(pointer => !held?.merged.includes(pointer)), call.schema);
   const faults = [rejection.reason, ...renderFaults(rejection, call.schema)];
-  const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], held !== undefined, wholeList, call.schema);
+  const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], held !== undefined, wholeList, call.schema, held?.entries);
   const hint = rejection.hint ? [rejection.hint] : [];
   if (level === 1) return [...faults, ...hint, ...after].join('\n');
   const stated = [...faults, ...hint, ...after].join('\n');
@@ -2005,9 +2017,12 @@ export const NOTHING_HELD = 'Nothing is held';
  * first, the fault lines state their correction); otherwise the owed fields are required, this
  * call's failed ones first, and the held ones (a held draft's restored fields) may be omitted or
  * resent. A field the call may send in its empty form is named by neither. A failed list without a
- * keyed resend rule is resent whole: one sentence with the rest of the rule.
+ * keyed resend rule is resent whole: one sentence with the rest of the rule. The held entries a
+ * repair replaces by `index` ({@link HeldDraftRepairContent.entries}: the entries with a label
+ * fault) are one line before the rule: each is resent whole with its index, since a highlight
+ * group has no empty form that keeps its color and node ids.
  */
-function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined): string[] {
+function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined, entries: readonly string[] = []): string[] {
   const owed = schema ? owedFields(schema).map(field => jsonPointer([field])) : [];
   if (held.length === 0 && !heldDraft) {
     if (failed.length === 0) return [];
@@ -2022,7 +2037,8 @@ function resendRule(failed: readonly string[], held: readonly string[], heldDraf
     ...(kept.length > 0 ? [`held fields may be omitted or resent: ${kept.join(', ')}`] : []),
     ...(wholeList ? [wholeList] : []),
   ].join('; ');
-  return clauses ? [`${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`] : [];
+  const replace = entries.length > 0 ? [`Replace ${entries.join(', ')}: send each with its index and its other fields as first sent.`] : [];
+  return [...replace, ...(clauses ? [`${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`] : [])];
 }
 
 /** The character position a located parse fault names in its reason. */
@@ -2291,14 +2307,14 @@ export function isServedField(schema: () => z.ZodType | undefined, path: string)
 }
 
 /** The top-level fields the served schema requires, in schema order. */
-export function requiredFields(schema: z.ZodType | undefined): string[] {
+function requiredFields(schema: z.ZodType | undefined): string[] {
   return jsonSchemaNodeAt(schema, [])?.required ?? [];
 }
 
-/** The top-level fields the served schema requires that `input` does not send. */
+/** The top-level fields the served schema requires that `input` does not send; null is not sent. */
 export function unsentRequiredFields(schema: () => z.ZodType | undefined, input: unknown): string[] {
   const sent = input !== null && typeof input === 'object' ? input as Record<string, unknown> : {};
-  return requiredFields(schema()).filter(field => sent[field] === undefined);
+  return requiredFields(schema()).filter(field => sent[field] == null);
 }
 
 /**
@@ -2320,7 +2336,7 @@ function emptyForm(node: JsonSchemaShape | undefined): unknown {
  * empty form (number, boolean, enum) is part of the full call and is named only when it failed.
  * Derived from the parse of the empty forms, so no tool names its own.
  */
-function owedFields(schema: () => z.ZodType | undefined): string[] {
+export function owedFields(schema: () => z.ZodType | undefined): string[] {
   const served = schema();
   if (!served) return [];
   const probe: Record<string, unknown> = {};
@@ -2694,11 +2710,12 @@ function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
       return [{ path, code: 'size', bound: { keyword: sizeKeyword(issue), limit, ...(size !== undefined ? { sent: size } : {}) } }];
     }
     case 'custom': {
-      const params = issue.params as { code?: unknown } | undefined;
+      const params = issue.params as { code?: unknown; accepts?: unknown } | undefined;
       const code = params?.code;
       return [{
         path,
         code: typeof code === 'string' && code in ISSUES ? code as IssueCode : 'invalid',
+        ...(Array.isArray(params?.accepts) ? { accepts: params.accepts as string[] } : {}),
         ...(issueStatesRepair(issue) ? { stated: true as const } : {}),
       }];
     }
@@ -2758,7 +2775,7 @@ function expectedType(issue: Extract<z.core.$ZodIssue, { code: 'invalid_type' }>
  */
 export function rejectionFromZodError(
   failure: z.ZodError,
-  opts: { code: string; resend?: Resend; input?: unknown; schema?: z.ZodType },
+  opts: { code: string; resend?: Resend; input?: unknown; schema?: z.ZodType; checks?: readonly CheckFact[] },
 ): ToolRejection {
   return makeRejection({ group: renderZod({ failure, ...opts }) });
 }
@@ -2773,13 +2790,15 @@ interface ZodSource {
   readonly input?: unknown;
   readonly schema?: z.ZodType;
   readonly resend?: Resend;
+  /** Values the parse accepts that the served schema does not list. */
+  readonly checks?: readonly CheckFact[];
 }
 
 /**
  * The group of one parse failure: its reason lines, hint, paths and typed faults ({@link
  * rejectionFromZodError}).
  */
-function renderZod({ code, failure, input, schema, resend }: ZodSource): GroupSource {
+function renderZod({ code, failure, input, schema, resend, checks }: ZodSource): GroupSource {
   const error = withClosestVariants(failure, input);
   const issuePaths: string[] = [];
   const errors: ToolError[] = [];
@@ -2825,5 +2844,5 @@ function renderZod({ code, failure, input, schema, resend }: ZodSource): GroupSo
   const repair = zodFieldRepairHint(failure, input, schema);
   const hint = resend === undefined ? repair : [repair, resend].filter(Boolean).join(' ');
   const proven = schema ? errors.map(error => withProvenExample(error, input, schema)) : errors;
-  return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors: proven });
+  return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors: proven, ...(checks?.length ? { checks } : {}) });
 }

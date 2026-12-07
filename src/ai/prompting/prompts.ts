@@ -189,7 +189,7 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
     '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
     'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned. `can_question` permits a subquestion in approved scope or an optional deferred follow-up outside it, including `out_of_direction`; it never widens scope.'
-      + (analysisMode === 'ct' ? ' On procedure hops only, each `column_flow` entry includes `writes_to` (send `null` when it writes to no in-scope table) and, when the written value comes from an out-of-scope neighbor, `source_outside_scope: true`; other objects have no `writes_to` field. A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),
+      + (analysisMode === 'ct' ? ' A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),
   ].join('\n');
 }
 
@@ -300,7 +300,7 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
  * and sends a fresh proposal, run only after approval, for anything that needs new SQL analysis.
  *
  * It receives {@link buildPresentationDetailContract} like every `present_result` stage (same
- * linking, labels, colors and `is_update` rules as `validatePresentResult`); depth differs: with no
+ * linking, labels and colors rules as `validatePresentResult`); depth differs: with no
  * archive in the window, the completed depth does not lift captured warnings, formulas or
  * predicates.
  */
@@ -310,7 +310,7 @@ function buildFollowUpPrompt(): string {
     'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels. Re-derive any node fact you need with `lineage_get_object_detail` or `lineage_search_ddl` before quoting it. You can walk the loaded graph or refine the visualization without starting over.',
     '',
     'Adjust the existing graph (default):',
-    '- Re-label or regroup sections: call `lineage_present_result` with `is_update:true`; a rename is a remove plus the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
+    '- Re-label or regroup sections: call `lineage_present_result` with the changed sections; a rename is a remove plus the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
     '- Change graph color/role labels such as `source`, `transform`, or `target`: update `highlight_groups[]` and call `lineage_present_result`.',
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',

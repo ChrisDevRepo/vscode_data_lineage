@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { NavigationEngine } from '../../sm/smBase';
 import { buildRouteValidationRejection } from '../../sm/smRouteValidation';
 import { sanitizeForLog } from '../../../utils/log';
-import { toHopFinding, heldSubmissionFields, type FlatSubmitFindings } from '../../tools/toolSchemas';
+import { toHopFinding, heldSubmissionFields, missingOutColChecks, type FlatSubmitFindings } from '../../tools/toolSchemas';
 import { buildSmCompletionEnvelope } from '../../prompting/smPrompts';
 import { combineToolRejections, makeRejection, rejectionFromZodError, type ToolRejection } from '../../support/toolErrorEnvelope';
 import type { InvalidGeneratedToolCall } from '../../model/modelPort';
@@ -73,7 +73,7 @@ export function rejectSubmitFindingsNotation(
         hintGroup: 'each',
         errors: notation.map(path => ({ path, code: REJECTION_CODES.toolCallNotation, stated: true })),
       }),
-      ...(faults ? [rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema })] : []),
+      ...(faults ? [rejectionFromZodError(faults, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema, checks: missingOutColChecks(faults, normalizedInput, engine.hopSubmitColumns) })] : []),
       ...(routeRejection ? [routeRejection] : []),
     ], { held: heldFields })
     : makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each', held: heldFields });
@@ -109,7 +109,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
       }
       const parsed = servedSchema.safeParse(normalizedInput);
       if (!parsed.success) {
-        const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema });
+        const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input: normalizedInput, schema: servedSchema, checks: missingOutColChecks(parsed.error, normalizedInput, hop) });
         const routes = engine.submissionRouteFaults(normalizedInput);
         const parts = [schemaFault, ...(routes.length > 0 ? [buildRouteValidationRejection(routes)] : [])];
         const held = engine.holdRejectedSubmission(normalizedInput, parts.flatMap(part => part.issuePaths ?? []));

@@ -1,19 +1,20 @@
 /** AI `present_result` contract: types, validation, deterministic markdown; no VS Code imports. */
 import {
-  PresentResultModelSchema,
-  PresentResultAuthorizableRepairSchema,
   normalizePresentSectionLabel,
   PRESENT_RESULT_DEFINED_FIELDS,
   PRESENT_RESULT_GRAPH_EDIT_FIELDS,
   PRESENT_RESULT_REPAIR_FIELDS,
+  PresentResultDraftSchema,
+  type PresentResultCall,
   type PresentResultRepairField,
 } from './toolSchemas';
 import { RepairDraftStore } from '../support/repairDraftStore';
-import { jsonPointer, makeRejection, repairHint, type CheckFact, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { jsonPointer, makeRejection, repairHint, rowIssue, type CheckFact, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
-import type { z } from 'zod';
+import { isRecord } from '../../utils/isRecord';
+import { z } from 'zod';
 import Graph from 'graphology';
 import { connectedComponents } from 'graphology-components';
 
@@ -110,43 +111,26 @@ export function cappedAcceptedIds(accepted: readonly string[], sent?: unknown): 
   return { ids: ranked.slice(0, PRESENT_ACCEPTED_ID_CAP), omitted: Math.max(0, ranked.length - PRESENT_ACCEPTED_ID_CAP) };
 }
 
+type CallGroup = PresentResultCall['highlight_groups'][number];
+type CallSection = PresentResultCall['sections'][number];
+
 /**
- * The AI's submission to `lineage_present_result`. The AI writes structured parts (summary, title,
- * intro, sections[], closing, notes[], highlight_groups[]); the engine builds the rendered document
- * ({@link orderAndAssemble}): the assembled markdown, section numbering, badge chips and object
- * links. The dispatcher normalizes and validates only; it never synthesizes labels, node links,
- * captions or section text.
+ * The render a `lineage_present_result` call amounts to, held between replies and validated: the
+ * call's fields with the held values its empty forms keep ({@link mergePresentResultRepairPatch}).
+ * The AI writes structured parts (summary, title, intro, sections[], closing, notes[],
+ * highlight_groups[]); the engine builds the rendered document ({@link orderAndAssemble}): the
+ * assembled markdown, section numbering, badge chips and object links. The dispatcher normalizes
+ * and validates only; it never synthesizes labels, node links, captions or section text.
  *
  * Final `sections[]` is the authoritative graph/detail link surface: a label maps to exactly one
- * text body, and its required `node_ids[]` link zero or more graph nodes to that badge. A node in
- * no `node_ids[]` intentionally has no final section badge. `description` is absent because it is
+ * text body, and its `node_ids[]` link zero or more graph nodes to that badge. A node in no
+ * `node_ids[]` intentionally has no final section badge. `description` is absent because it is
  * engine output.
  */
-export type PresentResultInput = z.infer<typeof PresentResultModelSchema>;
-type PresentResultBaseRepairPatch = z.infer<typeof PresentResultAuthorizableRepairSchema>;
+export type PresentResultInput = z.infer<typeof PresentResultDraftSchema>;
 
-/** One repair-only replacement for a held highlight label. */
-interface PresentResultHighlightLabelPatch {
-  readonly index: number;
-  readonly label: string;
-}
-
-/** Repair-only text leaves for one held section. */
-interface PresentResultSectionTextPatch {
-  readonly index: number;
-  readonly label?: string;
-  readonly text?: string;
-}
-
-/**
- * A validated `present_result` repair patch. Ordinary fields derive from
- * {@link PresentResultAuthorizableRepairSchema}; a label-only rejection narrows `highlight_groups`
- * to indexed label leaves through the dynamic schema served for that authorization.
- */
-export type PresentResultRepairPatch = Omit<PresentResultBaseRepairPatch, 'highlight_groups' | 'sections'> & {
-  readonly highlight_groups?: PresentResultBaseRepairPatch['highlight_groups'] | readonly PresentResultHighlightLabelPatch[];
-  readonly sections?: PresentResultBaseRepairPatch['sections'] | readonly PresentResultSectionTextPatch[];
-};
+/** A validated `present_result` call, or the valid fields of a rejected one. */
+export type PresentResultRepairPatch = Partial<PresentResultCall>;
 
 /** What a held-draft rejection authorized: the presentation fields a resend may patch. */
 export interface PresentResultRepairAuthorization {
@@ -167,8 +151,8 @@ export interface PresentResultRepairAuthorization {
   readonly sectionOrder?: readonly string[];
 }
 
-type PresentSection = NonNullable<PresentResultInput['sections']>[number];
-type PresentSectionPatch = NonNullable<PresentResultBaseRepairPatch['sections']>[number];
+type PresentSection = PresentResultInput['sections'][number];
+type PresentSectionPatch = CallSection;
 
 /**
  * The validated, engine-assembled result ready for the UI. `description` is the markdown document
@@ -266,22 +250,30 @@ export function heldDraftForRepair(store: RepairDraftStore<PresentResultInput, P
   const held = store.get();
   if (!held) return null;
   const fields = Object.entries(held).filter(([, value]) => value !== undefined).map(([field]) => jsonPointer([field]));
-  return { fields, merged: ['/sections', '/notes', ...(store.getAuthorization()?.highlightLabelIndexes ? ['/highlight_groups'] : [])] };
+  const authorization = store.getAuthorization();
+  // A label fault is replaced by index; a text-only fault keeps the held-fields clause of the rule.
+  const entries = [
+    ...(authorization?.highlightLabelIndexes ?? []).map(index => jsonPointer(['highlight_groups', index])),
+    ...(authorization?.sectionTextLeaves ?? []).filter(leaf => leaf.fields.includes('label')).map(leaf => jsonPointer(['sections', leaf.index])),
+  ];
+  return { fields, merged: ['/sections', '/notes', ...(authorization?.highlightLabelIndexes ? ['/highlight_groups'] : [])], entries };
 }
 
+/** Whether a list entry names a held entry by its `index`. */
+const indexed = (entry: unknown): boolean => isRecord(entry) && typeof entry.index === 'number';
+
 /**
- * The leaf-only repairs a held draft authorizes (`{index, label}` highlight entries,
- * `{index, text}` section entries) that a call is held to: none for a list the call resends whole
- * (entries with their label), which the contract accepts as a full resend whose values replace
- * the held ones and which the ordinary patch schema checks.
+ * The indexed repairs a held draft authorizes (highlight groups and sections addressed by
+ * `index`) that a call is held to: none for a list the call sends unindexed, which the contract
+ * accepts as a full resend whose values replace the held ones.
  */
 export function leafRepairsSent(
   input: unknown,
   authorization: Pick<PresentResultRepairAuthorization, 'highlightLabelIndexes' | 'sectionTextLeaves'>,
 ): Pick<PresentResultRepairAuthorization, 'highlightLabelIndexes' | 'sectionTextLeaves'> {
   const whole = (field: 'highlight_groups' | 'sections'): boolean => {
-    const list = typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[field] : undefined;
-    return Array.isArray(list) && list.some(entry => typeof entry !== 'object' || entry === null || !('index' in entry));
+    const list = isRecord(input) ? input[field] : undefined;
+    return Array.isArray(list) && !list.some(indexed);
   };
   return {
     ...(authorization.highlightLabelIndexes && !whole('highlight_groups') ? { highlightLabelIndexes: authorization.highlightLabelIndexes } : {}),
@@ -332,8 +324,9 @@ export function leafRepairsFromPaths(
 export function unkeptSectionIndexes(rawSections: unknown, bodies: ReadonlySet<string>): number[] {
   return Array.isArray(rawSections)
     ? rawSections.flatMap((sec, index) => (
-      typeof sec === 'object' && sec !== null && !Array.isArray(sec)
+      isRecord(sec)
         && !sec.remove
+        && !indexed(sec)
         && (sec.text === undefined || (typeof sec.text === 'string' && !sec.text.trim()))
         && typeof sec.label === 'string'
         && !bodies.has(sectionKey(sec))
@@ -366,13 +359,60 @@ export function unknownRemoveIndexes(rawSections: unknown, ...known: ReadonlyArr
   return unknownRemoves(rawSections, entry => (typeof entry.label === 'string' ? sectionKey({ label: entry.label }) : undefined), keys);
 }
 
-/** The indexes of the `remove` entries that name no note of the held draft. */
-export function unknownNoteRemoveIndexes(rawNotes: unknown, held: readonly PresentNote[] | undefined, identifierCaseSensitive: boolean): number[] {
-  return unknownRemoves(
-    rawNotes,
-    entry => (typeof entry.node_id === 'string' ? noteKey({ node_id: entry.node_id }, identifierCaseSensitive) : undefined),
-    new Set((held ?? []).map(note => noteKey(note, identifierCaseSensitive))),
-  );
+/**
+ * The refinement of a `lineage_present_result` call by what the held draft and the committed
+ * report keep, the part of the contract the static stage schema cannot state: the empty form of a
+ * field that must be non-empty (`name`, `summary`, `highlight_groups`, `sections`, a section's
+ * text) keeps a held or committed value, else it is the field unsent; a section `remove` needs a
+ * held or committed section; an `index` names an entry
+ * of the held list a rejection authorized, and a list's entries are all indexed or none. It runs
+ * with the shape faults (it reads the raw value), so one rejection names every fault.
+ *
+ * @param held - The held draft, or `null`.
+ * @param authorization - The held draft's authorization, or `null`.
+ * @param committed - The committed report sections a render keeps, or `null`.
+ */
+export function presentResultHeldCheck(
+  held: PresentResultInput | null,
+  authorization: PresentResultRepairAuthorization | null,
+  committed: ReadonlyArray<{ label: string }> | null,
+) {
+  const authorized = {
+    highlight_groups: authorization?.highlightLabelIndexes ?? [],
+    sections: authorization?.sectionTextLeaves?.map(leaf => leaf.index) ?? [],
+  };
+  return z.superRefine<unknown>((call, ctx) => {
+    if (!isRecord(call)) return;
+    for (const field of ['name', 'summary'] as const) {
+      if (typeof call[field] === 'string' && !call[field].trim() && !held?.[field]) ctx.addIssue(rowIssue('missing', 'empty', [field]));
+    }
+    const kept = { highlight_groups: (held?.highlight_groups?.length ?? 0) > 0, sections: (held?.sections?.length ?? 0) > 0 || (committed?.length ?? 0) > 0 };
+    for (const field of ['highlight_groups', 'sections'] as const) {
+      const list = call[field];
+      if (!Array.isArray(list)) continue;
+      if (list.length === 0 && !kept[field]) ctx.addIssue(rowIssue('missing', 'empty', [field]));
+      if (list.some(indexed) && !list.every(indexed)) {
+        ctx.addIssue(rowIssue('invalid', 'index_mixed', [field]));
+        continue;
+      }
+      const seen = new Set<number>();
+      list.forEach((entry, at) => {
+        if (!indexed(entry)) return;
+        const index = (entry as { index: number }).index;
+        if (!authorized[field].includes(index)) ctx.addIssue(rowIssue('invalid', 'index_unheld', [field, at, 'index'], { offered: authorized[field].join(', ') }));
+        else if (seen.has(index)) ctx.addIssue(rowIssue('invalid', 'index_once', [field, at, 'index'], { entry: field === 'sections' ? 'Section' : 'Highlight group' }));
+        seen.add(index);
+      });
+    }
+    // With nothing held or committed, a section's text has no body to keep and a removal no
+    // section to drop.
+    if (!held && !committed && Array.isArray(call.sections)) {
+      for (const at of unkeptSectionIndexes(call.sections, new Set())) ctx.addIssue(rowIssue('missing', 'empty', ['sections', at, 'text']));
+      call.sections.forEach((entry, at) => {
+        if (isRecord(entry) && entry.remove === true) ctx.addIssue(rowIssue('validation', 'remove_section', ['sections', at], { at: jsonPointer(['sections', at]), source: 'held draft or committed report', offered: '' }));
+      });
+    }
+  }, { when: () => true });
 }
 
 /**
@@ -439,11 +479,8 @@ export function holdRejectedPresentResult(
       ...Object.fromEntries(Object.entries(input).filter(([key]) => !undefinedKeys.has(key) && !failed.includes(key))),
       ...(passedSections.length > 0 ? { sections: passedSections } : {}),
     };
-  if (Object.keys(kept).length === 0) return null;
-  const sent = heldAuthorization ? leafRepairsSent(kept, heldAuthorization) : {};
-  const draft = held && heldAuthorization
-    ? mergePresentResultRepairPatch(held, kept as PresentResultRepairPatch, { ...heldAuthorization, highlightLabelIndexes: sent.highlightLabelIndexes, sectionTextLeaves: sent.sectionTextLeaves }, identifierCaseSensitive, committed !== null)
-    : kept as PresentResultInput;
+  if (Object.values(kept).every(emptyForm)) return null;
+  const draft = mergePresentResultRepairPatch(held ?? EMPTY_DRAFT, kept as PresentResultRepairPatch, heldAuthorization ?? { fields: [] }, identifierCaseSensitive, committed !== null);
   // Under a held draft the retry owes the failed fields and every field the merged draft still lacks.
   const owes = (field: PresentResultRepairField): boolean => failed.includes(field) || (heldAuthorization?.fields.includes(field) === true && (
     field === 'sections'
@@ -465,7 +502,6 @@ export function holdRejectedPresentResult(
 }
 
 type PresentNote = NonNullable<PresentResultInput['notes']>[number];
-type PresentNotePatch = Partial<PresentNote> & { remove?: boolean };
 
 /**
  * A note's merge key: its node id without brackets, case-folded unless the model's identifiers are
@@ -476,76 +512,79 @@ export function noteKey(note: Partial<PresentNote>, identifierCaseSensitive: boo
   return identifierCaseSensitive ? bare : bare.toLowerCase();
 }
 
+/** The draft before any call: nothing held. */
+export const EMPTY_DRAFT: Partial<PresentResultInput> = {};
+
+/** Whether a sent value is its field's empty form (`null`, `""`, `[]`): it keeps the held value. */
+const emptyForm = (value: unknown): boolean => value === null || value === '' || (Array.isArray(value) && value.length === 0);
+
 /**
- * Merges a strict repair patch into a held full `present_result` draft. `sections` merge by label
- * ({@link RepairDraftStore.mergeByKey}). `notes` merge by node id, so one missing caption is one
- * resent entry; an ordinary `highlight_groups` repair replaces its list whole. A rejection confined
- * to overlong highlight labels authorizes `{index, label}` leaves; one confined to a section's
- * `label` or `text` authorizes only those indexed leaves. Narrow merges preserve the rest of the
- * held list, and normal validation checks the restored draft. A presentation field the rejection
- * did not name is accepted and replaces the held value, so a field the draft never had (`notes`,
- * `closing`, a graph edit of the completed stage) is merged, not refused; the served stage schema
- * decides which keys a patch may carry.
+ * A section as the draft holds it: no `index`, its own node ids, `node_ids` left out to keep a
+ * committed section's links.
+ */
+function heldSection(entry: Extract<CallSection, { text: string }>, committedKept: boolean): PresentSection {
+  const { index: _index, node_ids, ...section } = entry;
+  return { ...section, ...(node_ids !== null ? { node_ids } : committedKept ? {} : { node_ids: [] }) } as PresentSection;
+}
+
+/**
+ * Merges a `present_result` call into the held draft (an empty one for a call with nothing held).
+ * The empty form of a field (`null`, `""`, `[]`) keeps the held value, so a failed field that was
+ * not held is dropped; any other value replaces it. A list whose entries carry an `index` patches
+ * the held entries there: a highlight group is replaced, a section takes its label and keeps the
+ * held `node_ids` and text its null and `""` leave. An unindexed highlight list replaces the held
+ * list; unindexed sections merge by label ({@link RepairDraftStore.mergeByKey}), where null
+ * `node_ids` and `""` text keep the held section's, and are taken as sent when no section is held;
+ * `notes` merge by node id. The refinement ({@link presentResultHeldCheck}) has checked the
+ * indexes.
  *
  * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
  *   decides which note ids name one note.
  * @param committedKept - A committed report supplies the sections the draft omits: a `remove` names
  *   one of its sections, so the entry stays in the merged list and the ACK still drops the section.
- * @returns The draft with the patch's keys merged in.
- * @throws When `patch` names a key no repair patch defines.
+ * @returns The draft with the call's values merged in.
  */
 export function mergePresentResultRepairPatch(
-  draft: PresentResultInput,
+  draft: Partial<PresentResultInput>,
   patch: PresentResultRepairPatch,
   authorization: PresentResultRepairAuthorization,
   identifierCaseSensitive = false,
   committedKept = false,
 ): PresentResultInput {
-  const allowed = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS]);
   const updates: Partial<PresentResultInput> = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (key === 'is_update') continue;
-    if (!allowed.has(key)) throw new Error(`Unauthorized present_result repair field: ${key}`);
-    if (key === 'highlight_groups' && authorization.highlightLabelIndexes && Array.isArray(value)) {
-      const authorized = new Set(authorization.highlightLabelIndexes);
-      const labels = new Map<number, string>();
-      for (const entry of value as unknown as Array<{ index: number; label: string }>) {
-        if (!authorized.has(entry.index)) throw new Error(`Unauthorized present_result highlight label index: ${entry.index}`);
-        if (labels.has(entry.index)) throw new Error(`Duplicate present_result highlight label index: ${entry.index}`);
-        labels.set(entry.index, entry.label);
-      }
-      if (labels.size !== authorized.size) throw new Error('Present_result highlight label repair omitted an authorized index.');
-      updates.highlight_groups = (draft.highlight_groups ?? []).map((group, index) => (
-        labels.has(index) ? { ...group, label: labels.get(index)! } : group
-      ));
+    if (emptyForm(value)) continue;
+    if (key === 'highlight_groups') {
+      const groups = value as CallGroup[];
+      const group = ({ index: _index, ...rest }: CallGroup) => rest;
+      updates.highlight_groups = groups.every(indexed)
+        ? (draft.highlight_groups ?? []).map((held, at) => { const sent = groups.find(entry => entry.index === at); return sent ? group(sent) : held; })
+        : groups.map(group);
       continue;
     }
-    if (key === 'sections' && authorization.sectionTextLeaves && Array.isArray(value)) {
-      const authorized = new Map(authorization.sectionTextLeaves.map(leaf => [leaf.index, new Set(leaf.fields)]));
-      const replacements = new Map<number, PresentResultSectionTextPatch>();
-      for (const entry of value as unknown as readonly PresentResultSectionTextPatch[]) {
-        const fields = authorized.get(entry.index);
-        if (!fields) throw new Error(`Unauthorized present_result section text index: ${entry.index}`);
-        if (replacements.has(entry.index)) throw new Error(`Duplicate present_result section text index: ${entry.index}`);
-        for (const field of ['label', 'text'] as const) {
-          if (entry[field] !== undefined && !fields.has(field)) throw new Error(`Unauthorized present_result section text leaf: ${entry.index}.${field}`);
-        }
-        if ([...fields].some(field => entry[field] === undefined)) throw new Error(`Present_result section text repair omitted an authorized leaf at index ${entry.index}.`);
-        replacements.set(entry.index, entry);
+    if (key === 'sections') {
+      const sent = value as CallSection[];
+      if (sent.every(indexed)) {
+        updates.sections = (draft.sections ?? []).map((held, at) => {
+          const entry = sent.find(item => (item as { index?: number | null }).index === at) as Extract<CallSection, { text: string }> | undefined;
+          return entry ? { ...held, label: entry.label, ...(entry.node_ids !== null ? { node_ids: entry.node_ids } : {}), ...(entry.text ? { text: entry.text } : {}) } : held;
+        });
+        continue;
       }
-      if (replacements.size !== authorized.size) throw new Error('Present_result section text repair omitted an authorized index.');
-      updates.sections = (draft.sections ?? []).map((section, index) => {
-        const replacement = replacements.get(index);
-        return replacement ? { ...section, ...(replacement.label !== undefined ? { label: replacement.label } : {}), ...(replacement.text !== undefined ? { text: replacement.text } : {}) } : section;
-      });
-      continue;
-    }
-    if (key === 'sections' && Array.isArray(value)) {
+      if (!draft.sections?.length) {
+        updates.sections = sent.map(entry => ('remove' in entry ? entry as unknown as PresentSection : heldSection(entry, committedKept)));
+        continue;
+      }
       const rank = (section: PresentSection): number => {
         const index = authorization.sectionOrder?.indexOf(sectionKey(section)) ?? -1;
         return index < 0 ? Number.MAX_SAFE_INTEGER : index;
       };
-      const patched = value as PresentSectionPatch[];
+      // Null node ids and "" text keep the held section's under the label.
+      const patched = sent.map(entry => {
+        if ('remove' in entry) return entry;
+        const { index: _index, node_ids, text, ...rest } = entry;
+        return { ...rest, ...(node_ids !== null ? { node_ids } : {}), ...(text ? { text } : {}) };
+      });
       // A removal held for the ACK ends when the call re-adds its label.
       const readded = new Set(patched.filter(entry => !('remove' in entry && entry.remove === true)).map(sectionKey));
       const held = (draft.sections ?? []).map(section => {
@@ -553,24 +592,23 @@ export function mergePresentResultRepairPatch(
         return readded.has(sectionKey(section)) ? rest : section;
       });
       const kept: Array<PresentSection & { remove?: true }> = RepairDraftStore.mergeByKey<PresentSection>(held, patched, sectionKey);
-      const merged = [
+      updates.sections = [
         ...kept,
         ...(committedKept ? patched.flatMap(entry => ('remove' in entry && entry.remove === true ? [{ label: entry.label, node_ids: [], text: '', remove: true as const }] : [])) : []),
       ]
         .map(section => ({ ...section, node_ids: section.node_ids ?? [] }))
         .sort((a, b) => rank(a) - rank(b));
-      updates.sections = merged;
       continue;
     }
-    if (key === 'notes' && Array.isArray(value)) {
-      updates.notes = RepairDraftStore.mergeByKey<PresentNote>(draft.notes ?? [], value as PresentNotePatch[], note => noteKey(note, identifierCaseSensitive));
+    if (key === 'notes') {
+      updates.notes = RepairDraftStore.mergeByKey<PresentNote>(draft.notes ?? [], value as PresentNote[], note => noteKey(note, identifierCaseSensitive));
       continue;
     }
     Object.assign(updates, { [key]: value });
   }
-  const merged = { ...draft, ...updates };
-  if (draft.is_update === undefined) delete (merged as { is_update?: boolean }).is_update;
-  return merged;
+  // The draft is complete once its call has passed the held re-check
+  // ({@link PresentResultDraftSchema}).
+  return { ...draft, ...updates } as PresentResultInput;
 }
 
 /**

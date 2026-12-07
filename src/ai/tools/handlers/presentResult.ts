@@ -12,13 +12,14 @@ import {
   validatePresentResult, orderAndAssemble, buildPreviewMetadata, findDisconnectedViewNodes, findConnectingViewNodes,
   findBareNonPrunedNodes, findUnrenderedDetailSlotIds, requiredDetailSlotIds, buildColumnChainPreface,
   mergePresentResultRepairPatch,
+  presentResultHeldCheck,
+  EMPTY_DRAFT,
   holdRejectedPresentResult,
   leafRepairsFromPaths,
   requiredCtChainNodeIds,
   findTextlessNewSectionLabels,
   unkeptSectionIndexes,
   unknownRemoveIndexes,
-  unknownNoteRemoveIndexes,
   sectionBodyKeys,
   noteKey,
   type PresentResultRepairAuthorization,
@@ -36,7 +37,7 @@ import {
   type PresentNodeIdState,
   type PresentNodeIdStateLookup,
 } from '../../tools/presentResult';
-import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, type PresentResultRepairField } from '../../tools/toolSchemas';
+import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, PresentResultDraftSchema, type PresentResultRepairField } from '../../tools/toolSchemas';
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { resolveModelNodeId, resolveModelNodeIds } from '../../support/inputNormalization';
@@ -94,7 +95,9 @@ function resolveRetainedSections(
     text: sec.text ?? '',
   }));
   const patch = (supplied ?? []).map(({ text, ...sec }) => (text?.trim() ? { ...sec, text } : sec));
-  const sections = RepairDraftStore.mergeByKey(base, patch, sec => normalizePresentSectionLabel(sec.label ?? ''));
+  // A label not on file whose links were sent null links none.
+  const sections = RepairDraftStore.mergeByKey(base, patch, sec => normalizePresentSectionLabel(sec.label ?? ''))
+    .map(sec => ({ ...sec, node_ids: sec.node_ids ?? [] }));
   return { sections, unknownLabels: sections.filter(sec => !sec.text).map(sec => sec.label) };
 }
 
@@ -306,41 +309,34 @@ function keepTextFault(
 }
 
 /**
- * The faults of the `remove` entries the call sent that name no label or note of what holds them: a section needs
- * a committed report or a held draft, a note a held draft. A source the call has none of builds no fault.
+ * The fault of the section `remove` entries the call sent that name no label of what holds them:
+ * the committed report or the held draft. With neither, the refinement rejects the entry.
  */
 function unknownRemoveFaults(
-  sent: { sections?: unknown; notes?: unknown },
+  sent: { sections?: unknown },
   retainableSections: ReadonlyArray<{ label: string }> | null,
   held: PresentResultInput | null | undefined,
-  identifierCaseSensitive: boolean,
 ): ToolRejection[] {
-  const fault = (field: 'sections' | 'notes', known: readonly string[], source: string, indexes: readonly number[]): ToolRejection => {
-    const offered = [...new Set(known)];
-    return makeRejection({
-      fault: {
-        code: REJECTION_CODES.validation,
-        variant: field === 'sections' ? 'remove_section' : 'remove_note',
-        facts: { at: indexes.map(index => jsonPointer([field, String(index)])).join(', '), source, offered: offered.length > 0 ? quoteIds(offered) : '' },
-        typed: false,
-      },
-      issuePaths: indexes.map(index => `${field}.${index}`),
-    });
-  };
-  const faults: ToolRejection[] = [];
+  const sections = unknownRemoveIndexes(sent.sections, retainableSections ?? undefined, held?.sections);
+  if (sections.length === 0 || (!retainableSections && !held)) return [];
   const sources = [
     ...retainableSections ? [['committed report', retainableSections] as const] : [],
     ...held ? [['held draft', (held.sections ?? []).filter(sec => !(sec as { remove?: true }).remove)] as const] : [],
   ];
-  const sections = unknownRemoveIndexes(sent.sections, retainableSections ?? undefined, held?.sections);
-  if (sections.length > 0 && sources.length > 0) {
-    faults.push(fault('sections', sources.flatMap(([, list]) => list.map(sec => sec.label)), sources.map(([name]) => name).join(' or '), sections));
-  }
-  const notes = held ? unknownNoteRemoveIndexes(sent.notes, held.notes, identifierCaseSensitive) : [];
-  if (notes.length > 0) {
-    faults.push(fault('notes', (held?.notes ?? []).map(note => note.node_id), 'held draft', notes));
-  }
-  return faults;
+  const offered = [...new Set(sources.flatMap(([, list]) => list.map(sec => sec.label)))];
+  return [makeRejection({
+    fault: {
+      code: REJECTION_CODES.validation,
+      variant: 'remove_section',
+      facts: {
+        at: sections.map(index => jsonPointer(['sections', String(index)])).join(', '),
+        source: sources.map(([name]) => name).join(' or '),
+        offered: offered.length > 0 ? quoteIds(offered) : '',
+      },
+      typed: false,
+    },
+    issuePaths: sections.map(index => `sections.${index}`),
+  })];
 }
 
 /** The top-level fields the faults name. */
@@ -365,15 +361,13 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
       const presentResultStage: PresentResultStage = sess.phase.kind === 'completed' ? 'completed' : 'synthesis';
       const retainableSections = sess.retainableReportSections();
+      const heldAuthorization = sess.presentResultRepairDraft.getAuthorization();
       const leaves = leafRepairsSent(input, {
-        highlightLabelIndexes: sess.presentResultRepairHighlightLabelIndexes ?? undefined,
-        sectionTextLeaves: sess.presentResultRepairSectionTextLeaves ?? undefined,
+        highlightLabelIndexes: heldAuthorization?.highlightLabelIndexes,
+        sectionTextLeaves: heldAuthorization?.sectionTextLeaves,
       });
-      const schema = presentResultSchemaForPhase(
-        presentResultStage, sess.presentResultRepairFields, retainableSections !== null,
-        leaves.highlightLabelIndexes, leaves.sectionTextLeaves, sess.presentResultRepairSectionsHeld,
-      );
-      const parsed = schema.safeParse(input);
+      const schema = presentResultSchemaForPhase(presentResultStage);
+      const parsed = schema.check(presentResultHeldCheck(sess.presentResultRepairDraft.get(), heldAuthorization, retainableSections)).safeParse(input);
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
         // A textless new label is a fault of the call as much as the schema's: one rejection names both.
@@ -385,8 +379,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           ? [keepTextFault(retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
           : [];
         const heldDraft = sess.presentResultRepairDraft.get();
-        const rawNotes = isRecord(input) ? input.notes : undefined;
-        const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ sections: rawSections, notes: rawNotes }, retainableSections, heldDraft, model.identifierCaseSensitive === true), ...callFaults(input, s, sess, presentResultStage)];
+        const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ sections: rawSections }, retainableSections, heldDraft), ...callFaults(input, s, sess, presentResultStage)];
         const failedPaths = [...new Set(rejections.flatMap(rejection => rejection.issuePaths ?? []))];
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
         const authorization = sess.presentResultRepairDraft.getAuthorization();
@@ -462,15 +455,14 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
             }],
           }), ...others]));
         }
-        presentInput = mergePresentResultRepairPatch(held, patch, { ...authorization, highlightLabelIndexes: leaves.highlightLabelIndexes, sectionTextLeaves: leaves.sectionTextLeaves }, model.identifierCaseSensitive, retainableSections !== null);
+        presentInput = mergePresentResultRepairPatch(held, patch, authorization, model.identifierCaseSensitive, retainableSections !== null);
       } else {
-        // A copy: the call as sent stays readable, the retained sections replace only the render's list.
-        presentInput = { ...(input as PresentResultInput) };
+        presentInput = mergePresentResultRepairPatch(EMPTY_DRAFT, input as PresentResultRepairPatch, { fields: [] }, model.identifierCaseSensitive, retainableSections !== null);
       }
       // A failed graph edit is not applied; its fault joins the validation's, so one rejection names every fault.
       const graphEditViolations: PresentResultViolation[] = [];
 
-      const isAmendment = sess.phase.kind === 'completed' && presentInput.is_update === true;
+      const isAmendment = presentResultStage === 'completed';
 
       const resultGraph = sess.resultGraph;
       if (!resultGraph) {
@@ -683,7 +675,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         return mapped?.length ? mapped : undefined;
       };
       // The sent entries, not the merged lists: a held-draft merge has already applied its removes.
-      const unknownRemoves = unknownRemoveFaults(input as { sections?: unknown; notes?: unknown }, retainableSections, held, model.identifierCaseSensitive === true);
+      const unknownRemoves = unknownRemoveFaults(input as { sections?: unknown }, retainableSections, held);
       if (unknownRemoves.length > 0) return rejectWithCallFaults(...unknownRemoves);
       if (retainableSections) {
         const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
@@ -698,10 +690,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       }
 
       if (held && authorization) {
-        const stageSchema = presentResultSchemaForPhase(
-          presentResultStage, null, retainableSections !== null,
-        );
-        const fullStage = stageSchema.safeParse(presentInput);
+        // The merged draft is checked as the call that sends it whole, with nothing held.
+        const fullStage = PresentResultDraftSchema.check(presentResultHeldCheck(null, null, null)).safeParse(presentInput);
         if (!fullStage.success) {
           const failed = new Set(fullStage.error.issues.map(issue => String(issue.path[0] ?? '')));
           const owed = new Set<string>([
@@ -724,7 +714,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           const schemaFault = rejectionFromZodError(fullStage.error, {
             code: REJECTION_CODES.invalidInput,
             input: presentInput,
-            schema: stageSchema,
+            schema,
           });
           return reject(otherFaults.length > 0 ? combineToolRejections([schemaFault, ...otherFaults]) : schemaFault);
         }

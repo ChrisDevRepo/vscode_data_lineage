@@ -27,7 +27,7 @@ const FALLBACK_TEXT: Readonly<Record<OutputDefinitionKey, string>> = {
   evidence_grounding: 'Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence.',
   calculation_grounding: 'Ground claims in supplied evidence; explain a calculation only from its supplied defining expression.',
   column_trace_details: 'explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead.',
-  column_transform_classes: 'Classify this source column\u2019s own role for out_col, end to end; omit when SQL does not determine it. '
+  column_transform_classes: 'Classify this source column\u2019s own role for out_col, end to end; send [] when SQL does not determine it. '
     + 'pass_through: out_col takes this column\u2019s value unchanged. compute: input of the expression that yields out_col, including a CASE condition operand. aggregate: argument of the aggregate that yields out_col. '
     + 'combine: join, grouping, partition or ordering key. filter: predicate '
     + 'selecting contributing rows. Grouping, partition and ordering keys are not aggregate value inputs; '

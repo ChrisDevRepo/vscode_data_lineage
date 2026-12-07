@@ -20,7 +20,6 @@ import { activeModeOf, type LmStage } from '../tools/toolPolicy';
 import {
   StartExplorationFreshProviderInputSchema,
   StartExplorationRefineProviderInputSchema,
-  SubmitFindingsModelSchema,
 } from '../tools/toolSchemas';
 import {
   buildActiveContinuationAnchor,
@@ -1017,7 +1016,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const hopMessage = modelUserMessage(hopInstruction.message);
 
     let submitted = false;
-    const committedFinding: { value: { summary: string; verdict: z.infer<typeof SubmitFindingsModelSchema>['verdict'] } | null } = { value: null };
+    const committedFinding: { value: { summary: string } | null } = { value: null };
     const inputMessages = [...state.messages, hopMessage];
 
     logClassificationGating(deps, 'active', classification, [
@@ -1047,12 +1046,11 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       heldFailed: () => engine.heldFailed,
       hopColumns: () => engine.hopSubmitColumns,
       isPhaseComplete: () => submitted,
-      onToolResult: (toolName, input, isError) => {
+      onToolResult: (toolName, _input, isError) => {
         if (toolName === 'lineage_submit_findings' && !isError) {
           submitted = true;
-          const finding = input as z.infer<typeof SubmitFindingsModelSchema>;
           const summary = sess.memory.getResult().detail_slots.find(slot => slot.nodeId === focusId)?.summary;
-          committedFinding.value = { summary: summary ?? '', verdict: finding.verdict };
+          committedFinding.value = { summary: summary ?? '' };
         }
       },
     }), priorAttempt));
@@ -1165,10 +1163,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'synthesis', {
       stage: { kind: 'synthesis' },
-      presentResultRepairFields: () => sess.presentResultRepairFields,
-      presentResultRepairHighlightLabelIndexes: () => sess.presentResultRepairHighlightLabelIndexes,
-      presentResultRepairSectionTextLeaves: () => sess.presentResultRepairSectionTextLeaves,
-      presentResultRepairSectionsHeld: () => sess.presentResultRepairSectionsHeld,
       facts: explorationFacts(engine.currentAnalysisMode, engine.currentTargetColumns ?? undefined, {
         classification,
         templateKeys: synthesisInstruction.templateKeys,
@@ -1218,11 +1212,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'completed', {
       stage: { kind: 'completed' },
       toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationFreshProviderInputSchema]]),
-      presentResultRepairFields: () => sess.presentResultRepairFields,
-      presentResultRepairHighlightLabelIndexes: () => sess.presentResultRepairHighlightLabelIndexes,
-      presentResultRepairSectionTextLeaves: () => sess.presentResultRepairSectionTextLeaves,
-      presentResultRepairSectionsHeld: () => sess.presentResultRepairSectionsHeld,
-      presentResultRetainableSections: () => sess.retainableReportSections() !== null,
       facts: { memorySections: ['conversation_history'] },
       messages,
       system: buildHostStageSystemPrompt('completed', getCtx(state)),

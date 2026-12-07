@@ -42,8 +42,8 @@ export interface ColumnFlowEntry {
    * Explicit destination column written by this focus. A named destination stages
    * `focus_node.out_col → writes_to.node.writes_to.col`, including terminal writes with no
    * upstream contributors. Contributor attribution lands on the named destination.
-   * Explicit null records no table write; omission attributes to the focus without inferring
-   * a destination from topology or matching column names.
+   * Null or omission records no table write and attributes to the focus, without inferring a
+   * destination from topology or matching column names.
    */
   writes_to?: { node: string; col: string } | null;
   /**
@@ -53,7 +53,7 @@ export interface ColumnFlowEntry {
    */
   source_outside_scope?: boolean;
   /** Declared real caller output supplied by a scalar-return task; never a table write. */
-  returns_to?: ScalarReturnTarget;
+  returns_to?: ScalarReturnTarget | null;
   /**
    * Real upstream columns that continue this trace. Empty means the active column is
    * produced/terminates here and there is no upstream real column to route.
@@ -74,7 +74,7 @@ interface ColumnRef {
    * webview prints verbatim; nothing parses it, so an absent note degrades to the structural
    * description.
    */
-  note?: string;
+  note?: string | null;
 }
 
 /**
@@ -199,7 +199,7 @@ interface NeighborQuestion {
   /** The rule, filter or calculation to establish at that neighbor. */
   question: string;
   /** Real current caller output whose function contribution this investigation establishes. */
-  caller_context?: ScalarReturnTarget;
+  caller_context?: ScalarReturnTarget | null;
 }
 
 /**

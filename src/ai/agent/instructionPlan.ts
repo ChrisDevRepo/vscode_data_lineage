@@ -28,9 +28,7 @@ import {
   presentResultSchemaForPhase,
   submitFindingsSchemaForMode,
   type SubmitFindingsHopColumns,
-  type PresentResultRepairField,
 } from '../tools/toolSchemas';
-import type { PresentResultRepairAuthorization } from '../tools/presentResult';
 
 /** Model-call phase labels emitted by the production LangGraph runtime. */
 export type InstructionPhase =
@@ -136,16 +134,6 @@ export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionCo
   readonly facts?: InstructionPlanFacts;
   /** Phase-derived provider schema replacements; dispatch still uses the canonical registry. */
   readonly toolSchemaOverrides?: ReadonlyMap<string, z.ZodType>;
-  /** Live ephemeral session fact read at each provider step; never copied into frame state. */
-  readonly presentResultRepairFields?: () => readonly PresentResultRepairField[] | null;
-  /** Held highlight indexes whose labels alone are authorized for repair; read live. */
-  readonly presentResultRepairHighlightLabelIndexes?: () => readonly number[] | null;
-  /** Held section text leaves authorized for indexed repair; read live with the fields. */
-  readonly presentResultRepairSectionTextLeaves?: () => PresentResultRepairAuthorization['sectionTextLeaves'] | null;
-  /** Whether this repair can reuse sections from the held draft; read live. */
-  readonly presentResultRepairSectionsHeld?: () => boolean;
-  /** Whether a committed report from this run exists for `present_result` to amend; read live. */
-  readonly presentResultRetainableSections?: () => boolean;
   /** Whether the next `submit_findings` is fresh (no held draft); read live. */
   readonly freshSubmission?: () => boolean;
   /** The fields a held draft of the focus failed, which a retry must send; `null` without one; read live. */
@@ -221,17 +209,6 @@ function phaseOf(stage: LmStage): InstructionPhase {
   return stage.kind;
 }
 
-/**
- * True for every stage whose `lineage_present_result` schema may be swapped for a live-resolved
- * repair-patch schema (session-authorized held-draft repair). The handler holds a repair draft on a
- * repairable validation failure in each of these stages and the caller arms the live resolver by
- * this same predicate, so no stage offers the full schema while the handler validates a narrower
- * authorization.
- */
-function stageSupportsPresentResultRepair(stage: LmStage): boolean {
-  return stage.kind === 'synthesis' || stage.kind === 'completed';
-}
-
 function freezeStrings(values: readonly string[] | undefined): readonly string[] {
   return Object.freeze([...(values ?? [])]);
 }
@@ -282,8 +259,6 @@ function buildContext(
 /** The part of a converse draft that decides which tools a stage serves and with which schemas. */
 type ServedRegistryDraft = Pick<ConversePlanDraft,
   | 'stage' | 'registry' | 'facts' | 'toolSchemaOverrides'
-  | 'presentResultRepairFields' | 'presentResultRepairHighlightLabelIndexes' | 'presentResultRepairSectionTextLeaves'
-  | 'presentResultRepairSectionsHeld' | 'presentResultRetainableSections'
   | 'freshSubmission' | 'heldFailed' | 'hopColumns'>;
 
 /**
@@ -295,11 +270,6 @@ function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry<string> 
     stage,
     registry: sourceRegistry,
     toolSchemaOverrides,
-    presentResultRepairFields,
-    presentResultRepairHighlightLabelIndexes,
-    presentResultRepairSectionTextLeaves,
-    presentResultRepairSectionsHeld,
-    presentResultRetainableSections,
     freshSubmission,
     heldFailed,
     hopColumns,
@@ -316,26 +286,10 @@ function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry<string> 
       () => submitFindingsSchemaForMode(submitMode, classification, freshSubmission?.() ?? true, hopColumns?.(), heldFailed?.() ?? null),
     );
   }
-  const liveRepairResolver = stageSupportsPresentResultRepair(stage) && presentResultRepairFields;
-  if (stageSupportsPresentResultRepair(stage) && !liveRepairResolver) {
-    schemaOverrides.set('lineage_present_result', presentResultSchemaForPhase(stage.kind, null, presentResultRetainableSections?.() ?? false));
-  }
+  if (stage.kind === 'synthesis') schemaOverrides.set('lineage_present_result', presentResultSchemaForPhase(stage.kind));
   let registry = schemaOverrides.size
     ? overrideRegistrySchemas(filteredRegistry, schemaOverrides)
     : filteredRegistry;
-  if (liveRepairResolver) {
-    liveResolvers.set(
-      'lineage_present_result',
-      () => presentResultSchemaForPhase(
-        stage.kind,
-        presentResultRepairFields(),
-        presentResultRetainableSections?.() ?? false,
-        presentResultRepairHighlightLabelIndexes?.() ?? undefined,
-        presentResultRepairSectionTextLeaves?.() ?? undefined,
-        presentResultRepairSectionsHeld?.(),
-      ),
-    );
-  }
   if (liveResolvers.size) registry = resolveRegistrySchemas(registry, liveResolvers);
   return registry;
 }
@@ -376,14 +330,9 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
     registry: _sourceRegistry,
     facts,
     toolSchemaOverrides: _toolSchemaOverrides,
-    presentResultRepairFields,
-    presentResultRepairHighlightLabelIndexes: _repairHighlightLabelIndexes,
-    presentResultRepairSectionTextLeaves: _repairSectionTextLeaves,
-    presentResultRepairSectionsHeld: _repairSectionsHeld,
     freshSubmission: _freshSubmission,
     heldFailed: _heldFailed,
     hopColumns: _hopColumns,
-    presentResultRetainableSections: _retainableSections,
     ...input
   } = draft;
   const phase = phaseOf(stage);
@@ -394,9 +343,6 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
     if (facts?.analysisMode !== stageMode) {
       throw new Error(`InstructionPlan: active stage mode ${stageMode} does not match the approved analysis mode.`);
     }
-  }
-  if (presentResultRepairFields && !stageSupportsPresentResultRepair(stage)) {
-    throw new Error('InstructionPlan: present_result repair authorization is valid only in synthesis or completed.');
   }
   const registry = servedStageRegistry(draft);
   const toolNames = registry.getTools().map(tool => tool.name);

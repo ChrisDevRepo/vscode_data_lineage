@@ -80,7 +80,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit',
-    modelDescription: 'Authors the presentation layer for the current engine-owned scope: required report sections, node badges, notes, and graph role/color highlights such as source/transform/target. Completed exploration follow-ups may also prune or add nodes. Use this for presentation-only changes.',
+    modelDescription: 'Authors the report: sections, notes and graph role/color highlights.',
     progressLabel: 'Formatting final report…',
   },
   {

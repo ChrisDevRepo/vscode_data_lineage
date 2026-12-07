@@ -330,7 +330,7 @@ export class ColumnTracer {
         const declared = target && callerTargets.some(expected => expected.node === target.node && this.columnKey(expected.col) === this.columnKey(target.col));
         const bound = target ? resolveScalarReturnTarget(focusId, target, nodeMap, store, model.identifierCaseSensitive)
           ?? (declared && validFocusCols.size === 0 ? resolveFunctionCallerTarget(focusId, target, nodeMap, model, store) : null) : null;
-        if (!bound || entry.writes_to !== undefined || this.columnKey(entry.out_col) !== this.columnKey(bound.col)
+        if (!bound || entry.writes_to || this.columnKey(entry.out_col) !== this.columnKey(bound.col)
           || !returnTargets.some(expected => expected.node === bound.node && this.columnKey(expected.col) === this.columnKey(bound.col))) {
           invalidRoutes.push(routeFault({ kind: 'bad_return_target', id: focusId, path: `column_flow.${callIndex(entryIndex)}.returns_to`, variant: 'returns_to' }));
           continue;
@@ -484,7 +484,7 @@ export class ColumnTracer {
           to_col: toCol,
           from_node: fromNode,
           from_col: cont.col,
-          ...(cont.transforms ? { transforms: [...cont.transforms] } : {}),
+          ...(cont.transforms?.length ? { transforms: [...cont.transforms] } : {}),
           ...(cont.note ? { note: cont.note } : {}),
         });
       }

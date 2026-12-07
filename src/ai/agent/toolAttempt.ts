@@ -51,7 +51,7 @@ import {
   renderRejection,
   isServedField,
   jsonPointer,
-  requiredFields,
+  owedFields,
   unsentRequiredFields,
   type HeldDraftRepairContent,
   type RejectedCall,
@@ -328,8 +328,7 @@ interface ToolAttemptExecutionOptions {
   readonly traceSyntheticRejection?: SyntheticRejectionTrace;
   /**
    * Live resolver for the session's currently held `present_result` repair draft content, read
-   * fresh at each retry (never copied into frame/context state — mirrors the
-   * `presentResultRepairFields` live-resolver pattern in `instructionPlan.ts`). Returns
+   * fresh at each retry (never copied into frame/context state). Returns
    * `null`/`undefined` when no repairable draft is held, in which case a present_result rejection
    * carries no `held_draft` detail.
    */
@@ -515,9 +514,15 @@ function feedbackStep(
   };
 }
 
-/** What the nudged call carries: the required fields of its served schema by JSON Pointer (a nudged tool is a registered one). */
+/**
+ * What the nudged call carries with a value, by JSON Pointer: the fields whose empty form its
+ * served schema refuses ({@link owedFields}; a nudged tool is a registered one); a schema that
+ * refuses none (its refinement owes them) names its fields as a whole.
+ */
 function nudgeFields(registry: IToolRegistry<string>, tool: string): string {
-  return requiredFields(registry.get(tool)!.inputSchema).map(field => jsonPointer([field])).join(', ');
+  const schema = registry.get(tool)!.inputSchema;
+  const owed = owedFields(() => schema);
+  return owed.length > 0 ? owed.map(field => jsonPointer([field])).join(', ') : 'every field of its schema';
 }
 
 /** The names of the tools the step offers. */

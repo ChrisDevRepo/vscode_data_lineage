@@ -50,8 +50,9 @@ describe('tool handler info-log redaction', () => {
     (services as { deliverPreview: unknown }).deliverPreview = vi.fn().mockResolvedValue('delivered');
     const result = JSON.parse(await executePresentResult({
       name: 'Confidential payroll view', title: 'Payroll heading secret', summary: 'Origin only.',
-      sections: [{ label: 'Origin', node_ids: ['dbo.O'], text: 'The origin view.' }],
-      highlight_groups: [{ label: 'Origin', color: 'target', node_ids: ['dbo.O'] }],
+      intro: null, closing: null, layout_direction: null, prune_node_ids: [], add_node_ids: [], notes: [],
+      sections: [{ index: null, label: 'Origin', node_ids: ['dbo.O'], text: 'The origin view.' }],
+      highlight_groups: [{ index: null, label: 'Origin', color: 'target', node_ids: ['dbo.O'] }],
     }, services));
     expect(result).toMatchObject({ success: true });
     const info = lines.info.join('\n');

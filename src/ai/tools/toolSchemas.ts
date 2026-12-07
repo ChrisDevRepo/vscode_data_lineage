@@ -5,8 +5,7 @@ import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema } from '../../engine/sha
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { DEFAULT_DISCOVERY_NODE_CAP } from '../support/tokenBudget';
-import { jsonPointer, rowIssue, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
-import { toModelJsonSchema } from './jsonSchema';
+import { jsonPointer, rowIssue, rejectionFromZodError, type CheckFact, type ToolRejection } from '../support/toolErrorEnvelope';
 import { definitionText, registerDefinitionSchema } from '../prompting/outputDefinitions';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
@@ -318,7 +317,7 @@ function controlCharacterCheck(allowed: string, accepted?: (char: string) => rea
 const SectionBodySchema = z.string().superRefine(controlCharacterCheck('\n'));
 
 /** The section field's own statement of that check, so the first reply meets the constraint the recipe's LaTeX runs into. */
-const sectionBody = (recipe: string) => SectionBodySchema.optional()
+const sectionBody = (recipe: string) => SectionBodySchema
   .describe(`Pre-formatted section body for the \`${recipe}\` recipe. In JSON, write each backslash twice and indent with spaces; line breaks are the only control characters.`);
 
 /** One model-written node id: no C0 control character, which no node id holds. */
@@ -340,11 +339,10 @@ const SECTION_FIELDS = {
  */
 const PRUNE_NEIGHBORS_DESCRIPTION =
   'Name each `can_prune: true` neighbor this node\'s SQL shows is off the path. A named neighbor is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
-  + 'An open neighbor named nowhere here is kept and visited. '
-  + 'The focus stays on the graph, including when every neighbor is named (a dead end). A neighbor named here gets no questions entry.';
+  + 'An open neighbor named nowhere here is kept and visited.';
 
 /** Single source for the neighbor id describe text of `prune_neighbors[].id` and `questions[].nodeId`. */
-const NEIGHBOR_ID_DESCRIPTION = 'A neighbor id from `<hop_context>`.';
+const NEIGHBOR_ID_DESCRIPTION = 'Neighbor id from `<hop_context>`.';
 
 /** One `prune_neighbors[]` entry. The id is what removes the neighbor. */
 export const PruneNeighborSchema = z.object({
@@ -353,95 +351,106 @@ export const PruneNeighborSchema = z.object({
 
 /** Single source of the `questions` describe text; CT adds the column-continuation clause, BB has none. */
 const questionsDescription = (clause: string): string =>
-  `A question is optional. Ask an open neighbor (neither \`already_visited\` nor \`already_removed\`) only what its SQL must answer${clause}. `
-  + 'An out-of-scope neighbor you ask is a follow-up after the answer. No question to a pruned neighbor.';
+  `A question is optional. Ask an open neighbor only what its SQL must answer${clause}. No question to a pruned neighbor.`;
 const QUESTIONS_DESCRIPTION = questionsDescription('');
 const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column continuation');
 
 /** One `questions[]` entry, attached to that neighbour's queued hop. */
 const NeighborQuestionSchema = z.object({
   nodeId: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
-  question: z.string().min(1).describe('Name the neighbor and what to establish there.'),
+  question: z.string().min(1).describe('What to establish at that neighbor.'),
 }).strict();
 
 const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
   caller_context: z.object({
-    node: ModelNodeIdSchema.min(1).describe('The current object, the caller whose output the function supplies.'),
-    col: z.string().min(1).describe('The tracked output column of that object the function contributes to.'),
-  }).strict().optional().describe('For a column-trace function investigation, declare the real current caller output whose contribution its supplied SQL must establish. The caller SQL is supplied at the function hop to bind actual arguments; this declaration creates no column edge or function column.'),
+    node: ModelNodeIdSchema.min(1).describe('The current object.'),
+    col: z.string().min(1).describe('Its tracked output column.'),
+  }).strict().nullable().describe('For a function neighbor with supplied caller SQL: the current object and its tracked output column that the function supplies; null on any other question.'),
 }).strict();
 
 /** Hard cap on `column_flow[].upstream_columns[].note`, a schema bound. */
 const COLUMN_FLOW_NOTE_MAX = 200;
 
 /** Served from `definitions.column_transform_classes` (scope ct). */
-const columnTransformClassDescription = z.array(ColumnTransformClassSchema).optional()
+const columnTransformClassDescription = z.array(ColumnTransformClassSchema)
   .describe(definitionText('column_transform_classes'));
 
 const ColumnRefSchema = z.object({
   node: ModelNodeIdSchema.describe('The neighbor that supplies the source column.'),
   col: z.string().describe('The source column on that neighbor.'),
   transforms: columnTransformClassDescription,
-  note: z.string().max(COLUMN_FLOW_NOTE_MAX).optional().describe(
+  note: z.string().max(COLUMN_FLOW_NOTE_MAX).nullable().describe(
     'The deciding expression, at most ~12 words.',
   ),
 }).strict();
 
 const ColumnFlowWritesToObject = z.object({
-  node: ModelNodeIdSchema.describe('The destination object.'),
-  col: z.string().describe('The destination column on that object.'),
+  node: ModelNodeIdSchema.describe('Object id.'),
+  col: z.string().describe('Column name.'),
 }).strict();
 
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
 const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure, the column named in that entry\'s writes_to.';
 
-const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the SQL copies or computes the written value from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; omit when the procedure itself creates the value (a constant or system function) or all its sources are listed.';
+const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the written value comes from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; false otherwise.';
 
 /** Served from `definitions.upstream_column_kinds` (scope ct). */
 const upstreamColumnKindDescription = z.array(ColumnRefSchema).describe(definitionText('upstream_column_kinds'));
 
 const ColumnFlowEntrySchema = z.object({
   out_col: z.string().describe(OUT_COL_DESCRIPTION),
-  writes_to: ColumnFlowWritesToObject.nullish().describe('Actual destination object and column for this procedure\'s output, as declared by its SQL; null when it writes no table or only a table outside the approved scope.'),
-  source_outside_scope: z.boolean().optional().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
-  returns_to: ColumnFlowWritesToObject.optional().describe('Real caller output supplied in caller_output_targets for this scalar-return task; never a table write.'),
   upstream_columns: upstreamColumnKindDescription,
+  writes_to: ColumnFlowWritesToObject.nullable().describe('The in-scope table and column the procedure\'s SQL writes this output to; null when it writes none, and on any other object.'),
+  returns_to: ColumnFlowWritesToObject.nullable().describe('The caller output from caller_output_targets this scalar-return task supplies; null on any other hop.'),
+  source_outside_scope: z.boolean().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
 }).strict();
+
+/**
+ * The engine's form of a `column_flow` list (`ColumnFlowEntry`, also a held draft's): a part the
+ * served entry sends as null, false or [] may be absent.
+ */
+const EngineColumnFlowSchema = z.array(ColumnFlowEntrySchema.partial({ writes_to: true, returns_to: true, source_outside_scope: true })
+  .extend({ upstream_columns: z.array(ColumnRefSchema.partial({ transforms: true, note: true })) }).strict());
 
 registerDefinitionSchema('column_transform_classes', columnTransformClassDescription);
 registerDefinitionSchema('upstream_column_kinds', upstreamColumnKindDescription);
 
 /**
- * `verdict` field for `submit_findings`: one definition set for BB, CT and the provider union.
+ * `verdict` values for `submit_findings`: one set for BB and CT.
  *
  * @remarks
  * CT is BB plus columns, so the verdict words mean the same in both modes. The focus is never
  * removed: a neighbor off the path is named in `prune_neighbors`.
  */
-const HopVerdictSchema = z.enum(['analyze', 'passthrough']).describe(
+const HopVerdictSchema = z.enum(['analyze', 'passthrough']);
+
+const HOP_VERDICT_DESCRIPTION =
   'analyze: transforms data on the answer path (a calculation, condition, filter, join or status change). '
   + 'passthrough: on the path, handing values on unchanged (a stored table, SELECT *, a synonym). '
-  + 'The focus stays.',
-);
+  + 'The focus stays.';
 
-const COLUMN_FLOW_DESCRIPTION = 'One entry per output column a tracked column reaches at this node: a copy and a calculation from one input are two entries, each listing only its in-scope sources and leaving out-of-scope operands unlisted; [] when none.';
+const COLUMN_FLOW_DESCRIPTION = 'One entry per output column a tracked column reaches at this node: a copy and a calculation from one input are two entries; [] when none.';
 
-const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).describe(COLUMN_FLOW_DESCRIPTION);
+const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).nullable().describe(COLUMN_FLOW_DESCRIPTION);
+
+/** The CT `questions` field over one question item. */
+const ctQuestions = <T extends z.ZodType>(item: T) => z.array(item).max(MAX_ID_LIST_LENGTH).nullable().describe(CT_QUESTIONS_DESCRIPTION);
 
 /** Single source of the `summary` describe text, shared by per-mode schemas and the union. */
 const SUMMARY_DESCRIPTION =
   'One sentence, readable without this hop: what this node does to the data and what it hands to which node.';
 
 /**
- * Shared `submit_findings` fields across BB and CT, one flat object. Flat by design: a top-level
- * `anyOf` defeats constrained decoding, so the verdict-dependent shape is stated in the describes
- * and enforced by {@link refineSubmitFindingsShape} at parse.
+ * Shared `submit_findings` fields across BB and CT, one flat object with every field required: a
+ * field without a value is sent empty (`null`, or `""` on `summary` and the section fields). Flat
+ * by design: a top-level `anyOf` defeats constrained decoding, so the verdict-dependent shape is
+ * stated in the describes and enforced by {@link refineSubmitFindingsShape} at parse.
  */
 const HopFindingBaseSchema = z.object({
-  verdict: HopVerdictSchema,
-  summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
-  prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
-  questions: z.array(NeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(QUESTIONS_DESCRIPTION),
+  verdict: HopVerdictSchema.nullable().describe(HOP_VERDICT_DESCRIPTION),
+  summary: z.string().describe(SUMMARY_DESCRIPTION),
+  prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).nullable().describe(PRUNE_NEIGHBORS_DESCRIPTION),
+  questions: z.array(NeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).nullable().describe(QUESTIONS_DESCRIPTION),
   // Declared last: a model emits arguments in schema order, so the long prose closes the object.
   ...SECTION_FIELDS,
 }).strict();
@@ -449,11 +458,10 @@ const HopFindingBaseSchema = z.object({
 const { summary, prune_neighbors } = HopFindingBaseSchema.shape;
 
 /**
- * CT form: the BB form plus `column_flow` (served-required — always in the served `required` list,
- * `[]` allowed for a verdict that needs no entries), declared right after `verdict`, ahead of
- * `summary` and the section fields, so the short required structured field is emitted before the
- * long capture prose: a model emits arguments in schema order, and a required field placed after
- * several thousand characters of section text tends to drop on the longest `analyze` generations.
+ * CT form: the BB form plus `column_flow`, declared right after `verdict`, ahead of `summary` and
+ * the section fields, so the short structured field is emitted before the long capture prose: a
+ * model emits arguments in schema order, and a field placed after several thousand characters of
+ * section text tends to drop on the longest `analyze` generations.
  */
 const HopFindingCtBaseSchema = HopFindingBaseSchema
   .omit({ business_section: true, technical_section: true, summary: true, prune_neighbors: true, questions: true })
@@ -461,7 +469,7 @@ const HopFindingCtBaseSchema = HopFindingBaseSchema
     column_flow: ColumnFlowSchema,
     summary,
     prune_neighbors,
-    questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
+    questions: ctQuestions(CtNeighborQuestionSchema),
     ...SECTION_FIELDS,
   })
   .strict();
@@ -475,57 +483,51 @@ const HopFindingCtBaseSchema = HopFindingBaseSchema
 export type FlatSubmitFindings = z.output<typeof HopFindingBaseSchema> & { column_flow?: z.output<typeof ColumnFlowSchema> };
 
 /**
- * Enforces the fresh kept shape of one flat `submit_findings` payload. A kept verdict carries
- * `summary` and its section field(s) (and, in CT, `column_flow`). `summary` may be empty only when a held draft holds
- * one (`summaryRequired` unset); the engine keeps the held summary. The `summary` check is
- * independent of the verdict, which a held retry omits. A fresh submission names each
- * kept section field it leaves unsent or blank (unlocked, only when it sends none); a wrong-typed
- * field is its own type fault. An invalid or missing `verdict` is reported once by its own enum
- * issue and skips the section checks. Each fault is one issue on its own path.
+ * Enforces the owed fields of one flat `submit_findings` payload. A fresh call owes `verdict`,
+ * `summary`, its kept section field(s) and, in CT, `column_flow`; a held retry owes the fields its
+ * held draft failed (`failed`). An owed field sent empty (`null`, blank) is one `missing` issue on
+ * its own path; another field sent empty is absent, so a held retry keeps the held value. A fresh
+ * submission names each kept section field it leaves blank (unlocked, only when it sends none) once
+ * its verdict is valid; a wrong-typed field is its own type fault.
  */
-function refineSubmitFindingsShape(value: FlatSubmitFindings, ctx: z.RefinementCtx, fresh: boolean, classification?: ClassificationValue, summaryRequired = fresh): void {
+function refineSubmitFindingsShape(value: Readonly<Record<string, unknown>>, ctx: z.RefinementCtx, fresh: boolean, classification?: ClassificationValue, failed: readonly string[] = []): void {
   if (typeof value !== 'object' || value === null) return;
-  const verdictSent = HopVerdictSchema.safeParse(value.verdict).success;
-  if (verdictSent) {
-    const kept = (classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both).map(sectionField);
-    const unsent = kept.filter(field => value[field] === undefined || (typeof value[field] === 'string' && value[field].trim() === ''));
-    if (fresh && (classification || unsent.length === kept.length)) {
-      for (const field of unsent) {
-        ctx.addIssue(rowIssue('missing', 'verdict', [field], { verdict: value.verdict }));
-      }
-    }
-  }
-  if (summaryRequired && (value.summary === undefined || (typeof value.summary === 'string' && value.summary.trim() === ''))) {
-    ctx.addIssue(rowIssue('missing', 'verdict', ['summary'], verdictSent ? { verdict: value.verdict } : {}));
+  const verdict = HopVerdictSchema.safeParse(value.verdict);
+  const owed = (field: string) => fresh || failed.includes(field);
+  // A key left out is the wire's own `Required field` fault, never a second `missing` issue.
+  const blank = (text: unknown) => typeof text === 'string' && text.trim() === '';
+  const kept = (classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both).map(sectionField);
+  const unsent = kept.filter(field => blank(value[field]));
+  const sections = fresh ? (classification || unsent.length === kept.length ? unsent : []) : unsent.filter(owed);
+  const nulls = (['verdict', 'column_flow'] as const).filter(field => value[field] === null && owed(field));
+  for (const field of [...nulls, ...sections, ...(owed('summary') && blank(value.summary) ? ['summary'] : [])]) {
+    ctx.addIssue(rowIssue('missing', 'verdict', [field], verdict.success ? { verdict: verdict.data } : {}));
   }
 }
 
 /**
- * Converts a validated flat `submit_findings` payload to the {@link HopFinding} union the engine
- * consumes. Called once, by `executeSubmitFindings`, after the handler admitted the payload against
+ * Converts a validated flat `submit_findings` payload to the {@link HopFinding} form the engine
+ * consumes: a field sent empty is absent, so the engine restores a held value for it. Called once,
+ * by `executeSubmitFindings`, after the handler admitted the payload against
  * {@link submitFindingsSchemaForMode}; never inside the schema, so its output type stays equal to
  * its input type.
  *
  * @param value - A payload {@link refineSubmitFindingsShape} accepted.
  */
-export function toHopFinding(value: FlatSubmitFindings): HopSubmission {
-  const kept: HopSubmission = {
-    verdict: value.verdict,
-    sections: extractRawSectionAngles(value),
-    summary: value.summary ?? '',
-  };
-  if (value.prune_neighbors !== undefined) kept.prune_neighbors = value.prune_neighbors;
-  if (value.questions !== undefined) kept.questions = value.questions;
-  if (value.column_flow !== undefined) kept.column_flow = value.column_flow;
+export function toHopFinding(value: FlatSubmitFindings): Partial<HopSubmission> {
+  const kept: Partial<HopSubmission> = { sections: extractRawSectionAngles(value), summary: value.summary };
+  if (value.verdict !== null) kept.verdict = value.verdict;
+  if (value.prune_neighbors !== null) kept.prune_neighbors = value.prune_neighbors;
+  if (value.questions !== null) kept.questions = value.questions;
+  if (value.column_flow) kept.column_flow = value.column_flow;
   return kept;
 }
 
 /**
- * Applies the verdict-shape check to one flat per-mode object. A pure validator: it returns the
- * same flat shape unconverted (`z.output` equals `z.input`, one string field per angle), so
- * re-parsing a validated payload is a no-op. {@link toHopFinding} is the separate conversion step.
- * `summary` is required, served and checked, unless a held draft holds one. With a held draft
- * (`heldFailed` set) only the fields it failed are served as required; the engine restores the rest.
+ * Applies the owed-field check to one flat per-mode object. A pure validator: it returns the same
+ * flat shape unconverted (`z.output` equals `z.input`, one string field per angle), so re-parsing a
+ * validated payload is a no-op. {@link toHopFinding} is the separate conversion step. The held
+ * draft (`heldFailed`) changes what the check owes, never the served shape.
  */
 function finalizeSubmitFindingsSchema(
   schema: typeof HopFindingBaseSchema | typeof HopFindingCtBaseSchema,
@@ -533,26 +535,8 @@ function finalizeSubmitFindingsSchema(
   classification?: ClassificationValue,
   heldFailed: readonly string[] | null = null,
 ): z.ZodType<FlatSubmitFindings> {
-  const summaryRequired = fresh || heldFailed === null || heldFailed.includes('summary');
-  const fields = Object.keys(schema.shape);
-  const failed = heldFailed?.filter(field => fields.includes(field)) ?? null;
-  const source = failed
-    ? schema.extend(Object.fromEntries(fields.map(field => {
-      const shape = schema.shape[field as keyof typeof schema.shape];
-      if (!failed.includes(field)) return [field, shape.optional()];
-      // The describe text sits on the outer optional; unwrapping keeps it on the required field.
-      const required = shape instanceof z.ZodOptional ? shape.unwrap() : shape;
-      return [field, shape.description ? required.describe(shape.description) : required];
-    }))).strict()
-    : schema;
-  const validated = source
-    .check(superRefineAll((value, ctx) => refineSubmitFindingsShape(value as FlatSubmitFindings, ctx, fresh, classification, summaryRequired))) as z.ZodType<FlatSubmitFindings>;
-  if (failed) return validated.meta({ required: failed });
-  const required = Object.entries(schema.shape)
-    .filter(([, field]) => !field.isOptional())
-    .map(([key]) => key);
-  const sections = fresh && classification ? CLASSIFICATION_KEPT_ANGLES[classification].map(sectionField) : [];
-  return validated.meta({ required: [...required, 'summary', ...sections] });
+  return schema
+    .check(superRefineAll((value, ctx) => refineSubmitFindingsShape(value, ctx, fresh, classification, heldFailed ?? []))) as z.ZodType<FlatSubmitFindings>;
 }
 
 /**
@@ -573,16 +557,16 @@ export const SubmitFindingsBbInputSchema = finalizeSubmitFindingsSchema(HopFindi
 export const SubmitFindingsCtInputSchema = finalizeSubmitFindingsSchema(HopFindingCtBaseSchema, true);
 
 /**
- * Memoized narrowed `submit_findings` schemas per (mode, classification), via
+ * Memoized `submit_findings` schemas per (mode, classification, held draft, CT hop facts), via
  * {@link submitFindingsSchemaForMode}.
  */
 const submitFindingsSchemaCache = new Map<string, z.ZodType<FlatSubmitFindings>>();
 
 /**
- * Per-hop column facts that narrow the served CT `column_flow` entry. `outCols` is the hop's
- * tracked columns when the validator accepts nothing else as `out_col` (an upstream trace), `[]`
- * when no tracked local output is eligible, `null` when any focus column is accepted. `writesTo` is
- * true only for a procedure focus, the one node that writes a column elsewhere.
+ * Per-hop column facts the CT `submit_findings` parse checks. `outCols` is the hop's tracked
+ * columns when the validator accepts nothing else as `out_col` (an upstream trace), `[]` when no
+ * tracked local output is eligible, `null` when any focus column is accepted. `writesTo` is true
+ * only for a procedure focus, the one node that writes a column elsewhere.
  */
 export interface SubmitFindingsHopColumns {
   readonly outCols: readonly string[] | null;
@@ -598,115 +582,96 @@ export interface SubmitFindingsHopColumns {
    */
   readonly columnSourceNodeIds?: readonly string[];
   /**
-   * The {@link columnSourceNodeIds} outside the approved scope: never served as a `node` value;
+   * The {@link columnSourceNodeIds} outside the approved scope: never offered as a `node` value;
    * admitted by the parse so the scope check refuses them as `column_out_of_scope`.
    */
   readonly outOfScopeNodeIds?: readonly string[];
-  /** A procedure focus's in-scope write targets: an empty list serves only the `writes_to: null`
-   * exit. The ids are not served as a node enum. */
+  /** A procedure focus's in-scope write targets, what `writes_to` canonicalizes to. */
   readonly writesToNodeIds?: readonly string[];
 }
 
 /**
- * Advertises the `offered` ids as the served `node` enum while the parse admits every
- * metadata-eligible contributor (`sources`), so a source outside the approved scope reaches its own
- * scope refusal and a columnless function is refused here. Another spelling of an id is
- * canonicalized before the parse (`normalizeSubmitFindingsInput`), never admitted by it.
+ * Admits every metadata-eligible contributor (`sources`) as a `node` value, so a source outside the
+ * approved scope reaches its own scope refusal and a columnless function is refused here with the
+ * `offered` ids. Another spelling of an id is canonicalized before the parse
+ * (`normalizeSubmitFindingsInput`), never admitted by it.
  */
 function columnSourceNodeSchema(sources: readonly string[], offered: readonly string[]) {
   const admitted = new Set(sources);
-  const node = ModelNodeIdSchema.refine(
+  return ModelNodeIdSchema.refine(
     value => admitted.has(value),
-    offered.length ? rowIssue('invalid', 'column_source', [], { offered: offered.map(id => JSON.stringify(id)).join(', ') }) : rowIssue('invalid', 'no_column_source'),
+    offered.length ? rowIssue('invalid', 'column_source', [], { offered: offered.map(id => JSON.stringify(id)).join(', ') }, offered) : rowIssue('invalid', 'no_column_source'),
   );
-  return offered.length ? node.meta({ enum: [...offered] }) : node;
 }
 
 /**
- * Projects {@link ColumnFlowSchema} onto one hop: `out_col` as the tracked-column enum, `writes_to`
- * for procedures. The `upstream_columns[].node` enum serves only the ids the approved-scope check
- * admits; with none, the field serves only its exit (`upstream_columns: []`). `writes_to` serves the
- * base object-or-null shape, or only its exit (`writes_to: null`) when no written object is in
- * scope. The parse still admits every metadata source and write target, so the scope check states
- * its own refusal.
+ * The CT `column_flow` list of one hop: the served entry with the hop's facts as parse checks.
+ * `out_col` is one of the tracked `outCols`, `writes_to` is null unless the focus is a procedure,
+ * an `upstream_columns[].node` is a metadata source ({@link columnSourceNodeSchema}) and a hop
+ * with no eligible output takes no entry. A `returns_to` is checked against
+ * `caller_output_targets` by the route check (`bad_return_target`).
  */
-function columnFlowSchemaForHop(hop: SubmitFindingsHopColumns) {
-  const [first, ...rest] = hop.outCols ?? [];
-  const outCol = first === undefined
-    ? ColumnFlowEntrySchema.shape.out_col
-    : z.enum([first, ...rest]).describe(OUT_COL_DESCRIPTION);
+export function hopColumnFlowSchema(hop: SubmitFindingsHopColumns) {
   const sources = hop.columnSourceNodeIds;
   const offered = sources?.filter(id => !hop.outOfScopeNodeIds?.includes(id)) ?? [];
-  const sourceRefs = sources && z.array(ColumnRefSchema.extend({ node: columnSourceNodeSchema(sources, offered).describe(ColumnRefSchema.shape.node.description ?? '') }).strict());
-  const upstreamColumns = sourceRefs
-    ? (offered.length ? sourceRefs : sourceRefs.meta({ maxItems: 0 })).describe(ColumnFlowEntrySchema.shape.upstream_columns.description ?? '')
-    : ColumnFlowEntrySchema.shape.upstream_columns;
-  const writeTargets = hop.writesToNodeIds;
-  const anyWrite = ColumnFlowEntrySchema.shape.writes_to.unwrap();
-  // No served node enum: nested in the null anyOf it induced bare-object column_flow on small
-  // local models; the scope check refuses an out-of-scope destination on its own.
-  const writesTo = writeTargets?.length === 0 ? anyWrite.meta({ anyOf: [{ type: 'null' }] }) : anyWrite;
-  const shape = {
-    out_col: outCol,
-    upstream_columns: upstreamColumns,
-    writes_to: writesTo.describe(ColumnFlowEntrySchema.shape.writes_to.description ?? ''),
-    source_outside_scope: ColumnFlowEntrySchema.shape.source_outside_scope,
-  };
-  if (hop.returnTargets?.length) {
-    const destinations = hop.returnTargets.map(target => z.object({
-      out_col: z.literal(target.col).describe(OUT_COL_DESCRIPTION),
-      returns_to: z.object({
-        node: z.literal(target.node).describe('The caller output object named in caller_output_targets.'),
-        col: z.literal(target.col).describe('The caller output column named in caller_output_targets.'),
-      }).strict().describe(ColumnFlowEntrySchema.shape.returns_to.description ?? ''),
-      upstream_columns: shape.upstream_columns,
-    }).strict());
-    const entry = destinations.length === 1 ? destinations[0]! : z.union(destinations as [typeof destinations[number], typeof destinations[number], ...Array<typeof destinations[number]>]);
-    return z.array(entry).describe('One entry per qualified caller_output_target; returns_to is required. Read the supplied caller SQL and function body to identify real contributors; [] upstream only when the target terminates locally.');
-  }
-  const entry = (hop.writesTo
-    ? z.object(shape)
-    : z.object({ out_col: shape.out_col, upstream_columns: shape.upstream_columns })
-  ).strict();
-  const flow = z.array(entry).describe(COLUMN_FLOW_DESCRIPTION);
+  const entry = ColumnFlowEntrySchema.extend({
+    upstream_columns: sources
+      ? z.array(ColumnRefSchema.extend({ node: columnSourceNodeSchema(sources, offered).describe(ColumnRefSchema.shape.node.description ?? '') }).strict())
+        .describe(ColumnFlowEntrySchema.shape.upstream_columns.description ?? '')
+      : ColumnFlowEntrySchema.shape.upstream_columns,
+  }).strict().superRefine((value, ctx) => {
+    if (hop.outCols?.length && !hop.outCols.includes(value.out_col)) {
+      ctx.addIssue({ code: 'invalid_value', values: [...hop.outCols], input: value.out_col, path: ['out_col'] });
+    }
+    if (!hop.writesTo && value.writes_to !== null) ctx.addIssue({ code: 'invalid_type', expected: 'null', input: value.writes_to, path: ['writes_to'] });
+  });
+  const flow = z.array(entry);
   return hop.outCols?.length === 0 ? flow.max(0) : flow;
 }
 
-/** The `column_flow` field a hop serves, for checking that field or one entry on its own. */
-export function hopColumnFlowSchema(hop?: SubmitFindingsHopColumns) {
-  return hop ? columnFlowSchemaForHop(hop) : ColumnFlowSchema;
+/**
+ * The tracked columns no other entry holds, as the values a missing `out_col` accepts. The served
+ * schema is static and lists none, so a rejection states them as check facts; a wrong `out_col`
+ * carries its own accepted values.
+ */
+export function missingOutColChecks(error: z.ZodError, input: unknown, hop?: SubmitFindingsHopColumns): CheckFact[] {
+  const entries = (input as { column_flow?: unknown } | null)?.column_flow;
+  return error.issues.flatMap((issue): CheckFact[] => {
+    const at = /^column_flow\.(\d+)\.out_col$/.exec(issue.path.join('.'));
+    if (!at || issue.code !== 'invalid_type') return [];
+    const held = new Set(Array.isArray(entries) ? entries.flatMap((entry, index) => (index !== Number(at[1]) ? [(entry as { out_col?: unknown })?.out_col] : [])) : []);
+    const free = (hop?.outCols ?? []).filter(col => !held.has(col));
+    return free.length > 0 ? [{ path: at[0], accepts: free }] : [];
+  });
 }
 
 /**
- * The `questions[]` item a hop serves: BB has no `caller_context`; a CT hop that names its
- * function neighbours serves `caller_context` for those ids only.
+ * The `questions[]` item a hop serves: BB has no `caller_context`; on a CT hop that names its
+ * eligible function neighbours, a `caller_context` on any other neighbour must be null.
  */
 export function hopQuestionSchema(mode: 'bb' | 'ct', hop?: SubmitFindingsHopColumns) {
   if (mode !== 'ct') return NeighborQuestionSchema;
-  if (!hop?.callerContextNodeIds) return CtNeighborQuestionSchema;
-  const [first, ...rest] = hop.callerContextNodeIds;
-  return first === undefined ? NeighborQuestionSchema : z.union([
-    NeighborQuestionSchema,
-    CtNeighborQuestionSchema.extend({ nodeId: z.enum([first, ...rest]).describe(NEIGHBOR_ID_DESCRIPTION) }),
-  ]);
+  const eligible = hop?.callerContextNodeIds;
+  return eligible ? CtNeighborQuestionSchema.superRefine((value, ctx) => {
+    if (value.caller_context !== null && !eligible.includes(value.nodeId)) {
+      ctx.addIssue({ code: 'invalid_type', expected: 'null', input: value.caller_context, path: ['caller_context'] });
+    }
+  }) : CtNeighborQuestionSchema;
 }
 
 /**
- * Selects the strict, mode-and-classification-locked `submit_findings` schema advertised during an
- * active SM hop. BB returns {@link SubmitFindingsBbInputSchema} (no `column_flow`); CT returns
- * {@link SubmitFindingsCtInputSchema} (`column_flow` always in the served `required` list, `[]`
- * allowed). With `classification`, only its kept section field(s) are served, so a surplus angle
- * fails Zod here as an unknown key instead of being dropped at commit. The host uses this at the
- * last seam before the model sees the tool set, so the contract is the form's shape, not prompt
- * prose. The static catalog and `package.json` manifest keep the permissive union.
+ * Selects the `submit_findings` schema of an active SM hop: one served shape per (mode,
+ * classification), BB without `column_flow` ({@link SubmitFindingsBbInputSchema}), CT with it
+ * ({@link SubmitFindingsCtInputSchema}). With `classification`, only its kept section field(s) are
+ * served, so a surplus angle fails Zod here as an unknown key instead of being dropped at commit.
+ * The hop's facts and the held draft add parse checks only ({@link hopColumnFlowSchema},
+ * {@link hopQuestionSchema}, {@link refineSubmitFindingsShape}), never a served difference.
  *
- * @param freshSubmission - Refuse a missing kept section field and an empty `summary`; unset so
- *   a held draft or archived angle still validates.
- * @param hop - CT only: the active hop's column facts; narrows `column_flow[].out_col`, offers
- *   `writes_to` for a procedure focus alone and, with column-source metadata, restricts
- *   `upstream_columns[].node` to the hop's column-carrying sources.
- * @param heldFailed - The fields a held draft of this focus failed: a retry must send those and may
- *   omit every other field, which the engine restores. `null` without a held draft.
+ * @param freshSubmission - No held draft: the call owes verdict, summary, its kept section
+ *   field(s) and CT `column_flow`.
+ * @param hop - CT only: the active hop's column facts, checked at parse.
+ * @param heldFailed - The fields a held draft of this focus failed: a retry owes those, and a
+ *   field it sends empty otherwise keeps the held value. `null` without a held draft.
  * @returns The strict provider schema; a pure validator whose output is the flat, angle-keyed shape
  *   it accepts ({@link toHopFinding} is the caller's separate step).
  */
@@ -717,17 +682,19 @@ export function submitFindingsSchemaForMode(
   hop?: SubmitFindingsHopColumns,
   heldFailed: readonly string[] | null = null,
 ): z.ZodType<FlatSubmitFindings> {
-  const hopKey = mode === 'ct' && hop ? `${hop.writesTo}:${JSON.stringify(hop.outCols)}:${JSON.stringify(hop.returnTargets ?? [])}:${JSON.stringify(hop.callerContextNodeIds ?? null)}:${JSON.stringify(hop.columnSourceNodeIds ?? null)}:${JSON.stringify(hop.outOfScopeNodeIds ?? null)}:${JSON.stringify(hop.writesToNodeIds ?? null)}` : '';
-  if (!classification && !hopKey && freshSubmission) {
+  const ctHop = mode === 'ct' ? hop : undefined;
+  if (!classification && !ctHop && freshSubmission) {
     return mode === 'ct' ? SubmitFindingsCtInputSchema : SubmitFindingsBbInputSchema;
   }
-  const cacheKey = `${mode}:${classification ?? ''}:${freshSubmission}:${JSON.stringify(heldFailed)}:${hopKey}`;
+  const cacheKey = JSON.stringify([mode, classification, freshSubmission, heldFailed, ctHop]);
   const cached = submitFindingsSchemaCache.get(cacheKey);
   if (cached) return cached;
   let narrowed = (mode === 'ct' ? HopFindingCtBaseSchema : HopFindingBaseSchema) as typeof HopFindingCtBaseSchema;
-  if (hopKey && hop) narrowed = narrowed.extend({ column_flow: columnFlowSchemaForHop(hop) }).strict() as typeof HopFindingCtBaseSchema;
-  if (mode === 'ct' && hop?.callerContextNodeIds) {
-    narrowed = narrowed.extend({ questions: z.array(hopQuestionSchema(mode, hop)).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION) }).strict() as typeof HopFindingCtBaseSchema;
+  if (ctHop) {
+    narrowed = narrowed.extend({
+      column_flow: hopColumnFlowSchema(ctHop).nullable().describe(COLUMN_FLOW_DESCRIPTION),
+      questions: ctQuestions(hopQuestionSchema(mode, ctHop)),
+    }).strict() as typeof HopFindingCtBaseSchema;
   }
   if (classification) {
     const dropped = CLASSIFICATION_KEPT_ANGLES.both.filter(angle => !CLASSIFICATION_KEPT_ANGLES[classification].includes(angle));
@@ -740,28 +707,29 @@ export function submitFindingsSchemaForMode(
 }
 
 /**
- * Validates the engine's internal finding representation against the current hop contract.
- * Shares field schemas and verdict requirements with wire admission while retaining section arrays.
- * No normalization, held-content merge or engine mutation occurs here.
+ * Validates the engine's internal finding representation (after the held merge) against the hop
+ * contract: the wire fields with section arrays, an absent list where the wire sends `null`, and
+ * the engine's CT forms ({@link EngineColumnFlowSchema}). No normalization, held-content merge or
+ * engine mutation occurs here.
  */
 function internalKeptFindingSchema(
   mode: 'bb' | 'ct',
   classification?: ClassificationValue,
   freshSubmission = false,
-  hop?: SubmitFindingsHopColumns,
   requireColumnFlow = true,
   held = false,
 ) {
-  const base = mode === 'ct' ? HopFindingCtBaseSchema : HopFindingBaseSchema;
   const angles = classification ? CLASSIFICATION_KEPT_ANGLES[classification] : CLASSIFICATION_KEPT_ANGLES.both;
   const section = z.object({ angle: z.enum(angles), text: z.string() }).strict();
-  const flow = hopColumnFlowSchema(hop);
-  return base.omit({ business_section: true, technical_section: true }).extend({
+  const question = mode === 'ct' ? CtNeighborQuestionSchema.partial({ caller_context: true }) : NeighborQuestionSchema;
+  return z.object({
     // A held draft omits the verdict its own call failed.
-    verdict: held ? z.enum(['analyze', 'passthrough']).optional() : z.enum(['analyze', 'passthrough']),
-    summary: HopFindingBaseSchema.shape.summary.unwrap(),
+    verdict: held ? HopVerdictSchema.optional() : HopVerdictSchema,
+    summary: z.string(),
+    prune_neighbors: prune_neighbors.unwrap().optional(),
+    questions: z.array(question).max(MAX_ID_LIST_LENGTH).optional(),
     sections: z.array(section),
-    ...(mode === 'ct' ? { column_flow: requireColumnFlow ? flow : flow.optional() } : {}),
+    ...(mode === 'ct' ? { column_flow: requireColumnFlow ? EngineColumnFlowSchema : EngineColumnFlowSchema.optional() } : {}),
     // A held draft records the focus it belongs to; a submission names none.
     ...(held ? { focus_node_id: z.string().min(1) } : {}),
   }).strict().superRefine((value, ctx) => {
@@ -770,13 +738,13 @@ function internalKeptFindingSchema(
       if (seen.has(entry.angle)) ctx.addIssue(rowIssue('invalid', 'angle_once', ['sections', index, 'angle']));
       seen.add(entry.angle);
     });
-    refineSubmitFindingsShape({ ...value, ...Object.fromEntries(value.sections.map(entry => [sectionField(entry.angle), entry.text])) } as FlatSubmitFindings, ctx, freshSubmission, classification);
+    refineSubmitFindingsShape({ ...value, ...Object.fromEntries(value.sections.map(entry => [sectionField(entry.angle), entry.text])) }, ctx, freshSubmission, classification);
   });
 }
 
 /** Validates restorable held findings with the commit's fields, without resent CT flow. */
 export function heldHopFindingSchemaForMode(mode: 'bb' | 'ct'): z.ZodType<HopFindingHeld> {
-  return internalKeptFindingSchema(mode, undefined, false, undefined, false, true) as z.ZodType<HopFindingHeld>;
+  return internalKeptFindingSchema(mode, undefined, false, false, true) as z.ZodType<HopFindingHeld>;
 }
 
 /** Validates a typed finding before held merge or mutation, with the wire fields and verdicts. */
@@ -785,9 +753,8 @@ export function validateHopSubmissionShape(
   mode: 'bb' | 'ct',
   classification?: ClassificationValue,
   freshSubmission = false,
-  hop?: SubmitFindingsHopColumns,
 ): { readonly ok: true; readonly data: HopSubmission } | { readonly ok: false; readonly error: ToolRejection } {
-  const schema = internalKeptFindingSchema(mode, classification, freshSubmission, hop);
+  const schema = internalKeptFindingSchema(mode, classification, freshSubmission);
   const parsed = schema.safeParse(input);
   return parsed.success
     ? { ok: true, data: parsed.data as HopSubmission }
@@ -938,17 +905,6 @@ function rejectDuplicateSectionLabels(variant: 'duplicate_label' | 'duplicate_la
     }
   };
 }
-/**
- * A non-empty `sections` list with unique labels; a duplicate is rejected with its `variant`'s
- * repair.
- */
-function sectionListWithHint<T extends z.ZodType<{ label: string }>>(item: T, variant: 'duplicate_label' | 'duplicate_label_held' = 'duplicate_label') {
-  return z.array(item).min(1).check(superRefineAll(rejectDuplicateSectionLabels(variant)));
-}
-/** The `sections` list of every `present_result` stage: the one bound they share. */
-function sectionList<T extends z.ZodType<{ label: string }>>(item: T) {
-  return sectionListWithHint(item, 'duplicate_label_held');
-}
 
 /**
  * The Lineage color-scheme enum shared by every colored surface. Declared once so
@@ -973,18 +929,17 @@ const NodeIdSchema = ModelNodeIdSchema
  */
 const NoteSchema = z.object({
   node_id: NodeIdSchema.describe('Node ID the caption sits below.'),
-  caption: z.string().trim().min(1, 'Note is missing its caption').describe('One-sentence caption, grounded in the evidence supplied for this stage.'),
+  caption: z.string().trim().min(1, 'Note is missing its caption').describe('One-sentence caption grounded in the evidence.'),
 }).strict();
 
 /**
  * `present_result.notes`: an array of declared-key objects, the one object shape every
  * function-calling schema dialect expresses — a map keyed by data (`additionalProperties` with a
  * value schema) is not portable across providers. The parsed value is the shape every consumer
- * reads, so a held draft re-validates unchanged. A repair patch's removal entry (no caption) counts
- * as that node's one entry. A node ID given two different entries — two captions, or a caption and
- * a removal — rejects, since one of them would otherwise be lost; an identical repeat is harmless.
+ * reads, so a held draft re-validates unchanged. A node ID given two different captions rejects,
+ * since one of them would otherwise be lost; an identical repeat is harmless.
  */
-function notesList<T extends z.ZodType<{ node_id: string; caption?: string }>>(item: T) {
+function notesList<T extends z.ZodType<{ node_id: string; caption: string }>>(item: T) {
   return z.array(item).superRefine((notes, ctx) => {
     const firstByNode = new Map<string, number>();
     for (const [index, note] of notes.entries()) {
@@ -998,69 +953,131 @@ function notesList<T extends z.ZodType<{ node_id: string; caption?: string }>>(i
     }
   });
 }
-const NotesModelSchema = notesList(NoteSchema).describe('Below-node captions, one per node.');
 
 /** Schema for a visual highlight group, grouping nodes by a shared role or status. */
 const HighlightGroupSchema = z.object({
-  label: z.string().trim().min(1, 'Group label is required').max(PRESENT_RESULT_HIGHLIGHT_LABEL_MAX, overLength(PRESENT_RESULT_HIGHLIGHT_LABEL_MAX)).describe('Short legend label describing the shared graph role or status; length target: see the `highlights` output template.'),
-  color: HighlightSchemeSchema.describe('Flow role or status. `source`: the deepest origins whose data feeds the answer. `target`: where the data lands — the queried object in an upstream trace. `transform`: nodes that create or change the answer\'s values. `good` / `warn` / `fail`: diagnostic status. One scheme per result.'),
-  node_ids: z.array(NodeIdSchema).describe('Node IDs that share this graph role or status.'),
+  label: z.string().trim().min(1, 'Group label is required').max(PRESENT_RESULT_HIGHLIGHT_LABEL_MAX, overLength(PRESENT_RESULT_HIGHLIGHT_LABEL_MAX)).describe('Short legend label for the shared role or status.'),
+  color: HighlightSchemeSchema.describe('Role or status. `source`: the deepest origins feeding the answer. `target`: where the data lands, the queried object in an upstream trace. `transform`: nodes that create or change values. `good` / `warn` / `fail`: diagnostic status. One scheme per result.'),
+  node_ids: z.array(NodeIdSchema).describe('Node IDs sharing this role or status.'),
 }).strict();
+
+const SECTION_NODE_IDS_DESCRIPTION = 'Nodes this section documents, each in one section; [] when none.';
+
+/**
+ * A section label, the identity of a section (heading and graph badge); described where it is
+ * authored, not on a `remove` entry.
+ */
+const SectionLabelSchema = z.string().max(PRESENT_RESULT_SECTION_LABEL_MAX, overLength(PRESENT_RESULT_SECTION_LABEL_MAX)).trim().min(1, 'Section label is required — provide a short final label for this detail section');
 
 /** One report section: a label (heading and graph badge), the nodes it explains, its detail. */
 const PresentResultSectionSchema = z.object({
-  label: z.string().max(PRESENT_RESULT_SECTION_LABEL_MAX, overLength(PRESENT_RESULT_SECTION_LABEL_MAX)).trim().min(1, 'Section label is required — provide a short final label for this detail section').describe('What the section\'s nodes share, as heading and badge (30 chars). No object names.'),
-  node_ids: z.array(NodeIdSchema).describe('Nodes this section documents; put each node in one section. Empty array when it documents none.'),
-  text: SectionBodySchema.trim().min(1, 'Section is missing text — every final section label requires one detail body').describe('Required detail body for this section label.'),
+  label: SectionLabelSchema.describe('What the section\'s nodes share, as heading and badge (30 chars). No object names.'),
+  node_ids: z.array(NodeIdSchema).describe(SECTION_NODE_IDS_DESCRIPTION),
+  text: SectionBodySchema.trim().min(1, 'Section is missing text — every final section label requires one detail body').describe('Detail body for this section.'),
 }, {
   error: (issue) => issue.code === 'unrecognized_keys'
     ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
     : undefined,
 }).strict();
 
-/**
- * One section of a held repair draft: `node_ids` and `text` may each be omitted to keep the held
- * value under that label, so a repair that adds one node id never retypes a body the model cannot
- * see (the held-draft view shows labels and node ids only).
- */
+/** A `remove` entry: drops the held or committed section under this label. */
 const PresentResultSectionDeletionSchema = z.object({
-  label: PresentResultSectionSchema.shape.label,
-  remove: z.literal(true).describe('true drops the section under this label; omit replacement content.'),
+  label: SectionLabelSchema.describe('Label of the section to drop.'),
+  remove: z.literal(true).describe('true drops that section.'),
 }).strict();
-const PresentResultSectionPatchSchema = z.union([
-  PresentResultSectionSchema.extend({
-    node_ids: PresentResultSectionSchema.shape.node_ids.optional(),
-    text: PresentResultSectionSchema.shape.text.optional().describe('Detail body for this section label. Required when the label is not a held label; omit to keep a held label\'s text.'),
-  }),
+
+/** The held entry a list item replaces, by zero-based index; null when it names none. */
+const HeldIndexSchema = z.number().int().nullable().describe('Held entry this replaces, else null.');
+
+/**
+ * One `present_result` highlight group: with an `index` it replaces the held group there. Whether
+ * an index may be sent is a held-draft fact, checked by the handler's refinement.
+ */
+const PresentResultHighlightGroupSchema = z.object({ index: HeldIndexSchema, ...HighlightGroupSchema.shape }).strict();
+
+/**
+ * One `present_result` section: null `node_ids` and `""` text keep the held or committed value
+ * under its label (or at its `index`), so a repair never retypes a body the model cannot see.
+ * Whether a value is there to keep is checked by the handler's refinement.
+ */
+const PresentResultSectionItemSchema = z.union([
+  z.object({
+    index: HeldIndexSchema,
+    label: PresentResultSectionSchema.shape.label,
+    node_ids: z.array(NodeIdSchema).nullable().describe(`${SECTION_NODE_IDS_DESCRIPTION} null keeps held.`),
+    text: SectionBodySchema.trim().describe('Section body; "" keeps held.'),
+  }, {
+    error: (issue) => issue.code === 'unrecognized_keys'
+      ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
+      : undefined,
+  }).strict(),
   PresentResultSectionDeletionSchema,
 ]);
 
 const PRESENT_RESULT_SECTIONS_DESCRIPTION =
-  'Required final report sections, at least one. Every node analysed and captured this turn '
-  + '(anything with a detail slot) is linked into a section\'s node_ids, as that field describes — '
-  + 'an analysed node absent from every section fails validation.';
+  'At least one section, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one, `remove: true` drops one; unnamed sections are kept.';
 
 const PresentResultSummarySchema = z.string().trim().min(1, 'summary is required — one-line graph purpose (~120 chars)');
 const PRESENT_RESULT_SUMMARY_DESCRIPTION = 'One-line summary shown with the generated view.';
 const LayoutDirectionSchema = z.enum(['LR', 'TB']);
 const LAYOUT_DIRECTION_DESCRIPTION = 'Graph layout: left-to-right or top-to-bottom.';
 
-/** Schema defining the shape of the final generated presentation result. */
+/**
+ * `lineage_present_result` input of the completed stage, served unchanged on a fresh call and on a
+ * held retry: every field is required, an optional one as null or its empty form (`[]`, or `""` for
+ * a required text the held draft may keep). The bounds a held value satisfies (`name`, `summary`,
+ * non-empty lists, section text) are the handler's refinement, which knows what is held.
+ */
 export const PresentResultModelSchema = z.object({
-  name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().min(1, 'name is required').describe('Short name for the generated lineage view — aim for ~60 chars.'),
-  summary: PresentResultSummarySchema.describe(PRESENT_RESULT_SUMMARY_DESCRIPTION),
-  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).optional().describe(`Optional report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters.`),
-  intro: SectionBodySchema.optional().describe('Optional grounded introduction to the final report.'),
-  closing: SectionBodySchema.optional().describe('Closing synthesis. Length is never a rejection axis.'),
-  prune_node_ids: z.array(NodeIdSchema).optional().describe('ONLY permitted during Completed Phase follow-ups. Strictly forbidden during the initial Synthesis Phase.'),
-  add_node_ids: z.array(NodeIdSchema).optional().describe('ONLY permitted during Completed Phase follow-ups. Strictly forbidden during the initial Synthesis Phase.'),
-  layout_direction: LayoutDirectionSchema.optional().describe(LAYOUT_DIRECTION_DESCRIPTION),
-  highlight_groups: z.array(HighlightGroupSchema).min(1).describe(
-    'REQUIRED, at least 1 group. For zero-trace or single-node results, use color "target" on the origin/result node.'
+  name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().describe('Short view name, ~60 chars; "" keeps held.'),
+  summary: z.string().trim().describe('One-line view summary; "" keeps held.'),
+  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).nullable().describe(`Report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters; null for none.`),
+  intro: SectionBodySchema.nullable().describe('Report introduction; null for none.'),
+  closing: SectionBodySchema.nullable().describe('Closing synthesis; null for none.'),
+  prune_node_ids: z.array(NodeIdSchema).describe('Node ids to remove from the graph; [] for none.'),
+  add_node_ids: z.array(NodeIdSchema).describe('Node ids to add to the graph; [] for none.'),
+  layout_direction: LayoutDirectionSchema.nullable().describe(LAYOUT_DIRECTION_DESCRIPTION),
+  highlight_groups: z.array(PresentResultHighlightGroupSchema).describe(
+    'At least 1 group; a zero-trace or single-node result colors its origin node "target".'
   ),
-  sections: sectionList(PresentResultSectionSchema).describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
-  notes: NotesModelSchema.optional(),
-  is_update: z.boolean().optional().describe('True only when updating an existing presentation.'),
+  sections: z.array(PresentResultSectionItemSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))).describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
+  notes: notesList(NoteSchema).describe('Below-node captions, one per node.'),
+}).strict();
+
+/**
+ * The engine's form of a call ({@link PresentResultInput}, also a held draft's), derived from the
+ * served one: a part the call sends as null or `[]` may be absent, and no entry carries an `index`.
+ * A merged draft is re-checked against it, so the draft meets the contract it came from.
+ */
+export const PresentResultDraftSchema = PresentResultModelSchema.extend({
+  title: PresentResultModelSchema.shape.title.unwrap().optional(),
+  intro: PresentResultModelSchema.shape.intro.unwrap().optional(),
+  closing: PresentResultModelSchema.shape.closing.unwrap().optional(),
+  layout_direction: PresentResultModelSchema.shape.layout_direction.unwrap().optional(),
+  prune_node_ids: PresentResultModelSchema.shape.prune_node_ids.optional(),
+  add_node_ids: PresentResultModelSchema.shape.add_node_ids.optional(),
+  highlight_groups: z.array(HighlightGroupSchema),
+  sections: z.array(PresentResultSectionItemSchema.options[0].omit({ index: true }).extend({ node_ids: z.array(NodeIdSchema) }).strict())
+    .check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))),
+  notes: PresentResultModelSchema.shape.notes.optional(),
+}).strict();
+
+/** The synthesis stage's input: a new render, with no graph edits. */
+const PresentResultSynthesisModelSchema = PresentResultModelSchema.omit({ prune_node_ids: true, add_node_ids: true }).strict();
+
+/** The validated `present_result` call of either stage. */
+export type PresentResultCall = z.infer<typeof PresentResultModelSchema>;
+
+/** The `present_result` schema of a stage: one per stage, held draft or committed report alike. */
+export function presentResultSchemaForPhase(phase?: string): typeof PresentResultModelSchema | typeof PresentResultSynthesisModelSchema {
+  return phase === 'synthesis' ? PresentResultSynthesisModelSchema : PresentResultModelSchema;
+}
+
+/** The view fields of a lineage view, as `lineage_create_graph_preview` takes them. */
+const GraphViewFieldsSchema = z.object({
+  name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().min(1, 'name is required').describe('Short name for the generated lineage view — aim for ~60 chars.'),
+  summary: PresentResultSummarySchema.nullable().describe(`${PRESENT_RESULT_SUMMARY_DESCRIPTION} \`null\` for none.`),
+  layout_direction: LayoutDirectionSchema.nullable().describe(`${LAYOUT_DIRECTION_DESCRIPTION} \`null\` for the default.`),
 }).strict();
 
 /**
@@ -1080,11 +1097,7 @@ const PreviewSectionSchema = PresentResultSectionSchema.extend({
 });
 const PreviewNoteSchema = NoteSchema.extend({ caption: NoteSchema.shape.caption.describe('One-sentence caption.') });
 
-export const CreateGraphPreviewInputSchema = PresentResultModelSchema.pick({
-  name: true, summary: true, layout_direction: true,
-}).extend({
-  summary: PresentResultSummarySchema.nullable().describe(`${PRESENT_RESULT_SUMMARY_DESCRIPTION} \`null\` for none.`),
-  layout_direction: LayoutDirectionSchema.nullable().describe(`${LAYOUT_DIRECTION_DESCRIPTION} \`null\` for the default.`),
+export const CreateGraphPreviewInputSchema = GraphViewFieldsSchema.extend({
   ids: z.array(z.string()).min(1).max(DEFAULT_DISCOVERY_NODE_CAP).describe(`Canonical object IDs the preview shows, at most ${DEFAULT_DISCOVERY_NODE_CAP}; highlight_groups, sections and notes reference only these.`),
   highlight_groups: z.array(PreviewHighlightGroupSchema).describe('Color groups; `[]` for none.'),
   sections: z.array(PreviewSectionSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label')))
@@ -1093,88 +1106,6 @@ export const CreateGraphPreviewInputSchema = PresentResultModelSchema.pick({
 }).strict();
 
 export type CreateGraphPreviewInput = z.infer<typeof CreateGraphPreviewInputSchema>;
-
-/**
- * One section of a report that is already committed: `text` and `node_ids` may each be omitted to
- * keep the committed body or links under that label.
- */
-const PresentResultRetainedSectionSchema = z.union([
-  PresentResultSectionSchema.extend({
-    node_ids: z.array(NodeIdSchema).optional().describe('Nodes this section documents; put each node in one section. Omit to keep the committed links for this label; an empty array unlinks them.'),
-    text: SectionBodySchema.optional().describe('Detail body. Omit to keep the committed text for this label; supply it only to rewrite that section.'),
-  }),
-  PresentResultSectionDeletionSchema,
-]);
-
-/**
- * Projects a `present_result` schema onto a render that amends a committed report. DERIVED by
- * `.extend()` from the caller's stage schema so projection and retaining counterpart cannot drift.
- * The dispatcher resolves retention against committed sections before validation, so it still sees
- * a complete array: this relaxes what the model must resend, never what a render must contain.
- *
- * @returns The schema with `sections` optional and each section's `text` and `node_ids` optional.
- */
-function withRetainableSections<T extends z.ZodObject<z.ZodRawShape>>(schema: T) {
-  return schema.extend({
-    sections: sectionList(PresentResultRetainedSectionSchema).optional()
-      .describe('Sections to change, keyed by label; unnamed ones are kept.'),
-  });
-}
-
-/**
- * Selects the model-facing `present_result` schema from the phase and held-draft authorization.
- * Synthesis uses the full new-render contract; either phase projects the strict patch schema while
- * a repairable draft is held. An unrecognized key rejects through `.strict()`, naming key and path.
- * `retainable` is a live session fact: the completed stage amends a committed report only while
- * the run that authored it is still rendering; a synthesis render never retains.
- *
- * @param repairFields - Fields a held draft authorizes for repair, when one is held.
- * @param highlightLabelIndexes - Held highlight entries whose labels alone may be replaced.
- * @param sectionTextLeaves - Held section indexes and text leaves that alone may be replaced.
- * @param sectionsHeld - Whether the draft can supply omitted section fields.
- */
-export function presentResultSchemaForPhase(
-  phase?: string,
-  repairFields: readonly PresentResultRepairField[] | null = null,
-  retainable = false,
-  highlightLabelIndexes?: readonly number[],
-  sectionTextLeaves?: readonly { readonly index: number; readonly fields: readonly ('label' | 'text')[] }[],
-  sectionsHeld?: boolean,
-): z.ZodType {
-  const synthesis = phase === 'synthesis';
-  if (repairFields) return presentResultRepairPatchSchemaForFields(repairFields, highlightLabelIndexes, sectionTextLeaves, retainable, sectionsHeld, !synthesis);
-  if (synthesis) return PresentResultSynthesisModelSchema;
-  return retainable ? PresentResultRetainingModelSchema : PresentResultModelSchema;
-}
-
-/** How a resent `sections` list merges into the held draft is stated once, by the rejection. */
-const REPAIR_SECTIONS_DESCRIPTION = 'Sections to add or change, keyed by label.';
-
-/** One note of a held repair draft: a caption to add or replace under its node id, or removal. */
-const PresentResultNotePatchSchema = z.union([
-  NoteSchema,
-  z.object({
-    node_id: NoteSchema.shape.node_id,
-    remove: z.literal(true).describe('true drops the held note for this node id.'),
-  }).strict(),
-]);
-
-/**
- * Strict patch schema for repairing a held `present_result` draft, in the stage schema's field
- * order. The held-draft context is the authorization, so `is_update` need not be echoed (the merge
- * keeps the held one). Every field is optional; an omitted key keeps the held value. The graph-edit
- * fields are served only in the stage that serves them ({@link presentResultRepairPatchSchemaForFields}).
- * DERIVED from {@link PresentResultModelSchema} via `.partial()` so a new field cannot drift out of
- * the repair contract. `sections` is re-declared over {@link PresentResultSectionPatchSchema}: a
- * section may omit `text`/`node_ids` to keep held values, while the list keeps the non-empty bound
- * (an empty list is a boundary reject, never a silent no-op merge). The inferred type lives in
- * `presentResult.ts`, its sole consumer.
- */
-export const PresentResultAuthorizableRepairSchema = PresentResultModelSchema.partial().extend({
-  sections: sectionList(PresentResultSectionPatchSchema).optional().describe(REPAIR_SECTIONS_DESCRIPTION),
-  notes: notesList(PresentResultNotePatchSchema).min(1).optional().describe('Notes to add or change, keyed by node_id.'),
-  is_update: z.boolean().optional().describe('Optional — a repair keeps the held draft\'s own value; the value sent here is not applied.'),
-}).strict();
 
 /** Fields that a held-draft rejection may explicitly authorize for repair. */
 export const PRESENT_RESULT_REPAIR_FIELDS = [
@@ -1199,164 +1130,12 @@ export const PRESENT_RESULT_DEFINED_FIELDS: ReadonlySet<string> = new Set(Object
 export type PresentResultRepairField = typeof PRESENT_RESULT_REPAIR_FIELDS[number] | typeof PRESENT_RESULT_GRAPH_EDIT_FIELDS[number];
 
 /**
- * Per-field-set memo for {@link presentResultRepairPatchSchemaForFields}. A fresh
- * `.pick().strict()` is a new object identity even for a repeated field set, which defeats
- * `toModelJsonSchema`'s WeakMap cache (`jsonSchema.ts`) on every repair turn; keying on the sorted,
- * de-duplicated field list reuses the schema and its memoized JSON Schema.
+ * Model-facing `lineage_submit_findings` input of the tool catalog: the CT shape, which holds every
+ * BB field. Instruction-plan compilation serves the hop's own schema
+ * (`submitFindingsSchemaForMode`) and the handler validates against that same contract. Source of
+ * `TOOL_DEFS`; the tool is dispatched internally and not registered with VS Code.
  */
-const repairPatchSchemaCache = new Map<string, z.ZodType>();
-
-/** A fixed-length repair array of indexed leaf objects whose `index` values must not repeat. */
-function indexedLeafList<T extends z.ZodType<{ index: number }>>(entries: readonly T[], kind: string) {
-  const item = entries.length === 1
-    ? entries[0]!
-    : z.union(entries as unknown as [T, T, ...T[]]);
-  return z.array(item).length(entries.length).superRefine((items, ctx) => {
-    const seen = new Set<number>();
-    for (const [entryIndex, entry] of items.entries()) {
-      if (seen.has(entry.index)) {
-        ctx.addIssue(rowIssue('invalid', 'index_once', [entryIndex, 'index'], { entry: kind }));
-      }
-      seen.add(entry.index);
-    }
-  });
-}
-
-/**
- * Builds the strict provider/runtime patch schema for a held-draft repair. Every field of the
- * stage stays sendable and replaces the held value, so extra fields are merged, not refused; the
- * authorized fields are those the patch owes.
- * A sole authorized field is `required`, and so is every authorized field the stage schema
- * requires and a failed graph edit; with several, a `superRefine` rejects a patch naming none
- * (only `is_update`, or nothing) with one issue per authorized field, so `issuePaths` names the
- * whole set. The presentation handler admits raw arguments against this live schema; ports only
- * decode transport arguments.
- *
- * @param fields - Held presentation fields authorized by the rejection.
- * @param highlightLabelIndexes - Highlight entries restricted to `{index, label}` leaf repair.
- * @param sectionTextLeaves - Section entries restricted to indexed `label`/`text` leaf repair.
- * @param retainable - Whether a committed report exists whose sections an omitted `sections` keeps.
- * @param sectionsHeld - Whether the draft can supply omitted section fields.
- * @param graphEdits - Whether the stage serves the graph-edit fields (the completed stage).
- * @internal
- */
-export function presentResultRepairPatchSchemaForFields(
-  fields: readonly PresentResultRepairField[],
-  highlightLabelIndexes?: readonly number[],
-  sectionTextLeaves?: readonly { readonly index: number; readonly fields: readonly ('label' | 'text')[] }[],
-  retainable = false,
-  sectionsHeld = true,
-  graphEdits = false,
-): z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>> {
-  const completeSections = !sectionsHeld && !retainable;
-  const keys = [...new Set<PresentResultRepairField>(fields)].sort();
-  const labelIndexes = highlightLabelIndexes ? [...new Set(highlightLabelIndexes)].sort((left, right) => left - right) : undefined;
-  const sectionLeaves = sectionTextLeaves?.map(leaf => ({ index: leaf.index, fields: [...new Set(leaf.fields)].sort() }))
-    .sort((left, right) => left.index - right.index);
-  const cacheKey = `${graphEdits ? 'edit:' : ''}${retainable ? 'retain:' : ''}${completeSections ? 'complete-sections:' : ''}${keys.join(',')}${labelIndexes ? `:labels=${labelIndexes.join(',')}` : ''}${sectionLeaves ? `:sectionText=${sectionLeaves.map(leaf => `${leaf.index}.${leaf.fields.join('+')}`).join(',')}` : ''}`;
-  const cached = repairPatchSchemaCache.get(cacheKey);
-  if (cached) return cached as z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>>;
-  const sendable = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...(graphEdits ? PRESENT_RESULT_GRAPH_EDIT_FIELDS : []), ...keys, 'is_update']);
-  // `pick` follows the mask's key order: the stage schema's order keeps one served field order.
-  const mask = Object.fromEntries(Object.keys(PresentResultAuthorizableRepairSchema.shape).filter(key => sendable.has(key)).map(key => [key, true]));
-  const picked = PresentResultAuthorizableRepairSchema.pick(
-    mask as Partial<Record<keyof typeof PresentResultAuthorizableRepairSchema.shape, true>>,
-  );
-  let staged = picked as z.ZodObject<z.ZodRawShape>;
-  if (completeSections) {
-    staged = staged.extend({
-      sections: sectionListWithHint(PresentResultSectionSchema)
-        .optional().describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
-    });
-  }
-  if (labelIndexes) {
-    const entrySchemas = labelIndexes.map(index => z.object({
-      index: z.literal(index).describe('Zero-based index of the held highlight group named by the rejection.'),
-      label: HighlightGroupSchema.shape.label.describe('Replacement containing only this held group\'s short shared role or status, ending before any dash, colon, example or member list.'),
-    }).strict());
-    staged = staged.extend({
-      highlight_groups: indexedLeafList(entrySchemas, 'Highlight label')
-        .describe(`Correct only the held overlong highlight labels at zero-based indexes ${labelIndexes.join(', ')}. Send one {index, label} entry per listed index; colors, node_ids, other labels and group order remain held.`),
-    });
-  }
-  if (sectionLeaves) {
-    const entrySchemas = sectionLeaves.map(leaf => z.object({
-      index: z.literal(leaf.index).describe('Zero-based index of the held section named by the rejection.'),
-      ...(leaf.fields.includes('label') ? {
-        label: PresentResultSectionSchema.shape.label.describe('Corrected held section label; unique after trimming, whitespace collapse and lowercasing.'),
-      } : {}),
-      ...(leaf.fields.includes('text') ? {
-        text: PresentResultSectionSchema.shape.text.describe('Corrected held section body.'),
-      } : {}),
-    }).strict());
-    staged = staged.extend({
-      sections: indexedLeafList(entrySchemas, 'Section text')
-        .describe(`Correct only rejected text leaves on held sections: ${sectionLeaves.map(leaf => `${leaf.index} (${leaf.fields.join(' + ')})`).join(', ')}. Node links, other text and order remain held.`),
-    });
-  }
-  const stageRequired = new Set((toModelJsonSchema(presentResultSchemaForPhase(graphEdits ? 'completed' : 'synthesis', null, retainable)) as { required?: string[] }).required);
-  const requiredFields = labelIndexes || sectionLeaves
-    ? keys
-    // A committed report keeps its sections when the repair omits them, so a lone `sections` field
-    // stays optional, while an owed field the stage requires (the final check raises its absence;
-    // held sections or a committed report supply `sections`) and a failed graph edit, which nothing
-    // else asks for again, always stay required.
-    : [...new Set([
-        ...(keys.length === 1 && !(retainable && keys[0] === 'sections') ? keys : []),
-        ...keys.filter(key => (stageRequired.has(key) && !(key === 'sections' && (retainable || sectionsHeld)))
-          || (PRESENT_RESULT_GRAPH_EDIT_FIELDS as readonly string[]).includes(key)),
-      ])];
-  const declared = requiredFields.length > 0
-    ? staged.required(Object.fromEntries(requiredFields.map(key => [key, true])) as Record<string, true>)
-    : staged;
-  const strict = declared.strict().superRefine((data, ctx) => {
-    if (keys.length < 2) return;
-    const touchesAuthorizedField = keys.some(
-      key => (data as Record<string, unknown>)[key] !== undefined,
-    );
-    if (touchesAuthorizedField) return;
-    for (const key of keys) ctx.addIssue(rowIssue('invalid', 'patch_field', [key], { named: keys.join(', ') }));
-  });
-  const schema = strict as z.ZodType<z.infer<typeof PresentResultAuthorizableRepairSchema>>;
-  repairPatchSchemaCache.set(cacheKey, schema);
-  return schema;
-}
-
-/**
- * Model-facing schema for a new synthesis render: a complete commit attempt, so it requires the
- * same authored fields as {@link PresentResultModelSchema} (`name`, `summary`, non-empty
- * `highlight_groups`). Graph-edit controls and `is_update` are omitted as illegal on a new render.
- * A narrow repair patch stays a session-authorized recovery contract, accepted only while the
- * session holds a full draft from a repairable validation failure. DERIVED via `.omit()` so
- * presentation fields cannot drift.
- */
-const PresentResultSynthesisModelSchema = PresentResultModelSchema.omit({
-  prune_node_ids: true,
-  add_node_ids: true,
-  is_update: true,
-}).strict();
-
-/**
- * Completed-stage projection for a render that amends a committed report, built once per process
- * ({@link presentResultSchemaForPhase}). Synthesis renders a new report and has none.
- */
-const PresentResultRetainingModelSchema = withRetainableSections(PresentResultModelSchema);
-
-/**
- * Model-facing `lineage_submit_findings` input (the permissive BB∪CT superset): verdict
- * `analyze | passthrough`, `prune_neighbors`, `questions`, `column_flow`. Instruction-plan
- * compilation advertises the strict locked schema (`submitFindingsSchemaForMode`) just before
- * dispatch and the handler validates against that same contract. Source of `TOOL_DEFS`; the tool
- * is dispatched internally and not registered with VS Code.
- */
-export const SubmitFindingsModelSchema = z.object({
-  verdict: HopVerdictSchema,
-  summary: z.string().optional().describe(SUMMARY_DESCRIPTION),
-  prune_neighbors: z.array(PruneNeighborSchema).max(MAX_ID_LIST_LENGTH).optional().describe(PRUNE_NEIGHBORS_DESCRIPTION),
-  questions: z.array(CtNeighborQuestionSchema).max(MAX_ID_LIST_LENGTH).optional().describe(CT_QUESTIONS_DESCRIPTION),
-  column_flow: ColumnFlowSchema.optional(),
-  ...SECTION_FIELDS,
-}).strict();
+export const SubmitFindingsModelSchema = HopFindingCtBaseSchema;
 
 /**
  * Validates a discovery-tool input against its Zod schema, the single runtime validation surface

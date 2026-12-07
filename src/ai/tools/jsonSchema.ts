@@ -22,14 +22,11 @@ type JsonSchemaNode = Record<string, unknown>;
 const modelJsonSchemaCache = new WeakMap<z.ZodType, { epoch: number; node: JsonSchemaNode }>();
 const parseJsonSchemaCache = new WeakMap<z.ZodType, { epoch: number; node: JsonSchemaNode }>();
 
-/**
- * Value bounds outside the strict subsets. `maxItems: 0` stays: it is the "only `[]`" exit, a
- * shape rather than a bound, with no strict equivalent yet.
- */
+/** Value bounds outside the strict subsets. */
 const STRICT_UNSUPPORTED_BOUNDS = ['minLength', 'maxLength', 'pattern', 'format', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minItems', 'maxItems'] as const;
 
 function dropStrictUnsupportedBounds({ jsonSchema }: { jsonSchema: JsonSchemaNode }): void {
-  for (const keyword of STRICT_UNSUPPORTED_BOUNDS) if (keyword !== 'maxItems' || jsonSchema.maxItems !== 0) delete jsonSchema[keyword];
+  for (const keyword of STRICT_UNSUPPORTED_BOUNDS) delete jsonSchema[keyword];
 }
 
 function convert(schema: z.ZodType, cache: typeof modelJsonSchemaCache, override?: typeof dropStrictUnsupportedBounds): JsonSchemaNode {

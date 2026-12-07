@@ -195,26 +195,6 @@ export class AiSession {
     PresentResultRepairAuthorization
   >();
 
-  /** Fields the held `present_result` repair draft lets a resend patch, or `null` if none. */
-  public get presentResultRepairFields(): PresentResultRepairAuthorization['fields'] | null {
-    return this.presentResultRepairDraft.getAuthorization()?.fields ?? null;
-  }
-
-  /** Whether a presentation repair can reuse sections from the held draft. */
-  public get presentResultRepairSectionsHeld(): boolean {
-    return (this.presentResultRepairDraft.get()?.sections?.length ?? 0) > 0;
-  }
-
-  /** Highlight label indexes authorized for leaf-only repair, or `null` for ordinary repair. */
-  public get presentResultRepairHighlightLabelIndexes(): readonly number[] | null {
-    return this.presentResultRepairDraft.getAuthorization()?.highlightLabelIndexes ?? null;
-  }
-
-  /** Held section text leaves authorized for indexed repair, or `null` for ordinary repair. */
-  public get presentResultRepairSectionTextLeaves(): PresentResultRepairAuthorization['sectionTextLeaves'] | null {
-    return this.presentResultRepairDraft.getAuthorization()?.sectionTextLeaves ?? null;
-  }
-
   /**
    * Reason the current turn's synthesis rendered the model's held text without a working
    * preview/panel step, or `null` when the last render was clean. Set by

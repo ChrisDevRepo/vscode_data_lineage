@@ -616,7 +616,7 @@ export class NavigationEngine {
     questions: ReadonlyArray<{
       readonly nodeId: string;
       readonly question?: string;
-      readonly caller_context?: ScalarReturnTarget;
+      readonly caller_context?: ScalarReturnTarget | null;
       readonly index: number;
     }>,
   ) {
@@ -716,7 +716,7 @@ export class NavigationEngine {
     const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
     const priorFailed = held ? this.heldFindingDraft.getAuthorization()?.failed ?? [] : [];
     const effective = (field: 'column_flow' | 'prune_neighbors' | 'questions'): unknown =>
-      input[field] !== undefined ? input[field] : (held && !priorFailed.includes(field) ? held[field] : undefined);
+      input[field] != null ? input[field] : (held && !priorFailed.includes(field) ? held[field] : undefined);
 
     // Only the entries that pass the served schema (surplus keys aside) are checked.
     const passing = <T>(raw: unknown, schema: ZodType<T>) =>
@@ -1874,7 +1874,8 @@ export class NavigationEngine {
     const requestedColumns = analysisMode === 'ct' ? params.targetColumns : undefined;
     let targetColumns: string[] = [];
     if (requestedColumns?.length) {
-      if (originNode.type !== 'table' && originNode.type !== 'view') {
+      const declaredNames = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined)?.map(column => column.name) ?? [];
+      if (declaredNames.length === 0 && originNode.type !== 'table' && originNode.type !== 'view') {
         return startFault(REJECTION_CODES.ctOriginType, 'origin');
       }
       const nodeRefs = this.nodeRefColumnTargets(requestedColumns);
@@ -1882,7 +1883,6 @@ export class NavigationEngine {
         this.log('debug', `[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
         return startFault(REJECTION_CODES.targetColumnsNameObjects, 'targetColumns');
       }
-      const declaredNames = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined)?.map(column => column.name) ?? [];
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, requestedColumns);
       const explicitlyForeign = this.explicitlyForeignColumns(originNode, requestedColumns, declaredNames);
       if (declaredNames.length === 0 || resolved.length === 0 || unmatched.length > 0 || explicitlyForeign.length > 0) {
@@ -2305,7 +2305,7 @@ export class NavigationEngine {
    * Round and starting-column limits are checked only at admission (proposal, scope change);
    * nothing here stops or defers a route for scope size once the run is approved.
    */
-  public submitFindings(params: HopSubmission): SubmitResult {
+  public submitFindings(submission: Partial<HopSubmission>): SubmitResult {
     if (this._status === 'complete') {
       return makeRejection({ fault: { code: REJECTION_CODES.explorationComplete }, detail: { next_action: 'present_result' } });
     }
@@ -2313,7 +2313,7 @@ export class NavigationEngine {
       return makeRejection({ fault: { code: REJECTION_CODES.invalidStatus }, detail: { current_status: this._status } });
     }
 
-    const merged = this.applyHeldContent(params);
+    const merged = this.applyHeldContent(submission);
     const shape = validateHopSubmissionShape(merged, this.currentAnalysisMode, this.classification,
       this.heldFindingFocus !== this.currentFocusNodeId);
     if (!shape.ok) {
@@ -2321,7 +2321,7 @@ export class NavigationEngine {
       if (routes.length === 0) return shape.error;
       return combineToolRejections([shape.error, buildRouteValidationRejection(routes)]);
     }
-    params = shape.data;
+    const params = shape.data;
     // Independent faults collect into one rejection; a caller fault leaves routes unchecked.
     const classViolation = validateSectionsAgainstClassification(params.sections, this.classification);
     const sectionFaults = classViolation ? [classViolation] : [];
