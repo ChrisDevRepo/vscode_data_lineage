@@ -4,6 +4,7 @@ import { Logger, OUTPUT_POINTER } from './utils/log';
 import { notifyErrorOnce } from './utils/notifications';
 import { getUri } from './utils/getUri';
 import { getNonce } from './utils/getNonce';
+import type { ProjectStore } from './engine/projectStore';
 import { createBridgeHost, type BridgeHost } from './bridge/host';
 import { logRejectedFrame, postToWebview } from './bridge/host';
 import { createMessageHandlers, PROJECT_STORE_KEY, type ReportDocumentRef } from './bridge/messageHandlers';
@@ -40,8 +41,8 @@ export function openPanel(
   title: string,
   getSession: () => AiSession,
   outputChannel: vscode.LogOutputChannel,
-  loadProjectStore: (context: vscode.ExtensionContext) => any,
-  saveProjectStore: (context: vscode.ExtensionContext, store: any) => Promise<void>,
+  loadProjectStore: (context: vscode.ExtensionContext) => ProjectStore,
+  saveProjectStore: (context: vscode.ExtensionContext, store: ProjectStore) => Promise<void>,
   migrateFromWorkspaceState: (context: vscode.ExtensionContext) => Promise<void>,
   loadDemo = false,
   replace = false,

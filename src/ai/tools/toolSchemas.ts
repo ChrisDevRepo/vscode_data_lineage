@@ -40,8 +40,8 @@ const SCOPE_NOTES_DESCRIPTION =
   'Constraints the user stated that no filter field expresses (e.g. "ignore filter criteria"), one short note '
   + `each in the user's terms, at most ${SCOPE_NOTES_MAX}; echoed at the approval gate and carried to every hop.`;
 
-/** Canonical answer-lens values shared by the tool schemas. @internal */
-export const ClassificationValueSchema = z.enum(['business', 'technical', 'both']);
+/** Canonical answer-lens values shared by the tool schemas. */
+const ClassificationValueSchema = z.enum(['business', 'technical', 'both']);
 const CLASSIFICATION_DESCRIPTION =
   'Answer lens: default to "business" for business meaning, purpose, impact, rules, '
   + 'or unspecified or ambiguous intent (a bare /trace or source/consumer lineage request without technical metrics is "business"). '

@@ -1,11 +1,10 @@
 /**
- * The one provider kind: an OpenAI-compatible endpoint, spoken to by `@langchain/openai`'s standard
- * `ChatOpenAI` client over Chat Completions or Responses. Azure is a `/openai/v1/` base URL and
- * Anthropic its `/v1/` chat-completions URL; nothing here branches on a vendor. The client uses
- * the host's `globalThis.fetch` (VS Code patches it for proxy support; the plain client wraps it
- * with `validatedFetch` to reject non-JSON bodies), so no agent is injected; the retry is the SDK's and
- * no request timeout is set (see `createChatModel`). The key reaches only the client's
- * `Authorization` header.
+ * The generic OpenAI-compatible lane: a user-entered endpoint spoken to by `@langchain/openai`'s
+ * standard `ChatOpenAI` client over Chat Completions or Responses (`namedProviders.ts` owns Azure,
+ * OpenAI and Anthropic). The client uses the host's `globalThis.fetch` (VS Code patches it for
+ * proxy support; the plain client wraps it with `validatedFetch` to reject non-JSON bodies), so no
+ * agent is injected; the retry is the SDK's and no request timeout is set (see `createChatModel`).
+ * The key reaches only the client's `Authorization` header.
  */
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
@@ -21,15 +20,11 @@ import {
 } from '../model/providerModelPort';
 import { ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
+import { parseJson } from '../support/inputNormalization';
 
 /** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
 function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = undefined;
-  }
+  const body = parseJson(text);
   // The provider's own error envelope: the message the streamed path takes from the SDK's error.
   if (isRecord(body) && isRecord(body.error)) return toPortError(new Error(typeof body.error.message === 'string' ? body.error.message : ''), undefined);
   const completed = isRecord(body) && (apiType === 'responses'
@@ -101,7 +96,7 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     zdrEnabled: responses && entry.requestBody?.store === false,
     streaming,
     // The Responses wire carries the output cap and a non-strict tool schema.
-    ...(entry.apiType === 'responses' ? { supportsStrictToolCalling: false } : {}),
+    ...(responses ? { supportsStrictToolCalling: false } : {}),
     maxTokens: entry.maxOutputTokens,
     modelKwargs: requestBody,
   });
@@ -176,7 +171,7 @@ function projectMessages(
 function isContentFilter(metadata: Record<string, unknown> | undefined): boolean {
   const incomplete = metadata?.incomplete_details;
   return metadata?.finish_reason === 'content_filter'
-    || (typeof incomplete === 'object' && incomplete !== null && (incomplete as { reason?: unknown }).reason === 'content_filter');
+    || (isRecord(incomplete) && incomplete.reason === 'content_filter');
 }
 
 /**

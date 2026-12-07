@@ -14,6 +14,7 @@ import { cancelledError, ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../model/providerModelPort';
 import { MIN_OFFERED_WINDOW_TOKENS } from '../support/tokenBudget';
+import { parseJson } from '../support/inputNormalization';
 import { LIVE_MODEL_ID_PREFIX } from './modelEntries';
 import type { Logger } from '../../utils/log';
 
@@ -155,12 +156,7 @@ function toVscodeMessage(message: BaseMessage): vscode.LanguageModelChatMessage 
 /** Token usage from the UTF-8 JSON data part VS Code's built-in providers stream (OpenAI names); undefined if bad. */
 function parseUsageData(data: unknown): UsageMetadata | undefined {
   if (!(data instanceof Uint8Array)) return undefined;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(new TextDecoder().decode(data));
-  } catch {
-    return undefined;
-  }
+  const raw = parseJson(new TextDecoder().decode(data));
   if (!isRecord(raw)) return undefined;
   const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
   const nested = (key: string, field: string): number | undefined => (isRecord(raw[key]) ? count(raw[key][field]) : undefined);

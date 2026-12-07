@@ -130,7 +130,6 @@ const levelName = (id: string): string => id.charAt(0).toUpperCase() + id.slice(
  * and input capacity in brackets; a name too long for the picker is cut with an ellipsis and
  * keeps its full text in the title. With no model configured, the notice and the Add
  * model button instead.
- * @internal
  */
 export function ComposerControls() {
   const { state, actions } = useChatContext();

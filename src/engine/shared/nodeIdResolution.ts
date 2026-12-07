@@ -26,11 +26,7 @@ export function resolveModelNodeId(raw: string, nodeMap: Map<string, unknown>, i
     return nodeMap.has(canonical) ? canonical : null;
   }
 
-  const candidates = new Set<string>([input, input.toLowerCase()]);
-  try {
-    candidates.add(normalizeName(input));
-  } catch {
-  }
+  const candidates = new Set<string>([input, input.toLowerCase(), normalizeName(input)]);
 
   for (const candidate of candidates) {
     if (nodeMap.has(candidate)) return candidate;

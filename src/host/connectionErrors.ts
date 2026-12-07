@@ -256,8 +256,7 @@ export function reportConnectionError(
     try {
       await chosen.run();
     } catch (actionErr) {
-      logger.error('Connection action failed', chosen.id);
-      logger.debug(`Connection action error: ${redactSecrets(errorMessage(actionErr))}`);
+      logger.error('Connection action failed', actionErr);
     }
   })();
   return { message, actions, answered };

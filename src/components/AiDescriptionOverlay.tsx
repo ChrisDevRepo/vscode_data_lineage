@@ -18,10 +18,8 @@ export type AiDockPosition = 'right' | 'left' | 'bottom';
  * leave the padding to the panel and the graph to overlap it.
  */
 export function panelBorderBox(entry: ResizeObserverEntry): { width: number; height: number } {
-  const box = entry.borderBoxSize?.[0];
-  if (box) return { width: Math.round(box.inlineSize), height: Math.round(box.blockSize) };
-  const rect = entry.target.getBoundingClientRect();
-  return { width: Math.round(rect.width), height: Math.round(rect.height) };
+  const box = entry.borderBoxSize[0];
+  return { width: Math.round(box.inlineSize), height: Math.round(box.blockSize) };
 }
 
 /**

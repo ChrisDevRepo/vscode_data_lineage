@@ -17,6 +17,7 @@ import type { SessionPhase, PendingGate } from '../session/sessionPhase';
 import { ClassificationSchema, type ClassificationValue } from '../session/classification';
 import { RepairDraftStore } from '../support/repairDraftStore';
 import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { parseJson } from '../support/inputNormalization';
 import { sanitizeForLog, trunc } from '../../utils/log';
 import type { PresentResultInput, PresentResultRepairAuthorization } from '../tools/presentResult';
 import type { LmStage } from '../tools/toolPolicy';
@@ -421,7 +422,8 @@ export class AiSession {
     observations: readonly DiscoveryEvidenceObservation[] = [],
   ): void {
     const readObservation = observations.some((observation) => {
-      try { return !readToolError(JSON.parse(observation.result)); } catch { return false; }
+      const parsed = parseJson(observation.result);
+      return parsed !== undefined && !readToolError(parsed);
     });
     const scope = readObservation && this.discoveryScopeArtifact?.roundId === this.currentRoundId ? this.discoveryScopeArtifact : null;
     const walk = scope && scope.nodeIds.length >= 2
@@ -502,10 +504,8 @@ export class AiSession {
         debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=missing_tool_name`);
         continue;
       }
-      let result: unknown;
-      try {
-        result = JSON.parse(observation.result);
-      } catch {
+      const result = parseJson(observation.result);
+      if (result === undefined) {
         debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=unparseable`);
         continue;
       }

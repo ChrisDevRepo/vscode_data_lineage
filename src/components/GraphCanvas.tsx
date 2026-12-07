@@ -2223,7 +2223,7 @@ export function GraphCanvas({
                         onGrowLevel={onAddTraceNeighbors ?? (() => {})}
                         onShrinkLevel={onShrinkTraceLevel ?? (() => {})}
                         growableNodeIds={growableTraceNodeIds}
-                        canGrow={canEditTraceScope}
+                        levelEditsEnabled={canEditTraceScope}
                       />
                     ) : null}
                   </Panel>

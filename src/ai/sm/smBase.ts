@@ -290,8 +290,6 @@ export class NavigationEngine {
   protected currentFocusTaskIds: string[] = [];
   /** Total number of hops executed. */
   protected hopCount = 0;
-  /** Hops with committed findings; {@link hopCount} also counts a dispatched, unsubmitted focus. */
-  private committedHops = 0;
   /** Why the engine entered `error` on a live invariant failure, phrased for the user. */
   private _errorReason: string | null = null;
   /** Count of bodied (view/proc/function) nodes in scope — maintained incrementally. */
@@ -540,7 +538,7 @@ export class NavigationEngine {
   }
 
   /** What the held finding of the current focus restores on a retry, read only; `null` if none. */
-  public get heldSubmission(): HeldSubmissionParts | null {
+  private get heldSubmission(): HeldSubmissionParts | null {
     return this.heldFindingFocus === null ? null : this.heldPartsOfCurrentFocus();
   }
 
@@ -1064,14 +1062,6 @@ export class NavigationEngine {
     return this.memory.getResult().detail_slots;
   }
 
-  /**
-   * Cumulative char count of detail and summary text written across all hops; mirrors
-   * {@link DiagnosticsSnapshot.archiveChars} outside the per-hop envelope.
-   */
-  public getArchiveChars(): number {
-    return this.archiveChars;
-  }
-
   public get status(): SmStatus {
     return this._status;
   }
@@ -1079,11 +1069,6 @@ export class NavigationEngine {
   /** User-facing reason for an `error` status from a live engine invariant; `null` otherwise. */
   public get errorReason(): string | null {
     return this._status === 'error' ? this._errorReason : null;
-  }
-
-  /** Hops whose findings this engine committed, excluding a dispatched focus awaiting findings. */
-  public get submittedHopCount(): number {
-    return this.committedHops;
   }
 
   public get columnAspect(): ColumnAspect | null {
@@ -1511,7 +1496,7 @@ export class NavigationEngine {
   }
 
   /** Mission brief captured at {@link init}. */
-  public get currentMissionBrief(): string | null {
+  private get currentMissionBrief(): string | null {
     return this.initSnapshot?.mission_brief ?? null;
   }
 
@@ -2644,7 +2629,6 @@ export class NavigationEngine {
       stagedColumnFlowEntries, unaccountedColumns,
     } = staged;
     let lineageQuestionsByNode: Map<string, string[]> | undefined;
-    this.committedHops++;
     this.lastRoutedNew = 0;
     this.lastRoutedRejected = 0;
     this.lastRoutedDeferred = 0;
@@ -2808,7 +2792,7 @@ export class NavigationEngine {
    *
    * @returns The total character count.
    */
-  public estimateScopeDdlChars(): number {
+  private estimateScopeDdlChars(): number {
     let total = 0;
     for (const nid of this.scopeNodeIds) {
       const ddl = getNodeDdl(nid, this.nodeMap, this.store ?? undefined);

@@ -62,7 +62,7 @@ export interface TraceTreePanelProps {
   /** Nodes eligible under the outer filters, or undefined when those filters are bypassed. */
   growableNodeIds?: ReadonlySet<string>;
   /** Whether the current trace mode allows level edits. */
-  canGrow: boolean;
+  levelEditsEnabled: boolean;
 }
 
 type RowKind = 'side' | 'level' | 'leaf';
@@ -368,7 +368,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
   onGrowLevel,
   onShrinkLevel,
   growableNodeIds,
-  canGrow,
+  levelEditsEnabled,
 }: TraceTreePanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const treeRef = useRef<TreeApi<PanelRow> | undefined>(undefined);
@@ -453,9 +453,9 @@ export const TraceTreePanel = memo(function TraceTreePanel({
       onGrowLevel,
       onShrinkLevel,
       growableNodeIds,
-      levelEditsEnabled: canGrow,
+      levelEditsEnabled,
     }),
-    [checkedIds, toggleCheck, onStageIds, onGrowLevel, onShrinkLevel, growableNodeIds, canGrow],
+    [checkedIds, toggleCheck, onStageIds, onGrowLevel, onShrinkLevel, growableNodeIds, levelEditsEnabled],
   );
 
   useEffect(() => {

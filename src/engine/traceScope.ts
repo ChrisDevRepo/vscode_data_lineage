@@ -196,30 +196,19 @@ export function canPruneTraceNode(
   sides: ReadonlyArray<RemovalSide>,
   requested: ReadonlySet<string> = new Set([candidateNodeId]),
 ): TracePruneCheck {
-  return checkTraceRemoval(graph, originNodeId, visibleNodeIds, candidateNodeId, sides, requested);
-}
-
-function checkTraceRemoval(
-  graph: Graph,
-  originNodeId: string | null,
-  visibleNodeIds: ReadonlySet<string>,
-  candidateNodeId: string,
-  sides: ReadonlyArray<RemovalSide>,
-  removed: ReadonlySet<string>,
-): TracePruneCheck {
   if (!originNodeId || candidateNodeId === originNodeId) return { safe: false, reason: 'origin' };
   if (!visibleNodeIds.has(candidateNodeId) || !graph.hasNode(candidateNodeId)) return { safe: false, reason: 'not-visible' };
   if (!visibleNodeIds.has(originNodeId) || !graph.hasNode(originNodeId)) return { safe: false, reason: 'origin' };
   const analysis = analyzeRemoval(graph, {
     originId: originNodeId, scope: visibleNodeIds, removedBefore: new Set(),
-    removedAfter: removed, currentNodeId: candidateNodeId, visited: new Set(), sides,
+    removedAfter: requested, currentNodeId: candidateNodeId, visited: new Set(), sides,
   });
   if (analysis.rejection) return { safe: false, reason: analysis.rejection === 'origin' ? 'origin' : 'not-visible' };
-  const leaving = new Set([...removed, ...analysis.cutIds]);
+  const leaving = new Set([...requested, ...analysis.cutIds]);
   const linkedBefore = bfsReachable(graph, originNodeId, new Set(), undefined, visibleNodeIds);
   const linkedAfter = bfsReachable(graph, originNodeId, leaving, undefined, visibleNodeIds);
   const stranded = [...linkedBefore].filter(id => !leaving.has(id) && !linkedAfter.has(id));
-  const arm = [...removed].filter(id => id !== candidateNodeId);
+  const arm = [...requested].filter(id => id !== candidateNodeId);
   return { safe: true, cutNodeIds: [...arm, ...analysis.cutIds, ...stranded] };
 }
 
@@ -292,7 +281,7 @@ export function traceSidePruneChoices(
     const arm = new Set([...walk(neighborId, reverseLeg(leg), beforeClicked)]
       .filter(id => support.has(id) && !protectedNodes.has(id)));
     const check = arm.size > 1
-      ? checkTraceRemoval(graph, originNodeId, visibleNodeIds, neighborId, sides, arm)
+      ? canPruneTraceNode(graph, originNodeId, visibleNodeIds, neighborId, sides, arm)
       : neighborCheck;
     choices.set(neighborId, check);
   }

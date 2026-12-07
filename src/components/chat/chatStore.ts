@@ -1,8 +1,6 @@
-import type { ChatToExtensionMsg, ChatToWebviewMsg } from '../../engine/shared/chatContract';
+import type { ChatToExtensionMsg, ChatToWebviewMsg, TurnEvent } from '../../engine/shared/chatContract';
 
 type HostMessage<T extends ChatToWebviewMsg['type']> = Extract<ChatToWebviewMsg, { type: T }>;
-/** @internal */
-export type TurnEvent = HostMessage<'chat.event'>['event'];
 type ChatModelOption = HostMessage<'chat.state'>['models'][number];
 type ChatFollowup = HostMessage<'chat.state'>['followups'][number];
 type ChatHistoryMessage = HostMessage<'chat.history'>['messages'][number];

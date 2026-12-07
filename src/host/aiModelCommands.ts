@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 import { modelUserMessage } from '../ai/model/modelPort';
 import {
   apiKeySecretName, baseUrlFault, isNamedEntry, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseAiProviderMode, parseModelEntries, providerLabel, signInAccountOf,
-  type ModelEntry, type NamedModelEntry, type NamedProviderId,
+  type AiProviderMode, type ModelEntry, type NamedModelEntry, type NamedProviderId,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
 import { NAMED_PROVIDERS, type Credential, type ListedModel } from '../ai/providers/namedProviders';
@@ -41,8 +41,7 @@ const { askInput, askPick } = wizardPrompts(WIZARD_TITLE);
 const TEST_PROMPT = 'Reply with the single word OK.';
 
 /** The provider a new entry is for; `openai-compatible` is the generic lane. */
-type NamedLane = NamedProviderId;
-type Lane = NamedLane | 'openai-compatible';
+type Lane = NamedProviderId | 'openai-compatible';
 
 const LANES: readonly (vscode.QuickPickItem & { lane: Lane })[] = [
   ...NAMED_PROVIDER_IDS.map((lane) => ({
@@ -81,6 +80,11 @@ interface WizardState {
 
 const AI_CONFIG_SECTION = 'dataLineageViz.ai';
 const MODELS_SETTING = 'models';
+
+/** The configured `dataLineageViz.ai.provider` lane. */
+export function readAiProviderMode(): AiProviderMode {
+  return parseAiProviderMode(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get('provider'));
+}
 
 /** A readable entry id from the display name, made unique among the ids already in the list. */
 function newEntryId(name: string, taken: readonly unknown[]): string {
@@ -155,7 +159,7 @@ function azureEndpointFault(value: string): string | undefined {
 }
 
 /** The limits LangChain's profile knows for a named provider's model; absent when it knows none. */
-function profileLimits(lane: NamedLane, model: string, url: string): Pick<ListedModel, 'maxInputTokens' | 'maxOutputTokens'> {
+function profileLimits(lane: NamedProviderId, model: string, url: string): Pick<ListedModel, 'maxInputTokens' | 'maxOutputTokens'> {
   // The placeholder limits and key only build the chat object whose `profile` is read; nothing
   // is sent.
   const draft: NamedModelEntry = { id: 'profile', name: 'profile', provider: lane, model, ...(url ? { url } : {}), maxInputTokens: 1, maxOutputTokens: 1 };
@@ -202,7 +206,7 @@ async function loadListing(state: WizardState, signIn: ModelSignIn, logger: Logg
  * @returns The saved entry id, or `undefined` when the user cancelled.
  */
 async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, existing?: ModelEntry): Promise<string | undefined> {
-  const providerMode = parseAiProviderMode(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get('provider'));
+  const providerMode = readAiProviderMode();
   if (existing === undefined && providerMode === 'vscode-lm') {
     void vscode.window.showInformationMessage('Model entries are only used when dataLineageViz.ai.provider is set to "api-key". In "vscode-lm" mode VS Code provides the models.');
     return undefined;
@@ -471,7 +475,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
     }),
 
     vscode.commands.registerCommand(UPDATE_AI_MODEL_KEY_COMMAND, async (arg?: unknown): Promise<boolean> => {
-      const mode = parseAiProviderMode(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get('provider'));
+      const mode = readAiProviderMode();
       if (mode === 'vscode-lm') {
         void vscode.window.showInformationMessage('API keys are only used when dataLineageViz.ai.provider is set to "api-key".');
         return false;
@@ -502,7 +506,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
     }),
 
     vscode.commands.registerCommand(MANAGE_AI_MODELS_COMMAND, async (): Promise<void> => {
-      const mode = parseAiProviderMode(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get('provider'));
+      const mode = readAiProviderMode();
       const commands = [
         ...(mode === 'vscode-lm' ? [] : [{ label: 'Add AI Model', command: ADD_AI_MODEL_COMMAND }]),
         { label: 'Edit AI Model', command: EDIT_AI_MODEL_COMMAND },

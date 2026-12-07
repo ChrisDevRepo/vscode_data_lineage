@@ -235,7 +235,7 @@ export function apiKeySecretName(entryId: string): string {
  * valid ones.
  */
 function entrySchema(item: unknown): typeof OpenAiEntrySchema | typeof NamedEntrySchema {
-  const provider = (item as { provider?: unknown } | null)?.provider;
+  const provider = (isRecord(item) ? item.provider : undefined);
   return provider === undefined || provider === 'openai-compatible' ? OpenAiEntrySchema : NamedEntrySchema;
 }
 
@@ -246,7 +246,7 @@ export function parseModelEntries(raw: unknown): ModelEntryRead {
   const entries: ModelEntry[] = [];
   const invalid: InvalidModelEntry[] = [];
   raw.forEach((item: unknown, index) => {
-    const idValue = (item as { id?: unknown } | null)?.id;
+    const idValue = (isRecord(item) ? item.id : undefined);
     const name = typeof idValue === 'string' && idValue ? idValue : `entry ${index + 1}`;
     const parsed = entrySchema(item).safeParse(item);
     if (!parsed.success) {

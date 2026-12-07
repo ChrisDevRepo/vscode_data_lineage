@@ -4,7 +4,7 @@ import { getSession } from './ai/session/session';
 import { registerCommands } from './commands';
 import { openPanel, getActivePanel, PROJECT_STORE_KEY, buildDebugDump } from './panelProvider';
 import { ChatController } from './bridge/chatHandlers';
-import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND } from './host/aiModelCommands';
+import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './host/aiModelCommands';
 import { postToWebview } from './bridge/host';
 import type { ChatToExtensionMsg } from './engine/shared/chatContract';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from './utils/log';
@@ -14,7 +14,6 @@ import { type AiOutputSections, type AiOutputTemplates, type AiOutputTemplateSet
 import { buildAiToolRegistry } from './ai/tools/toolProvider';
 import { readStoredRun } from './ai/session/runStore';
 import { LineageRuntime } from './ai/runtime/lineageRuntime';
-import { parseAiProviderMode } from './ai/providers/modelEntries';
 import { findLmModel, loadLmCatalog, onLmModelsChanged, type LmModelInfo } from './ai/providers/vscodeLmTransport';
 import { AiTraceWriter } from './ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './utils/migration';
@@ -118,9 +117,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   const reloadLmCatalog = (): void => {
     if (!chat) return;
     const load = ++lmLoads;
-    const cfg = vscode.workspace.getConfiguration('dataLineageViz.ai');
-    const provider = parseAiProviderMode(cfg.get('provider'));
-    if (provider === 'api-key') {
+    if (readAiProviderMode() === 'api-key') {
       lmCatalog = [];
       chat.refresh();
       return;
@@ -154,7 +151,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         modelSources: () => {
           const cfg = vscode.workspace.getConfiguration('dataLineageViz.ai');
           return {
-            provider: parseAiProviderMode(cfg.get('provider')),
+            provider: readAiProviderMode(),
             models: cfg.get('models'),
             secrets: context.secrets,
             lmModel: (id) => findLmModel(lmCatalog, id),
