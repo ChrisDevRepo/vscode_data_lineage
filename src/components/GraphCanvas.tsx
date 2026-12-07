@@ -311,12 +311,6 @@ export function applyPendingViewport(
   return true;
 }
 
-/** Zoom below which AI notes are hidden once they are showing. */
-const NOTES_ZOOM_OUT = 0.18;
-
-/** Zoom above which AI notes are shown once they are hidden. */
-const NOTES_ZOOM_IN = 0.28;
-
 /** Arrow-head width and height, in px, of a column-view edge. */
 const COLUMN_EDGE_MARKER_SIZE = 14;
 
@@ -1347,7 +1341,6 @@ export function GraphCanvas({
     shownTraceMode, trace.tracedNodeIds]);
   // onNodeClickRef is intentionally excluded from the deps: the effect reads it at run time.
 
-  const [notesVisible, setNotesVisible] = useState(true);
   const [hoveredColumn, setHoveredColumn] = useState<{ nodeId: string; column: string } | null>(null);
   const [pinnedColumn, setPinnedColumn] = useState<{ nodeId: string; column: string } | null>(null);
   const [columnPositions, setColumnPositions] = useState<Record<string, { x: number; y: number }>>({});
@@ -1465,18 +1458,7 @@ export function GraphCanvas({
   const onCameraChangeRef = useRef(onCameraChange);
   onCameraChangeRef.current = onCameraChange;
 
-  /**
-   * Shows or hides AI notes as the canvas crosses the legibility zoom. The band is wider than one
-   * threshold, since `notesVisible` feeds every node's decoration and a gesture resting on one zoom
-   * value would rebuild the node set on each crossing. Off below {@link NOTES_ZOOM_OUT}, on above
-   * {@link NOTES_ZOOM_IN}.
-   */
   const handleViewportChange = useCallback((vp: { x: number; y: number; zoom: number }) => {
-    setNotesVisible(prev => {
-      if (prev && vp.zoom < NOTES_ZOOM_OUT) return false;
-      if (!prev && vp.zoom > NOTES_ZOOM_IN) return true;
-      return prev;
-    });
     onCameraChangeRef.current?.(vp);
   }, []);
 
@@ -1671,7 +1653,6 @@ export function GraphCanvas({
       level1Neighbors,
       traceMode: trace.mode,
       traceSelectedNodeId: trace.selectedNodeId,
-      notesVisible,
       traceControlsByNode,
       aiHighlightMap,
       aiBadgeMap,
@@ -1698,7 +1679,7 @@ export function GraphCanvas({
       });
     }
     return byNode;
-  }, [columnTraceView, notesVisible, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
+  }, [columnTraceView, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
 
   const displayNodes = useMemo((): FlowNode[] => {
     if (columnViewActive && columnTraceView) {
@@ -1711,7 +1692,6 @@ export function GraphCanvas({
       litOverride: activeRoute?.nodeIds ?? (isFocusPaths ? trace.tracedNodeIds : undefined),
       traceMode: trace.mode,
       traceSelectedNodeId: trace.selectedNodeId,
-      notesVisible,
       traceControlsByNode,
       aiHighlightMap,
       aiBadgeMap,
@@ -1719,7 +1699,7 @@ export function GraphCanvas({
       onExpandSchema: onExpandExpandedSchemaViewSchema,
       onMakeSchemaCenter: onCenterExpandedSchemaViewSchema,
     }, nodeDecorationCache.current);
-  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, notesVisible, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, columnNodeData, columnPositions]);
+  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, columnNodeData, columnPositions]);
 
   const displayEdges = useMemo(() => {
     if (columnViewActive && columnTraceView) {
