@@ -224,27 +224,21 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
     wire: { lane: 'api-key', ...(level ? { reasoningEffort: level } : {}), maxOutputTokens: entry.maxOutputTokens },
-    request(messages, tools, toolChoice, { streamed, structured }) {
-      const chat = streamed ? models.streamed : models.plain;
-      const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
-      // Chat Completions has no forced form every compatible endpoint accepts, so forced requests
-      // go as `auto` and graph feedback handles a turn without a call. Responses sends its
-      // `allowed_tools` form only when the entry sets `forcedToolChoice`.
-      const sentChoice = forced && (entry.apiType === 'chat-completions' || !entry.forcedToolChoice)
-        ? 'auto'
-        : wireToolChoice(toolChoice, tools);
+    // The description is served once, as the function description; the parameters are the
+    // schema alone.
+    structuredSchema: 'function',
+    request(messages, tools, toolChoice, { streamed, forced }) {
       const request = projectMessages(messages, entry);
-      const model = structured
-        ? chat.withStructuredOutput(
-          { name: structured.name, description: structured.description, parameters: structured.schema },
-          { name: structured.name, method: 'functionCalling', includeRaw: true },
-        )
-        : tools.length > 0 ? chat.bindTools([...tools], { tool_choice: sentChoice }) : chat;
       return {
-        model,
+        model: streamed ? models.streamed : models.plain,
         messages: request.messages,
+        // Chat Completions has no forced form every compatible endpoint accepts, so forced requests
+        // go as `auto` and graph feedback handles a turn without a call. Responses sends its
+        // `allowed_tools` form only when the entry sets `forcedToolChoice`.
+        toolChoice: forced && (entry.apiType === 'chat-completions' || !entry.forcedToolChoice)
+          ? 'auto'
+          : wireToolChoice(toolChoice, tools),
         options: {
-          ...(structured ? { tool_choice: sentChoice } : {}),
           ...(verbosity ? { verbosity } : {}),
           ...(request.previousResponseId ? { previous_response_id: request.previousResponseId } : {}),
         },

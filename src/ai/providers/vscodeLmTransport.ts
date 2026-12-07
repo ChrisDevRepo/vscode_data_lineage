@@ -312,14 +312,12 @@ export function createVscodeLmChat(model: vscode.LanguageModelChat): ProviderCha
     id: `provider:${selectionId}`,
     identity: { id: selectionId, name, vendor, ...(isCopilotAuto(model) ? COPILOT_AUTO_ROUTING : { family, version }) },
     wire: { lane: 'vscode-lm' },
-    request: (messages, tools, _toolChoice, { structured }) => ({
-      model: structured
-        ? chat.withStructuredOutput({ ...structured.schema, description: structured.description }, { name: structured.name, method: 'functionCalling', includeRaw: true })
-        : tools.length > 0 ? chat.bindTools([...tools], { tool_choice: 'auto' }) : chat,
+    request: (messages) => ({
+      model: chat,
       messages: isCopilotAuto(model) && ToolMessage.isInstance(messages.at(-1))
         ? [...messages, new HumanMessage(COPILOT_AUTO_ROUTING_TEXT)]
         : [...messages],
-      ...(structured ? { options: { tool_choice: 'auto' } } : {}),
+      toolChoice: 'auto',
     }),
   };
 }

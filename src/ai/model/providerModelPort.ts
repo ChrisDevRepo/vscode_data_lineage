@@ -74,31 +74,51 @@ type ProviderReply = BaseMessage | { readonly raw: BaseMessage; readonly parsed?
  */
 export type StructuredMethod = 'functionCalling' | 'jsonSchema';
 
-/** One generation as its provider takes it. */
+/** A chat model as the port calls it: a reply as one stream or one plain request/response. */
+interface ProviderRunnable {
+  stream(messages: BaseMessage[], options?: Record<string, unknown>): Promise<AsyncIterable<ProviderReply>>;
+  invoke(messages: BaseMessage[], options?: Record<string, unknown>): Promise<ProviderReply>;
+}
+
+/** A provider's chat model and its two public ways to offer tools and a structured result. */
+interface ProviderChatModel extends ProviderRunnable {
+  bindTools(tools: ChatTool[]): ProviderRunnable;
+  withStructuredOutput(
+    schema: Record<string, unknown>,
+    config: { name: string; method: StructuredMethod; includeRaw: true },
+  ): ProviderRunnable;
+}
+
+/** One generation as its provider takes it; the port binds the tools or the structured result. */
 interface ProviderRequest {
-  /** The chat model, tools bound. */
-  readonly model: {
-    stream(messages: BaseMessage[], options?: Record<string, unknown>): Promise<AsyncIterable<ProviderReply>>;
-    invoke(messages: BaseMessage[], options?: Record<string, unknown>): Promise<ProviderReply>;
-  };
+  readonly model: ProviderChatModel;
   /** The conversation as the provider sends it, system instruction first. */
   readonly messages: BaseMessage[];
   /** Call options of this generation beyond the port's own (`signal`, `callbacks`). */
   readonly options?: Record<string, unknown>;
+  /**
+   * The tool choice as the provider takes it; read when the port binds tools or a
+   * structured-output tool.
+   */
+  readonly toolChoice?: unknown;
 }
 
-/** The named output schema the chat model binds through LangChain. */
+/** The named output schema the port binds through LangChain's `withStructuredOutput`. */
 export interface ProviderStructuredOutput {
   readonly name: string;
-  /** The tool description, served once beside the name; the schema carries none. */
+  /** The tool description, in the form {@link ProviderChat.structuredSchema} names. */
   readonly description: string;
   readonly schema: Record<string, unknown>;
 }
 
-/** How a generation is requested: `streamed` when the user reads its text as it arrives; the rest is one plain request/response. */
+/**
+ * How a generation is requested: `streamed` when the user reads its text as it arrives (the rest is
+ * one plain request/response); `forced` when the model must call a tool or return the structured
+ * result.
+ */
 interface ProviderRequestMode {
   readonly streamed: boolean;
-  readonly structured?: ProviderStructuredOutput;
+  readonly forced: boolean;
 }
 
 /**
@@ -112,12 +132,18 @@ export interface ProviderChat {
   readonly identity: ModelIdentity;
   /** Lane, effort and output cap the `wire-request` record states beside the identity; absent where unknown. */
   readonly wire?: Pick<WireModelFacts, 'lane' | 'reasoningEffort' | 'maxOutputTokens'>;
-  /** How {@link request} asks for a structured result; absent for `functionCalling`. */
+  /** How the port asks for a structured result; absent for `functionCalling`. */
   readonly structuredMethod?: StructuredMethod;
   /**
-   * Maps a generation to the provider's request: the messages it takes and the model with `tools`
-   * bound. `toolChoice` is `'auto'`, `'any'` (a tool call is required), `'none'` or the one tool the
-   * model must call; absent when the request binds no tools.
+   * The schema form the class's `withStructuredOutput` takes: `function`, the OpenAI function
+   * `{ name, description, parameters }`; absent, the schema with the description at its root.
+   */
+  readonly structuredSchema?: 'function';
+  /**
+   * Maps a generation to the provider's request: the chat model, the messages it takes and the tool
+   * choice as the provider takes it. `toolChoice` is `'auto'`, `'any'` (a tool call is required),
+   * `'none'` or the one tool the model must call (the structured-output tool for a structured
+   * result); absent when the request binds no tools.
    */
   request(
     messages: readonly BaseMessage[],
@@ -430,27 +456,43 @@ export class ProviderModelPort implements ModelPort {
         sentMessages,
         tools,
         structured?.name ?? (tools.length > 0 || requiresTool ? toToolChoice(choice) : undefined),
-        { streamed: onTextDelta !== undefined, structured },
+        { streamed: onTextDelta !== undefined, forced: structured !== undefined || requiresTool },
       );
+      const method = this.chat.structuredMethod ?? 'functionCalling';
+      // The tool choice goes with every request that offers a tool; a `jsonSchema` result offers
+      // none.
+      const offersTool = structured ? method === 'functionCalling' : tools.length > 0;
+      const model = structured
+        ? request.model.withStructuredOutput(
+          this.chat.structuredSchema === 'function'
+            ? { name: structured.name, description: structured.description, parameters: structured.schema }
+            : { ...structured.schema, description: structured.description },
+          { name: structured.name, method, includeRaw: true },
+        )
+        : tools.length > 0 ? request.model.bindTools([...tools]) : request.model;
       const callOptions = {
         ...request.options,
+        ...(offersTool ? { tool_choice: request.toolChoice } : {}),
         signal,
         ...(emitWire ? { callbacks: [wireRequestCapture(emitWire, tools, structured !== undefined)] } : {}),
       };
       // Only text the user reads as it arrives is streamed. Any other call is one plain request, so
       // the SDK's retry covers a provider 5xx; once a stream has started a failure ends the call.
       const reply = onTextDelta
-        ? await request.model.stream(request.messages, callOptions)
-        : [await request.model.invoke(request.messages, callOptions)];
+        ? await model.stream(request.messages, callOptions)
+        : [await model.invoke(request.messages, callOptions)];
       let received = false;
       let parsed: unknown;
+      let completeCalls: ReturnType<typeof readReply>['calls'];
       for await (const value of reply) {
         if (signal?.aborted) throw cancelledError();
         if ('raw' in value) parsed = value.parsed;
-        const chunk = toReplyChunk(value);
+        const { chunk, calls } = readReply(value);
+        completeCalls = calls ?? completeCalls;
         received = true;
         // Joined before the check, so a chunk the check refuses still reaches the failure's usage line.
-        message = message.concat(chunk);
+        // A complete message is the whole reply: joining it would merge its calls that share an ID.
+        message = calls ? chunk : message.concat(chunk);
         this.chat.check?.(chunk);
         const delta = messageContentToText(chunk.content);
         if (delta) onTextDelta?.(delta);
@@ -459,11 +501,11 @@ export class ProviderModelPort implements ModelPort {
       if (!received) throw new ModelPortError('unsupported_response', NO_EVENT_STREAM);
       this.chat.finish?.(message);
       message.response_metadata = { ...message.response_metadata, [ENTRY_KEY]: this.identity.id };
-      // The chunks keep the provider's call order and every call. LangChain files a call apart from
-      // `tool_calls` when its text cannot be completed to JSON, and completes a cut text into
+      // Streamed chunks keep the provider's call order and every call. LangChain files a call apart
+      // from `tool_calls` when its text cannot be completed to JSON, and completes a cut text into
       // `tool_calls`; the chunks carry the text as streamed. A text that is no JSON stays that text,
       // and the receiving boundary rejects the call by its ID instead of the turn failing.
-      const toolCalls: Array<{ id?: string; name: string; args: unknown }> = (message.tool_call_chunks ?? []).map((chunk) => ({
+      const toolCalls = completeCalls ?? (message.tool_call_chunks ?? []).map((chunk) => ({
         id: chunk.id,
         name: chunk.name ?? '',
         args: parseStreamedArguments(chunk.args),
@@ -527,33 +569,26 @@ export class ProviderModelPort implements ModelPort {
 }
 
 /**
- * A reply as the chunk the port reads: a streamed chunk as it is, a complete message (a plain
- * request's reply, or the `raw` of a structured one) with its calls as the argument text the
- * provider sent, so one path reads the calls of both. LangChain files a call whose text is no
- * JSON apart from the others; the calls go back in the order the provider sent them, which the
+ * A reply as the chunk the port reads: a streamed chunk is joined; a complete message (a plain
+ * request's reply, or the `raw` of a structured one) is the whole reply and also gives its calls as
+ * LangChain parsed them: a call whose text is no JSON is
+ * filed apart and keeps that text. They go back in the order the provider sent them, which the
  * message keeps beside them (Chat Completions `additional_kwargs.tool_calls`, Responses
  * `response_metadata.output`).
  */
-function toReplyChunk(reply: ProviderReply): AIMessageChunk {
+function readReply(reply: ProviderReply): { readonly chunk: AIMessageChunk; readonly calls?: Array<{ id?: string; name: string; args: unknown }> } {
   const message = 'raw' in reply ? reply.raw : reply;
-  if (AIMessageChunk.isInstance(message)) return message;
-  const { content, tool_calls: calls = [], invalid_tool_calls: invalid = [], usage_metadata, response_metadata, additional_kwargs, id } = message as AIMessage;
+  if (AIMessageChunk.isInstance(message)) return { chunk: message };
+  const { content, tool_calls: valid = [], invalid_tool_calls: invalid = [], usage_metadata, response_metadata, additional_kwargs, id } = message as AIMessage;
   const sent = [additional_kwargs.tool_calls, response_metadata.output]
     .flatMap((items) => (Array.isArray(items) ? items : []))
     .flatMap((item: unknown) => (isRecord(item) ? [item.call_id ?? item.id] : []));
   const position = (call: { readonly id?: string }) => { const at = sent.indexOf(call.id); return at < 0 ? sent.length : at; };
-  const ordered = [
-    ...calls.map((call) => ({ id: call.id, name: call.name, args: JSON.stringify(call.args) })),
-    ...invalid.map((call) => ({ id: call.id, name: call.name, args: call.args })),
+  const calls = [
+    ...valid,
+    ...invalid.map((call) => ({ id: call.id, name: call.name ?? '', args: parseStreamedArguments(call.args) })),
   ].sort((first, second) => position(first) - position(second));
-  return new AIMessageChunk({
-    content,
-    tool_call_chunks: ordered.map((call, index) => ({ ...call, index, type: 'tool_call_chunk' as const })),
-    usage_metadata,
-    response_metadata,
-    additional_kwargs,
-    id,
-  });
+  return { chunk: new AIMessageChunk({ content, tool_calls: valid, usage_metadata, response_metadata, additional_kwargs, id }), calls };
 }
 
 /** The provider-reported token counts as the `[AI] usage` line states them. */

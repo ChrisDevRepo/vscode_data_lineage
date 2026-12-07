@@ -24,10 +24,8 @@ import {
   ProviderModelPort,
   providerErrorLine,
   toPortError,
-  type ChatTool,
   type ProviderChat,
   type ProviderModelPortOptions,
-  type StructuredMethod,
 } from '../model/providerModelPort';
 import { effortLevels, signInAccountOf, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { checkFinish, createChatOpenAi, ownProviderState } from './openAiTransport';
@@ -289,14 +287,6 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   },
 };
 
-type RequestModel = ReturnType<ProviderChat['request']>['model'];
-
-/** What `request` asks of the class: its two public ways to offer tools and a structured result. */
-interface Offering {
-  bindTools(tools: ChatTool[], options: { tool_choice: string }): RequestModel;
-  withStructuredOutput(schema: Record<string, unknown>, config: { name: string; method: StructuredMethod; includeRaw: true }): RequestModel;
-}
-
 /**
  * `entry` as a provider chat: the provider's own class, as is. `level` is the thinking level the
  * picker chose, else the entry's `effort`.
@@ -309,30 +299,18 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
   }
   const provider = NAMED_PROVIDERS[entry.provider];
   const chat: NamedChatModel = provider.create(entry, credential, effort);
-  const offering: Offering = chat;
   const chatgpt = isChatGptSignIn(entry);
-  const structuredMethod: StructuredMethod = provider.forcedToolChoice ? 'functionCalling' : 'jsonSchema';
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
-    structuredMethod,
-    request(messages: readonly BaseMessage[], tools, toolChoice, { structured }) {
+    structuredMethod: provider.forcedToolChoice ? 'functionCalling' : 'jsonSchema',
+    request: (messages: readonly BaseMessage[], _tools, toolChoice, { forced }) => ({
+      model: chat,
+      messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
       // A provider that refuses a forced tool call gets `auto`.
-      const forced = toolChoice !== undefined && toolChoice !== 'auto' && toolChoice !== 'none';
-      const choice = forced && !provider.forcedToolChoice ? 'auto' : toolChoice;
-      const model = structured
-        ? offering.withStructuredOutput(
-          { ...structured.schema, description: structured.description },
-          { name: structured.name, method: structuredMethod, includeRaw: true },
-        )
-        : tools.length > 0 && choice !== undefined ? offering.bindTools([...tools], { tool_choice: choice }) : chat;
-      return {
-        model,
-        messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
-        options: structured && structuredMethod === 'functionCalling' && choice !== undefined ? { tool_choice: choice } : {},
-      };
-    },
+      toolChoice: forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
+    }),
     check: (chunk) => checkFinish(chunk.response_metadata, 'refusal'),
     finish: chatgpt
       ? (message) => {
