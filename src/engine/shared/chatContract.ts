@@ -48,7 +48,6 @@ const TurnEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('terminal'),
     status: z.enum(['ok', 'error', 'cancelled']),
-    error: z.string().optional(),
   }),
 ]).readonly();
 
@@ -94,7 +93,7 @@ export type ChatFollowup = z.infer<typeof ChatFollowupSchema>;
 /** Composer state: the picker lists, the selection, whether a turn runs, and the follow-ups. */
 const ChatStateMsgSchema = z.object({
   type: z.literal('chat.state'),
-  provider: z.enum(['vscode-lm', 'api-key']).optional(),
+  provider: z.enum(['vscode-lm', 'api-key']),
   models: z.array(ChatModelSchema),
   selectedModelId: z.string(),
   busy: z.boolean(),

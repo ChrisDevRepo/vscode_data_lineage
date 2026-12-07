@@ -45,7 +45,7 @@ export type ChatAction =
   | { type: 'send'; text: string }
   | { type: 'clear-followups' }
   | { type: 'host-event'; turnId: string; event: TurnEvent; replacesAnalysis?: boolean }
-  | { type: 'host-state'; provider?: 'vscode-lm' | 'api-key'; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
+  | { type: 'host-state'; provider: 'vscode-lm' | 'api-key'; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
   | { type: 'host-history'; messages: ChatHistoryMessage[] }
   | { type: 'gate-decided'; turnId: string; gateId: string; decision: GateDecision };
 
@@ -92,13 +92,7 @@ function applyEvent(state: ChatState, turnId: string, event: TurnEvent, replaces
     case 'error':
       return updateTurn(state, turnId, parts => [...withoutStatus(parts), { type: 'error', message: event.message }]);
     case 'terminal': {
-      const settled = updateTurn(state, turnId, parts => {
-        const rest = withoutStatus(parts);
-        const { error } = event;
-        return error !== undefined && !rest.some(part => part.type === 'error' && part.message === error)
-          ? [...rest, { type: 'error', message: error }]
-          : rest;
-      });
+      const settled = updateTurn(state, turnId, withoutStatus);
       return settled.turnId === undefined || settled.turnId === turnId
         ? { ...settled, turnId: undefined }
         : settled;
@@ -126,7 +120,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'host-state':
       return {
         ...(action.acceptedFollowup === undefined ? state : appendUserMessage(state, action.acceptedFollowup)),
-        provider: action.provider ?? (action.selectedModelId.startsWith('lm:') ? 'vscode-lm' : state.provider),
+        provider: action.provider,
         models: action.models,
         selectedModelId: action.selectedModelId,
         turnId: action.turnId,

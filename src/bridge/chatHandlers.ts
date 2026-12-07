@@ -15,7 +15,7 @@ import { expandShowGraphPreviewPrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIP
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import {
-  effortLevels, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, signInAccountOf, thinkingLevel, type AiProviderMode, type ModelEntry,
+  effortLevels, isNamedEntry, parseModelEntries, signInAccountOf, thinkingLevel, type ModelEntry,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LmModelInfo } from '../ai/providers/vscodeLmTransport';
@@ -391,12 +391,12 @@ export class ChatController {
 
   /**
    * What the picker offers: in `vscode-lm` mode only live VS Code models; in `api-key` mode only
-   * the `ai.models` entries; when unset, both. Duplicate live-model display names get bracketed
+   * the `ai.models` entries. Duplicate live-model display names get bracketed
    * disambiguation (`Name [id]`). An invalid entry is named in one warning and not offered.
    */
   private choices(): ModelChoice[] {
     const sources = this.deps.modelSources();
-    const mode = parseAiProviderMode(sources.provider);
+    const mode = sources.provider;
     const { entries, invalid } = parseModelEntries(sources.models);
     const catalog = mode === 'api-key' ? undefined : this.deps.lmCatalog();
     if (invalid.length > 0) {
@@ -442,7 +442,7 @@ export class ChatController {
    */
   private selectedChoice(choices: readonly ModelChoice[] = this.choices()): ModelChoice | undefined {
     const { picks, lmCatalog, modelSources } = this.deps;
-    picks.prune(choices, lmCatalog() === undefined && parseAiProviderMode(modelSources().provider) !== 'api-key');
+    picks.prune(choices, lmCatalog() === undefined && modelSources().provider === 'vscode-lm');
     return choices.find((choice) => choice.id === picks.get().model) ?? choices[0];
   }
 
@@ -460,16 +460,6 @@ export class ChatController {
     return margin;
   }
 
-  /** Active transport mode for the chat footer (`vscode-lm` vs `api-key`). */
-  private activeProvider(selected: ModelChoice | undefined): AiProviderMode {
-    const explicit = parseAiProviderMode(this.deps.modelSources().provider);
-    if (explicit) return explicit;
-    if (selected?.id.startsWith(LIVE_MODEL_ID_PREFIX)) return 'vscode-lm';
-    const { entries } = parseModelEntries(this.deps.modelSources().models);
-    if (entries.some((entry) => entry.id === selected?.id)) return 'api-key';
-    return (this.deps.lmCatalog()?.length ?? 0) > 0 ? 'vscode-lm' : 'api-key';
-  }
-
   /** The follow-up buttons for the session as it stands; none while a turn runs. */
   private followups(): ChatFollowup[] {
     return this.turn ? [] : followupButtons(this.deps.getSession());
@@ -480,7 +470,7 @@ export class ChatController {
     const selected = this.selectedChoice(choices);
     return {
       type: 'chat.state',
-      provider: this.activeProvider(selected),
+      provider: this.deps.modelSources().provider,
       models: choices.map(({ id, name, group, efforts, effort }) => ({ id, name, group, ...(efforts ? { efforts: [...efforts], ...(effort !== undefined ? { effort } : {}) } : {}) })),
       selectedModelId: selected?.id ?? '',
       busy: this.turn !== undefined,

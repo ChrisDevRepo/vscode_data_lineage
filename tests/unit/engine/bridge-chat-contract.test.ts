@@ -47,7 +47,7 @@ describe('chat frames to the webview', () => {
     const frames: unknown[] = [
       { type: 'chat.event', turnId: 't', event: { type: 'text', delta: 'a' } },
       { type: 'chat.event', turnId: 't', event: { type: 'gate', gateId: 'g', gate: 'confirm_sm_start', summary: 's', classes: ['x'], fullPlan: { markdown: 'p', objects: 2 } }, replacesAnalysis: true },
-      { type: 'chat.state', models: [{ id: 'a', name: 'A (low)', group: 'api-key' }], selectedModelId: 'a', busy: false, followups: [] },
+      { type: 'chat.state', provider: 'api-key', models: [{ id: 'a', name: 'A (low)', group: 'api-key' }], selectedModelId: 'a', busy: false, followups: [] },
       { type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] },
     ];
     for (const frame of frames) expect(ExtensionToWebviewMsgSchema.safeParse(frame).success).toBe(true);
@@ -55,7 +55,7 @@ describe('chat frames to the webview', () => {
   });
 
   it('requires a known group on every picker model', () => {
-    const state = (model: object) => ({ type: 'chat.state', models: [model], selectedModelId: 'a', busy: false, followups: [] });
+    const state = (model: object) => ({ type: 'chat.state', provider: 'vscode-lm', models: [model], selectedModelId: 'a', busy: false, followups: [] });
     for (const group of ['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key']) {
       expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group })).success).toBe(true);
     }
@@ -64,7 +64,7 @@ describe('chat frames to the webview', () => {
   });
 
   it('requires the state followups and keeps the ones sent', () => {
-    const state = { type: 'chat.state', models: [], selectedModelId: '', busy: false };
+    const state = { type: 'chat.state', provider: 'vscode-lm', models: [], selectedModelId: '', busy: false };
     expect(ExtensionToWebviewMsgSchema.safeParse(state).success).toBe(false);
     const followups = [{ label: 'Start deeper hop-by-hop analysis', prompt: 'Run trace', offerId: 's:1' }];
     expect(ExtensionToWebviewMsgSchema.parse({ ...state, followups })).toMatchObject({ followups });

@@ -5,7 +5,7 @@
  */
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
-import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseAiProviderMode, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
+import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
 import { createNamedModelPort, type Credential } from './namedProviders';
 import { createProviderModelPort } from './openAiTransport';
 import { createVscodeLmChat, type LmModelInfo } from './vscodeLmTransport';
@@ -13,8 +13,8 @@ import { NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 
 /** Where the entry list and the keys live; the VS Code API fits it. */
 export interface ModelPortSources {
-  /** Active transport mode (`vscode-lm` vs `api-key`); `undefined` allows either entry kind. */
-  readonly provider?: AiProviderMode;
+  /** Active transport lane, read once from the `ai.provider` setting. */
+  readonly provider: AiProviderMode;
   /** The raw `dataLineageViz.ai.models` value. */
   readonly models: unknown;
   readonly secrets: { get(key: string): PromiseLike<string | undefined> };
@@ -45,7 +45,7 @@ export async function createConfiguredModelPort(
   sources: ModelPortSources,
   options: ProviderModelPortOptions & { readonly entryId: string },
 ): Promise<ProviderModelPort> {
-  const mode = parseAiProviderMode(sources.provider);
+  const mode = sources.provider;
   const { entryId, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (mode === 'api-key') throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);

@@ -48,9 +48,9 @@ const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
 /** Active AI transport modes: VS Code language models (`vscode.lm`) vs. direct OpenAI-compatible API keys. */
 export type AiProviderMode = 'vscode-lm' | 'api-key';
 
-/** Normalizes a raw `dataLineageViz.ai.provider` value to a known mode (`undefined` when unset or invalid). */
-export function parseAiProviderMode(raw: unknown): AiProviderMode | undefined {
-  return raw === 'vscode-lm' || raw === 'api-key' ? raw : undefined;
+/** Reads a raw `dataLineageViz.ai.provider` value to its lane; `vscode-lm`, the setting's default, when absent or unknown. */
+export function parseAiProviderMode(raw: unknown): AiProviderMode {
+  return raw === 'api-key' ? 'api-key' : 'vscode-lm';
 }
 
 /**

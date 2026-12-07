@@ -61,19 +61,19 @@ export class TurnEventSink {
   }
 
   /** Claims and emits the terminal result; returns `false` if already closed. */
-  public result(status: TurnResultStatus, error?: string): boolean {
+  public result(status: TurnResultStatus): boolean {
     if (!this.claimTerminal(status)) return false;
-    this.send({ type: 'terminal', status, error });
+    this.send({ type: 'terminal', status });
     return true;
   }
 
-  /** Emits an unrecoverable error followed by the terminal error result. */
+  /** Emits the turn's one error text as an unrecoverable error, then the terminal error status. */
   public fail(message: string): boolean {
     if (!this.claimTerminal('error')) return false;
     try {
       this.send({ type: 'error', message, recoverable: false });
     } finally {
-      this.send({ type: 'terminal', status: 'error', error: message });
+      this.send({ type: 'terminal', status: 'error' });
     }
     return true;
   }
