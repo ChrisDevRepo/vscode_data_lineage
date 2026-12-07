@@ -303,7 +303,7 @@ describe('model search', () => {
     expect(searchColumns(nodes, 'I')).toEqual([]);
   });
 
-  it('finds view and table-function columns like table columns (DEF-1242)', () => {
+  it('finds view and table-function columns like table columns', () => {
     const view = searchColumns(nodes, 'viewonlystatus');
     expect(view.map(result => result.node.id)).toEqual(['dbo.activecustomersview']);
     expect(view[0].snippet).toBe('ViewOnlyStatus (nvarchar(20))');
@@ -311,7 +311,7 @@ describe('model search', () => {
       .toEqual(['dbo.fn_pendingkeys']);
   });
 
-  it('gives a node matching on body and column one sidebar row that keeps both hits (DEF-1242)', () => {
+  it('gives a node matching on body and column one sidebar row that keeps both hits', () => {
     const view = nodes.find(n => n.id === 'dbo.activecustomersview')!;
     const bodyHits = sidebarRows(nodes, 'CustomerID');
     const columnHits = searchColumns(nodes, 'CustomerID');
