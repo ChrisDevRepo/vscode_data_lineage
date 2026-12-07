@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /**
- * DEF-1244: the collapsed chat tab lies over the right edge of the graph column (the collapsed chat
- * takes no room, FT-932), where the AI report panel docks, so it lay over the panel's controls (its
+ * The collapsed chat tab lies over the right edge of the graph column (the collapsed chat
+ * takes no room), where the AI report panel docks, so it lay over the panel's controls (its
  * header buttons and its collapsed rail) and the panel could not be expanded or collapsed there; the
  * maximized report was a fixed layer over the tab. jsdom has no layout, so the contract is read from
  * the stylesheet: the host names the strip the tab covers (`--ln-chat-cover`, 0 while the pane is

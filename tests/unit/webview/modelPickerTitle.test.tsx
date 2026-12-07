@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The picker keeps a model's full text in the title of its trigger and of each row, so a narrow
- * picker can cut it with an ellipsis (ENG-1179).
+ * picker can cut it with an ellipsis.
  */
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';

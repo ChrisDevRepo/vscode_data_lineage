@@ -1,6 +1,6 @@
 /**
  * The chat model picker's names: a known thinking level and input capacity follow the display
- * name in brackets (ENG-1179); an unknown value is left out.
+ * name in brackets; an unknown value is left out.
  */
 import { describe, expect, it } from 'vitest';
 import { ChatController, formatInputCapacity, type ChatHostDeps } from '../../../src/bridge/chatHandlers';
