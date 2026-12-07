@@ -98,6 +98,10 @@ export type WireEvent =
       readonly estimatedInputTokens?: number;
       /** The model's token margin the estimate used, start value or calibrated from usage. */
       readonly tokenMargin?: number;
+      /** The `o200k_base` count of each message in {@link messages} (its text and tool calls alone, before the margin); counts only. */
+      readonly messageTokens?: readonly number[];
+      /** The `o200k_base` count of the tools (or the structured result schema) JSON the request offers, before the margin; 0 when none. */
+      readonly toolTokens?: number;
     } & Partial<WireModelFacts>)
   | {
       readonly type: 'wire-response';

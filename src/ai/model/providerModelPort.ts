@@ -435,12 +435,13 @@ export class ProviderModelPort implements ModelPort {
     // scales those counts to the provider's tokens. Each message is counted alone (a held text is
     // encoded once, never again per request) plus one token per join; the session margin absorbs the
     // few tokens a join can merge or split.
-    const requestTokens = sentMessages.reduce((sum, sent) => sum + rawTokens(countableText(sent)), Math.max(0, sentMessages.length - 1))
-      + (structured || tools.length > 0 ? rawTokens(JSON.stringify(structured ?? tools)) : 0);
+    const toolTokens = structured || tools.length > 0 ? rawTokens(JSON.stringify(structured ?? tools)) : 0;
+    const requestTokens = messageTokens(sentMessages).reduce((sum, count) => sum + count, Math.max(0, sentMessages.length - 1)) + toolTokens;
     const fit = {
       maxInputTokens: this.budget.modelWindowTokens,
       estimatedInputTokens: Math.ceil(requestTokens * this.budget.tokenMargin.value),
       tokenMargin: this.budget.tokenMargin.value,
+      toolTokens,
     };
     const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens}`
       + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
@@ -600,6 +601,9 @@ function usageFields(usage: TokenUsage | undefined): string {
     : ' (provider usage unavailable)';
 }
 
+/** The o200k count of each message as the fit estimate counts it (its text and tool calls alone), the one split the trace states. */
+const messageTokens = (messages: readonly BaseMessage[]): number[] => messages.map((message) => rawTokens(countableText(message)));
+
 /**
  * Captures the request as the model sends it: `handleChatModelStart` runs before the HTTP request
  * (`awaitHandlers`), with the messages the provider takes, the call options and the model's own
@@ -622,6 +626,7 @@ function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonl
       emitWire({
         type: 'wire-request',
         messages: sent.map(toWireMessage),
+        messageTokens: messageTokens(sent),
         tools: definitions.map((tool) => ({
           name: tool.name,
           descriptionHash: systemPromptHash(tool.description),
