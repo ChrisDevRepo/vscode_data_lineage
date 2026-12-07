@@ -663,7 +663,7 @@ export interface SubmitFindingsHopColumns {
  * Advertises the `offered` ids as the served `node` enum while the parse admits every
  * metadata-eligible contributor (`sources`), so a source outside the approved scope reaches its own
  * scope refusal and a columnless function is refused here. Another spelling of an id is
- * canonicalized before the parse ({@link canonicalizeColumnFlowIds}), never admitted by it.
+ * canonicalized before the parse (`normalizeSubmitFindingsInput`), never admitted by it.
  */
 function columnSourceNodeSchema(sources: readonly string[], offered: readonly string[]) {
   const admitted = new Set(sources);

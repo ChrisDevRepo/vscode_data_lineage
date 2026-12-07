@@ -268,7 +268,7 @@ export class ProviderModelPort implements ModelPort {
         finishReason,
       };
     } catch (error) {
-      if (input.signal?.aborted || isCancellation(error)) {
+      if (input.signal?.aborted || isPortCancellation(error)) {
         return cancelledToolTurnResult();
       }
       return errorToolTurnResult(error, sanitizeProviderErrorDiagnostic(error, input.phase));
@@ -302,7 +302,7 @@ export class ProviderModelPort implements ModelPort {
     const parsed = calls.length === 1 ? input.schema.safeParse(decoded) : undefined;
     if (parsed?.success) return parsed.data;
     const emptyRequiredPayload = calls.length === 1
-      && isEmptyRecord(calls[0].args);
+      && isRecord(calls[0].args) && Object.keys(calls[0].args).length === 0;
     if (emptyRequiredPayload) {
       throw structuredError({ code: REJECTION_CODES.emptyStructuredOutput });
     }
@@ -486,7 +486,7 @@ export class ProviderModelPort implements ModelPort {
       return { message, toolCalls, finishReason, usage, fitFields };
     } catch (error) {
       const failure = toPortError(error, signal);
-      if (!signal?.aborted && !isCancellation(failure)) {
+      if (!signal?.aborted && !isPortCancellation(failure)) {
         this.options.errorLog?.(providerErrorLine(this.identity.vendor, failure, this.identity.id));
         const finish = message.response_metadata.finish_reason;
         this.options.debugLog?.(
@@ -495,7 +495,7 @@ export class ProviderModelPort implements ModelPort {
           + ` duration_ms=${Date.now() - startedAt}${fitFields}${usageFields(toUsage(message.usage_metadata))}`,
         );
       }
-      if (emitWire && requestEmitted && !signal?.aborted && !isCancellation(failure)) {
+      if (emitWire && requestEmitted && !signal?.aborted && !isPortCancellation(failure)) {
         emitWire({
           type: 'wire-error',
           diagnostic: sanitizeProviderErrorDiagnostic(failure, phase ?? 'unknown'),
@@ -701,10 +701,6 @@ function mintDuplicateCallId(
   return candidate;
 }
 
-function isEmptyRecord(value: unknown): value is Record<string, never> {
-  return isRecord(value) && Object.keys(value).length === 0;
-}
-
 /**
  * A required call is `'any'` at every tool count. The transport writes the form that API
  * takes. A caller that names a tool still sends that name.
@@ -749,8 +745,4 @@ export function providerErrorLine(provider: string, failure: ModelPortError, ent
     + ` status=${typeof cause.status === 'number' ? cause.status : 'n/a'} port_code=${failure.code}`
     + ` provider_code=${typeof providerCode === 'string' ? safeIdentifier(providerCode, { extraChars: '.:-', replacement: '_', maxLength: 64, fallback: 'unknown' }) : 'n/a'}`
     + ` message=${JSON.stringify(sanitizeProviderError(failure.message))}`;
-}
-
-function isCancellation(error: unknown): boolean {
-  return isPortCancellation(error);
 }

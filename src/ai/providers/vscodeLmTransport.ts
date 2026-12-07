@@ -10,7 +10,7 @@ import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager
 import { BaseChatModel, type BaseChatModelCallOptions } from '@langchain/core/language_models/chat_models';
 import { AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, type BaseMessage, type MessageContent, type UsageMetadata } from '@langchain/core/messages';
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
-import { cancelledError, ModelPortError, type ModelPortErrorCode } from '../model/modelPort';
+import { cancelledError, ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../model/providerModelPort';
 import { MIN_OFFERED_WINDOW_TOKENS } from '../support/tokenBudget';
@@ -178,10 +178,6 @@ function parseUsageData(data: unknown): UsageMetadata | undefined {
   };
 }
 
-const FAILURE_CODES: Readonly<Record<string, ModelPortErrorCode>> = {
-  Blocked: 'blocked',
-};
-
 const MODEL_UNAVAILABLE_MESSAGE = 'This model is not available to extensions. Pick another model.';
 
 /** VS Code shows this in its language-model access dialog. */
@@ -296,7 +292,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
     } catch (error) {
       if (isModelUnavailable(error)) throw new ModelPortError('model_not_found', MODEL_UNAVAILABLE_MESSAGE, error);
       if (isRecord(error) && error.code === 'NoPermissions') throw new ModelPortError('no_permission', NO_PERMISSION_MESSAGE, error);
-      throw toPortError(error, signal, isRecord(error) && typeof error.code === 'string' ? FAILURE_CODES[error.code] : undefined);
+      throw toPortError(error, signal, isRecord(error) && error.code === 'Blocked' ? 'blocked' : undefined);
     } finally {
       signal?.removeEventListener('abort', cancel);
       cancellation.dispose();

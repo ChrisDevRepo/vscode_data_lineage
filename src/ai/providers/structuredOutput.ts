@@ -1,7 +1,7 @@
 /** Provider-neutral names and the rejection error for forced structured-output calls. */
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
-/** Synthetic tool advertised when a provider lacks native JSON-schema output. */
+/** Synthetic tool every provider is offered for a forced structured-output call. */
 export const STRUCTURED_OUTPUT_TOOL = 'structured_output';
 
 /** Model-facing description attached to the synthetic structured-output tool. */

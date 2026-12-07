@@ -56,32 +56,42 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
   };
 }
 
+type ChatOpenAiOptions = NonNullable<ConstructorParameters<typeof ChatOpenAI>[0]>;
+
 /**
- * The client for one entry. Its retry is the OpenAI SDK's own: connection errors, timeouts and
- * 408/409/429/5xx, with backoff, `retry-after`, and the turn's signal ending a pending wait.
- * LangChain builds the SDK client with retries off, so `configuration.maxRetries` restores the
- * SDK's default of 2. No request timeout is set (the SDK aborts at once on 0, so its longest timer
- * stands in): a plain request is one response whose length a local model's generation sets, so only the
- * turn's signal ends a stalled call. `maxRetries: 0` turns off LangChain's second layer,
- * which would also retry other 4xx. `organization` and `project` are `null` so ambient OpenAI env
- * vars never attach headers to another endpoint unless named in `requestHeaders`. The output cap is
- * the entry's `maxOutputTokens` alone: the client writes the cap key (`max_tokens`, or
- * `max_completion_tokens` for a reasoning model name, `max_output_tokens` on Responses) after
- * `requestBody`, which therefore names no cap. `streaming: false` is LangChain's plain request/response
- * mode (it also sets `disableStreaming`): the SDK retries a 5xx there, never inside a started stream.
- * That client alone carries `validatedFetch`, so a 200 body reaches LangChain only when it holds a completion.
+ * A `ChatOpenAI` client with the retry and header rules every OpenAI-class client here shares. Its
+ * retry is the OpenAI SDK's own: connection errors, timeouts and 408/409/429/5xx, with backoff,
+ * `retry-after`, and the turn's signal ending a pending wait. LangChain builds the SDK client with
+ * retries off, so `configuration.maxRetries` restores the SDK's default of 2; `maxRetries: 0` turns
+ * off LangChain's second layer, which would also retry other 4xx. `organization` and `project` are
+ * `null` so ambient OpenAI env vars never attach headers to another endpoint.
+ */
+export function createChatOpenAi({ configuration, ...options }: ChatOpenAiOptions): ChatOpenAI {
+  return new ChatOpenAI({
+    ...options,
+    configuration: { maxRetries: 2, organization: null, project: null, ...configuration },
+    maxRetries: 0,
+  });
+}
+
+/**
+ * The client for one entry. No request timeout is set (the SDK aborts at once on 0, so its longest
+ * timer stands in): a plain request is one response whose length a local model's generation sets,
+ * so only the turn's signal ends a stalled call. The output cap is the entry's `maxOutputTokens`
+ * alone: the client writes the cap key (`max_tokens`, or `max_completion_tokens` for a reasoning
+ * model name, `max_output_tokens` on Responses) after `requestBody`, which therefore names no cap.
+ * `streaming: false` is LangChain's plain request/response mode (it also sets `disableStreaming`):
+ * the SDK retries a 5xx there, never inside a started stream. That client alone carries
+ * `validatedFetch`, so a 200 body reaches LangChain only when it holds a completion.
  */
 function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>, streaming: boolean): ChatOpenAI {
   const responses = entry.apiType === 'responses';
-  return new ChatOpenAI({
+  return createChatOpenAi({
     model: entry.model,
     apiKey,
     configuration: {
       baseURL: entry.url,
-      maxRetries: 2,
       timeout: NO_REQUEST_TIMEOUT,
-      organization: null,
-      project: null,
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
       ...(streaming ? {} : { fetch: validatedFetch(entry.apiType) }),
     },
@@ -90,7 +100,6 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     // is the same as with the body key alone (pinned by the store:false replay tests).
     zdrEnabled: responses && entry.requestBody?.store === false,
     streaming,
-    maxRetries: 0,
     // The Responses wire carries the output cap and a non-strict tool schema.
     ...(entry.apiType === 'responses' ? { supportsStrictToolCalling: false } : {}),
     maxTokens: entry.maxOutputTokens,
@@ -164,10 +173,25 @@ function projectMessages(
 }
 
 /** Whether a chunk's metadata ends the generation on the provider's content filter (Chat Completions `finish_reason`, Responses `incomplete_details.reason`). */
-export function isContentFilter(metadata: Record<string, unknown> | undefined): boolean {
+function isContentFilter(metadata: Record<string, unknown> | undefined): boolean {
   const incomplete = metadata?.incomplete_details;
   return metadata?.finish_reason === 'content_filter'
     || (typeof incomplete === 'object' && incomplete !== null && (incomplete as { reason?: unknown }).reason === 'content_filter');
+}
+
+/**
+ * Ends the turn on a chunk whose metadata names a provider failure or a vendor safety refusal
+ * (`blockedFinish`, a `finish_reason` besides `content_filter` that also ends it); resending the
+ * flagged text only repeats it.
+ */
+export function checkFinish(metadata: Record<string, unknown> | undefined, blockedFinish?: string): void {
+  // A choice that finished with `error` is the provider's failure, whatever it streamed before.
+  if (metadata?.finish_reason === 'error') {
+    throw new ModelPortError('provider_error', 'Provider ended the generation with finish_reason error.');
+  }
+  if (isContentFilter(metadata) || (blockedFinish !== undefined && metadata?.finish_reason === blockedFinish)) {
+    throw new ModelPortError('blocked', 'Model declined to respond.');
+  }
 }
 
 type WireToolChoice = NonNullable<Parameters<ChatOpenAI['bindTools']>[1]>['tool_choice'];
@@ -226,14 +250,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
         },
       };
     },
-    check(chunk) {
-      // A choice that finished with `error` is the provider's failure, whatever it streamed before.
-      if (chunk.response_metadata?.finish_reason === 'error') {
-        throw new ModelPortError('provider_error', 'Provider ended the generation with finish_reason error.');
-      }
-      // A vendor safety refusal ends the turn: resending the flagged text only repeats it.
-      if (isContentFilter(chunk.response_metadata)) throw new ModelPortError('blocked', 'Model declined to respond.');
-    },
+    check: (chunk) => checkFinish(chunk.response_metadata),
   };
 }
 

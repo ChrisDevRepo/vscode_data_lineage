@@ -42,6 +42,7 @@ import { prunePreserveOnly } from '../../support/viewPrune';
 import { resolveModelNodeId, resolveModelNodeIds } from '../../support/inputNormalization';
 import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
+import { isRecord } from '../../../utils/isRecord';
 import { type ToolServices, getModelNodeMap } from './toolServices';
 import type { ResultGraph, PresentationArtifact } from '../../session/types';
 import type { SmState } from '../../sm/navigationSnapshotSchema';
@@ -204,7 +205,7 @@ function rawEvidenceRejection(input: unknown, sess: AiSession): ToolRejection | 
   }
   if (Array.isArray(raw.sections)) {
     raw.sections.forEach((section: unknown, index) => {
-      const text = typeof section === 'object' && section !== null ? (section as { text?: unknown }).text : undefined;
+      const text = isRecord(section) ? section.text : undefined;
       if (typeof text === 'string') expandChecked(text, `sections.${index}.text`, blocks, scan);
     });
   }
@@ -376,7 +377,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       if (!parsed.success) {
         const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
         // A textless new label is a fault of the call as much as the schema's: one rejection names both.
-        const rawSections = typeof input === 'object' && input !== null ? (input as { sections?: unknown }).sections : undefined;
+        const rawSections = isRecord(input) ? input.sections : undefined;
         const unkept = retainableSections && !leaves.sectionTextLeaves
           ? unkeptSectionIndexes(rawSections, sectionBodyKeys(retainableSections, sess.presentResultRepairDraft.get()?.sections))
           : [];
@@ -384,7 +385,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           ? [keepTextFault(retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
           : [];
         const heldDraft = sess.presentResultRepairDraft.get();
-        const rawNotes = typeof input === 'object' && input !== null ? (input as { notes?: unknown }).notes : undefined;
+        const rawNotes = isRecord(input) ? input.notes : undefined;
         const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ sections: rawSections, notes: rawNotes }, retainableSections, heldDraft, model.identifierCaseSensitive === true), ...callFaults(input, s, sess, presentResultStage)];
         const failedPaths = [...new Set(rejections.flatMap(rejection => rejection.issuePaths ?? []))];
         const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);

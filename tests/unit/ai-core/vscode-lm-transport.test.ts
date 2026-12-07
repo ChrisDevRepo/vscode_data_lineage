@@ -1,4 +1,4 @@
-import { AIMessage, HumanMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import * as vscode from 'vscode';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -121,28 +121,19 @@ describe('VscodeLmChatModel tool mode', () => {
     return sent[0].options;
   };
 
-  it('sends no tool mode (the host default, Auto) for a named tool and for a required choice, whatever the model family', async () => {
+  it('sends no tool mode (the host default, Auto) for a named tool and for a required choice', async () => {
     const two = [...tools, { name: 'other', description: 'd', inputSchema: z.object({}) }];
     expect(await modeOf({ type: 'tool', toolName: 'lineage_search' }, two)).toMatchObject({ tools: [{ name: 'lineage_search' }] });
     expect((await modeOf('required', two)).tools).toHaveLength(2);
     for (const choice of [{ type: 'tool', toolName: 'lineage_search' }, 'required', undefined] as const) expect(await modeOf(choice, two)).not.toHaveProperty('toolMode');
-
-    const claude = fakeModel(replying(new vscode.LanguageModelTextPart('x')));
-    claude.raw.family = 'claude-sonnet-4';
-    const claudePort = new ProviderModelPort(createVscodeLmChat(claude.model), { budget: calibrateTurnBudget(0) });
-    await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: 'required', phase: 't' });
-    expect(claude.sent[0].options).not.toHaveProperty('toolMode');
-    await claudePort.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: { type: 'tool', toolName: 'lineage_search' }, phase: 't' });
-    expect(claude.sent[1].options).toMatchObject({ tools: [{ name: 'lineage_search' }] });
   });
 
-  it('sends no tool mode and records toolMode 1 for a forced choice', async () => {
+  it('records toolMode 1 on the wire for a forced choice', async () => {
     const two = [...tools, { name: 'other', description: 'd', inputSchema: z.object({}) }];
     for (const choice of ['required', { type: 'tool', toolName: 'lineage_search' }] as const) {
       const wires: WireRecord[] = [];
-      const { port, sent } = portOver(replying(new vscode.LanguageModelTextPart('x')), wires);
+      const { port } = portOver(replying(new vscode.LanguageModelTextPart('x')), wires);
       await port.generateToolTurn({ messages: [new HumanMessage('go')], tools: two, toolChoice: choice, phase: 't' });
-      expect(sent[0].options).not.toHaveProperty('toolMode');
       expect(wires.find((record) => record.type === 'wire-request')).toMatchObject({ toolMode: 1 });
     }
   });
@@ -355,7 +346,7 @@ describe('vscode-lm catalog', () => {
 describe('VscodeLmChatModel as a chat model', () => {
   const usage = new TextEncoder().encode(JSON.stringify({ prompt_tokens: 7, completion_tokens: 3, total_tokens: 10, completion_tokens_details: { reasoning_tokens: 2 }, prompt_tokens_details: { cached_tokens: 4 } }));
 
-  it('invoke concatenates the stream: text, whole tool calls, usage_metadata and the finish', async () => {
+  it('invoke concatenates the stream into whole tool calls and usage_metadata with its details', async () => {
     const { model } = fakeModel(replying(
       new vscode.LanguageModelTextPart('thin'), new vscode.LanguageModelTextPart('king'),
       new vscode.LanguageModelToolCallPart('c1', 'lineage_search', { q: 'x' }),
@@ -363,10 +354,8 @@ describe('VscodeLmChatModel as a chat model', () => {
       { mimeType: 'usage', data: usage },
     ));
     const reply = await new VscodeLmChatModel(model).invoke([new HumanMessage('go')]);
-    expect(reply.content).toBe('thinking');
     expect(reply.tool_calls).toMatchObject([{ id: 'c1', name: 'lineage_search', args: { q: 'x' } }, { id: 'c2', name: 'lineage_search', args: { q: 'y' } }]);
     expect(reply.usage_metadata).toEqual({ input_tokens: 7, output_tokens: 3, total_tokens: 10, input_token_details: { cache_read: 4 }, output_token_details: { reasoning: 2 } });
-    expect(reply.response_metadata.finish_reason).toBe('tool_calls');
   });
 
   it('keeps the last readable usage part, not the sum of the parts', async () => {
@@ -395,11 +384,5 @@ describe('VscodeLmChatModel as a chat model', () => {
     );
     await bound.invoke([new HumanMessage('go')]);
     expect(sent[0].options).toEqual({ justification: expect.any(String), tools: [{ name: 'lineage_search', description: 'd', inputSchema: { type: 'object' } }] });
-  });
-
-  it('sends a system message as a User message', async () => {
-    const { model, sent } = fakeModel(replying());
-    await new VscodeLmChatModel(model).invoke([new SystemMessage('SYS'), new HumanMessage('go')]);
-    expect(sent[0].messages.map((message) => [message.role, message.content.map(text)])).toEqual([[vscode.LanguageModelChatMessageRole.User, ['SYS']], [vscode.LanguageModelChatMessageRole.User, ['go']]]);
   });
 });

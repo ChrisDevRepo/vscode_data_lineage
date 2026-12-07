@@ -24,11 +24,6 @@ export const GateRoundSchema = z.discriminatedUnion('kind', [
 ]);
 export type GateRoundPolicy = z.infer<typeof GateRoundSchema>;
 
-/** The declared answer to card number `index`; none past the list, so the card stays open. */
-export function gateRound(gate: readonly GateRoundPolicy[] | undefined, index: number): GateRoundPolicy | undefined {
-  return gate?.[index];
-}
-
 /**
  * Evaluates one `approve.expect` assertion (`field~substring`, `field=count`, `!` negates) against
  * the pending proposal.

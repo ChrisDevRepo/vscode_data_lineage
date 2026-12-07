@@ -95,19 +95,29 @@ const EntryIdSchema = z.string().min(1).max(128).refine((id) => !id.startsWith(L
 const EntryNameSchema = z.string().min(1).max(MAX_ENTRY_NAME_LENGTH);
 
 /**
- * An OpenAI-compatible endpoint as stored in settings. Strict: an unknown key, `apiKey` above all,
+ * The keys every entry holds, whatever its provider. Strict: an unknown key, `apiKey` above all,
  * is invalid.
  */
-const ModelEntryFields = z.strictObject({
+const EntryBase = z.strictObject({
   id: EntryIdSchema,
   name: EntryNameSchema,
+  model: z.string().min(1),
+  maxInputTokens: z.number().int().positive(),
+  maxOutputTokens: z.number().int().positive(),
+});
+
+/** Adds the issue of a `url` that cannot serve as the client's `baseURL`. */
+function checkUrl(url: string | undefined, ctx: z.RefinementCtx): void {
+  const fault = url === undefined ? undefined : baseUrlFault(url);
+  if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
+}
+
+/** An OpenAI-compatible endpoint as stored in settings. */
+const OpenAiEntrySchema = EntryBase.extend({
   provider: z.literal('openai-compatible').optional(),
   /** Base URL of the OpenAI-compatible API, e.g. `https://host/openai/v1/`. */
   url: z.string().min(1),
-  model: z.string().min(1),
   apiType: z.enum(MODEL_API_TYPES),
-  maxInputTokens: z.number().int().positive(),
-  maxOutputTokens: z.number().int().positive(),
   /**
    * True sends a forced tool choice on a Responses endpoint; absent or false sends `auto`.
    * Chat Completions always sends `auto`.
@@ -117,11 +127,8 @@ const ModelEntryFields = z.strictObject({
   requestBody: z.record(z.string().min(1), z.unknown()).optional(),
   /** Extra request headers; never a credential. */
   requestHeaders: z.record(z.string().min(1), z.string()).optional(),
-});
-
-const OpenAiEntrySchema = ModelEntryFields.superRefine((entry, ctx) => {
-  const fault = baseUrlFault(entry.url);
-  if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
+}).superRefine((entry, ctx) => {
+  checkUrl(entry.url, ctx);
   for (const key of Object.keys(entry.requestBody ?? {})) {
     if (PORT_OWNED_BODY_KEYS.includes(key)) {
       ctx.addIssue({ code: 'custom', path: ['requestBody', key], message: `requestBody key "${key}" is owned by the port` });
@@ -142,15 +149,10 @@ export type OpenAiModelEntry = z.output<typeof OpenAiEntrySchema>;
  * no request body, headers or wire format. `model` is the model name (Azure: the deployment name).
  * `url` is the required Azure resource endpoint or an API-key provider endpoint override.
  */
-const NamedEntrySchema = z.strictObject({
-  id: EntryIdSchema,
-  name: EntryNameSchema,
+const NamedEntrySchema = EntryBase.extend({
   provider: z.enum(NAMED_PROVIDER_IDS),
-  model: z.string().min(1),
   url: z.string().min(1).optional(),
   auth: z.enum(ENTRY_AUTHS).optional(),
-  maxInputTokens: z.number().int().positive(),
-  maxOutputTokens: z.number().int().positive(),
   /**
    * The thinking levels the picker offers, as the provider's model listing reported them; absent:
    * the provider's documented list, empty: none.
@@ -162,8 +164,7 @@ const NamedEntrySchema = z.strictObject({
   if (entry.provider === 'azure' && !entry.url) {
     ctx.addIssue({ code: 'custom', path: ['url'], message: 'url is required for azure (the resource endpoint)' });
   }
-  const fault = entry.url === undefined ? undefined : baseUrlFault(entry.url);
-  if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
+  checkUrl(entry.url, ctx);
   if (entry.auth === 'sign-in') {
     if (!signInAccountOf(entry.provider)) {
       ctx.addIssue({ code: 'custom', path: ['auth'], message: `${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.` });

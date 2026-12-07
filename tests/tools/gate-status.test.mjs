@@ -89,32 +89,19 @@ function runWithTemplates(baselineExtra, currentExtra) {
 
 const FIELDS = 'legacy:\n  instruction: text\n  stages: [active]\n';
 
-test('a removed template needs no schemaVersion bump', () => {
-  const run = runWithTemplates(FIELDS, '');
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /^PASS /);
-});
+const HEAD = 'legacy:\n  instruction: text\n';
+const BUMP_CASES = [
+  ['a removed template needs no schemaVersion bump', FIELDS, '', 0, 'stdout', /^PASS /],
+  ['an added template needs no schemaVersion bump', '', FIELDS, 0, 'stdout', /^PASS /],
+  ['an added field needs no schemaVersion bump', HEAD, FIELDS, 0, 'stdout', /^PASS /],
+  ['a removed field demands a schemaVersion bump', FIELDS, HEAD, 1, 'stderr', /- legacy\.stages: array/],
+  ['a retyped field demands a schemaVersion bump', FIELDS, `${HEAD}  stages: active\n`, 1, 'stderr', /~ legacy\.stages: array → string/],
+];
 
-test('an added template needs no schemaVersion bump', () => {
-  const run = runWithTemplates('', FIELDS);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /^PASS /);
-});
-
-test('an added field needs no schemaVersion bump', () => {
-  const run = runWithTemplates('legacy:\n  instruction: text\n', FIELDS);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /^PASS /);
-});
-
-test('a removed field demands a schemaVersion bump', () => {
-  const run = runWithTemplates(FIELDS, 'legacy:\n  instruction: text\n');
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /- legacy\.stages: array/);
-});
-
-test('a retyped field demands a schemaVersion bump', () => {
-  const run = runWithTemplates(FIELDS, 'legacy:\n  instruction: text\n  stages: active\n');
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /~ legacy\.stages: array → string/);
-});
+for (const [name, baseline, current, status, stream, pattern] of BUMP_CASES) {
+  test(name, () => {
+    const run = runWithTemplates(baseline, current);
+    assert.equal(run.status, status, run.stdout + run.stderr);
+    assert.match(run[stream], pattern);
+  });
+}

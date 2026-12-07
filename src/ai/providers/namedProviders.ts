@@ -15,7 +15,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
-import { ChatOpenAI } from '@langchain/openai';
+import type { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import { ChatMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
@@ -29,7 +29,7 @@ import {
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
 import { effortLevels, signInAccountOf, type NamedModelEntry, type NamedProviderId } from './modelEntries';
-import { isContentFilter, ownProviderState } from './openAiTransport';
+import { checkFinish, createChatOpenAi, ownProviderState } from './openAiTransport';
 
 /**
  * What an entry authenticates with: a key, or a token the host obtains and renews (asked per
@@ -127,24 +127,17 @@ const asDeveloperMessage = (message: BaseMessage): BaseMessage => (
 
 function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
   const signedIn = isChatGptSignIn(entry);
-  return new ChatOpenAI({
+  return createChatOpenAi({
     model: entry.model,
     // A function is asked for the token on every request: it rotates.
     apiKey: credential.kind === 'token' ? credential.getToken : credential.apiKey,
-    configuration: {
-      baseURL: withoutTrailingSlash(entry.url ?? OPENAI_BASE_URL),
-      maxRetries: 2,
-      // `null` so ambient OpenAI env vars never attach headers.
-      organization: null,
-      project: null,
-    },
+    configuration: { baseURL: withoutTrailingSlash(entry.url ?? OPENAI_BASE_URL) },
     useResponsesApi: true,
     // ChatGPT plan usage requires `store: false` (the client's zero-data-retention mode) and takes
     // no output cap (`maxTokens: -1` omits `max_output_tokens`).
     zdrEnabled: signedIn,
     maxTokens: signedIn ? -1 : entry.maxOutputTokens,
     streaming: true,
-    maxRetries: 0,
     // The Responses API makes a function tool strict unless told otherwise.
     supportsStrictToolCalling: false,
     ...(effort ? NAMED_PROVIDERS.openai.effort(effort) : {}),
@@ -152,22 +145,15 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
 }
 
 function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
-  return new ChatOpenAI({
+  return createChatOpenAi({
     model: entry.model,
     apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
-    configuration: {
-      baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}`,
-      maxRetries: 2,
-      // `null` so ambient OpenAI env vars never attach headers.
-      organization: null,
-      project: null,
-    },
+    configuration: { baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}` },
     useResponsesApi: true,
     // The Responses API makes a function tool strict unless told otherwise.
     supportsStrictToolCalling: false,
     maxTokens: entry.maxOutputTokens,
     streaming: true,
-    maxRetries: 0,
     ...(effort ? NAMED_PROVIDERS.azure.effort(effort) : {}),
   });
 }
@@ -340,14 +326,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
         options: structured && choice !== undefined ? { tool_choice: choice } : {},
       };
     },
-    check(chunk) {
-      const metadata = chunk.response_metadata as Record<string, unknown> | undefined;
-      if (metadata?.finish_reason === 'error') {
-        throw new ModelPortError('provider_error', 'Provider ended the generation with finish_reason error.');
-      }
-      // A vendor safety refusal ends the turn: resending the flagged text only repeats it.
-      if (isContentFilter(metadata) || metadata?.finish_reason === 'refusal') throw new ModelPortError('blocked', 'Model declined to respond.');
-    },
+    check: (chunk) => checkFinish(chunk.response_metadata, 'refusal'),
     finish: chatgpt
       ? (message) => {
         // Only `response.completed` ends a ChatGPT response; a failed, incomplete or cut stream
