@@ -321,10 +321,6 @@ export class ColumnTracer {
     for (let entryIndex = 0; entryIndex < columnFlow.length; entryIndex++) {
       const entry = columnFlow[entryIndex];
       const outNorm = this.columnKey(entry.out_col);
-      if (focusNode.type === 'function' && validFocusCols.size === 0 && !entry.returns_to) {
-        invalidRoutes.push(routeFault({ kind: 'bad_return_target', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'no_columns' }));
-        continue;
-      }
       if (returnTargets.length || entry.returns_to) {
         const target = entry.returns_to;
         const declared = target && callerTargets.some(expected => expected.node === target.node && this.columnKey(expected.col) === this.columnKey(target.col));
@@ -441,19 +437,8 @@ export class ColumnTracer {
           continue;
         }
         if (validNeighborCols.size === 0 && !allowsMissingColumnMetadata(neighbor)) {
-          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: neighbor.type === 'function' ? 'function' : 'metadata', facts: { type: neighbor.type } }));
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'metadata', facts: { type: neighbor.type } }));
           continue;
-        }
-        if (validNeighborCols.size === 0 && neighbor.type === 'procedure') {
-          const spInbound = model.neighborIndex[identifierKey(neighbor.id)]?.in ?? [];
-          const inboundCols = new Set<string>();
-          for (const inId of spInbound) {
-            (getNodeColumns(inId, nodeMap, store ?? undefined) || []).forEach(c => inboundCols.add(this.columnKey(c.name)));
-          }
-          if (inboundCols.size > 0 && !inboundCols.has(this.columnKey(cont.col))) {
-            invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'inbound' }));
-            continue;
-          }
         }
         if (validNeighborCols.size === 0) {
           log?.('debug', `[CT] unverifiable contributor column "${cont.col}" on "${cont.node}" — ${neighbor.type} metadata fallback`);
@@ -772,7 +757,7 @@ export function resolveColumnFlowTarget(
   return { attributionTo: focusId, attributionCol: entry.out_col, writerEdge: null };
 }
 
-/** Missing catalogs do not prove columns on ordinary tables, views or functions. */
+/** Tables and views need a column list; other objects keep the AI's column name. */
 function allowsMissingColumnMetadata(node: LineageNode): boolean {
-  return node.type === 'procedure' || node.type === 'external';
+  return node.type === 'procedure' || node.type === 'function' || node.type === 'external';
 }
