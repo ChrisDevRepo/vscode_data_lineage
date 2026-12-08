@@ -40,6 +40,11 @@ export interface ToolDefinition {
    * observation is visible, Feedback 2 does not name the tool as a fact reader.
    */
   readonly defaultRead?: Readonly<Record<string, unknown>>;
+  /**
+   * Whether a rejection of the tool carries the draft the session holds for its repair, which the
+   * resend rule names.
+   */
+  readonly holdsRepairDraft?: true;
 }
 
 /** What the caller of one dispatch knows about the call, beyond its input. */

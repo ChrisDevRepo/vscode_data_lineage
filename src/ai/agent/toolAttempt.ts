@@ -60,7 +60,7 @@ import {
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { sensitiveTraceReason } from '../providers/traceSecurity';
-import { modelToolDefinitions, toolResult, type EntryTask, type IToolRegistry, type ToolControl, type ToolResult } from '../tools/registry';
+import { modelToolDefinitions, toolResult, type EntryTask, type IToolRegistry, type RegisteredTool, type ToolControl, type ToolResult } from '../tools/registry';
 import type { PendingGate } from '../session/sessionPhase';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
 import { classifyRejectionCode } from '../tools/toolProvider';
@@ -485,25 +485,22 @@ function renderObservationResultContent(result: string): string {
   return `${OBSERVATION_RESULT_FRAMING}\n${escapePromptText(result)}`;
 }
 
-/** The one tool whose rejected draft the session holds for repair (`presentResultRepairDraft`). */
-const PRESENT_RESULT_TOOL = 'lineage_present_result';
-
 /**
  * Tools a reply carries once: each call replaces the whole answer of its phase or hop, so a second
  * call in the same reply competes with the first for the held draft instead of adding to it.
  */
-const ONE_CALL_PER_REPLY_TOOLS: ReadonlySet<string> = new Set([SUBMIT_FINDINGS_TOOL, PRESENT_RESULT_TOOL]);
+const ONE_CALL_PER_REPLY_TOOLS: ReadonlySet<string> = new Set([SUBMIT_FINDINGS_TOOL, 'lineage_present_result']);
 
 /**
- * The rejection with the session's held `lineage_present_result` draft attached, which the resend
- * rule names; any other tool's rejection, or one with no draft held, is returned as it is.
+ * The rejection with the session's held repair draft attached when the tool holds one, which the
+ * resend rule names; any other tool's rejection, or one with no draft held, is returned as it is.
  */
 function withHeldDraft(
   rejection: ToolRejection,
-  toolName: string,
+  definition: RegisteredTool | undefined,
   draftContext: (() => HeldDraftRepairContent | null | undefined) | undefined,
 ): ToolRejection {
-  const heldDraft = toolName === PRESENT_RESULT_TOOL ? draftContext?.() : undefined;
+  const heldDraft = definition?.holdsRepairDraft ? draftContext?.() : undefined;
   return heldDraft ? { ...rejection, heldDraft } : rejection;
 }
 
@@ -993,7 +990,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       const handled = isNotation ? input.onToolCallNotation?.[call.toolName]?.(call, servedSchema) ?? null : null;
       let data = outcomeOfRejection(withHeldDraft(
         handled?.rejection ?? makeRejection({ code: call.code, faults: call.faults, hintGroup: 'each' }),
-        call.toolName,
+        input.registry.get(call.toolName),
         input.presentResultRepairDraftContext,
       ));
       // Notation in a key is found before the schema check: the key is no field to send, the
@@ -1065,7 +1062,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
 
     if (resultRejection) {
       input.onToolResult?.(call.toolName, call.input, true, resultRejection);
-      const data = outcomeOfRejection(withHeldDraft(resultRejection, call.toolName, input.presentResultRepairDraftContext));
+      const data = outcomeOfRejection(withHeldDraft(resultRejection, definition, input.presentResultRepairDraftContext));
       const outcome = recordToolOutcome({ ...call, schema: () => definition?.inputSchema, ...feedback }, data, calls, observations, rejections, undefined, input.priorState);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
       if (classifyRejectionCode(outcome.rejection!.code) === 'backend_fault') closedBy = { callId: call.callId, toolName: call.toolName, accepted: false };

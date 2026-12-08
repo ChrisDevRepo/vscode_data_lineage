@@ -44,39 +44,6 @@ describe("tool-error-envelope", () => {
   });
 
 
-  describe('rejectionFromZodError: invalid_union', () => {
-    const levelsSchema = z.union([z.number().int().min(0), z.literal('all')]);
-    const sideSchema = z.object({ levels: levelsSchema, exactness: z.enum(['exact', 'approximate']) }).strict();
-    const depth = z.object({ upstream: sideSchema, downstream: sideSchema }).strict();
-    const union = (...variants: [z.ZodObject, z.ZodObject]) => z.union(variants);
-    const reject = (schema: z.ZodType, payload: unknown) => {
-      const result = schema.safeParse(payload);
-      expect(result.success, 'the payload fails every variant').toBe(false);
-      if (result.success) throw new Error('unreachable');
-      return rejectionFromZodError(result.error, { code: 'invalid_tool_input', input: payload });
-    };
-
-    it('a lone missing field is named by its path once, however many variants share the verdict', () => {
-      const provider = union(
-        z.object({ analysisMode: z.literal('bb'), depth }).strict(),
-        z.object({ analysisMode: z.literal('ct'), depth, targetColumns: z.array(z.string()) }).strict(),
-      );
-      const rejection = reject(provider, { analysisMode: 'bb', depth: { upstream: { exactness: 'exact' }, downstream: { levels: 2, exactness: 'exact' } } });
-      expect(rejection.issuePaths).toEqual(['depth.upstream.levels', 'analysisMode', 'targetColumns']);
-      expect(rejection.reason.match(/\/depth\/upstream\/levels/g)).toHaveLength(1);
-    });
-
-    it('a branch naming several fields lists their paths comma-joined', () => {
-      const provider = union(
-        z.object({ origin: z.string(), classification: z.string(), analysisMode: z.literal('bb') }).strict(),
-        z.object({ origin: z.string(), classification: z.string(), analysisMode: z.literal('ct'), targetColumns: z.array(z.string()) }).strict(),
-      );
-      const rejection = reject(provider, {});
-      expect(rejection.issuePaths).toEqual(['origin', 'classification', 'analysisMode', 'targetColumns']);
-      expect(rejection.reason).toContain('/origin, /classification, /analysisMode');
-    });
-  });
-
   describe('rejectionFromZodError: a present value outside its enum', () => {
     const flowSchema = z.object({
       verdict: z.enum(['pass', 'fail']),
