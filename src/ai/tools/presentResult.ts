@@ -1097,7 +1097,8 @@ export function requiredDetailSlotIds(
 }
 
 /**
- * Column-chain node ids a present call must cover with a section link or a note: nodes of the
+ * Column-chain node ids a present call must cover (this set counts a section link or a note; the
+ * bare-node check requires both): nodes of the
  * direct and indirect column edges the render keeps that have no detail slot and are not pruned.
  * The synthesis envelope lists this set and the present handler enforces it (one source for list
  * and check).

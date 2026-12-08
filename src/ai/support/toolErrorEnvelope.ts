@@ -532,11 +532,11 @@ export const ISSUES = {
   [REJECTION_CODES.chainNodeUncovered]: {
     category: 'value',
     label: 'a column-chain node in no section or note',
-    step: 'Put each column-chain node named above in a /sections entry whose label no held section uses, with its text.',
+    step: 'Put each column-chain node named above in a /sections entry whose label no held section uses, with its text, and give it one grounded /notes entry.',
   },
   [REJECTION_CODES.bareNodeUncovered]: {
     category: 'value',
-    label: 'a node in no section or note',
+    label: 'a node without both a section link and a note',
     step: 'Give each node named above one grounded /notes entry, and link it in the /sections entry that documents it.',
   },
   [REJECTION_CODES.emptyStructuredOutput]: {

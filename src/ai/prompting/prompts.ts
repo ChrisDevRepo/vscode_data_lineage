@@ -200,7 +200,7 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
 /**
  * Builds the presentation contract shared by every stage that authors a `present_result` payload.
  * Synthesis and follow-up share one tool and `validatePresentResult`, so the cross-field
- * rule it enforces (every result node is linked in a section or has a note) lives here once. The
+ * rule it enforces (every result node is linked in a section and has a note) lives here once. The
  * contract line below states the spec rule, section and note.
  * Single-field meaning lives in the `lineage_present_result` `.describe()` texts; synthesis-only
  * surfaces (`detail_slots[]`, Column Trace Chain, detail-slot coverage) stay in

@@ -807,7 +807,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       field: 'sections',
       messages: [
         `/sections or /notes: CT column-chain node(s) missing from final presentation: ${quoteIds(uncoveredCtNodes)}.`,
-        'For each one: add the id to /sections/*/node_ids or to one grounded /notes entry. Tables carry their column-chain columns, direct or indirect, even when they have no detail slot.',
+        'For each one: add one grounded /notes entry and link the id in /sections/*/node_ids. Tables carry their column-chain columns, direct or indirect, even when they have no detail slot.',
       ],
       repairFields: ['sections', 'notes'],
       paths: ['sections', 'notes'],
@@ -829,29 +829,30 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       faults: [{ path: 'sections', code: REJECTION_CODES.sectionNodeUncovered, stated: true, values: unrenderedSlotIds }],
     });
   }
-  // Every node of the view carries a section link or a note (a highlight places no text); a
+  // Every node of the view carries a section link and a note (a highlight places no text); a
   // committed note of an amendment counts. A call naming an id the view lacks fails at that entry
-  // first, so the nodes it would have linked wait for the retry. A node the engine pruned and
-  // the view still holds is exempt, unless this call adds it back.
-  const linkedIds = [...(renderInput.sections ?? []).flatMap(sec => sec.node_ids ?? []), ...(renderInput.notes ?? []).map(note => note.node_id)];
-  const coveredIds = new Set([...linkedIds, ...(isAmendment ? (resultGraph.notes ?? []).map(note => note.nodeId) : [])]);
-  const addedIds = new Set(graphEditViolations.some(({ field }) => field === 'add_node_ids') ? [] : presentInput.add_node_ids);
-  const prunedIds = new Set((resultGraph.node_states ?? []).filter(state => state.action === 'prune' && !addedIds.has(state.nodeId)).map(state => state.nodeId));
+  // first, so the nodes it would have linked wait for the retry.
+  const linkedIds = new Set((renderInput.sections ?? []).flatMap(sec => sec.node_ids ?? []));
+  const callNotedIds = (renderInput.notes ?? []).map(note => note.node_id);
+  const notedIds = new Set([...callNotedIds, ...(isAmendment ? (resultGraph.notes ?? []).map(note => note.nodeId) : [])]);
   const namedIds = new Set(externalViolations.flatMap(violation => violation.entryIds ?? []));
-  const bareNodeIds = linkedIds.every(id => renderedNodeIds.has(id))
-    ? resolvedNodeIds.filter(id => !prunedIds.has(id) && !coveredIds.has(id) && !namedIds.has(id))
+  const unnamedIds = [...linkedIds, ...callNotedIds].every(id => renderedNodeIds.has(id))
+    ? resolvedNodeIds.filter(id => !namedIds.has(id))
     : [];
-  if (bareNodeIds.length > 0) {
+  const bareParts = [
+    { ids: unnamedIds.filter(id => !linkedIds.has(id) && !notedIds.has(id)), what: 'neither a section link nor a note', fix: 'add one grounded /notes entry and link the id in /sections/*/node_ids.', path: 'notes', repairFields: ['sections', 'notes'] },
+    { ids: unnamedIds.filter(id => linkedIds.has(id) && !notedIds.has(id)), what: 'a section link and no note', fix: 'add one grounded /notes entry.', path: 'notes', repairFields: ['notes'] },
+    { ids: unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), what: 'a note and no section link', fix: 'link the id in /sections/*/node_ids.', path: 'sections', repairFields: ['sections'] },
+  ] as const;
+  for (const { ids, what, fix, path, repairFields } of bareParts) {
+    if (ids.length === 0) continue;
     externalViolations.push({
       field: 'sections',
-      messages: [
-        `/sections or /notes: node(s) with neither a section link nor a note: ${quoteIds(bareNodeIds)}.`,
-        'For each one: add one grounded /notes entry and link the id in /sections/*/node_ids.',
-      ],
-      repairFields: ['sections', 'notes'],
-      paths: ['notes'],
-      entryIds: bareNodeIds,
-      faults: [{ path: 'notes', code: REJECTION_CODES.bareNodeUncovered, stated: true, values: bareNodeIds }],
+      messages: [`/sections or /notes: node(s) with ${what}: ${quoteIds(ids)}.`, `For each one: ${fix}`],
+      repairFields,
+      paths: [path],
+      entryIds: ids,
+      faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: ids }],
     });
   }
   externalViolations.push(...unknownEvidenceViolation(scan, evidenceBlocks));
