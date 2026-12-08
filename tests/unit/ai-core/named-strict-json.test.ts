@@ -10,8 +10,9 @@ import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { asksStream, replyTo } from '../../harness/providerReply';
 
 /**
- * Pins the strict JSON the named providers request through their LangChain class: every tool goes
- * out with `strict: true`, and a structured result is the output format's JSON text
+ * Pins the strict JSON the named providers request through their LangChain class: Azure and OpenAI
+ * send every tool with `strict: true`, Anthropic only the tool that ends the stage's step (no
+ * `strict` key on the others), and a structured result is the output format's JSON text
  * (`text.format` json_schema on OpenAI and Azure, `output_config.format` on Anthropic), never a
  * forced synthetic tool call. The wire capture records both. Offline: a stubbed `fetch` answers.
  */
@@ -24,7 +25,12 @@ type Provider = keyof typeof ENTRIES;
 const PROVIDERS = Object.keys(ENTRIES) as Provider[];
 
 const schema = z.object({ a: z.string() });
-const tools = [{ name: 'lineage_present_result', description: 'Present.', inputSchema: z.object({ sections: z.array(z.string()).optional() }) }];
+const tools = [
+  { name: 'lineage_present_result', description: 'Present.', inputSchema: z.object({ sections: z.array(z.string()).optional() }), endsStep: true },
+  { name: 'lineage_get_trace', description: 'Read.', inputSchema: z.object({ id: z.string() }), endsStep: false },
+];
+/** The `strict` of each tool above as the provider is asked to enforce it. */
+const STRICT_BY_TOOL: Record<Provider, Array<true | undefined>> = { azure: [true, true], openai: [true, true], anthropic: [true, undefined] };
 
 type Body = Record<string, any>;
 type Reply = { text?: string; stop?: 'cut' | 'refusal'; call?: string };
@@ -110,12 +116,13 @@ const failureOf = (promise: Promise<unknown>) => promise.then(() => undefined, (
 afterEach(() => vi.unstubAllGlobals());
 
 describe.each(PROVIDERS)('named %s strict JSON', (provider) => {
-  it('sends every tool of a tool turn with strict: true', async () => {
+  it('sends strict: true on every tool (Azure, OpenAI) or only on the step-ending tool (Anthropic)', async () => {
     const { port, bodies } = portFor(provider, { text: 'ok' });
     await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     const sent = bodies[0]!.tools as Body[];
-    expect(sent).toHaveLength(1);
-    expect(sent.map((tool) => tool.strict)).toEqual([true]);
+    expect(sent).toHaveLength(2);
+    expect(sent.map((tool) => tool.strict)).toEqual(STRICT_BY_TOOL[provider]);
+    if (provider === 'anthropic') expect('strict' in sent[1]!).toBe(false);
   });
 
   it('requests a structured result as the output format, with no synthetic tool and no tool choice', async () => {
@@ -172,7 +179,7 @@ describe.each(PROVIDERS)('named %s strict JSON', (provider) => {
     const tool = portFor(provider, { text: 'ok' }, wire);
     await tool.port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     const toolRequest = wire.find((record) => record.type === 'wire-request') as Extract<WireRecord, { type: 'wire-request' }>;
-    expect(toolRequest.tools.map((entry) => entry.strict)).toEqual([true]);
+    expect(toolRequest.tools.map((entry) => entry.strict)).toEqual(STRICT_BY_TOOL[provider]);
 
     wire.length = 0;
     await structured(portFor(provider, { text: '{"a":"x"}' }, wire).port);

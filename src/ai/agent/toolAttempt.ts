@@ -1124,7 +1124,7 @@ async function executeToolGenerationAttempt(
   const beforeCalls = model.modelCalls;
   const streamText = input.proseGate !== 'buffer-until-tool';
   assertToolPairingWellFormed(input.messages);
-  const tools = modelToolDefinitions(input.registry);
+  const tools = modelToolDefinitions(input.registry, input.stepEndingTools);
   const generated = await model.generateToolTurn({
     messages: input.messages,
     system: input.system,

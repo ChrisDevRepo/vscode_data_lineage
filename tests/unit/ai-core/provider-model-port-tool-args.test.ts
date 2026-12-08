@@ -27,7 +27,7 @@ function portStreaming(argChunks: string[], toolName = 'lineage_present_result')
 
 const turn = (port: ProviderModelPort) => port.generateToolTurn({
   messages: [],
-  tools: [{ name: 'lineage_present_result', description: 'd', inputSchema: schema }],
+  tools: [{ name: 'lineage_present_result', description: 'd', inputSchema: schema, endsStep: true }],
   phase: 'test',
 });
 

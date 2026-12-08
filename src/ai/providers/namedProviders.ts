@@ -72,6 +72,8 @@ export interface NamedProvider {
   effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
   /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
+  /** See {@link ProviderChat.strictTools}: set where `callOptions` leaves `strict` to the tool. */
+  readonly strictTools?: ProviderChat['strictTools'];
   /**
    * Whether a structured call streams. The OpenAI SDK parses the JSON text of a plain Responses
    * reply and throws on a malformed text, which the port reads as a structured-output rejection
@@ -309,7 +311,8 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
     // caches the request up to its last cacheable block, so the static system and tools prefix is
     // read from the cache.
-    callOptions: { cache_control: { type: 'ephemeral' }, strict: true },
+    callOptions: { cache_control: { type: 'ephemeral' } },
+    strictTools: 'step-ending',
     structuredOutput: { method: 'jsonSchema' },
     listModels: logged('anthropic', listAnthropic),
   },
@@ -337,6 +340,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
+    strictTools: provider.strictTools,
     request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced }) => ({
       model: streamed || (structured && provider.streamsStructured) ? models.streamed : models.plain,
       messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),

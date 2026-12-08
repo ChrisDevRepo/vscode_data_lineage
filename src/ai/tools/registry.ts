@@ -191,13 +191,14 @@ export function resolveRegistrySchemas(
 }
 
 /**
- * The registry's tools as the model port takes them: name, selection guidance (the name when none)
- * and input schema.
+ * The registry's tools as the model port takes them: name, selection guidance (the name when none),
+ * input schema and whether the tool is one of the stage's `stepEnding` tools.
  */
-export function modelToolDefinitions(registry: IToolRegistry): ModelToolDefinition[] {
+export function modelToolDefinitions(registry: IToolRegistry, stepEnding: ReadonlySet<string>): ModelToolDefinition[] {
   return registry.getTools().map((tool) => ({
     name: tool.name,
     description: tool.modelDescription || tool.name,
     inputSchema: tool.inputSchema,
+    endsStep: stepEnding.has(tool.name),
   }));
 }
