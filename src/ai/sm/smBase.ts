@@ -609,7 +609,7 @@ export class NavigationEngine {
   }
 
   /**
-   * Why a prune of `id` cannot apply (spec 06:10): the origin, an object outside the scope or
+   * Why a prune of `id` cannot apply: the origin, an object outside the scope or
    * past an exact border, a visited node or the carrier contracted into the focus, an analyzed
    * node. A removed or queued target is a notice of the action policy.
    */
