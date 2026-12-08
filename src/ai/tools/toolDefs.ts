@@ -48,6 +48,8 @@ export interface ToolContract<TSchema extends z.ZodType = z.ZodType> {
   readonly defaultRead?: Readonly<Record<string, unknown>>;
   /** See {@link ToolDefinition.holdsRepairDraft}. */
   readonly holdsRepairDraft?: ToolDefinition['holdsRepairDraft'];
+  /** See {@link ToolDefinition.oneCallPerReply}. */
+  readonly oneCallPerReply?: ToolDefinition['oneCallPerReply'];
 }
 
 /**
@@ -77,11 +79,11 @@ export const TOOL_DEFS = [
     progressLabel: 'Starting exploration…',
   },
   {
-    name: 'lineage_submit_findings', inputSchema: SubmitFindingsModelSchema, effect: 'hop_commit',
+    name: 'lineage_submit_findings', inputSchema: SubmitFindingsModelSchema, effect: 'hop_commit', oneCallPerReply: true,
     modelDescription: 'Commits this hop: the focus node\'s verdict and analysis, and its neighbor decisions.',
   },
   {
-    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit', holdsRepairDraft: true,
+    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit', holdsRepairDraft: true, oneCallPerReply: true,
     modelDescription: 'Authors the report: sections, notes and graph role/color highlights.',
     progressLabel: 'Formatting final report…',
   },

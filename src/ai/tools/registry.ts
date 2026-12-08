@@ -45,6 +45,12 @@ export interface ToolDefinition {
    * resend rule names.
    */
   readonly holdsRepairDraft?: true;
+  /**
+   * Whether a reply carries one call of the tool: each call replaces the whole answer of its
+   * phase or hop, so a second call in the same reply competes with the first for the held draft
+   * instead of adding to it.
+   */
+  readonly oneCallPerReply?: true;
 }
 
 /** What the caller of one dispatch knows about the call, beyond its input. */
