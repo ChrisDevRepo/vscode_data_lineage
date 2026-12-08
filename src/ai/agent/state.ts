@@ -84,10 +84,6 @@ type AgentGraphPhase =
   | 'follow_up'
   | 'done';
 
-/** Stable machine-readable graph failures that callers may diagnose without parsing prose. */
-export type AgentErrorCode =
-  | 'incompatible_tool_call_format';
-
 const lastValue = <T>(_current: T, next: T): T => next;
 
 /**
@@ -115,7 +111,6 @@ export const AgentState = Annotation.Root({
   activeHopCount: Annotation<number>({ reducer: lastValue, default: () => 0 }),
   phase: Annotation<AgentGraphPhase>({ reducer: lastValue, default: () => 'init' }),
   outcome: Annotation<TurnOutcome | null>({ reducer: lastValue, default: () => null }),
-  errorCode: Annotation<AgentErrorCode | null>({ reducer: lastValue, default: () => null }),
   error: Annotation<TurnStop | null>({ reducer: lastValue, default: () => null }),
   activeStop: Annotation<string | null>({ reducer: lastValue, default: () => null }),
   /** Compact phase-local observations and cumulative budgets for graph-owned model attempts. */

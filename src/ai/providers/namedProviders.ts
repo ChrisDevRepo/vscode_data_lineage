@@ -349,15 +349,17 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
   // every call.
   const streamed = provider.create(entry, credential, effort, true);
   const models = { streamed, plain: chatgpt ? streamed : provider.create(entry, credential, effort, false) };
+  // The call options of the one resend after a provider refused strict.
+  const { strict: _strict, ...lenientOptions } = provider.callOptions;
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
-    request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced }) => ({
+    request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced, strict }) => ({
       model: streamed || (structured && provider.streamsStructured) ? models.streamed : models.plain,
       messages: ownProviderState(messages, entry.id).map(chatgpt ? asDeveloperMessage : provider.message ?? ((message) => message)),
-      options: provider.callOptions,
+      options: strict ? provider.callOptions : lenientOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),

@@ -34,8 +34,6 @@ import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSumma
 import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
 import { toEngineLog } from '../support/engineLog';
-import { REJECTION_CODES } from '../support/rejectionCodes';
-import { renderRejection } from '../support/toolErrorEnvelope';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { buildNodeMap } from '../support/graphUtils';
@@ -56,7 +54,7 @@ import {
   type StageSystemInstruction,
 } from './stagePrompts';
 import { buildSmCompletionEnvelope } from '../prompting/smPrompts';
-import { STRUCTURED_OUTPUT_TOOL, StructuredOutputError } from '../providers/structuredOutput';
+import { StructuredOutputError } from '../providers/structuredOutput';
 import {
   compileInstructionPlan,
   executeInstructionPlan,
@@ -67,7 +65,6 @@ import {
 } from './instructionPlan';
 import {
   executeToolAttempt,
-  feedbackLevel,
   initialToolPhaseAttemptState,
   MAX_TOOL_PROVIDER_CALLS,
   recordToolAttempt,
@@ -81,21 +78,20 @@ import {
   EntryDetectionSchema,
   GateDecisionSchema,
   GateReplySchema,
-  type AgentErrorCode,
   type AgentStateType,
   type AgentStateUpdate,
 } from './state';
 
 /**
  * Count of one-time phase nodes that each self-loop up to {@link MAX_TOOL_PROVIDER_CALLS} times:
- * `detect_entry`, `discovery`, `sm_entry`, `gate_refine`, `synthesis`, `follow_up`. Each
+ * `discovery`, `sm_entry`, `gate_refine`, `synthesis`, `follow_up`. Each
  * re-enters itself (via its `routeAfter*` edge while `toolAttempt.phase` still matches) once per
  * provider generation, so one logical phase costs up to {@link MAX_TOOL_PROVIDER_CALLS}
  * transitions. The active coordinator/worker loop is counted separately (it scales with
- * `maxRounds`). No turn traverses all six (mutually exclusive branches), so the sum is a
+ * `maxRounds`). No turn traverses all five (mutually exclusive branches), so the sum is a
  * deliberately generous bound for {@link turnRecursionLimit}.
  */
-const SELF_LOOPING_ONE_TIME_PHASES = 6;
+const SELF_LOOPING_ONE_TIME_PHASES = 5;
 
 /**
  * Graph transitions of nodes that neither self-loop nor scale with `maxRounds`, counted from the
@@ -276,26 +272,24 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
   };
 
   /** Terminal error update; a bare string is an internal Data Lineage stop with that detail. */
-  const fail = (stop: TurnStop | string, errorCode?: AgentErrorCode): AgentStateUpdate => ({
+  const fail = (stop: TurnStop | string): AgentStateUpdate => ({
     outcome: 'error',
-    ...(errorCode ? { errorCode } : {}),
     error: typeof stop === 'string' ? { source: 'internal', code: 'invariant', detail: stop } : stop,
     phase: 'done',
   });
 
   /**
    * Terminal update for a tripped attempt budget, keeping the reason {@link attemptStop} chose.
-   * `fail` carries the {@link TurnStop} and an error code; which budget ended the turn is a
+   * `fail` carries the {@link TurnStop}; which budget ended the turn is a
    * separate enumerated axis, the only one a diagnostic consumer can read since lifecycle trace
    * records hold no failure prose. Routing every stop through here keeps one mapping. The
    * chat host writes the turn's one error line; the last rejection's prose rides the `[Stop]`
    * line at `debug`.
    *
-   * @param stopped - The stop `attemptStop` selected; `stop`/`errorCode` may be overridden when a
-   *   phase has a more specific diagnosis.
+   * @param stopped - The stop `attemptStop` selected.
    */
   const failStopped = (
-    stopped: { readonly reason: string; readonly stop: TurnStop; readonly errorCode?: AgentErrorCode },
+    stopped: { readonly reason: string; readonly stop: TurnStop },
     attempt: Pick<ToolPhaseAttemptState, 'phase' | 'rejections'>,
   ): AgentStateUpdate => {
     const last = attempt.rejections[attempt.rejections.length - 1];
@@ -305,7 +299,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         + ` rejectReason=${trunc(sanitizeForLog(last.reason), LOG_TRUNC_REJECTION)}`,
       );
     }
-    return { ...fail(stopped.stop, stopped.errorCode), activeStop: stopped.reason };
+    return { ...fail(stopped.stop), activeStop: stopped.reason };
   };
 
   /**
@@ -567,7 +561,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         : { ctx, messages, gate: held.gate, gateDecision: { kind: 'cancel' }, phase: 'gate_cancel' };
     }
 
-    if (held && state.toolAttempt?.phase !== 'detect_entry') {
+    if (held) {
       let action: 'approve' | 'change' | 'cancel' | 'other';
       try {
         const classified = await executeInstructionPlan(deps.model, compileInstructionPlan({
@@ -619,20 +613,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       return { ctx, messages, entry: 'discovery', targetColumns: null, resolvedOrigin: null, phase: 'follow_up' };
     }
 
-    const priorAttempt = attemptStateFor(state, 'detect_entry');
-    const remainingProviderCalls = MAX_TOOL_PROVIDER_CALLS - priorAttempt.providerCalls;
-    if (remainingProviderCalls < 1) {
-      const exhaustedAttempt = priorAttempt.stopReason ? priorAttempt : recordToolAttempt(priorAttempt, {
-        stop: 'continue', providerCalls: 0, observations: [], rejections: [], messages: [],
-      });
-      const stopped = attemptStop(exhaustedAttempt, 'Entry detection');
-      if (!stopped) throw new Error('Entry-detection graph-attempt guard failed to select a stop reason.');
-      return { ...failStopped(stopped, exhaustedAttempt), ctx, messages, toolAttempt: exhaustedAttempt };
-    }
-    const base = state.messages.length > 0
-      ? state.messages
-      : [modelUserMessage(state.prompt)];
-    const detectorMessages = [...base, ...priorAttempt.messages];
     const callsBefore = deps.model.modelCalls;
     let entry: z.infer<typeof EntryDetectionSchema>;
     try {
@@ -641,53 +621,15 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         phase: 'detect_entry',
         contract: { id: 'entry_detection', schema: EntryDetectionSchema },
         facts: { memorySections: ['conversation_history'] },
-        messages: detectorMessages,
+        messages: state.messages.length > 0 ? state.messages : messages,
         system: buildEntryDetectorSystemPrompt(ctx),
         signal: deps.signal,
       }));
     } catch (error) {
       if (!(error instanceof StructuredOutputError)) throw error;
-      const providerCalls = deps.model.modelCalls - callsBefore;
-      if (providerCalls < 1) {
-        throw new Error('Structured-generation model-port contract violated: rejected output recorded no provider call.');
-      }
-      const nextAttempt = recordToolAttempt(priorAttempt, {
-        stop: 'continue',
-        providerCalls,
-        observations: [],
-        rejections: [{
-          callId: '',
-          toolName: 'entry_detection',
-          code: error.code,
-          reason: error.reason,
-          ...(error.rejection.hint ? { hint: error.rejection.hint } : {}),
-        }],
-        messages: [
-          modelUserMessage(renderRejection(
-            error.rejection,
-            { toolName: STRUCTURED_OUTPUT_TOOL, schema: () => EntryDetectionSchema, stepEnding: new Set([STRUCTURED_OUTPUT_TOOL]) },
-            feedbackLevel(priorAttempt),
-          )),
-        ],
-      });
-      deps.logger?.debug(
-        `[AI] [Attempt] phase=detect_entry providerCalls=${nextAttempt.providerCalls} noProgressCalls=${nextAttempt.noProgressCalls} stop=${nextAttempt.stopReason ?? 'continue'}`,
-      );
-      const stopped = attemptStop(nextAttempt, 'Entry detection');
-      if (stopped) {
-        const emptyStructuredOnly = nextAttempt.rejections.length > 0
-          && nextAttempt.rejections.every(rejection => rejection.code === REJECTION_CODES.emptyStructuredOutput);
-        if (emptyStructuredOnly) {
-          return {
-            ...failStopped({ ...stopped, errorCode: 'incompatible_tool_call_format' }, nextAttempt),
-            ctx,
-            messages,
-            toolAttempt: nextAttempt,
-          };
-        }
-        return { ...failStopped(stopped, nextAttempt), ctx, messages, toolAttempt: nextAttempt };
-      }
-      return { ctx, messages, toolAttempt: nextAttempt, phase: 'detect_entry' };
+      // A missing classification never ends the turn: the question is read as discovery.
+      deps.logger?.debug(`[AI] [Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
+      return { ctx, messages, entry: 'discovery', executionTrigger: 'free_text', targetColumns: null, resolvedOrigin: null, toolAttempt: null, phase: 'detect_entry' };
     }
 
     return {
@@ -1291,7 +1233,6 @@ function compileAgentGraph(nodes: AgentGraphNodes) {
     .addNode(AGENT_NODES.followUp, nodes.followUp)
     .addEdge(START, AGENT_NODES.detectEntry)
     .addConditionalEdges(AGENT_NODES.detectEntry, routeAfterDetectEntry, [
-      AGENT_NODES.detectEntry,
       AGENT_NODES.discovery,
       AGENT_NODES.smEntry,
       AGENT_NODES.gateRefine,
@@ -1372,7 +1313,6 @@ function logClassificationGating(
 
 function routeAfterDetectEntry(state: AgentStateType): string {
   if (state.outcome) return END;
-  if (state.phase === 'detect_entry' && state.toolAttempt?.phase === 'detect_entry') return AGENT_NODES.detectEntry;
   if (state.phase === 'gate_approve') return AGENT_NODES.approveGate;
   if (state.phase === 'gate_cancel') return AGENT_NODES.cancelGate;
   if (state.phase === 'gate_refine') return AGENT_NODES.gateRefine;

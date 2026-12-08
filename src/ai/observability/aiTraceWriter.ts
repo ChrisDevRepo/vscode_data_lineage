@@ -30,8 +30,6 @@ type RuntimeLifecycleRecord =
        * typed `string` so observability does not import the agent layer's union.
        */
       readonly reason?: string;
-      /** Stable machine-readable graph failure code, when the graph set one. */
-      readonly errorCode?: string;
       readonly modelCalls: number;
       readonly durationMs: number;
     }

@@ -161,7 +161,6 @@ export class LineageRuntime {
         runFingerprint,
         status: outcome,
         ...(failure?.stop ? { reason: failure.stop } : {}),
-        ...(failure?.code ? { errorCode: failure.code } : {}),
         modelCalls: input.model.modelCalls,
         durationMs: elapsedMs(startedAt),
       });

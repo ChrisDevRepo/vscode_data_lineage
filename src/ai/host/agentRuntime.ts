@@ -32,7 +32,7 @@ import { PendingGateSchema, type PendingGate } from '../session/sessionPhase';
 import { buildAgentGraph, turnRecursionLimit } from '../agent/graph';
 import { PREVIEW_REQUEST_MARKER } from '../prompting/prompts';
 import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
-import type { AgentStateUpdate, AgentErrorCode, GateDecision } from '../agent/state';
+import type { AgentStateUpdate, GateDecision } from '../agent/state';
 
 export { type GateDecision } from '../agent/state';
 
@@ -42,8 +42,6 @@ export interface AgentFailureDetail {
   readonly message: string;
   /** Source, code and phase of the stop; the content-free fields the error log line carries. */
   readonly turnStop: TurnStop;
-  /** Enumerated {@link AgentErrorCode} when the failure carries one. */
-  readonly code?: AgentErrorCode;
   /** Engine stop reason when the turn ended on a stop rather than a hard failure. */
   readonly stop?: string;
 }
@@ -190,10 +188,9 @@ export class AgentRuntime {
         const state = result as {
           outcome?: TurnOutcome | null;
           error?: TurnStop | null;
-          errorCode?: AgentErrorCode | null;
           activeStop?: string | null;
         };
-        if (state.error) return this.close('error', state.error, { code: state.errorCode ?? undefined, stop: state.activeStop ?? undefined });
+        if (state.error) return this.close('error', state.error, { stop: state.activeStop ?? undefined });
         // `fail` writes `outcome: 'error'` together with its `TurnStop`; one without is a graph
         // bug.
         if (state.outcome === 'error') throw new Error('Graph ended in error without a TurnStop.');
@@ -247,7 +244,7 @@ export class AgentRuntime {
    * here.
    */
   private close(
-    ...[status, error, detail]: [status: 'ok' | 'cancelled'] | [status: 'error', error: TurnStop, detail?: { readonly code?: AgentErrorCode; readonly stop?: string }]
+    ...[status, error, detail]: [status: 'ok' | 'cancelled'] | [status: 'error', error: TurnStop, detail?: { readonly stop?: string }]
   ): TurnOutcome {
     let claimed: boolean;
     let sinkFailure: { readonly cause: unknown } | undefined;
@@ -261,7 +258,7 @@ export class AgentRuntime {
     if (!claimed) return this.sink.terminalStatus ?? status;
 
     this.lastFailureDetail = error && message
-      ? { message, turnStop: error, code: detail?.code, stop: detail?.stop }
+      ? { message, turnStop: error, stop: detail?.stop }
       : undefined;
     if (status === 'cancelled' || status === 'error') {
       const sess = this.getSession();

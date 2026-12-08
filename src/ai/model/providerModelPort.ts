@@ -110,17 +110,21 @@ export interface ProviderStructuredOutput {
   /** The tool description, in the form {@link ProviderChat.structuredSchema} names. */
   readonly description: string;
   readonly schema: Record<string, unknown>;
+  /** The contract's identifier, named in the strict-resend debug line. */
+  readonly schemaId?: string;
 }
 
 /**
  * How a generation is requested: `streamed` when the user reads its text as it arrives (the rest is
  * one plain request/response); `structured` when it asks for the structured result; `forced` when
- * the model must call a tool or return the structured result.
+ * the model must call a tool or return the structured result. `strict` asks for schema-bound tool
+ * arguments and structured result; `false` on the one resend after a provider refused them.
  */
 interface ProviderRequestMode {
   readonly streamed: boolean;
   readonly structured: boolean;
   readonly forced: boolean;
+  readonly strict: boolean;
 }
 
 /**
@@ -321,7 +325,7 @@ export class ProviderModelPort implements ModelPort {
       input.signal,
       undefined,
       input.phase,
-      { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema },
+      { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.instructionContext?.schemaId },
     );
     // A `jsonSchema` result is the pipeline's parse of the reply text, none when the text is no
     // JSON; a `functionCalling` result is each structured-output call's input.
@@ -391,6 +395,7 @@ export class ProviderModelPort implements ModelPort {
     onTextDelta?: (text: string) => void,
     phase?: string,
     structured?: ProviderStructuredOutput,
+    strict = true,
   ): Promise<{
     message: AIMessageChunk;
     /**
@@ -443,6 +448,8 @@ export class ProviderModelPort implements ModelPort {
     };
     const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens || 'n/a'}`
       + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
+    // Whether this request sent strict: only such a request is resent without it.
+    let carriedStrict = false;
     try {
       const requiresTool = choice === 'required' || typeof choice === 'object';
       if (typeof choice === 'object' && !tools.some((tool) => tool.function.name === choice.toolName)) {
@@ -455,9 +462,11 @@ export class ProviderModelPort implements ModelPort {
         sentMessages,
         tools,
         structured?.name ?? (tools.length > 0 || requiresTool ? toToolChoice(choice) : undefined),
-        { streamed: onTextDelta !== undefined, structured: structured !== undefined, forced: structured !== undefined || requiresTool },
+        { streamed: onTextDelta !== undefined, structured: structured !== undefined, forced: structured !== undefined || requiresTool, strict },
       );
-      const structuredOutput: StructuredOutputOptions = this.chat.structuredOutput ?? { method: 'functionCalling' };
+      const configured: StructuredOutputOptions = this.chat.structuredOutput ?? { method: 'functionCalling' };
+      const structuredOutput: StructuredOutputOptions = strict ? configured : { method: configured.method };
+      carriedStrict = request.options?.strict === true || structuredOutput.strict === true;
       // The tool choice goes with every request that offers a tool; a `jsonSchema` result offers
       // none.
       const offersTool = structured ? structuredOutput.method === 'functionCalling' : tools.length > 0;
@@ -546,7 +555,11 @@ export class ProviderModelPort implements ModelPort {
       return { message, toolCalls, finishReason, usage, fitFields, parsed };
     } catch (error) {
       const failure = toPortError(error, signal);
-      if (!signal?.aborted && !isPortCancellation(failure)) {
+      const cancelled = signal?.aborted || isPortCancellation(failure);
+      // The one exception to "no resend": a strict request the provider refused with 400 goes once
+      // more without strict; the Zod parse of the reply is unchanged.
+      const refused = strict && carriedStrict && isRecord(failure.cause) && failure.cause.status === 400;
+      if (!cancelled && !refused) {
         this.options.errorLog?.(providerErrorLine(this.identity.vendor, failure, this.identity.id));
         const finish = message.response_metadata.finish_reason;
         this.options.debugLog?.(
@@ -555,11 +568,18 @@ export class ProviderModelPort implements ModelPort {
           + ` duration_ms=${Date.now() - startedAt}${fitFields}${usageFields(toUsage(message.usage_metadata))}`,
         );
       }
-      if (emitWire && requestEmitted && !signal?.aborted && !isPortCancellation(failure)) {
+      if (emitWire && requestEmitted && !cancelled) {
         emitWire({
           type: 'wire-error',
           diagnostic: sanitizeProviderErrorDiagnostic(failure, phase ?? 'unknown'),
         });
+      }
+      if (refused) {
+        this.options.debugLog?.(
+          `[AI] strict-fallback lane=${this.chat.wire?.lane ?? 'n/a'} vendor=${this.identity.vendor} phase=${phase ?? 'unknown'}`
+          + ` schema=${structured?.schemaId ?? 'tools'} status=400 provider_code=${providerCodeOf(failure)}`,
+        );
+        return this.collectGeneration(history, system, tools, choice, signal, onTextDelta, phase, structured, false);
       }
       throw failure;
     }
@@ -785,15 +805,24 @@ export function toPortError(error: unknown, signal: AbortSignal | undefined, cod
 }
 
 /**
+ * The provider's own error code of a failure as an identifier (`code`, else `errorCode`, else
+ * `type`); `n/a` when it has none.
+ */
+function providerCodeOf(failure: ModelPortError): string {
+  const cause = isRecord(failure.cause) ? failure.cause : {};
+  const code = [cause.code, cause.errorCode, cause.type].find((value) => typeof value === 'string' && value !== '');
+  return typeof code === 'string' ? safeIdentifier(code, { replacement: '_', maxLength: 64, fallback: 'unknown' }) : 'n/a';
+}
+
+/**
  * The one line that states a provider's failure for the output channel: provider, entry, HTTP
  * status, the provider's own error code (`code`, else Anthropic's `errorCode`, else `type`) and
  * its message, redacted as every provider error text is. `entry` is absent for a model listing.
  */
 export function providerErrorLine(provider: string, failure: ModelPortError, entry?: string): string {
   const cause = isRecord(failure.cause) ? failure.cause : {};
-  const providerCode = [cause.code, cause.errorCode, cause.type].find((value) => typeof value === 'string' && value !== '');
   return `[AI] provider-error provider=${provider}${entry === undefined ? '' : ` entry=${safeIdentifier(entry, { replacement: '_', maxLength: 128, fallback: 'unknown' })}`}`
     + ` status=${typeof cause.status === 'number' ? cause.status : 'n/a'} port_code=${failure.code}`
-    + ` provider_code=${typeof providerCode === 'string' ? safeIdentifier(providerCode, { replacement: '_', maxLength: 64, fallback: 'unknown' }) : 'n/a'}`
+    + ` provider_code=${providerCodeOf(failure)}`
     + ` message=${JSON.stringify(sanitizeProviderError(failure.message))}`;
 }
