@@ -20,7 +20,7 @@ import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import type { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
-import { ChatMessage, SystemMessage, type BaseMessage } from '@langchain/core/messages';
+import { ChatMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
 import {
@@ -85,6 +85,8 @@ export interface NamedProvider {
    * (400 on its current models, thinking or not): a forced call goes as `auto`.
    */
   readonly forcedToolChoice: boolean;
+  /** Maps each message of a request to the form the provider's class takes; absent, as is. */
+  readonly message?: (message: BaseMessage) => BaseMessage;
   /**
    * How `withStructuredOutput` asks for a structured result: the output format's JSON text
    * (`jsonSchema`), strict where the class takes it (the Anthropic class throws on `strict`
@@ -144,6 +146,20 @@ const isChatGptSignIn = (entry: NamedModelEntry) => entry.auth === 'sign-in' && 
  */
 const asDeveloperMessage = (message: BaseMessage): BaseMessage => (
   SystemMessage.isInstance(message) ? new ChatMessage({ role: 'developer', content: message.content }) : message
+);
+
+/**
+ * A status-error tool result as the provider-native `tool_result` block with `is_error: true`
+ * (https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls#handling-errors-with-is_error),
+ * the content path LangChain documents (https://docs.langchain.com/oss/javascript/langchain/messages):
+ * `ChatAnthropic` drops `ToolMessage.status`. The trace states the Anthropic wire, where a rejected
+ * result is a user `tool_result` block, until this mapping is deleted. Delete this when the guard
+ * test in `anthropic-tool-error.test.ts` fails.
+ */
+const asNativeToolError = (message: BaseMessage): BaseMessage => (
+  ToolMessage.isInstance(message) && message.status === 'error'
+    ? new HumanMessage({ content: [{ type: 'tool_result', tool_use_id: message.tool_call_id, is_error: true, content: message.content }] })
+    : message
 );
 
 function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatOpenAI {
@@ -307,6 +323,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
       clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
     }),
     forcedToolChoice: false,
+    message: asNativeToolError,
     streamsStructured: false,
     // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
     // caches the request up to its last cacheable block, so the static system and tools prefix is
@@ -343,7 +360,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     strictTools: provider.strictTools,
     request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced }) => ({
       model: streamed || (structured && provider.streamsStructured) ? models.streamed : models.plain,
-      messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
+      messages: ownProviderState(messages, entry.id).map(chatgpt ? asDeveloperMessage : provider.message ?? ((message) => message)),
       options: provider.callOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: forced && !provider.forcedToolChoice ? 'auto' : toolChoice,

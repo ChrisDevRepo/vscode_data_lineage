@@ -480,9 +480,7 @@ export const ISSUES = {
       blank: 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.',
       literal: `The upstream column is a literal, not a column reference — explain literals in ${SECTION_FIELDS}`,
       source: 'The upstream column does not exist on its node.',
-      function: 'This function declares no real columns; formal parameters and return_value are not upstream model columns. Its supplied scalar-return task records contributors at the real caller output.',
       metadata: (_p, f) => `Column metadata is unavailable for the upstream ${f.type}; its column cannot be verified.`,
-      inbound: 'The upstream column is not in any inbound source of its procedure.',
     },
   },
   [REJECTION_CODES.columnSelfLoop]: {
