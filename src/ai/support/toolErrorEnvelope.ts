@@ -1202,11 +1202,12 @@ function schemaPath(path: string): PropertyKey[] {
 
 /**
  * The repair of one fault: the direct send of a mistyped object or array, else its table
- * correction, and for a mistyped or missing field that accepts `null` the null exit after it.
+ * correction, and for a mistyped or missing field that accepts `null` the null exit after it. A
+ * field whose check takes only `null` has the null exit alone.
  */
 function faultCorrection(error: ToolError, schema: z.ZodType | undefined): string[] {
   const node = error.code === 'type' || error.code === 'json_text' || error.code === 'missing' ? jsonSchemaNodeAt(schema, schemaPath(error.path)) : undefined;
-  const object = (error.code === 'type' || error.code === 'json_text') && node && unwrapNullable(node).properties;
+  const object = (error.code === 'type' || error.code === 'json_text') && error.types?.[0] !== 'null' && node && unwrapNullable(node).properties;
   const row: IssueText = ISSUES[error.code];
   const correction = object
     ? 'Send the object directly.'

@@ -2,6 +2,7 @@
 import { readToolError, isConsentGateRejection, makeRejection, rejectionFromZodError, renderFaults, renderRejection, repairHint, type Resend } from '../../../src/ai/support/toolErrorEnvelope';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { hopQuestionSchema } from '../../../src/ai/tools/toolSchemas';
 
 describe("tool-error-envelope", () => {
   it.each([
@@ -151,6 +152,18 @@ describe("tool-error-envelope", () => {
       expect(closer('{"technical":"cut"')).toContain('`}`');
       expect(closer('{"technical":"cut"')).not.toContain('`"}`');
     });
+  });
+
+  // Feedback names how to fix the fault, never a contradiction: a value of the right shape
+  // where the hop's check takes only null gets the null exit alone, never the direct send of a
+  // mistyped object.
+  it('an object where only null is accepted gets the null exit, not the direct send', () => {
+    const schema = z.object({ questions: z.array(hopQuestionSchema('ct', { outCols: null, writesTo: false, callerContextNodeIds: ['[dbo].[fnRate]'] })) }).strict();
+    const input = { questions: [{ nodeId: '[dbo].[vOrders]', question: 'Where does Qty come from?', caller_context: { node: '[dbo].[Orders]', col: 'Qty' } }] };
+    const failure = schema.safeParse(input).error!;
+    const text = renderRejection(rejectionFromZodError(failure, { code: 'invalid_input', input, schema }), { toolName: 'lineage_x', schema: () => schema, stepEnding: new Set() }, 1);
+    expect(text).toContain('Send null when it does not apply.');
+    expect(text).not.toContain('Send the object directly.');
   });
 
   // The resend rule names the failed fields and the fields with an empty form (null, "" or []) the
