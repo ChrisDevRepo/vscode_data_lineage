@@ -32,10 +32,25 @@ import { makeRejection } from '../../support/toolErrorEnvelope';
 const engineLevels = (levels: number | 'all'): number | 'all' => (levels === WHOLE_CHAIN_DEPTH ? 'all' : levels);
 
 /**
+ * A completed follow-up's `lineage_start_exploration`: it opens no gate. The call hands its origin
+ * and goal to `sm_entry`, which writes the full proposal, so the user meets the one normal
+ * approval card.
+ */
+export function handOffToEntry(input: unknown, s: ToolServices, servedSchema: z.ZodType): ToolResult {
+  const loggedInput = redactMissionBriefForLog(input);
+  const parsed = parseToolInput(servedSchema, input);
+  if (!parsed.ok) return s.logAndReturn('lineage_start_exploration', parsed.error, loggedInput);
+  const { origin, mission_brief: missionBrief } = parsed.data as { origin: string; mission_brief: string };
+  s.logger.debug(`[AI] [Follow-up] new trace handed to entry origin=${sanitizeForLog(origin)}`);
+  const result = s.logAndReturn('lineage_start_exploration', { handed_off: true }, loggedInput);
+  return { ...result, control: { kind: 'reroute', entry: { origin, missionBrief } } };
+}
+
+/**
  * Validates an exploration proposal, then opens its approval gate or resumes an approved one.
  *
- * @param servedSchema - The schema the model was served for this call (fresh, refine or
- *   completed); the input is parsed against it and a rejection names its fields.
+ * @param servedSchema - The schema the model was served for this call (fresh or refine); the
+ *   input is parsed against it and a rejection names its fields.
  */
 export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema: z.ZodType): Promise<ToolResult> {
   const loggedInput = redactMissionBriefForLog(input);

@@ -59,8 +59,6 @@ export interface ChatTool {
     readonly description: string;
     /** JSON Schema object of the tool input ({@link toModelJsonSchema}). */
     readonly parameters: Record<string, unknown>;
-    /** Set where the chat binds strict arguments per tool ({@link ProviderChat.strictTools}). */
-    readonly strict?: boolean;
   };
 }
 
@@ -139,13 +137,6 @@ export interface ProviderChat {
    * unknown.
    */
   readonly wire?: Pick<WireModelFacts, 'lane' | 'reasoningEffort' | 'maxOutputTokens'>;
-  /**
-   * `step-ending` binds strict arguments to the tools that end the stage's step and sends the rest
-   * as plain tools. Absent, the chat's call options decide for every tool. Anthropic compiles each
-   * strict tool schema into a grammar and refuses a request whose grammars are too large, and it
-   * advises marking only the critical tools strict.
-   */
-  readonly strictTools?: 'step-ending';
   /** How the port asks for a structured result; absent for `functionCalling`. */
   readonly structuredOutput?: StructuredOutputOptions;
   /**
@@ -264,7 +255,7 @@ export class ProviderModelPort implements ModelPort {
       const { message, toolCalls: emittedCalls, finishReason, usage, fitFields } = await this.collectGeneration(
         input.messages,
         input.system,
-        toChatTools(definitions, this.chat.strictTools),
+        toChatTools(definitions),
         input.toolChoice,
         input.signal,
         input.onTextDelta,
@@ -701,11 +692,8 @@ function toUsage(usage: AIMessageChunk['usage_metadata']): TokenUsage | undefine
 }
 
 /** The tools in the form a chat model takes. */
-function toChatTools(definitions: readonly ModelToolDefinition[], strictTools: ProviderChat['strictTools']): ChatTool[] {
-  return definitions.map(({ name, description, inputSchema, endsStep }) => ({
-    type: 'function',
-    function: { name, description, parameters: toModelJsonSchema(inputSchema), ...(strictTools && endsStep ? { strict: true } : {}) },
-  }));
+function toChatTools(definitions: readonly ModelToolDefinition[]): ChatTool[] {
+  return definitions.map(({ name, description, inputSchema }) => ({ type: 'function', function: { name, description, parameters: toModelJsonSchema(inputSchema) } }));
 }
 
 /**

@@ -76,21 +76,24 @@ function findUncoveredCtChainNodes(
 /**
  * Merges a render that amends a committed report into a complete section array by the one keyed
  * rule a held-draft repair uses ({@link RepairDraftStore.mergeByKey}): every committed section
- * stays in its committed order, a supplied label that names one replaces it in place, `remove`
- * drops it, and a label not on file is appended. An omitted `sections` keeps the committed report.
- * A named section with empty or omitted text keeps its committed body, and omitted `node_ids` keep
- * its committed links, narrowed to nodes this render still shows so a retained section cannot
- * re-link a node the same call pruned. Supplied node ids are left alone. Committed text is stored
- * with evidence references already expanded, so a retained body keeps its SQL verbatim.
+ * stays in its committed order, a supplied label that names one replaces it in place, a label in
+ * `removed` drops it, and a label not on file is appended. An omitted `sections` keeps the
+ * committed report. A named section with empty or omitted text keeps its committed body, and
+ * omitted `node_ids` keep its committed links, narrowed to nodes this render still shows so a
+ * retained section cannot re-link a node the same call pruned. Supplied node ids are left alone.
+ * Committed text is stored with evidence references already expanded, so a retained body keeps
+ * its SQL verbatim.
  *
  * @returns The complete sections, or the labels that have no text to send or keep.
  */
 function resolveRetainedSections(
-  supplied: ReadonlyArray<{ label: string; node_ids?: string[]; text?: string; remove?: boolean }> | undefined,
+  supplied: ReadonlyArray<{ label: string; node_ids?: string[]; text?: string }> | undefined,
+  removed: readonly string[] | undefined,
   committed: NonNullable<ResultGraph['sections']>,
   renderedNodeIds: ReadonlySet<string>,
 ): { sections: Array<{ label: string; node_ids: string[]; text: string }>; unknownLabels: string[] } {
-  const base = committed.map(sec => ({
+  const dropped = new Set((removed ?? []).map(label => normalizePresentSectionLabel(label)));
+  const base = committed.filter(sec => !dropped.has(normalizePresentSectionLabel(sec.label))).map(sec => ({
     label: sec.label,
     node_ids: sec.node_ids?.filter(id => renderedNodeIds.has(id)) ?? [],
     text: sec.text ?? '',
@@ -311,19 +314,19 @@ function keepTextFault(
 }
 
 /**
- * The fault of the section `remove` entries the call sent that name no label of what holds them:
- * the committed report or the held draft. With neither, the refinement rejects the entry.
+ * The fault of the `remove_sections` labels the call sent that name no section of what holds them:
+ * the committed report or the held draft. With neither, the refinement rejects the label.
  */
 function unknownRemoveFaults(
-  sent: { sections?: unknown },
+  sent: { remove_sections?: unknown },
   retainableSections: ReadonlyArray<{ label: string }> | null,
   held: PresentResultInput | null | undefined,
 ): ToolRejection[] {
-  const sections = unknownRemoveIndexes(sent.sections, retainableSections ?? undefined, held?.sections);
+  const sections = unknownRemoveIndexes(sent.remove_sections, retainableSections ?? undefined, held?.sections);
   if (sections.length === 0 || (!retainableSections && !held)) return [];
   const sources = [
     ...retainableSections ? [['committed report', retainableSections] as const] : [],
-    ...held ? [['held draft', (held.sections ?? []).filter(sec => !(sec as { remove?: true }).remove)] as const] : [],
+    ...held ? [['held draft', held.sections ?? []] as const] : [],
   ];
   const offered = [...new Set(sources.flatMap(([, list]) => list.map(sec => sec.label)))];
   return [makeRejection({
@@ -331,13 +334,13 @@ function unknownRemoveFaults(
       code: REJECTION_CODES.validation,
       variant: 'remove_section',
       facts: {
-        at: sections.map(index => jsonPointer(['sections', String(index)])).join(', '),
+        at: sections.map(index => jsonPointer(['remove_sections', String(index)])).join(', '),
         source: sources.map(([name]) => name).join(' or '),
         offered: offered.length > 0 ? quoteIds(offered) : '',
       },
       typed: false,
     },
-    issuePaths: sections.map(index => `sections.${index}`),
+    issuePaths: sections.map(index => `remove_sections.${index}`),
   })];
 }
 
@@ -390,7 +393,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       ? [keepTextFault(retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
       : [];
     const heldDraft = sess.presentResultRepairDraft.get();
-    const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ sections: rawSections }, retainableSections, heldDraft), ...callFaults(input, s, sess, presentResultStage)];
+    const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ remove_sections: isRecord(input) ? input.remove_sections : undefined }, retainableSections, heldDraft), ...callFaults(input, s, sess, presentResultStage)];
     const failedPaths = [...new Set(rejections.flatMap(rejection => rejection.issuePaths ?? []))];
     const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
     const authorization = sess.presentResultRepairDraft.getAuthorization();
@@ -534,7 +537,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       graphEditViolations.push({
         field: 'add_node_ids',
         messages: [`/add_node_ids names ${outOfScope.length} object(s) outside the approved exploration scope that need new analysis.`],
-        hint: 'If the user asked to add these objects, send a fresh lineage_start_exploration proposal for the user to approve. Otherwise do not render them: name them in your chat answer and ask which to add.',
+        hint: 'If the user asked to add these objects, call lineage_start_exploration with the origin and the goal, for the user to approve. Otherwise do not render them: name them in your chat answer and ask which to add.',
         repairFields: ['add_node_ids'],
         paths: ['add_node_ids'],
       });
@@ -669,11 +672,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     });
     return mapped?.length ? mapped : undefined;
   };
-  // The sent entries, not the merged lists: a held-draft merge has already applied its removes.
-  const unknownRemoves = unknownRemoveFaults(input as { sections?: unknown }, retainableSections, held);
+  // The sent labels, not the merged draft: a held-draft merge has already applied its removes.
+  const unknownRemoves = unknownRemoveFaults(input as { remove_sections?: unknown }, retainableSections, held);
   if (unknownRemoves.length > 0) return rejectWithCallFaults(...unknownRemoves);
   if (retainableSections) {
-    const retained = resolveRetainedSections(presentInput.sections, retainableSections, new Set(resolvedNodeIds));
+    const retained = resolveRetainedSections(presentInput.sections, presentInput.remove_sections, retainableSections, new Set(resolvedNodeIds));
     if (retained.unknownLabels.length > 0) {
       return rejectWithCallFaults(keepTextFault(retainableSections, !leaves.sectionTextLeaves, ['sections'], resolvedNodeIds[0]));
     }
@@ -685,8 +688,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   }
 
   if (held && authorization) {
-    // The merged draft is checked as the call that sends it whole, with nothing held.
-    const fullStage = PresentResultDraftSchema.check(presentResultHeldCheck(null, null, null)).safeParse(presentInput);
+    // The merged draft is checked as the call that sends it whole, with nothing held; the merge
+    // has applied its removals.
+    const fullStage = PresentResultDraftSchema.check(presentResultHeldCheck(null, null, null)).safeParse({ ...presentInput, remove_sections: undefined });
     if (!fullStage.success) {
       const failed = new Set(fullStage.error.issues.map(issue => String(issue.path[0] ?? '')));
       const owed = new Set<string>([

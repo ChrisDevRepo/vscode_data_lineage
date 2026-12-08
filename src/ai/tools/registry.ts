@@ -40,6 +40,11 @@ export interface ToolDefinition {
    * observation is visible, Feedback 2 does not name the tool as a fact reader.
    */
   readonly defaultRead?: Readonly<Record<string, unknown>>;
+  /**
+   * Whether a rejection of the tool carries the draft the session holds for its repair, which the
+   * resend rule names.
+   */
+  readonly holdsRepairDraft?: true;
 }
 
 /** What the caller of one dispatch knows about the call, beyond its input. */
@@ -48,10 +53,16 @@ export interface ToolCallContext {
   readonly servedSchema?: z.ZodType;
 }
 
+/** Where a reroute into `sm_entry` starts: the origin and the goal a follow-up named. */
+export interface EntryTask {
+  readonly origin: string;
+  readonly missionBrief: string;
+}
+
 /** What a call decided beyond its text, declared by the tool that owns the decision. */
 export type ToolControl =
   | { readonly kind: 'gate'; readonly gate: PendingGate }
-  | { readonly kind: 'reroute' }
+  | { readonly kind: 'reroute'; readonly entry?: EntryTask }
   | { readonly kind: 'refusal'; readonly text: string };
 
 /** The result of one dispatch: the text the model is served and what the tool meant by it. */
@@ -191,14 +202,13 @@ export function resolveRegistrySchemas(
 }
 
 /**
- * The registry's tools as the model port takes them: name, selection guidance (the name when none),
- * input schema and whether the tool is one of the stage's `stepEnding` tools.
+ * The registry's tools as the model port takes them: name, selection guidance (the name when none)
+ * and input schema.
  */
-export function modelToolDefinitions(registry: IToolRegistry, stepEnding: ReadonlySet<string>): ModelToolDefinition[] {
+export function modelToolDefinitions(registry: IToolRegistry): ModelToolDefinition[] {
   return registry.getTools().map((tool) => ({
     name: tool.name,
     description: tool.modelDescription || tool.name,
     inputSchema: tool.inputSchema,
-    endsStep: stepEnding.has(tool.name),
   }));
 }

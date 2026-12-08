@@ -10,7 +10,7 @@ import {
   GetScreenStateInputSchema,
   SearchObjectsInputSchema,
   GetScopeBundleModelSchema,
-  StartExplorationProviderInputSchema,
+  StartExplorationFreshProviderInputSchema,
   SubmitFindingsModelSchema,
   PresentResultModelSchema,
   GetObjectDetailInputSchema,
@@ -46,6 +46,8 @@ export interface ToolContract<TSchema extends z.ZodType = z.ZodType> {
    * observation is visible, Feedback 2 does not name the tool as a fact reader.
    */
   readonly defaultRead?: Readonly<Record<string, unknown>>;
+  /** See {@link ToolDefinition.holdsRepairDraft}. */
+  readonly holdsRepairDraft?: ToolDefinition['holdsRepairDraft'];
 }
 
 /**
@@ -61,7 +63,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_search_objects', inputSchema: SearchObjectsInputSchema, effect: 'read',
-    modelDescription: 'Search database objects by name (substring or regex) or by column (substring only). Returns object IDs, metadata, per-kind `by_type` counts, `in_user_filter`, and `name_match` `{status: unique|ambiguous, ids}` for an exact name.',
+    modelDescription: 'Search database objects by name or by column (substring). Returns object IDs, metadata, per-kind `by_type` counts, `in_user_filter`, and `name_match` `{status: unique|ambiguous, ids}` for an exact name.',
     progressLabel: 'Searching database objects…',
   },
   {
@@ -70,7 +72,7 @@ export const TOOL_DEFS = [
     progressLabel: 'Gathering object dependencies…',
   },
   {
-    name: 'lineage_start_exploration', inputSchema: StartExplorationProviderInputSchema, effect: 'session_start',
+    name: 'lineage_start_exploration', inputSchema: StartExplorationFreshProviderInputSchema, effect: 'session_start',
     modelDescription: 'Proposes a hop-by-hop exploration from origin for the user to approve.',
     progressLabel: 'Starting exploration…',
   },
@@ -79,7 +81,7 @@ export const TOOL_DEFS = [
     modelDescription: 'Commits this hop: the focus node\'s verdict and analysis, and its neighbor decisions.',
   },
   {
-    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit',
+    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit', holdsRepairDraft: true,
     modelDescription: 'Authors the report: sections, notes and graph role/color highlights.',
     progressLabel: 'Formatting final report…',
   },

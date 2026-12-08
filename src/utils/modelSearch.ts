@@ -179,35 +179,18 @@ export function regexRejectHint(pattern: string, rejection: SearchRegexRejection
 }
 
 /**
- * Searches the flat node catalog by object name, ranked and filtered; `limit` defaults to 20 and
- * `mode` to 'substring'.
- *
- * In substring mode, names that START with the query rank before names that merely contain it.
+ * Searches the flat node catalog by object name, ranked; `limit` defaults to 20.
+ * Names that START with the query rank before names that merely contain it.
  */
 export function searchCatalog(
   nodes: SearchableNode[],
   query: string,
-  types?: Set<ObjectType>,
-  schemas?: Set<string>,
   limit = 20,
-  mode: 'substring' | 'regex' = 'substring',
 ): SearchableNode[] {
   if (query.length < 1) return [];
-  let filtered = nodes;
-  if (types && types.size > 0) filtered = filtered.filter(n => types.has(n.type));
-  if (schemas && schemas.size > 0) filtered = filtered.filter(n => schemas.has(n.schema));
-
-  if (mode === 'regex') {
-    const compiled = compileSearchRegex(query);
-    if (!compiled.ok) return [];
-    const re = compiled.regex;
-    return filtered
-      .filter(n => re.test(n.name) || re.test(`${n.schema}.${n.name}`))
-      .slice(0, limit);
-  }
 
   const lower = query.toLowerCase();
-  const matches = filtered
+  const matches = nodes
     .map(n => ({ node: n, nameLower: n.name.toLowerCase(), idLower: n.id.toLowerCase() }))
     .filter(m => m.nameLower.includes(lower) || m.idLower.includes(lower));
 

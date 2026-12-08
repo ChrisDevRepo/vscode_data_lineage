@@ -43,11 +43,9 @@ const SCOPE_NOTES_DESCRIPTION =
 /** Canonical answer-lens values shared by the tool schemas. */
 const ClassificationValueSchema = z.enum(['business', 'technical', 'both']);
 const CLASSIFICATION_DESCRIPTION =
-  'Answer lens: default to "business" for business meaning, purpose, impact, rules, '
-  + 'or unspecified or ambiguous intent (a bare /trace or source/consumer lineage request without technical metrics is "business"). '
-  + 'Use "technical" when the request asks for performance, indexes, execution plan, query shape, or load pattern — '
-  + 'including on a trace request (a trace plus technical review is "technical", not "both"). '
-  + 'Use "both" only when the user explicitly asks for both perspectives (business meaning/rules and technical review).';
+  'Answer lens. "business" (the default, also for unclear intent and a bare trace or lineage request): meaning, purpose, impact, rules. '
+  + '"technical": performance, indexes, execution plan, query shape or load pattern, also with a trace request (not "both"). '
+  + '"both": only when the user explicitly asks for both perspectives.';
 
 /** The depth or level count that walks the whole chain on its side. */
 export const WHOLE_CHAIN_DEPTH = -1;
@@ -79,52 +77,34 @@ const ANALYSIS_MODE_DESCRIPTION =
 
 /** `targetColumns` on every exploration phase: column trace names them; blackboard forbids it. */
 const TARGET_COLUMNS_PHASE_DESCRIPTION =
-  'CT only: name each column to trace; a column trace starts only when at least one is named. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB sends `[]`.';
+  'CT only: name each column to trace. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB sends `[]`.';
 
 const NameListSchema = z.array(z.string().min(1));
 const IdListSchema = z.array(z.string());
 const START_EXCLUDE_TYPES_DESCRIPTION = 'Object types excluded from the approved scope.';
+/** The fresh sentence all three exclusion lists share, served once on the first. */
+const FRESH_EXCLUSION = ' Every exclusion list adds to what the GUI filter excludes; `[]` adds none.';
 const START_EXCLUDE_SCHEMAS_DESCRIPTION = 'Schema names excluded from the approved scope.';
 const START_EXCLUDE_NODE_IDS_DESCRIPTION = 'Resolved object IDs to remove, including dependent branches reachable only through them.';
 const START_PASS_NODE_IDS_DESCRIPTION = 'Resolved object IDs to keep as topology-only passthrough nodes without analyzing them; the mapping for objects the user said to ignore or skip.';
-/** A fresh exclusion list adds to what the GUI filter excludes. */
-const freshExclusion = (gui: string): string => ` The list adds to the ${gui} the GUI filter excludes; \`[]\` adds none.`;
 
 const StartOriginSchema = z.string().min(1);
 const START_ORIGIN_DESCRIPTION = 'Canonical object ID that anchors a fresh exploration.';
-const NamedCtTargetColumnsSchema = z.array(ColumnIdentifierSchema).min(1).describe('CT requires one or more user-named columns.');
 /**
- * A fresh or completed-session proposal: every list required, `[]` adds nothing, `""` is no
+ * A fresh proposal: every list required, `[]` adds nothing, `""` is no
  * brief.
  */
 const StartPatchFields = {
   origin: StartOriginSchema.describe(START_ORIGIN_DESCRIPTION),
   depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
-  excludeTypes: NameListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + freshExclusion('types')),
-  excludeSchemas: NameListSchema.describe(START_EXCLUDE_SCHEMAS_DESCRIPTION + freshExclusion('schemas')),
-  excludeNodeIds: IdListSchema.describe(START_EXCLUDE_NODE_IDS_DESCRIPTION + freshExclusion('objects')),
+  excludeTypes: NameListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + FRESH_EXCLUSION),
+  excludeSchemas: NameListSchema.describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
+  excludeNodeIds: IdListSchema.describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
   passNodeIds: IdListSchema.describe(START_PASS_NODE_IDS_DESCRIPTION + FRESH_NONE),
   scopeNotes: ScopeNotesValueSchema.describe(SCOPE_NOTES_DESCRIPTION + FRESH_NONE),
   mission_brief: MissionBriefValueSchema.describe(`${MISSION_BRIEF_DESCRIPTION} \`""\` for none.`),
   classification: ClassificationValueSchema.describe(CLASSIFICATION_DESCRIPTION),
 };
-
-/** Fresh BB proposal branch. It cannot encode refine fields. */
-const StartFreshBbProviderSchema = z.object({
-  ...StartPatchFields,
-  analysisMode: z.literal('bb').describe(
-    ANALYSIS_MODE_DESCRIPTION,
-  ),
-}).strict();
-
-/** Fresh CT proposal branch. It cannot encode refine fields. */
-const StartFreshCtProviderSchema = z.object({
-  ...StartPatchFields,
-  analysisMode: z.literal('ct').describe(
-    ANALYSIS_MODE_DESCRIPTION,
-  ),
-  targetColumns: NamedCtTargetColumnsSchema,
-}).strict();
 
 /**
  * Pending-proposal patch branch. A `null` field keeps the pending value, merged mechanically by the
@@ -159,11 +139,9 @@ const StartRefineProviderSchema = z.object({
 });
 
 /**
- * Fresh-entry model contract for `sm_entry` before the first approval gate and for the completed
- * follow-up, which is a fresh re-proposal only (a follow-up that needs new SQL reads goes back to
- * approval; graph edits are `present_result` edits): one flat object, not a BB/CT union. Mode
- * discrimination (BB forbids `targetColumns`, CT requires it) is a refinement of this parse; the
- * served shape puts no min/max on `targetColumns`.
+ * Fresh-entry model contract for `sm_entry` before the first approval gate: one flat object, not a
+ * BB/CT union. Mode discrimination (BB forbids `targetColumns`, CT requires it) is a refinement of
+ * this parse; the served shape puts no min/max on `targetColumns`.
  */
 export const StartExplorationFreshProviderInputSchema = z.object({
   ...StartPatchFields,
@@ -194,14 +172,15 @@ export type StartExplorationCall = {
 export const StartExplorationRefineProviderInputSchema = StartRefineProviderSchema;
 
 /**
- * Canonical all-phase contract of the tool registration.
- * API InstructionPlans replace it with exactly one phase-specific schema before each model call.
+ * The completed follow-up's hand-off: where a new trace starts and why. It opens no gate; the
+ * follow-up turn ends and `sm_entry` writes the full proposal from these two fields, so the one
+ * approval card is the normal one.
  */
-export const StartExplorationProviderInputSchema = z.union([
-  StartFreshBbProviderSchema,
-  StartFreshCtProviderSchema,
-  StartRefineProviderSchema,
-]);
+export const StartExplorationHandoffProviderInputSchema = z.object({
+  origin: StartOriginSchema.describe(START_ORIGIN_DESCRIPTION),
+  mission_brief: z.string().regex(/\S/u, 'Mission brief must contain non-whitespace content.').describe(MISSION_BRIEF_DESCRIPTION),
+}).strict();
+
 const ScopeOriginSchema = z.string().min(1).describe('Canonical object ID at the center of the requested lineage scope.');
 const ScopeIncludeDdlSchema = z.boolean().describe('`true` attaches the SQL bodies of the scope\'s nodes, refused over the discovery budget.');
 
@@ -819,10 +798,8 @@ export const GetScreenStateInputSchema = z.object({
 
 /** `lineage_search_objects` input. */
 export const SearchObjectsInputSchema = z.object({
-  query: z.string().describe('In substring mode: any part of an object or column name, without a schema prefix like \'[dbo].\'. In regex mode: the pattern, used verbatim. May be empty ONLY together with schemas[] to list everything in those schemas.'),
-  types: z.array(z.enum(['table', 'view', 'procedure', 'function', 'external'])).describe('Object types; `[]` for all.'),
+  query: z.string().describe('Any part of an object or column name, without a schema prefix like \'[dbo].\'. May be empty ONLY together with schemas[] to list everything in those schemas.'),
   schemas: z.array(z.string()).describe('Schema names; `[]` for all.'),
-  mode: z.enum(['substring', 'regex']).describe('"regex" is case-insensitive, against name and schema.name.'),
 }).strict();
 
 /** `lineage_get_object_detail` input. */
@@ -833,14 +810,11 @@ export const GetObjectDetailInputSchema = z.object({
 /** `lineage_detect_graph_patterns` input. */
 export const DetectGraphPatternsInputSchema = z.object({
   type: z.enum(['hubs', 'islands', 'orphans', 'longest-path', 'cycles', 'external-refs']).describe('Structural graph pattern to detect.'),
-  min_degree: z.number().int().min(1).nullable().describe('Minimum hub degree; `null` for the sidebar value.'),
-  max_size: z.number().int().min(2).nullable().describe('Largest island size; `null` for the sidebar value.'),
 }).strict();
 
 /** `lineage_search_ddl` input. */
 export const SearchDdlInputSchema = z.object({
   query: z.string().describe('Regular expression against SQL body text; case-insensitive; `^` and `$` match per line.'),
-  types: z.array(z.enum(['view', 'procedure', 'function'])).describe('`[]` for all.'),
 }).strict();
 
 /** Hard cap on `name` (graph node label); its soft target is the field's own description. */
@@ -984,7 +958,7 @@ const SECTION_NODE_IDS_DESCRIPTION = 'Nodes this section documents, each in one 
 
 /**
  * A section label, the identity of a section (heading and graph badge); described where it is
- * authored, not on a `remove` entry.
+ * authored, not in `remove_sections`.
  */
 const SectionLabelSchema = z.string().max(PRESENT_RESULT_SECTION_LABEL_MAX, overLength(PRESENT_RESULT_SECTION_LABEL_MAX)).trim().min(1, 'Section label is required — provide a short final label for this detail section');
 
@@ -997,12 +971,6 @@ const PresentResultSectionSchema = z.object({
   error: (issue) => issue.code === 'unrecognized_keys'
     ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
     : undefined,
-}).strict();
-
-/** A `remove` entry: drops the held or committed section under this label. */
-const PresentResultSectionDeletionSchema = z.object({
-  label: SectionLabelSchema.describe('Label of the section to drop.'),
-  remove: z.literal(true).describe('true drops that section.'),
 }).strict();
 
 /** The held entry a list item replaces, by zero-based index; null when it names none. */
@@ -1019,22 +987,19 @@ const PresentResultHighlightGroupSchema = z.object({ index: HeldIndexSchema, ...
  * under its label (or at its `index`), so a repair never retypes a body the model cannot see.
  * Whether a value is there to keep is checked by the handler's refinement.
  */
-const PresentResultSectionItemSchema = z.union([
-  z.object({
-    index: HeldIndexSchema,
-    label: PresentResultSectionSchema.shape.label,
-    node_ids: z.array(NodeIdSchema).nullable().describe(`${SECTION_NODE_IDS_DESCRIPTION} null keeps held.`),
-    text: SectionBodySchema.trim().describe('Section body; "" keeps held.'),
-  }, {
-    error: (issue) => issue.code === 'unrecognized_keys'
-      ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
-      : undefined,
-  }).strict(),
-  PresentResultSectionDeletionSchema,
-]);
+const PresentResultSectionItemSchema = z.object({
+  index: HeldIndexSchema,
+  label: PresentResultSectionSchema.shape.label,
+  node_ids: z.array(NodeIdSchema).nullable().describe(`${SECTION_NODE_IDS_DESCRIPTION} null keeps held.`),
+  text: SectionBodySchema.trim().describe('Section body; "" keeps held.'),
+}, {
+  error: (issue) => issue.code === 'unrecognized_keys'
+    ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
+    : undefined,
+}).strict();
 
 const PRESENT_RESULT_SECTIONS_DESCRIPTION =
-  'At least one section, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one, `remove: true` drops one; unnamed sections are kept.';
+  'At least one section, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one; unnamed sections are kept. Drop one in `remove_sections`.';
 
 const PresentResultSummarySchema = z.string().trim().min(1, 'summary is required — one-line graph purpose (~120 chars)');
 const PRESENT_RESULT_SUMMARY_DESCRIPTION = 'One-line summary shown with the generated view.';
@@ -1050,9 +1015,9 @@ const LAYOUT_DIRECTION_DESCRIPTION = 'Graph layout: left-to-right or top-to-bott
 export const PresentResultModelSchema = z.object({
   name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().describe('Short view name, ~60 chars; "" keeps held.'),
   summary: z.string().trim().describe('One-line view summary; "" keeps held.'),
-  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).nullable().describe(`Report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters; null for none.`),
-  intro: SectionBodySchema.nullable().describe('Report introduction; null for none.'),
-  closing: SectionBodySchema.nullable().describe('Closing synthesis; null for none.'),
+  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).describe(`Report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters; "" for none.`),
+  intro: SectionBodySchema.describe('Report introduction; "" for none.'),
+  closing: SectionBodySchema.describe('Closing synthesis; "" for none.'),
   prune_node_ids: z.array(NodeIdSchema).describe('Node ids to remove from the graph; [] for none.'),
   add_node_ids: z.array(NodeIdSchema).describe('Node ids to add to the graph; [] for none.'),
   layout_direction: LayoutDirectionSchema.nullable().describe(LAYOUT_DIRECTION_DESCRIPTION),
@@ -1060,6 +1025,7 @@ export const PresentResultModelSchema = z.object({
     'At least 1 group; a zero-trace or single-node result colors its origin node "target".'
   ),
   sections: z.array(PresentResultSectionItemSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))).describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
+  remove_sections: z.array(SectionLabelSchema).describe('Labels of the sections to drop; [] for none.'),
   notes: notesList(NoteSchema).describe('Below-node captions, one per node.'),
 }).strict();
 
@@ -1069,14 +1035,15 @@ export const PresentResultModelSchema = z.object({
  * A merged draft is re-checked against it, so the draft meets the contract it came from.
  */
 export const PresentResultDraftSchema = PresentResultModelSchema.extend({
-  title: PresentResultModelSchema.shape.title.unwrap().optional(),
-  intro: PresentResultModelSchema.shape.intro.unwrap().optional(),
-  closing: PresentResultModelSchema.shape.closing.unwrap().optional(),
+  title: PresentResultModelSchema.shape.title.optional(),
+  intro: PresentResultModelSchema.shape.intro.optional(),
+  closing: PresentResultModelSchema.shape.closing.optional(),
   layout_direction: PresentResultModelSchema.shape.layout_direction.unwrap().optional(),
   prune_node_ids: PresentResultModelSchema.shape.prune_node_ids.optional(),
   add_node_ids: PresentResultModelSchema.shape.add_node_ids.optional(),
   highlight_groups: z.array(HighlightGroupSchema),
-  sections: z.array(PresentResultSectionItemSchema.options[0].omit({ index: true }).extend({ node_ids: z.array(NodeIdSchema) }).strict())
+  remove_sections: PresentResultModelSchema.shape.remove_sections.optional(),
+  sections: z.array(PresentResultSectionItemSchema.omit({ index: true }).extend({ node_ids: z.array(NodeIdSchema) }).strict())
     .check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))),
   notes: PresentResultModelSchema.shape.notes.optional(),
 }).strict();
@@ -1139,6 +1106,7 @@ export const PRESENT_RESULT_REPAIR_FIELDS = [
   'layout_direction',
   'highlight_groups',
   'sections',
+  'remove_sections',
   'notes',
 ] as const;
 

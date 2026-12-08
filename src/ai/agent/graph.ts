@@ -16,7 +16,7 @@ import type { ClassificationValue } from '../session/classification';
 import { NavigationEngine } from '../sm/smBase';
 import { activeModeOf, type LmStage } from '../tools/toolPolicy';
 import {
-  StartExplorationFreshProviderInputSchema,
+  StartExplorationHandoffProviderInputSchema,
   StartExplorationRefineProviderInputSchema,
 } from '../tools/toolSchemas';
 import {
@@ -694,7 +694,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       ctx,
       messages,
       entry: entry.entry,
-      discoveryPreview: entry.entry !== 'discovery' || state.messages.length > 1,
       executionTrigger: 'free_text',
       targetColumns: entry.targetColumns ?? null,
       resolvedOrigin: null,
@@ -709,7 +708,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const priorAttempt = attemptStateFor(state, 'discover');
     const messages = state.messages;
     const draft: StandardPhaseDraft = {
-      stage: { kind: 'discover', preview: state.discoveryPreview },
+      stage: { kind: 'discover', preview: state.entry === 'visual_render' },
       facts: { templateKeys: discoveryInstruction.templateKeys, memorySections: [...discoveryInstruction.memorySections, 'conversation_history'] },
       messages,
       system: discoveryInstruction.system,
@@ -758,10 +757,9 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         kind: 'converse',
         stage: { kind: 'sm_entry' },
         registry: deps.registry,
-        toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationFreshProviderInputSchema]]),
         facts: explorationFacts(targetColumns?.length ? 'ct' : 'bb', targetColumns, { memorySections: ['conversation_history'] }),
         messages,
-        system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin),
+        system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin, state.entryTask),
         sink: deps.sink,
         signal: deps.signal,
         controls: ['gate', 'refusal'],
@@ -1205,18 +1203,17 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const messages = state.messages;
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'completed', {
       stage: { kind: 'completed' },
-      toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationFreshProviderInputSchema]]),
+      toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationHandoffProviderInputSchema]]),
       facts: { memorySections: ['conversation_history'] },
       messages,
       system: buildHostStageSystemPrompt('completed', getCtx(state)),
-      controls: ['gate', 'refusal'],
+      controls: ['reroute'],
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
       proseGate: 'buffer-until-tool',
     }, ['Follow-up', () => sess.presentResultRepairDraft.clear()]);
     if (attempt.terminal) return attempt.terminal;
     const { result: res, nextAttempt } = attempt;
-    if (res.stop === 'gate') return { gate: res.gate, toolAttempt: null, phase: 'gate' };
-    if (res.stop === 'refused') return refusedTerminal(res.refusal);
+    if (res.stop === 'reroute') return { executionTrigger: 'discovery_budget', entryTask: res.entry ?? null, toolAttempt: null, phase: 'sm_entry' };
     if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'follow_up' };
     if (res.stop !== 'final' && res.stop !== 'phase_complete') {
       return { ...fail(repliesStop(nextAttempt, res, 'Follow-up', 'accepted answer or action')), toolAttempt: nextAttempt };
@@ -1341,7 +1338,7 @@ function compileAgentGraph(nodes: AgentGraphNodes) {
     ])
     .addConditionalEdges(AGENT_NODES.followUp, routeAfterFollowUp, [
       AGENT_NODES.followUp,
-      AGENT_NODES.gate,
+      AGENT_NODES.smEntry,
       END,
     ])
     .addEdge(AGENT_NODES.holdGate, END)
@@ -1398,8 +1395,8 @@ function routeAfterDiscovery(state: AgentStateType): string {
 function routeAfterFollowUp(state: AgentStateType): string {
   if (state.outcome) return END;
   if (state.phase === 'follow_up' && state.toolAttempt?.phase === 'completed') return AGENT_NODES.followUp;
-  if (state.gate) return AGENT_NODES.gate;                              // Route B: gated fresh trace
-  return END;                                                            // Route A (adjust) or chat answer
+  if (state.phase === 'sm_entry') return AGENT_NODES.smEntry;           // a new trace: the hand-off enters SM entry
+  return END;                                                            // an edit or a chat answer
 }
 
 function routeAfterSmEntry(state: AgentStateType): string {

@@ -150,8 +150,6 @@ export interface ModelToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: ZodType;
-  /** Whether an accepted call of the tool ends the stage's step (its commit or report). */
-  readonly endsStep: boolean;
 }
 
 /** Provider-neutral tool-selection policy for one generation. */

@@ -302,8 +302,8 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
  * for the preview's node ids and section labels and at `lineage_get_object_detail` and
  * `lineage_search_ddl` to re-derive node facts. It edits the existing answer (text edits, node adds
  * and prunes, no hop walk), answers questions beyond the report by walking the graph with the read
- * tools, and sends a fresh proposal, run only after approval, for anything that needs new SQL
- * analysis.
+ * tools, and hands anything that needs new SQL analysis to `lineage_start_exploration` (origin and
+ * goal), which leads to a proposal run only after approval.
  *
  * It receives {@link buildPresentationDetailContract} like every `present_result` stage (same
  * linking, labels and colors rules as `validatePresentResult`); depth differs: with no
@@ -316,12 +316,12 @@ function buildFollowUpPrompt(): string {
     'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels. Re-derive any node fact you need with `lineage_get_object_detail` or `lineage_search_ddl` before quoting it. You can walk the loaded graph or refine the visualization without starting over.',
     '',
     'Adjust the existing graph (default):',
-    '- Re-label or regroup sections: call `lineage_present_result` with the changed sections; a rename is a remove plus the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
+    '- Re-label or regroup sections: call `lineage_present_result` with the changed sections; a rename lists the old label in `remove_sections` and sends the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
     '- Change graph color/role labels such as `source`, `transform`, or `target`: update `highlight_groups[]` and call `lineage_present_result`.',
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
     `- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`,
-    '- An object that needs new analysis, or a different origin, direction or scope, is a new trace: send a fresh `lineage_start_exploration` proposal (origin and scope); it runs only after the user approves it.',
+    '- An object that needs new analysis, or a different origin, direction or scope, is a new trace: call `lineage_start_exploration` with `origin` and `mission_brief`; it runs only after the user approves.',
     '',
     'Answer a question beyond the report — another object, a wider neighbourhood — in chat by walking the loaded graph with the read tools (`lineage_get_scope_bundle` for sources, consumers and neighbours); the rendered graph changes only through `lineage_present_result` edits.',
     '',

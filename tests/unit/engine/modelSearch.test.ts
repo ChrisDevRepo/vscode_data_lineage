@@ -179,22 +179,8 @@ describe('model search', () => {
     expect(searchCatalog(nodes, 'missing')).toEqual([]);
   });
 
-  it('applies catalog type, schema, regex, and result limits', () => {
-    expect(
-      searchCatalog(nodes, 'Order', new Set(['table'] as const))
-        .every(node => node.type === 'table'),
-    ).toBe(true);
-    expect(
-      searchCatalog(nodes, 'Order', undefined, new Set(['Sales']))
-        .map(node => node.id),
-    ).toEqual(['sales.orderdetail', 'sales.orderheader']);
-    expect(
-      searchCatalog(nodes, '^Order', undefined, undefined, 20, 'regex')
-        .every(node => node.name.startsWith('Order')),
-    ).toBe(true);
-    expect(searchCatalog(nodes, '[invalid(', undefined, undefined, 20, 'regex'))
-      .toEqual([]);
-    expect(searchCatalog(nodes, 'e', undefined, undefined, 2)).toHaveLength(2);
+  it('applies the catalog result limit', () => {
+    expect(searchCatalog(nodes, 'e', 2)).toHaveLength(2);
   });
 
   it('searches procedure and view bodies with useful snippets', () => {
@@ -612,7 +598,7 @@ describe('search regex compilation and worker deadline', () => {
     for (const pattern of ['(a+)+x', '(\\d+)+x', '(\\s+)+x']) {
       const start = performance.now();
       const unit = pattern.includes('d+') ? '1' : pattern.includes('s+') ? ' ' : 'a';
-      await expect(executeIsolatedRegexSearch({ kind: 'catalog', pattern, nodes: [{ id: 'x', name: unit.repeat(50_000), schema: 'dbo', type: 'table' }], limit: 20 })).rejects.toMatchObject({ reason: 'deadline' });
+      await expect(executeIsolatedRegexSearch({ pattern, nodes: [{ id: 'x', name: 'x', schema: 'dbo', type: 'view', bodyScript: unit.repeat(50_000) }], types: ['view'] })).rejects.toMatchObject({ reason: 'deadline' });
       expect(performance.now() - start, `${pattern} is terminated promptly`).toBeLessThan(2_000);
     }
   });
@@ -620,7 +606,7 @@ describe('search regex compilation and worker deadline', () => {
   it('terminates exponential patterns over comment-banner characters', async () => {
     for (const pattern of ['(-+)+x', '(=+)+x', '(\\*+)+x', '(_+)+x']) {
       const unit = pattern.includes('-') ? '-' : pattern.includes('=') ? '=' : pattern.includes('*') ? '*' : '_';
-      await expect(executeIsolatedRegexSearch({ kind: 'catalog', pattern, nodes: [{ id: 'x', name: unit.repeat(50_000), schema: 'dbo', type: 'table' }], limit: 20 })).rejects.toMatchObject({ reason: 'deadline' });
+      await expect(executeIsolatedRegexSearch({ pattern, nodes: [{ id: 'x', name: 'x', schema: 'dbo', type: 'view', bodyScript: unit.repeat(50_000) }], types: ['view'] })).rejects.toMatchObject({ reason: 'deadline' });
     }
   });
 

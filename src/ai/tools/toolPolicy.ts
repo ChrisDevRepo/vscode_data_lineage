@@ -2,14 +2,16 @@
  * Canonical tool-by-stage policy shared by provider projection and runtime authorization (tool
  * names without the `lineage_` prefix):
  * - `discover`: get_context, get_screen_state, search_objects, get_scope_bundle, search_ddl,
- *   get_object_detail, detect_graph_patterns, get_trace, and get_path. Preview is available for
- *   visual requests, follow-ups and routes that bypass entry detection.
+ *   get_object_detail, detect_graph_patterns, get_trace, and get_path. A turn serves the
+ *   preview tool only for the `visual_render` entry (the graph's `preview` flag); outside a turn
+ *   it is served.
  * - `sm_entry`: get_screen_state, search_objects, get_object_detail (resolves all columns for a CT
  *   start), start_exploration (resolves the origin and opens the consent gate).
  * - `active`: submit_findings and get_neighbor_columns in both modes.
  * - `synthesis`: present_result.
- * - `completed`: present_result, start_exploration (a fresh proposal only), and every discovery
- *   read tool (no graph preview: `present_result` owns the rendered graph).
+ * - `completed`: present_result, start_exploration (a hand-off of origin and goal to `sm_entry`,
+ *   served in its lean form), and every discovery read tool (no graph preview: `present_result`
+ *   owns the rendered graph).
  *
  * SM keeps `present_result` synthesis-only because the agenda drains across many hops.
  */
@@ -30,7 +32,7 @@ export type LmStage =
   | { kind: 'active'; mode: ActiveMode }
   /** Post-agenda-drain report authoring. */
   | { kind: 'synthesis' }
-  /** Post-synthesis follow-up: graph and text edits, or a fresh proposal. */
+  /** Post-synthesis follow-up: graph and text edits, or a hand-off to SM entry. */
   | { kind: 'completed' };
 
 /** Tools visible when the session is idle or answering ad-hoc questions. */
@@ -67,8 +69,8 @@ const SYNTHESIS_TOOLS: readonly string[] = [
 
 /**
  * Tools visible in the post-synthesis follow-up phase, which edits the report with no hop walk:
- * text edits, node adds and prunes re-render via `present_result`; anything that
- * needs new analysis is a fresh `start_exploration` proposal opening a new approval card. Every
+ * text edits, node adds and prunes re-render via `present_result`; anything that needs new
+ * analysis is a `start_exploration` hand-off that enters SM entry and its approval card. Every
  * discovery read tool stays available, so a question beyond the report is answered by walking the
  * loaded graph instead of starting over.
  */

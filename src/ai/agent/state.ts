@@ -7,6 +7,7 @@ import { rowIssue } from '../support/toolErrorEnvelope';
 import type { TurnOutcome } from '../core/agentCore';
 import type { StagePromptContext } from '../prompting/hostPrompts';
 import type { PendingGate } from '../session/sessionPhase';
+import type { EntryTask } from '../tools/registry';
 import type { ToolPhaseAttemptState } from './toolAttempt';
 import type { TurnStop } from '../support/text';
 
@@ -100,8 +101,6 @@ export const AgentState = Annotation.Root({
   ctx: Annotation<StagePromptContext | null>({ reducer: lastValue, default: () => null }),
   messages: Annotation<ModelMessage[]>({ reducer: messagesStateReducer, default: () => [] }),
   entry: Annotation<AgentEntryRoute | null>({ reducer: lastValue, default: () => null }),
-  /** Preview remains available unless fresh entry detection identifies ordinary discovery. */
-  discoveryPreview: Annotation<boolean>({ reducer: lastValue, default: () => true }),
   executionTrigger: Annotation<AgentExecutionTrigger>({ reducer: lastValue, default: () => 'free_text' }),
   targetColumns: Annotation<string[] | null>({ reducer: lastValue, default: () => null }),
   /**
@@ -109,6 +108,8 @@ export const AgentState = Annotation.Root({
    * resolve.
    */
   resolvedOrigin: Annotation<string | null>({ reducer: lastValue, default: () => null }),
+  /** Origin and goal a completed follow-up handed to `sm_entry`; `null` on every other route. */
+  entryTask: Annotation<EntryTask | null>({ reducer: lastValue, default: () => null }),
   gate: Annotation<PendingGate | null>({ reducer: lastValue, default: () => null }),
   gateDecision: Annotation<GateDecision | null>({ reducer: lastValue, default: () => null }),
   activeHopCount: Annotation<number>({ reducer: lastValue, default: () => 0 }),

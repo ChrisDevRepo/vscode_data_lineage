@@ -43,7 +43,7 @@ import { postToWebview, type WebviewPostTarget } from '../../bridge/host';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { getModelNodeMap, type AiViewPreviewMessage, type ToolServices } from './handlers/toolServices';
 import type { PreviewDelivery } from '../support/chatAnswer';
-import { executeStartExploration } from './handlers/startExploration';
+import { executeStartExploration, handOffToEntry } from './handlers/startExploration';
 import { executeSubmitFindings } from './handlers/submitFindings';
 import { executePresentResult } from './handlers/presentResult';
 import { buildPreviewMetadata, cappedAcceptedIds, orderAndAssemble } from './presentResult';
@@ -258,11 +258,11 @@ class ToolHandler implements ToolServices {
     return this.logAndReturn('lineage_get_screen_state', screen, input);
   }
 
-  public async searchObjects(input: unknown) {
+  public searchObjects(input: unknown) {
     const parsed = parseToolInput(SearchObjectsInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_search_objects', parsed.error, input);
-    const { query, types, schemas, mode } = parsed.data;
-    return this.logAndReturn('lineage_search_objects', await searchObjects(this.requireModel(), this.offeredTools(), query, types, schemas, mode, this.getSession().filter, msg => this.logger.debug(msg), this.signal), input);
+    const { query, schemas } = parsed.data;
+    return this.logAndReturn('lineage_search_objects', searchObjects(this.requireModel(), this.offeredTools(), query, schemas, this.getSession().filter, msg => this.logger.debug(msg)), input);
   }
 
   public getTrace(input: unknown) {
@@ -329,17 +329,20 @@ class ToolHandler implements ToolServices {
     const parsed = parseToolInput(GetScopeBundleInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
     const sess = this.getSession();
-    const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, this.deriveLmStage(sess).kind === 'completed', sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
+    const followUp = this.deriveLmStage(sess).kind === 'completed';
+    const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, followUp, sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
     this.storeScopeWhenDiscovering(sess, bundle, (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional');
     const result = this.logAndReturn('lineage_get_scope_bundle', bundle, input);
-    // An over-budget scope is too large to answer inline: a discovery turn walks it hop by hop.
-    return result.rejection?.code === REJECTION_CODES.overDiscoveryBudget ? { ...result, control: { kind: 'reroute' } } : result;
+    // An over-budget scope is too large to answer inline: a discovery turn walks it hop by hop; a
+    // follow-up is refused instead.
+    return !followUp && result.rejection?.code === REJECTION_CODES.overDiscoveryBudget ? { ...result, control: { kind: 'reroute' } } : result;
   }
 
   public startExploration(input: unknown, servedSchema: z.ZodType) {
-    return executeStartExploration(input, this, servedSchema);
+    return this.deriveLmStage(this.getSession()).kind === 'completed'
+      ? handOffToEntry(input, this, servedSchema)
+      : executeStartExploration(input, this, servedSchema);
   }
-
 
   public submitFindings(input: unknown, servedSchema: z.ZodType) {
     return executeSubmitFindings(input, this, servedSchema);
@@ -362,18 +365,14 @@ class ToolHandler implements ToolServices {
   public runAnalysis(input: unknown) {
     const parsed = parseToolInput(DetectGraphPatternsInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_detect_graph_patterns', parsed.error, input);
-    const { type, min_degree, max_size } = parsed.data;
-    const sess = this.getSession();
     const { analysis, maxNodes } = this.analysisConfig();
-    const thresholds = { ...analysis, hubMinDegree: min_degree ?? analysis.hubMinDegree, islandMaxSize: max_size ?? analysis.islandMaxSize };
-    return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireModel(), sess.filter, type, thresholds, maxNodes), input);
+    return this.logAndReturn('lineage_detect_graph_patterns', runAnalysis(this.requireModel(), this.getSession().filter, parsed.data.type, analysis, maxNodes), input);
   }
 
   public async searchDdl(input: unknown) {
     const parsed = parseToolInput(SearchDdlInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_search_ddl', parsed.error, input);
-    const { query, types } = parsed.data;
-    return this.logAndReturn('lineage_search_ddl', await searchDdl(this.requireModel(), query, types, this.getSession().columnStore, msg => this.logger.debug(msg), this.signal), input);
+    return this.logAndReturn('lineage_search_ddl', await searchDdl(this.requireModel(), parsed.data.query, this.getSession().columnStore, msg => this.logger.debug(msg), this.signal), input);
   }
 
   /**

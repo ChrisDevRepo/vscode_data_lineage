@@ -11,7 +11,6 @@ import type Graph from 'graphology';
 import {
   type DatabaseModel,
   type LineageNode,
-  type ObjectType,
   type AnalysisType,
   type AnalysisConfig,
   SCRIPT_TYPES,
@@ -177,20 +176,17 @@ const invalidQuery = (variant: 'too_long' | 'deadline' | 'not_compiled', hint?: 
 });
 
 /**
- * Bare tokens meaning "match everything" in any wildcard idiom (SQL `%`, glob `*`, regex `.*`),
- * independent of `mode`. Recognized only with an explicit `schemas[]` scope, where "list everything
- * in this schema" is the one available meaning (the precondition `listAllInSchemas` uses for an
- * empty query). Without a schema scope "everything" is unbounded and the token fails like any
- * invalid pattern (`invalid_regex` in regex mode, `query_not_a_name` in substring mode).
+ * Bare tokens meaning "match everything" in any wildcard idiom (SQL `%`, glob `*`, regex `.*`).
+ * Recognized only with an explicit `schemas[]` scope, where "list everything in this schema" is the
+ * one available meaning (the precondition `listAllInSchemas` uses for an empty query). Without a
+ * schema scope the token gets `query_not_a_name`.
  */
 const WILDCARD_ALL_TOKENS = new Set(['*', '.*', '%']);
 
 /**
- * Validates a substring-mode search query. The query is matched literally, so one of only regex
- * punctuation matches nothing (the second rejection); "matches everything" is true only of a
- * regex-mode pattern. Length is not limited: one character is a servable substring, and a result
- * too large for the model passes the provider's error through.
- * Punctuation-only queries land on `query_not_a_name`, which names the mode that serves them.
+ * Validates a search query. The query is matched literally as a substring, so one of only
+ * punctuation matches nothing and gets `query_not_a_name`. Length is not limited: one character is
+ * a servable substring, and a result too large for the model passes the provider's error through.
  *
  * @returns `null` for a usable query; otherwise the rejection naming the fix.
  */
@@ -207,13 +203,13 @@ function validateQuery(query: string): ToolRejection | null {
 
 
 /**
- * Searches objects by name or column name, fuzzy or regex. A schema-restricted search with no
+ * Searches objects by name or column name, fuzzy. A schema-restricted search with no
  * results is retried globally.
  *
  * `by_type` is the one home of the type breakdown: the rows `total` counts, tallied on the pass
  * that tags them, so a per-heading number served here cannot drift from the list it heads.
  * `name_match` resolves a typed object name: rows whose name equals the query, narrowed to the
- * user's filtered scope when any sits in it, as `unique` or `ambiguous` with ids; absent for regex,
+ * user's filtered scope when any sits in it, as `unique` or `ambiguous` with ids; absent for
  * list-all and substring-only hits. `filter_context` is served only when the user filter hides
  * an object.
  *
@@ -224,21 +220,15 @@ function validateQuery(query: string): ToolRejection | null {
  *   rewrites the query (e.g. `[dbo].[FactSales]` into schema `dbo` and name `FactSales`).
  * @returns Matches with metadata, the `by_type` breakdown and AI hints.
  */
-export async function searchObjects(
+export function searchObjects(
   model: DatabaseModel,
   offeredTools: ReadonlySet<string>,
   query: string,
-  types?: ObjectType[],
   schemas?: string[],
-  mode: 'substring' | 'regex' = 'substring',
   activeFilter?: SerializedFilterState | null,
   onDebug?: (msg: string) => void,
-  signal?: AbortSignal,
 ) {
-  const isRegex = mode === 'regex';
-  const normalizedQuery = isRegex
-    ? { query, schemaHint: undefined }
-    : normalizeSearchQueryInput(query, { nodeMap: getModelNodeMap(model), schemas: [...new Set(model.nodes.map(n => n.schema))], identifierCaseSensitive: model.identifierCaseSensitive });
+  const normalizedQuery = normalizeSearchQueryInput(query, { nodeMap: getModelNodeMap(model), schemas: [...new Set(model.nodes.map(n => n.schema))], identifierCaseSensitive: model.identifierCaseSensitive });
   if (normalizedQuery.schemaHint || normalizedQuery.query !== query.trim()) {
     onDebug?.(`[Normalize] tool=search_objects field=query from=${JSON.stringify(query)} to=${JSON.stringify(normalizedQuery.query)}${normalizedQuery.schemaHint ? ` schema_hint=${JSON.stringify(normalizedQuery.schemaHint)}` : ''}`);
   }
@@ -247,67 +237,31 @@ export async function searchObjects(
       ? schemas
       : (normalizedQuery.schemaHint ? [normalizedQuery.schemaHint] : undefined);
   const appliedSchemaFilter: string[] | null = normalizedSchemas && normalizedSchemas.length > 0 ? [...normalizedSchemas] : null;
-  const isWildcardAllQuery = (appliedSchemaFilter?.length ?? 0) > 0
-    && WILDCARD_ALL_TOKENS.has((isRegex ? query : normalizedQuery.query).trim());
+  const isWildcardAllQuery = (appliedSchemaFilter?.length ?? 0) > 0 && WILDCARD_ALL_TOKENS.has(normalizedQuery.query.trim());
 
   if (!isWildcardAllQuery && normalizedQuery.query.length > REGEX_MAX_LENGTH) {
     return invalidQuery('too_long');
   }
 
-  const effectiveQuery = isWildcardAllQuery ? '' : (isRegex ? normalizedQuery.query : normalizedQuery.query.trim());
-  if (isRegex && !isWildcardAllQuery) {
-    const compiled = compileSearchRegex(effectiveQuery);
-    if (!compiled.ok) {
-      return invalidQuery('not_compiled', regexRejectHint(effectiveQuery, compiled));
-    }
-  }
+  const effectiveQuery = isWildcardAllQuery ? '' : normalizedQuery.query.trim();
   const listAllInSchemas = effectiveQuery.length === 0 && (appliedSchemaFilter?.length ?? 0) > 0;
 
-  if (!isRegex && !listAllInSchemas) {
+  if (!listAllInSchemas) {
     const rejection = validateQuery(normalizedQuery.query);
     if (rejection) return rejection;
   }
 
-  const typeSet   = types?.length ? new Set<ObjectType>(types) : undefined;
   const requestedSchemaKeys = appliedSchemaFilter ? new Set(appliedSchemaFilter.map(s => schemaKey(s, model.identifierCaseSensitive))) : undefined;
   const schemaSet = requestedSchemaKeys ? new Set(model.nodes.map(n => n.schema).filter(s => requestedSchemaKeys.has(schemaKey(s, model.identifierCaseSensitive)))) : undefined;
   const catalogNodes = schemaSet ? model.nodes.filter(n => schemaSet.has(n.schema)) : model.nodes;
 
-  const isolatedCatalog = async (schemaFilter: Set<string> | undefined, limit: number): Promise<SearchableNode[] | ToolRejection> => {
-    try {
-      const reply = await executeIsolatedRegexSearch({
-        kind: 'catalog', pattern: effectiveQuery,
-        nodes: (schemaFilter ? model.nodes.filter(n => schemaFilter.has(n.schema)) : model.nodes).map(({ id, name, schema, type }) => ({ id, name, schema, type })),
-        types: typeSet ? [...typeSet] : undefined,
-        schemas: schemaFilter ? [...schemaFilter] : undefined, limit,
-      }, signal);
-      if (!reply.ok || reply.kind !== 'catalog') throw new Error('Search worker did not return a catalog result.');
-      const hits = new Set(reply.ids);
-      return model.nodes.filter(node => hits.has(node.id));
-    } catch (error: unknown) {
-      if (error instanceof RegexSearchExecutionError && error.reason === 'deadline') {
-        return invalidQuery('deadline');
-      }
-      throw error;
-    }
-  };
-  const regexHits = isRegex && !listAllInSchemas ? await isolatedCatalog(schemaSet, Number.MAX_SAFE_INTEGER) : null;
-  if (regexHits && !Array.isArray(regexHits)) return regexHits;
   const nameHits = listAllInSchemas
-    ? (catalogNodes as SearchableNode[]).filter(n => !typeSet || typeSet.has(n.type))
-    : regexHits ?? searchCatalog(
-        catalogNodes,
-        effectiveQuery,
-        typeSet,
-        undefined,
-        Number.MAX_SAFE_INTEGER,
-        mode,
-      );
+    ? (catalogNodes as SearchableNode[])
+    : searchCatalog(catalogNodes, effectiveQuery, Number.MAX_SAFE_INTEGER);
 
   let columnNodes = model.nodes as SearchableNode[];
   if (schemaSet) columnNodes = columnNodes.filter(n => schemaSet.has(n.schema));
-  if (typeSet && typeSet.size > 0) columnNodes = columnNodes.filter(n => typeSet.has(n.type));
-  const columnHits = !isRegex && !listAllInSchemas
+  const columnHits = !listAllInSchemas
     ? searchColumns(columnNodes, effectiveQuery, Number.MAX_SAFE_INTEGER)
     : [];
   const seenIds = new Set(nameHits.map(n => n.id));
@@ -345,7 +299,7 @@ export async function searchObjects(
     [...typeCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
   );
 
-  const exactNameRows = isRegex || listAllInSchemas
+  const exactNameRows = listAllInSchemas
     ? []
     : taggedResults.filter(r => r.match === 'name' && schemaKey(String((r as Record<string, unknown>).n), model.identifierCaseSensitive) === schemaKey(effectiveQuery, model.identifierCaseSensitive));
   const inScopeRows = exactNameRows.filter(r => r.in_user_filter);
@@ -372,10 +326,7 @@ export async function searchObjects(
 
   if (taggedResults.length === 0) {
     if (appliedSchemaFilter) {
-      const crossHits = isRegex && !listAllInSchemas
-        ? await isolatedCatalog(undefined, 10)
-        : searchCatalog(model.nodes, effectiveQuery, typeSet, undefined, 10);
-      if (!Array.isArray(crossHits)) return crossHits;
+      const crossHits = searchCatalog(model.nodes, effectiveQuery, 10);
       const foundSchemas = crossHits.length > 0
         ? [...new Set(crossHits.map(n => n.schema))]
         : [];
@@ -389,7 +340,6 @@ export async function searchObjects(
     }
     const options = [
       ...(offeredTools.has('lineage_search_ddl') ? ['try search_ddl for DDL body matches'] : []),
-      ...(isRegex ? [] : ['try regex mode']),
       'broaden with fewer filters',
     ];
     const advice = options.length > 1 ? `${options.slice(0, -1).join(', ')}, or ${options[options.length - 1]}` : options[0];
@@ -891,7 +841,6 @@ const LONG_LINE_HINT = `These lines match but are longer than ${SEARCH_LINE_MAX_
 export async function searchDdl(
   model: DatabaseModel,
   query: string,
-  types: ('view' | 'procedure' | 'function')[],
   store?: import('../../engine/columnStore').ColumnStore,
   onDebug?: (msg: string) => void,
   signal?: AbortSignal,
@@ -905,9 +854,6 @@ export async function searchDdl(
     return invalidQuery('not_compiled', regexRejectHint(query, compiled));
   }
 
-  const ddlTypes: ObjectType[] = types.length > 0 ? types : [...SCRIPT_TYPES];
-  const typeSet = new Set<ObjectType>(ddlTypes);
-
   const searchableNodes: SearchableNode[] = model.nodes.map(n => ({
     ...n,
     bodyScript: store?.getDdl(n.id) ?? n.bodyScript,
@@ -915,9 +861,9 @@ export async function searchDdl(
   let scanned: import('../../utils/modelSearch').BodyScanResult;
   try {
     const reply = await executeIsolatedRegexSearch({
-      kind: 'ddl', pattern: query, nodes: searchableNodes, types: [...typeSet],
+      pattern: query, nodes: searchableNodes, types: [...SCRIPT_TYPES],
     }, signal);
-    if (!reply.ok || reply.kind !== 'ddl') throw new Error('Search worker did not return a DDL result.');
+    if (!reply.ok) throw new Error('Search worker did not return a DDL result.');
     const nodesById = new Map(searchableNodes.map(node => [node.id, node]));
     scanned = {
       ...reply.scan,
@@ -931,14 +877,14 @@ export async function searchDdl(
     throw error;
   }
 
-  const bodies = searchableNodes.filter(n => n.bodyScript && typeSet.has(n.type)).length;
+  const bodies = searchableNodes.filter(n => n.bodyScript && SCRIPT_TYPES.has(n.type)).length;
   const cutLineCount = scanned.oversized.reduce((sum, t) => sum + t.lines.length, 0);
   if (cutLineCount > 0) {
     onDebug?.(`searchDdl: ${cutLineCount} matching lines in ${scanned.oversized.length} objects exceed ${SEARCH_LINE_MAX_CHARS} characters — located in searched.long_lines, pattern="${query}"`);
   }
   const searched = {
     bodies,
-    types: ddlTypes,
+    types: [...SCRIPT_TYPES],
     ...(cutLineCount > 0
       ? {
         long_lines: {
