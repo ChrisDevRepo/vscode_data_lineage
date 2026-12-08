@@ -156,7 +156,6 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
     const envelope = buildSmCompletionEnvelope(
       finalResult,
       sess.memory.getUserQuestion(),
-      sess.stateMachine?.deferredQuestions ?? [],
       model.identifierCaseSensitive,
     );
     return s.logAndReturn('lineage_submit_findings', { ok: true, done: true, ...envelope }, normalizedInput);

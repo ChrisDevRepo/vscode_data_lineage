@@ -1,4 +1,4 @@
-import { buildRunTracePrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER, SHOW_GRAPH_PREVIEW_TRIGGER } from '../ai/prompting/prompts';
+import { buildRunTracePrompt, SHOW_FULL_DESCRIPTION_TRIGGER, SHOW_GRAPH_PREVIEW_TRIGGER } from '../ai/prompting/prompts';
 import type { AiSession } from '../ai/session/session';
 import type { ChatFollowup } from '../engine/shared/chatContract';
 
@@ -17,7 +17,6 @@ const runTraceOfferId = (session: AiSession): string => `${session.id}:${session
 export function followupButtons(session: AiSession): ChatFollowup[] {
   if (session.phase.kind === 'awaiting_gate') return [];
   return [
-    ...(session.phase.kind === 'completed' ? [{ label: 'Next questions and related objects', prompt: NEXT_QUESTIONS_TRIGGER }] : []),
     ...(session.lastPresentResultDescription ? [{ label: 'Show full description', prompt: SHOW_FULL_DESCRIPTION_TRIGGER }] : []),
     ...(session.previewOfferAvailable() ? [GRAPH_PREVIEW_BUTTON] : []),
     ...(session.smOfferAvailable() ? [{ ...RUN_TRACE_BUTTON, offerId: runTraceOfferId(session) }] : []),

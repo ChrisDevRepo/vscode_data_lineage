@@ -45,6 +45,11 @@ interface IssueText extends RowTexts {
    * ({@link renderFeedbackFacts}).
    */
   readonly prose?: true;
+  /**
+   * Feedback 3's step for a fault with no example to set (a question the check offers no id): it
+   * names the faulted entry and the answer's prose fields ({@link stepOf}).
+   */
+  readonly proseStep?: (entry: string, prose: string) => string;
   /** Feedback 3's step, where one fixed action repairs the fault ({@link renderFeedbackSteps}). */
   readonly step?: string | ((pointer: string) => string);
   /** The code of a rejection whose route faults are all this row's ({@link routeCode}). */
@@ -81,6 +86,11 @@ const BACKEND_FAULT = {
 const ROUTE_FAULT = { category: 'reference', wire: REJECTION_CODES.routeValidationFailed } as const;
 /** The class of a value the backend checked against the loaded facts. */
 const CHECKED_INPUT = { category: 'value', fact: 'checked', wire: REJECTION_CODES.invalidInput } as const;
+/** The texts of a question on a neighbor outside the filter scope, by the limit holding it out. */
+const outsideScope = (limit: string) => ({
+  reason: `a neighbor of the focus outside the filter scope: ${limit}; it cannot receive a question.`,
+  hint: 'Call it out in the section fields instead of asking.',
+});
 
 /**
  * How a repair text points at the answer's prose fields; feedback 2 names them
@@ -376,6 +386,7 @@ export const ISSUES = {
     ...ROUTE_FAULT,
     label: 'already visited or pruned; it cannot receive another investigation in this run',
     correction: 'Attach new checks only to eligible unvisited neighbors; queued unvisited work can receive a question.',
+    proseStep: (entry, prose) => `Move the content of ${entry} to ${prose}.`,
     text: (_p, f) => `already ${f.closed}; it cannot receive another investigation in this run.`,
   },
   prune_column_conflict: {
@@ -407,6 +418,16 @@ export const ISSUES = {
     ...CHECKED_INPUT,
     label: 'not a neighbor of the focus',
     correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>`.',
+    prose: true,
+    proseStep: (entry, prose) => `Move the content of ${entry} to ${prose} and state that this neighbor lies outside the filter scope.`,
+    texts: {
+      // The approval-contract limit that holds a neighbor out: call it out, never ask.
+      excluded_schema: outsideScope('its schema is excluded'),
+      excluded_type: outsideScope('its object type is excluded'),
+      excluded_node: outsideScope('the object is excluded'),
+      out_of_direction: outsideScope('it lies against the analysis direction'),
+      depth_limit: outsideScope('it lies beyond the depth limit'),
+    },
   },
   prune_absent: {
     ...CHECKED_INPUT,
@@ -1691,6 +1712,11 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
   if (example?.link) return example.pointer ? `Set ${example.pointer} as in the example.` : 'Send the call as in the example.';
   const prose = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field)).map(field => jsonPointer([field]));
+  // A question the check offers no id to resend: its content moves to the prose fields.
+  if (row?.proseStep && prose.length > 0) {
+    const entry = segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1);
+    return row.proseStep(jsonPointer(entry.length > 0 ? entry : segments), prose.join(' or '));
+  }
   // The fields an object takes, for a key it does not:
   // `/column_flow/0 takes only "out_col", "upstream_columns".` When feedback 2 already states the
   // parent's shape, the step points at it instead of listing the fields again.

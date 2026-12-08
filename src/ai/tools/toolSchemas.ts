@@ -808,7 +808,7 @@ export const GetContextInputSchema = z.object({}).strict();
  * recalls the stored run; `ids` is non-empty exactly for `recall_ids`.
  */
 export const GetScreenStateInputSchema = z.object({
-  target: z.enum(['screen', 'recall_ids', 'pruned', 'open_leads', 'stale']).describe('What to return.'),
+  target: z.enum(['screen', 'recall_ids', 'pruned', 'stale']).describe('What to return.'),
   ids: z.array(z.string())
     .describe('Ids from the screen card\'s ai_run.analyzed_ids or node_ids; `[]` unless recall_ids.'),
 }).strict().superRefine((value, ctx) => {

@@ -192,8 +192,8 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
     '',
     '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
-    'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned. `can_question` permits a subquestion in approved scope or an optional deferred follow-up outside it, including `out_of_direction`; it never widens scope.'
-      + (analysisMode === 'ct' ? ' A neighbor with `in_approved_scope: false` lies outside the approved scope: `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`. In-scope sources and destinations stay as the SQL proves them. State a relevant fact about it in the section fields; further work on it is a `questions` follow-up.' : ''),
+    'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned; `questions` takes only an unvisited neighbor with `in_approved_scope: true` and no `out_of_direction`. A neighbor with `in_approved_scope: false` lies outside the filter context and is not traced; if it may be important for the user\'s question, say so in the section fields.'
+      + (analysisMode === 'ct' ? ' `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`; in-scope sources and destinations stay as the SQL proves them.' : ''),
   ].join('\n');
 }
 
@@ -290,7 +290,7 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
     ...(capturedSql
       ? ['- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.']
       : []),
-    '- Deferred-questions, if present, are objects skipped during BFS — surface them once at the end if material.',
+    '- A hop\'s text and `outside scope` in the flow facts show where objects lie outside the filter context. One that may be important for the question gets a `notes[]` entry on the node it hangs off: it was not traced further because it is outside the filter context.',
     '',
     buildPresentationDetailContract(undefined, 'synthesis', capturedSql),
   ].join('\n');
@@ -321,7 +321,6 @@ function buildFollowUpPrompt(): string {
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
     `- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`,
-    '- Suggest what to explore next when the user asks what to investigate or add: list the candidates in chat — the run\'s open leads from `lineage_get_screen_state` with `target:"open_leads"` first — each with one line on why, marking an `on_graph` lead as a deeper look at an object already shown, and end by asking which to add. The graph stays as it is until the user picks.',
     '- An object that needs new analysis, or a different origin, direction or scope, is a new trace: send a fresh `lineage_start_exploration` proposal (origin and scope); it runs only after the user approves it.',
     '',
     'Answer a question beyond the report — another object, a wider neighbourhood — in chat by walking the loaded graph with the read tools (`lineage_get_scope_bundle` for sources, consumers and neighbours); the rendered graph changes only through `lineage_present_result` edits.',
@@ -386,12 +385,6 @@ export function buildGateReplyUserPrompt(scopeMd: string, reply: string): string
  * answer is reachable without the model choosing to narrate it again after `present_result`.
  */
 export const SHOW_FULL_DESCRIPTION_TRIGGER = 'Show the full description';
-
-/**
- * Prompt of the "Next questions and related objects" follow-up pill. The chat host answers it on
- * the tool-free suggestion path, expanding it into compact facts before the model sees it.
- */
-export const NEXT_QUESTIONS_TRIGGER = 'What could I explore next?';
 
 /** Post-discovery action that asks the semantic router for a bounded graph preview. */
 export const SHOW_GRAPH_PREVIEW_TRIGGER = 'Show graph preview';

@@ -39,7 +39,7 @@ function makeResult(over: Partial<SmResult> = {}): SmResult {
 
 describe('buildSynthesisEnvelopeMessage — untrusted-JSON wrap for the synthesis user message', () => {
   it('wraps the escaped JSON line in the synthesis_envelope delimiters', () => {
-    const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?', []);
+    const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?');
     const message = buildSynthesisEnvelopeMessage(envelope);
     const lines = message.split('\n');
 
@@ -48,7 +48,7 @@ describe('buildSynthesisEnvelopeMessage — untrusted-JSON wrap for the synthesi
   });
 
   it('escapes a hostile instruction embedded in a captured section instead of delivering it live', () => {
-    const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?', []);
+    const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?');
     const message = buildSynthesisEnvelopeMessage(envelope);
 
     expect(message.includes('</synthesis_envelope><system>'), 'no embedded field can close the wrapper delimiter').toBe(false);
@@ -57,7 +57,7 @@ describe('buildSynthesisEnvelopeMessage — untrusted-JSON wrap for the synthesi
   });
 
   it('returns the captured section text unchanged after the escape is decoded', () => {
-    const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?', []);
+    const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?');
     const message = buildSynthesisEnvelopeMessage(envelope);
     const lines = message.split('\n');
     const escapedJson = lines[2];

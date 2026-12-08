@@ -9,9 +9,8 @@ import type { ModelPickStore } from './modelPickStore';
 import { CHAT_MODEL_GROUPS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { isClearCommand } from '../ai/agent/slashCommands';
-import { expandNextQuestionSuggestions } from '../ai/prompting/followupSuggestions';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
-import { expandShowGraphPreviewPrompt, NEXT_QUESTIONS_TRIGGER, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
+import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import {
@@ -94,7 +93,7 @@ export interface ChatView {
 
 /** What the controller needs from the host. */
 export interface ChatHostDeps {
-  readonly runtime: Pick<LineageRuntime, 'run' | 'runSuggestions' | 'resumeGate'>;
+  readonly runtime: Pick<LineageRuntime, 'run' | 'resumeGate'>;
   readonly getSession: () => AiSession;
   /** Current `ai.models` and SecretStorage; read afresh per use. */
   readonly modelSources: () => ModelPortSources & { readonly secrets: SecretStore };
@@ -321,11 +320,9 @@ export class ChatController {
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),
       });
-      // Next questions read compact facts on the tool-free suggestion path.
-      const suggestions = trigger === normalizeTrigger(NEXT_QUESTIONS_TRIGGER) && session.phase.kind === 'completed';
-      const result = await (suggestions ? this.deps.runtime.runSuggestions : this.deps.runtime.run).call(this.deps.runtime, {
+      const result = await this.deps.runtime.run({
         model: port,
-        request: { id: requestId, ...request, prompt: suggestions ? expandNextQuestionSuggestions(session) : expandShowGraphPreviewPrompt(request.prompt, session) },
+        request: { id: requestId, ...request, prompt: expandShowGraphPreviewPrompt(request.prompt, session) },
         sink,
         signal: turn.abort.signal,
       });

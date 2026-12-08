@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Logger } from '../../utils/log';
 import type { AgentFailureDetail } from '../host/agentRuntime';
-import { modelUserMessage } from '../model/modelPort';
 import { AgentRuntime } from '../host/agentRuntime';
 import type { ModelPort } from '../model/modelPort';
 import type { AiTraceWriter } from '../observability/aiTraceWriter';
@@ -12,7 +11,6 @@ import type { GateDecision } from '../agent/state';
 import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
 import type { TurnOutcome } from '../core/agentCore';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { describeTurnStop } from '../support/text';
 
 /** Immutable request identity and input for one lineage turn. */
 interface LineageRuntimeRequest {
@@ -76,46 +74,6 @@ export class LineageRuntime {
   private activeRun: { readonly runtime: AgentRuntime; readonly completed: Promise<void> } | undefined;
 
   public constructor(private readonly deps: LineageRuntimeDeps) {}
-
-  /**
-   * Generates suggestions from compact facts without tools, history replay or session mutation.
-   * Writes the same `turn-start`/`turn-terminal` lifecycle pair as {@link run}, so the trace joins
-   * this turn's wire records to a turn like any other request.
-   */
-  public async runSuggestions(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
-    const session = this.deps.getSession();
-    const runFingerprint = fingerprint(`${session.id}:${input.request.id}`);
-    const startedAt = performance.now();
-    void this.writeLifecycle({
-      type: 'turn-start',
-      requestId: input.request.id,
-      runFingerprint,
-      sessionFingerprint: fingerprint(session.id),
-      modelFingerprint: fingerprint(input.model.identity.id),
-    });
-    const result = await input.model.generateToolTurn({
-      messages: [modelUserMessage(input.request.prompt)], tools: [], toolChoice: 'none',
-      phase: 'suggestions', signal: input.signal,
-      onTextDelta: text => input.sink.stream(text),
-    });
-    const outcome = result.status === 'completed' ? 'ok' : result.status;
-    await this.writeLifecycle({
-      type: 'turn-terminal',
-      requestId: input.request.id,
-      runFingerprint,
-      status: outcome,
-      modelCalls: input.model.modelCalls,
-      durationMs: elapsedMs(startedAt),
-    });
-    const modelCalls = input.model.modelCalls;
-    if (result.status !== 'error') {
-      input.sink.result(outcome);
-      return { outcome: result.status === 'completed' ? 'ok' : result.status, modelCalls };
-    }
-    const message = describeTurnStop(result.turnStop, input.model.identity.name);
-    input.sink.fail(message);
-    return { outcome: 'error', modelCalls, failure: { message, turnStop: result.turnStop } };
-  }
 
   /** Executes one request with its request-selected model. */
   public async run(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {

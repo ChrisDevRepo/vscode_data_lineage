@@ -61,8 +61,6 @@ export interface HopNeighborDisclosure extends HopNeighbor {
    * on it is a no-op.
    */
   out_of_direction?: boolean;
-  /** An open target can receive an in-scope subquestion or an out-of-scope deferred proposal. */
-  can_question: boolean;
   /** A queued, visited, removed or protected target cannot be neighbor-pruned. */
   can_prune: boolean;
 }
@@ -672,7 +670,8 @@ export class NavigationEngine {
     const requested = new Set<string>();
     const focusNeighborIds = this.graph.hasNode(focusId) ? new Set(this.graph.neighbors(focusId)) : new Set<string>();
     // The ids the question check accepts: the focus's neighbors still open to a question.
-    const availableRoutes = questions.length > 0 ? [...focusNeighborIds].filter(id => this.neighborCapabilities(focusId, id).can_question) : [];
+    const originWrites = this.originWrittenCarrierIds();
+    const availableRoutes = questions.length > 0 ? [...focusNeighborIds].filter(id => this.isQuestionable(focusId, id, originWrites)) : [];
     for (const q of questions) {
       const nid = resolveModelNodeId(q.nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? q.nodeId;
       const path = `questions.${q.index}.nodeId`;
@@ -683,6 +682,10 @@ export class NavigationEngine {
       if (this.visited.has(nid) || this.removedSet.has(nid)) {
         const closed = this.removedSet.has(nid) ? 'pruned' : 'visited';
         invalidRoutes.push(routeFault({ kind: 'question_closed', id: nid, path, facts: { closed }, accepts: availableRoutes }));
+        continue;
+      }
+      if (!availableRoutes.includes(nid)) {
+        invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, variant: this.outsideLimit(nid, focusId) }));
         continue;
       }
       if (pruneNeighborIds.has(nid)) {
@@ -1524,7 +1527,7 @@ export class NavigationEngine {
         ? this.resolveActiveColumnsForNode(focus?.id ?? '', active) ?? [...active] : null,
       writesTo: focus?.type === 'procedure',
       callerContextNodeIds: focus && this.graph.hasNode(focus.id) && getNodeDdl(focus.id, this.nodeMap, this.store ?? undefined)
-        ? this.graph.neighbors(focus.id).filter(id => this.neighborCapabilities(focus.id, id).can_question
+        ? this.graph.neighbors(focus.id).filter(id => this.isQuestionable(focus.id, id, originWrites)
           && this.getCurrentTasks().some(task => task.kind === 'column_lineage' && task.nodeId === focus.id
             && task.activeColumns.some(col => resolveFunctionCallerTarget(id, { node: focus.id, col }, this.nodeMap, this.model, this.store)))).sort()
         : [],
@@ -3499,20 +3502,52 @@ export class NavigationEngine {
         ...(this.visited.has(nid) ? { already_visited: true } : {}),
         ...(this.removedSet.has(nid) ? { already_removed: true } : {}),
         ...(attributedColumns.length ? { attributed_columns: attributedColumns } : {}),
-        ...(!this.isReachableInApprovedDirection(nid) || this.crossesObjectLeg(focusId, nid) ? { out_of_direction: true } : {}),
+        ...(this.isOutOfDirection(focusId, nid) ? { out_of_direction: true } : {}),
       };
 
-      neighbor.in_approved_scope = this.outsideAdmission(nid, n, focusId, originWrites)?.admitted ?? true;
+      neighbor.in_approved_scope = this.isInApprovedScope(focusId, nid, originWrites);
       return neighbor;
     });
   }
 
-  /** Question eligibility includes deferred proposals; pruning still requires routing admission. */
-  private neighborCapabilities(focusId: string, nodeId: string): Pick<HopNeighborDisclosure, 'can_question' | 'can_prune'> {
+  /** The approval-contract limit that holds an open neighbor from a question. */
+  private outsideLimit(nodeId: string, focusId: string): 'excluded_schema' | 'excluded_type' | 'excluded_node' | 'out_of_direction' | 'depth_limit' {
+    const { border } = this.admitsRoute(nodeId, this.nodeMap.get(nodeId)!, focusId);
+    if (border.kind === 'excluded') return border.axis === 'schema' ? 'excluded_schema' : border.axis === 'type' ? 'excluded_type' : 'excluded_node';
+    return border.kind === 'out_of_direction' ? 'out_of_direction' : 'depth_limit';
+  }
+
+  /** The served `out_of_direction` flag. */
+  private isOutOfDirection(focusId: string, nodeId: string): boolean {
+    return !this.isReachableInApprovedDirection(nodeId) || this.crossesObjectLeg(focusId, nodeId);
+  }
+
+  /** The served `in_approved_scope` flag. */
+  private isInApprovedScope(focusId: string, nodeId: string, originWrites: ReadonlySet<string>): boolean {
+    return this.outsideAdmission(nodeId, this.nodeMap.get(nodeId)!, focusId, originWrites)?.admitted ?? true;
+  }
+
+  /**
+   * The only target of a question, stated as the served flags read: unvisited, unremoved,
+   * `in_approved_scope` and not `out_of_direction`.
+   *
+   * @param originWrites - {@link writtenCarrierIds} of the origin, computed once by the caller.
+   */
+  private isQuestionable(focusId: string, nodeId: string, originWrites: ReadonlySet<string>): boolean {
+    return this.nodeMap.has(nodeId) && !this.visited.has(nodeId) && !this.removedSet.has(nodeId)
+      && this.isInApprovedScope(focusId, nodeId, originWrites) && !this.isOutOfDirection(focusId, nodeId);
+  }
+
+  /** An unvisited, unremoved neighbor the router admits. */
+  private isOpenRoutable(focusId: string, nodeId: string): boolean {
     const node = this.nodeMap.get(nodeId);
-    const open = !!node && !this.visited.has(nodeId) && !this.removedSet.has(nodeId);
-    return { can_question: open,
-      can_prune: open && this.admitsRoute(nodeId, node!, focusId).admitted
+    return !!node && !this.visited.has(nodeId) && !this.removedSet.has(nodeId) && this.admitsRoute(nodeId, node, focusId).admitted;
+  }
+
+  /** Pruning needs an open, routable neighbor that is not queued, noted, origin or carrier. */
+  private neighborCapabilities(focusId: string, nodeId: string): Pick<HopNeighborDisclosure, 'can_prune'> {
+    return {
+      can_prune: this.isOpenRoutable(focusId, nodeId)
         && !this._agenda.has(nodeId) && !this.memory.notedNodeIds.includes(nodeId)
         && nodeId !== this.originNodeId && !this.isCarrierInto(nodeId, focusId),
     };

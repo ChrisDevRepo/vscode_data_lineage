@@ -1144,7 +1144,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const envelope = buildSmCompletionEnvelope(
       result,
       sess.memory.getUserQuestion(),
-      engine.deferredQuestions,
       engine.identifierCaseSensitive,
     );
     const envelopeJson = JSON.stringify(envelope);
@@ -1161,7 +1160,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       facts: explorationFacts(engine.currentAnalysisMode, engine.currentTargetColumns ?? undefined, {
         classification,
         templateKeys: synthesisInstruction.templateKeys,
-        memorySections: [...synthesisInstruction.memorySections, 'detail_slots', 'node_states', 'deferred_questions'],
+        memorySections: [...synthesisInstruction.memorySections, 'detail_slots', 'node_states'],
       }),
       messages,
       system: synthesisInstruction.system,

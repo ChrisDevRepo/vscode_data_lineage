@@ -6,7 +6,7 @@
 import { buildColumnAspectPrompt } from '../prompting/prompts';
 import { escapePromptText } from '../support/text';
 import { assignEvidenceIds, requiredCtChainNodeIds, requiredDetailSlotIds } from '../tools/presentResult';
-import type { ColumnEdge, DeferredQuestion, SmResult } from '../sm/smTypes';
+import type { ColumnEdge, SmResult } from '../sm/smTypes';
 import { schemaKey } from '../../utils/sql';
 import { isIndirectEdge } from '../../engine/shared/bridgeContract';
 
@@ -436,7 +436,6 @@ interface SmCompletionEnvelope {
     readonly node_states: ReadonlyArray<Omit<SmResult['node_states'][number], 'source' | 'viaNodeId' | 'atHop'>>;
     readonly detail_slots: ReadonlyArray<Omit<SmResult['detail_slots'][number], 'reason_for_visit'>>;
   };
-  readonly deferred_questions: ReadonlyArray<Omit<DeferredQuestion, 'atHop'>>;
   readonly synthesis_reminder: string;
 }
 
@@ -453,14 +452,10 @@ interface SmCompletionEnvelope {
  * ({@link assignEvidenceIds}, e.g. `sql S7`), numbered by slot then block order; `present_result`
  * recomputes the same ids from the same archive to expand an empty fence in place, so no id is
  * persisted across the call.
- *
- * @param deferred - The engine's deferred follow-up leads (`DeferredQuestion.reason` names why each
- *   was not visited).
  */
 export function buildSmCompletionEnvelope(
   result: SmResult,
   userQuestion: string,
-  deferred: ReadonlyArray<DeferredQuestion>,
   identifierCaseSensitive = false,
 ): SmCompletionEnvelope {
   const presentedNodeIds = result.fullNodes.map(node => node.id);
@@ -494,7 +489,6 @@ export function buildSmCompletionEnvelope(
         .map(({ source, viaNodeId, atHop, ...state }) => state),
       detail_slots: assignEvidenceIds(result.detail_slots).slots.map(({ reason_for_visit, ...slot }) => slot),
     },
-    deferred_questions: deferred.map(({ atHop, ...question }) => question),
     synthesis_reminder: buildSynthesisReminder(userQuestion) + flowBlock + passthroughBlock + formulaBlock + mustLinkBlock + mustCoverBlock,
   };
   return envelope;

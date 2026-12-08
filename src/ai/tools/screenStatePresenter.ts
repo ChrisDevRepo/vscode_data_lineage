@@ -16,7 +16,6 @@ import { hashDdl, UNKNOWN_DDL_HASH, type StoredAiRun, type StoredRunReader } fro
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
-import { schemaKey } from '../../utils/sql';
 import { WHOLE_CHAIN_DEPTH } from './toolSchemas';
 
 /** Inputs the presenter reads; the two passthrough buffers stay `unknown` by contract. */
@@ -57,7 +56,7 @@ export interface RunRecallInput {
   readonly previewIds?: readonly string[];
   /** The recalled objects (`recall_ids`, by {@link RunRecallInput.ids}) or class of the stored
    * run. */
-  readonly target: 'recall_ids' | 'pruned' | 'open_leads' | 'stale';
+  readonly target: 'recall_ids' | 'pruned' | 'stale';
   /** Canonical object ids to recall; empty unless `target` is `recall_ids`. */
   readonly ids: readonly string[];
   /** Resolver for an object's current DDL text. */
@@ -174,7 +173,6 @@ function presentAiRun(
     sections: presentRunSections(run),
     pruned: countAction('prune'),
     stale_objects: staleIds(run, getDdl).length,
-    open_questions: recallOpenLeads(run).length,
   };
 }
 
@@ -365,36 +363,6 @@ function recallPruned(run: StoredAiRun): Record<string, unknown>[] {
     }));
 }
 
-/**
- * Unresolved leads of the run, each marked with whether its object is already on the graph: a lead
- * on an object the graph shows is a deeper look, not an addition, and `on_graph` lets the answer
- * tell the two apart. Resolved, scheduled and dismissed leads are history.
- */
-function recallOpenLeads(run: StoredAiRun): Record<string, unknown>[] {
-  const snapshot = asRecord(run.snapshot);
-  const internals = asRecord(snapshot?.engineInternals);
-  const leads = Array.isArray(internals?.pendingLeads) ? internals.pendingLeads : [];
-  const identifierKey = (id: string): string => schemaKey(id, snapshot?.identifierCaseSensitive === true);
-  const idSet = (value: unknown): Set<string> =>
-    new Set((Array.isArray(value) ? value : []).flatMap(item => typeof item === 'string' ? [identifierKey(item)] : []));
-  const scope = idSet(snapshot?.scopeNodeIds);
-  const offGraph = new Set([...idSet(snapshot?.removedSet), ...idSet(snapshot?.renderDroppedNodeIds)]);
-  return leads.flatMap(raw => {
-    const lead = asRecord(raw);
-    const id = asString(lead?.nodeId);
-    const status = optionalString(lead?.status);
-    if (id === null || (status !== undefined && status !== 'pending')) return [];
-    const key = identifierKey(id);
-    return [definedOnly({
-      id,
-      on_graph: scope.has(key) && !offGraph.has(key),
-      from: optionalString(lead?.fromNodeId),
-      reason: optionalString(lead?.reason),
-      value: optionalString(lead?.valueToUser),
-    })];
-  });
-}
-
 function recallStale(run: StoredAiRun, getDdl: ((id: string) => string | undefined) | undefined): Record<string, unknown>[] {
   const hashes = storedHashes(run);
   return staleIds(run, getDdl).map(id => ({ id, stored_hash_known: hashes[id] !== UNKNOWN_DDL_HASH }));
@@ -414,7 +382,6 @@ export function presentRunRecall(input: RunRecallInput): Record<string, unknown>
   const head = { run_id: run.runId, saved_at: run.savedAt, ...presentAnalyzedSet(run, livePreviewIds(input)) };
   const payload: Record<string, unknown> = input.target === 'recall_ids' ? { ...head, objects: recallIds(run, input) }
     : input.target === 'pruned' ? { ...head, pruned: recallPruned(run) }
-    : input.target === 'open_leads' ? { ...head, open_leads: recallOpenLeads(run) }
     : { ...head, stale: recallStale(run, input.getDdl) };
   return payload;
 }
