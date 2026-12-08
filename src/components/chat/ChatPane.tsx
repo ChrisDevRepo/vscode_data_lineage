@@ -255,7 +255,7 @@ function ChatWelcome() {
 }
 
 /**
- * The thread's working dot (the library's, as the Thread draws it by default), except while the
+ * The thread's working dot (the library's, as the Thread draws it by default, with its data-slot, which the stylesheet's contrast pulse targets), except while the
  * turn waits on the user at an open gate: the card is the last thing shown and nothing is working.
  */
 function WorkingIndicator() {
@@ -263,7 +263,7 @@ function WorkingIndicator() {
     const last = s.message.parts.at(-1);
     return last?.type === 'tool-call' && last.toolName === GATE_TOOL && last.result === undefined;
   });
-  return atGate ? null : <span className="animate-pulse font-sans" aria-label="Assistant is working">●</span>;
+  return atGate ? null : <span data-slot="aui_assistant-message-indicator" className="animate-pulse font-sans" aria-label="Assistant is working">●</span>;
 }
 
 const THREAD_COMPONENTS = { ComposerExtra, Welcome: ChatWelcome, Indicator: WorkingIndicator };

@@ -659,6 +659,7 @@ const ComposerAction: FC = () => {
 const MessageErrorText: FC = () => {
   const error = useAuiState((s) => {
     const status = s.message.status;
+    // The store types `error` as unknown; this app only ever sets a string (`toThreadMessage`).
     return status?.type === "incomplete" && status.reason === "error" && typeof status.error === "string"
       ? status.error
       : undefined;
