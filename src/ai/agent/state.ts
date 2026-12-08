@@ -28,7 +28,12 @@ export type AgentExecutionTrigger = 'free_text' | 'slash_trace' | 'run_trace' | 
  */
 export const EntryDetectionSchema = z.object({
   entry: z.enum(['column_trace', 'visual_render', 'discovery'])
-    .describe('Discrete entry route selected from the user request.'),
+    .describe(
+      'column_trace: the user explicitly asks to trace, follow or walk named columns as a new lineage request. '
+      + 'visual_render: the user explicitly asks to render, draw, preview or open a graph, diagram or panel. '
+      + 'discovery: every other request, including a follow-up that mentions a column already named, '
+      + 'a question about what is on screen, or a bare "trace"/"explore" with no column.',
+    ),
   targetColumns: z.array(ColumnIdentifierSchema).nullable()
     .describe('Explicit user-named columns for column_trace; null for discovery or visual_render.'),
 }).strict().superRefine((value, ctx) => {
