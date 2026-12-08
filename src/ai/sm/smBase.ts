@@ -558,7 +558,8 @@ export class NavigationEngine {
     };
     const flow = entries.map(item => item.entry);
     const validated = check(flow);
-    // Feedback 3's example is kept only where the same check, run again with it applied, no longer faults that path.
+    // Feedback 3's example is kept only where the same check, run again with it applied, faults neither that path nor another of its entry.
+    const first = new Set(validated.invalidRoutes.map(({ kind, path }) => `${kind} ${path}`));
     const clears = (route: InvalidRoute): boolean => {
       const [, at, ...field] = route.example!.path.split('.');
       const local = callIndexes.indexOf(Number(at));
@@ -569,7 +570,7 @@ export class NavigationEngine {
         if (index === field.length - 1) target[key] = structuredClone(route.example!.value);
         else target = (target[key] ??= /^\d+$/.test(field[index + 1]!) ? [] : {}) as Record<string, unknown>;
       }
-      return !check(repaired).invalidRoutes.some(other => other.path === route.path);
+      return !check(repaired).invalidRoutes.some(({ kind, path }) => path === route.path || (path?.startsWith(`column_flow.${at}.`) && !first.has(`${kind} ${path}`)));
     };
     return { ...validated, invalidRoutes: validated.invalidRoutes.map(route => (route.example && !clears(route) ? (({ example: _dropped, ...rest }) => rest)(route) : route)) };
   }

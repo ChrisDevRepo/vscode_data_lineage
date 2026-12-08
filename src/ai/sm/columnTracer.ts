@@ -511,28 +511,26 @@ export class ColumnTracer {
       if (identifierKey(ref.node) === identifierKey(focusId)) return { path: `${entry}.out_col`, value: ref.col };
       return traceDirection === 'downstream' ? { path: `${entry}.upstream_columns.0`, value: { node: ref.node, col: ref.col } } : { path: `${entry}.writes_to`, value: { node: ref.node, col: ref.col } };
     };
-    const rejectDetached = (entryIndex: number, detached: ColumnEdge[]): void => {
+    const rejectedEdges = new Set<ColumnEdge>();
+    const rejectDetached = (entryIndex: number, edges: ColumnEdge[], detached: ColumnEdge[], deleteTarget = false): void => {
+      for (const edge of edges) rejectedEdges.add(edge);
+      const example = deleteTarget ? undefined : attachExample(entryIndex, anchorRefs[0]);
       invalidRoutes.push(routeFault({
         kind: 'untracked_out_col',
         id: focusId,
         path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
-        variant: detached.length > 0 ? 'detached' : 'disconnected',
-        accepts: [...this.aspect.active_columns],
-        ...(attachExample(entryIndex, anchorRefs[0]) ? { example: attachExample(entryIndex, anchorRefs[0]) } : {}),
+        ...(deleteTarget ? { variant: 'delete_target' } : { variant: detached.length > 0 ? 'detached' : 'disconnected', accepts: [...this.aspect.active_columns], ...(example ? { example } : {}) }),
       }));
     };
 
     const entrySides: Array<{ index: number; upstream: boolean; downstream: boolean }> = [];
-    const rejectedEdges = new Set<ColumnEdge>();
     for (const [entryIndex, edges] of entryEdges) {
       const entry = columnFlow[entryIndex];
       const upDetached = detachedIn(edges, attached);
       const downDetached = downstreamAttached ? detachedIn(edges, downstreamAttached) : undefined;
       // A DELETE never produces direct lineage: a direct pair into its target attaches to nothing.
-      const directIntoDelete = deleteOnlyEntries.has(entryIndex) ? edges.filter(edge => !isIndirectOnly(edge.transforms)) : [];
-      if (directIntoDelete.length > 0) {
-        rejectDetached(entryIndex, directIntoDelete);
-        for (const edge of edges) rejectedEdges.add(edge);
+      if (deleteOnlyEntries.has(entryIndex) && edges.some(edge => !isIndirectOnly(edge.transforms))) {
+        rejectDetached(entryIndex, edges, [], true);
         continue;
       }
       if (entry.upstream_columns.length === 0) {
@@ -546,8 +544,7 @@ export class ColumnTracer {
             entrySides.push({ index: entryIndex, upstream, downstream });
             continue;
           }
-          rejectDetached(entryIndex, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
-          for (const edge of edges) rejectedEdges.add(edge);
+          rejectDetached(entryIndex, edges, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
           continue;
         }
       }
@@ -560,8 +557,7 @@ export class ColumnTracer {
         entrySides.push({ index: entryIndex, upstream, downstream: attachedDownstream });
         continue;
       }
-      rejectDetached(entryIndex, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
-      for (const edge of edges) rejectedEdges.add(edge);
+      rejectDetached(entryIndex, edges, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
     }
     return { invalidRoutes, stagedEdges: stagedEdges.filter(edge => !rejectedEdges.has(edge)),
       ...(mixed ? { entrySides } : {}) };

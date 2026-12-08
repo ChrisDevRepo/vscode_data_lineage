@@ -46,8 +46,6 @@ interface IssueText extends RowTexts {
   readonly step?: string | ((pointer: string) => string);
   /** The code of a rejection whose route faults are all this row's ({@link routeCode}). */
   readonly wire?: RegistryCode;
-  /** The correction of a fault at the named field, where it differs from the row's `correction` (a variant only that field reaches). */
-  readonly correctionAt?: Readonly<Record<string, string>>;
   /** The field of the fault's list entry its accepted values (`accepts`) are for, where the fault sits on another field of it. */
   readonly acceptsAt?: string;
   /** Feedback 3's example of a rule between two fields: the value of the other field (`field`, dotted from the fault's entry) that meets it. */
@@ -110,6 +108,7 @@ const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detec
 const NO_REPLY = 'The reply carried no text and no call.';
 const CALL_NOW: FaultTemplate = (_p, f) => `Call ${f.tool} now, with ${f.fields}.`;
 const ONE_PER_LABEL = 'Send one entry per section label.';
+const ATTACH_LINKS = 'Attach each link to a tracked column.';
 const DUPLICATE_LABEL = 'Duplicate section label — each final label must map to exactly one section text';
 /** A whole text a producer wrote outside this table (a validator's messages, a gate's detail); absent states nothing. */
 const passThrough = (text: TextFacts['hint']): string | undefined => (text === undefined || text === null ? undefined : String(text));
@@ -170,8 +169,8 @@ export const ISSUES = {
     texts: {
       refine_bb: 'BB refinement cannot name target columns.',
       refine_ct: 'A BB-to-CT refinement requires named target columns.',
-      entry_ct_columns: 'column_trace requires at least one explicitly named column.',
-      entry_other_columns: 'Only column_trace takes a /targetColumns list.',
+      entry_ct_columns: { reason: 'column_trace requires at least one explicitly named column.', step: 'Name columns in /targetColumns, or set /entry to another route.' },
+      entry_other_columns: { reason: 'Only column_trace takes a /targetColumns list.', step: 'Send /targetColumns as null, or set /entry to column_trace.' },
       depth_both: 'Use either depth or the asymmetric depth fields, not both.',
       depth_pair: 'Provide both upstream_depth and downstream_depth.',
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
@@ -404,12 +403,12 @@ export const ISSUES = {
     category: 'reference',
     label: 'not a tracked column of this hop',
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list.',
-    correctionAt: { upstream_columns: 'Attach each link to a tracked column.' },
     acceptsAt: 'out_col',
     texts: {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
-      detached: 'attaches to no tracked column of this hop.',
-      disconnected: 'is disconnected from the tracked columns of this hop.',
+      detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
+      disconnected: { reason: 'is disconnected from the tracked columns of this hop.', hint: ATTACH_LINKS },
+      delete_target: { reason: 'A DELETE never produces direct lineage.', hint: 'Send each source as an indirect link: transforms filter or combine.' },
     },
   },
   [REJECTION_CODES.contributorColNotOnSource]: {
@@ -746,6 +745,8 @@ const ToolErrorShape = z.object({
    * clear the fault (the served schema re-parsed, or the check re-run); never a sent value.
    */
   example: z.object({ path: z.string(), value: z.unknown() }).strict().optional(),
+  /** The row's text variant: its own hint is the fault's correction, its own step feedback 3's. */
+  variant: z.string().optional(),
 }).strict();
 
 /** One independently decidable fault of a rejection. */
@@ -799,8 +800,8 @@ type TextFacts = Readonly<Partial<Record<'focus' | 'type' | 'target' | 'entry' |
 type FaultTemplate = (pointer: string, facts: TextFacts) => string | undefined;
 /** The text of a reason or a hint: fixed, or a template over the fault's own facts. */
 type Text = string | FaultTemplate;
-/** One variant's texts: its reason alone, or its reason and hint. */
-type Variant = Text | { readonly reason?: Text; readonly hint?: Text };
+/** One variant's texts: its reason alone, or its reason, hint and feedback 3's step. */
+type Variant = Text | { readonly reason?: Text; readonly hint?: Text; readonly step?: Text };
 /** A row's texts per named fault `variant`. */
 type FaultTexts = Readonly<Record<string, Variant>>;
 
@@ -948,11 +949,18 @@ interface FaultRef {
 const rowOf = (code: IssueCode | NoticeCode): RowTexts & Partial<IssueText> => ROWS[code] ?? NOTICES[code as NoticeCode];
 
 /** The text its row states for the fault's variant, or `undefined`. */
-const variantText = (fault: FaultRef, part: 'reason' | 'hint'): string | undefined => {
+const variantText = (fault: FaultRef, part: 'reason' | 'hint' | 'step'): string | undefined => {
   const row = rowOf(fault.code);
   const variant = fault.variant ? row.texts?.[fault.variant] : row.text;
   const wording = typeof variant === 'object' ? variant[part] : part === 'reason' ? variant : undefined;
   return typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}) : wording;
+};
+
+/** The fixed `part` text a row states for a fault's named variant, if any; a template over facts is the fault's own, never read here. */
+const variantPart = (code: IssueCode | NoticeCode, variant: string | undefined, part: 'hint' | 'step'): string | undefined => {
+  const text = variant ? rowOf(code).texts?.[variant] : undefined;
+  const wording = typeof text === 'object' ? text[part] : undefined;
+  return typeof wording === 'string' ? wording : undefined;
 };
 
 /** The text of the fault's variant, else its row's label (reason) or correction (hint). */
@@ -974,13 +982,14 @@ export const repairHint = (variant: VariantOf<typeof REJECTION_CODES.validation>
 
 /**
  * A schema refinement's issue for `ctx.addIssue`: the row's reason of `variant` (else its label)
- * as its message, its hint where the variant states one on `params.hint`, the row's code on
- * `params.code` and the values it accepts, if it names them, on `params.accepts`.
+ * as its message, its hint where the variant states one on `params.hint`, the row's code and
+ * variant on `params.code` and `params.variant` and the values it accepts, if it names them, on
+ * `params.accepts`.
  */
 export const rowIssue = <C extends IssueCode>(code: C, variant?: VariantOf<C>, path: readonly PropertyKey[] = [], facts: TextFacts = {}, accepts?: readonly string[]) => {
   const fault = { code, variant, path, facts };
   const hint = variantText(fault, 'hint');
-  return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(hint === undefined ? {} : { hint }), ...(accepts ? { accepts } : {}) } };
+  return { code: 'custom' as const, path: [...path], message: faultText(fault, 'reason')!, params: { code, ...(variant ? { variant } : {}), ...(hint === undefined ? {} : { hint }), ...(accepts ? { accepts } : {}) } };
 };
 
 /** `p1, p2: text`, one line per distinct text and its pointers (`shared`), or the text alone. */
@@ -1143,9 +1152,6 @@ function schemaPath(path: string): PropertyKey[] {
   return path.split('.').filter(Boolean).map(key => (/^\d+$/.test(key) ? Number(key) : key));
 }
 
-/** The correction a row keys to the faulted field of the dotted `path`, if any. */
-const fieldCorrection = (row: IssueText, path: string | undefined): string | undefined => (path ? row.correctionAt?.[path.split('.').at(-1)!] : undefined);
-
 /**
  * The repair of one fault: the direct send of a mistyped object or array, else its table
  * correction, and for a mistyped or missing field that accepts `null` the null exit after it.
@@ -1156,7 +1162,7 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
   const row: IssueText = ISSUES[error.code];
   const correction = object
     ? 'Send the object directly.'
-    : (error.code === 'type' || error.code === 'json_text') && error.types?.[0] === 'array' ? 'Send the array directly.' : fieldCorrection(row, error.path) ?? row.correction;
+    : (error.code === 'type' || error.code === 'json_text') && error.types?.[0] === 'array' ? 'Send the array directly.' : variantPart(error.code, error.variant, 'hint') ?? row.correction;
   const lines = correction === undefined ? [] : [correction];
   // A field the call owes parses no `null`: the exit is for the fields that take it.
   const owed = !error.path.includes('.') && owedFields(() => schema).includes(error.path);
@@ -1230,7 +1236,7 @@ function pointerLedReasons(rejection: ToolRejection): Array<{ pointers: string[]
  * A fault the feedback levels answer: its dotted path and issue or rejection code, with the facts
  * a schema fault carries.
  */
-type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts' | 'example'>>;
+type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts' | 'example' | 'variant'>>;
 
 /** The faults of a rejection: its typed errors, else its code at each issue path. */
 function levelFaults(rejection: ToolRejection): LevelFault[] {
@@ -1624,7 +1630,8 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   const node = jsonSchemaNodeAt(served, segments);
   const pointer = jsonPointer(segments);
   const row = ROWS[fault.code];
-  if (row?.step) return typeof row.step === 'string' ? row.step : row.step(pointer);
+  const step = variantPart(fault.code as IssueCode, fault.variant, 'step') ?? row?.step;
+  if (step) return typeof step === 'string' ? step : step(pointer);
   if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
   if (example?.link) return example.pointer ? `Set ${example.pointer} as in the example.` : 'Send the call as in the example.';
   const prose = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field)).map(field => jsonPointer([field]));
@@ -1863,7 +1870,7 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
   const held = rejection.heldDraft;
   const failed = call.schema ? fieldsToCorrect(rejection.issuePaths ?? [], call.schema, unsent) : [];
   // A held draft's merged lists (keyed or indexed entries) are no whole-list resend.
-  const wholeList = wholeListClause(rejection.issuePaths ?? [], failed.filter(pointer => !held?.merged.includes(pointer)), call.schema);
+  const wholeList = wholeListClause(rejection, failed.filter(pointer => !held?.merged.includes(pointer)), call.schema);
   const faults = [rejection.reason, ...renderFaults(rejection, call.schema)];
   const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], held !== undefined, wholeList, call.schema, held?.entries);
   const hint = rejection.hint ? [rejection.hint] : [];
@@ -1946,10 +1953,16 @@ export const WHOLE_LIST_RESEND = {
   list: 'a failed list is sent whole, every entry corrected',
 } as const;
 
+/** The `invalid` row's variants that state a rule between a list and another field. */
+const LIST_RULES: ReadonlySet<string> = new Set(['ids_or_filter', 'entry_ct_columns', 'entry_other_columns', 'refine_bb', 'refine_ct'] satisfies VariantOf<'invalid'>[]);
+
 /** The whole-list clause of the failed lists, `undefined` when no failed field is a served list. */
-function wholeListClause(issuePaths: readonly string[], failed: readonly string[], schema: (() => z.ZodType | undefined) | undefined): string | undefined {
+function wholeListClause(rejection: ToolRejection, failed: readonly string[], schema: (() => z.ZodType | undefined) | undefined): string | undefined {
   if (!schema) return undefined;
-  const lists = failed.filter(pointer => isServedList(schema, pointer.slice(1)));
+  const issuePaths = rejection.issuePaths ?? [];
+  // A rule between the list and another field has no whole-list resend: the fix is the other field or the whole value, never an entry of the list.
+  const ruled = new Set((rejection.errors ?? []).flatMap(error => (error.code === 'invalid' && error.variant && LIST_RULES.has(error.variant) ? [jsonPointer(error.path.split('.'))] : [])));
+  const lists = failed.filter(pointer => isServedList(schema, pointer.slice(1)) && !ruled.has(pointer));
   if (lists.length === 0) return undefined;
   const atEntry = lists.some(pointer => issuePaths.some(path => path.startsWith(`${pointer.slice(1)}.`)));
   return atEntry ? WHOLE_LIST_RESEND.entry : WHOLE_LIST_RESEND.list;
@@ -2535,14 +2548,14 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
     })),
     checks: errors.flatMap(e => (e.columns ? [{ path: e.path ?? '', object: e.id, columns: e.columns }] : [])),
     issuePaths: [...located, ...errors.flatMap(e => CONFLICT_FIELDS[e.kind] ?? [])],
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}), stated: true as const }] : [])),
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}), ...(e.variant ? { variant: e.variant } : {}), stated: true as const }] : [])),
   });
 }
 
 /** The verb-led correction of each fault, each once: the row-level ones, then the ones a faulted field names. */
 function routeDirectives(errors: readonly FatalRoute[]): string[] {
   const row = (e: FatalRoute) => FAULT_ROW[routeRow(e.kind)];
-  const own = (e: FatalRoute) => fieldCorrection(row(e), e.path);
+  const own = (e: FatalRoute) => variantPart(routeRow(e.kind), e.variant, 'hint');
   return [...new Set([...errors.filter(e => !own(e)).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) ?? [])])];
 }
 
@@ -2623,11 +2636,12 @@ function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
       return [{ path, code: 'size', bound: { keyword: sizeKeyword(issue), limit, ...(size !== undefined ? { sent: size } : {}) } }];
     }
     case 'custom': {
-      const params = issue.params as { code?: unknown; accepts?: unknown } | undefined;
+      const params = issue.params as { code?: unknown; variant?: string; accepts?: unknown } | undefined;
       const code = params?.code;
       return [{
         path,
         code: typeof code === 'string' && code in ISSUES ? code as IssueCode : 'invalid',
+        ...(params?.variant ? { variant: params.variant } : {}),
         ...(Array.isArray(params?.accepts) ? { accepts: params.accepts as string[] } : {}),
         ...(issueStatesRepair(issue) ? { stated: true as const } : {}),
       }];
