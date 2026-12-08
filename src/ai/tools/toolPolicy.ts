@@ -2,8 +2,9 @@
  * Canonical tool-by-stage policy shared by provider projection and runtime authorization (tool
  * names without the `lineage_` prefix):
  * - `discover`: get_context, get_screen_state, search_objects, get_scope_bundle, search_ddl,
- *   get_object_detail, detect_graph_patterns, get_trace, and get_path. Preview is available for
- *   visual requests, follow-ups and routes that bypass entry detection.
+ *   get_object_detail, detect_graph_patterns, get_trace, and get_path. A turn serves the
+ *   preview tool only for the `visual_render` entry (the graph's `preview` flag); outside a turn
+ *   it is served.
  * - `sm_entry`: get_screen_state, search_objects, get_object_detail (resolves all columns for a CT
  *   start), start_exploration (resolves the origin and opens the consent gate).
  * - `active`: submit_findings and get_neighbor_columns in both modes.

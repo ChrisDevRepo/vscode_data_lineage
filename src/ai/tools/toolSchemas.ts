@@ -43,11 +43,9 @@ const SCOPE_NOTES_DESCRIPTION =
 /** Canonical answer-lens values shared by the tool schemas. */
 const ClassificationValueSchema = z.enum(['business', 'technical', 'both']);
 const CLASSIFICATION_DESCRIPTION =
-  'Answer lens: default to "business" for business meaning, purpose, impact, rules, '
-  + 'or unspecified or ambiguous intent (a bare /trace or source/consumer lineage request without technical metrics is "business"). '
-  + 'Use "technical" when the request asks for performance, indexes, execution plan, query shape, or load pattern — '
-  + 'including on a trace request (a trace plus technical review is "technical", not "both"). '
-  + 'Use "both" only when the user explicitly asks for both perspectives (business meaning/rules and technical review).';
+  'Answer lens. "business" (the default, also for unclear intent and a bare trace or lineage request): meaning, purpose, impact, rules. '
+  + '"technical": performance, indexes, execution plan, query shape or load pattern, also with a trace request (not "both"). '
+  + '"both": only when the user explicitly asks for both perspectives.';
 
 /** The depth or level count that walks the whole chain on its side. */
 export const WHOLE_CHAIN_DEPTH = -1;
@@ -79,16 +77,16 @@ const ANALYSIS_MODE_DESCRIPTION =
 
 /** `targetColumns` on every exploration phase: column trace names them; blackboard forbids it. */
 const TARGET_COLUMNS_PHASE_DESCRIPTION =
-  'CT only: name each column to trace; a column trace starts only when at least one is named. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB sends `[]`.';
+  'CT only: name each column to trace. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB sends `[]`.';
 
 const NameListSchema = z.array(z.string().min(1));
 const IdListSchema = z.array(z.string());
 const START_EXCLUDE_TYPES_DESCRIPTION = 'Object types excluded from the approved scope.';
+/** The fresh sentence all three exclusion lists share, served once on the first. */
+const FRESH_EXCLUSION = ' Every exclusion list adds to what the GUI filter excludes; `[]` adds none.';
 const START_EXCLUDE_SCHEMAS_DESCRIPTION = 'Schema names excluded from the approved scope.';
 const START_EXCLUDE_NODE_IDS_DESCRIPTION = 'Resolved object IDs to remove, including dependent branches reachable only through them.';
 const START_PASS_NODE_IDS_DESCRIPTION = 'Resolved object IDs to keep as topology-only passthrough nodes without analyzing them; the mapping for objects the user said to ignore or skip.';
-/** A fresh exclusion list adds to what the GUI filter excludes. */
-const freshExclusion = (gui: string): string => ` The list adds to the ${gui} the GUI filter excludes; \`[]\` adds none.`;
 
 const StartOriginSchema = z.string().min(1);
 const START_ORIGIN_DESCRIPTION = 'Canonical object ID that anchors a fresh exploration.';
@@ -99,9 +97,9 @@ const START_ORIGIN_DESCRIPTION = 'Canonical object ID that anchors a fresh explo
 const StartPatchFields = {
   origin: StartOriginSchema.describe(START_ORIGIN_DESCRIPTION),
   depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
-  excludeTypes: NameListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + freshExclusion('types')),
-  excludeSchemas: NameListSchema.describe(START_EXCLUDE_SCHEMAS_DESCRIPTION + freshExclusion('schemas')),
-  excludeNodeIds: IdListSchema.describe(START_EXCLUDE_NODE_IDS_DESCRIPTION + freshExclusion('objects')),
+  excludeTypes: NameListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + FRESH_EXCLUSION),
+  excludeSchemas: NameListSchema.describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
+  excludeNodeIds: IdListSchema.describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
   passNodeIds: IdListSchema.describe(START_PASS_NODE_IDS_DESCRIPTION + FRESH_NONE),
   scopeNotes: ScopeNotesValueSchema.describe(SCOPE_NOTES_DESCRIPTION + FRESH_NONE),
   mission_brief: MissionBriefValueSchema.describe(`${MISSION_BRIEF_DESCRIPTION} \`""\` for none.`),
