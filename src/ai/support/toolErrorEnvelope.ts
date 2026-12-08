@@ -768,9 +768,9 @@ const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
 
 /**
  * One independently decidable fault: its dotted path and issue code, with the backend facts it
- * concerns (allowed `values`, accepted `types`, a size `bound`), never a submitted value. `stated`
- * marks a fault whose table correction the rejection's reason or hint already replaces (a
- * refinement's own hint, a route fault's own reason).
+ * concerns (allowed `values`, accepted `types` or an unknown key's sent JSON type, a size `bound`),
+ * never a submitted value. `stated` marks a fault whose table correction the rejection's reason or
+ * hint already replaces (a refinement's own hint, a route fault's own reason).
  */
 const ToolErrorShape = z.object({
   path: z.string(),
@@ -1697,7 +1697,8 @@ function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[])
 /**
  * The step that repairs one fault: the row's own step, else the link to its example, else from
  * its code and the served schema. No step deletes or empties the faulted item: an unknown key's
- * content moves to the field that defines it, else to the answer's prose.
+ * content moves to the enclosing field that defines it, else a sent string to the prose field;
+ * any other value names the fields its object takes (the fault's `types`).
  */
 function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, example: FaultExample | undefined): string | undefined {
   const segments = schemaPath(fault.path);
@@ -1741,7 +1742,11 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       const key = node ? undefined : String(segments.at(-1));
       const home = key === undefined ? undefined : ancestorHome(served, segments.slice(0, -1), key);
       if (home) return `Move the content of ${pointer} to ${jsonPointer(home)}.`;
-      return prose.length > 0 ? `Move the content of ${pointer} to ${prose.join(' or ')}.` : takesOnly(segments.slice(0, -1));
+      const text = fault.types?.[0] === 'string';
+      if (text && prose.length > 0) {
+        return `Move the content of ${pointer} to ${prose.join(' or ')}.`;
+      }
+      return takesOnly(segments.slice(0, -1));
     }
     case 'never':
       return takesOnly(segments.slice(0, -1));
@@ -2313,33 +2318,39 @@ function unwrapNullable(node: JsonSchemaShape): JsonSchemaShape {
 /**
  * Hint for `unrecognized_keys` issues, one sentence per object by JSON Pointer (the call for a
  * root issue) that holds a key an entry of one of its lists defines: the key moves into an entry of
- * that list, so a flattened entry key keeps its value. Any other key has no sentence, its fault
- * line gives fault and pointer, and the object's fields are feedback 2's
- * ({@link renderFeedbackFacts}).
+ * that list, so a flattened entry key keeps its value; where every sent entry of the list already
+ * carries it, the sentence states that instead. Any other key has no sentence, its fault line gives
+ * fault and pointer, and the object's fields are feedback 2's ({@link renderFeedbackFacts}).
  *
+ * @param input - The rejected payload; tells the entries that carry the key.
  * @returns The object-directed hint, empty when no key has a home; `undefined` when the schema is
  *   absent or does not resolve the object, so the caller keeps the nested-key wording.
  */
-function objectKeyHint(error: z.ZodError, schema: z.ZodType | undefined): string | undefined {
+function objectKeyHint(error: z.ZodError, input: unknown, schema: z.ZodType | undefined): string | undefined {
   const issues = error.issues.filter((issue) => issue.code === 'unrecognized_keys');
   if (issues.length === 0) return undefined;
-  const objects = new Map<string, { homes: Map<string, Set<string>> }>();
+  const objects = new Map<string, { homes: Map<string, Set<string>>; carried: string[] }>();
   for (const issue of issues) {
     const properties = propertiesOf(jsonSchemaNodeAt(schema, issue.path));
     if (Object.keys(properties).length === 0) return undefined;
     const at = jsonPointer(issue.path);
-    const object = objects.get(at) ?? { homes: new Map<string, Set<string>>() };
+    const object = objects.get(at) ?? { homes: new Map<string, Set<string>>(), carried: [] };
     for (const key of issue.keys) {
-      const homes = object.homes.get(key) ?? new Set<string>();
-      for (const [list, listNode] of Object.entries(properties)) {
-        const entry = listBranch(listNode)?.items;
-        if (entry && hasField(propertiesOf(entry), key)) homes.add(jsonPointer([...issue.path, list]));
+      const lists = Object.keys(properties).filter(list => hasField(propertiesOf(listBranch(properties[list]!)?.items), key));
+      const sent = lists.map(list => resolveAtPath(input, [...issue.path, list]));
+      const carrier = sent.findIndex(entries => Array.isArray(entries) && entries.length > 0
+        && entries.every(entry => typeof entry === 'object' && entry !== null && hasField(entry, key)));
+      if (carrier < 0) {
+        object.homes.set(key, new Set(lists.map(list => jsonPointer([...issue.path, list]))));
+        continue;
       }
-      object.homes.set(key, homes);
+      const list = jsonPointer([...issue.path, lists[carrier]!]);
+      const where = (sent[carrier] as unknown[]).length === 1 ? `${list}/0` : `Every entry of ${list}`;
+      object.carried.push(`${where} already carries ${quoteKey(key)}; ${at || 'the call'} takes no such field.`);
     }
     objects.set(at, object);
   }
-  return [...objects].map(([at, { homes }]) => {
+  return [...objects].flatMap(([at, { homes, carried }]) => {
     // Keys defined by the same lists share one action; a key no list defines has no sentence (its
     // fault line is the fix).
     const actions = new Map<string, string[]>();
@@ -2347,28 +2358,29 @@ function objectKeyHint(error: z.ZodError, schema: z.ZodType | undefined): string
       const into = [...lists].join(' or ');
       if (into) actions.set(into, [...(actions.get(into) ?? []), key]);
     }
-    if (actions.size === 0) return '';
+    if (actions.size === 0) return carried;
     const keys = [...actions.values()].flat();
     const moves = [...actions].map(([into, moved]) =>
       `move ${actions.size === 1 ? (moved.length > 1 ? 'them' : 'it') : moved.map(quoteKey).join(', ')} into an entry of ${into}`);
     const sentence = `${keys.map(quoteKey).join(', ')} ${keys.length > 1 ? 'are not fields' : 'is not a field'} of ${at || 'the call'}: ${moves.join(' and ')}.`;
-    return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`;
-  }).filter(Boolean).join(' ');
+    return [`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`, ...carried];
+  }).join(' ');
 }
 
 /**
  * Repair hint for an `invalid_tool_input` rejection with at least one `unrecognized_keys` issue:
  * states where a key moves to; the resend rule is the caller's.
  *
+ * @param input - The rejected payload; tells the list entries that already carry a key.
  * @param schema - The failed schema; when given, a key nested in an object or array element is
  *   answered with the keys that element accepts.
  * @returns The key hint, or `undefined` when no issue is an unrecognized key or the key has no
  *   move.
  */
-function unrecognizedKeyRepairHint(error: z.ZodError, schema?: z.ZodType): string | undefined {
+function unrecognizedKeyRepairHint(error: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
   const offendingKeys = zodUnrecognizedKeys(error);
   if (offendingKeys.length === 0) return undefined;
-  const objectHint = objectKeyHint(error, schema);
+  const objectHint = objectKeyHint(error, input, schema);
   if (objectHint !== undefined) return objectHint || undefined;
 
   const plural = offendingKeys.length > 1;
@@ -2389,7 +2401,7 @@ function unrecognizedKeyRepairHint(error: z.ZodError, schema?: z.ZodType): strin
  * @returns The distinct applicable hints joined, or `undefined` when none applies.
  */
 function zodFieldRepairHint(error: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
-  const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, schema), invalidValueRepairHint(error, input)]
+  const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, input, schema), invalidValueRepairHint(error, input)]
     .filter((hint): hint is string => hint !== undefined);
   return hints.length > 0 ? hints.join(' ') : undefined;
 }
@@ -2554,7 +2566,8 @@ function sizeKeyword(issue: Extract<z.core.$ZodIssue, { code: 'too_big' | 'too_s
 
 /**
  * The typed faults of one Zod issue: `invalid_type` is `missing` for an absent field, `never` for a
- * forbidden one, else `type`; `unrecognized_keys` one `unknown_key` per key; `invalid_value` is
+ * forbidden one, else `type`; `unrecognized_keys` one `unknown_key` per key, typed by its sent
+ * value (feedback 3 moves only text to a prose field); `invalid_value` is
  * `enum` (`missing` when absent); `too_big`/`too_small` `size` with its bound; a custom issue the
  * issue code on its `params.code`; every other issue `invalid`. A fault whose repair the reason or
  * hint states is `stated`: a refinement's `params.hint`.
@@ -2564,7 +2577,11 @@ function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
   const absent = input !== undefined && issue.path.length > 0 && resolveAtPath(input, issue.path) === undefined;
   switch (issue.code) {
     case 'unrecognized_keys':
-      return unrecognizedKeyPaths(issue).map(key => ({ path: key, code: 'unknown_key' }));
+      return unrecognizedKeyPaths(issue).map((path, index) => {
+        const sent = resolveAtPath(input, [...issue.path, issue.keys[index]!]);
+        const type = sent === null ? 'null' : Array.isArray(sent) ? 'array' : typeof sent;
+        return { path, code: 'unknown_key', types: [type] };
+      });
     case 'invalid_type':
       return [issue.expected === 'never'
         ? { path, code: 'never' }
