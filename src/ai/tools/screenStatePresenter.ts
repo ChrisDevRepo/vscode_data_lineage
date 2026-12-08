@@ -15,7 +15,7 @@ import { isRecord } from '../../utils/isRecord';
 import { hashDdl, UNKNOWN_DDL_HASH, type StoredAiRun, type StoredRunReader } from '../session/runStore';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
-import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
+import { normalizeNodeIds } from '../support/inputNormalization';
 import { WHOLE_CHAIN_DEPTH } from './toolSchemas';
 
 /** Inputs the presenter reads; the two passthrough buffers stay `unknown` by contract. */
@@ -326,9 +326,9 @@ function recallIds(run: StoredAiRun, input: RunRecallInput): Record<string, unkn
   const hashes = storedHashes(run);
   const historicalIds = new Map([...states.keys(), ...Object.keys(slots), ...Object.keys(hashes)].map(id => [id, undefined]));
   const stale = new Set(staleIds(run, input.getDdl));
-  return input.ids.map(raw => {
-    const id = resolveModelNodeId(raw, historicalIds, snapshot?.identifierCaseSensitive === true) ?? raw;
-    if (id !== raw) input.onIdNormalized?.(raw, id);
+  const { input: { ids }, normalizations } = normalizeNodeIds({ ids: input.ids }, ['ids.*'], historicalIds, snapshot?.identifierCaseSensitive === true);
+  for (const { from, to } of normalizations) input.onIdNormalized?.(from, to);
+  return ids.map(id => {
     const state = states.get(id);
     const slot = asRecord(slots[id]);
     if (!state && !slot && hashes[id] === undefined) return { id, decision: 'not_in_run' };

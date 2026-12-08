@@ -6,11 +6,10 @@
 import { z } from 'zod';
 import { NavigationEngine } from '../../sm/smBase';
 import { buildRouteValidationRejection } from '../../sm/smRouteValidation';
-import { sanitizeForLog } from '../../../utils/log';
 import { toHopFinding, heldSubmissionFields, missingOutColChecks, parseToolInput, PruneCurrentInputSchema, type FlatSubmitFindings } from '../../tools/toolSchemas';
 import { combineToolRejections, makeRejection, rejectionFromZodError, type ToolRejection } from '../../support/toolErrorEnvelope';
 import type { InvalidGeneratedToolCall } from '../../model/modelPort';
-import { normalizeSubmitFindingsInput } from '../../support/inputNormalization';
+import { logNormalizations, normalizeSubmitFindingsInput } from '../../support/inputNormalization';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import type { ColumnFlowEntry } from '../../sm/smTypes';
 import { COLUMN_TRANSFORM_DIRECTION } from '../../../engine/shared/bridgeContract';
@@ -115,11 +114,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
   const model = s.requireModel();
   const modelNodeMap = getModelNodeMap(model);
   const { input: normalizedInput, normalizations } = normalizeHopSubmission(input, engine, modelNodeMap);
-  for (const { field, from, to } of normalizations) {
-    s.logger.debug(
-      `[Normalize] tool=submit_findings field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`,
-    );
-  }
+  logNormalizations(s.logger, 'submit_findings', normalizations);
   const parsed = servedSchema.safeParse(normalizedInput);
   if (!parsed.success) return s.logAndReturn('lineage_submit_findings', rejectSubmission(normalizedInput, parsed, servedSchema, engine).rejection, input);
   const finding = toHopFinding(parsed.data as FlatSubmitFindings);

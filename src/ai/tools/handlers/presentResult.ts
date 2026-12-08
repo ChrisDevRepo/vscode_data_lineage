@@ -6,7 +6,7 @@
  * Cancellation and effect serialization stay in the registry wrapper.
  */
 import { type AiSession } from '../../session/session';
-import { trunc, sanitizeForLog } from '../../../utils/log';
+import { trunc } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
 import {
   validatePresentResult, orderAndAssemble, buildPreviewMetadata, findDisconnectedViewNodes, findConnectingViewNodes,
@@ -39,7 +39,7 @@ import {
 import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, PresentResultDraftSchema, type PresentResultRepairField } from '../../tools/toolSchemas';
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
-import { closeUnclosedFences, normalizePresentResultNodeIds, resolveModelNodeId } from '../../support/inputNormalization';
+import { closeUnclosedFences, logNormalizations, normalizePresentResultNodeIds, resolveModelNodeId } from '../../support/inputNormalization';
 import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { isRecord } from '../../../utils/isRecord';
@@ -516,9 +516,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
   const normalized = normalizePresentResultNodeIds(presentInput, modelNodeMap, model.identifierCaseSensitive);
   presentInput = normalized.input;
-  for (const { field, from, to } of normalized.normalizations) {
-    s.logger.debug(`[Normalize] tool=present_result field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`);
-  }
+  logNormalizations(s.logger, 'present_result', normalized.normalizations);
 
   const unknownEdit = (field: 'add_node_ids' | 'prune_node_ids', ids: readonly string[], routes?: readonly string[]): PresentResultViolation => {
     // Every id the model lacks has its path; the first one's check facts cover the field.

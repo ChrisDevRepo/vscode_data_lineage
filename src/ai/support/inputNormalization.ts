@@ -5,6 +5,7 @@
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { isRecord } from '../../utils/isRecord';
+import { sanitizeForLog } from '../../utils/log';
 import { schemaBranches, type JsonSchemaShape } from '../tools/jsonSchema';
 import type { SubmitFindingsHopColumns } from '../tools/toolSchemas';
 
@@ -43,49 +44,55 @@ export interface SubmitFindingsNormalizationOptions {
 }
 
 /**
- * The node id fields of a `present_result` call the model may spell in any delimiter or letter case
- * form.
- */
-interface PresentResultNodeIds {
-  readonly sections?: ReadonlyArray<{ readonly node_ids?: readonly string[] }>;
-  readonly notes?: ReadonlyArray<{ readonly node_id: string }>;
-  readonly highlight_groups?: ReadonlyArray<{ readonly node_ids?: readonly string[] }>;
-  readonly add_node_ids?: readonly string[];
-  readonly prune_node_ids?: readonly string[];
-}
-
-/**
- * The one canonicalization of a `present_result` call's node ids (`sections[].node_ids`,
- * `notes[].node_id`, `highlight_groups[].node_ids`, `add_node_ids`, `prune_node_ids`) to the
- * model's ids, before validation. Like {@link normalizeSubmitFindingsInput} it changes only the
- * spelling of an id the model holds: an id it does not resolve stays as sent so the validation
- * names it, and `input` is never mutated. Repeated ids stay where the model sent them.
+ * The one canonicalization of model-spelled node ids to the model's ids, before validation: each
+ * entry of `idPaths` is a dot-path into `input` whose `*` segment walks every entry of an array
+ * (`sections.*.node_ids.*`). It changes only the spelling of an id the model holds: an id it does
+ * not resolve stays as sent so the validation names it, a path the call lacks stays absent, and
+ * `input` is never mutated. Repeated ids stay where the model sent them.
  *
  * @param identifierCaseSensitive - Proven source policy; missing/false retains legacy
  *   case-insensitive lookup.
  */
-export function normalizePresentResultNodeIds<T extends PresentResultNodeIds>(
+export function normalizeNodeIds<T>(
   input: T,
+  idPaths: readonly string[],
   nodeMap: Map<string, unknown>,
   identifierCaseSensitive = false,
 ): { readonly input: T; readonly normalizations: IdNormalization[] } {
   const normalizations: IdNormalization[] = [];
-  const canonical = (id: string, field: string): string => {
-    const to = resolveModelNodeId(id, nodeMap, identifierCaseSensitive) ?? id;
-    if (to !== id) normalizations.push({ field, from: id, to });
-    return to;
+  const visit = (value: unknown, segments: readonly string[], field: string): unknown => {
+    const [head, ...rest] = segments;
+    if (head === undefined) {
+      if (typeof value !== 'string') return value;
+      const to = resolveModelNodeId(value, nodeMap, identifierCaseSensitive) ?? value;
+      if (to !== value) normalizations.push({ field, from: value, to });
+      return to;
+    }
+    if (head === '*') return Array.isArray(value) ? value.map((item, at) => visit(item, rest, `${field}.${at}`)) : value;
+    if (!isRecord(value) || !(head in value)) return value;
+    return { ...value, [head]: visit(value[head], rest, field ? `${field}.${head}` : head) };
   };
-  const ids = (list: readonly string[] | undefined, field: string): string[] | undefined => list?.map((id, at) => canonical(id, `${field}.${at}`));
-  const normalized: PresentResultNodeIds = {
-    sections: input.sections?.map((sec, at) => (sec.node_ids ? { ...sec, node_ids: ids(sec.node_ids, `sections.${at}.node_ids`) } : sec)),
-    notes: input.notes?.map((note, at) => ({ ...note, node_id: canonical(note.node_id, `notes.${at}.node_id`) })),
-    highlight_groups: input.highlight_groups?.map((group, at) => (group.node_ids ? { ...group, node_ids: ids(group.node_ids, `highlight_groups.${at}.node_ids`) } : group)),
-    add_node_ids: ids(input.add_node_ids, 'add_node_ids'),
-    prune_node_ids: ids(input.prune_node_ids, 'prune_node_ids'),
-  };
-  // A field the call lacks stays absent.
-  const present = Object.fromEntries(Object.entries(normalized).filter(([key]) => key in input && (input as Record<string, unknown>)[key] !== undefined));
-  return { input: { ...input, ...present }, normalizations };
+  const normalized = idPaths.reduce<unknown>((value, path) => visit(value, path.split('.'), ''), input);
+  return { input: normalized as T, normalizations };
+}
+
+/** The node id fields of a `present_result` call, which the model may spell in any form. */
+const PRESENT_RESULT_ID_PATHS = ['sections.*.node_ids.*', 'notes.*.node_id', 'highlight_groups.*.node_ids.*', 'add_node_ids.*', 'prune_node_ids.*'];
+
+/** {@link normalizeNodeIds} over the node id fields of a `present_result` call. */
+export function normalizePresentResultNodeIds<T>(
+  input: T,
+  nodeMap: Map<string, unknown>,
+  identifierCaseSensitive = false,
+): { readonly input: T; readonly normalizations: IdNormalization[] } {
+  return normalizeNodeIds(input, PRESENT_RESULT_ID_PATHS, nodeMap, identifierCaseSensitive);
+}
+
+/** Logs each normalization of one tool call on one line, ids at debug only. */
+export function logNormalizations(logger: { debug(message: string): void }, tool: string, normalizations: readonly IdNormalization[]): void {
+  for (const { field, from, to } of normalizations) {
+    logger.debug(`[Normalize] tool=${tool} field=${field} from=${sanitizeForLog(from)} to=${sanitizeForLog(to)}`);
+  }
 }
 
 /** A run of backticks that opens or closes a code fence. */
@@ -156,21 +163,9 @@ export function normalizeSubmitFindingsInput(
   };
 
   if (options.nodeMap) {
-    const nodeMap = options.nodeMap;
-    const normalizeEntryIds = (list: unknown[], listName: string, key: string): unknown[] => list.map((entry, index) => {
-      if (!isRecord(entry)) return entry;
-      const value = entry[key];
-      if (typeof value !== 'string') return entry;
-      const resolved = resolveModelNodeId(value, nodeMap, cs) ?? value;
-      note(`${listName}.${index}.${key}`, value, resolved);
-      return { ...entry, [key]: resolved };
-    });
-    if (Array.isArray(rawInput.prune_neighbors)) {
-      input.prune_neighbors = normalizeEntryIds(rawInput.prune_neighbors, 'prune_neighbors', 'id');
-    }
-    if (Array.isArray(rawInput.questions)) {
-      input.questions = normalizeEntryIds(rawInput.questions, 'questions', 'nodeId');
-    }
+    const resolved = normalizeNodeIds(rawInput, ['prune_neighbors.*.id', 'questions.*.nodeId'], options.nodeMap, cs);
+    Object.assign(input, resolved.input);
+    normalizations.push(...resolved.normalizations);
   }
 
   if (options.hop && Array.isArray(rawInput.column_flow)) {

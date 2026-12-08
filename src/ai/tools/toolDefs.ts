@@ -83,6 +83,7 @@ export const TOOL_DEFS = [
     name: 'lineage_submit_findings', inputSchema: SubmitFindingsModelSchema, effect: 'hop_commit', oneCallPerReply: true,
     modelDescription: 'Commits this hop: the focus node\'s verdict and analysis, and its neighbor decisions.',
   },
+  // No oneCallPerReply (unlike submit_findings): a prune holds no draft a second call replaces.
   {
     name: 'lineage_prune_current', inputSchema: PruneCurrentInputSchema, effect: 'hop_commit',
     modelDescription: 'Remove the current SQL node if its SQL is irrelevant to the question.',

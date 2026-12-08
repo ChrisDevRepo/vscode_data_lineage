@@ -38,7 +38,7 @@ async function picker(opts: { models?: unknown[]; catalog?: LmModelInfo[]; effor
 
 describe('input capacity text', () => {
   it.each([
-    [921_790, '922K'], [1_000_000, '1M'], [200_000, '200K'], [128_000, '128K'], [999_600, '1M'], [1_500_000, '1.5M'], [8_000, '8K'], [500, '500'],
+    [921_790, '922K'], [1_000_000, '1M'], [200_000, '200K'], [128_000, '128K'], [999_600, '1M'], [1_500_000, '1.5M'], [8_000, '8K'], [500, '500'], [4_096, '4.1K'],
   ])('writes %d as %s', (tokens, text) => {
     expect(formatInputCapacity(tokens)).toBe(text);
   });

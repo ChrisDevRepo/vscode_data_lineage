@@ -18,7 +18,6 @@ import {
 } from '../../engine/types';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { schemaKey } from '../../utils/sql';
-import { sanitizeForLog } from '../../utils/log';
 import { runAnalysis as runGraphAnalysis } from '../../engine/graphAnalysis';
 import { ColumnStore } from '../../engine/columnStore';
 import { countShownNodes, countVisibleNodes, userFilterAdmits, visibleModel } from '../../engine/shared/modelFilters';
@@ -26,7 +25,7 @@ import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../..
 import { TRACE_ALL_LEVELS } from '../../engine/shared/bridgeContract';
 import { searchCatalog, searchColumns, compileSearchRegex, regexRejectHint, SEARCH_LINE_MAX_CHARS, type SearchableNode } from '../../utils/modelSearch';
 import { executeIsolatedRegexSearch, RegexSearchExecutionError } from '../support/isolatedRegexSearch';
-import { normalizeSearchQueryInput } from '../support/inputNormalization';
+import { logNormalizations, normalizeNodeIds, normalizeSearchQueryInput } from '../support/inputNormalization';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import {
   strip, edgeApiType,
@@ -372,10 +371,8 @@ export function getObjectDetail(
   onDebug?: (msg: string) => void,
 ): object {
   const nodeMap = getModelNodeMap(model);
-  const normalizedId = resolveModelNodeId(id, nodeMap, model.identifierCaseSensitive) ?? '';
-  if (normalizedId && normalizedId !== id) {
-    onDebug?.(`[Normalize] tool=get_object_detail field=id from=${sanitizeForLog(id)} to=${sanitizeForLog(normalizedId)}`);
-  }
+  const { input: { id: normalizedId }, normalizations } = normalizeNodeIds({ id }, ['id'], nodeMap, model.identifierCaseSensitive);
+  if (onDebug) logNormalizations({ debug: onDebug }, 'get_object_detail', normalizations);
   const node      = nodeMap.get(normalizedId);
   if (!node) {
     return makeRejection({ fault: { code: REJECTION_CODES.notFound, path: ['id'], typed: false } });
@@ -441,10 +438,8 @@ export function getScopeBundle(
   onDebug?: (msg: string) => void,
 ): object {
   const nodeMap = getModelNodeMap(model);
-  const origin = resolveModelNodeId(input.origin, nodeMap, model.identifierCaseSensitive) ?? '';
-  if (origin && origin !== input.origin) {
-    onDebug?.(`[Normalize] tool=get_scope_bundle field=origin from=${sanitizeForLog(input.origin)} to=${sanitizeForLog(origin)}`);
-  }
+  const { input: { origin }, normalizations } = normalizeNodeIds({ origin: input.origin }, ['origin'], nodeMap, model.identifierCaseSensitive);
+  if (onDebug) logNormalizations({ debug: onDebug }, 'get_scope_bundle', normalizations);
   const originNode = nodeMap.get(origin);
   if (!originNode) {
     return makeRejection({ fault: { code: REJECTION_CODES.notFound, variant: 'origin', path: ['origin'], typed: false } });

@@ -984,9 +984,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       isPhaseComplete: () => submitted,
       onToolResult: (toolName, _input, isError) => {
         if (isError) return;
-        if (toolName === 'lineage_prune_current') submitted = true;
+        if (plan.input.stepEndingTools.has(toolName)) submitted = true;
         if (toolName === 'lineage_submit_findings') {
-          submitted = true;
           const summary = sess.memory.getResult().detail_slots.find(slot => slot.nodeId === focusId)?.summary;
           committedFinding.value = { summary: summary ?? '' };
         }

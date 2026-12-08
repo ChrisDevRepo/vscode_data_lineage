@@ -61,16 +61,14 @@ function entryGroup(entry: ModelEntry): ChatModelGroup {
   return isChatGptSignIn(entry) ? 'chatgpt' : entry.provider;
 }
 
+const COMPACT_TOKENS = new Intl.NumberFormat('en', { notation: 'compact' });
+
 /**
- * An input window as the picker writes it: thousands rounded to `K`, millions to `M` with one
- * decimal at most (921790 gives `922K`, 1000000 gives `1M`); `undefined` for a window that is not
- * positive, which is unknown.
+ * An input window as the picker writes it, in compact notation (921790 gives `922K`, 1000000 gives
+ * `1M`); `undefined` for a window that is not positive, which is unknown.
  */
 export function formatInputCapacity(tokens: number): string | undefined {
-  if (!Number.isFinite(tokens) || tokens <= 0) return undefined;
-  if (tokens < 1_000) return String(Math.round(tokens));
-  const thousands = Math.round(tokens / 1_000);
-  return thousands < 1_000 ? `${thousands}K` : `${Number((tokens / 1_000_000).toFixed(1))}M`;
+  return Number.isFinite(tokens) && tokens > 0 ? COMPACT_TOKENS.format(tokens) : undefined;
 }
 
 /**

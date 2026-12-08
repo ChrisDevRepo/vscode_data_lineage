@@ -1119,8 +1119,8 @@ export function requiredCtChainNodeIds(
 }
 
 /**
- * Reports which delivered `detail_slots[]` reached no rendered section. Stricter than the bare-node
- * rule of `executePresentResult`, which accepts a section link or a note for any node.
+ * Reports which delivered `detail_slots[]` reached no rendered section. Unlike the bare-node rule
+ * of `executePresentResult`, which requires a section link and a note, a note never counts here.
  * A detail slot is the model's own captured technical findings, and only a `sections[].node_ids[]`
  * link places that prose in the walkthrough; a `notes[]` caption is a one-line chip and a highlight
  * carries no findings. Accepting notes as coverage let a CT render park every formula-bearing hop

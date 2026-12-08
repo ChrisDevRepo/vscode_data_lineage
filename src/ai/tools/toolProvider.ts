@@ -40,7 +40,7 @@ import { type TurnTokenBudget } from '../support/tokenBudget';
 import { buildLiveRun, type StoredRunReader } from '../session/runStore';
 import { appliedBookmarkNodeIds, presentRunRecall, presentScreenState } from './screenStatePresenter';
 import { postToWebview, type WebviewPostTarget } from '../../bridge/host';
-import { resolveModelNodeId } from '../support/inputNormalization';
+import { logNormalizations, normalizeNodeIds } from '../support/inputNormalization';
 import { getModelNodeMap, type AiViewPreviewMessage, type ToolServices } from './handlers/toolServices';
 import type { PreviewDelivery } from '../support/chatAnswer';
 import { executeStartExploration, handOffToEntry } from './handlers/startExploration';
@@ -403,13 +403,8 @@ class ToolHandler implements ToolServices {
 
     const model = this.requireModel();
     const nodeMap = getModelNodeMap(model);
-    const ids = parsed.data.ids.map((raw, index) => {
-      const canonical = resolveModelNodeId(raw, nodeMap, model.identifierCaseSensitive);
-      if (canonical && canonical !== raw) {
-        this.logger.debug(`[Normalize] tool=get_neighbor_columns field=ids.${index} from=${sanitizeForLog(raw)} to=${sanitizeForLog(canonical)}`);
-      }
-      return canonical ?? raw;
-    });
+    const { input: { ids }, normalizations } = normalizeNodeIds(parsed.data, ['ids.*'], nodeMap, model.identifierCaseSensitive);
+    logNormalizations(this.logger, 'get_neighbor_columns', normalizations);
     const invalidIds = engine.validateNeighborIds(ids);
     if (invalidIds.length > 0) {
       const invalidSet = new Set(invalidIds);
