@@ -25,11 +25,11 @@ import { RepairDraftStore } from '../support/repairDraftStore';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { isRecord } from '../../utils/isRecord';
 import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
-import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
+import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
 import { allowsMissingColumnMetadata, ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
-import type { ColumnCarry, EngineInitSnapshot, EngineInternalsSnapshot, InvestigationTask, PendingLead, SmNodeAction, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmState, SmStatus } from './navigationSnapshotSchema';
+import type { ColumnCarry, EngineInitSnapshot, EngineInternalsSnapshot, InvestigationTask, SmNodeAction, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmState, SmStatus } from './navigationSnapshotSchema';
 import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
@@ -87,8 +87,6 @@ interface NavigationWorkingMemory extends WorkingMemory {
   budget_expansions?: Array<{ nodeId: string; depth: number; atHop: number }>;
   /** Border the user approved at session start — present in SM mode only. */
   approved_border?: ApprovedBorder;
-  /** Count of out-of-scope routes deferred to the post-session review list. */
-  deferred_count?: number;
   /** Column-trace aspect, present when the session has `targetColumns`. */
   column_aspect?: ColumnAspect;
 }
@@ -130,7 +128,7 @@ type BorderPurpose = 'route' | 'contraction' | 'follow_up' | 'seed_bfs';
 /**
  * First failing border axis for a candidate node, or `in_border` when it clears every
  * participating axis. A discriminated verdict (not a boolean bag) so a caller can route each
- * outcome distinctly — e.g. the route path defers `excluded` and `out_of_direction` with different
+ * outcome distinctly — e.g. the route path skips `excluded` and `out_of_direction` with different
  * reasons.
  */
 type BorderVerdict =
@@ -151,27 +149,6 @@ type RouteAdmission = {
   /** True only when both axes clear: the router would accept a route to this node now. */
   admitted: boolean;
 };
-
-/** Prose spelling of a deferral reason, for the user-facing lead text. */
-const DEFERRAL_BOUNDARY_LABEL: Readonly<Record<DeferredQuestion['reason'], string>> = {
-  schema: 'schema',
-  depth: 'depth',
-  direction: 'direction',
-  excluded: 'excluded',
-};
-
-/** Follow-up lead reason for each deferral reason — exhaustive, so no reason falls through. */
-const LEAD_REASON_BY_DEFERRAL: Readonly<Record<DeferredQuestion['reason'], PendingLead['reason']>> = {
-  schema: 'schema_boundary',
-  depth: 'depth_boundary',
-  direction: 'out_of_direction',
-  excluded: 'excluded',
-};
-
-/** Deferral reason of each lead reason the live engine records. */
-const DEFERRAL_BY_LEAD_REASON: ReadonlyMap<PendingLead['reason'], DeferredQuestion['reason']> = new Map(
-  (Object.entries(LEAD_REASON_BY_DEFERRAL) as Array<[DeferredQuestion['reason'], PendingLead['reason']]>).map(([deferral, lead]) => [lead, deferral]),
-);
 
 /** Copies an agenda entry so a snapshot and the live agenda never share an array. */
 function cloneAgendaEntry(entry: AgendaEntry): AgendaEntry {
@@ -206,7 +183,6 @@ interface ValidatedHop {
   routeOutcomes: RouteOutcome[];
   acceptedNids: Set<string>;
   scopeAddNids: Set<string>;
-  deferredRoutes: Array<{ nodeId: string; schema: string; question: string; reason: DeferredQuestion['reason']; depth: number | undefined }>;
   prunedNeighborNids: Set<string>;
   /** CT carry derived from this hop's column_flow: node → tracked columns it carries. */
   carryByNode: Map<string, Set<string>>;
@@ -280,7 +256,7 @@ export class NavigationEngine {
   protected nodeStates = new Map<string, SmNodeState>();
   /** List representing the current navigation agenda. */
   protected _agenda: AgendaManager;
-  /** Structured source of truth for questions and follow-up leads. */
+  /** Structured source of truth for questions. */
   private readonly taskLedger: TaskLedger;
   protected currentFocusNodeId: string | null = null;
   /** Active task-ledger question captured at dequeue so it can label the detail slot. */
@@ -415,8 +391,6 @@ export class NavigationEngine {
   protected lastRoutedNew = 0;
   /** Route requests rejected during the most recent submit, for diagnostics. */
   protected lastRoutedRejected = 0;
-  /** Route requests deferred during the most recent submit (SM mode), for diagnostics. */
-  protected lastRoutedDeferred = 0;
   /** column_flow entries submitted this hop (CT only — 0 when CT not active). */
   protected lastHopColumnFlowEntries = 0;
   /**
@@ -609,6 +583,22 @@ export class NavigationEngine {
   }
 
   /**
+   * Why a prune of `id` cannot apply: the origin, an object outside the scope or
+   * past an exact border, a visited node or the carrier contracted into the focus, an analyzed
+   * node. A removed or queued target is a notice of the action policy.
+   */
+  private inapplicablePruneVariant(id: string, focusId: string): 'origin' | 'out_of_scope' | 'visited' | 'analyzed' | undefined {
+    if (id === this.originNodeId) return 'origin';
+    const node = this.nodeMap.get(id);
+    if (!node) return undefined;
+    const { border, depthBreach } = this.admitsRoute(id, node, focusId);
+    if (border.kind === 'excluded' || border.kind === 'out_of_direction' || depthBreach !== null) return 'out_of_scope';
+    if (this.removedSet.has(id)) return undefined;
+    if (this.visited.has(id) || this.isCarrierInto(id, focusId)) return 'visited';
+    return this.memory.notedNodeIds.includes(id) ? 'analyzed' : undefined;
+  }
+
+  /**
    * Shared column_flow, prune_neighbors and questions route/conflict check against the current
    * focus. Used by both `submitFindings` and the schema-failed rejection path so conflicts never
    * pass into the held draft.
@@ -664,6 +654,10 @@ export class NavigationEngine {
     for (const target of pruneTargets) {
       if (!target.resolved || target.resolved === focusId || !columnEndpoints.has(target.resolved)) continue;
       invalidRoutes.push(routeFault({ kind: 'prune_column_conflict', id: target.resolved, path: target.path }));
+    }
+    for (const target of pruneTargets) {
+      const variant = target.resolved ? this.inapplicablePruneVariant(target.resolved, focusId) : undefined;
+      if (variant) invalidRoutes.push(routeFault({ kind: 'prune_inapplicable', id: target.resolved!, path: target.path, variant, accepts: prunable }));
     }
 
     const routeRequests: ValidatedHop['routeRequests'] = [];
@@ -854,63 +848,9 @@ export class NavigationEngine {
     };
   }
 
-  /** Projection of unresolved scope-boundary leads for synthesis. */
-  public get deferredQuestions(): ReadonlyArray<DeferredQuestion> {
-    return this.pendingLeads.flatMap(lead => {
-      const reason = DEFERRAL_BY_LEAD_REASON.get(lead.reason);
-      const task = this.taskLedger.getTask(lead.taskId);
-      if (!reason || !task) return [];
-      return [{
-        nodeId: lead.nodeId,
-        schema: lead.schema ?? this.nodeMap.get(lead.nodeId)?.schema ?? '',
-        fromFocusNodeId: lead.fromNodeId,
-        question: task.question,
-        reason,
-        ...(lead.depth !== undefined ? { depth: lead.depth } : {}),
-        atHop: lead.createdHop,
-      }];
-    });
-  }
-
   /** Read-only typed task ledger used by prompts and diagnostics. */
   public get investigationTasks(): ReadonlyArray<InvestigationTask> {
     return this.taskLedger.investigationTasks;
-  }
-
-  /** Unresolved scope-boundary leads offered after the run. */
-  public get pendingLeads(): ReadonlyArray<PendingLead> {
-    return this.taskLedger.pendingLeads.filter(lead => lead.status === 'pending');
-  }
-
-  /**
-   * Records a deferred route; the sole entry point for mutating the bucket. Dedupes on
-   * `(nodeId, fromFocusNodeId)` (a later deferral replaces the earlier). A deferral is an accepted
-   * offer, not a rejection, so it stays out of `recent_rejections`.
-   */
-  protected deferQuestion(entry: DeferredQuestion, legs: ReadonlyArray<ContinuationLeg> = []): void {
-    this.recordPendingLead(entry, legs);
-  }
-
-  /** Records the task and lead of an accepted scope-boundary deferral. */
-  private recordPendingLead(entry: DeferredQuestion, legs: ReadonlyArray<ContinuationLeg>): void {
-    const leadReason = LEAD_REASON_BY_DEFERRAL[entry.reason];
-    const tasks = legs.length > 0
-      ? legs.map(leg => this.ensureDeferredTask(entry.nodeId, entry.question, entry.atHop, leg))
-      : [this.ensureDeferredTask(entry.nodeId, entry.question, entry.atHop)];
-    for (const task of tasks) this.taskLedger.ensureLead({
-      taskId: task.id,
-      nodeId: entry.nodeId,
-      fromNodeId: entry.fromFocusNodeId,
-      reason: leadReason,
-      schema: entry.schema,
-      ...(entry.depth !== undefined ? { depth: entry.depth } : {}),
-      valueToUser: entry.question
-        ? `Continue at ${entry.nodeId} to answer: ${entry.question}`
-        : entry.reason === 'excluded'
-          ? `Continue at ${entry.nodeId}, excluded from this run's scope.`
-          : `Continue at ${entry.nodeId} beyond the approved ${DEFERRAL_BOUNDARY_LABEL[entry.reason]} boundary.`,
-      createdHop: entry.atHop,
-    });
   }
 
   /**
@@ -934,32 +874,9 @@ export class NavigationEngine {
     };
   }
 
-  /**
-   * Creates a mode-valid deferred task without touching the agenda. It keeps the qualified leg that
-   * arrived with it so a follow-up resumes from those endpoints; without a leg it is an object
-   * task.
-   */
-  private ensureDeferredTask(nodeId: string, question: string, createdHop: number, leg?: ContinuationLeg): InvestigationTask {
-    const columns = leg && [...new Map(leg.sourceRefs.map(ref => [this.columnKey(ref.col), ref.col])).values()];
-    return this.taskLedger.ensureTask(this.taskInputFor({
-      source: 'model',
-      question,
-      nodeId,
-      parentTaskId: this.currentFocusTaskIds[0],
-      status: 'deferred',
-      createdHop,
-      ...(leg?.traversalSide ? { traversalSide: leg.traversalSide } : {}),
-    }, 'analytical', columns, undefined, leg?.sourceRefs));
-  }
-
-  /** Completes executable tasks and resolves any scheduled follow-up leads they own. */
+  /** Completes executable tasks. */
   private completeTasks(taskIds: ReadonlyArray<string>): void {
-    for (const taskId of taskIds) {
-      this.taskLedger.setTaskStatus(taskId, 'resolved', this.hopCount);
-      this.taskLedger.resolveTaskLeads(taskId);
-      const nodeId = this.taskLedger.getTask(taskId)?.nodeId;
-      if (nodeId) this.taskLedger.resolveNodeLeads(nodeId, this.hopCount);
-    }
+    for (const taskId of taskIds) this.taskLedger.setTaskStatus(taskId, 'resolved', this.hopCount);
   }
 
   /**
@@ -1031,8 +948,6 @@ export class NavigationEngine {
       archiveChars: this.archiveChars,
       routedNew: this.lastRoutedNew,
       routedRejected: this.lastRoutedRejected,
-      routedDeferred: this.lastRoutedDeferred,
-      deferredQueued: this.deferredQuestions.length,
       agendaRemaining: this._agenda.length,
       tally: { ...this.memory.getVerdictCounts(), prune: this.pruneStateCount() },
       scopeExpansions: this.budgetExpansions.length,
@@ -1337,19 +1252,10 @@ export class NavigationEngine {
   }
 
   /**
-   * Whether an `excluded` verdict traces to the GUI schema filter (node's schema unticked) rather
-   * than a user-authored exclusion, so a route deferral can name the
-   * `confirm_sm_start` repair.
-   */
-  private isGuiHiddenSchemaBorder(border: BorderVerdict, node: LineageNode): boolean {
-    return border.kind === 'excluded' && border.axis === 'schema' && this.guiHiddenSchemas.has(this.identifierKey(node.schema));
-  }
-
-  /**
    * Whether the router would admit a route to `nodeId` now: border and depth. {@link checkBorder}
-   * owns only the border axis; a candidate inside it but past a fixed depth ceiling is deferred as
-   * a lead. Single statement of both axes so the route path and {@link requiredNeighborIds} cannot
-   * drift.
+   * owns only the border axis; a candidate inside it but past a fixed depth ceiling is not
+   * admitted. Single statement of both axes so the route path and {@link requiredNeighborIds}
+   * cannot drift.
    *
    * @param focusId - Hop the route is issued from; supplies the hop-relative depth fallback.
    */
@@ -2201,7 +2107,6 @@ export class NavigationEngine {
       schemas: Array.from(this.sessionAllowedSchemas).filter(schema => !this.excludedSchemas.has(this.identifierKey(schema))).sort(),
       depth_cap: this.computeDepthCap(),
     };
-    workingMemory.deferred_count = this.deferredQuestions.length;
     if (this.tracer) {
       workingMemory.column_aspect = this.tracer.state;
     }
@@ -2252,18 +2157,6 @@ export class NavigationEngine {
    */
   public requiredNeighborIds(focusId: string): string[] {
     return this.openDirectionalNeighbors(focusId).filter(e => e.admission.admitted).map(e => e.nid);
-  }
-
-  /**
-   * Unvisited, un-queued, un-removed directional neighbours of `focusId` inside the exclusion,
-   * direction and schema borders but past a user-stated depth ceiling: the neighbours a submit
-   * defers as follow-ups rather than enqueues. They are what {@link requiredNeighborIds} leaves out
-   * only because of the depth border.
-   */
-  private borderDeferredNeighborIds(focusId: string): string[] {
-    return this.openDirectionalNeighbors(focusId)
-      .filter(({ admission }) => !admission.admitted && admission.border.kind === 'in_border' && admission.depthBreach !== null)
-      .map(e => e.nid);
   }
 
   /**
@@ -2335,7 +2228,6 @@ export class NavigationEngine {
       const finding: HopFindingKept = { ...params, focus_node_id: focusId };
       const acceptedNids = new Set<string>();
       const scopeAddNids = new Set<string>();
-      const deferredRoutes: ValidatedHop['deferredRoutes'] = [];
       const prunedNeighborNids = new Set<string>();
       const stagedCtNodeStates: ValidatedHop['stagedCtNodeStates'] = [];
       const stagedColumnFlowEntries = this.tracer
@@ -2467,32 +2359,11 @@ export class NavigationEngine {
         routeRequests.push({ nodeId: nid, question: '' });
         this.log('debug', `[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
       }
-      for (const nid of this.borderDeferredNeighborIds(focusId)) {
-        if (requested.has(nid) || pruneNeighborIds.has(nid)) continue;
-        requested.add(nid);
-        routeRequests.push({ nodeId: nid, question: '' });
-      }
-      const outOfScopePruneIds = new Set<string>();
-      for (const target of pruneTargets) {
-        if (!target.resolved || target.resolved === this.originNodeId) continue;
-        const targetNode = this.nodeMap.get(target.resolved);
-        if (!targetNode) continue;
-        const { border, depthBreach } = this.admitsRoute(target.resolved, targetNode, focusId);
-        if (border.kind === 'excluded' || border.kind === 'out_of_direction'
-          || depthBreach !== null) {
-          outOfScopePruneIds.add(target.resolved);
-          invalidRoutes.push(routeFault({ kind: 'prune_noop_out_of_scope', id: target.resolved, path: target.path }));
-        }
-      }
+      // An inapplicable prune is already a fault of validateHopRoutes; the policy sorts the rest.
+      const inapplicable = new Set(invalidRoutes.flatMap(route => (route.kind === 'prune_inapplicable' ? [route.id] : [])));
       const actionPolicy = evaluateCurrentHopActionPolicy({
-        originId: this.originNodeId!,
-        pruneTargets: pruneTargets.filter(t => !t.resolved || !outOfScopePruneIds.has(t.resolved)),
-        visitedIds: new Set([
-          ...this.visited,
-          ...pruneTargets.flatMap(t => t.resolved && this.isCarrierInto(t.resolved, focusId) ? [t.resolved] : []),
-        ]),
+        pruneTargets: pruneTargets.filter(t => !t.resolved || !inapplicable.has(t.resolved)),
         removedIds: this.removedSet,
-        notedIds: new Set(this.memory.notedNodeIds),
         agendaIds: new Set(this._agenda.entries.map(entry => entry.nodeId)),
       });
 
@@ -2502,18 +2373,10 @@ export class NavigationEngine {
         if (!nNode) continue;
         const { admitted, border, depthBreach } = this.admitsRoute(nid, nNode, focusId);
         if (!admitted) {
-          const schemaBorder = border.kind === 'excluded' && this.isGuiHiddenSchemaBorder(border, nNode);
-          const reason = border.kind === 'excluded' ? (schemaBorder ? 'schema' as const : 'excluded' as const)
+          const reason = border.kind === 'excluded' ? 'excluded' as const
             : border.kind === 'out_of_direction' ? 'out_of_direction' as const
             : 'depth' as const;
-          routeOutcomes.push({ nodeId: nNode.id, accepted: false, deferred: true, reason });
-          deferredRoutes.push({
-            nodeId: nNode.id,
-            schema: nNode.schema,
-            question: req.question,
-            reason: reason === 'out_of_direction' ? 'direction' : reason,
-            depth: reason === 'depth' || schemaBorder ? depthBreach ?? undefined : undefined,
-          });
+          routeOutcomes.push({ nodeId: nNode.id, accepted: false, reason });
           this.log('debug', `[Agenda] route ignore hop=${this.hopCount} id=${nNode.id} ← ${focusId} reason=${reason}`
             + (reason === 'depth' ? ` depth=${depthBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}` : ''));
           continue;
@@ -2594,7 +2457,7 @@ export class NavigationEngine {
       }
 
       return this.applyValidatedHop({
-        focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, deferredRoutes, prunedNeighborNids,
+        focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
         carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
         stagedColumnFlowEntries, unaccountedColumns,
       });
@@ -2639,35 +2502,22 @@ export class NavigationEngine {
   }
 
   /**
-   * Commits a kept hop whose submission passed every validation guard: route deferrals, scope
+   * Commits a kept hop whose submission passed every validation guard: scope
    * growth, neighbour prunes and their cut, the focus verdict and the enqueued neighbours, each
    * exactly once.
    */
   private applyValidatedHop(staged: ValidatedHop): SubmitResult {
     const {
-      focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, deferredRoutes, prunedNeighborNids,
+      focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
       carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
       stagedColumnFlowEntries, unaccountedColumns,
     } = staged;
     let lineageQuestionsByNode: Map<string, string[]> | undefined;
     this.lastRoutedNew = 0;
     this.lastRoutedRejected = 0;
-    this.lastRoutedDeferred = 0;
     this.lastHopColumnFlowEntries = stagedColumnFlowEntries;
     this._pendingLineageQuestions = [];
 
-    for (const deferred of deferredRoutes) {
-      this.deferQuestion({
-        nodeId: deferred.nodeId,
-        schema: deferred.schema,
-        fromFocusNodeId: focusId,
-        question: deferred.question,
-        reason: deferred.reason,
-        depth: deferred.depth,
-        atHop: this.hopCount,
-      }, routeContexts.get(deferred.nodeId));
-      this.lastRoutedDeferred++;
-    }
     for (const nid of scopeAddNids) {
       this.scopeNodeIds.add(nid);
       const focusDepth = this.depthFromOrigin.get(focusId) ?? 0;
@@ -2779,7 +2629,7 @@ export class NavigationEngine {
 
     for (const o of routeOutcomes) {
       if (o.accepted) continue;
-      this.log('debug', `[Agenda] route outcome hop=${this.hopCount} focus=${focusId} id=${o.nodeId} accepted=false reason=${o.reason ?? 'none'}${o.deferred ? ' deferred=true' : ''}`);
+      this.log('debug', `[Agenda] route outcome hop=${this.hopCount} focus=${focusId} id=${o.nodeId} accepted=false reason=${o.reason ?? 'none'}`);
     }
     this.resolvePendingPrunes();
 
@@ -3174,7 +3024,7 @@ export class NavigationEngine {
       /**
        * Every node this call (and its contraction recursion) left un-enqueued, keyed by id:
        * `already_visited`/`already_pruned` for the visit-once skip, `not_enqueued` for an
-       * out-of-scope or depth-deferred contraction. The route commit turns settled entries into
+       * out-of-scope or depth-limited contraction. The route commit turns settled entries into
        * `route_outcomes`, so a route with no effect is stated, never left `accepted:true`.
        */
       readonly dispositions?: Map<string, RouteSkipDisposition>;
@@ -3195,10 +3045,9 @@ export class NavigationEngine {
       dispositions,
     } = opts;
     if (!this.scopeNodeIds.has(targetId) && priority !== 3) {
-      const contractedTarget = this.nodeMap.get(targetId);
       if (!admitContractedBodiedTarget || !this.canAdmitSqlNode(targetId, 'contraction')) {
         dispositions?.set(targetId, 'not_enqueued');
-        this.log('debug', `[Disposition] enqueue drop ${targetId} — out-of-scope target (priority=${priority}, not deferred) via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'}`);
+        this.log('debug', `[Disposition] enqueue drop ${targetId} — out-of-scope target (priority=${priority}) via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'}`);
         return;
       }
       const contractionBreach = this.depthBorderBreach(targetId, depth);
@@ -3206,15 +3055,9 @@ export class NavigationEngine {
         const via = this.currentFocusNodeId ?? this.originNodeId;
         this.log(
           'debug',
-          `[Depth] contraction deferred hop=${this.hopCount} id=${targetId} ← ${via ?? '(none)'} `
+          `[Depth] contraction skipped hop=${this.hopCount} id=${targetId} ← ${via ?? '(none)'} `
           + `depth=${contractionBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}`,
         );
-        if (via) this.deferQuestion({
-          nodeId: targetId, schema: contractedTarget!.schema, fromFocusNodeId: via,
-          question, reason: 'depth', depth: contractionBreach, atHop: this.hopCount,
-        }, carry.kind === 'carry' && carry.columns.length > 0 && sourceRefs?.length
-          ? [{ sourceRefs: [...sourceRefs], traversalSide: traversalSide ?? this.columnTraceDirection() }]
-          : []);
         dispositions?.set(targetId, 'not_enqueued');
         return;
       }
@@ -3594,7 +3437,7 @@ export class NavigationEngine {
       const engineRecord = onBorder && state?.source === 'engine' && state.reason === 'non_bodied_passthrough';
       const borderPruned = onBorder && state?.action === 'prune';
       if (state !== undefined && !engineRecord && !borderPruned) continue;
-      if (this.taskLedger.investigationTasks.some(task => task.nodeId === id && task.status !== 'deferred')) continue;
+      if (this.taskLedger.investigationTasks.some(task => task.nodeId === id)) continue;
       if (!onBorder && this.tracer?.edges.some(edge =>
         edge.from_node === id || edge.to_node === id || edge.hop_node === id)) continue;
       candidates.push(id);
@@ -3789,9 +3632,7 @@ export class NavigationEngine {
       lastHopColumnFlowEntries: this.lastHopColumnFlowEntries,
       lastRoutedNew: this.lastRoutedNew,
       lastRoutedRejected: this.lastRoutedRejected,
-      lastRoutedDeferred: this.lastRoutedDeferred,
       investigationTasks: this.taskLedger.investigationTasks.map(task => ({ ...task })),
-      pendingLeads: this.taskLedger.pendingLeads.map(lead => ({ ...lead })),
       initSnapshot: this.initSnapshot,
       continuationVersion: 1,
       pruneBallots: [...this.pruneBallots].map(([nodeId, votes]) => ({ nodeId, votes: [...votes].map(([senderId, vote]) => ({ senderId, vote })) })),

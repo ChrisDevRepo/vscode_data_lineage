@@ -111,7 +111,7 @@ const BbTaskSchema = z.object({
   nodeId: NonEmptyString.optional(),
   parentTaskId: NonEmptyString.optional(),
   traversalSide: z.enum(['upstream', 'downstream']).optional(),
-  status: z.enum(['pending', 'active', 'resolved', 'deferred']),
+  status: z.enum(['pending', 'active', 'resolved']),
   createdHop: NonNegativeInt,
   resolvedHop: NonNegativeInt.optional(),
   callerContext: z.object({ node: NonEmptyString, col: NonEmptyString, callerTaskId: NonEmptyString, ddlHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
@@ -131,26 +131,13 @@ const CtTaskSchema = z.object({
   activeColumns: NonEmptyStringTuple,
   sourceRefs: z.array(ScalarReturnTargetSchema).min(1).optional(),
   returnTargets: ScalarReturnTargetsSchema.optional(),
-  status: z.enum(['pending', 'active', 'resolved', 'deferred']),
+  status: z.enum(['pending', 'active', 'resolved']),
   createdHop: NonNegativeInt,
   resolvedHop: NonNegativeInt.optional(),
   callerContext: z.object({ node: NonEmptyString, col: NonEmptyString, callerTaskId: NonEmptyString, ddlHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
 }).strict();
 
 const InvestigationTaskSchema = z.discriminatedUnion('kind', [BbTaskSchema, CtTaskSchema]);
-
-const PendingLeadSchema = z.object({
-  id: NonEmptyString,
-  taskId: NonEmptyString,
-  nodeId: NonEmptyString,
-  fromNodeId: NonEmptyString,
-  reason: z.enum(['schema_boundary', 'depth_boundary', 'contracted_scope', 'budget', 'insufficient_evidence', 'out_of_direction', 'excluded', 'pruned_by_ai']),
-  schema: z.string().optional(),
-  depth: NonNegativeInt.optional(),
-  valueToUser: NonEmptyString,
-  status: z.enum(['pending', 'scheduled', 'resolved', 'dismissed']),
-  createdHop: NonNegativeInt,
-}).strict();
 
 const InitSnapshotSchema = z.discriminatedUnion('analysisMode', [
   z.object({
@@ -218,9 +205,7 @@ const EngineInternalsSchema = z.object({
   lastHopColumnFlowEntries: NonNegativeInt,
   lastRoutedNew: NonNegativeInt,
   lastRoutedRejected: NonNegativeInt,
-  lastRoutedDeferred: NonNegativeInt,
   investigationTasks: z.array(InvestigationTaskSchema),
-  pendingLeads: z.array(PendingLeadSchema),
   initSnapshot: InitSnapshotSchema.nullable(),
   continuationVersion: z.literal(1).optional(),
   pruneBallots: z.array(z.object({ nodeId: NonEmptyString,
@@ -290,9 +275,6 @@ export type EngineInitSnapshot = NonNullable<EngineInternalsSnapshot['initSnapsh
 
 /** Engine-owned unit of investigation; questions stay structured state, not agenda prose. */
 export type InvestigationTask = EngineInternalsSnapshot['investigationTasks'][number];
-
-/** Valuable investigation deliberately left outside the approved run boundary. */
-export type PendingLead = EngineInternalsSnapshot['pendingLeads'][number];
 
 type NavigationSnapshot = SmState;
 

@@ -143,8 +143,9 @@ export interface HopNeighbor extends HopNeighborEdge {
    * Whether the `column_flow` scope check admits this node: focus, scope, visited and in-border
    * tables the origin writes are inside, any other node needs an admitted route (approved border,
    * direction, stated depth). Always surfaced; owned by `outsideAdmission`. In SM sessions the
-   * scope is locked at `confirm_sm_start`; routes out of scope are deferred (not rejected) and
-   * surfaced at synthesis.
+   * scope is locked at `confirm_sm_start`; a question to a neighbor out of scope is rejected as
+   * `question_not_neighbor`, and an engine-made route that reaches the router out of scope is
+   * recorded `accepted: false` and not enqueued.
    */
   in_approved_scope?: boolean;
 }
@@ -261,36 +262,27 @@ export interface FunctionCallerContext extends ScalarReturnTarget {
 /**
  * Per-route outcome in a successful `submitFindings` return. Engine-side only: the tool returns the
  * ack and next focus, never this array, so the model does not see it. One debug host-log line is
- * written per non-accepted outcome. Every deferred route is also recorded as a
- * {@link DeferredQuestion}, which reaches the synthesis envelope and follow-up offers. An excluded
- * target requires a new scope proposal before analysis.
+ * written per non-accepted outcome.
  */
 export interface RouteOutcome {
   /** Node id of the route request (verbatim from submission, not lowercased). */
   nodeId: string;
   /** True when added to the agenda for exploration. */
   accepted: boolean;
-  /** True when queued as a post-synthesis follow-up offer (SM mode, out of scope). */
-  deferred?: boolean;
   /**
-   * Reason for deferral:
-   * - `depth` — route target lies past a depth border the user stated; user will see it as a
-   *   follow-up offer.
+   * Why a route was not accepted:
+   * - `depth` — route target lies past a depth border the user stated.
    * - `non_bodied_passthrough` — the in-scope non-bodied neighbor is retained without a separate
-   *   analysis hop; no follow-up is created for it.
-   * - `unresolved` — route target is absent from the loaded model and was skipped with a notice.
+   *   analysis hop.
    * - `out_of_direction` — route target exists but is not reachable in the approved traversal
-   *   direction; never loaded, so a named question is recorded as a follow-up offer.
-   * - `excluded` — route target exists but is outside the user's approved exclude filters; never
-   *   loaded, so a named question is recorded as a follow-up offer.
-   * - `schema` — route target's schema is outside the session's GUI schema filter, not a
-   *   user-authored exclusion; never loaded, so a named question is recorded as a follow-up offer
-   *   that can be granted through a new proposal.
+   *   direction.
+   * - `excluded` — route target exists but is outside the user's approved filters (schema, type or
+   *   node).
    * - `already_visited` — route target (or a bodied writer a non-bodied target contracted to) was
    *   already analyzed on an earlier hop; visit-once, no new hop.
    * - `already_pruned` — same as `already_visited`, for a node pruned on an earlier hop.
    */
-  reason?: 'depth' | 'non_bodied_passthrough' | 'out_of_direction' | 'excluded' | 'schema' | SettledRouteReason;
+  reason?: 'depth' | 'non_bodied_passthrough' | 'out_of_direction' | 'excluded' | SettledRouteReason;
 }
 
 /** Route reasons for a target an earlier hop already settled (visit-once). */
@@ -310,7 +302,7 @@ export type SubmitResult =
       /** Indicates the submission was accepted (the `ack` side of the ack/reject contract). */
       ok: true;
       /**
-       * Per-neighbor disposition (enqueued, deferred or already settled) this hop; engine-side
+       * Per-neighbor disposition (enqueued, out of scope or already settled) this hop; engine-side
        * only.
        */
       route_outcomes?: RouteOutcome[];
@@ -353,10 +345,6 @@ export interface DiagnosticsSnapshot {
   routedNew: number;
   /** Neighbor references rejected this hop (validation, schema gate, depth gate). */
   routedRejected: number;
-  /** Neighbors deferred this hop (SM mode: out-of-scope neighbors captured for synthesis). */
-  routedDeferred: number;
-  /** Cumulative size of the SM deferred-questions bucket across the session. */
-  deferredQueued: number;
   agendaRemaining: number;
   /** Session tally: analyze/passthrough verdicts plus cumulative engine prune count. */
   tally: { analyze: number; passthrough: number; prune: number };
@@ -521,29 +509,6 @@ export interface SmResult {
 }
 
 
-/**
- * A route request to an out-of-approved-scope node, captured during an SM session: a
- * `submit_findings` route, or a contraction through a non-bodied carrier, targeting a node outside
- * the approved border (schema, exclusion, direction) or past an exact depth. Derived from typed
- * pending leads for the synthesis envelope and the follow-up action; older lead reasons a saved run
- * may hold stay readable on {@link PendingLead} only.
- */
-export interface DeferredQuestion {
-  /** Fully-qualified id of the out-of-scope target. */
-  nodeId: string;
-  /** Schema of the target — the reason for schema-class deferral. */
-  schema: string;
-  fromFocusNodeId: string;
-  /** Sub-question the AI wanted to ask at the target. */
-  question: string;
-  /** Which approved border deferred the route. */
-  reason: 'schema' | 'depth' | 'direction' | 'excluded';
-  /** Depth-from-origin of the target. Populated when `reason` includes 'depth'. */
-  depth?: number;
-  /** Hop number at which the deferral was recorded. */
-  atHop: number;
-}
-
 /** The border the user approved at session start — locked for the rest of the SM session. */
 export interface ApprovedBorder {
   /** Lower-cased schemas in scope. */
@@ -638,10 +603,8 @@ export type InvalidRouteKind = | 'absent_contributor'
       | 'column_out_of_scope'
       | 'prune_absent'
       | 'prune_noop_removed'
-      | 'prune_noop_visited'
-      | 'prune_noop_analyzed'
       | 'prune_noop_queued'
-      | 'prune_noop_out_of_scope'
+      | 'prune_inapplicable'
       | 'prune_question_conflict'
       | 'prune_column_conflict'
       | 'neighbor_unaddressed'

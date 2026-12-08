@@ -13,31 +13,26 @@ interface CurrentHopActionTarget {
 
 /** Immutable facts needed to classify current-hop prune actions. */
 export interface CurrentHopActionPolicyInput {
-  /** Canonical exploration origin. */
-  originId: string;
+  /** Prune targets that are not an inapplicable prune (a fault of the route check). */
   pruneTargets: CurrentHopActionTarget[];
-  /** Nodes already processed: analyzed on their own hop, or the carrier passed into this focus. */
-  visitedIds: ReadonlySet<string>;
   /** Nodes already removed by an earlier accepted prune. */
   removedIds: ReadonlySet<string>;
-  /** Nodes whose authored detail is already committed. */
-  notedIds: ReadonlySet<string>;
   /** Nodes already queued for a hop of their own. */
   agendaIds: ReadonlySet<string>;
 }
 
 /** Pure action classification consumed atomically by NavigationEngine. */
 export interface CurrentHopActionPolicyResult {
-  /** Nonfatal refused/unknown actions recorded for the next hop. */
+  /** Nonfatal no-op prunes recorded for the next hop. */
   notices: InvalidRoute[];
-  /** Resolved prune targets that are not the origin and not visited, queued, noted or removed. */
+  /** Resolved prune targets that are not removed or queued. */
   acceptedPruneIds: string[];
 }
 
 /**
- * Classifies current-hop prune actions without mutating engine state. No-op prunes are notices;
- * the origin and queued, visited and removed targets are protected instead of becoming a
- * retry-loop rejection.
+ * Classifies current-hop prune actions without mutating engine state. A removed target is a
+ * no-op and a queued target a valid losing vote: both are notices. A prune the
+ * backend cannot apply never reaches it: the route check rejects it.
  */
 export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInput): CurrentHopActionPolicyResult {
   const notices: InvalidRoute[] = [];
@@ -47,13 +42,8 @@ export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInpu
     const id = target.resolved;
     // An unresolved id is a rejection of the route check, never a notice.
     if (!id) continue;
-    const kind = id === input.originId ? 'prune_noop_visited'
-      : input.removedIds.has(id) ? 'prune_noop_removed'
-        : input.visitedIds.has(id) ? 'prune_noop_visited'
-          : input.notedIds.has(id) ? 'prune_noop_analyzed'
-            : input.agendaIds.has(id) ? 'prune_noop_queued' : undefined;
-    const variant = id === input.originId ? 'origin' : undefined;
-    if (kind) notices.push(routeFault({ kind, id, path: target.path, variant }));
+    const kind = input.removedIds.has(id) ? 'prune_noop_removed' : input.agendaIds.has(id) ? 'prune_noop_queued' : undefined;
+    if (kind) notices.push(routeFault({ kind, id, path: target.path }));
     else acceptedPruneIds.push(id);
   }
 

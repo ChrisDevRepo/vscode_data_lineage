@@ -71,7 +71,7 @@ type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
 const SCHEMA_CODES = ['type', 'json_text', 'unknown_key', 'never', 'missing', 'enum', 'size', 'invalid', 'control_character'] as const;
 type SchemaIssueCode = (typeof SCHEMA_CODES)[number];
 /** Route checks with a fault row of their own; their rejection keeps the shared registry code. */
-type RouteIssueCode = 'prune_question_conflict' | 'question_closed' | 'prune_column_conflict' | 'bad_return_target' | 'bad_caller_context' | 'question_not_neighbor' | 'prune_absent' | 'neighbor_unaddressed';
+type RouteIssueCode = 'prune_question_conflict' | 'question_closed' | 'prune_column_conflict' | 'bad_return_target' | 'bad_caller_context' | 'question_not_neighbor' | 'prune_absent' | 'prune_inapplicable' | 'neighbor_unaddressed';
 /**
  * Schema refinements with a fault row of their own (`params.code`); their rejection keeps the
  * schema fault's code.
@@ -425,6 +425,18 @@ export const ISSUES = {
     label: 'not an object of the loaded model',
     correction: '/prune_neighbors takes a neighbor of the focus.',
   },
+  prune_inapplicable: {
+    ...ROUTE_FAULT,
+    label: 'not open to a prune',
+    correction: 'A prune takes an unvisited neighbor of the focus inside the approved scope.',
+    step: 'In /prune_neighbors, name only a neighbor `<hop_context>` marks `can_prune: true`.',
+    texts: {
+      origin: 'the origin; it stays in every answer.',
+      visited: 'already visited, or the object the focus was reached through; it stays on the answer path.',
+      analyzed: 'already recorded as analyzed; it stays on the answer path.',
+      out_of_scope: 'outside the approved scope (excluded, against the direction or past the depth limit); the walk never reaches it, so there is nothing to prune.',
+    },
+  },
   [REJECTION_CODES.outColNotOnNode]: {
     category: 'reference',
     fact: true,
@@ -447,7 +459,7 @@ export const ISSUES = {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
       disconnected: { reason: 'is disconnected from the tracked columns of this hop.', hint: ATTACH_LINKS },
-      delete_target: { reason: 'A DELETE never produces direct lineage.', hint: 'Send each source as an indirect link: transforms filter or combine.' },
+      delete_target: { reason: 'A DELETE never produces direct lineage.', hint: "A DELETE's sources are the columns its condition reads, each with transforms filter or combine.", step: 'Replace each source of this entry with a column the DELETE condition reads.' },
     },
   },
   [REJECTION_CODES.contributorColNotOnSource]: {
@@ -709,16 +721,8 @@ export const NOTICES = {
       neighbor: (_p, f) => `Upstream node has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.`,
     },
   },
-  prune_noop_visited: {
-    text: 'already visited on an earlier hop; it stays on the answer path.',
-    texts: {
-      origin: 'the origin; a prune cannot remove it.',
-    },
-  },
   prune_noop_removed: { text: 'already pruned on an earlier hop.' },
-  prune_noop_analyzed: { text: 'already recorded as analyzed.' },
   prune_noop_queued: { text: 'queued for its own hop.' },
-  prune_noop_out_of_scope: { text: 'outside the approved scope and never loaded into the graph — there is nothing to prune.' },
   /** A prune the removal analysis refuses, per refusal; `support`: the cut disconnects visits. */
   prune_refused: {
     texts: {
