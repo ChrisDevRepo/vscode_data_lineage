@@ -1653,6 +1653,46 @@ export class NavigationEngine {
       .filter((task): task is InvestigationTask => task !== undefined);
   }
 
+  /** Offers self-pruning only to an active hop forwarded exclusively through mid-walk tables. */
+  public get canPruneCurrent(): boolean {
+    return this.selfPruneSource() !== undefined;
+  }
+
+  private selfPruneSource(): string | undefined {
+    const focusId = this.currentFocusNodeId;
+    if (this._status !== 'awaiting_findings' || !focusId || focusId === this.originNodeId) return;
+    // A committed column mapping on the focus is a keep vote.
+    if (this.tracer?.edges.some(edge => edge.from_node === focusId || edge.to_node === focusId)) return;
+    const tasks = this.getCurrentTasks();
+    if (tasks.some(task => !task.passthroughFromNodeId)) return;
+    return tasks[0]?.passthroughFromNodeId;
+  }
+
+  /** Commits the active self-prune and its exclusive cut through the shared removal policy. */
+  public pruneCurrent(): SubmitResult {
+    const sourceId = this.selfPruneSource();
+    const focusId = this.currentFocusNodeId;
+    if (!sourceId || !focusId) {
+      return makeRejection({ fault: { code: REJECTION_CODES.pruneCurrentRefused } });
+    }
+
+    // A settled prune is final: the cut follows whatever the focus supported.
+    const removal = this.removalSupport(this.removedSet, new Set([...this.removedSet, focusId]));
+    this.beginHopCommit(0);
+    this.lastHopDetailChars = 0;
+    this.lastHopSummaryChars = 0;
+    this.removedSet.add(focusId);
+    this.markNodeState(focusId, 'prune', 'ai', 'submitted_prune', { viaNodeId: sourceId, atHop: this.hopCount });
+    this.lastHopVerdict = 'prune';
+    this.completeTasks(this.currentFocusTaskIds);
+    this.cutUnreachable(focusId, removal);
+    // Settling another ballot must never route work on behalf of the pruned focus.
+    this.currentFocusNodeId = null;
+    this.finishHopCommit();
+    this.log('debug', `[Self-Prune] hop=${this.hopCount} id=${focusId} via=${sourceId}`);
+    return { ok: true };
+  }
+
   /** Current hop index for prompt builders (read-only alias of the protected `hopCount`). */
   public get currentHop(): number {
     return this.hopCount;
@@ -2432,10 +2472,7 @@ export class NavigationEngine {
       stagedColumnFlowEntries,
     } = staged;
     let lineageQuestionsByNode: Map<string, string[]> | undefined;
-    this.lastRoutedNew = 0;
-    this.lastRoutedRejected = 0;
-    this.lastHopColumnFlowEntries = stagedColumnFlowEntries;
-    this._pendingLineageQuestions = [];
+    this.beginHopCommit(stagedColumnFlowEntries);
 
     for (const nid of scopeAddNids) {
       this.scopeNodeIds.add(nid);
@@ -2550,13 +2587,23 @@ export class NavigationEngine {
       if (o.accepted) continue;
       this.log('debug', `[Agenda] route outcome hop=${this.hopCount} focus=${focusId} id=${o.nodeId} accepted=false reason=${o.reason ?? 'none'}`);
     }
-    this.resolvePendingPrunes();
-
-    this._status = 'exploring';
-    this.heldFindingDraft.clear();
+    this.finishHopCommit();
     const outcomes = routeOutcomes.length > 0 ? { route_outcomes: routeOutcomes } : {};
 
     return { ok: true, ...outcomes };
+  }
+
+  private beginHopCommit(columnFlowEntries: number): void {
+    this.lastRoutedNew = 0;
+    this.lastRoutedRejected = 0;
+    this.lastHopColumnFlowEntries = columnFlowEntries;
+    this._pendingLineageQuestions = [];
+  }
+
+  private finishHopCommit(): void {
+    this.resolvePendingPrunes();
+    this._status = 'exploring';
+    this.heldFindingDraft.clear();
   }
 
   /**
@@ -2921,6 +2968,10 @@ export class NavigationEngine {
       readonly traversalSide?: 'upstream' | 'downstream';
       readonly existingTaskId?: string;
       readonly parentTaskId?: string;
+      /** Mid-walk table that forwarded this task. */
+      readonly passthroughFromNodeId?: string;
+      /** Set when a non-bodied carrier forwarded this task with no question of its own. */
+      readonly forwardedWithoutQuestion?: true;
       /**
        * Whether this call is the bodied leaf of an accepted route through a non-bodied carrier
        * (a routed table contracts to its bodied writers) and may therefore extend the initial
@@ -2947,6 +2998,8 @@ export class NavigationEngine {
       sourceRefs,
       traversalSide,
       parentTaskId,
+      passthroughFromNodeId,
+      forwardedWithoutQuestion,
       admitContractedBodiedTarget = false,
       dispositions,
     } = opts;
@@ -2993,7 +3046,7 @@ export class NavigationEngine {
       if (this.tracer && node.type === 'function' && !activeColumns?.length && !getNodeColumns(node.id, this.nodeMap, this.store ?? undefined)?.length) {
         question = `${question}${question ? '\n' : ''}No declared scalar caller output binding is available for this function. This visit does not resolve a caller's column contribution; do not invent function columns or return destinations.`;
       }
-      const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
+      const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide, passthroughFromNodeId, forwardedWithoutQuestion);
       const alreadyQueued = this._agenda.has(targetId);
       this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : []) });
       if (!alreadyQueued && freshScopeExpansion) {
@@ -3064,9 +3117,10 @@ export class NavigationEngine {
       const needsReAnchor = continues && neighbor && SCRIPT_TYPES.has(neighbor.type);
       // A table origin forwards the user's question. A relevance check is only for a table passed
       // through later, or for a delete-only writer reached through one.
+      const forwardsReAnchor = needsReAnchor && !atOrigin;
       const reAnchor = deleteOnly && !startTable
         ? buildDeleteOnlyRelevanceCheck(targetId, nid, carried ?? [])
-        : needsReAnchor && !atOrigin
+        : forwardsReAnchor
           ? buildPassthroughReAnchor(targetId, nid, tracks && Boolean(carried?.length), question.trim().length > 0)
           : '';
       if (!continues) {
@@ -3077,6 +3131,8 @@ export class NavigationEngine {
         carry: neighborCarry, lineageQuestions: continues ? lineageQuestions : undefined,
         visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: tracks && carriedRefs?.length ? carriedRefs : undefined,
         traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions,
+        passthroughFromNodeId: !atOrigin && node.type === 'table' && tracks ? targetId : undefined,
+        forwardedWithoutQuestion: forwardsReAnchor && !question.trim() ? true : undefined,
       });
     }
   }
@@ -3187,6 +3243,8 @@ export class NavigationEngine {
     callerContext?: FunctionCallerContext,
     sourceRefs?: readonly ScalarReturnTarget[],
     traversalSide?: 'upstream' | 'downstream',
+    passthroughFromNodeId?: string,
+    forwardedWithoutQuestion?: true,
   ): InvestigationTask {
     const existing = existingTaskId ? this.taskLedger.getTask(existingTaskId) : undefined;
     if (existing) return existing;
@@ -3198,6 +3256,8 @@ export class NavigationEngine {
       createdHop: this.hopCount,
       ...(callerContext ? { callerContext } : {}),
       ...(traversalSide ? { traversalSide } : {}),
+      ...(passthroughFromNodeId ? { passthroughFromNodeId } : {}),
+      ...(forwardedWithoutQuestion ? { forwardedWithoutQuestion } : {}),
     }, 'analytical', activeColumns, returnTargets, sourceRefs));
   }
 

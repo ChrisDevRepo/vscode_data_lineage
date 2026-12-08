@@ -44,7 +44,7 @@ import { resolveModelNodeId } from '../support/inputNormalization';
 import { getModelNodeMap, type AiViewPreviewMessage, type ToolServices } from './handlers/toolServices';
 import type { PreviewDelivery } from '../support/chatAnswer';
 import { executeStartExploration, handOffToEntry } from './handlers/startExploration';
-import { executeSubmitFindings } from './handlers/submitFindings';
+import { executePruneCurrent, executeSubmitFindings } from './handlers/submitFindings';
 import { executePresentResult } from './handlers/presentResult';
 import { buildPreviewMetadata, cappedAcceptedIds, orderAndAssemble } from './presentResult';
 import type { ModelPort } from '../model/modelPort';
@@ -202,7 +202,7 @@ class ToolHandler implements ToolServices {
     const engine = sess.stateMachine;
     if (phase === 'exploring' && engine) {
       const mode = activeModeOf(engine.currentAnalysisMode === 'ct');
-      return { kind: 'active', mode };
+      return { kind: 'active', mode, canPruneCurrent: engine.canPruneCurrent };
     }
     if (phase === 'completed') return { kind: 'completed' };
     return { kind: 'discover' };
@@ -467,6 +467,7 @@ export function buildAiToolRegistry(
     lineage_get_scope_bundle: (input) => handler.getScopeBundle(input),
     lineage_start_exploration: (input, context) => handler.startExploration(input, requireServedSchema('lineage_start_exploration', context)),
     lineage_submit_findings: (input, context) => handler.submitFindings(input, requireServedSchema('lineage_submit_findings', context)),
+    lineage_prune_current: (input) => executePruneCurrent(input, handler),
     lineage_present_result: (input) => handler.presentResult(input),
     lineage_get_object_detail: (input) => handler.getObjectDetail(input),
     lineage_detect_graph_patterns: (input) => handler.runAnalysis(input),

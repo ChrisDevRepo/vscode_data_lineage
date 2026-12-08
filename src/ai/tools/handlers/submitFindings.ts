@@ -1,5 +1,5 @@
 /**
- * Executes active-hop submissions for the `lineage_submit_findings` tool. Raw arguments are
+ * Executes active-hop submissions and self-prunes. Finding arguments are
  * normalized once at the boundary, then parsed once against the current hop's served contract
  * before internal conversion. Cancellation and effect serialization stay in the registry.
  */
@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { NavigationEngine } from '../../sm/smBase';
 import { buildRouteValidationRejection } from '../../sm/smRouteValidation';
 import { sanitizeForLog } from '../../../utils/log';
-import { toHopFinding, heldSubmissionFields, missingOutColChecks, type FlatSubmitFindings } from '../../tools/toolSchemas';
+import { toHopFinding, heldSubmissionFields, missingOutColChecks, parseToolInput, PruneCurrentInputSchema, type FlatSubmitFindings } from '../../tools/toolSchemas';
 import { combineToolRejections, makeRejection, rejectionFromZodError, type ToolRejection } from '../../support/toolErrorEnvelope';
 import type { InvalidGeneratedToolCall } from '../../model/modelPort';
 import { normalizeSubmitFindingsInput } from '../../support/inputNormalization';
@@ -146,7 +146,23 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
     `tally=R${diag.tally.analyze}/P${diag.tally.passthrough}/I${diag.tally.prune} expansions=${diag.scopeExpansions} allowed_schemas=${diag.allowedSchemaCount}${ctSuffix}`
   );
 
-  // Step-ending: the next stage renders its own hop or envelope; an accepted call returns nothing.
-  if (engine.getHopContext().done) sess.storeSmResult(engine.getResult());
-  return s.logAndReturn('lineage_submit_findings', {}, normalizedInput);
+  return endAcceptedHop(s, engine, 'lineage_submit_findings', normalizedInput);
+}
+
+/** Validates the self-prune and commits it through the ordinary active-hop handoff. */
+export function executePruneCurrent(input: unknown, s: ToolServices): ToolResult {
+  const name = 'lineage_prune_current';
+  const parsed = parseToolInput(PruneCurrentInputSchema, input);
+  if (!parsed.ok) return s.logAndReturn(name, parsed.error, input);
+  const engine = s.getSession().stateMachine;
+  if (!engine) return s.logAndReturn(name, makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
+  const result = engine.pruneCurrent();
+  if ('code' in result) return s.logAndReturn(name, result, input);
+  return endAcceptedHop(s, engine, name, input);
+}
+
+/** Step-ending: the next stage renders its hop or envelope; an accepted call returns nothing. */
+function endAcceptedHop(s: ToolServices, engine: NavigationEngine, name: 'lineage_submit_findings' | 'lineage_prune_current', input: unknown): ToolResult {
+  if (engine.getHopContext().done) s.getSession().storeSmResult(engine.getResult());
+  return s.logAndReturn(name, {}, input);
 }

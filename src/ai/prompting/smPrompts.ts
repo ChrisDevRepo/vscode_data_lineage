@@ -6,13 +6,15 @@
 import { buildColumnAspectPrompt } from '../prompting/prompts';
 import { escapePromptText } from '../support/text';
 import { assignEvidenceIds, requiredCtChainNodeIds, requiredDetailSlotIds } from '../tools/presentResult';
+import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
 import type { ColumnEdge, SmResult } from '../sm/smTypes';
 import { schemaKey } from '../../utils/sql';
 import { isIndirectEdge } from '../../engine/shared/bridgeContract';
 
 /**
- * Suffix appended when a passthrough-inherited sub-question lands on a bodied focus: names the
- * passthrough provenance and re-anchors the verbatim question onto the new focus.
+ * Suffix appended when a sub-question forwarded through a non-bodied carrier lands on a bodied
+ * focus: names the carrier and re-anchors the verbatim question onto the new focus. The capture
+ * request is conditional: a focus reached through a mid-walk table may contribute nothing (06).
  *
  * @param tracedColumn - Whether the forwarded branch carries a traced column; only then is the
  *   column clause added.
@@ -21,8 +23,23 @@ import { isIndirectEdge } from '../../engine/shared/bridgeContract';
  */
 export function buildPassthroughReAnchor(passthroughId: string, focusId: string, tracedColumn: boolean, questioned = true): string {
   const anchor = questioned ? `re-anchor this question to ${focusId}` : `continue the original question at ${focusId}`;
-  const reAnchor = `${questioned ? '\n' : ''}(Inherited through passthrough ${passthroughId}; ${anchor}. ${focusId} applies its own logic — capture the rules, calculations, and thresholds it uses to produce these values, not only which columns feed the downstream node.`;
+  const reAnchor = `${questioned ? '\n' : ''}(Forwarded through ${passthroughId}; ${anchor}. If ${focusId} contributes to it, capture the rules, calculations, and thresholds it uses to produce these values, not only which columns feed the downstream node.`;
   return tracedColumn ? `${reAnchor} Ground that in the traced column.)` : `${reAnchor})`;
+}
+
+/**
+ * The sub-question a hop that can prune itself (06) serves for a task. A task forwarded without a
+ * question names its carrier only, since the hop's lead already asks whether the original
+ * question applies and a capture request would presume it does; the engine facts on the lines
+ * after the forwarded text stay. Any other task keeps its question. Only for such a hop, where
+ * every task names the mid-walk table that forwarded it.
+ */
+export function selfPruneTaskQuestion(
+  task: Pick<InvestigationTask, 'question' | 'passthroughFromNodeId' | 'forwardedWithoutQuestion'>,
+): string {
+  if (!task.forwardedWithoutQuestion) return task.question;
+  const engineFacts = task.question.split('\n').slice(1);
+  return [`(Forwarded through ${task.passthroughFromNodeId!}, which was asked no question of its own.)`, ...engineFacts].join('\n');
 }
 
 /**

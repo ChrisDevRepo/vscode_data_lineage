@@ -29,7 +29,7 @@ export type LmStage =
    */
   | { kind: 'sm_entry' }
   /** Hop loop. `mode` selects the findings schema on the shared command set. */
-  | { kind: 'active'; mode: ActiveMode }
+  | { kind: 'active'; mode: ActiveMode; canPruneCurrent?: boolean }
   /** Post-agenda-drain report authoring. */
   | { kind: 'synthesis' }
   /** Post-synthesis follow-up: graph and text edits, or a hand-off to SM entry. */
@@ -97,7 +97,7 @@ export function getAllowedLmToolNames(stage: LmStage): ReadonlySet<string> {
     case 'completed':
       return new Set(COMPLETED_TOOLS);
     case 'active':
-      return new Set(['lineage_submit_findings', 'lineage_get_neighbor_columns']);
+      return new Set(['lineage_submit_findings', 'lineage_get_neighbor_columns', ...(stage.canPruneCurrent ? ['lineage_prune_current'] : [])]);
     default:
       return assertNever(stage);
   }
@@ -115,7 +115,7 @@ export function getStepEndingLmToolNames(kind: LmStage['kind']): ReadonlySet<str
     case 'sm_entry':
       return new Set(['lineage_start_exploration']);
     case 'active':
-      return new Set(['lineage_submit_findings']);
+      return new Set(['lineage_submit_findings', 'lineage_prune_current']);
     case 'synthesis':
       return new Set(['lineage_present_result']);
     case 'completed':

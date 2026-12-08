@@ -432,7 +432,7 @@ function acceptedCallKey(toolName: string, input: unknown): string {
 export function recordToolAttempt(
   state: ToolPhaseAttemptState,
   attempt: Pick<ToolAttemptResult, 'stop' | 'providerCalls' | 'observations' | 'rejections' | 'messages'>,
-  terminalTool?: string,
+  terminalTools?: string | ReadonlySet<string>,
 ): ToolPhaseAttemptState {
   const providerCalls = state.providerCalls + attempt.providerCalls;
   const stored = attempt.observations.length > 0;
@@ -451,7 +451,8 @@ export function recordToolAttempt(
     || attempt.stop === 'reroute'
     || attempt.stop === 'refused'
     || attempt.stop === 'phase_complete';
-  const terminalRejected = terminalTool !== undefined && attempt.rejections.some(rejection => rejection.toolName === terminalTool);
+  const terminalRejected = attempt.rejections.some(({ toolName }) => typeof terminalTools === 'string'
+    ? toolName === terminalTools : terminalTools?.has(toolName));
   const rejectedTerminalCalls = acceptedTerminal ? 0 : state.rejectedTerminalCalls + (terminalRejected ? counted : 0);
   const stopReason = attempt.rejections.some(rejection => classifyRejectionCode(rejection.code) === 'backend_fault')
     ? 'backend_fault'
@@ -497,6 +498,16 @@ function withHeldDraft(
 }
 
 /**
+ * The hop-commit tools that end a step with a required tool, as `a or b`, when the step offers more
+ * than one; otherwise undefined and the feedback names the required tool alone. The `hop_commit`
+ * filter keeps a stage's other ending tools (a session start, a presentation) out of that line.
+ */
+function endingTools(input: Pick<ToolGenerationAttemptInput, 'requiredTerminalTool' | 'registry' | 'stepEndingTools'>): string | undefined {
+  const ending = [...input.stepEndingTools].filter(name => input.registry.get(name)?.effect === 'hop_commit');
+  return input.requiredTerminalTool && ending.length > 1 ? ending.join(' or ') : undefined;
+}
+
+/**
  * What a rejection's feedback reads of the step: the tool the step requires, with its served schema
  * (absent when the step names none), the tools it offers and the tools whose call ends it.
  */
@@ -505,8 +516,9 @@ function feedbackStep(
   alreadyRead?: readonly string[],
 ): Pick<RejectedCall, 'terminal' | 'offered' | 'stepEnding' | 'alreadyRead'> {
   const tool = input.requiredTerminalTool;
+  const ending = endingTools(input);
   return {
-    terminal: tool ? { tool, schema: () => input.registry.get(tool)?.inputSchema } : undefined,
+    terminal: tool ? { tool, schema: () => input.registry.get(tool)?.inputSchema, ...(ending ? { ending } : {}) } : undefined,
     offered: offeredToolNames(input.registry),
     stepEnding: input.stepEndingTools,
     ...(alreadyRead && alreadyRead.length > 0 ? { alreadyRead } : {}),
@@ -841,7 +853,9 @@ function emitSynthesizedRejection(
   spec: SynthesizedRejectionSpec,
   alreadyRead?: readonly string[],
 ): SynthesizedRejectionMessages {
-  const built = makeRejection({ fault: { code: spec.code, variant: spec.variant, facts: { tool: spec.toolName, ...(spec.fields === undefined ? {} : { fields: spec.fields }) }, typed: false } });
+  const ending = endingTools(input);
+  const facts = { tool: spec.toolName, fields: spec.fields, ...(ending ? { offered: ending } : {}) };
+  const built = makeRejection({ fault: { code: spec.code, variant: spec.variant, facts, typed: false } });
   const rejection: ToolAttemptRejection = { callId: '', toolName: spec.toolName, code: built.code, reason: built.reason, hint: built.hint };
   rejections.push(rejection);
   input.debugLog?.(
@@ -1050,6 +1064,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     const isError = resultRejection !== null;
     const terminalSuccess = !isError && (
       call.toolName === input.requiredTerminalTool
+      || (definition?.effect === 'hop_commit' && input.stepEndingTools.has(call.toolName))
       || (input.isPhaseComplete?.() ?? false)
     );
 

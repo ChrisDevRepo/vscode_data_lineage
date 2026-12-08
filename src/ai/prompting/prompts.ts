@@ -594,6 +594,8 @@ export function buildMissionBriefBlock(brief: string, question: string, scopeNot
  * @param narrowOutCol - Whether this hop's served schema restricts `column_flow[].out_col` to
  *   `columnTraceColumns` (upstream-only CT hops); downstream hops leave `out_col` open so renamed
  *   or derived outputs still record in `column_flow`.
+ * @param lead - Text served first in the block, before the questions it refers to (the self-prune
+ *   decision of a hop that offers `lineage_prune_current`, 06).
  * @returns The block; a task with a blank question renders no element, and the result is empty when
  *   no element would render.
  */
@@ -602,9 +604,10 @@ export function buildCurrentTaskBlock(
   columnTraceColumns?: string[],
   columnLineageQuestions?: string[],
   narrowOutCol = false,
+  lead = '',
 ): string {
   if (currentTasks.length === 0) return '';
-  const lines = ['<current_task>'];
+  const lines = ['<current_task>', ...(lead ? lead.split('\n').map(line => `  ${line}`) : [])];
   for (const task of currentTasks) {
     const question = task.question.trim();
     if (!question) continue;
@@ -630,7 +633,7 @@ export function buildCurrentTaskBlock(
       `  </lineage_questions>`,
     );
   }
-  if (lines.length === 1) return '';
+  if (lines.length === (lead ? 1 + lead.split('\n').length : 1)) return '';
   lines.push('</current_task>');
   return lines.join('\n');
 }

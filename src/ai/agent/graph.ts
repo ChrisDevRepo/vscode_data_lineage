@@ -367,9 +367,9 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     res: ToolAttemptResult,
     phaseLabel: string,
     startedAt?: number,
-    terminalTool?: string,
+    terminalTools?: string | ReadonlySet<string>,
   ): ToolPhaseAttemptState => {
-    const nextAttempt = recordToolAttempt(priorAttempt, res, terminalTool);
+    const nextAttempt = recordToolAttempt(priorAttempt, res, terminalTools);
     const last = nextAttempt.rejections[nextAttempt.rejections.length - 1];
     deps.logger?.debug(
       `[AI] [Attempt] phase=${phaseLabel} providerCalls=${nextAttempt.providerCalls} noProgressCalls=${nextAttempt.noProgressCalls} observations=${nextAttempt.observations.length} stop=${nextAttempt.stopReason ?? res.stop}`
@@ -959,9 +959,9 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       ...hopInstruction.classificationGatedKeys,
     ]);
 
-    const activeStage = { kind: 'active', mode: activeModeOf(hopMode === 'ct') } as const;
+    const activeStage = { kind: 'active', mode: activeModeOf(hopMode === 'ct'), canPruneCurrent: engine.canPruneCurrent } as const;
     const hopStartedAt = Date.now();
-    const res = await withLmStage(activeStage, () => runToolAttempt(compileInstructionPlan({
+    const plan = compileInstructionPlan({
       kind: 'converse',
       stage: activeStage,
       registry: deps.registry,
@@ -982,16 +982,19 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       hopColumns: () => engine.hopSubmitColumns,
       isPhaseComplete: () => submitted,
       onToolResult: (toolName, _input, isError) => {
-        if (toolName === 'lineage_submit_findings' && !isError) {
+        if (isError) return;
+        if (toolName === 'lineage_prune_current') submitted = true;
+        if (toolName === 'lineage_submit_findings') {
           submitted = true;
           const summary = sess.memory.getResult().detail_slots.find(slot => slot.nodeId === focusId)?.summary;
           committedFinding.value = { summary: summary ?? '' };
         }
       },
-    }), priorAttempt));
+    });
+    const res = await withLmStage(activeStage, () => runToolAttempt(plan, priorAttempt));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
-    const nextAttempt = recordAttempt(priorAttempt, res, `active hop=${engine.currentHop}`, hopStartedAt, 'lineage_submit_findings');
+    const nextAttempt = recordAttempt(priorAttempt, res, `active hop=${engine.currentHop}`, hopStartedAt, plan.input.stepEndingTools);
 
     if (res.stop === 'error') {
       return {

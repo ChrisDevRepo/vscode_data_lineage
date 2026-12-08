@@ -131,7 +131,9 @@ const OFFERED_TOOLS = 'Call one of the offered tools.';
 /** The entry-detection repair of a structured-output rejection that states none of its own. */
 const ENTRY_DETECTION_HINT = 'Return exactly one object matching the entry-detection schema.';
 const NO_REPLY = 'The reply carried no text and no call.';
-const CALL_NOW: FaultTemplate = (_p, f) => `Call ${f.tool} now, with ${f.fields}.`;
+const CALL_NOW: FaultTemplate = (_p, f) => f.offered
+  ? `End this step with ${f.offered}.`
+  : `Call ${f.tool} now, with ${f.fields}.`;
 const ONE_PER_LABEL = 'Send one entry per section label.';
 const ATTACH_LINKS = 'Attach each link to a tracked column.';
 const DUPLICATE_LABEL = 'Duplicate section label — each final label must map to exactly one section text';
@@ -361,6 +363,12 @@ export const ISSUES = {
     texts: {
       stale: { reason: '/proposalRevision is not the revision of the pending approval gate.', hint: (_p, f) => `Set /proposalRevision to ${f.revision}.` },
     },
+  },
+  [REJECTION_CODES.pruneCurrentRefused]: {
+    category: 'stage',
+    label: 'the current node cannot be pruned',
+    correction: 'Submit findings for the current hop with lineage_submit_findings.',
+    text: 'The current node did not arrive only through a forwarded table, so it cannot remove itself.',
   },
   [REJECTION_CODES.routeValidationFailed]: {
     ...ROUTE_FAULT,
@@ -1464,8 +1472,8 @@ function factReaders(checks: readonly CheckFact[], context: FeedbackContext): st
 export interface FeedbackContext {
   /** The tool the rejected call named. */
   readonly toolName: string;
-  /** The tool that ends the step and its schema as served. */
-  readonly terminal?: { readonly tool: string; readonly schema: () => z.ZodType | undefined };
+  /** The tool that ends the step and its schema as served; `ending`: every tool that ends it. */
+  readonly terminal?: { readonly tool: string; readonly schema: () => z.ZodType | undefined; readonly ending?: string };
   /** The names of the tools the step offers. */
   readonly offered?: readonly string[];
   /** Offered tool names whose default read observation is already visible in context. */
@@ -1488,7 +1496,9 @@ function stepTerminal(terminal: NonNullable<FeedbackContext['terminal']>): strin
   // Every served field is required (one static schema): three or more are named as a whole,
   // as the no-call nudge does.
   const whole = required.length > 2 && required.length === Object.keys(root?.properties ?? {}).length;
-  return required.length > 0 ? [`This step ends with ${terminal.tool}; it requires ${whole ? 'every field of its schema' : required.map(field => jsonPointer([field])).join(', ')}.`] : [];
+  const fields = whole ? 'every field of its schema' : required.map(field => jsonPointer([field])).join(', ');
+  if (terminal.ending) return [`This step ends with ${terminal.ending}${required.length > 0 ? `; ${terminal.tool} requires ${fields}` : ''}.`];
+  return required.length > 0 ? [`This step ends with ${terminal.tool}; it requires ${fields}.`] : [];
 }
 
 /**
@@ -1755,14 +1765,15 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
 }
 
 /**
- * The way out of the loop other than repairing the call: end the step with the tool it requires,
- * else (a step that takes a text answer) call another tool or answer without a tool call; the
- * rejected tool is no way out, even when the step requires it.
+ * The way out of the loop other than repairing the call: end the step with the tool it requires
+ * (every tool that ends it, when several do), else (a step that takes a text answer) call another
+ * tool or answer without a tool call; the rejected tool is no way out, even when the step requires
+ * it.
  */
 function wayOut(context: FeedbackContext): string[] {
   if (!context.terminal) return ['Alternative: call another tool this step offers, or answer without a tool call.'];
   if (context.terminal.tool === context.toolName) return ['Alternative: call another tool this step offers.'];
-  return [`Alternative: end the step with ${context.terminal.tool}.`];
+  return [`Alternative: end the step with ${context.terminal.ending ?? context.terminal.tool}.`];
 }
 
 /** The call-out under which a left-out item is recorded in the answer text. */

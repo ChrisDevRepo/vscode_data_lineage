@@ -417,8 +417,8 @@ registerDefinitionSchema('upstream_column_kinds', upstreamColumnKindDescription)
  * `verdict` values for `submit_findings`: one set for BB and CT.
  *
  * @remarks
- * CT is BB plus columns, so the verdict words mean the same in both modes. The focus is never
- * removed: a neighbor off the path is named in `prune_neighbors`.
+ * CT is BB plus columns, so the verdict words mean the same in both modes. A finding keeps the
+ * focus; it names a neighbor off the path in `prune_neighbors`.
  */
 const HopVerdictSchema = z.enum(['analyze', 'passthrough']);
 
@@ -454,6 +454,9 @@ const HopFindingBaseSchema = z.object({
 }).strict();
 
 const { summary, prune_neighbors } = HopFindingBaseSchema.shape;
+
+/** The engine already owns the active focus and its table arrival. */
+export const PruneCurrentInputSchema = z.object({}).strict();
 
 /**
  * CT form: the BB form plus `column_flow`, declared right after `verdict`, ahead of `summary` and

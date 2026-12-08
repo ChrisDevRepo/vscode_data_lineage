@@ -17,6 +17,10 @@ export type InvestigationTaskInput = {
   /** Task this one was split from, so a resolved child rolls up to its parent. */
   parentTaskId?: string;
   traversalSide?: InvestigationTask['traversalSide'];
+  /** Mid-walk table that forwarded the task, when it has one. */
+  passthroughFromNodeId?: string;
+  /** Set when a non-bodied carrier forwarded the task with no question of its own. */
+  forwardedWithoutQuestion?: true;
   /** Hop at which the task was raised. */
   createdHop: number;
   /** Hop at which the task was closed, when it is opened already resolved. */
@@ -93,6 +97,7 @@ export class TaskLedger {
       input.parentTaskId ?? '',
       identityColumns ?? [],
       ...(input.traversalSide ? [{ traversalSide: input.traversalSide }] : []),
+      ...(input.passthroughFromNodeId ? [{ passthroughFromNodeId: this.identifierKey(input.passthroughFromNodeId) }] : []),
       ...(input.kind === 'column_lineage' && input.sourceRefs
         ? [{ sourceRefs: input.sourceRefs.map(ref => [this.identifierKey(ref.node), normalizeColName(ref.col, this.identifierCaseSensitive)]).sort() }]
         : []),

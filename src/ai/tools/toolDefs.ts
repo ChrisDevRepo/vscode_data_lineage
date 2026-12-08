@@ -12,6 +12,7 @@ import {
   GetScopeBundleModelSchema,
   StartExplorationFreshProviderInputSchema,
   SubmitFindingsModelSchema,
+  PruneCurrentInputSchema,
   PresentResultModelSchema,
   GetObjectDetailInputSchema,
   DetectGraphPatternsInputSchema,
@@ -81,6 +82,10 @@ export const TOOL_DEFS = [
   {
     name: 'lineage_submit_findings', inputSchema: SubmitFindingsModelSchema, effect: 'hop_commit', oneCallPerReply: true,
     modelDescription: 'Commits this hop: the focus node\'s verdict and analysis, and its neighbor decisions.',
+  },
+  {
+    name: 'lineage_prune_current', inputSchema: PruneCurrentInputSchema, effect: 'hop_commit',
+    modelDescription: 'Remove the current SQL node if its SQL is irrelevant to the question.',
   },
   {
     name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit', holdsRepairDraft: true, oneCallPerReply: true,

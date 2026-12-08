@@ -22,7 +22,7 @@ import {
   buildOriginalQuestionBlock,
   buildRecentRejectionsBlock,
 } from '../prompting/prompts';
-import { buildSmProtocol } from '../prompting/smPrompts';
+import { buildSmProtocol, selfPruneTaskQuestion } from '../prompting/smPrompts';
 import { resolveDiscoveryPrompt, resolveStagePrompt, type StagePromptResult, type StageRenderScope } from '../prompting/templateRenderer';
 import { escapeDelimitedJson } from '../support/text';
 import { faultLineAppliesToSchema } from '../support/toolErrorEnvelope';
@@ -215,11 +215,15 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
     isCtMode ? engine.hopSubmitColumns : undefined,
     engine.heldFailed ?? null,
   );
+  const tasks = engine.getCurrentTasks();
   const currentTask = buildCurrentTaskBlock(
-    engine.getCurrentTasks(),
+    engine.canPruneCurrent ? tasks.map(task => ({ ...task, question: selfPruneTaskQuestion(task) })) : tasks,
     isCtMode ? engine.columnAspect?.active_columns : undefined,
     engine.pendingLineageQuestions,
     Boolean(engine.hopSubmitColumns?.outCols),
+    engine.canPruneCurrent
+      ? 'First decide whether this object\'s SQL is part of the lineage the question asks for (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.'
+      : '',
   );
   const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();

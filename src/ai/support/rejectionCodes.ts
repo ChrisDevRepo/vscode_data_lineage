@@ -97,6 +97,8 @@ export const REJECTION_CODES = {
   writesToNamesReader: 'writes_to_names_reader',
   /** An `upstream_columns` entry names a node already pruned earlier this run. */
   prunedContributor: 'pruned_contributor',
+  /** The current SQL hop cannot be removed through its forwarded-table arrival. */
+  pruneCurrentRefused: 'prune_current_refused',
   /** A `column_flow` node outside the approved scope. */
   columnOutOfScope: 'column_out_of_scope',
   /** An evidence id in authored text names no captured SQL block (`handlers/presentResult.ts`). */

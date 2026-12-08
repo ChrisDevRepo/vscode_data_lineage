@@ -353,11 +353,13 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
     throw new Error(`InstructionPlan: required terminal tool ${input.requiredTerminalTool} is not available in ${phase}.`);
   }
   const context = buildContext('converse', phase, frozenFacts, toolNames);
+  const ending = getStepEndingLmToolNames(stage.kind);
+  const stepEndingTools = new Set(toolNames.filter(name => ending.has(name)));
   return Object.freeze({
     kind: 'converse',
     context,
     frame,
-    input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]) as unknown as ModelMessage[], phase, registry, instructionContext: context, stepEndingTools: getStepEndingLmToolNames(stage.kind) }),
+    input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]) as unknown as ModelMessage[], phase, registry, instructionContext: context, stepEndingTools }),
   });
 }
 
