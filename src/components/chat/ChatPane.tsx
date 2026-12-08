@@ -255,8 +255,9 @@ function ChatWelcome() {
 }
 
 /**
- * The thread's working dot (the library's, as the Thread draws it by default, with its data-slot, which the stylesheet's contrast pulse targets), except while the
- * turn waits on the user at an open gate: the card is the last thing shown and nothing is working.
+ * The thread's working dot (the library's, as the Thread draws it by default, with its data-slot,
+ * which the stylesheet's contrast pulse targets), except while the turn waits on the user at an
+ * open gate: the card is the last thing shown and nothing is working.
  */
 function WorkingIndicator() {
   const atGate = useAuiState((s) => {
