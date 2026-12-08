@@ -312,13 +312,23 @@ function computeNodeFlowFacts(edges: ReadonlyArray<[string, string, string]>, id
   return facts;
 }
 
+/** At most this many outside-scope writers are named per node; the count of the rest follows. */
+const FLOW_FACTS_OUTSIDE_WRITER_CAP = 3;
+
 /**
  * Renders one node's flow facts as the shared `written by …; read by …` fragment; an absent entry
- * or empty list renders `(none)`, the byte-exact form the digest and note captions share.
+ * or empty list renders `(none)`, the byte-exact form the digest and note captions share. Writers
+ * outside the approved scope follow the in-scope ones as `(outside scope: …)`; `(none)` then means
+ * no writer in or outside the scope (a pruned or orphaned in-scope writer is not listed).
  */
-function renderFlowFactsFragment(facts: NodeFlowFacts | undefined): string {
-  const list = (arr: string[] | undefined): string => (arr && arr.length > 0 ? arr.join(', ') : '(none)');
-  return `written by ${list(facts?.writtenBy)}; read by ${list(facts?.readBy)}`;
+function renderFlowFactsFragment(facts: NodeFlowFacts | undefined, outsideWriters: readonly string[] = []): string {
+  const list = (arr: readonly string[] | undefined): string => (arr && arr.length > 0 ? arr.join(', ') : '(none)');
+  const more = outsideWriters.length - FLOW_FACTS_OUTSIDE_WRITER_CAP;
+  const outside = outsideWriters.length > 0
+    ? `(outside scope: ${outsideWriters.slice(0, FLOW_FACTS_OUTSIDE_WRITER_CAP).join(', ')}${more > 0 ? ` +${more} more` : ''})`
+    : '';
+  const writers = [facts?.writtenBy.join(', '), outside].filter(Boolean).join(' ') || '(none)';
+  return `written by ${writers}; read by ${list(facts?.readBy)}`;
 }
 
 /**
@@ -341,6 +351,7 @@ function buildPassthroughFlowFacts(result: SmResult, identifierCaseSensitive = f
   const prunedIds = new Set(result.node_states.filter(s => s.action === 'prune').map(s => lc(s.nodeId)));
   const stateById = new Map(result.node_states.map(s => [lc(s.nodeId), s]));
   const flowFacts = computeNodeFlowFacts(result.edges, identifierCaseSensitive);
+  const outsideWriters = new Map(Object.entries(result.outsideWriters ?? {}).map(([id, ids]) => [lc(id), ids.map(lc)]));
 
   const qualifying = result.fullNodes
     .map(n => ({ id: lc(n.id), type: n.t }))
@@ -352,7 +363,7 @@ function buildPassthroughFlowFacts(result: SmResult, identifierCaseSensitive = f
     const state = stateById.get(n.id);
     const descriptor = [n.type, state?.action].filter(Boolean).join(', ');
     const prefix = descriptor ? ` — ${descriptor}` : '';
-    return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id))}`;
+    return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id), outsideWriters.get(n.id))}`;
   };
   const dispositioned = qualifying.filter(n => stateById.has(n.id));
   const undispositioned = qualifying.filter(n => !stateById.has(n.id));

@@ -3632,10 +3632,17 @@ export class NavigationEngine {
     }
 
     const finalEdges: Array<[string, string, string]> = [];
+    const outsideWriters: Record<string, string[]> = {};
     for (const e of this.model.edges) {
-      if (finalNodeIds.has(e.source) && finalNodeIds.has(e.target)) {
+      if (!finalNodeIds.has(e.target)) continue;
+      if (finalNodeIds.has(e.source)) {
         finalEdges.push([e.source, e.target, edgeApiType(e, this.nodeMap.get(e.source)?.type ?? '')]);
+      } else if (!this.scopeNodeIds.has(e.source)) {
+        (outsideWriters[e.target] ??= []).push(e.source);
       }
+    }
+    for (const [id, writers] of Object.entries(outsideWriters)) {
+      outsideWriters[id] = [...new Set(writers)].sort((a, b) => a.localeCompare(b));
     }
 
     const symmetrizedEdges: Array<[string, string, string]> = [];
@@ -3660,6 +3667,7 @@ export class NavigationEngine {
         return { id: n.id, s: n.schema, n: n.name, t: n.type };
       }),
       edges: finalEdges,
+      ...(Object.keys(outsideWriters).length > 0 ? { outsideWriters } : {}),
       suggested_sections: sections,
       detail_slots: mem.detail_slots.filter(slot => finalNodeIds.has(slot.nodeId)),
       node_states: Array.from(this.nodeStates.values()),

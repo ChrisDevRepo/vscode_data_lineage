@@ -504,6 +504,12 @@ export interface SmResult {
   fullNodes: ResultNode[];
   /** List of edges connecting the nodes in the result set. */
   edges: Array<[string, string, string]>;
+  /**
+   * Node id → sorted, distinct ids of its writers (`from` ends of inbound edges) outside the
+   * approved scope: an excluded schema, type or node, or past the depth border. An in-scope writer
+   * that was pruned or orphaned is not listed. Absent when no kept node has one.
+   */
+  outsideWriters?: Record<string, string[]>;
   /** AI-suggested grouping of nodes into narrative sections. */
   suggested_sections?: Array<{ label: string; node_ids: string[] }>;
   /** High-fidelity analysis artifacts for each visited node. */
