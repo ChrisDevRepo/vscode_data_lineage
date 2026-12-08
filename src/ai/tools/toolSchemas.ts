@@ -984,14 +984,14 @@ const PresentResultHighlightGroupSchema = z.object({ index: HeldIndexSchema, ...
 
 /**
  * One `present_result` section: null `node_ids` and `""` text keep the held or committed value
- * under its label (or at its `index`), so a repair never retypes a body the model cannot see.
- * Whether a value is there to keep is checked by the handler's refinement.
+ * under its label (or at its `index`), so a repair never retypes a body the model cannot see; a
+ * failed text is not kept. Whether a value is there to keep is checked by the handler's refinement.
  */
 const PresentResultSectionItemSchema = z.object({
   index: HeldIndexSchema,
   label: PresentResultSectionSchema.shape.label,
   node_ids: z.array(NodeIdSchema).nullable().describe(`${SECTION_NODE_IDS_DESCRIPTION} null keeps held.`),
-  text: SectionBodySchema.trim().describe('Section body; "" keeps held.'),
+  text: SectionBodySchema.trim().describe('Section body; an empty string keeps held unless it failed.'),
 }, {
   error: (issue) => issue.code === 'unrecognized_keys'
     ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
@@ -999,7 +999,7 @@ const PresentResultSectionItemSchema = z.object({
 }).strict();
 
 const PRESENT_RESULT_SECTIONS_DESCRIPTION =
-  'At least one section, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one; unnamed sections are kept. Drop one in `remove_sections`.';
+  'At least one section, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one; unnamed sections are kept; after a failed label or text, an unindexed list replaces the held ones. Drop one in `remove_sections`.';
 
 const PresentResultSummarySchema = z.string().trim().min(1, 'summary is required — one-line graph purpose (~120 chars)');
 const PRESENT_RESULT_SUMMARY_DESCRIPTION = 'One-line summary shown with the generated view.';
@@ -1008,24 +1008,24 @@ const LAYOUT_DIRECTION_DESCRIPTION = 'Graph layout: left-to-right or top-to-bott
 
 /**
  * `lineage_present_result` input of the completed stage, served unchanged on a fresh call and on a
- * held retry: every field is required, an optional one as null or its empty form (`[]`, or `""` for
- * a required text the held draft may keep). The bounds a held value satisfies (`name`, `summary`,
- * non-empty lists, section text) are the handler's refinement, which knows what is held.
+ * held retry: every field is required, and its empty form (null, `""` or `[]`) keeps the held
+ * value, else means none. The bounds a held value satisfies (`name`, `summary`, non-empty lists,
+ * section text) are the handler's refinement, which knows what is held.
  */
 export const PresentResultModelSchema = z.object({
-  name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().describe('Short view name, ~60 chars; "" keeps held.'),
-  summary: z.string().trim().describe('One-line view summary; "" keeps held.'),
-  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).describe(`Report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters; "" for none.`),
-  intro: SectionBodySchema.describe('Report introduction; "" for none.'),
-  closing: SectionBodySchema.describe('Closing synthesis; "" for none.'),
-  prune_node_ids: z.array(NodeIdSchema).describe('Node ids to remove from the graph; [] for none.'),
-  add_node_ids: z.array(NodeIdSchema).describe('Node ids to add to the graph; [] for none.'),
+  name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().describe('Short view name, ~60 chars; an empty string keeps held.'),
+  summary: z.string().trim().describe('One-line view summary; an empty string keeps held.'),
+  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).describe(`Report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters; an empty string keeps held, else none.`),
+  intro: SectionBodySchema.describe('Report introduction; an empty string keeps held, else none.'),
+  closing: SectionBodySchema.describe('Closing synthesis; an empty string keeps held, else none.'),
+  prune_node_ids: z.array(NodeIdSchema).describe('Node ids to remove from the graph; [] keeps held, else none.'),
+  add_node_ids: z.array(NodeIdSchema).describe('Node ids to add to the graph; [] keeps held, else none.'),
   layout_direction: LayoutDirectionSchema.nullable().describe(LAYOUT_DIRECTION_DESCRIPTION),
   highlight_groups: z.array(PresentResultHighlightGroupSchema).describe(
     'At least 1 group; a zero-trace or single-node result colors its origin node "target".'
   ),
   sections: z.array(PresentResultSectionItemSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))).describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
-  remove_sections: z.array(SectionLabelSchema).describe('Labels of the sections to drop; [] for none.'),
+  remove_sections: z.array(SectionLabelSchema).describe('Labels of the sections to drop; [] keeps held, else none.'),
   notes: notesList(NoteSchema).describe('Below-node captions, one per node.'),
 }).strict();
 

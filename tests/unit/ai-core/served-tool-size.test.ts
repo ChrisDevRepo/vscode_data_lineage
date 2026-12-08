@@ -39,8 +39,8 @@ describe('served tool list per stage', () => {
     ['discovery without the preview tool', () => servedTokens({ kind: 'discover', preview: false }), 1472, false],
     ['entry, fresh proposal', () => servedTokens({ kind: 'sm_entry' }, start(StartExplorationFreshProviderInputSchema)), 1322, true],
     ['entry, refine', () => servedTokens({ kind: 'sm_entry' }, start(StartExplorationRefineProviderInputSchema)), 1376, true],
-    ['synthesis', () => servedTokens({ kind: 'synthesis' }, served('lineage_present_result', presentResultSchemaForPhase('synthesis'))), 690, false],
-    ['completed', () => servedTokens({ kind: 'completed' }, start(StartExplorationHandoffProviderInputSchema)), 2342, false],
+    ['synthesis', () => servedTokens({ kind: 'synthesis' }, served('lineage_present_result', presentResultSchemaForPhase('synthesis'))), 727, false],
+    ['completed', () => servedTokens({ kind: 'completed' }, start(StartExplorationHandoffProviderInputSchema)), 2385, false],
   ])('%s serves at most its baseline tokens', (_name, tokens, base, mustShrink) => {
     const size = tokens();
     expect(size).toBeLessThanOrEqual(base);

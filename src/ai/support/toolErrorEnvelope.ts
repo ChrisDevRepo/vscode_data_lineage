@@ -2055,7 +2055,8 @@ export const NOTHING_HELD = 'Nothing is held';
 /**
  * The resend rule by JSON Pointer, from the held state only. With nothing held the full call is
  * resent with the owed fields ({@link owedFields}), this call's failed ones first; otherwise the
- * owed fields are required and the held ones may be omitted or resent. A failed list without a
+ * owed fields are required and the held ones are named as kept by their empty form (every field
+ * is served required, so none is left out). A failed list without a
  * keyed resend rule is resent whole. Held entries a repair replaces by `index` are one line before
  * the rule: a highlight group has no empty form that keeps its color and node ids.
  */
@@ -2071,7 +2072,7 @@ function resendRule(failed: readonly string[], held: readonly string[], heldDraf
   const kept = [...new Set(held)].filter(pointer => !failed.includes(pointer) && !required.includes(pointer));
   const clauses = [
     ...(required.length > 0 ? [`required fields: ${required.join(', ')}`] : []),
-    ...(kept.length > 0 ? [`held fields may be omitted or resent: ${kept.join(', ')}`] : []),
+    ...(kept.length > 0 ? [`an empty string, [] or null keeps a held field: ${kept.join(', ')}`] : []),
     ...(wholeList ? [wholeList] : []),
   ].join('; ');
   const replace = entries.length > 0 ? [`Replace ${entries.join(', ')}: send each with its index and its other fields as first sent.`] : [];

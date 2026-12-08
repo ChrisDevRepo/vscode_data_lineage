@@ -179,6 +179,7 @@ describe("tool-error-envelope", () => {
       ids: z.array(z.string()).min(1),
       sections: z.array(z.string()).refine(list => list.length > 0, 'at least one'),
       note: z.string().nullable(),
+      label: z.string(),
     }).strict();
     const render = (failedPath: string, held: string[] = []) => renderRejection(
       makeRejection({ code: 'validation', issuePaths: [failedPath], held }),
@@ -194,8 +195,9 @@ describe("tool-error-envelope", () => {
       expect(render('depth')).toContain('Nothing is held: resend the full call with /depth, /origin, /ids, /sections.');
     });
 
+    // Every field is served required, so a held field is kept by its empty form.
     it('held: the required clause lists the same fields', () => {
-      expect(render('mission', ['/note'])).toContain('Required fields: /mission, /origin, /ids, /sections; held fields may be omitted or resent: /note.');
+      expect(render('mission', ['/note', '/tags', '/label'])).toContain('Required fields: /mission, /origin, /ids, /sections; an empty string, [] or null keeps a held field: /note, /tags, /label.');
     });
   });
 });
