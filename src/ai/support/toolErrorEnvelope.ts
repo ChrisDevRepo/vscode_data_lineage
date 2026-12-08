@@ -1746,7 +1746,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       if (text && prose.length > 0) {
         return `Move the content of ${pointer} to ${prose.join(' or ')}.`;
       }
-      return takesOnly(segments.slice(0, -1));
+      return takesOnly(key === undefined ? segments : segments.slice(0, -1));
     }
     case 'never':
       return takesOnly(segments.slice(0, -1));
