@@ -42,7 +42,6 @@ const TurnEventSchema = z.discriminatedUnion('type', [
     summary: z.string(),
     /** The held proposal's full plan as markdown, behind a disclosure; `objects` counts nodes. */
     fullPlan: z.object({ markdown: z.string(), objects: z.number() }).optional(),
-    classes: z.array(z.string()).readonly().optional(),
   }),
   z.object({ type: z.literal('error'), message: z.string(), recoverable: z.boolean().optional() }),
   z.object({

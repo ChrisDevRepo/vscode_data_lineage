@@ -563,7 +563,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       }
       deps.logger?.debug(`[AI] [Gate] ${trigger.action} turn claims held proposal — revision=${held.revision}`);
       return trigger.action === 'approve'
-        ? { ctx, messages, gate: held.gate, gateDecision: { kind: 'approve', classes: held.gate.classes }, phase: 'gate_approve' }
+        ? { ctx, messages, gate: held.gate, gateDecision: { kind: 'approve' }, phase: 'gate_approve' }
         : { ctx, messages, gate: held.gate, gateDecision: { kind: 'cancel' }, phase: 'gate_cancel' };
     }
 
@@ -594,7 +594,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
           ctx,
           messages,
           gate: held.gate,
-          gateDecision: { kind: 'approve', classes: held.gate.classes },
+          gateDecision: { kind: 'approve' },
           phase: 'gate_approve',
         };
       }

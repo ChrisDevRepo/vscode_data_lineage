@@ -252,7 +252,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     // A Change that left no card was the round's last answer: nothing is left to resume.
     if (answered.decision) return;
     resume(gateId, round.kind === 'approve'
-      ? { kind: 'approve', classes: [] }
+      ? { kind: 'approve' }
       : round.kind === 'refine' ? { kind: 'refine', refine: { instruction: round.instruction } } : { kind: 'cancel' });
   }
 

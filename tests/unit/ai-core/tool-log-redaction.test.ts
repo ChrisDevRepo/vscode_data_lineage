@@ -55,7 +55,7 @@ describe('tool handler info-log redaction', () => {
       sections: [{ index: null, label: 'Origin', node_ids: ['dbo.O'], text: 'The origin view.' }],
       highlight_groups: [{ index: null, label: 'Origin', color: 'target', node_ids: ['dbo.O'] }],
     }, services);
-    expect(result).toMatchObject({ success: true });
+    expect(result).toEqual({});
     const info = lines.info.join('\n');
     expect(info).toContain('nodes=1');
     expect(info).toContain('sections=1');

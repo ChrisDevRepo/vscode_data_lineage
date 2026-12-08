@@ -1,8 +1,8 @@
 /**
- * Per-hop working memory for the navigation engine. Stores per-node analysis (`DetailSlot`) and
- * emits a {@link WorkingMemory} snapshot each hop: the user question, a sliding window of recent
- * node summaries and progress metrics. The full detail archive stays internal until synthesis to
- * prevent context bloat.
+ * Per-hop working memory for the navigation engine. Stores per-node analysis (`DetailSlot`), the
+ * user question, the mission brief and the recent-rejection ring, and serves the prompt builders a
+ * sliding window of recent node summaries (`getShortTermMemory`). The full detail archive stays
+ * internal until synthesis to prevent context bloat.
  */
 
 import type { LineageNode } from '../../engine/types';
@@ -76,40 +76,6 @@ export interface DetailSlot {
 }
 
 
-/**
- * Snapshot of the memory state delivered to the model at every navigation hop: the user question
- * verbatim plus a sliding window of prior findings in `short_term_memory`.
- */
-export interface WorkingMemory {
-  /** The user's original question, echoed verbatim every hop. */
-  user_question: string;
-  checklist: {
-    /** Current hop index (1-based). */
-    current_hop: number;
-    /** Number of nodes with a stored `DetailSlot`. */
-    noted: number;
-    /** Total number of nodes in the exploration scope. */
-    total: number;
-    /** Nodes still awaiting analysis (= `total - noted`). */
-    open: number;
-    /** Coverage percentage across `total`. */
-    coveragePct: number;
-    /**
-     * Monotonic hop counter shown to the AI as its budget signal; counts up so the model does not
-     * anchor on it.
-     */
-    rounds_used: number;
-    /** Cumulative count of soft/silent-mode scope expansions. */
-    scope_growth: number;
-  };
-
-  /** Recent engine notices and fault lines, so the AI does not repeat a refused route or fault. */
-  recent_rejections: RecentRejection[];
-  /** Session allowlist schemas: the user filter, grown when an expansion gate is confirmed. */
-  active_schemas: string[];
-}
-
-
 /** Frozen `AiMemoryManager` snapshot from `toJSON()`, embedded in `SmState.memory`. */
 export type MemoryStateSnapshot = SmState['memory'];
 
@@ -159,7 +125,7 @@ export class AiMemoryManager {
     if (kind.length > (line ? MAX_RECENT_FAULT_LINES : MAX_RECENT_NOTICES)) this.recentRejections.splice(this.recentRejections.indexOf(kind[0]), 1);
   }
 
-  /** Records the user's original question, echoed verbatim in every working-memory snapshot. */
+  /** Records the user's original question, kept verbatim for the prompt builders and synthesis. */
   public setUserQuestion(q: string): void {
     this.userQuestion = q;
   }
@@ -216,41 +182,6 @@ export class AiMemoryManager {
       summary,
       reason_for_visit: meta?.reason_for_visit,
     });
-  }
-
-  /**
-   * Produces the working-memory snapshot delivered to the model this hop.
-   *
-   * @param hopCount - Hop index (1-based) supplied by the engine.
-   * @param extras - Additional progress metrics.
-   */
-  public getWorkingMemory(
-    hopCount: number,
-    scopeSize: number,
-    extras: {
-      rounds_used: number;
-      scope_growth: number;
-      active_schemas: string[];
-    } = { rounds_used: hopCount, scope_growth: 0, active_schemas: [] },
-  ): WorkingMemory {
-    const noted = this.detailSlots.size;
-    const coveragePct = scopeSize > 0 ? Math.round((noted / scopeSize) * 100) : 0;
-
-    const memory: WorkingMemory = {
-      user_question: this.userQuestion,
-      checklist: {
-        current_hop: hopCount,
-        noted,
-        total: scopeSize,
-        open: Math.max(0, scopeSize - noted),
-        coveragePct,
-        rounds_used: extras.rounds_used,
-        scope_growth: extras.scope_growth,
-      },
-      recent_rejections: this.recentRejections.slice(),
-      active_schemas: extras.active_schemas.slice(),
-    };
-    return memory;
   }
 
   /** Returns the full detail archive for synthesis, in insertion order. */
@@ -333,9 +264,7 @@ export class AiMemoryManager {
   }
 
   /**
-   * Returns the recent-rejection ring ({@link recordRejection}) for the active worker
-   * prompt. Same ring as `getWorkingMemory().recent_rejections`; exposed separately because the
-   * host worker is handed `peekHopContext`, which omits `working_memory`.
+   * Returns the recent-rejection ring ({@link recordRejection}) for the active worker prompt.
    */
   public getRecentRejections(): RecentRejection[] {
     return this.recentRejections.slice();

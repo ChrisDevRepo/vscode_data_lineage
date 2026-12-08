@@ -493,7 +493,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
   let resolvedNodeIds: string[] = [...resultGraph.nodeIds];
   let resolvedEdges: [string, string, string][] = [...resultGraph.edges];
-  const graphSource = resultGraph.source;
   const modelNodeMap = getModelNodeMap(model);
   // A completed-phase graph edit changes the rendered view, so its ids and edges commit with
   // it.
@@ -989,7 +988,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
   s.logger.debug(`AI view name="${trunc(validation.name, 60)}"`);
   s.logger.info(`AI view displayed — nodes=${validation.node_ids.length} sections=${presentInput.sections?.length ?? 0} highlights=${validation.highlight_groups.length} badges=${validation.badges.length} classification=${sess.classification ?? '(none)'} attempts=${sess.presentResultAttemptCountThisTurn}`);
-  return s.logAndReturn('lineage_present_result', { success: true, view_name: validation.name, node_count: validation.node_ids.length, graph_source: graphSource }, rawInput);
+  return s.logAndReturn('lineage_present_result', {}, rawInput);
 }
 
 /**

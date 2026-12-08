@@ -37,10 +37,8 @@ import { submitFindingsSchemaForMode } from '../tools/toolSchemas';
 function buildWorkerHopMessage(hop: HopContext | null, focusId: string): string {
   let escapedBody: string;
   if (hop) {
-    const hopForJson = { ...hop };
-    delete hopForJson.current_task;
-    const { neighbors } = hopForJson;
-    escapedBody = escapeDelimitedJson(neighbors?.length ? { ...hopForJson, neighbors: [] } : hopForJson, 2);
+    const { neighbors } = hop;
+    escapedBody = escapeDelimitedJson(neighbors?.length ? { ...hop, neighbors: [] } : hop, 2);
     if (neighbors?.length) {
       // One compact line per neighbor inside the pretty array: same keys and values, fewer
       // whitespace tokens.

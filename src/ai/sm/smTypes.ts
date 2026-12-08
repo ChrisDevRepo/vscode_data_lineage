@@ -176,10 +176,6 @@ export interface HopContext {
   caller_requested_outputs?: ScalarReturnTarget[];
   /** List of immediate neighbors available for further exploration. */
   neighbors?: HopNeighbor[];
-  /** The specific sub-goal guiding this hop. */
-  current_task?: string;
-  /** Implementation-specific state carried across hops. */
-  working_memory?: unknown;
   /**
    * Canonical mission statement — AI-composed at discovery, delivered verbatim every hop.
    * Survives sliding-memory wipes. Anchors verdicts and respects NL filters the user expressed.
@@ -306,12 +302,6 @@ export type SubmitResult =
        * only.
        */
       route_outcomes?: RouteOutcome[];
-      /**
-       * CT tracked columns this hop's `column_flow` left unaccounted, by name — plain data, never a
-       * rejection. Whether a chain starts, ends, or stays incomplete at a hop is the model's
-       * decision. Absent when every active column was accounted for, or in BB.
-       */
-      unaccounted_columns?: string[];
     }
   | ToolRejection;
 
@@ -508,16 +498,6 @@ export interface SmResult {
   columnAspect: ColumnAspect | null;
 }
 
-
-/** The border the user approved at session start — locked for the rest of the SM session. */
-export interface ApprovedBorder {
-  /** Lower-cased schemas in scope. */
-  schemas: string[];
-  /**
-   * Effective depth ceiling with mode headroom and session extensions; null without a depth budget.
-   */
-  depth_cap: number | null;
-}
 
 /**
  * AI-owned depth verdict, consumed by `NavigationEngine.init()`. The engine never parses prose

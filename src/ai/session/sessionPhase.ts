@@ -13,8 +13,6 @@ import { z } from 'zod';
  */
 export const PendingGateSchema = z.object({
   gate: z.literal('confirm_sm_start'),
-  classes: z.array(z.string()),
-  nodeIds: z.array(z.string()),
   detail: z.string(),
   /** Revision of the exact exploration proposal shown to the user. */
   proposalRevision: z.number().int().positive().optional(),

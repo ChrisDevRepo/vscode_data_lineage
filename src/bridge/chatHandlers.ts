@@ -128,7 +128,7 @@ export interface ChatHostDeps {
 interface ActiveTurn {
   readonly turnId: string;
   readonly abort: AbortController;
-  pendingGate?: { readonly gateId: string; readonly classes: readonly string[] };
+  pendingGateId?: string;
   pendingText: string;
   flushTimer?: ReturnType<typeof setTimeout>;
   finish(): void;
@@ -240,14 +240,13 @@ export class ChatController {
 
   private decideGate(msg: Extract<ChatToExtensionMsg, { type: 'chat.gate' }>): void {
     const turn = this.turn;
-    const pending = turn?.pendingGate;
-    if (turn?.turnId !== msg.turnId || pending?.gateId !== msg.gateId) {
+    if (turn?.turnId !== msg.turnId || turn.pendingGateId !== msg.gateId) {
       this.deps.logger.debug(`[Chat] gate decision rejected — turn=${msg.turnId} gate=${msg.gateId} is not pending`);
       return;
     }
-    turn.pendingGate = undefined;
+    turn.pendingGateId = undefined;
     const decision = msg.decision === 'approve'
-      ? { kind: 'approve' as const, classes: [...pending.classes] }
+      ? { kind: 'approve' as const }
       : msg.decision === 'refine'
         ? { kind: 'refine' as const, refine: { instruction: msg.text } }
         : { kind: 'cancel' as const };
@@ -367,7 +366,7 @@ export class ChatController {
     }
     this.flushText(turn);
     if (event.type === 'gate') {
-      turn.pendingGate = { gateId: event.gateId, classes: event.classes ?? [] };
+      turn.pendingGateId = event.gateId;
       const session = this.deps.getSession();
       // A finished analysis is replaced when the user approves a new one.
       const replacesAnalysis = session.resultGraph != null;
@@ -388,7 +387,7 @@ export class ChatController {
       });
       return;
     }
-    if (event.type === 'terminal') turn.pendingGate = undefined;
+    if (event.type === 'terminal') turn.pendingGateId = undefined;
     this.post({ type: 'chat.event', turnId: turn.turnId, event });
   }
 

@@ -4,8 +4,8 @@
  * `ColumnTracer.validateColumnFlow` accepts `out_col` under, so a value one guard admits is never
  * reported unaccounted here. An unaccounted tracked column is never a rejection: the engine only
  * verifies that a recorded column_flow link joins two real columns, and where a chain starts or
- * ends and whether the columns are complete is the AI's decision. The unaccounted set is returned
- * to the model as data (`unaccounted_columns` on the hop acknowledgement), never enforced.
+ * ends and whether the columns are complete is the AI's decision. The unaccounted set is only a
+ * logged diagnostic, never enforced.
  */
 
 import { normalizeColName } from '../../utils/sql';

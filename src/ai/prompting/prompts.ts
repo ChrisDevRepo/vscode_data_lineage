@@ -652,10 +652,9 @@ export function buildRecentRejectionsBlock(
 
 /**
  * Renders the `<short_term_memory>` block (selected neighbor summaries) plus, when present, a
- * `<recent_rejections>` block (the engine's rejection ring) for SM active hops. The worker is
- * handed `peekHopContext`, which omits `working_memory`, so this block of the per-hop worker
- * message is the only channel carrying the rejection ring, which lets it self-correct from prior
- * rejected hops.
+ * `<recent_rejections>` block (the engine's rejection ring) for SM active hops. This block of the
+ * per-hop worker message is the only channel carrying the rejection ring, which lets the worker
+ * self-correct from prior rejected hops.
  *
  * @param recentRejections - The ring's engine notices and fault lines, then the hop's own fault
  *   lines (no `atHop`); empty renders no block. A line leads with the node id only when its reason

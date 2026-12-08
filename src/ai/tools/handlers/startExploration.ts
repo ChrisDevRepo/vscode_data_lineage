@@ -211,7 +211,6 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   s.logger.debug(`[AI] [Proposal] revision=${proposalRevision} origin=${sanitizeForLog(refineOrigin)} direction=${refineDirection} depth=${sanitizeForLog(JSON.stringify(depthIntent))}`);
 
   if (sess.phase.kind === 'idle' || sess.phase.kind === 'completed' || isRefining) {
-    const classes = ['sliding_memory'];
     const baseDetail = renderScopeSummaryMd(summary, proposalRevision, classification);
     let discoverySummary: string | undefined;
     if (sess.lastDiscoveryQuestion && sess.lastDiscoveryAnswer && s.textModel) {
@@ -237,8 +236,6 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
 
     const gate = PendingGateSchema.parse({
       gate: 'confirm_sm_start',
-      classes,
-      nodeIds: [],
       detail,
       proposalRevision,
     });

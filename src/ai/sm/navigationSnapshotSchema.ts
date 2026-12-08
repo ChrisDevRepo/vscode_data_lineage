@@ -196,7 +196,6 @@ const EngineInternalsSchema = z.object({
   passNodeIds: z.array(NonEmptyString),
   currentFocusQuestion: z.string().nullable(),
   currentFocusTaskIds: z.array(NonEmptyString),
-  lastCurrentTask: z.string(),
   discoverySummary: z.string().nullable(),
   archiveChars: NonNegativeInt,
   lastHopDetailChars: NonNegativeInt,

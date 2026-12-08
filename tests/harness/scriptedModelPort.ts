@@ -182,7 +182,7 @@ export interface ScriptedTool {
   readonly thrown?: unknown;
 }
 
-const GATE: PendingGate = { gate: 'confirm_sm_start', classes: [], nodeIds: [], detail: 'review revision 1', proposalRevision: 1 };
+const GATE: PendingGate = { gate: 'confirm_sm_start', detail: 'review revision 1', proposalRevision: 1 };
 
 /**
  * A `lineage_start_exploration` result pausing at the consent gate of revision 1, as the tool

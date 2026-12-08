@@ -5,7 +5,6 @@ import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeig
 
 import type Graph from 'graphology';
 import { z, type ZodType } from 'zod';
-import { bidirectional } from 'graphology-shortest-path/unweighted';
 import { bfsFromNode } from 'graphology-traversal';
 import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
 import type { ColumnStore } from '../../engine/columnStore';
@@ -19,13 +18,13 @@ import { edgeApiType, presentColumnCompact } from '../support/aiPresenter';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type LogFn, type RemovalAnalysis } from '../../engine/graphGuards';
 import { trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
 import { compileExclusionMatcher, normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
-import { AiMemoryManager, type DetailSlot, type WorkingMemory } from '../session/memoryManager';
+import { AiMemoryManager, type DetailSlot } from '../session/memoryManager';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { RepairDraftStore } from '../support/repairDraftStore';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { isRecord } from '../../utils/isRecord';
 import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
-import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
+import type { ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
 import { allowsMissingColumnMetadata, ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
@@ -63,32 +62,6 @@ export interface HopNeighborDisclosure extends HopNeighbor {
   out_of_direction?: boolean;
   /** A queued, visited, removed or protected target cannot be neighbor-pruned. */
   can_prune: boolean;
-}
-
-/** Base working memory plus the traversal map (visited/current/agenda) that grounds AI routing. */
-interface NavigationWorkingMemory extends WorkingMemory {
-  /** The current topological state of the exploration. */
-  topological_map: {
-    /** A human-readable path string showing the traversal (e.g., "Origin -\> ... -\> Focus"). */
-    navigation_path: string;
-    /** The node ID currently under investigation. */
-    current_focus: string;
-  };
-  /** Active depth budget at session start (omitted when unbounded). */
-  depth_budget?: number;
-  /**
-   * Checkpoint projection of the enforcement mode: `strict` if any side has a finite depth, else
-   * `silent`.
-   */
-  depth_enforcement?: 'strict' | 'silent';
-  /** Initial reviewed seed depth retained for diagnostics; never a route ceiling. */
-  depth_cap?: number | null;
-  /** Per-node explicit AI expansions beyond the initial seed. */
-  budget_expansions?: Array<{ nodeId: string; depth: number; atHop: number }>;
-  /** Border the user approved at session start — present in SM mode only. */
-  approved_border?: ApprovedBorder;
-  /** Column-trace aspect, present when the session has `targetColumns`. */
-  column_aspect?: ColumnAspect;
 }
 
 /**
@@ -194,8 +167,6 @@ interface ValidatedHop {
   stagedColumnEdges: ColumnEdge[];
   stagedCtNodeStates: Array<{ nodeId: string; action: SmNodeAction; source: SmNodeStateSource; reason: SmNodeStateReason; meta: { columns?: string[]; viaNodeId?: string; atHop?: number } }>;
   stagedColumnFlowEntries: number;
-  /** CT tracked columns this hop's column_flow left unaccounted; informational, not a rejection. */
-  unaccountedColumns: string[];
 }
 
 /**
@@ -465,11 +436,6 @@ export class NavigationEngine {
   public publishMemoryTo(target: AiMemoryManager): void {
     target.restoreFromJSON(this.memory.toJSON());
     this.memory = target;
-  }
-
-  /** Enforced depth ceiling published as `approved_border.depth_cap`; `null` while growable. */
-  protected computeDepthCap(): number | null {
-    return this.depthEnforcement === 'strict' ? this.depthBudget : null;
   }
 
   /**
@@ -1715,9 +1681,6 @@ export class NavigationEngine {
     this._discoverySummary = trimmed.length > 0 ? trimmed : null;
   }
 
-  /** Stores the current-task question at the moment a hop context is delivered. */
-  private _lastCurrentTask = '';
-
   /** Sets up the navigation map to prepare for traversal. */
   public init(params: NavigationInitParams): { ok: true; scopeSize: number; agendaSize: number; scopeSchemas: string[] } | ToolRejection {
     const depthIntent: DepthIntent = params.depthIntent;
@@ -1803,7 +1766,6 @@ export class NavigationEngine {
     this.currentFocusNodeId = null;
     this.currentFocusQuestion = null;
     this.currentFocusTaskIds = [];
-    this._lastCurrentTask = '';
     this._pendingLineageQuestions = [];
     this.nodeStates.clear();
     this.heldFindingDraft.clear();
@@ -2075,51 +2037,8 @@ export class NavigationEngine {
     }
     this._pendingLineageQuestions = entry.lineageQuestions ? [...entry.lineageQuestions] : [];
 
-    const node = this.nodeMap.get(entry.nodeId)!;
-
-    const focusNode = buildHopFocusNode(
-      node, this.nodeMap, buildUnrelatedMap(this.model), this.store ?? undefined, 'bb_ddl', this.identifierCaseSensitive,
-    );
-
-    const path = bidirectional(this.graph, this.originNodeId!, entry.nodeId);
-    const navPath = path ? (path).map(id => this.nodeMap.get(id)?.name || id).join(' → ') : 'Direct';
-
-    const workingMemory = this.memory.getWorkingMemory(this.hopCount, this.scopeNodeIds.size, {
-      rounds_used: this.hopCount,
-      scope_growth: this.budgetExpansions.length,
-      active_schemas: Array.from(this.sessionAllowedSchemas),
-    }) as NavigationWorkingMemory;
-    workingMemory.topological_map = {
-      navigation_path: navPath,
-      current_focus: entry.nodeId,
-    };
-
-    if (this.depthBudget !== null) {
-      workingMemory.depth_budget = this.depthBudget;
-      workingMemory.depth_enforcement = this.depthEnforcement;
-      workingMemory.depth_cap = this.computeDepthCap();
-      if (this.budgetExpansions.length > 0) {
-        workingMemory.budget_expansions = this.budgetExpansions.slice();
-      }
-    }
-
-    workingMemory.approved_border = {
-      schemas: Array.from(this.sessionAllowedSchemas).filter(schema => !this.excludedSchemas.has(this.identifierKey(schema))).sort(),
-      depth_cap: this.computeDepthCap(),
-    };
-    if (this.tracer) {
-      workingMemory.column_aspect = this.tracer.state;
-    }
-
-    this._lastCurrentTask = this.currentFocusQuestion ?? '';
     this._status = 'awaiting_findings';
-    return {
-      hop: this.hopCount,
-      focus_node: focusNode,
-      ...this.scalarReturnContext(),
-      neighbors: this.buildNeighborList(entry.nodeId),
-      working_memory: workingMemory,
-    };
+    return { hop: this.hopCount, focus_node: { id: entry.nodeId } };
   }
 
   /**
@@ -2177,7 +2096,6 @@ export class NavigationEngine {
       focus_node: focusNode,
       ...this.scalarReturnContext(),
       neighbors: this.buildNeighborList(focusId),
-      current_task: this.currentFocusQuestion ?? this._lastCurrentTask ?? undefined,
     };
   }
 
@@ -2430,10 +2348,9 @@ export class NavigationEngine {
         }
       }
 
-      let unaccountedColumns: string[] = [];
       if (this.tracer) {
         const submittedFlow = finding.column_flow ?? [];
-        unaccountedColumns = submittedFlow.length === 0 && focusId !== this.originNodeId && this.currentReturnTargets().length === 0
+        const unaccountedColumns = submittedFlow.length === 0 && focusId !== this.originNodeId && this.currentReturnTargets().length === 0
           ? [] : this.tracer.unaccountedActiveColumns(submittedFlow, traceDirection);
         if (unaccountedColumns.length > 0) {
           this.log('debug', `[Admit] guard=ct_completeness phase=active focus=${focusId} reason=unaccounted columns=[${unaccountedColumns.join(', ')}] — left to the model, not rejected`);
@@ -2459,7 +2376,7 @@ export class NavigationEngine {
       return this.applyValidatedHop({
         focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
         carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
-        stagedColumnFlowEntries, unaccountedColumns,
+        stagedColumnFlowEntries,
       });
     } catch (err: unknown) {
       this.log('error', '[Engine] Exception in submitFindings', err);
@@ -2510,7 +2427,7 @@ export class NavigationEngine {
     const {
       focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
       carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
-      stagedColumnFlowEntries, unaccountedColumns,
+      stagedColumnFlowEntries,
     } = staged;
     let lineageQuestionsByNode: Map<string, string[]> | undefined;
     this.lastRoutedNew = 0;
@@ -2636,9 +2553,8 @@ export class NavigationEngine {
     this._status = 'exploring';
     this.heldFindingDraft.clear();
     const outcomes = routeOutcomes.length > 0 ? { route_outcomes: routeOutcomes } : {};
-    const columnStatus = unaccountedColumns.length > 0 ? { unaccounted_columns: unaccountedColumns } : {};
 
-    return { ok: true, ...outcomes, ...columnStatus };
+    return { ok: true, ...outcomes };
   }
 
   /**
@@ -3623,7 +3539,6 @@ export class NavigationEngine {
       passNodeIds: Array.from(this.passNodeIds),
       currentFocusQuestion: this.currentFocusQuestion,
       currentFocusTaskIds: [...this.currentFocusTaskIds],
-      lastCurrentTask: this._lastCurrentTask,
       discoverySummary: this._discoverySummary,
       archiveChars: this.archiveChars,
       lastHopDetailChars: this.lastHopDetailChars,

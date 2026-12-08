@@ -238,7 +238,6 @@ export class AgentRuntime {
         gateId,
         gate: gate.gate,
         summary: gate.detail,
-        classes: gate.classes,
       });
     });
   }

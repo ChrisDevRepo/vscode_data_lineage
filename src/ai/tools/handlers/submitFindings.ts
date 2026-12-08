@@ -8,7 +8,6 @@ import { NavigationEngine } from '../../sm/smBase';
 import { buildRouteValidationRejection } from '../../sm/smRouteValidation';
 import { sanitizeForLog } from '../../../utils/log';
 import { toHopFinding, heldSubmissionFields, missingOutColChecks, type FlatSubmitFindings } from '../../tools/toolSchemas';
-import { buildSmCompletionEnvelope } from '../../prompting/smPrompts';
 import { combineToolRejections, makeRejection, rejectionFromZodError, type ToolRejection } from '../../support/toolErrorEnvelope';
 import type { InvalidGeneratedToolCall } from '../../model/modelPort';
 import { normalizeSubmitFindingsInput } from '../../support/inputNormalization';
@@ -101,8 +100,8 @@ export function rejectSubmitFindingsNotation(
 }
 
 /**
- * Validates and submits findings for the current exploration focus; returns the accepted-hop
- * result, completion envelope or structured rejection.
+ * Validates and submits findings for the current exploration focus; returns an empty result when
+ * accepted (the step ends there) or a structured rejection.
  *
  * @param servedSchema - The schema the model was served for this call (the plan's live resolver);
  *   the input is parsed against it (its output is the flat {@link FlatSubmitFindings} shape) and a
@@ -124,7 +123,6 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
   const parsed = servedSchema.safeParse(normalizedInput);
   if (!parsed.success) return s.logAndReturn('lineage_submit_findings', rejectSubmission(normalizedInput, parsed, servedSchema, engine).rejection, input);
   const finding = toHopFinding(parsed.data as FlatSubmitFindings);
-  const acceptedFocus = engine.currentFocus;
 
   const result = engine.submitFindings(finding);
   if ('code' in result) {
@@ -148,24 +146,7 @@ export function executeSubmitFindings(input: unknown, s: ToolServices, servedSch
     `tally=R${diag.tally.analyze}/P${diag.tally.passthrough}/I${diag.tally.prune} expansions=${diag.scopeExpansions} allowed_schemas=${diag.allowedSchemaCount}${ctSuffix}`
   );
 
-  const nextHop = engine.getHopContext();
-  if (nextHop.done) {
-    const finalResult = engine.getResult();
-    sess.storeSmResult(finalResult);
-    if (!sess.classification) throw new Error('classification missing at synthesis handoff — start_exploration contract violated');
-    const envelope = buildSmCompletionEnvelope(
-      finalResult,
-      sess.memory.getUserQuestion(),
-      model.identifierCaseSensitive,
-    );
-    return s.logAndReturn('lineage_submit_findings', { ok: true, done: true, ...envelope }, normalizedInput);
-  }
-  return s.logAndReturn('lineage_submit_findings', {
-    ok: true,
-    done: false,
-    accepted_focus: acceptedFocus,
-    hop: nextHop.hop,
-    next_focus: nextHop.focus_node?.id,
-    ...(result.unaccounted_columns ? { unaccounted_columns: result.unaccounted_columns } : {}),
-  }, normalizedInput);
+  // Step-ending: the next stage renders its own hop or envelope; an accepted call returns nothing.
+  if (engine.getHopContext().done) sess.storeSmResult(engine.getResult());
+  return s.logAndReturn('lineage_submit_findings', {}, normalizedInput);
 }

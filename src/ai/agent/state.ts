@@ -45,14 +45,14 @@ export const EntryDetectionSchema = z.object({
  * instruction a same-turn `refine` would have carried.
  */
 export type GateDecision =
-  | { kind: 'approve'; classes: string[] }
+  | { kind: 'approve' }
   | { kind: 'refine'; refine: AiGateRefine }
   | { kind: 'hold' }
   | { kind: 'cancel' };
 
 /** Runtime validation for values supplied through `Command({ resume })`. */
 export const GateDecisionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('approve'), classes: z.array(z.string()) }).strict(),
+  z.object({ kind: z.literal('approve') }).strict(),
   z.object({ kind: z.literal('refine'), refine: AiGateRefineSchema }).strict(),
   z.object({ kind: z.literal('hold') }).strict(),
   z.object({ kind: z.literal('cancel') }).strict(),
