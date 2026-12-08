@@ -8,6 +8,7 @@
  */
 import { bfsFromNode } from 'graphology-traversal';
 import type Graph from 'graphology';
+import { z } from 'zod';
 import {
   type DatabaseModel,
   type LineageNode,
@@ -41,7 +42,7 @@ import {
   type TurnTokenBudget,
 } from '../support/tokenBudget';
 import { countTokens } from '../support/tokenCount';
-import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { makeRejection, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { buildBareGraph, getNodeColumns, getNodeDdl } from '../support/graphUtils';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { getModelNodeMap } from './handlers/toolServices';
@@ -166,9 +167,12 @@ export function getContext(
 }
 
 
+/** The bound of the normalized `lineage_search_objects` query; its fault is the size fault. */
+const SEARCH_QUERY_BOUND = z.object({ query: z.string().max(REGEX_MAX_LENGTH) });
+
 /**
- * The `invalid_regex` rejection of both regex searches; `hint` is the repair of a pattern that does
- * not compile.
+ * The `invalid_regex` rejection of the DDL regex search; `hint` is the repair of a pattern that
+ * does not compile.
  */
 const invalidQuery = (variant: 'too_long' | 'deadline' | 'not_compiled', hint?: string): ToolRejection => makeRejection({
   fault: { code: REJECTION_CODES.invalidRegex, variant, path: ['query'], facts: { limit: REGEX_MAX_LENGTH, ...(hint ? { hint } : {}) }, typed: false },
@@ -239,9 +243,10 @@ export function searchObjects(
   const appliedSchemaFilter: string[] | null = normalizedSchemas && normalizedSchemas.length > 0 ? [...normalizedSchemas] : null;
   const isWildcardAllQuery = (appliedSchemaFilter?.length ?? 0) > 0 && WILDCARD_ALL_TOKENS.has(normalizedQuery.query.trim());
 
-  if (!isWildcardAllQuery && normalizedQuery.query.length > REGEX_MAX_LENGTH) {
-    return invalidQuery('too_long');
-  }
+  // The length is a shape check of the schema's kind, on the normalized name: a bracketed
+  // multi-part reference is longer than the name it searches. A wildcard token is far below it.
+  const bound = SEARCH_QUERY_BOUND.safeParse({ query: normalizedQuery.query });
+  if (!bound.success) return rejectionFromZodError(bound.error, { code: REJECTION_CODES.invalidInput, input: { query: normalizedQuery.query } });
 
   const effectiveQuery = isWildcardAllQuery ? '' : normalizedQuery.query.trim();
   const listAllInSchemas = effectiveQuery.length === 0 && (appliedSchemaFilter?.length ?? 0) > 0;

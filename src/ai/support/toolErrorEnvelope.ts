@@ -42,7 +42,7 @@ interface IssueText extends RowTexts {
   readonly fact?: true | 'checked';
   /**
    * Whether its correction sends content to the answer's prose fields, so feedback 2 names them
-   * ({@link renderFeedbackFacts}).
+   * ({@link feedbackFactParts}).
    */
   readonly prose?: true;
   /**
@@ -94,7 +94,7 @@ const outsideScope = (limit: string) => ({
 
 /**
  * How a repair text points at the answer's prose fields; feedback 2 names them
- * ({@link renderFeedbackFacts}).
+ * ({@link feedbackFactParts}).
  */
 const SECTION_FIELDS = 'the section fields';
 
@@ -205,7 +205,7 @@ export const ISSUES = {
       depth_pair: 'Provide both upstream_depth and downstream_depth.',
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
       angle_once: 'Each capture angle occurs once.',
-      node_id_control: { reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`, hint: 'A node id holds no control characters: send it exactly as served.' },
+      node_id_control: { reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`, hint: 'An id holds no control characters: send it exactly as served.' },
       ids_or_filter: 'ids names objects with target "recall_ids" and is [] with any other target.',
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source.',
@@ -1349,6 +1349,25 @@ function describedBy(served: z.ZodType | undefined, segments: readonly PropertyK
   return own(segments) ?? (typeof segments.at(-1) === 'number' ? own(segments.slice(0, -1)) : undefined);
 }
 
+/** A faulted field with no structure of its own: the node feedback 2 tells the meaning of. */
+interface FieldFact {
+  readonly pointer: string;
+  readonly node: JsonSchemaShape;
+  readonly faults: readonly LevelFault[];
+  readonly inherited: string | undefined;
+}
+
+/**
+ * Feedback 2's facts by kind, in the order they are served: `head` the homes, prose, shapes and
+ * placeless lines (with no fault, the step's terminal and offered tools), `fields` the faulted
+ * fields whose meaning or constraints follow ({@link meaningLines}), `tail` the readers.
+ */
+interface FeedbackFactParts {
+  readonly head: string[];
+  readonly fields: FieldFact[];
+  readonly tail: string[];
+}
+
 /**
  * Feedback 2: the facts feedback 1 lacked, from the served schema alone (never a sent value). An
  * unknown key gets the nearest enclosing object that defines it, the home of prose and the shape of
@@ -1358,22 +1377,18 @@ function describedBy(served: z.ZodType | undefined, segments: readonly PropertyK
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  * @param context - The rejected tool, the tool that ends the step and the tools the step offers.
- * @internal
  */
-export function renderFeedbackFacts(
-  rejection: ToolRejection,
-  schema: (() => z.ZodType | undefined) | undefined,
-  context: FeedbackContext,
-): string[] {
+function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined, context: FeedbackContext): FeedbackFactParts {
   const faults = levelFaults(rejection);
+  const none: FeedbackFactParts = { head: [], fields: [], tail: [] };
   // The rejected tool is no way out, even when it ends the step.
-  if (faults.length === 0) return [...(context.terminal && context.terminal.tool !== context.toolName ? stepTerminal(context.terminal) : []), ...offeredTools(context)];
+  if (faults.length === 0) return { ...none, head: [...(context.terminal && context.terminal.tool !== context.toolName ? stepTerminal(context.terminal) : []), ...offeredTools(context)] };
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []);
-  if (!root) return [];
+  if (!root) return none;
   const homes = new Set<string>();
   const shapes = new Map<string, string>();
-  const meanings = new Map<string, string[]>();
+  const fields: FieldFact[] = [];
   const placeless = new Set<string>();
   let unknownKeys = false;
   for (const fault of faults) {
@@ -1383,7 +1398,7 @@ export function renderFeedbackFacts(
       if (!node) continue;
       const pointer = jsonPointer(segments);
       if (hasStructure(node)) shapes.set(pointer, shapeOf(node, segments.length === 0 ? 1 : Infinity));
-      else meanings.set(pointer, fieldMeaning(node, pointer, faults.filter(other => other.path === fault.path), describedBy(served, segments)));
+      else if (!fields.some(field => field.pointer === pointer)) fields.push({ pointer, node, faults: faults.filter(other => other.path === fault.path), inherited: describedBy(served, segments) });
       continue;
     }
     // A key too long to echo is reported at its object's path, so the key itself is unknown here.
@@ -1408,15 +1423,23 @@ export function renderFeedbackFacts(
   const prose = (unknownKeys || faults.some(fault => isFactFault(fault, checksOf(rejection)) || ROWS[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
   // A shape inside another listed shape is already served by it.
   const outermost = [...shapes].filter(([at]) => ![...shapes.keys()].some(other => other !== '' && other !== at && at.startsWith(`${other}/`)));
-  return [
-    ...homes,
-    ...(prose ? [prose] : []),
-    ...mergeIndexed(outermost.map(([at, shape]) => [at, shape] as const))
-      .map(([at, shape]) => `${at ? `${at} is` : 'The call is'} shaped ${shape}.`),
-    ...placeless,
-    ...mergeIndexed([...meanings].flatMap(([at, texts]) => texts.map(text => [at, text.slice(at.length)] as const))).map(([at, tail]) => `${at}${tail}`),
-    ...factReaders(checksOf(rejection), context),
-  ];
+  return {
+    head: [
+      ...homes,
+      ...(prose ? [prose] : []),
+      ...mergeIndexed(outermost.map(([at, shape]) => [at, shape] as const))
+        .map(([at, shape]) => `${at ? `${at} is` : 'The call is'} shaped ${shape}.`),
+      ...placeless,
+    ],
+    fields,
+    tail: factReaders(checksOf(rejection), context),
+  };
+}
+
+/** The meaning lines of the faulted fields, `describe` as in {@link fieldMeaning}. */
+function meaningLines(fields: readonly FieldFact[], describe: boolean): string[] {
+  const texts = fields.flatMap(({ pointer, node, faults, inherited }) => fieldMeaning(node, pointer, faults, describe, inherited).map(text => [pointer, text.slice(pointer.length)] as const));
+  return mergeIndexed(texts).map(([at, tail]) => `${at}${tail}`);
 }
 
 /**
@@ -1502,16 +1525,28 @@ function stepTerminal(terminal: NonNullable<FeedbackContext['terminal']>): strin
   return required.length > 0 ? [`This step ends with ${terminal.tool}; it requires ${fields}.`] : [];
 }
 
+/** A fault among allowed `values`: the field is a choice, whose description tells them apart. */
+function isChoice(faults: readonly LevelFault[]): boolean {
+  return faults.some(fault => fault.values !== undefined);
+}
+
+/** The served description of a node, else the one it inherits. */
+function descriptionOf(node: JsonSchemaShape, inherited: string | undefined): string | undefined {
+  return schemaBranches(node).map(variant => variant.description).find(Boolean)?.trim() ?? inherited;
+}
+
 /**
- * The full served description of one field and each constraint of its schema (type, enum values,
+ * The served description of one field and each constraint of its schema (type, enum values,
  * pattern, length or item bounds) its faults did not state: a fault with `values` states the enum,
  * a `type` fault or one with `types` the type, a `size` fault its bound, a format fault
- * (`invalid`) the pattern.
+ * (`invalid`) the pattern. The description is the fact where the level adds no fact beyond
+ * constraint lines (`describe`: those restate keywords the tool definition carries) or where it
+ * tells the values of a choice apart; beside a home, shape or id fact the tool definition holds it.
  *
  * @param inherited - The description of the list the field is an entry of, when it has none.
  */
-function fieldMeaning(node: JsonSchemaShape, pointer: string, faults: readonly LevelFault[], inherited?: string): string[] {
-  const description = schemaBranches(node).map(variant => variant.description).find(Boolean)?.trim() ?? inherited;
+function fieldMeaning(node: JsonSchemaShape, pointer: string, faults: readonly LevelFault[], describe: boolean, inherited?: string): string[] {
+  const description = describe || isChoice(faults) ? descriptionOf(node, inherited) : undefined;
   const branch = schemaBranches(node).find(variant => variant.type !== 'null' && (variant.type || variant.enum)) ?? node;
   const stated = (keyword: string) => faults.some(fault => (keyword === 'enum' ? fault.values !== undefined
     : keyword === 'type' ? fault.code === 'type' || fault.types !== undefined
@@ -1539,14 +1574,15 @@ function servedType(node: JsonSchemaShape | undefined): string | undefined {
 }
 
 /**
- * A value the served schema alone gives for a node (never a sent value): an enum's or const's first
- * member, a number within its bound, a boolean, the required members of an object, one entry of a
- * list and a placeholder for free text. A nullable takes its non-null branch.
+ * A value the served schema alone gives for a node (never a sent value): the one member of an enum
+ * that has one, a const, a number within its bound, a boolean, the required members of an object,
+ * one entry of a list and a placeholder for free text; an enum with a choice has none (choosing a
+ * member is the AI's decision). A nullable takes its non-null branch.
  */
 function exampleOf(node: JsonSchemaShape): unknown {
   const branches = schemaBranches(unwrapNullable(node)).filter(variant => variant.type !== 'null');
   const target = branches.find(variant => variant.enum?.length || variant.const !== undefined) ?? branches.find(variant => variant.type || variant.properties || variant.items) ?? node;
-  if (target.enum?.length) return target.enum[0];
+  if (target.enum?.length) return target.enum.length === 1 ? target.enum[0] : undefined;
   if (target.const !== undefined) return target.const;
   const object = objectBranch(target);
   if (object) {
@@ -1571,10 +1607,11 @@ const holdsPlaceholder = (value: unknown): boolean =>
   typeof value === 'string' ? PLACEHOLDER.test(value) : typeof value === 'object' && value !== null && Object.values(value).some(holdsPlaceholder);
 
 /**
- * A schema fault with its feedback-3 example, when one clears it: an enum's first value no other
+ * A schema fault with its feedback-3 example, when one clears it: the one enum value no other
  * entry holds, else a value the served schema alone gives (a number within the bound, an object
- * or list of such values; never free text), applied at the fault's path to the sent call and kept
- * only when the served schema, parsed again, no longer faults that path or below it.
+ * or list of such values; never free text or a chosen enum member), applied at the fault's path
+ * to the sent call and kept only when the served schema, parsed again, no longer faults that path
+ * or below it.
  */
 function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType): ToolError {
   if (error.example) return error;
@@ -1584,8 +1621,8 @@ function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType):
   const path = segments.join('.');
   const node = jsonSchemaNodeAt(schema, segments);
   if (!node) return error;
-  const free = error.values?.find(value => !error.taken?.includes(value));
-  const value = error.code === 'enum' ? free : exampleOf(node);
+  const free = error.values?.filter(value => !error.taken?.includes(value));
+  const value = error.code === 'enum' ? (free?.length === 1 ? free[0] : undefined) : exampleOf(node);
   const noArgument = segments.length === 0 && Object.keys(objectBranch(node)?.properties ?? {}).length === 0;
   if (value === undefined || (!noArgument && isRemoval(value)) || holdsPlaceholder(value)) return error;
   if (segments.length === 0) return schema.safeParse(value).success ? { ...error, example: { path, value } } : error;
@@ -1752,7 +1789,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
       return takesOnly(segments.slice(0, -1));
     case 'enum':
       // Every accepted value is held by another entry: the entry repeats one.
-      return fault.taken ? `Merge ${jsonPointer(segments.slice(0, -1))} into the entry that holds the same value.` : `Correct ${pointer}.`;
+      return fault.taken && fault.taken.length === fault.values?.length ? `Merge ${jsonPointer(segments.slice(0, -1))} into the entry that holds the same value.` : `Choose ${pointer} by the meaning of its values.`;
     case 'json_text':
       return as('Send', ', not as text');
     case 'type':
@@ -1949,7 +1986,7 @@ export interface RejectedCall {
 /**
  * The model-facing content of one rejection as plain text, by feedback level. Level 1: the reason,
  * its fault lines ({@link renderFaults}), its hint and the resend rule ({@link resendRule}). Level
- * 2 adds the facts level 1 lacked ({@link renderFeedbackFacts}, the check facts, the move of a
+ * 2 adds the facts level 1 lacked ({@link feedbackFactParts}, the check facts, the move of a
  * located fault), never a line it holds. Level 3 adds, for a constraint fault, an example and the
  * numbered steps; for a fact fault the exit. Code, issue paths and detail stay on the paired
  * `ToolMessage.artifact`.
@@ -1972,18 +2009,26 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
   // The tools to call instead: a rejected call's tool is not among them; a reply with no call
   // rejected none.
   const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
-  const second = [
+  const checked = added(checkFacts(rejection));
+  const move = added(faultMoveLine(call.toolName, rejection, previousReply));
+  const { head, fields, tail } = feedbackFactParts(rejection, call.schema, context);
+  // The served description is feedback 2's fact unless a fact beyond constraint lines is added (a
+  // home, shape, reader, id or move, or the description of a choice): a constraint line restates
+  // keywords the tool definition carries.
+  const describe = [...checked, ...move, ...added([...head, ...tail])].length === 0
+    && !fields.some(({ node, faults, inherited }) => isChoice(faults) && descriptionOf(node, inherited));
+  const levelTwo = [
     ...faults,
-    ...added(checkFacts(rejection)),
+    ...checked,
     ...hint,
-    ...added(renderFeedbackFacts(rejection, call.schema, context)),
+    ...added([...head, ...meaningLines(fields, describe), ...tail]),
     ...after,
-    ...added(faultMoveLine(call.toolName, rejection, previousReply)),
+    ...move,
   ];
-  if (level === 2) return second.join('\n');
-  const before = second.join('\n');
+  if (level === 2) return levelTwo.join('\n');
+  const before = levelTwo.join('\n');
   return [
-    ...second,
+    ...levelTwo,
     ...added(renderFeedbackExample(rejection, call.schema)),
     ...renderFeedbackSteps(rejection, call.schema, context, before),
     ...renderFeedbackExit(faultClasses(rejection).facts, call.schema, context),
@@ -2320,7 +2365,7 @@ function unwrapNullable(node: JsonSchemaShape): JsonSchemaShape {
  * root issue) that holds a key an entry of one of its lists defines: the key moves into an entry of
  * that list, so a flattened entry key keeps its value; where every sent entry of the list already
  * carries it, the sentence states that instead. Any other key has no sentence, its fault line gives
- * fault and pointer, and the object's fields are feedback 2's ({@link renderFeedbackFacts}).
+ * fault and pointer, and the object's fields are feedback 2's ({@link feedbackFactParts}).
  *
  * @param input - The rejected payload; tells the entries that carry the key.
  * @returns The object-directed hint, empty when no key has a home; `undefined` when the schema is
