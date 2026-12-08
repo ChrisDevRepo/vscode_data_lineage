@@ -23,5 +23,5 @@ export function filterSuggestions(
   limit = 10,
 ): AutocompleteNode[] {
   if (term.length < 2) return [];
-  return searchCatalog(nodes, term, undefined, undefined, limit);
+  return searchCatalog(nodes, term, limit);
 }

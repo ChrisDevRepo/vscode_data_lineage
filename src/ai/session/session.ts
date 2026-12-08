@@ -691,7 +691,7 @@ export class AiSession {
   /**
    * Clears the single-shot `present_result` guard for the current follow-up turn. It persists from
    * synthesis into the completed phase so the chat host can stream the summary afterwards;
-   * `followUpNode` clears it at the start of each follow-up turn so a Route A `present_result`
+   * `followUpNode` clears it at the start of each follow-up turn so a `present_result`
    * adjust fires fresh. Assign only through this method.
    */
   public clearPresentResultFlag(): void {

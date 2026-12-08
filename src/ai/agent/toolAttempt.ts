@@ -60,7 +60,7 @@ import {
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { sensitiveTraceReason } from '../providers/traceSecurity';
-import { modelToolDefinitions, toolResult, type IToolRegistry, type ToolControl, type ToolResult } from '../tools/registry';
+import { modelToolDefinitions, toolResult, type EntryTask, type IToolRegistry, type ToolControl, type ToolResult } from '../tools/registry';
 import type { PendingGate } from '../session/sessionPhase';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
 import { classifyRejectionCode } from '../tools/toolProvider';
@@ -245,6 +245,8 @@ interface ToolAttemptBody {
   readonly gate?: PendingGate;
   /** The user's refusal text when a successful call ended the request at admission. */
   readonly refusal?: string;
+  /** Where `sm_entry` starts when the reroute came from a follow-up's hand-off call. */
+  readonly entry?: EntryTask;
 }
 
 /**
@@ -906,7 +908,7 @@ interface ToolCallDispatchLoopResult {
   /** One `ToolMessage` per call, in the order of {@link ToolCallDispatchLoopInput.toolCalls}. */
   readonly toolMessages: ModelMessage[];
   readonly gate: PendingGate | null;
-  readonly reroute: boolean;
+  readonly reroute: Extract<ToolControl, { kind: 'reroute' }> | null;
   readonly refusal: string | null;
   readonly phaseComplete: boolean;
   readonly cancelled: boolean;
@@ -936,7 +938,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
   const rejections: ToolAttemptRejection[] = [];
   const toolMessages: ModelMessage[] = [];
   let gate: PendingGate | null = null;
-  let reroute = false;
+  let reroute: ToolCallDispatchLoopResult['reroute'] = null;
   let refusal: string | null = null;
   let phaseComplete = false;
   let cancelled = false;
@@ -1095,7 +1097,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     }
 
     if (control?.kind === 'gate') gate = control.gate;
-    if (control?.kind === 'reroute') reroute = true;
+    if (control?.kind === 'reroute') reroute = control;
     if (control?.kind === 'refusal') refusal = control.text;
     if (terminalSuccess) phaseComplete = true;
     if (!isError && (controlSuccess || terminalSuccess)) {
@@ -1124,7 +1126,7 @@ async function executeToolGenerationAttempt(
   const beforeCalls = model.modelCalls;
   const streamText = input.proseGate !== 'buffer-until-tool';
   assertToolPairingWellFormed(input.messages);
-  const tools = modelToolDefinitions(input.registry, input.stepEndingTools);
+  const tools = modelToolDefinitions(input.registry);
   const generated = await model.generateToolTurn({
     messages: input.messages,
     system: input.system,
@@ -1240,5 +1242,6 @@ async function executeToolGenerationAttempt(
     text: generated.text,
     ...(gate !== null ? { gate } : {}),
     ...(refusal !== null ? { refusal } : {}),
+    ...(reroute?.entry ? { entry: reroute.entry } : {}),
   };
 }

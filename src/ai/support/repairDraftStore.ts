@@ -32,21 +32,20 @@ export class RepairDraftStore<TFull, TAuthorization = undefined> {
 
   /**
    * Merges keyed patch entries into held entries: a patch entry overlays the held entry with the
-   * same key in place, a new key appends, and `{ remove: true }` drops the held entry (a key not
-   * held is a no-op). Every held entry the patch does not name is kept as authored.
+   * same key in place and a new key appends. Every held entry the patch does not name is kept as
+   * authored.
    *
    * @param keyOf - Identity of an entry; the caller owns any key normalization.
    */
   public static mergeByKey<T extends object>(
     held: readonly T[],
-    patch: ReadonlyArray<Partial<T> & { remove?: boolean }>,
+    patch: ReadonlyArray<Partial<T>>,
     keyOf: (entry: Partial<T>) => string,
   ): T[] {
     const byKey = new Map(held.map(entry => [keyOf(entry), entry]));
-    for (const { remove, ...entry } of patch) {
-      const key = keyOf(entry as Partial<T>);
-      if (remove) byKey.delete(key);
-      else byKey.set(key, { ...byKey.get(key), ...entry } as T);
+    for (const entry of patch) {
+      const key = keyOf(entry);
+      byKey.set(key, { ...byKey.get(key), ...entry } as T);
     }
     return [...byKey.values()];
   }

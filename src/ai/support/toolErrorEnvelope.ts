@@ -113,15 +113,6 @@ export const UNKNOWN_ID_TEXT = {
 /** The reason of a section kept by label that the committed report has no body for. */
 const keepTexts = { reason: 'sections[] asks to keep text for a label the committed report has no body for.' };
 
-/**
- * The texts of a `remove` entry the source has nothing to drop: what the entry is, and the key of
- * the entries offered instead.
- */
-const removalTexts = (what: string, key: string): Variant => ({
-  reason: (_p, f) => `${f.at} remove a ${what} the ${f.source} does not have.`,
-  hint: (_p, f) => (f.offered ? `Use a ${key} from the ${f.source}: ${f.offered}.` : undefined),
-});
-
 /** The repair of a rejected graph preview: ids it needs and the one section a node may be in. */
 const PREVIEW_HINT = 'Add each to ids or remove it; keep each node in one section.';
 
@@ -222,7 +213,7 @@ export const ISSUES = {
       duplicate_label: { reason: DUPLICATE_LABEL, hint: ONE_PER_LABEL },
       duplicate_label_held: {
         reason: DUPLICATE_LABEL,
-        hint: `${ONE_PER_LABEL} To correct a held section, resend its label with corrected content and omit remove; use remove: true only to delete that section.`,
+        hint: `${ONE_PER_LABEL} To correct a held section, resend its label with corrected content and leave it out of remove_sections; list a label there only to delete that section.`,
       },
     },
   },
@@ -306,7 +297,7 @@ export const ISSUES = {
     label: 'pattern does not compile within the length and time limits',
     texts: {
       too_long: { reason: (_p, f) => `Query exceeds maximum length of ${f.limit} characters.`, hint: 'Shorten /query.' },
-      deadline: { reason: 'The isolated regex search did not finish before its execution deadline; no results were returned.', hint: 'Simplify the pattern or narrow the search filters.' },
+      deadline: { reason: 'The isolated regex search did not finish before its execution deadline; no results were returned.', hint: 'Simplify the pattern.' },
       not_compiled: { reason: '/query is not a valid regular expression.', hint: (_p, f) => passThrough(f.hint) },
     },
   },
@@ -562,7 +553,10 @@ export const ISSUES = {
       unknown_add: { reason: UNKNOWN_ID_TEXT.reason, hint: UNKNOWN_ID_TEXT.hint },
       keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
       keep_label: { ...keepTexts, hint: (_p, f) => `Use a label from the committed report: ${f.committed}.` },
-      remove_section: removalTexts('label', 'label'),
+      remove_section: {
+        reason: (_p, f) => `${f.at} names a label the ${f.source} does not have.`,
+        hint: (_p, f) => (f.offered ? `Use a label from the ${f.source}: ${f.offered}.` : undefined),
+      },
       textless_new: {
         reason: 'sections[] names label(s) not on file with no text.',
         hint: (_p, f) => `To fix: add text: under the offending label, or move its node_ids into an exact held label.${f.kept ? '' : ' Nothing from the rejected call was stored.'}${f.repair ? ` ${f.repair}` : ''}`,
@@ -667,7 +661,7 @@ export const ISSUES = {
   [REJECTION_CODES.queryNotAName]: {
     category: 'value',
     label: 'punctuation only, which matches no name',
-    text: { reason: '/query is punctuation only; no object name contains it.', hint: `Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}` },
+    text: { reason: '/query is punctuation only; no object name contains it.', hint: `Send a real name fragment. ${LIST_SCHEMA_REPAIR}` },
   },
   [REJECTION_CODES.queryTooShort]: {
     category: 'value',

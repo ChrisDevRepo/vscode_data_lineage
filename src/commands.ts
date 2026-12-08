@@ -182,7 +182,7 @@ export function registerCommands(
 
       qp.onDidChangeValue(value => {
         if (!value.trim()) { qp.items = []; return; }
-        const results = searchCatalog(model.nodes, value, undefined, undefined, 20);
+        const results = searchCatalog(model.nodes, value, 20);
         qp.items = results.map(n => ({
           label:       n.name,
           description: `[${n.schema}]`,

@@ -7,6 +7,7 @@ import { rowIssue } from '../support/toolErrorEnvelope';
 import type { TurnOutcome } from '../core/agentCore';
 import type { StagePromptContext } from '../prompting/hostPrompts';
 import type { PendingGate } from '../session/sessionPhase';
+import type { EntryTask } from '../tools/registry';
 import type { ToolPhaseAttemptState } from './toolAttempt';
 import type { TurnStop } from '../support/text';
 
@@ -109,6 +110,8 @@ export const AgentState = Annotation.Root({
    * resolve.
    */
   resolvedOrigin: Annotation<string | null>({ reducer: lastValue, default: () => null }),
+  /** Origin and goal a completed follow-up handed to `sm_entry`; `null` on every other route. */
+  entryTask: Annotation<EntryTask | null>({ reducer: lastValue, default: () => null }),
   gate: Annotation<PendingGate | null>({ reducer: lastValue, default: () => null }),
   gateDecision: Annotation<GateDecision | null>({ reducer: lastValue, default: () => null }),
   activeHopCount: Annotation<number>({ reducer: lastValue, default: () => 0 }),

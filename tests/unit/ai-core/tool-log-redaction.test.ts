@@ -51,7 +51,7 @@ describe('tool handler info-log redaction', () => {
     (services as { deliverPreview: unknown }).deliverPreview = vi.fn().mockResolvedValue('delivered');
     const { data: result } = await executePresentResult({
       name: 'Confidential payroll view', title: 'Payroll heading secret', summary: 'Origin only.',
-      intro: null, closing: null, layout_direction: null, prune_node_ids: [], add_node_ids: [], notes: [],
+      intro: '', closing: '', layout_direction: null, prune_node_ids: [], add_node_ids: [], remove_sections: [], notes: [],
       sections: [{ index: null, label: 'Origin', node_ids: ['dbo.O'], text: 'The origin view.' }],
       highlight_groups: [{ index: null, label: 'Origin', color: 'target', node_ids: ['dbo.O'] }],
     }, services);

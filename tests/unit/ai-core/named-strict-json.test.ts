@@ -5,14 +5,23 @@ import { StructuredOutputError } from '../../../src/ai/providers/structuredOutpu
 import { createNamedModelPort } from '../../../src/ai/providers/namedProviders';
 import type { NamedModelEntry } from '../../../src/ai/providers/modelEntries';
 import { toModelJsonSchema } from '../../../src/ai/tools/jsonSchema';
+import { buildAiToolRegistry } from '../../../src/ai/tools/toolProvider';
+import { compileInstructionPlan, explorationFacts } from '../../../src/ai/agent/instructionPlan';
+import { executeToolAttempt, initialToolPhaseAttemptState } from '../../../src/ai/agent/toolAttempt';
+import type { AiSession } from '../../../src/ai/session/session';
+import { TurnEventSink } from '../../../src/ai/runtime/turnEventSink';
+import type { LmStage } from '../../../src/ai/tools/toolPolicy';
+import { DEFAULT_CONFIG } from '../../../src/engine/types';
+import { modelUserMessage } from '../../../src/ai/model/modelPort';
+import { StartExplorationHandoffProviderInputSchema } from '../../../src/ai/tools/toolSchemas';
 import { shippedTurnBudget } from '../../harness/turnBudget';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
 import { asksStream, replyTo } from '../../harness/providerReply';
 
 /**
- * Pins the strict JSON the named providers request through their LangChain class: Azure and OpenAI
- * send every tool with `strict: true`, Anthropic only the tool that ends the stage's step (no
- * `strict` key on the others), and a structured result is the output format's JSON text
+ * Pins the strict JSON the named providers request through their LangChain class: every tool goes
+ * out with `strict: true` (Anthropic through the same `callOptions` form, on every tool of every
+ * stage), and a structured result is the output format's JSON text
  * (`text.format` json_schema on OpenAI and Azure, `output_config.format` on Anthropic), never a
  * forced synthetic tool call. The wire capture records both. Offline: a stubbed `fetch` answers.
  */
@@ -26,11 +35,9 @@ const PROVIDERS = Object.keys(ENTRIES) as Provider[];
 
 const schema = z.object({ a: z.string() });
 const tools = [
-  { name: 'lineage_present_result', description: 'Present.', inputSchema: z.object({ sections: z.array(z.string()).optional() }), endsStep: true },
-  { name: 'lineage_get_trace', description: 'Read.', inputSchema: z.object({ id: z.string() }), endsStep: false },
+  { name: 'lineage_present_result', description: 'Present.', inputSchema: z.object({ sections: z.array(z.string()).optional() }) },
+  { name: 'lineage_get_trace', description: 'Read.', inputSchema: z.object({ id: z.string() }) },
 ];
-/** The `strict` of each tool above as the provider is asked to enforce it. */
-const STRICT_BY_TOOL: Record<Provider, Array<true | undefined>> = { azure: [true, true], openai: [true, true], anthropic: [true, undefined] };
 
 type Body = Record<string, any>;
 type Reply = { text?: string; stop?: 'cut' | 'refusal'; call?: string };
@@ -116,13 +123,12 @@ const failureOf = (promise: Promise<unknown>) => promise.then(() => undefined, (
 afterEach(() => vi.unstubAllGlobals());
 
 describe.each(PROVIDERS)('named %s strict JSON', (provider) => {
-  it('sends strict: true on every tool (Azure, OpenAI) or only on the step-ending tool (Anthropic)', async () => {
+  it('sends strict: true on every tool of a tool turn', async () => {
     const { port, bodies } = portFor(provider, { text: 'ok' });
     await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     const sent = bodies[0]!.tools as Body[];
     expect(sent).toHaveLength(2);
-    expect(sent.map((tool) => tool.strict)).toEqual(STRICT_BY_TOOL[provider]);
-    if (provider === 'anthropic') expect('strict' in sent[1]!).toBe(false);
+    expect(sent.map((tool) => tool.strict)).toEqual([true, true]);
   });
 
   it('requests a structured result as the output format, with no synthetic tool and no tool choice', async () => {
@@ -179,7 +185,7 @@ describe.each(PROVIDERS)('named %s strict JSON', (provider) => {
     const tool = portFor(provider, { text: 'ok' }, wire);
     await tool.port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     const toolRequest = wire.find((record) => record.type === 'wire-request') as Extract<WireRecord, { type: 'wire-request' }>;
-    expect(toolRequest.tools.map((entry) => entry.strict)).toEqual(STRICT_BY_TOOL[provider]);
+    expect(toolRequest.tools.map((entry) => entry.strict)).toEqual([true, true]);
 
     wire.length = 0;
     await structured(portFor(provider, { text: '{"a":"x"}' }, wire).port);
@@ -188,5 +194,39 @@ describe.each(PROVIDERS)('named %s strict JSON', (provider) => {
     const format = provider === 'anthropic' ? (request.body?.output_config as Body).format : (request.body?.text as Body).format;
     expect(format.type).toBe('json_schema');
     if (provider !== 'anthropic') expect(format.strict).toBe(true);
+  });
+});
+
+const STAGES: Array<[string, LmStage]> = [
+  ['discover', { kind: 'discover' }],
+  ['sm_entry', { kind: 'sm_entry' }],
+  ['active', { kind: 'active', mode: 'sm_bb' }],
+  ['synthesis', { kind: 'synthesis' }],
+  ['completed', { kind: 'completed' }],
+];
+
+/** The first Anthropic request body of the real tool attempt of `stage`. */
+async function stageBody(stage: LmStage): Promise<Body> {
+  const { port, bodies } = portFor('anthropic', { text: 'ok' });
+  const budget = shippedTurnBudget(0);
+  const registry = buildAiToolRegistry(() => ({}) as AiSession, {} as never, () => undefined, { budget, analysisConfig: () => DEFAULT_CONFIG, authorName: 'An' });
+  const forced = stage.kind === 'active' || stage.kind === 'synthesis';
+  const plan = compileInstructionPlan({
+    kind: 'converse', stage, registry, messages: [modelUserMessage('go')], sink: new TurnEventSink(() => undefined),
+    ...(forced ? { facts: explorationFacts('bb', undefined, { classification: 'both' }), toolChoice: 'required' as const } : {}),
+    ...(stage.kind === 'completed' ? { toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationHandoffProviderInputSchema]]) } : {}),
+  });
+  await executeToolAttempt(port, plan, { priorState: initialToolPhaseAttemptState(plan.frame.phase) });
+  expect(bodies).toHaveLength(1);
+  return bodies[0]!;
+}
+
+describe('named Anthropic tool bodies per stage', () => {
+  it.each(STAGES)('%s sends strict: true on every tool it serves', async (_name, stage) => {
+    const body = await stageBody(stage);
+    const sent = body.tools as Body[];
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((tool) => tool.strict !== true).map((tool) => tool.name)).toEqual([]);
+    expect(body.tool_choice).toEqual({ type: 'auto' });
   });
 });

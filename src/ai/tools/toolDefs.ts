@@ -10,7 +10,7 @@ import {
   GetScreenStateInputSchema,
   SearchObjectsInputSchema,
   GetScopeBundleModelSchema,
-  StartExplorationProviderInputSchema,
+  StartExplorationFreshProviderInputSchema,
   SubmitFindingsModelSchema,
   PresentResultModelSchema,
   GetObjectDetailInputSchema,
@@ -61,7 +61,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_search_objects', inputSchema: SearchObjectsInputSchema, effect: 'read',
-    modelDescription: 'Search database objects by name (substring or regex) or by column (substring only). Returns object IDs, metadata, per-kind `by_type` counts, `in_user_filter`, and `name_match` `{status: unique|ambiguous, ids}` for an exact name.',
+    modelDescription: 'Search database objects by name or by column (substring). Returns object IDs, metadata, per-kind `by_type` counts, `in_user_filter`, and `name_match` `{status: unique|ambiguous, ids}` for an exact name.',
     progressLabel: 'Searching database objects…',
   },
   {
@@ -70,7 +70,7 @@ export const TOOL_DEFS = [
     progressLabel: 'Gathering object dependencies…',
   },
   {
-    name: 'lineage_start_exploration', inputSchema: StartExplorationProviderInputSchema, effect: 'session_start',
+    name: 'lineage_start_exploration', inputSchema: StartExplorationFreshProviderInputSchema, effect: 'session_start',
     modelDescription: 'Proposes a hop-by-hop exploration from origin for the user to approve.',
     progressLabel: 'Starting exploration…',
   },

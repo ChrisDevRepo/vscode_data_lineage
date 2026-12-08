@@ -242,7 +242,7 @@ export function findTextlessNewSectionLabels(
 ): string[] {
   const knownBodies = sectionBodyKeys(held, committed ?? undefined);
   return resent
-    .filter(section => !('remove' in section && section.remove) && !knownBodies.has(sectionKey(section)) && !('text' in section && section.text?.trim()))
+    .filter(section => !knownBodies.has(sectionKey(section)) && !section.text?.trim())
     .map(section => section.label);
 }
 
@@ -322,14 +322,13 @@ export function leafRepairsFromPaths(
 
 /**
  * The indexes of the entries of a sections list that name a new label with no text: no `bodies`
- * section (committed or held) has a body to keep for them, and a `remove` entry names none. One
- * rejection carries them with every other fault of the call.
+ * section (committed or held) has a body to keep for them. One rejection carries them with every
+ * other fault of the call.
  */
 export function unkeptSectionIndexes(rawSections: unknown, bodies: ReadonlySet<string>): number[] {
   return Array.isArray(rawSections)
     ? rawSections.flatMap((sec, index) => (
       isRecord(sec)
-        && !sec.remove
         && !indexed(sec)
         && (sec.text === undefined || (typeof sec.text === 'string' && !sec.text.trim()))
         && typeof sec.label === 'string'
@@ -344,31 +343,21 @@ export function unkeptSectionIndexes(rawSections: unknown, bodies: ReadonlySet<s
 export const sectionBodyKeys = (...lists: ReadonlyArray<ReadonlyArray<{ label: string; text?: string }> | undefined>): Set<string> =>
   new Set(lists.flatMap(list => list ?? []).filter(sec => sec.text).map(sectionKey));
 
-/** The indexes of the `remove` entries of a keyed list whose key (by `keyOf`) is not in `known`. */
-function unknownRemoves(raw: unknown, keyOf: (entry: Record<string, unknown>) => string | undefined, known: ReadonlySet<string>): number[] {
-  return Array.isArray(raw)
-    ? raw.flatMap((entry, index) => {
-      const key = typeof entry === 'object' && entry !== null && !Array.isArray(entry) && entry.remove === true ? keyOf(entry) : undefined;
-      return key !== undefined && !known.has(key) ? [index] : [];
-    })
-    : [];
-}
-
 /**
- * The indexes of the `remove` entries that name no section of `known` (the committed report's and
- * the held draft's): the call names them, not the merge, which would ignore them.
+ * The indexes of the `remove_sections` labels that name no section of `known` (the committed
+ * report's and the held draft's): the call names them, not the merge, which would ignore them.
  */
-export function unknownRemoveIndexes(rawSections: unknown, ...known: ReadonlyArray<ReadonlyArray<{ label: string }> | undefined>): number[] {
+export function unknownRemoveIndexes(rawLabels: unknown, ...known: ReadonlyArray<ReadonlyArray<{ label: string }> | undefined>): number[] {
   const keys = new Set(known.flatMap(list => list ?? []).map(sectionKey));
-  return unknownRemoves(rawSections, entry => (typeof entry.label === 'string' ? sectionKey({ label: entry.label }) : undefined), keys);
+  return Array.isArray(rawLabels) ? rawLabels.flatMap((label, index) => (typeof label === 'string' && !keys.has(sectionKey({ label })) ? [index] : [])) : [];
 }
 
 /**
  * The refinement of a `lineage_present_result` call by what the held draft and the committed
  * report keep, the part of the contract the static stage schema cannot state: the empty form of a
  * field that must be non-empty (`name`, `summary`, `highlight_groups`, `sections`, a section's
- * text) keeps a held or committed value, else it is the field unsent; a section `remove` needs a
- * held or committed section; an `index` names an entry
+ * text) keeps a held or committed value, else it is the field unsent; a `remove_sections` label
+ * needs a held or committed section and none sent in `sections`; an `index` names an entry
  * of the held list a rejection authorized, and a list's entries are all indexed or none. It runs
  * with the shape faults (it reads the raw value), so one rejection names every fault.
  *
@@ -420,10 +409,20 @@ export function presentResultHeldCheck(
     }
     // With nothing held or committed, a section's text has no body to keep and a removal no
     // section to drop.
-    if (!held && !committed && Array.isArray(call.sections)) {
+    if (!held && !committed) {
       for (const at of unkeptSectionIndexes(call.sections, new Set())) ctx.addIssue(rowIssue('missing', 'empty', ['sections', at, 'text']));
+      if (Array.isArray(call.remove_sections)) {
+        call.remove_sections.forEach((_, at) => ctx.addIssue(rowIssue('validation', 'remove_section', ['remove_sections', at], { at: jsonPointer(['remove_sections', at]), source: 'held draft or committed report', offered: '' })));
+      }
+    }
+    // A label is dropped or sent, not both: both entries fail, so neither is held.
+    if (Array.isArray(call.sections) && Array.isArray(call.remove_sections)) {
+      const dropped = new Map(call.remove_sections.flatMap((label, at) => (typeof label === 'string' ? [[sectionKey({ label }), at] as const] : [])));
       call.sections.forEach((entry, at) => {
-        if (isRecord(entry) && entry.remove === true) ctx.addIssue(rowIssue('validation', 'remove_section', ['sections', at], { at: jsonPointer(['sections', at]), source: 'held draft or committed report', offered: '' }));
+        const removed = isRecord(entry) && typeof entry.label === 'string' ? dropped.get(sectionKey({ label: entry.label })) : undefined;
+        if (removed === undefined) return;
+        ctx.addIssue(rowIssue('invalid', 'duplicate_label_held', ['sections', at, 'label']));
+        ctx.addIssue(rowIssue('invalid', 'duplicate_label_held', ['remove_sections', removed]));
       });
     }
   }, { when: () => true });
@@ -560,7 +559,7 @@ const emptyForm = (value: unknown): boolean => value === null || value === '' ||
  * A section as the draft holds it: no `index`, its own node ids, `node_ids` left out to keep a
  * committed section's links.
  */
-function heldSection(entry: Extract<CallSection, { text: string }>, committedKept: boolean): PresentSection {
+function heldSection(entry: CallSection, committedKept: boolean): PresentSection {
   const { index: _index, node_ids, ...section } = entry;
   return { ...section, ...(node_ids !== null ? { node_ids } : committedKept ? {} : { node_ids: [] }) } as PresentSection;
 }
@@ -578,8 +577,11 @@ function heldSection(entry: Extract<CallSection, { text: string }>, committedKep
  *
  * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
  *   decides which note ids name one note.
- * @param committedKept - A committed report supplies the sections the draft omits: a `remove` names
- *   one of its sections, so the entry stays in the merged list and the ACK still drops the section.
+ * `remove_sections` drops the held section under each label and joins the labels the draft holds
+ * for the ACK, which drops them from the committed report; a label sent again in `sections` is no
+ * longer dropped.
+ *
+ * @param committedKept - A committed report supplies the sections the draft omits.
  * @returns The draft with the call's values merged in.
  */
 export function mergePresentResultRepairPatch(
@@ -590,8 +592,10 @@ export function mergePresentResultRepairPatch(
   committedKept = false,
 ): PresentResultInput {
   const updates: Partial<PresentResultInput> = {};
+  const dropped = new Map([...(draft.remove_sections ?? []), ...(patch.remove_sections ?? [])].map(label => [sectionKey({ label }), label]));
+  for (const { label } of patch.sections ?? []) if (typeof label === 'string') dropped.delete(sectionKey({ label }));
   for (const [key, value] of Object.entries(patch)) {
-    if (emptyForm(value)) continue;
+    if (emptyForm(value) || key === 'remove_sections') continue;
     if (key === 'highlight_groups') {
       const groups = value as CallGroup[];
       const group = ({ index: _index, ...rest }: CallGroup) => rest;
@@ -604,13 +608,13 @@ export function mergePresentResultRepairPatch(
       const sent = value as CallSection[];
       if (sent.every(indexed)) {
         updates.sections = (draft.sections ?? []).map((held, at) => {
-          const entry = sent.find(item => (item as { index?: number | null }).index === at) as Extract<CallSection, { text: string }> | undefined;
+          const entry = sent.find(item => item.index === at);
           return entry ? { ...held, label: entry.label, ...(entry.node_ids !== null ? { node_ids: entry.node_ids } : {}), ...(entry.text ? { text: entry.text } : {}) } : held;
         });
         continue;
       }
       if (!draft.sections?.length) {
-        updates.sections = sent.map(entry => ('remove' in entry ? entry as unknown as PresentSection : heldSection(entry, committedKept)));
+        updates.sections = sent.map(entry => heldSection(entry, committedKept));
         continue;
       }
       const rank = (section: PresentSection): number => {
@@ -618,22 +622,8 @@ export function mergePresentResultRepairPatch(
         return index < 0 ? Number.MAX_SAFE_INTEGER : index;
       };
       // Null node ids and "" text keep the held section's under the label.
-      const patched = sent.map(entry => {
-        if ('remove' in entry) return entry;
-        const { index: _index, node_ids, text, ...rest } = entry;
-        return { ...rest, ...(node_ids !== null ? { node_ids } : {}), ...(text ? { text } : {}) };
-      });
-      // A removal held for the ACK ends when the call re-adds its label.
-      const readded = new Set(patched.filter(entry => !('remove' in entry && entry.remove === true)).map(sectionKey));
-      const held = (draft.sections ?? []).map(section => {
-        const { remove: _ended, ...rest } = section as PresentSection & { remove?: true };
-        return readded.has(sectionKey(section)) ? rest : section;
-      });
-      const kept: Array<PresentSection & { remove?: true }> = RepairDraftStore.mergeByKey<PresentSection>(held, patched, sectionKey);
-      updates.sections = [
-        ...kept,
-        ...(committedKept ? patched.flatMap(entry => ('remove' in entry && entry.remove === true ? [{ label: entry.label, node_ids: [], text: '', remove: true as const }] : [])) : []),
-      ]
+      const patched = sent.map(({ index: _index, node_ids, text, ...rest }) => ({ ...rest, ...(node_ids !== null ? { node_ids } : {}), ...(text ? { text } : {}) }));
+      updates.sections = RepairDraftStore.mergeByKey<PresentSection>(draft.sections, patched, sectionKey)
         .map(section => ({ ...section, node_ids: section.node_ids ?? [] }))
         .sort((a, b) => rank(a) - rank(b));
       continue;
@@ -644,6 +634,9 @@ export function mergePresentResultRepairPatch(
     }
     Object.assign(updates, { [key]: value });
   }
+  if (patch.remove_sections?.length || draft.remove_sections) updates.remove_sections = [...dropped.values()];
+  const listed = updates.sections ?? draft.sections;
+  if (listed && patch.remove_sections?.length) updates.sections = listed.filter(section => !dropped.has(sectionKey(section)));
   // The draft is complete once its call has passed the held re-check
   // ({@link PresentResultDraftSchema}).
   return { ...draft, ...updates } as PresentResultInput;
