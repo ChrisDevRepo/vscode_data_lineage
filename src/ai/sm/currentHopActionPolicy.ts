@@ -24,38 +24,41 @@ export interface CurrentHopActionPolicyInput {
   notedIds: ReadonlySet<string>;
   /** Nodes already queued for a hop of their own. */
   agendaIds: ReadonlySet<string>;
+  /** The focus's neighbors open to a prune: the ids a rejection accepts. */
+  prunableIds: string[];
 }
 
 /** Pure action classification consumed atomically by NavigationEngine. */
 export interface CurrentHopActionPolicyResult {
-  /** Nonfatal refused/unknown actions recorded for the next hop. */
-  notices: InvalidRoute[];
+  /** Notices (removed or queued target) and faults (inapplicable prune, rejected by the caller). */
+  routes: InvalidRoute[];
   /** Resolved prune targets that are not the origin and not visited, queued, noted or removed. */
   acceptedPruneIds: string[];
 }
 
 /**
- * Classifies current-hop prune actions without mutating engine state. No-op prunes are notices;
- * the origin and queued, visited and removed targets are protected instead of becoming a
- * retry-loop rejection.
+ * Classifies current-hop prune actions without mutating engine state. A prune the backend cannot
+ * apply (the origin, a visited or analyzed target) is a fault the caller rejects (spec 06, 08); a
+ * removed or queued target stays a notice: a queued target is a valid losing vote.
  */
 export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInput): CurrentHopActionPolicyResult {
-  const notices: InvalidRoute[] = [];
+  const routes: InvalidRoute[] = [];
   const acceptedPruneIds: string[] = [];
 
   for (const target of input.pruneTargets) {
     const id = target.resolved;
     // An unresolved id is a rejection of the route check, never a notice.
     if (!id) continue;
-    const kind = id === input.originId ? 'prune_noop_visited'
-      : input.removedIds.has(id) ? 'prune_noop_removed'
-        : input.visitedIds.has(id) ? 'prune_noop_visited'
-          : input.notedIds.has(id) ? 'prune_noop_analyzed'
-            : input.agendaIds.has(id) ? 'prune_noop_queued' : undefined;
-    const variant = id === input.originId ? 'origin' : undefined;
-    if (kind) notices.push(routeFault({ kind, id, path: target.path, variant }));
-    else acceptedPruneIds.push(id);
+    const state = id === input.originId ? 'origin'
+      : input.removedIds.has(id) ? 'removed'
+        : input.visitedIds.has(id) ? 'visited'
+          : input.notedIds.has(id) ? 'analyzed'
+            : input.agendaIds.has(id) ? 'queued' : undefined;
+    if (!state) acceptedPruneIds.push(id);
+    else if (state === 'removed') routes.push(routeFault({ kind: 'prune_noop_removed', id, path: target.path }));
+    else if (state === 'queued') routes.push(routeFault({ kind: 'prune_noop_queued', id, path: target.path }));
+    else routes.push(routeFault({ kind: 'prune_inapplicable', id, path: target.path, variant: state, accepts: input.prunableIds }));
   }
 
-  return { notices, acceptedPruneIds };
+  return { routes, acceptedPruneIds };
 }

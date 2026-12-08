@@ -715,7 +715,7 @@ export class NavigationEngine {
       routeRequests.push({ nodeId: nid, question: q.question ?? '', ...(callerContext ? { callerContext } : {}) });
     }
 
-    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, focusNeighborIds, columnEndpoints, routeRequests, requested };
+    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, prunable, focusNeighborIds, columnEndpoints, routeRequests, requested };
   }
 
   /**
@@ -2361,6 +2361,7 @@ export class NavigationEngine {
         entrySides,
         pruneTargets,
         pruneNeighborIds,
+        prunable,
         focusNeighborIds,
         columnEndpoints,
         routeRequests,
@@ -2481,7 +2482,7 @@ export class NavigationEngine {
         if (border.kind === 'excluded' || border.kind === 'out_of_direction'
           || depthBreach !== null) {
           outOfScopePruneIds.add(target.resolved);
-          invalidRoutes.push(routeFault({ kind: 'prune_noop_out_of_scope', id: target.resolved, path: target.path }));
+          invalidRoutes.push(routeFault({ kind: 'prune_inapplicable', id: target.resolved, path: target.path, variant: 'out_of_scope', accepts: prunable }));
         }
       }
       const actionPolicy = evaluateCurrentHopActionPolicy({
@@ -2494,6 +2495,7 @@ export class NavigationEngine {
         removedIds: this.removedSet,
         notedIds: new Set(this.memory.notedNodeIds),
         agendaIds: new Set(this._agenda.entries.map(entry => entry.nodeId)),
+        prunableIds: prunable,
       });
 
       for (const req of routeRequests) {
@@ -2579,7 +2581,7 @@ export class NavigationEngine {
         }
       }
 
-      const fatalRoutes = invalidRoutes.filter(isFatalRoute);
+      const fatalRoutes = [...invalidRoutes, ...actionPolicy.routes].filter(isFatalRoute);
       if (fatalRoutes.length > 0) {
         const routeRejection = buildRouteValidationRejection(fatalRoutes);
         this.lastRoutedRejected = fatalRoutes.length;
@@ -2587,7 +2589,7 @@ export class NavigationEngine {
       }
       if (sectionFaults.length > 0) return heldRejection(sectionFaults);
 
-      const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => !isFatalRoute(r))];
+      const notices = [...actionPolicy.routes, ...invalidRoutes].filter(r => !isFatalRoute(r));
       for (const notice of notices) {
         this.memory.recordRejection(notice.id, notice.reason, this.hopCount);
         this.log('debug', `[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind}`);
