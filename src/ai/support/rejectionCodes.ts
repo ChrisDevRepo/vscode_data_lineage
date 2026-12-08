@@ -114,6 +114,11 @@ export const REJECTION_CODES = {
    */
   chainNodeUncovered: 'chain_node_uncovered',
   /**
+   * `present_result` leaves a result node in no section and no note, a highlight placing no text
+   * (`handlers/presentResult.ts`).
+   */
+  bareNodeUncovered: 'bare_node_uncovered',
+  /**
    * The provider emitted the synthetic structured-output/terminal tool call with empty required
    * arguments (`structuredOutput.ts`, `providerModelPort.ts`, `graph.ts`).
    */

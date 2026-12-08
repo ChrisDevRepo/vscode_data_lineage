@@ -200,7 +200,8 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
 /**
  * Builds the presentation contract shared by every stage that authors a `present_result` payload.
  * Synthesis and follow-up share one tool and `validatePresentResult`, so the cross-field
- * rule it enforces (a highlighted node is explained by a section link or a note) lives here once.
+ * rule it enforces (every result node is linked in a section or has a note) lives here once. The
+ * contract line below states the spec rule, section and note.
  * Single-field meaning lives in the `lineage_present_result` `.describe()` texts; synthesis-only
  * surfaces (`detail_slots[]`, Column Trace Chain, detail-slot coverage) stay in
  * {@link buildSynthesisPrompt}.
@@ -237,7 +238,7 @@ function buildPresentationDetailContract(
   return [
     '## Presentation contract',
     ...(evidence ? [`- ${evidence}`] : []),
-    '- Every node in `highlight_groups[]` is linked in a section or has a note.',
+    '- Every node of the result is linked in a section and has a note.',
     ...depthRules,
   ].join('\n');
 }
@@ -275,7 +276,7 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
     '- Every node with a `detail_slots[]` entry appears in a section (`sections[].node_ids`); a highlight group or a note does not cover it.',
     ...(isCt
       ? [
-        '- In a column trace, every Column Trace Chain node in `result.scope.node_ids` without a captured detail slot appears in a section or a note.',
+        '- In a column trace, every Column Trace Chain node in `result.scope.node_ids` without a captured detail slot appears in a section and has a note.',
         '- The backend inserts the Column Chain from validated column-flow edges after the intro and owns column-lineage tables and inventories. Do not add a Column mapping table, exhaustive lineage list or separate trace block; '
           // definitions.column_trace_details (ct)
           + definitionText('column_trace_details'),

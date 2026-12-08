@@ -339,9 +339,9 @@ function renderFlowFactsFragment(facts: NodeFlowFacts | undefined, outsideWriter
  * Facts only, from {@link SmResult.edges}, `fullNodes` (type) and `node_states` (action);
  * `fullNodes` already excludes pruned nodes. A CT dependency carrying no traced value is kept and
  * unslotted, so it appears here too. A qualifying node with no `node_states` entry was never
- * dispositioned (scope reachability alone put it in the render), so it lists under its own heading
- * with `notes[]` as the only surface; section-linking it would overstate it as evidence. Nodes and
- * neighbors sort by id, ids lowercased.
+ * dispositioned (scope reachability alone put it in the render), so it lists under its own heading;
+ * like every kept node it takes a section link and a note. Nodes and neighbors sort by id, ids
+ * lowercased.
  *
  * @returns A markdown bullet list, or an empty string when every kept node is slotted.
  */
@@ -369,11 +369,11 @@ function buildPassthroughFlowFacts(result: SmResult, identifierCaseSensitive = f
   const undispositioned = qualifying.filter(n => !stateById.has(n.id));
 
   return [
-    'Kept nodes without a detail slot (engine flow facts). Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer\'s or reader\'s captured SQL — and give it a `sections[].node_ids` or `notes[].node_id` entry:',
+    'Kept nodes without a detail slot (engine flow facts). Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer\'s or reader\'s captured SQL — and give it a `sections[].node_ids` entry and a `notes[].node_id` entry:',
     ...dispositioned.map(renderLine),
     ...(undispositioned.length > 0
       ? [
-        'In scope but never dispositioned (no hop analyzed, routed to or pruned them) — `notes[]` alone is their surface, not a section or a highlight group:',
+        'In scope but never dispositioned (no hop analyzed, routed to or pruned them):',
         ...undispositioned.map(renderLine),
       ]
       : []),
@@ -484,7 +484,7 @@ export function buildSmCompletionEnvelope(
     [...result.detail_slots.map(slot => slot.nodeId), ...result.node_states.filter(state => state.action === 'prune').map(state => state.nodeId)],
     id => schemaKey(id, identifierCaseSensitive),
   );
-  const mustCoverBlock = mustCover.length > 0 ? `\nLink in \`sections[].node_ids\` or caption in \`notes[]\`: ${mustCover.join(', ')}` : '';
+  const mustCoverBlock = mustCover.length > 0 ? `\nLink in \`sections[].node_ids\` and caption in \`notes[]\`: ${mustCover.join(', ')}` : '';
   const envelope: SmCompletionEnvelope = {
     result: {
       originNodeId: result.originNodeId,

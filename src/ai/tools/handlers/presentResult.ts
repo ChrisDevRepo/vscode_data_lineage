@@ -10,7 +10,7 @@ import { trunc, sanitizeForLog } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
 import {
   validatePresentResult, orderAndAssemble, buildPreviewMetadata, findDisconnectedViewNodes, findConnectingViewNodes,
-  findBareNonPrunedNodes, findUnrenderedDetailSlotIds, requiredDetailSlotIds, buildColumnChainPreface,
+  findUnrenderedDetailSlotIds, requiredDetailSlotIds, buildColumnChainPreface,
   mergePresentResultRepairPatch,
   presentResultHeldCheck,
   EMPTY_DRAFT,
@@ -732,11 +732,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
   s.logger.debug(`presentResult section[0] preview: ${trunc(renderInput.sections?.[0]?.text ?? '(empty)', 200)}`);
 
-  const bareNodeIds = findBareNonPrunedNodes(resultGraph, renderInput, resolvedNodeIds);
-  if (bareNodeIds.length > 0) {
-    s.logger.debug(`[Presentation] ${bareNodeIds.length} non-pruned node(s) left bare by the AI (rendered unlabeled/uncolored) — ${trunc(bareNodeIds.join(', '), 200)}`);
-  }
-
   const renderedNodeIds = new Set(resolvedNodeIds);
   const unrenderedSlotIds = findUnrenderedDetailSlotIds(
     requiredDetailSlotIds(sess.memory.notedNodeIds, renderedNodeIds),
@@ -802,6 +797,31 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       paths: ['sections'],
       entryIds: unrenderedSlotIds,
       faults: [{ path: 'sections', code: REJECTION_CODES.sectionNodeUncovered, stated: true, values: unrenderedSlotIds }],
+    });
+  }
+  // Every node of the view carries a section link or a note (a highlight places no text); a
+  // committed note of an amendment counts. A call naming an id the view lacks fails at that entry
+  // first, so the nodes it would have linked wait for the retry. A node the engine pruned and
+  // the view still holds is exempt, unless this call adds it back.
+  const linkedIds = [...(renderInput.sections ?? []).flatMap(sec => sec.node_ids ?? []), ...(renderInput.notes ?? []).map(note => note.node_id)];
+  const coveredIds = new Set([...linkedIds, ...(isAmendment ? (resultGraph.notes ?? []).map(note => note.nodeId) : [])]);
+  const addedIds = new Set(presentInput.add_node_ids ?? []);
+  const prunedIds = new Set((resultGraph.node_states ?? []).filter(state => state.action === 'prune' && !addedIds.has(state.nodeId)).map(state => state.nodeId));
+  const namedIds = new Set(externalViolations.flatMap(violation => violation.entryIds ?? []));
+  const bareNodeIds = linkedIds.every(id => renderedNodeIds.has(id))
+    ? resolvedNodeIds.filter(id => !prunedIds.has(id) && !coveredIds.has(id) && !namedIds.has(id))
+    : [];
+  if (bareNodeIds.length > 0) {
+    externalViolations.push({
+      field: 'sections',
+      messages: [
+        `/sections or /notes: node(s) with neither a section link nor a note: ${quoteIds(bareNodeIds)}.`,
+        'For each one: add one grounded /notes entry and link the id in /sections/*/node_ids.',
+      ],
+      repairFields: ['sections', 'notes'],
+      paths: ['notes'],
+      entryIds: bareNodeIds,
+      faults: [{ path: 'notes', code: REJECTION_CODES.bareNodeUncovered, stated: true, values: bareNodeIds }],
     });
   }
   externalViolations.push(...unknownEvidenceViolation(scan, evidenceBlocks));

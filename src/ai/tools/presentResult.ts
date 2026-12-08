@@ -1059,40 +1059,6 @@ function columnChainCode(value: string): string {
 }
 
 /**
- * Reports non-pruned nodes the AI left unlinked in both badge-producing surfaces
- * (`sections[].node_ids` and `highlight_groups[].node_ids`): an observation for the log, never a
- * payload mutation. The `notes` schema requires a caption for every kept node without a detail
- * slot, so a flagged node is either covered by a `notes[]` entry this function does not inspect or
- * a gap that contract should close. The engine has no authority to re-link it: a tool boundary
- * accepts, rejects with a structural hint, or normalizes with a log, never silently rewrites a
- * presentation decision. Only `prune` removes a node from the view; an unlinked node still renders
- * via `resolvedNodeIds`, without badge or highlight color.
- *
- * @param input - The (already auto-fixed) present payload. Read-only.
- * @returns The non-pruned resolved ids linked in neither surface (empty when there are no authored
- *   sections, as in update-style calls).
- */
-export function findBareNonPrunedNodes(
-  resultGraph: {
-    node_states?: Array<{ nodeId: string; action: string }>;
-  } | null | undefined,
-  input: PresentResultInput,
-  resolvedNodeIds: string[],
-): string[] {
-  const sections = input.sections;
-  if (!sections || sections.length === 0) return [];
-  const resolvedSet = new Set(resolvedNodeIds);
-  const prunedIds = new Set(
-    (resultGraph?.node_states ?? []).filter(s => s.action === 'prune').map(s => s.nodeId),
-  );
-  const linked = new Set<string>();
-  for (const sec of sections) for (const id of sec.node_ids ?? []) if (resolvedSet.has(id)) linked.add(id);
-  for (const g of input.highlight_groups ?? []) for (const id of g.node_ids ?? []) if (resolvedSet.has(id)) linked.add(id);
-
-  return resolvedNodeIds.filter(id => !prunedIds.has(id) && !linked.has(id));
-}
-
-/**
  * Detail-slot node ids a present call must link from `sections[].node_ids[]`: slots whose node is
  * in the rendered set. The synthesis envelope lists this set and
  * {@link findUnrenderedDetailSlotIds} enforces it, so the served list and the check share one
@@ -1127,9 +1093,8 @@ export function requiredCtChainNodeIds(
 }
 
 /**
- * Reports which delivered `detail_slots[]` reached no rendered section. Stricter than
- * {@link findBareNonPrunedNodes}, which accepts `sections[].node_ids[]` or
- * `highlight_groups[].node_ids[]` because a highlight is a legitimate place for a passthrough node.
+ * Reports which delivered `detail_slots[]` reached no rendered section. Stricter than the bare-node
+ * rule of `executePresentResult`, which accepts a section link or a note for any node.
  * A detail slot is the model's own captured technical findings, and only a `sections[].node_ids[]`
  * link places that prose in the walkthrough; a `notes[]` caption is a one-line chip and a highlight
  * carries no findings. Accepting notes as coverage let a CT render park every formula-bearing hop

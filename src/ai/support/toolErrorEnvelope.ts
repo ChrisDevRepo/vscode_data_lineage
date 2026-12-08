@@ -504,6 +504,11 @@ export const ISSUES = {
     label: 'a column-chain node in no section or note',
     step: 'Put each column-chain node named above in a /sections entry whose label no held section uses, with its text.',
   },
+  [REJECTION_CODES.bareNodeUncovered]: {
+    category: 'value',
+    label: 'a node in no section or note',
+    step: 'Give each node named above one grounded /notes entry, and link it in the /sections entry that documents it.',
+  },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
     label: 'required call arrived with empty arguments',
