@@ -308,11 +308,7 @@ export const ISSUES = {
     label: 'required field',
     texts: {
       ct_columns: { reason: '/analysisMode "ct" has no /targetColumns value.', hint: 'Name at least one /targetColumns value, or set /analysisMode to "bb".' },
-      origin: "'origin' must be provided for a fresh proposal.",
-      analysis_mode: 'analysisMode is required for fresh exploration. Use "bb" when unclear; use "ct" only for explicit column tracing.',
-      classification: 'classification is required for a fresh exploration proposal.',
       ct_recovery: 'Name the columns to trace; for all columns, read them with lineage_get_object_detail and send each one. Then resubmit CT.',
-      depth: 'depth is required for a fresh exploration proposal: send levels and exactness for both upstream and downstream.',
     },
   },
   [REJECTION_CODES.ctFieldForbiddenInBb]: {
@@ -373,7 +369,6 @@ export const ISSUES = {
     correction: 'Supply one column_flow entry for each exact caller_output_targets destination, with returns_to matching that node and column and out_col matching its column. Do not use writes_to on scalar-return tasks; identify real contributors from the supplied caller and function SQL.',
     texts: {
       target: (_p, f) => `Scalar caller destination ${f.target} requires exactly one authored returns_to entry.`,
-      no_columns: 'This function declares no real output columns. Only a supplied scalar caller destination can receive its authored contribution.',
       returns_to: 'returns_to must identify one supplied qualified scalar caller output, match out_col, and exclude writes_to.',
     },
   },
@@ -1052,16 +1047,13 @@ interface Stated {
 }
 
 /**
- * The one producer of a {@link ToolRejection}. Its reason and hint come from the row texts of
- * the `faults` (or the single `fault`), or from a `group` ({@link joinRejections},
- * {@link renderZod}, {@link renderRoutes}), whose code, texts, paths, entry ids, detail and faults
- * replace the input's. The code is the group's, the single fault's, or the `code` given; the
- * reason defaults to the code and must not be empty after trimming, since a rejection the model
- * cannot read is indistinguishable from a silent hang. A located fault becomes an `errors` entry
- * at its dotted path, or only an issue path when untyped; `errors` merge per path and code, and a
- * path outside the dotted grammar becomes the call itself (`''`). `issuePaths` default to the
- * fault paths and keep only dotted-identifier paths, deduped, so a model-controlled key never
- * reaches a record that forbids prose. `held` names the fields the session holds for the retry.
+ * The one producer of a {@link ToolRejection}. Its reason and hint come from the row texts of the
+ * `faults` (or the single `fault`), or from a `group` whose code, texts, paths, entry ids, detail
+ * and faults replace the input's. The reason defaults to the code and must not be empty. A located
+ * fault becomes an `errors` entry at its dotted path (merged per path and code), or only an issue
+ * path when untyped; a path outside the dotted grammar becomes the call itself (`''`), so a
+ * model-controlled key never reaches a record that forbids prose. `held` names the fields the
+ * session holds for the retry.
  */
 export function makeRejection<C extends IssueCode>(input: (
   | Stated & (
@@ -1173,18 +1165,13 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
 
 /**
  * The model-facing lines of a rejection's faults: one `<pointer>: label. correction` line per path
- * that has a correction the rejection does not already state ({@link ToolError}`.stated`), with
- * every label of that path; paths with the same text share one line. A Zod fault's correction
- * rides its reason line instead (`stated`).
+ * with a correction the rejection does not already state (`stated`); paths with the same text share
+ * one line. In `pattern` mode (`<recent_rejections>`, which no longer holds the feedback) list
+ * indexes read `*`, every path has a line, a reason line led by pointers is served as feedback 1
+ * states it ({@link pointerLedReasons}) and an unknown key has one only when the schema defines it.
  *
- * In `pattern` mode the lines are the `<recent_rejections>` lines, for a context that no longer
- * holds the feedback: each list index reads `*`. A reason line led by pointers is served as
- * feedback 1 states it, then its faults' table corrections ({@link pointerLedReasons}); every other path has a line (a stated fault with
- * its table correction, a path without one with its label alone), and an unknown key has one only
- * when the served schema defines that key.
- *
- * @param schema - The tool's input schema as served when the rejection renders; names the shape of a
- *   mistyped object and the null exit of a nullable field.
+ * @param schema - The tool's input schema as served; names the shape of a mistyped object and the
+ *   null exit of a nullable field.
  */
 export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType | undefined, mode: { readonly pattern?: true } = {}): string[] {
   const served = schema?.();
@@ -1299,17 +1286,14 @@ function describedBy(served: z.ZodType | undefined, segments: readonly PropertyK
 }
 
 /**
- * Feedback 2: the facts feedback 1 lacked, from the served schema alone (never a sent value). For
- * an unknown key, the nearest enclosing object that defines it, the home of prose (the served
- * section fields) and the shape of the object it was sent in (for a root key, the fields of the
- * call), or for a root key no field defines at any level, that it has no place in the call. For
- * every other fault, the shape of the faulted object or list, else the field's meaning and the
- * constraints of its schema the fault did not state. For a column reference fault the sections
- * exit; for a fault with no path the tool that ends the step and the tools this step offers.
+ * Feedback 2: the facts feedback 1 lacked, from the served schema alone (never a sent value). An
+ * unknown key gets the nearest enclosing object that defines it, the home of prose and the shape of
+ * the object it was sent in; any other fault the shape of its object or list, else the field's
+ * meaning and the constraints of its schema the fault did not state. A fault with no path gets the
+ * tool that ends the step and the tools this step offers.
  *
  * @param schema - The tool's input schema as served when the rejection renders.
- * @param context - The tool the rejected call named, the tool that ends the step with its served
- *   schema and the tools the step offers.
+ * @param context - The rejected tool, the tool that ends the step and the tools the step offers.
  * @internal
  */
 export function renderFeedbackFacts(
@@ -1482,41 +1466,31 @@ function servedType(node: JsonSchemaShape | undefined): string | undefined {
 }
 
 /**
- * A literal value of the schema node that the check facts accept (never a sent value): a value a
- * check accepts at that path (`known`), the required members of an object, one entry of a list and
- * a placeholder for free text. Where the served schema is the whole check (`schemaFault`), also an
- * enum's or const's first member, a boolean and a number (1, else the nearest bound of the node); a
- * content check may reject those, so beside it a literal the facts do not give leaves the example
- * `undefined`. A union takes its first branch that gives a value.
- *
- * @param at - The dotted path of the node, for `known`.
- * @param known - The first value a check accepts, by dotted path.
- * @param schemaFault - Whether the fault is one only the served schema decides.
+ * A value the served schema alone gives for a node (never a sent value): an enum's or const's first
+ * member, a number within its bound, a boolean, the required members of an object, one entry of a
+ * list and a placeholder for free text. A union takes its first branch that gives a value.
  */
-function exampleOf(node: JsonSchemaShape, at: string, known: ReadonlyMap<string, string>, schemaFault: boolean): unknown {
+function exampleOf(node: JsonSchemaShape): unknown {
   const branches = schemaBranches(unwrapNullable(node)).filter(variant => variant.type !== 'null');
   const target = branches.find(variant => variant.enum?.length || variant.const !== undefined) ?? branches.find(variant => variant.type || variant.properties || variant.items) ?? node;
+  if (target.enum?.length) return target.enum[0];
+  if (target.const !== undefined) return target.const;
   const object = objectBranch(target);
-  const list = listBranch(target);
-  if (!object && !list && known.has(at)) return known.get(at);
-  if (target.enum?.length) return schemaFault ? target.enum[0] : undefined;
-  if (target.const !== undefined) return schemaFault ? target.const : undefined;
-  const child = (key: string | number) => (at ? `${at}.${key}` : String(key));
   if (object) {
     const keys = object.required ?? Object.keys(object.properties!);
-    const members = keys.map(key => [key, exampleOf(object.properties![key] ?? {}, child(key), known, schemaFault)] as const);
+    const members = keys.map(key => [key, exampleOf(object.properties![key] ?? {})] as const);
     return members.some(([, member]) => member === undefined) ? undefined : Object.fromEntries(members);
   }
+  const list = listBranch(target);
   if (list) {
-    const entry = exampleOf(list.items!, child(0), known, schemaFault);
+    const entry = exampleOf(list.items!);
     return entry === undefined ? undefined : [entry];
   }
   const type = servedType(target);
   if (type === 'array') return [];
-  if (type === 'number' || type === 'integer') return schemaFault ? Math.min(Math.max(1, target.minimum ?? 1), target.maximum ?? Infinity) : undefined;
-  if (type === 'boolean') return schemaFault ? false : undefined;
-  const bound = target.maxLength === undefined ? '' : `, at most ${target.maxLength} characters`;
-  return `<text${bound}>`;
+  if (type === 'number' || type === 'integer') return Math.min(Math.max(1, target.minimum ?? 1), target.maximum ?? Infinity);
+  if (type === 'boolean') return false;
+  return `<text${target.maxLength === undefined ? '' : `, at most ${target.maxLength} characters`}>`;
 }
 
 /** Whether an example holds a free-text placeholder anywhere: a value no fact or schema gives. */
@@ -1538,7 +1512,7 @@ function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType):
   const node = jsonSchemaNodeAt(schema, segments);
   if (!node) return error;
   const free = error.values?.find(value => !error.taken?.includes(value));
-  const value = error.code === 'enum' ? free : exampleOf(node, path, new Map(), true);
+  const value = error.code === 'enum' ? free : exampleOf(node);
   const noArgument = segments.length === 0 && Object.keys(objectBranch(node)?.properties ?? {}).length === 0;
   if (value === undefined || (!noArgument && isRemoval(value)) || holdsPlaceholder(value)) return error;
   if (segments.length === 0) return schema.safeParse(value).success ? { ...error, example: { path, value } } : error;
@@ -1717,12 +1691,11 @@ function wayOut(context: FeedbackContext): string[] {
 const NOT_IN_MODEL_CALL_OUT = '"Not in the loaded model:"';
 
 /**
- * The item a fact fault leaves out: the faulted id itself (`/sections/4/node_ids/1`, or the ids
- * of an entry whose only id list is checked, `/sections/4/node_ids/*`), else its last list entry
- * (`/column_flow/0` for a fault under it), else its top-level field when the call may omit it.
- * `empty` is a required list sent as `[]`, `required` what the call cannot omit: a field it
- * requires, or an entry of a list with a minimum length, which leaving out could empty;
- * `undefined` for a fault of the call itself.
+ * The item a fact fault leaves out: the faulted id itself (`/sections/4/node_ids/1`, or
+ * `/sections/4/node_ids/*` where the entry's only id list is checked), else its last list entry,
+ * else its top-level field when the call may omit it. `empty` is a required list sent as `[]`,
+ * `required` what the call cannot omit (a required field, or an entry of a list with a minimum
+ * length); `undefined` for a fault of the call itself.
  */
 function leaveOut(path: string, root: JsonSchemaShape, schema: (() => z.ZodType | undefined) | undefined): { item: string } | { empty: string } | { required: string } | undefined {
   const segments = schemaPath(path);
@@ -1753,12 +1726,11 @@ function isRequiredFact(path: string, root: JsonSchemaShape, schema: (() => z.Zo
 }
 
 /**
- * Feedback 3 for a fact fault, the exit: a reply that names an object, neighbor or
- * column the loaded model does not confirm may be right where the loaded model is incomplete. It
- * names the items to leave out of the checked fields and where the answer text records them under a
- * call-out, so the next reply is accepted. A call that does not end the step is left out whole and
- * the step ends with its terminal tool. A fault only the served schema decides (a constraint) has
- * no exit: its fix is the numbered steps and the example.
+ * Feedback 3 for a fact fault, the exit: a reply naming an object, neighbor or column the loaded
+ * model does not confirm may be right where the model is incomplete. It names the items to leave
+ * out of the checked fields and where the answer text records them under a call-out. A call that
+ * does not end the step is left out whole and the step ends with its terminal tool. A constraint
+ * fault has no exit: its fix is the steps and the example.
  *
  * @param facts - The fact faults of the rejection ({@link faultClasses}); none gives no exit.
  * @internal
@@ -1876,15 +1848,11 @@ export interface RejectedCall {
 }
 
 /**
- * The model-facing content of one rejection as plain text, by feedback level. Level 1:
- * the reason (one line per error of a multi-error validation), its fault lines
- * ({@link renderFaults}), its hint and the resend rule ({@link resendRule}). Level 2 adds the facts level 1 lacked, never a
- * line it already holds: verified column inventories, the ids a check accepts, the facts of the
- * faults ({@link renderFeedbackFacts}: values, home, shape, meaning) and the move of a located
- * fault. Level 3 depends on the fault: a constraint fault (the served schema decides) adds an
- * example ({@link renderFeedbackExample}) and the numbered steps ({@link renderFeedbackSteps}); a
- * fact fault (the loaded model decides) adds the exit ({@link renderFeedbackExit}): the items to
- * leave out and where to record them. Code, issue paths and detail stay on the paired
+ * The model-facing content of one rejection as plain text, by feedback level. Level 1: the reason,
+ * its fault lines ({@link renderFaults}), its hint and the resend rule ({@link resendRule}). Level
+ * 2 adds the facts level 1 lacked ({@link renderFeedbackFacts}, the check facts, the move of a
+ * located fault), never a line it holds. Level 3 adds, for a constraint fault, an example and the
+ * numbered steps; for a fact fault the exit. Code, issue paths and detail stay on the paired
  * `ToolMessage.artifact`.
  *
  * @param level - The feedback level, 1 to 3, `toolAttempt.ts` counts.
@@ -1994,15 +1962,11 @@ function wholeListClause(issuePaths: readonly string[], failed: readonly string[
 export const NOTHING_HELD = 'Nothing is held';
 
 /**
- * The resend rule by JSON Pointer, from the held state only: with no held field and no held report
- * draft, the full call is resent with the owed fields ({@link owedFields}: this call's failed ones
- * first, the fault lines state their correction); otherwise the owed fields are required, this
- * call's failed ones first, and the held ones (a held draft's restored fields) may be omitted or
- * resent. A field the call may send in its empty form is named by neither. A failed list without a
- * keyed resend rule is resent whole: one sentence with the rest of the rule. The held entries a
- * repair replaces by `index` ({@link HeldDraftRepairContent.entries}: the entries with a label
- * fault) are one line before the rule: each is resent whole with its index, since a highlight
- * group has no empty form that keeps its color and node ids.
+ * The resend rule by JSON Pointer, from the held state only. With nothing held the full call is
+ * resent with the owed fields ({@link owedFields}), this call's failed ones first; otherwise the
+ * owed fields are required and the held ones may be omitted or resent. A failed list without a
+ * keyed resend rule is resent whole. Held entries a repair replaces by `index` are one line before
+ * the rule: a highlight group has no empty form that keeps its color and node ids.
  */
 function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined, entries: readonly string[] = []): string[] {
   const owed = schema ? owedFields(schema).map(field => jsonPointer([field])) : [];
@@ -2118,7 +2082,8 @@ const isUnparsedJsonText = (issue: z.core.$ZodIssue, received: unknown) => isStr
  */
 function enrichedIssueMessage(issue: z.core.$ZodIssue, received: unknown): string {
   if (issue.code === 'too_big' || issue.code === 'too_small') {
-    return describeSizeIssue(issue, received) ?? issue.message;
+    const size = typeof received === 'string' ? `${received.length} chars` : Array.isArray(received) ? `${received.length} items` : typeof received === 'number' ? `${received}` : undefined;
+    return size === undefined ? issue.message : `${size}, ${issue.code === 'too_big' ? `limit ${issue.maximum}` : `minimum ${issue.minimum}`}`;
   }
   if (isStructuredText(issue, received)) {
     if (parseJson(received as string) === undefined) {
@@ -2497,24 +2462,13 @@ function invalidValueRepairHint(error: z.ZodError, input: unknown): string | und
 }
 
 /** Whether a schema refinement states the repair of its custom issue on `params.hint`. */
-function issueStatesRepair(issue: z.core.$ZodIssue): boolean {
+function issueStatesRepair(issue: z.core.$ZodIssue): issue is z.core.$ZodIssueCustom & { params: { hint: string } } {
   return issue.code === 'custom' && typeof (issue.params as { hint?: unknown } | undefined)?.hint === 'string';
 }
 
-/**
- * The repair instruction a schema refinement states itself, on `params.hint` of its custom issue.
- *
- * @returns Every distinct such hint, so a refinement that names its own concrete repair is never
- *   followed by the generic instruction it would contradict, and each flagged field gets its own;
- *   `undefined` when no issue carries one.
- */
+/** The distinct repairs refinements state themselves, on `params.hint` of their custom issue. */
 function issueOwnedRepairHint(error: z.ZodError): string | undefined {
-  const hints: string[] = [];
-  for (const issue of error.issues) {
-    if (issue.code !== 'custom' || !issueStatesRepair(issue)) continue;
-    const hint = (issue.params as { hint: string }).hint;
-    if (!hints.includes(hint)) hints.push(hint);
-  }
+  const hints = [...new Set(error.issues.filter(issueStatesRepair).map(issue => issue.params.hint))];
   return hints.length > 0 ? hints.join(' ') : undefined;
 }
 
@@ -2608,29 +2562,6 @@ function resolveAtPath(input: unknown, path: readonly PropertyKey[]): unknown {
     value = (value as Record<PropertyKey, unknown>)[key as keyof object];
   }
   return value;
-}
-
-/** Size of the received value in the unit the model reasons about; `undefined` if unmeasurable. */
-function measuredSize(value: unknown): string | undefined {
-  if (typeof value === 'string') return `${value.length} chars`;
-  if (Array.isArray(value)) return `${value.length} items`;
-  if (typeof value === 'number') return `${value}`;
-  return undefined;
-}
-
-/**
- * Composes one reason line for a size violation from the issue's own metadata plus the received
- * value: measured size and the bound. Falls back to the stock Zod message when the received value
- * is unmeasurable.
- */
-function describeSizeIssue(
-  issue: Extract<z.core.$ZodIssue, { code: 'too_big' | 'too_small' }>,
-  received: unknown,
-): string | undefined {
-  const size = measuredSize(received);
-  if (size === undefined) return undefined;
-  const bound = issue.code === 'too_big' ? `limit ${issue.maximum}` : `minimum ${issue.minimum}`;
-  return `${size}, ${bound}`;
 }
 
 /**
@@ -2730,30 +2661,18 @@ function expectedType(issue: Extract<z.core.$ZodIssue, { code: 'invalid_type' }>
 }
 
 /**
- * Sole producer of auto-generated {@link ToolRejection} reasons from a Zod validation error.
+ * Sole producer of {@link ToolRejection} reasons from a Zod validation error. The reason is one `✖`
+ * line per issue with its `→ at` JSON Pointer, its enriched message and the correction of its
+ * faults (`stated`, so no fault line repeats them). Issues identical apart from their array index
+ * collapse into the first, which names the others. A size issue at a path that also fails its type
+ * is dropped. A present value outside its accepted values names them in the hint, not the reason;
+ * with a held draft's `resend` the reason keeps them.
+ * A sent value is never echoed.
  *
- * @remarks The reason is one `✖` line per issue with its `→ at` JSON Pointer, each carrying its
- *   enriched message and the correction of its faults ({@link faultCorrection}; those faults are
- *   `stated`, so no fault line repeats them); an absent field reads as required with the type or
- *   values it expects; an `invalid_union` expands via {@link describeInvalidUnion} into a
- *   per-branch required-field breakdown, and when `input` is supplied a size issue names the
- *   measured size — Zod v4 issues carry no input, so the enrichment happens here; a sent value is
- *   never echoed. Issues identical
- *   apart from their array index (same code, message and path shape) collapse into the first, which
- *   names the other indices, so one defect repeated across N entries is one line. A size issue at a
- *   path that also fails its type is dropped: the bound belongs to the declared type. Only
- *   STRUCTURAL bounds reach this function; a content cap is enforced and reported separately by the
- *   validator or engine. A present value outside its accepted values names them in the default hint
- *   ({@link invalidValueRepairHint}) and not again in the reason; with a held draft's `resend` the
- *   reason keeps carrying them.
- * @param failure - The Zod validation failure; a union it nearly satisfies reads as its closest
- *   variant.
- * @param opts - `code` to stamp on the rejection; optional `resend` (a held draft's retry
- *   instruction, after the {@link zodFieldRepairHint} hint); optional `input` (the
- *   value that failed parsing) enabling measured-size enrichment, absent-field faults and the value
- *   hint; optional `schema` (the schema it failed)
- *   enabling the hints that name what the schema accepts.
- * @returns A normalized {@link ToolRejection} built via {@link makeRejection}.
+ * @param failure - The Zod validation failure.
+ * @param opts - `code` of the rejection; `resend` (a held draft's retry instruction, after the
+ *   {@link zodFieldRepairHint} hint); `input` (the failed value: measured sizes, absent-field
+ *   faults, the value hint); `schema` (the hints that name what it accepts).
  */
 export function rejectionFromZodError(
   failure: z.ZodError,
