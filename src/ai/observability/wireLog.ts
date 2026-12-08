@@ -53,7 +53,10 @@ type WireLane = 'vscode-lm' | 'api-key';
 /** The model behind a request, as far as the transport knows it; an absent field is unknown. */
 export interface WireModelFacts {
   readonly vendor: string;
-  /** The entry's family; for Copilot Auto `auto` (Copilot routes the request, and its response names no served model). */
+  /**
+   * The entry's family; for Copilot Auto `auto` (Copilot routes the request, and its response names
+   * no served model).
+   */
   readonly family: string;
   readonly version: string;
   readonly lane?: WireLane;
@@ -70,19 +73,19 @@ export type WireEvent =
       /** The prompts as sent; always captured, since the trace itself is the user's opt-in. */
       readonly messages: readonly WireMessage[];
       /**
-       * Tools offered on the request: the description's {@link systemPromptHash} always, and its served
-       * text `description` on the first request of a trace to state that hash (the trace writer drops
-       * the repeats, so the trace holds each distinct text once).
+       * Tools offered on the request: the description's {@link systemPromptHash} always, and its
+       * served text `description` on the first request of a trace to state that hash (the trace
+       * writer drops the repeats, so the trace holds each distinct text once).
        */
       readonly tools: ReadonlyArray<{
         readonly name: string;
         readonly descriptionHash: string;
         readonly description?: string;
         readonly inputSchema: unknown;
-        /** Whether the request asked for strict arguments on this tool; absent when it states none. */
+        /** Whether the request asked for strict arguments on this tool; absent if not stated. */
         readonly strict?: boolean;
       }>;
-      /** 1 when the request offers tools, 2 when it forces a call; absent when it carries no tools. */
+      /** 1 when the request offers tools, 2 when it forces a call; absent without tools. */
       readonly toolMode?: number;
       /**
        * The request fields that steer the model, as the chat model's own `invocation_params` state
@@ -95,15 +98,24 @@ export type WireEvent =
       readonly system?: string;
       /** SHA-256 of the system instruction; present whenever one was sent. */
       readonly systemHash?: string;
-      /** Input window the request must fit (the turn's `maxInputTokens`; 0 when the model reports none). */
+      /**
+       * Input window the request must fit (the turn's `maxInputTokens`; 0 when the model reports
+       * none).
+       */
       readonly maxInputTokens?: number;
       /** The request's `o200k_base` count times {@link tokenMargin}, rounded up. */
       readonly estimatedInputTokens?: number;
       /** The model's token margin the estimate used, start value or calibrated from usage. */
       readonly tokenMargin?: number;
-      /** The `o200k_base` count of each message in {@link messages} (its text and tool calls alone, before the margin); counts only. */
+      /**
+       * The `o200k_base` count of each message in {@link messages} (its text and tool calls alone,
+       * before the margin); counts only.
+       */
       readonly messageTokens?: readonly number[];
-      /** The `o200k_base` count of the tools (or the structured result schema) JSON the request offers, before the margin; 0 when none. */
+      /**
+       * The `o200k_base` count of the tools (or the structured result schema) JSON the request
+       * offers, before the margin; 0 when none.
+       */
       readonly toolTokens?: number;
     } & Partial<WireModelFacts>)
   | {
@@ -114,7 +126,10 @@ export type WireEvent =
         readonly name: string;
         readonly input: unknown;
       }>;
-      /** The provider's stop reason; on vscode-lm the chat model's own stream end (`stop` or `tool_calls`). */
+      /**
+       * The provider's stop reason; on vscode-lm the chat model's own stream end (`stop` or
+       * `tool_calls`).
+       */
       readonly finishReason?: string;
       readonly usage?: TokenUsage;
     }
@@ -133,7 +148,10 @@ export type WireEvent =
       readonly finishReason: string;
       readonly latencyMs: number;
       readonly usage?: TokenUsage;
-      /** True when the provider counted under 0.9 x the request's `o200k_base` count: it trimmed the request. */
+      /**
+       * True when the provider counted under 0.9 x the request's `o200k_base` count: it trimmed the
+       * request.
+       */
       readonly inputTruncated?: true;
     }
   | {

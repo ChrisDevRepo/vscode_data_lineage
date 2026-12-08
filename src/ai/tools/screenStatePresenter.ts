@@ -286,7 +286,7 @@ function resolveAppliedRun(input: Pick<RunRecallInput, 'uiState' | 'getStoredRun
   return run && asRecord(run.snapshot) ? run : undefined;
 }
 
-/** The preview ids, served only while the live run is the one on screen (no AI bookmark applied). */
+/** The preview ids, served only while the live run is on screen (no AI bookmark applied). */
 function livePreviewIds(input: Pick<RunRecallInput, 'uiState' | 'getStoredRun' | 'liveRun' | 'previewIds'>): readonly string[] | undefined {
   return input.liveRun && resolveAppliedRun(input) === input.liveRun ? input.previewIds : undefined;
 }
@@ -301,9 +301,9 @@ function nodeStatesOf(run: StoredAiRun): Record<string, unknown>[] {
 }
 
 /**
- * The objects the stored run analysed, as a count plus the id list, and with a live preview its other
- * nodes (`also_in_preview`) and the analysed ones a follow-up edit removed (`analyzed_not_in_preview`,
- * omitted when none), so each id is listed once.
+ * The objects the stored run analysed, as a count plus the id list, and with a live preview its
+ * other nodes (`also_in_preview`) and the analysed ones a follow-up edit removed
+ * (`analyzed_not_in_preview`, omitted when none), so each id is listed once.
  */
 function presentAnalyzedSet(run: StoredAiRun, previewIds?: readonly string[]): Record<string, unknown> {
   const analyzed = nodeStatesOf(run)
@@ -402,8 +402,8 @@ function recallStale(run: StoredAiRun, getDdl: ((id: string) => string | undefin
 
 /**
  * Answers one recall query against the run stored with the applied bookmark, whole and with no
- * budget check. An applied AI bookmark's run wins, then the session's completed run; only when neither exists
- * does the call answer `no_run_memory`.
+ * budget check. An applied AI bookmark's run wins, then the session's completed run; only when
+ * neither exists does the call answer `no_run_memory`.
  */
 export function presentRunRecall(input: RunRecallInput): Record<string, unknown> | ToolRejection {
   const run = resolveAppliedRun(input);

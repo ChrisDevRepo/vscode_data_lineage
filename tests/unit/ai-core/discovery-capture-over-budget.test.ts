@@ -1,4 +1,7 @@
-/** The scope-too-large notice reads the budget refusal by its `code`, as the catalog serves it: the rejection envelope (whose `reason` is prose). */
+/**
+ * The scope-too-large notice reads the budget refusal by its `code`, as the catalog serves it: the
+ * rejection envelope (whose `reason` is prose).
+ */
 import { describe, expect, it, vi } from 'vitest';
 import { queueDiscoveryBudgetNotice } from '../../../src/ai/agent/discoveryCapture';
 import { REJECTION_CODES } from '../../../src/ai/support/rejectionCodes';

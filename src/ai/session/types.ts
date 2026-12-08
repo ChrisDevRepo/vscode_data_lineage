@@ -2,9 +2,15 @@ import type { ColumnEdge } from '../sm/smTypes';
 import type { SmNodeState, SmState } from '../sm/navigationSnapshotSchema';
 import type { AIViewMetadata } from '../../engine/projectStore';
 
-/** Canonical bounded walk captured by `lineage_get_scope_bundle` or `lineage_get_trace` for one host turn. */
+/**
+ * Canonical bounded walk captured by `lineage_get_scope_bundle` or `lineage_get_trace` for one host
+ * turn.
+ */
 export interface DiscoveryScopeArtifact {
-  /** `currentRoundId` of the turn that captured this scope; discovery tells its own walk from an earlier one. */
+  /**
+   * `currentRoundId` of the turn that captured this scope; discovery tells its own walk from an
+   * earlier one.
+   */
   readonly roundId: number;
   /** Canonical id of the node the BFS walked from. */
   readonly origin: string;
@@ -80,9 +86,10 @@ export interface ResultGraph {
 
 /**
  * Schema version of the AI output-templates contract (`aiOutputTemplates.yaml`). A custom overlay
- * (`ai.outputTemplateFile`) is honoured only when its `schemaVersion` equals this. Bump only when a key
- * or field is retyped or a field removed; a removed or added key and a wording change never bump. On
- * mismatch the overlay is skipped with an Output-channel warning; there is no migration code.
+ * (`ai.outputTemplateFile`) is honoured only when its `schemaVersion` equals this. Bump only when a
+ * key or field is retyped or a field removed; a removed or added key and a wording change never
+ * bump. On mismatch the overlay is skipped with an Output-channel warning; there is no migration
+ * code.
  */
 export const AI_TEMPLATE_SCHEMA_VERSION = 3;
 

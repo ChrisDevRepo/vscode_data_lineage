@@ -85,8 +85,8 @@ function readOverBudgetNotice(toolName: string, rejection: ToolRejection): OverB
  * rather than claiming the turn's error presentation.
  *
  * A result a phase honored as a control (the scope bundle's `reroute` in discovery: the mechanical
- * reroute into the consent-gated exploration path, whose approval gate is the signal) is no error and
- * queues no notice, which would announce an inline answer the turn will not give. A follow-up
+ * reroute into the consent-gated exploration path, whose approval gate is the signal) is no error
+ * and queues no notice, which would announce an inline answer the turn will not give. A follow-up
  * refuses the scope without a reroute, so its notice is queued.
  *
  * @param isError - The result ended the call as a rejection.

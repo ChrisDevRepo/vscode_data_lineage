@@ -55,7 +55,8 @@ const SQL_BLOCK_ATTRIBUTE = 'data-lang';
 
 /**
  * Colors every SQL block under `root` that `renderAiMarkdown` marked, with the Monaco SQL tokenizer
- * the detail view uses and the current VS Code theme. A block is colored once: its mark is removed first.
+ * the detail view uses and the current VS Code theme. A block is colored once: its mark is removed
+ * first.
  */
 export async function colorizeSqlBlocks(root: ParentNode): Promise<void> {
   const theme = sqlTheme();

@@ -281,7 +281,10 @@ export class ColumnTracer {
     incomingDownstreamRefs: readonly { node: string; col: string }[] = [],
     roots: readonly { node: string; col: string }[] = [],
     contributorIds?: ReadonlySet<string>,
-    /** The call's own index of each `finding.column_flow` entry when the list is filtered; paths and reasons name that index. */
+    /**
+     * The call's own index of each `finding.column_flow` entry when the list is filtered; paths and
+     * reasons name that index.
+     */
     callIndexes?: readonly number[],
   ): { error?: { error: string; hint: string }; invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
     const identifierKey = (id: string): string => schemaKey(id, model.identifierCaseSensitive);
@@ -503,8 +506,9 @@ export class ColumnTracer {
     // Only a direct link must attach; an indirect fact rides on its entry.
     const detachedIn = (edges: ColumnEdge[], closure: ColumnAttachment): ColumnEdge[] =>
       edges.filter(edge => !isIndirectOnly(edge.transforms) && !closure.attaches(edge));
-    // The entry field a link attaches through: a tracked column of the focus is the entry's out_col; one of another object is the
-    // destination of an upstream link (writes_to) and the source of a downstream one. The caller keeps it only where it clears the fault.
+    // The entry field a link attaches through: a tracked column of the focus is the entry's
+    // out_col; one of another object is the destination of an upstream link (writes_to) and the
+    // source of a downstream one. The caller keeps it only where it clears the fault.
     const attachExample = (entryIndex: number, ref: { node: string; col: string } | undefined): InvalidRoute['example'] => {
       if (!ref) return undefined;
       const entry = `column_flow.${callIndex(entryIndex)}`;

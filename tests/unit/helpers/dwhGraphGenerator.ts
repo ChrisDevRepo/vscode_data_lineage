@@ -3,11 +3,11 @@
  * large-graph test consumer builds on, tracked and gitignored alike.
  *
  * @remarks
- * Not a faithful data-warehouse simulation — just asymmetric enough to be a useful stand-in for one:
- * uneven schema sizes, a handful of hub objects with disproportionately many edges, a slice of fully
- * isolated objects, and a fixed cross-schema edge share, averaging 2.5-3.5 edges per node.
- * `generateDwhModel` reproduces that shape from `(objectCount, seed)` alone — same seed, same model;
- * different seed, a different one.
+ * Not a faithful data-warehouse simulation — just asymmetric enough to be a useful stand-in for
+ * one: uneven schema sizes, a handful of hub objects with disproportionately many edges, a slice of
+ * fully isolated objects, and a fixed cross-schema edge share, averaging 2.5-3.5 edges per node.
+ * `generateDwhModel` reproduces that shape from `(objectCount, seed)` alone — same seed, same
+ * model; different seed, a different one.
  */
 
 import type {
@@ -78,7 +78,7 @@ const TYPE_PREFIX: Record<Exclude<ObjectType, 'external'>, string> = {
 interface DwhProfile {
   /** Exact schema count; default scales with `objectCount`. */
   schemaCount?: number;
-  /** Exact count of objects (procedures, taken from the tail) that carry an external file reference. */
+  /** Exact count of objects (procedures, from the tail) that carry an external file reference. */
   externalRefCount?: number;
 }
 
@@ -86,7 +86,7 @@ interface DwhProfile {
 export interface GenerateDwhModelParams {
   /** Total count of real (tracked) objects — tables, views, procedures, functions. */
   objectCount: number;
-  /** Seed driving every random choice; same `(objectCount, seed, profile)` always yields the same model. */
+  /** Seed for every random choice; same `(objectCount, seed, profile)` yields the same model. */
   seed: number;
   /** Asymmetry tuning; omit for the default profile. */
   profile?: DwhProfile;
@@ -109,7 +109,10 @@ interface GenObj {
   externalUrl?: string;
   isHub: boolean;
   isIsolated: boolean;
-  /** Loose 0-4 layer used only to bias edges toward a mostly-forward direction (see {@link generateEdges}). */
+  /**
+   * Loose 0-4 layer used only to bias edges toward a mostly-forward direction (see
+   * {@link generateEdges}).
+   */
   layer: number;
 }
 
@@ -194,8 +197,9 @@ const HUB_PARTNERS = 25;
  * pairs, rejection-sampled (never filtering the full eligible pool — cheap at any N) toward a
  * schema-crossing pair per `CROSS_SCHEMA_SHARE`, and — strictly, `source.layer <= target.layer` —
  * toward the loose 0-4 layer order. Layer-monotonic edges keep the graph a near-DAG instead of
- * densely cyclic: `dagre`'s default ranker (network-simplex) is cheap on a near-DAG and pathologically
- * slow once feedback edges are common, so this is a performance property, not just a realism one.
+ * densely cyclic: `dagre`'s default ranker (network-simplex) is cheap on a near-DAG and
+ * pathologically slow once feedback edges are common, so this is a performance property, not just a
+ * realism one.
  */
 function generateEdges(
   rng: Rng,

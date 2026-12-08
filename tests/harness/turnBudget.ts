@@ -1,4 +1,7 @@
-/** The turn budget a headless or unit run sizes its turn with: the manifest-default turn settings, read through the shipped reader of an empty configuration. */
+/**
+ * The turn budget a headless or unit run sizes its turn with: the manifest-default turn settings,
+ * read through the shipped reader of an empty configuration.
+ */
 import { readTurnSettings, type TurnSettings } from '../../src/configCore';
 import { calibrateTurnBudget, type TokenMargin, type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
 

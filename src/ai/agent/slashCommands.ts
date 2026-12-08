@@ -16,7 +16,10 @@ interface SlashRoute {
   readonly trigger: AgentExecutionTrigger;
   /** Columns parsed from a `/trace [schema].[table].[column]` request; `null` when none. */
   readonly targetColumns: string[] | null;
-  /** Object ids the command names, in bracket form and first-seen order: a 3+ part chain minus its column, a 2-part id whole. */
+  /**
+   * Object ids the command names, in bracket form and first-seen order: a 3+ part chain minus its
+   * column, a 2-part id whole.
+   */
   readonly origins: string[];
   /** Object ids qualifying the requested columns. Object-only references are excluded. */
   readonly columnOrigins: string[];
@@ -28,7 +31,10 @@ const CLEAR_RE = /^\s*\/(?:clear|new)\s*$/i;
 /** One bracketed identifier; `]]` inside is an escaped `]`. */
 const BRACKET_IDENTIFIER = String.raw`\[(?:[^\]]|\]\])+\]`;
 const BRACKET_TOKEN_RE = new RegExp(BRACKET_IDENTIFIER, 'g');
-/** One contiguous dot-joined bracket chain of 2+ parts, e.g. `[schema].[table]` or `[schema].[table].[column]`. */
+/**
+ * One contiguous dot-joined bracket chain of 2+ parts, e.g. `[schema].[table]` or
+ * `[schema].[table].[column]`.
+ */
 const BRACKET_CHAIN_RE = new RegExp(`(?:${BRACKET_IDENTIFIER}\\.)+${BRACKET_IDENTIFIER}`, 'g');
 
 /**

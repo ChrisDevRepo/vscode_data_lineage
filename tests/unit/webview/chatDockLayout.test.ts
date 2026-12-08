@@ -4,11 +4,11 @@ import { describe, expect, it } from 'vitest';
 /**
  * The collapsed chat tab lies over the right edge of the graph column (the collapsed chat
  * takes no room), where the AI report panel docks, so it lay over the panel's controls (its
- * header buttons and its collapsed rail) and the panel could not be expanded or collapsed there; the
- * maximized report was a fixed layer over the tab. jsdom has no layout, so the contract is read from
- * the stylesheet: the host names the strip the tab covers (`--ln-chat-cover`, 0 while the pane is
- * open), the docked report and its rail end at that strip, and no per-panel compensation is needed.
- * The real layout is checked by the GUI host test 37 (tools/gui-chat-host.mjs).
+ * header buttons and its collapsed rail) and the panel could not be expanded or collapsed there;
+ * the maximized report was a fixed layer over the tab. jsdom has no layout, so the contract is read
+ * from the stylesheet: the host names the strip the tab covers (`--ln-chat-cover`, 0 while the pane
+ * is open), the docked report and its rail end at that strip, and no per-panel compensation is
+ * needed. The real layout is checked by the GUI host test 37 (tools/gui-chat-host.mjs).
  */
 const css = readFileSync('src/index.css', 'utf8');
 

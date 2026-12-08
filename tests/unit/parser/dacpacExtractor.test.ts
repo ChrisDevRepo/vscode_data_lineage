@@ -10,7 +10,10 @@ import { loadParseRules, testPath, loadAdventureWorksModel } from '../helpers/te
 describe('DACPAC Extractor', () => {
   loadParseRules();
 
-/** Builds a minimal in-memory dacpac with a single procedure referencing an external file (OPENROWSET). */
+/**
+ * Builds a minimal in-memory dacpac with a single procedure referencing an external file
+ * (OPENROWSET).
+ */
 async function makeExternalRefDacpac(): Promise<Uint8Array> {
   const JSZip = (await import('jszip')).default;
   const zip = new JSZip();
@@ -27,7 +30,7 @@ async function makeExternalRefDacpac(): Promise<Uint8Array> {
 }
 
 
-/** A DACPAC foreign key keeps its ON DELETE action and a view column keeps a dotted bracketed name. */
+/** A DACPAC foreign key keeps its ON DELETE action; a view column keeps a dotted bracketed name. */
 async function testFkDeleteActionAndDottedColumns() {
   const model = await loadAdventureWorksModel();
   const detail = model.nodes.find(n => n.id === '[sales].[salesorderdetail]');
@@ -436,7 +439,10 @@ async function testPhase1Phase2Bridge() {
 }
 
 
-/** Builds an in-memory dacpac whose single table exercises entity-encoded names, `IsMax` types and a `sys`-qualified CLR type. */
+/**
+ * Builds an in-memory dacpac whose single table exercises entity-encoded names, `IsMax` types and a
+ * `sys`-qualified CLR type.
+ */
 async function makeNameAndTypeDacpac(): Promise<Uint8Array> {
   const JSZip = (await import('jszip')).default;
   const zip = new JSZip();

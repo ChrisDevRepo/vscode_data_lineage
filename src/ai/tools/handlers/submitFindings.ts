@@ -34,7 +34,7 @@ export function columnRefSuffix(columnFlow: readonly ColumnFlowEntry[] | undefin
   return ` refs=${refs.length} refs_no_note=${noNote} role_mixed=${mixed}`;
 }
 
-/** The one normalization of a hop submission: ids and columns spelled to the hop's served values. */
+/** The one normalization of a hop submission: ids and columns spelled to the served values. */
 function normalizeHopSubmission(input: unknown, engine: NavigationEngine, nodeMap: Map<string, unknown> | undefined) {
   return normalizeSubmitFindingsInput(input, { hop: engine.hopSubmitColumns, nodeMap, identifierCaseSensitive: engine.identifierCaseSensitive });
 }
@@ -77,7 +77,8 @@ function rejectSubmission(
   const parts = [...(lead ? [lead] : []), ...others];
   const held = engine.holdRejectedSubmission(input, parts.flatMap(part => part.issuePaths ?? []));
   const heldFields = held ? heldSubmissionFields(held) : undefined;
-  // A notation fault alone is stated by its own faults, as the typed lines of a united rejection would repeat it.
+  // A notation fault alone is stated by its own faults, as the typed lines of a united rejection
+  // would repeat it.
   const rejection = notation && others.length === 0
     ? makeRejection({ code: notation.code, faults: notation.faults, hintGroup: 'each', held: heldFields })
     : combineToolRejections(parts, { held: heldFields });

@@ -315,7 +315,7 @@ describe('dagreLayout — AI badge/footnote band', () => {
     });
   }
 
-  /** Vertical space between the two nodes' real boxes, independent of which one dagre stacked on top. */
+  /** Vertical space between two nodes' real boxes, independent of which dagre stacked on top. */
   function realGap(positions: Map<string, { x: number; y: number }>): number {
     const a = positions.get('a')!;
     const b = positions.get('b')!;

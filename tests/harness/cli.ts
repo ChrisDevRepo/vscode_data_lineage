@@ -1,4 +1,7 @@
-/** Optional service runners; no question registry, scoring, campaign scheduling, or default service calls. */
+/**
+ * Optional service runners; no question registry, scoring, campaign scheduling, or default service
+ * calls.
+ */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -186,7 +189,10 @@ const LmSelectorSchema = z.strictObject({
   id: z.string().min(1).optional(),
 });
 
-/** The model selector AI_TEST_VSCODE_LM_SELECTOR holds (JSON); faults name the variable, never a value. */
+/**
+ * The model selector AI_TEST_VSCODE_LM_SELECTOR holds (JSON); faults name the variable, never a
+ * value.
+ */
 export function aiTestLmSelector(env: NodeJS.ProcessEnv): z.infer<typeof LmSelectorSchema> {
   let raw: unknown;
   try {
@@ -277,7 +283,8 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
     } else {
       traceWriter = new AiTraceWriter();
       await traceWriter.enable(runDir, { origin: 'headless-harness', verbose: options.verbose });
-      // A language model takes its window from the host (the first listed model that fits the selector); an OpenAI entry runs on its key.
+      // A language model takes its window from the host (the first listed model that fits the
+      // selector); an OpenAI entry runs on its key.
       const lm = lmSelector ? await loadLmCatalog() : undefined;
       const lmInfo = lmSelector ? lm!.find(info => Object.entries(lmSelector).every(([key, value]) => info[key as keyof typeof lmSelector] === value)) : undefined;
       if (lmSelector && !lmInfo) throw new Error('No VS Code language model matches AI_TEST_VSCODE_LM_SELECTOR.');

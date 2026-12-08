@@ -24,8 +24,8 @@ type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closin
 /**
  * Stage `lineage_present_result` is called from, as classified by the caller. Drives stage-aware
  * wording in {@link PRESENT_REAL_ID_ROUTE}: `synthesis` never has `lineage_search_objects` on its
- * tool policy (`toolPolicy.ts`), so a hint naming it there is a guaranteed `unknown_tool` retry; only
- * `completed` exposes it.
+ * tool policy (`toolPolicy.ts`), so a hint naming it there is a guaranteed `unknown_tool` retry;
+ * only `completed` exposes it.
  */
 export type PresentResultStage = 'synthesis' | 'completed';
 
@@ -217,7 +217,10 @@ export interface PresentResultViolation {
   readonly entryIds?: readonly string[];
   /** The route out of the fault, served in the rejection's hint. */
   readonly hint?: string;
-  /** The typed faults of the violation, by their own path (a fault the path of `paths` does not name), for feedback 3's steps. */
+  /**
+   * The typed faults of the violation, by their own path (a fault the path of `paths` does not
+   * name), for feedback 3's steps.
+   */
   readonly faults?: readonly ToolError[];
   /** The ids a failed path accepts, for feedback 2 and 3. */
   readonly checks?: readonly CheckFact[];
@@ -336,7 +339,7 @@ export function unkeptSectionIndexes(rawSections: unknown, bodies: ReadonlySet<s
     : [];
 }
 
-/** The keys of the sections that have a body to keep: the committed report's and the held draft's. */
+/** The keys of sections that have a body to keep: the committed report's and the held draft's. */
 export const sectionBodyKeys = (...lists: ReadonlyArray<ReadonlyArray<{ label: string; text?: string }> | undefined>): Set<string> =>
   new Set(lists.flatMap(list => list ?? []).filter(sec => sec.text).map(sectionKey));
 
@@ -432,8 +435,8 @@ export function presentResultHeldCheck(
  * @returns The held state, with the correction for keep-text sections no body was held for; `null`
  *   when nothing was held: the payload is not an object, a failed path names a defined field no
  *   repair may send, or only undefined keys failed. Under an already held draft the call's valid
- *   fields are merged into it ({@link mergePresentResultRepairPatch}) and the fields still owed stay
- *   owed. The rejection's resend rule names the required and held fields.
+ *   fields are merged into it ({@link mergePresentResultRepairPatch}) and the fields still owed
+ *   stay owed. The rejection's resend rule names the required and held fields.
  */
 export function holdRejectedPresentResult(
   store: RepairDraftStore<PresentResultInput, PresentResultRepairAuthorization>,
@@ -463,7 +466,8 @@ export function holdRejectedPresentResult(
   const hasLeafRepair = highlightLabelIndexes || sectionTextLeaves;
   if (unkeptPointers.length > 0 && !failed.includes('sections')) failed.push('sections');
   // A section that fails outside its label and text leaves fails alone; the sections that passed
-  // are held and a resend keys on their labels. A sections patch under a held draft is held whole or not at all.
+  // are held and a resend keys on their labels. A sections patch under a held draft is held whole
+  // or not at all.
   const failedSections = new Set(sectionPaths.map(path => Number(path.split('.')[1])));
   const passedSections = !held && failed.includes('sections') && !hasLeafRepair && unkeptPointers.length === 0
     && Array.isArray(rawSections) && sectionPaths.every(path => /^sections\.\d+(\.|$)/.test(path))
@@ -481,7 +485,8 @@ export function holdRejectedPresentResult(
     };
   if (Object.values(kept).every(emptyForm)) return null;
   const draft = mergePresentResultRepairPatch(held ?? EMPTY_DRAFT, kept as PresentResultRepairPatch, heldAuthorization ?? { fields: [] }, identifierCaseSensitive, committed !== null);
-  // Under a held draft the retry owes the failed fields and every field the merged draft still lacks.
+  // Under a held draft the retry owes the failed fields and every field the merged draft still
+  // lacks.
   const owes = (field: PresentResultRepairField): boolean => failed.includes(field) || (heldAuthorization?.fields.includes(field) === true && (
     field === 'sections'
       ? committed === null && (heldAuthorization.sectionOrder ? (draft.sections?.length ?? 0) < heldAuthorization.sectionOrder.length : !draft.sections?.length)
@@ -829,7 +834,8 @@ function placeFenceBlock(
  * An id naming no captured block is returned in `unknownIds` and the fence is left as written for
  * the caller to reject. Unclosed blocks go to `malformedRefs`; their text is never consumed as
  * another block, and an unclosed opener citing an unknown id is also in `unknownIds`, so one
- * rejection names both faults. Only a rendering copy is expanded: the held repair draft keeps short references.
+ * rejection names both faults. Only a rendering copy is expanded: the held repair draft keeps short
+ * references.
  *
  * The caller runs this over every field {@link orderAndAssemble} renders verbatim (`title`,
  * `intro`, `closing`, section text), so an id cited outside a section expands or rejects like one
@@ -1206,7 +1212,8 @@ export function validatePresentResult(
     }
   }
 
-  // A state fault: no field of this call fixes an empty view, so it names none and is not repairable.
+  // A state fault: no field of this call fixes an empty view, so it names none and is not
+  // repairable.
   if (resolvedNodeIds.length === 0) {
     errors.push('No nodes in view — the result graph is empty');
     allRepairable = false;
@@ -1215,7 +1222,8 @@ export function validatePresentResult(
   const sectionLinkedNodeIds = new Set<string>();
 
   const resolvedSet = new Set(resolvedNodeIds);
-  // A list the call sent keeps the call's indexes in every pointer; an entry the call did not send follows its entries.
+  // A list the call sent keeps the call's indexes in every pointer; an entry the call did not send
+  // follows its entries.
   const sectionAt = (index: number): number => entryIndexes.sections?.[index] ?? index;
   const noteAt = (index: number): number => entryIndexes.notes?.[index] ?? index;
   const nodeIdStateCache = new Map<string, PresentNodeIdState>();
@@ -1291,7 +1299,8 @@ export function validatePresentResult(
   }
 
   const highlightedNodeIds = new Set<string>();
-  // A repair patch can leave a held draft without the field: the schema that requires it never saw the merged draft.
+  // A repair patch can leave a held draft without the field: the schema that requires it never saw
+  // the merged draft.
   if (!input.highlight_groups) {
     addError('highlight_groups[] is required — provide at least 1 group using the Lineage palette (source / transform / target)', ['highlight_groups'], ['highlight_groups']);
   }
@@ -1306,7 +1315,8 @@ export function validatePresentResult(
     }
   }
 
-  // An id an external violation already asks to place in a section (or note) is not repeated with a second repair.
+  // An id an external violation already asks to place in a section (or note) is not repeated with a
+  // second repair.
   const alreadyRepairedIds = new Set(externalViolations.flatMap(v => v.entryIds ?? []));
   const unexplainedHighlightNodeIds = [...highlightedNodeIds].filter(id => !sectionLinkedNodeIds.has(id) && !noteNodeIds.has(id) && !alreadyRepairedIds.has(id));
   if (unexplainedHighlightNodeIds.length > 0) {

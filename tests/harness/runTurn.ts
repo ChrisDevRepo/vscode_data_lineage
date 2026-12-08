@@ -1,4 +1,4 @@
-/** Runs the production runtime with a simulated gate policy and writes ignored diagnostic artifacts. */
+/** Runs the production runtime with a simulated gate policy and writes ignored diagnostic files. */
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -132,7 +132,8 @@ function writeArtifact(
 }
 
 /**
- * Executes one turn and dumps `sm-state.json`, `answer.md`, `present-result.json`, `final-snapshot.json`, `hop-log.json`.
+ * Executes one turn and dumps `sm-state.json`, `answer.md`, `present-result.json`,
+ * `final-snapshot.json`, `hop-log.json`.
  *
  * @param options - Session, model port, prompt, run directory, and gate policy.
  * @returns The terminal outcome plus the observed events, answer text, and artifact paths.
@@ -152,7 +153,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
   const events: TurnEvent[] = [];
   const gates: HarnessGateDecision[] = [];
   const answering: Promise<void>[] = [];
-  /** Waits for the card an onMismatch Change revises: the next gate event, or `null` at turn end. */
+  /** Waits for the card an onMismatch Change revises: next gate event, or `null` at turn end. */
   let revisedCard: ((gate: GateEvent | null) => void) | null = null;
   let unansweredCard = false;
   let text = '';
@@ -196,20 +197,24 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     answering.push(answerCard(event));
   });
 
-  /** Resolves a gate without awaiting it: `resumeGate` settles only after the owning turn reaches its terminal state, and
-   * this runs inside that turn, so awaiting would deadlock the turn that is waiting for the decision being made. */
+  /**
+   * Resolves a gate without awaiting it: `resumeGate` settles only after the owning turn reaches
+   * its terminal state, and this runs inside that turn, so awaiting would deadlock the turn that
+   * is waiting for the decision being made.
+   */
   const resume = (gateId: string, decision: Parameters<LineageRuntime['resumeGate']>[1]): void => {
     void runtime.resumeGate(gateId, decision).catch((error: unknown) => {
       options.logger.error(`[harness] gate resume failed: ${String(error)}`);
     });
   };
 
-  /** Answers one card with the next declared round: a missed `expect` is recorded, never refused. */
+  /** Answers a card with the next declared round: a missed `expect` is recorded, never refused. */
   async function answerCard(event: GateEvent): Promise<void> {
     const policyIndex = (options.gateOffset ?? 0) + gates.length;
     const round = options.gate === undefined ? APPROVE : gateRound(options.gate, policyIndex);
     if (!round) {
-      // `hold` ends the turn with the card open, as a user who leaves it: the caller sees `unansweredCard`.
+      // `hold` ends the turn with the card open, as a user who leaves it: the caller sees
+      // `unansweredCard`.
       unansweredCard = true;
       options.logger.info(`[harness] gate ${event.gate} has no declared round ${policyIndex + 1} — held unanswered`);
       resume(event.gateId, { kind: 'hold' });
@@ -270,8 +275,9 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
   const artifacts: Record<string, string> = {};
   writeArtifact(options.runDir, artifacts, 'answer.md', text);
   writeArtifact(options.runDir, artifacts, 'hop-log.json', JSON.stringify(options.session.hopLog, null, 2));
-  // Absent rather than empty when the phase never ran: `sm-state.json` missing means "no exploration
-  // happened", which a `{}` placeholder would hide behind a file that looks like a failed one.
+  // Absent rather than empty when the phase never ran: `sm-state.json` missing means "no
+  // exploration happened", which a `{}` placeholder would hide behind a file that looks like a
+  // failed one.
   if (engine) {
     writeArtifact(options.runDir, artifacts, 'sm-state.json', JSON.stringify(engine.toJSON(), null, 2));
   }

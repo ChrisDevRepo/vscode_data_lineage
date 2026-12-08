@@ -50,7 +50,8 @@ export function createHeadlessLogger(name: string, logFilePath: string): Headles
   return {
     name,
     // `append` is line-oriented here: the production logger only ever appends whole lines, and
-    // reconstructing partial writes would reorder them against the timestamps that make the file useful.
+    // reconstructing partial writes would reorder them against the timestamps that make the file
+    // useful.
     append: (value) => { write('info', value, []); },
     appendLine: (value) => { write('info', value, []); },
     replace: (value) => { write('info', value, []); },

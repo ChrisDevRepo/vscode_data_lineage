@@ -1,7 +1,8 @@
 /**
- * The model port for one `ai.models` entry or live VS Code language model: reads the entry list, the
- * selected entry and, for an API entry, its key from SecretStorage, and returns the port the turn
- * runs on. Failures are port errors whose text names the entry id only, never a key, URL or header.
+ * The model port for one `ai.models` entry or live VS Code language model: reads the entry list,
+ * the selected entry and, for an API entry, its key from SecretStorage, and returns the port the
+ * turn runs on. Failures are port errors whose text names the entry id only, never a key, URL or
+ * header.
  */
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';

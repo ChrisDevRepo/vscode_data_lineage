@@ -422,8 +422,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
   };
 
   /**
-   * Executes one compiled tool plan: one attempt; the calling node decides the disposition of a failure.
-   * `presentResultRepairDraftContext` names the held draft's fields for the resend rule
+   * Executes one compiled tool plan: one attempt; the calling node decides the disposition of a
+   * failure. `presentResultRepairDraftContext` names the held draft's fields for the resend rule
    * ({@link heldDraftForRepair}).
    */
   const runToolAttempt = async (
@@ -1081,8 +1081,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
     emitHopConvergenceSummary(progress.current, focusId, nextAttempt, 'committed');
     const hop = engine.currentHop;
-    // The hop's corrected faults, value-free, are the next hops' memory under its own hop (the accepted
-    // call already dispatched the next one); its transcript is wiped below.
+    // The hop's corrected faults, value-free, are the next hops' memory under its own hop (the
+    // accepted call already dispatched the next one); its transcript is wiped below.
     for (const line of nextAttempt.rejections.flatMap(rejection => rejection.faultLines ?? [])) sess.memory.recordRejection(undefined, line, progress.current);
     sess.setHopCount(hop);
     deps.logger?.debug(`[AI] [Hop ${hop}] sliding memory wipe — trigger=submit_ok messagesBefore=${state.messages.length}`);
@@ -1275,7 +1275,10 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
   };
 }
 
-/** Compiles the chat-turn nodes with an in-process checkpointer: enough to pause at the consent gate and resume. */
+/**
+ * Compiles the chat-turn nodes with an in-process checkpointer: enough to pause at the consent gate
+ * and resume.
+ */
 function compileAgentGraph(nodes: AgentGraphNodes) {
   return new StateGraph(AgentState)
     .addNode(AGENT_NODES.detectEntry, nodes.detectEntry)
@@ -1474,9 +1477,9 @@ export function buildSynthesisEnvelopeMessage(envelope: ReturnType<typeof buildS
 /**
  * Chat text for the committed `lineage_present_result`, chosen by how its preview was delivered: a
  * render-degraded mark from the present handler means the post failed or threw (`post_failed`);
- * otherwise the auto-dispatch flag separates `delivered` from `no_panel` (no panel open; the preview was not shown)
- * ({@link buildChatAnswer}). The description passes through {@link sanitizeDescriptionForChat}
- * because its object links resolve only in the webview.
+ * otherwise the auto-dispatch flag separates `delivered` from `no_panel` (no panel open; the
+ * preview was not shown) ({@link buildChatAnswer}). The description passes through
+ * {@link sanitizeDescriptionForChat} because its object links resolve only in the webview.
  *
  * @returns The chat answer body, or null when the result carries no text.
  */

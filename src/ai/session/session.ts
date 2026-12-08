@@ -228,8 +228,8 @@ export class AiSession {
   private readonly _closingNotices = new Map<string, string>();
 
   /**
-   * Queues a user-visible notice for the turn's closing markdown, once per `key`, so notices emitted
-   * mid-walk append at the end of the turn's answer via {@link takeClosingNotices}.
+   * Queues a user-visible notice for the turn's closing markdown, once per `key`, so notices
+   * emitted mid-walk append at the end of the turn's answer via {@link takeClosingNotices}.
    */
   public queueClosingNotice(key: string, notice: string): void {
     if (!this._closingNotices.has(key)) this._closingNotices.set(key, notice);
@@ -306,7 +306,10 @@ export class AiSession {
    * truth; never branch control flow on this field.
    */
   public hopCount = 0;
-  /** Monotonic round id incremented by the host runtime at the start of every turn; identifies the current turn. */
+  /**
+   * Monotonic round id incremented by the host runtime at the start of every turn; identifies the
+   * current turn.
+   */
   public currentRoundId = 0;
   /** Round id in which start_exploration last succeeded (or was attempted). null when reset. */
   public startExplorationRoundId: number | null = null;
@@ -444,7 +447,10 @@ export class AiSession {
       && Boolean(this.lastDiscoveryAnswer);
   }
 
-  /** Whether the idle discovery offer can also render the on-demand graph preview: a scope the turn walked and no present_result this turn. */
+  /**
+   * Whether the idle discovery offer can also render the on-demand graph preview: a scope the turn
+   * walked and no present_result this turn.
+   */
   public previewOfferAvailable(): boolean {
     return this.smOfferAvailable()
       && this.discoveryScopeArtifact !== null
@@ -522,12 +528,12 @@ export class AiSession {
       : transcript;
   }
 
-  /** The retained user/assistant exchanges as display text, oldest first; no evidence projection. */
+  /** Retained user/assistant exchanges as display text, oldest first; no evidence projection. */
   public getDiscoveryTranscript(): Array<{ role: 'user' | 'assistant'; text: string }> {
     return this.discoveryTranscript.flatMap((turn) => turn.map(({ role, content }) => ({ role, text: content })));
   }
 
-  /** Clears cross-turn discovery memory on model/project (re)load and on a new chat; never on SM start. */
+  /** Clears discovery memory on model/project (re)load and on a new chat; never on SM start. */
   public clearDiscoveryTranscript(): void {
     this.discoveryTranscript = [];
     this.discoveryEvidence = [];

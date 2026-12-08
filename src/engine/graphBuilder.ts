@@ -148,7 +148,7 @@ export function buildGraphologyGraph(model: DatabaseModel): Graph {
 /** Position of every node in a view built without layout; see {@link buildGraphNoLayout}. */
 const ORIGIN = { x: 0, y: 0 };
 
-/** The laid-out position of `id`; a layout that omits a node is a defect, not a position of zero. */
+/** The laid-out position of `id`; a layout omitting a node is a defect, not a position of zero. */
 function positionOf(positions: ReadonlyMap<string, { x: number; y: number }>, id: string): { x: number; y: number } {
   const position = positions.get(id);
   if (!position) throw new Error(`Layout has no position for node "${id}"`);
@@ -596,8 +596,8 @@ function buildFlowEdges(edges: ReadonlyArray<{ source: string; target: string }>
 
 /**
  * Stroke width from the schema-to-schema connection count. Edge strength is not set here: an inline
- * opacity would multiply with the themed `--ln-edge-color` (and its density fade) and drop the light
- * theme below 3:1 (WCAG 2.2 SC 1.4.11).
+ * opacity would multiply with the themed `--ln-edge-color` (and its density fade) and drop the
+ * light theme below 3:1 (WCAG 2.2 SC 1.4.11).
  */
 function schemaEdgeStroke(count: number): { strokeWidth: number } {
   const t = Math.min(Math.log2(Math.max(count, 1)) / 6, 1);

@@ -258,7 +258,10 @@ export const NavigationSnapshotSchema = z.object({
 /** Serialized state-machine projection: the state dump and the saved run's snapshot. */
 export type SmState = z.infer<typeof NavigationSnapshotSchema>;
 
-/** Serializable projection of the engine's private working state, the `engineInternals` field of {@link SmState}. */
+/**
+ * Serializable projection of the engine's private working state, the `engineInternals` field of
+ * {@link SmState}.
+ */
 export type EngineInternalsSnapshot = SmState['engineInternals'];
 
 /** Lifecycle stage of an exploration session. */

@@ -73,7 +73,10 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
 
   public constructor(
     private readonly script: readonly ScriptedGeneration[],
-    /** Queued replies for `completeText` — the discovery-summary compose round, not tool-turn generation. */
+    /**
+     * Queued replies for `completeText` — the discovery-summary compose round, not tool-turn
+     * generation.
+     */
     private readonly textScript: readonly string[] = [],
     /** Queued parsed payloads for `generateStructured` — structured classification calls. */
     structuredScript: readonly unknown[] = [],
@@ -99,7 +102,10 @@ export class ScriptedModelPort implements SingleGenerationModelPort {
     return reply;
   }
 
-  /** Unused by the discovery-summary compose round this double supports; present only to satisfy `ModelPort`. */
+  /**
+   * Unused by the discovery-summary compose round this double supports; present only to satisfy
+   * `ModelPort`.
+   */
   public async generateStructured<T>(input: { schema: z.ZodType<T> }): Promise<T> {
     const reply = this.structuredScript[this.structuredCalls];
     this.structuredCalls += 1;
@@ -166,7 +172,7 @@ export interface RecordedInvocation {
 /** Declarative registry entry: a fixed result value, or one derived from the dispatched input. */
 export interface ScriptedTool {
   readonly name: string;
-  /** The value the handler returns (served as its JSON text), or a function of the dispatched input. */
+  /** The value the handler returns (served as JSON text), or a function of the dispatched input. */
   readonly data: object | ((input: unknown) => object);
   /** The gate, reroute or refusal the result carries, as the tool that owns it declares it. */
   readonly control?: ToolControl;
@@ -178,7 +184,10 @@ export interface ScriptedTool {
 
 const GATE: PendingGate = { gate: 'confirm_sm_start', classes: [], nodeIds: [], detail: 'review revision 1', proposalRevision: 1 };
 
-/** A `lineage_start_exploration` result pausing at the consent gate of revision 1, as the tool declares it. */
+/**
+ * A `lineage_start_exploration` result pausing at the consent gate of revision 1, as the tool
+ * declares it.
+ */
 export const GATE_TOOL = {
   data: { code: 'action_required', reason: GATE.detail, detail: GATE },
   control: { kind: 'gate', gate: GATE },

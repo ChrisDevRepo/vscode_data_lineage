@@ -62,7 +62,10 @@ export interface ToolResult {
   readonly data: object;
   /** The rejection `data` is; a gate, reroute and refusal are rejection-shaped too. */
   readonly rejection: ToolRejection | null;
-  /** The decision a gate, reroute or refusal result carries; the turn's phase honors it or reads the rejection. */
+  /**
+   * The decision a gate, reroute or refusal result carries; the turn's phase honors it or reads the
+   * rejection.
+   */
   readonly control?: ToolControl;
 }
 
@@ -187,7 +190,10 @@ export function resolveRegistrySchemas(
   };
 }
 
-/** The registry's tools as the model port takes them: name, selection guidance (the name when none) and input schema. */
+/**
+ * The registry's tools as the model port takes them: name, selection guidance (the name when none)
+ * and input schema.
+ */
 export function modelToolDefinitions(registry: IToolRegistry): ModelToolDefinition[] {
   return registry.getTools().map((tool) => ({
     name: tool.name,

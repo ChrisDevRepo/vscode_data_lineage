@@ -17,7 +17,8 @@ type JsonSchemaNode = Record<string, unknown>;
  * schemas are module-level `z.object(...)` constants (`toolSchemas.ts`), passed on every provider
  * attempt of a self-looping phase (up to `MAX_TOOL_PROVIDER_CALLS` per hop). Keying on schema
  * identity (never a derived string) lets an unrelated schema be collected normally, and each pure,
- * options-invariant conversion runs at most once per distinct schema until output definitions change.
+ * options-invariant conversion runs at most once per distinct schema until output definitions
+ * change.
  */
 const modelJsonSchemaCache = new WeakMap<z.ZodType, { epoch: number; node: JsonSchemaNode }>();
 const parseJsonSchemaCache = new WeakMap<z.ZodType, { epoch: number; node: JsonSchemaNode }>();
@@ -72,7 +73,10 @@ export interface JsonSchemaShape {
   description?: string;
 }
 
-/** A node followed by its `anyOf` and `oneOf` branches, nested unions flattened; empty for a missing node. */
+/**
+ * A node followed by its `anyOf` and `oneOf` branches, nested unions flattened; empty for a missing
+ * node.
+ */
 export function schemaBranches(node: JsonSchemaShape | undefined): JsonSchemaShape[] {
   if (!node) return [];
   return [node, ...(node.anyOf ?? []).flatMap(schemaBranches), ...(node.oneOf ?? []).flatMap(schemaBranches)];

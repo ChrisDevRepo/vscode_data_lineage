@@ -73,8 +73,9 @@ function hiddenReason(model: vscode.LanguageModelChat): string | undefined {
 const COPILOT_AUTO_ROUTING_TEXT = 'Continue.';
 
 /**
- * The family and version a Copilot Auto request is traced under. The stable `vscode.lm` response names
- * no served model, and the Auto entry's own family is catalog metadata of a model Copilot may not route to.
+ * The family and version a Copilot Auto request is traced under. The stable `vscode.lm` response
+ * names no served model, and the Auto entry's own family is catalog metadata of a model Copilot may
+ * not route to.
  */
 const COPILOT_AUTO_ROUTING = { family: 'auto', version: 'routed by Copilot' } as const;
 
@@ -153,7 +154,10 @@ function toVscodeMessage(message: BaseMessage): vscode.LanguageModelChatMessage 
   throw new ModelPortError('invalid_request', `Unsupported LangChain message type: ${message.getType()}.`);
 }
 
-/** Token usage from the UTF-8 JSON data part VS Code's built-in providers stream (OpenAI names); undefined if bad. */
+/**
+ * Token usage from the UTF-8 JSON data part VS Code's built-in providers stream (OpenAI names);
+ * undefined if bad.
+ */
 function parseUsageData(data: unknown): UsageMetadata | undefined {
   if (!(data instanceof Uint8Array)) return undefined;
   const raw = parseJson(new TextDecoder().decode(data));
@@ -183,7 +187,8 @@ const NO_PERMISSION_MESSAGE = 'Language model access was not allowed. Allow it i
 
 /**
  * A model the host lists but refuses to serve to an extension: `NotFound`, or the provider's own
- * `model_not_supported` code, which reaches the extension only inside the message of a failed request.
+ * `model_not_supported` code, which reaches the extension only inside the message of a failed
+ * request.
  */
 function isModelUnavailable(error: unknown): boolean {
   if (!isRecord(error)) return false;
@@ -191,15 +196,16 @@ function isModelUnavailable(error: unknown): boolean {
 }
 
 /**
- * A tool as the host takes it. Core `withStructuredOutput` reads the description from the schema root and
- * leaves it there too; the host is served the description once, as the tool's, not inside `inputSchema`.
+ * A tool as the host takes it. Core `withStructuredOutput` reads the description from the schema
+ * root and leaves it there too; the host is served the description once, as the tool's, not inside
+ * `inputSchema`.
  */
 function toHostTool({ function: { name, description, parameters } }: ChatTool): { name: string; description: string; inputSchema: Record<string, unknown> } {
   const { description: root, ...rest } = parameters;
   return { name, description, inputSchema: root === description ? rest : parameters };
 }
 
-/** The call options: the OpenAI-form tools the port binds with {@link VscodeLmChatModel.bindTools}. */
+/** The call options: OpenAI-form tools the port binds with {@link VscodeLmChatModel.bindTools}. */
 interface VscodeLmCallOptions extends BaseChatModelCallOptions {
   tools?: ChatTool[];
 }
@@ -242,7 +248,8 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
   ): AsyncGenerator<ChatGenerationChunk> {
     const { signal, tools = [] } = options;
     const cancellation = new vscode.CancellationTokenSource();
-    // LangChain drops a stream on abort without closing it; the host's stream is closed here, with its token.
+    // LangChain drops a stream on abort without closing it; the host's stream is closed here, with
+    // its token.
     let host: AsyncIterator<unknown> | undefined;
     const cancel = () => {
       cancellation.cancel();

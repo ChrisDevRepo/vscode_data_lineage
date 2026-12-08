@@ -39,7 +39,7 @@ export function extractBaseType(typeStr: string): string {
   return typeStr.replace(/\(.*$/, '').trim().toLowerCase();
 }
 
-/** Classifies a column definition into a profiling category; `skip` for computed/unprofilable. @internal */
+/** Classifies a column definition into a category; `skip` for computed/unprofilable. @internal */
 export function classifyColumn(col: ColumnDef): ColCategory {
   if (col.extra === 'COMPUTED') return 'skip';
   const base = extractBaseType(col.type);

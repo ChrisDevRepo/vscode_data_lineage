@@ -73,7 +73,8 @@ const marked = new Marked({ gfm: true, breaks: false })
         if (token.text === '<small>' || token.text === '</small>') return token.text;
         return escapeHtml(token.text);
       },
-      // A SQL block is aligned and marked for the overlay's Monaco colorizer (`colorizeSql.ts`); other blocks keep the default.
+      // A SQL block is aligned and marked for the overlay's Monaco colorizer (`colorizeSql.ts`);
+      // other blocks keep the default.
       code(token: Tokens.Code): string | false {
         if (token.lang?.trim().toLowerCase() !== 'sql') return false;
         return `<pre><code class="language-sql" data-lang="sql">${escapeHtml(alignSqlExcerpt(token.text))}</code></pre>\n`;

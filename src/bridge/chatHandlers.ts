@@ -428,7 +428,8 @@ export class ChatController {
         this.deps.showWarningMessage,
       );
     }
-    // `shown` is the level the picker text names; `tag` tells a same-named model apart (`Name [tag]`).
+    // `shown` is the level the picker text names; `tag` tells a same-named model apart
+    // (`Name [tag]`).
     const offered = [
       ...(mode === 'vscode-lm' ? [] : entries.map((entry) => {
         const efforts = effortLevels(entry);
@@ -439,7 +440,8 @@ export class ChatController {
           name: entry.name,
           group: entryGroup(entry),
           maxInputTokens: entry.maxInputTokens,
-          // A generic entry carries its level in `requestBody`; a named provider's is switched here.
+          // A generic entry carries its level in `requestBody`; a named provider's is switched
+          // here.
           shown: 'requestBody' in entry ? thinkingLevel(entry.requestBody) : effort,
           tag: entry.id,
           ...(efforts.length > 0 ? { efforts, ...(effort !== undefined ? { effort } : {}) } : {}),

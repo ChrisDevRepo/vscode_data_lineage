@@ -26,8 +26,8 @@ interface RowTexts {
 }
 
 /**
- * Fixed wording of one issue code: the fault (`label`) and its repair (`correction`), absent where the
- * reason already states the repair.
+ * Fixed wording of one issue code: the fault (`label`) and its repair (`correction`), absent where
+ * the reason already states the repair.
  */
 interface IssueText extends RowTexts {
   readonly category: IssueCategory;
@@ -40,15 +40,24 @@ interface IssueText extends RowTexts {
    * Absent: a constraint, which the served schema or the check's own rule decides.
    */
   readonly fact?: true | 'checked';
-  /** Whether its correction sends content to the answer's prose fields, so feedback 2 names them ({@link renderFeedbackFacts}). */
+  /**
+   * Whether its correction sends content to the answer's prose fields, so feedback 2 names them
+   * ({@link renderFeedbackFacts}).
+   */
   readonly prose?: true;
   /** Feedback 3's step, where one fixed action repairs the fault ({@link renderFeedbackSteps}). */
   readonly step?: string | ((pointer: string) => string);
   /** The code of a rejection whose route faults are all this row's ({@link routeCode}). */
   readonly wire?: RegistryCode;
-  /** The field of the fault's list entry its accepted values (`accepts`) are for, where the fault sits on another field of it. */
+  /**
+   * The field of the fault's list entry its accepted values (`accepts`) are for, where the fault
+   * sits on another field of it.
+   */
   readonly acceptsAt?: string;
-  /** Feedback 3's example of a rule between two fields: the value of the other field (`field`, dotted from the fault's entry) that meets it. */
+  /**
+   * Feedback 3's example of a rule between two fields: the value of the other field (`field`,
+   * dotted from the fault's entry) that meets it.
+   */
   readonly example?: { readonly field: string; readonly value: string };
 }
 
@@ -58,7 +67,10 @@ const SCHEMA_CODES = ['type', 'json_text', 'unknown_key', 'never', 'missing', 'e
 type SchemaIssueCode = (typeof SCHEMA_CODES)[number];
 /** Route checks with a fault row of their own; their rejection keeps the shared registry code. */
 type RouteIssueCode = 'prune_question_conflict' | 'question_closed' | 'prune_column_conflict' | 'bad_return_target' | 'bad_caller_context' | 'question_not_neighbor' | 'prune_absent' | 'neighbor_unaddressed';
-/** Schema refinements with a fault row of their own (`params.code`); their rejection keeps the schema fault's code. */
+/**
+ * Schema refinements with a fault row of their own (`params.code`); their rejection keeps the
+ * schema fault's code.
+ */
 type RefinementIssueCode = 'repeated_node_id';
 
 const BACKEND_FAULT = {
@@ -70,13 +82,19 @@ const ROUTE_FAULT = { category: 'reference', wire: REJECTION_CODES.routeValidati
 /** The class of a value the backend checked against the loaded facts. */
 const CHECKED_INPUT = { category: 'value', fact: 'checked', wire: REJECTION_CODES.invalidInput } as const;
 
-/** How a repair text points at the answer's prose fields; feedback 2 names them ({@link renderFeedbackFacts}). */
+/**
+ * How a repair text points at the answer's prose fields; feedback 2 names them
+ * ({@link renderFeedbackFacts}).
+ */
 const SECTION_FIELDS = 'the section fields';
 
 /** The reason of an object id the loaded model lacks, shared by its table rows. */
 const NOT_IN_MODEL = 'not an object of the loaded model.';
 
-/** The one wording of a node id of a present_result call the loaded model lacks: the fault ({@link ISSUES}) and a graph edit's. */
+/**
+ * The one wording of a node id of a present_result call the loaded model lacks: the fault
+ * ({@link ISSUES}) and a graph edit's.
+ */
 export const UNKNOWN_ID_TEXT = {
   reason: 'not an object of the loaded model after bracket/case normalization.',
   hint: 'Use lineage_search_objects to resolve canonical IDs.',
@@ -85,19 +103,25 @@ export const UNKNOWN_ID_TEXT = {
 /** The reason of a section kept by label that the committed report has no body for. */
 const keepTexts = { reason: 'sections[] asks to keep text for a label the committed report has no body for.' };
 
-/** The texts of a `remove` entry the source has nothing to drop: what the entry is, and the key of the entries offered instead. */
+/**
+ * The texts of a `remove` entry the source has nothing to drop: what the entry is, and the key of
+ * the entries offered instead.
+ */
 const removalTexts = (what: string, key: string): Variant => ({
   reason: (_p, f) => `${f.at} remove a ${what} the ${f.source} does not have.`,
   hint: (_p, f) => (f.offered ? `Use a ${key} from the ${f.source}: ${f.offered}.` : undefined),
 });
 
-/** The repair of a rejected graph preview: the ids it needs and the one section a node may be in. */
+/** The repair of a rejected graph preview: ids it needs and the one section a node may be in. */
 const PREVIEW_HINT = 'Add each to ids or remove it; keep each node in one section.';
 
-/** The repair both rejections of a search query offer for "list a whole schema": the arguments alone, naming no wrong value. */
+/**
+ * The repair both rejections of a search query offer for "list a whole schema": the arguments
+ * alone, naming no wrong value.
+ */
 const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "", "schemas": ["<schema>"]}.';
 
-/** The fallback hint of a discovery read over its budget, served where the rejection carries none. */
+/** The fallback hint of a discovery read over its budget, served when the rejection has none. */
 const OVER_DISCOVERY_BUDGET_HINT = 'A scope this large is analysed hop by hop through an approved exploration.';
 const OVER_BUDGET = 'Scope exceeds the discovery budget.';
 
@@ -110,7 +134,10 @@ const CALL_NOW: FaultTemplate = (_p, f) => `Call ${f.tool} now, with ${f.fields}
 const ONE_PER_LABEL = 'Send one entry per section label.';
 const ATTACH_LINKS = 'Attach each link to a tracked column.';
 const DUPLICATE_LABEL = 'Duplicate section label — each final label must map to exactly one section text';
-/** A whole text a producer wrote outside this table (a validator's messages, a gate's detail); absent states nothing. */
+/**
+ * A whole text a producer wrote outside this table (a validator's messages, a gate's detail);
+ * absent states nothing.
+ */
 const passThrough = (text: TextFacts['hint']): string | undefined => (text === undefined || text === null ? undefined : String(text));
 const NOTATION_REASON: FaultTemplate = (_p, f) => `contains tool-call notation (${f.markers}); a field holds its own value only.`;
 
@@ -528,7 +555,8 @@ export const ISSUES = {
       },
       not_in_ids: { reason: (_p, f) => `${quoteIds([`${f.id}`])} is not in ids.`, hint: PREVIEW_HINT },
       two_sections: { reason: (_p, f) => `${quoteIds([`${f.id}`])} is already in /sections/${f.section}; a node is in one section.`, hint: PREVIEW_HINT },
-      // A held present_result draft's correction for a keep-text section with no held body ({@link repairHint}); the resend rule is {@link resendRule}'s.
+      // A held present_result draft's correction for a keep-text section with no held body
+      // ({@link repairHint}); the resend rule is {@link resendRule}'s.
       unheld: { hint: (_p, f) => `${f.at} ${f.count === 1 ? 'was' : 'were'} not held. Send full section text.` },
     },
   },
@@ -703,9 +731,9 @@ export const EVIDENCE_ID_TEXT = {
 } as const;
 
 /**
- * Feedback 3 of a control character in a section body: the body that is accepted (the fix itself is the
- * check's hint, served from feedback 1). The example is static (the check's fact: a line break and
- * doubled backslashes pass), never a sent value.
+ * Feedback 3 of a control character in a section body: the body that is accepted (the fix itself is
+ * the check's hint, served from feedback 1). The example is static (the check's fact: a line break
+ * and doubled backslashes pass), never a sent value.
  */
 const controlCharacterExample = (pointer: string): string => `Example for ${pointer}: \`${JSON.stringify('Total per order:\n  $$\\text{Qty} \\times \\text{Price}$$')}\`.`;
 
@@ -731,7 +759,10 @@ const ToolErrorShape = z.object({
   types: z.array(z.string()).optional(),
   bound: z.object({ keyword: z.string().min(1), limit: z.number(), sent: z.number().int().nonnegative().optional() }).strict().optional(),
   stated: z.literal(true).optional(),
-  /** The entries the call's list held, for a fault of one list entry: `[]` shows only when the faults name them all. */
+  /**
+   * The entries the call's list held, for a fault of one list entry: `[]` shows only when the
+   * faults name them all.
+   */
   listed: z.number().int().positive().optional(),
   /**
    * The accepted `values` another entry of the list already holds at this field; none is offered
@@ -843,7 +874,10 @@ export interface ToolRejection {
   errors?: ToolError[];
   /** Fields the session holds for the retry; the last feedback names them. */
   held?: string[];
-  /** The held `lineage_present_result` repair draft the resend rule names: attached by the dispatcher (`toolAttempt.ts`), never part of a tool result. */
+  /**
+   * The held `lineage_present_result` repair draft the resend rule names: attached by the
+   * dispatcher (`toolAttempt.ts`), never part of a tool result.
+   */
   heldDraft?: HeldDraftRepairContent;
 }
 
@@ -956,7 +990,10 @@ const variantText = (fault: FaultRef, part: 'reason' | 'hint' | 'step'): string 
   return typeof wording === 'function' ? wording(jsonPointer(fault.path ?? []), fault.facts ?? {}) : wording;
 };
 
-/** The fixed `part` text a row states for a fault's named variant, if any; a template over facts is the fault's own, never read here. */
+/**
+ * The fixed `part` text a row states for a fault's named variant, if any; a template over facts is
+ * the fault's own, never read here.
+ */
 const variantPart = (code: IssueCode | NoticeCode, variant: string | undefined, part: 'hint' | 'step'): string | undefined => {
   const text = variant ? rowOf(code).texts?.[variant] : undefined;
   const wording = typeof text === 'object' ? text[part] : undefined;
@@ -1363,7 +1400,8 @@ export function renderFeedbackFacts(
 
 /**
  * Pointers that differ only in list indexes and carry the same text share one line, the indexes
- * written `*`, as in `/column_flow/*` followed by `/upstream_columns`: the item shape or meaning is stated once, not per entry.
+ * written `*`, as in `/column_flow/*` followed by `/upstream_columns`: the item shape or meaning is
+ * stated once, not per entry.
  */
 function mergeIndexed(entries: ReadonlyArray<readonly [string, string]>): Array<[string, string]> {
   const byText = new Map<string, string[]>();
@@ -1377,7 +1415,10 @@ function mergeIndexed(entries: ReadonlyArray<readonly [string, string]>): Array<
   });
 }
 
-/** The pointers where answer prose goes: the served section fields, else the text of the entries of a served `sections` list. */
+/**
+ * The pointers where answer prose goes: the served section fields, else the text of the entries of
+ * a served `sections` list.
+ */
 function answerHomes(root: JsonSchemaShape | undefined): string[] {
   const properties = propertiesOf(root ?? {});
   const sections = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(properties, field)).map(field => jsonPointer([field]));
@@ -1386,7 +1427,10 @@ function answerHomes(root: JsonSchemaShape | undefined): string[] {
   return entries && hasField(propertiesOf(entries), 'text') ? ['/sections/*/text'] : [];
 }
 
-/** Whether `path` names a `present_result` node-id field (never a section label or evidence text path). */
+/**
+ * Whether `path` names a `present_result` node-id field (never a section label or evidence text
+ * path).
+ */
 const isNodeIdPath = (path: unknown): boolean => typeof path === 'string' && /(?:^|\.)(?:add_|prune_)?node_ids?(?:\.\d+)?$/.test(path);
 
 /**
@@ -1541,7 +1585,10 @@ function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType):
 const isRemoval = (value: unknown): boolean =>
   value === null || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0);
 
-/** Feedback 3's example of one fault: the pointer it is for, its line, and whether its step links to it (a value a check fact or an enum gives). */
+/**
+ * Feedback 3's example of one fault: the pointer it is for, its line, and whether its step links to
+ * it (a value a check fact or an enum gives).
+ */
 interface FaultExample { readonly pointer: string; readonly line: string; readonly link: boolean }
 
 const exampleLine = (at: readonly PropertyKey[], value: unknown, link: boolean): FaultExample => ({
@@ -1562,7 +1609,8 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   const { path, code, values, taken } = fault;
   const segments = schemaPath(path);
   const pointer = jsonPointer(segments);
-  // A check's example, or a value the served schema lists, is what the step sets; a number or shape has its own step.
+  // A check's example, or a value the served schema lists, is what the step sets; a number or shape
+  // has its own step.
   if (fault.example) {
     const at = schemaPath(fault.example.path);
     const listed = schemaBranches(jsonSchemaNodeAt(served, at) ?? {}).some(branch => branch.enum?.includes(fault.example!.value as never) || (branch.const !== undefined && branch.const === fault.example!.value))
@@ -1588,7 +1636,10 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   return rule ? exampleLine([...segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1), ...schemaPath(rule.field)], rule.value, true) : undefined;
 }
 
-/** The constraint faults of a rejection (and the fact faults the call cannot leave out) with their examples. */
+/**
+ * The constraint faults of a rejection (and the fact faults the call cannot leave out) with their
+ * examples.
+ */
 function faultExamples(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined): Array<{ fault: LevelFault; example?: FaultExample }> {
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []) ?? {};
@@ -1635,8 +1686,9 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
   if (example?.link) return example.pointer ? `Set ${example.pointer} as in the example.` : 'Send the call as in the example.';
   const prose = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field)).map(field => jsonPointer([field]));
-  // The fields an object takes, for a key it does not: `/column_flow/0 takes only "out_col", "upstream_columns".`
-  // When feedback 2 already states the parent's shape, the step points at it instead of listing the fields again.
+  // The fields an object takes, for a key it does not:
+  // `/column_flow/0 takes only "out_col", "upstream_columns".` When feedback 2 already states the
+  // parent's shape, the step points at it instead of listing the fields again.
   const takesOnly = (at: readonly PropertyKey[]) => {
     const fields = Object.keys(propertiesOf(jsonSchemaNodeAt(served, at)));
     const parent = jsonPointer(at) || 'The call';
@@ -1644,7 +1696,8 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     if (stated.includes(`${parent} is shaped `)) return `${parent} takes only the fields its shape above names.`;
     return `${parent} takes only ${fields.map(field => JSON.stringify(field)).join(', ')}.`;
   };
-  // A fault of the call itself: an unknown key the parent's fields answer; any other names the fields the call requires.
+  // A fault of the call itself: an unknown key the parent's fields answer; any other names the
+  // fields the call requires.
   if (fault.path === '') {
     if (fault.code === 'unknown_key') return takesOnly([]);
     if ((root.required?.length ?? 0) > 0) return `Send ${root.required!.map(field => jsonPointer([field])).join(', ')}.`;
@@ -1676,7 +1729,8 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     case 'size':
       return fault.bound ? `Bring ${pointer} within ${fault.bound.keyword} ${fault.bound.limit}.` : `Bring ${pointer} within its bound.`;
     default:
-      // A rule the reason or hint states has no step of its own; the label is the step only where no earlier line states it.
+      // A rule the reason or hint states has no step of its own; the label is the step only where
+      // no earlier line states it.
       if (fault.code === 'invalid' || fault.code === REJECTION_CODES.validation || fault.code === REJECTION_CODES.invalidInput
         || fault.code === 'question_not_neighbor' || fault.code === 'prune_absent' || fault.code === 'control_character') return undefined;
       return row?.category === 'value' && !stated.includes(row.label) ? `Correct ${pointer}: ${row.label}.` : undefined;
@@ -1767,7 +1821,8 @@ export function renderFeedbackExit(
     else if (found) required.add(found.required);
   }
   const where = home(root);
-  // Entries of one list read as one, `/highlight_groups/*/node_ids/*`; a lone entry keeps its index.
+  // Entries of one list read as one, `/highlight_groups/*/node_ids/*`; a lone entry keeps its
+  // index.
   const byField = new Map<string, string[]>();
   for (const item of items) byField.set(wildcardIndexes(item), [...(byField.get(wildcardIndexes(item)) ?? []), item]);
   const leaving = [...byField].map(([field, entries]) => (entries.length > 1 ? field : entries[0]!));
@@ -1850,7 +1905,10 @@ export interface RejectedCall {
   readonly alreadyRead?: FeedbackContext['alreadyRead'];
   /** The tools whose accepted call ends the step. */
   readonly stepEnding: ReadonlySet<string>;
-  /** The reply made no call: `toolName` is the tool it should have called, so every offered tool is listed. */
+  /**
+   * The reply made no call: `toolName` is the tool it should have called, so every offered tool is
+   * listed.
+   */
   readonly noCall?: true;
 }
 
@@ -1877,7 +1935,8 @@ export function renderRejection(rejection: ToolRejection, call: RejectedCall, le
   if (level === 1) return [...faults, ...hint, ...after].join('\n');
   const stated = [...faults, ...hint, ...after].join('\n');
   const added = (lines: readonly string[]) => lines.filter(line => !stated.includes(line));
-  // The tools to call instead: a rejected call's tool is not among them; a reply with no call rejected none.
+  // The tools to call instead: a rejected call's tool is not among them; a reply with no call
+  // rejected none.
   const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
   const second = [
     ...faults,
@@ -1916,7 +1975,8 @@ function checkFacts(rejection: ToolRejection): string[] {
     if (!accepts) continue;
     const at = ROWS[code]?.acceptsAt;
     const field = at ? [...path.split('.').slice(0, -1), at] : path.split('.');
-    // The check's proven value at another field of the entry is what it accepts there (the endpoint a link attaches to).
+    // The check's proven value at another field of the entry is what it accepts there (the endpoint
+    // a link attaches to).
     if (at && example && example.path !== field.join('.')) {
       add(JSON.stringify(example.value), jsonPointer(example.path.split('.')));
       continue;
@@ -1960,7 +2020,8 @@ const LIST_RULES: ReadonlySet<string> = new Set(['ids_or_filter', 'entry_ct_colu
 function wholeListClause(rejection: ToolRejection, failed: readonly string[], schema: (() => z.ZodType | undefined) | undefined): string | undefined {
   if (!schema) return undefined;
   const issuePaths = rejection.issuePaths ?? [];
-  // A rule between the list and another field has no whole-list resend: the fix is the other field or the whole value, never an entry of the list.
+  // A rule between the list and another field has no whole-list resend: the fix is the other field
+  // or the whole value, never an entry of the list.
   const ruled = new Set((rejection.errors ?? []).flatMap(error => (error.code === 'invalid' && error.variant && LIST_RULES.has(error.variant) ? [jsonPointer(error.path.split('.'))] : [])));
   const lists = failed.filter(pointer => isServedList(schema, pointer.slice(1)) && !ruled.has(pointer));
   if (lists.length === 0) return undefined;
@@ -2025,7 +2086,7 @@ function faultMoveLine(toolName: string, rejection: ToolRejection, previousReply
   return before && now && before[1] !== now[1] ? [`The fault moved from character ${before[1]} to character ${now[1]}.`] : [];
 }
 
-/** A pointer with every list index written as an asterisk, so entries of one list read as one field. */
+/** A pointer with each list index as an asterisk, so one list's entries read as one field. */
 function wildcardIndexes(pointer: string): string {
   return pointer.replace(/\/\d+(?=\/|$)/g, '/*');
 }
@@ -2090,8 +2151,9 @@ const isUnparsedJsonText = (issue: z.core.$ZodIssue, received: unknown) => isStr
  * Enriches one Zod issue's message with the measured size against the bound for
  * `too_big`/`too_small` (models cannot count characters), and names a structured field that
  * arrived as text where a JSON object or array is needed: text that is not valid JSON says so with
- * its first fault by position, short window and edit ({@link locateJsonTextFault}). Beyond that window the received value is
- * never echoed: the rejected call stays in the transcript with its arguments.
+ * its first fault by position, short window and edit ({@link locateJsonTextFault}). Beyond that
+ * window the received value is never echoed: the rejected call stays in the transcript with its
+ * arguments.
  */
 function enrichedIssueMessage(issue: z.core.$ZodIssue, received: unknown): string {
   if (issue.code === 'too_big' || issue.code === 'too_small') {
@@ -2114,8 +2176,8 @@ function enrichedIssueMessage(issue: z.core.$ZodIssue, received: unknown): strin
  * model-facing line per sub-issue: the bare JSON Pointer when absent from `input` (the missing name
  * is the defect), else `"<path>: <enriched message>"` when present but matching no branch (e.g.
  * `/depth: Invalid input: expected number, received string`). Without the defect message a scalar
- * union collapses to `variant 1: /depth; variant 2: /depth`, naming the field but not the defect, and
- * the model regenerates the identical call blind.
+ * union collapses to `variant 1: /depth; variant 2: /depth`, naming the field but not the defect,
+ * and the model regenerates the identical call blind.
  */
 function describeUnionBranch(
   branchIssues: readonly z.core.$ZodIssue[],
@@ -2258,7 +2320,10 @@ function baseIssueMessage(issue: z.core.$ZodIssue): string {
     : issue.message;
 }
 
-/** The RFC 6901 JSON Pointer a served reason or fault line names: `/sections/2/blocks`; `''` is the call. */
+/**
+ * The RFC 6901 JSON Pointer a served reason or fault line names: `/sections/2/blocks`; `''` is the
+ * call.
+ */
 export const jsonPointer = (path: readonly PropertyKey[]): string => path.map(key => `/${String(key).replace(/~/g, '~0').replace(/\//g, '~1')}`).join('');
 
 /** Whether the served schema has the dotted `path`. */
@@ -2358,8 +2423,9 @@ function unwrapNullable(node: JsonSchemaShape): JsonSchemaShape {
 /**
  * Hint for `unrecognized_keys` issues, one sentence per object by JSON Pointer (the call for a
  * root issue) that holds a key an entry of one of its lists defines: the key moves into an entry of
- * that list, so a flattened entry key keeps its value. Any other key has no sentence, its fault line
- * gives fault and pointer, and the object's fields are feedback 2's ({@link renderFeedbackFacts}).
+ * that list, so a flattened entry key keeps its value. Any other key has no sentence, its fault
+ * line gives fault and pointer, and the object's fields are feedback 2's
+ * ({@link renderFeedbackFacts}).
  *
  * @returns The object-directed hint, empty when no key has a home; `undefined` when the schema is
  *   absent or does not resolve the object, so the caller keeps the nested-key wording.
@@ -2384,7 +2450,8 @@ function objectKeyHint(error: z.ZodError, schema: z.ZodType | undefined): string
     objects.set(at, object);
   }
   return [...objects].map(([at, { homes }]) => {
-    // Keys defined by the same lists share one action; a key no list defines has no sentence (its fault line is the fix).
+    // Keys defined by the same lists share one action; a key no list defines has no sentence (its
+    // fault line is the fix).
     const actions = new Map<string, string[]>();
     for (const [key, lists] of homes) {
       const into = [...lists].join(' or ');
@@ -2405,7 +2472,8 @@ function objectKeyHint(error: z.ZodError, schema: z.ZodType | undefined): string
  *
  * @param schema - The failed schema; when given, a key nested in an object or array element is
  *   answered with the keys that element accepts.
- * @returns The key hint, or `undefined` when no issue is an unrecognized key or the key has no move.
+ * @returns The key hint, or `undefined` when no issue is an unrecognized key or the key has no
+ *   move.
  */
 function unrecognizedKeyRepairHint(error: z.ZodError, schema?: z.ZodType): string | undefined {
   const offendingKeys = zodUnrecognizedKeys(error);
@@ -2552,7 +2620,10 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
   });
 }
 
-/** The verb-led correction of each fault, each once: the row-level ones, then the ones a faulted field names. */
+/**
+ * The verb-led correction of each fault, each once: the row-level ones, then the ones a faulted
+ * field names.
+ */
 function routeDirectives(errors: readonly FatalRoute[]): string[] {
   const row = (e: FatalRoute) => FAULT_ROW[routeRow(e.kind)];
   const own = (e: FatalRoute) => variantPart(routeRow(e.kind), e.variant, 'hint');
@@ -2597,8 +2668,8 @@ function sizeKeyword(issue: Extract<z.core.$ZodIssue, { code: 'too_big' | 'too_s
  * forbidden one, else `type`; `unrecognized_keys` one `unknown_key` per key; `invalid_value` is
  * `enum` (`missing` when absent); `too_big`/`too_small` `size` with its bound; a custom issue the
  * issue code on its `params.code`; every other issue `invalid`. A union names the faults of its
- * flattened branches, the accepted types of one path merged into one fault. A fault whose repair the
- * reason or hint states is `stated`: a union's variants, a refinement's `params.hint`.
+ * flattened branches, the accepted types of one path merged into one fault. A fault whose repair
+ * the reason or hint states is `stated`: a union's variants, a refinement's `params.hint`.
  */
 function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
   const path = issue.path.join('.');

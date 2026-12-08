@@ -4,10 +4,10 @@ import type { NamedModelEntry } from '../../../src/ai/providers/modelEntries';
 import { shippedTurnBudget } from '../../harness/turnBudget';
 
 /**
- * Pins prompt caching on the named Anthropic lane: the request carries the library's `cache_control`
- * call option as Anthropic's top-level `cache_control` parameter (automatic caching of the static
- * system and tools prefix), and the reply's `cache_read_input_tokens` reach the usage line as cached
- * tokens.
+ * Pins prompt caching on the named Anthropic lane: the request carries the library's
+ * `cache_control` call option as Anthropic's top-level `cache_control` parameter (automatic caching
+ * of the static system and tools prefix), and the reply's `cache_read_input_tokens` reach the usage
+ * line as cached tokens.
  */
 const entry = { id: 'claude', name: 'Claude', provider: 'anthropic', model: 'claude-haiku-4-5', maxOutputTokens: 1024 } as NamedModelEntry;
 

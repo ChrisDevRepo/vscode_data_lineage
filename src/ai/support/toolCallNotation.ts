@@ -9,8 +9,8 @@ import { REJECTION_CODES } from './rejectionCodes';
 import type { TextFault } from './toolErrorEnvelope';
 
 /**
- * One provider's tool-call notation inside a text: the start of a named argument or call, the end of
- * a call, or the end of an argument followed by one of those or by the end of the text; with the
+ * One provider's tool-call notation inside a text: the start of a named argument or call, the end
+ * of a call, or the end of an argument followed by one of those or by the end of the text; with the
  * argument name it attaches and the markers stated in the rejection.
  */
 interface Notation {
@@ -79,7 +79,8 @@ function collect(value: unknown, path: readonly PropertyKey[], found: TextFault<
 
 /**
  * Checks every argument name and text value of one tool call's arguments (as received, after the
- * JSON-text decode) for tool-call notation; returns the rejection content naming each offending path, or `null`.
+ * JSON-text decode) for tool-call notation; returns the rejection content naming each offending
+ * path, or `null`.
  */
 export function toolCallNotationFault(input: unknown): ToolCallNotationFault | null {
   const found: TextFault<typeof REJECTION_CODES.toolCallNotation>[] = [];

@@ -1,8 +1,9 @@
 /**
  * Canonical AI tool registry and handlers; the Zod boundary between untrusted LM tool input and the
- * engine. The AI runtime dispatches through {@link buildAiToolRegistry}. Read-only tools wrap provider-neutral functions in
- * [`tools.ts`](./tools.ts); mutating tools live in `handlers/`; this module owns their shared host
- * services, registry binding, cancellation checks and effect serialization.
+ * engine. The AI runtime dispatches through {@link buildAiToolRegistry}. Read-only tools wrap
+ * provider-neutral functions in [`tools.ts`](./tools.ts); mutating tools live in `handlers/`; this
+ * module owns their shared host services, registry binding, cancellation checks and effect
+ * serialization.
  */
 import type Graph from 'graphology';
 import { NavigationEngine } from '../sm/smBase';
@@ -50,7 +51,10 @@ import type { ModelPort } from '../model/modelPort';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
 type ResultPanel = WebviewPostTarget & { reveal(): void };
-/** The analysis config the sidebar runs with: thresholds and the `dataLineageViz.maxNodes` island bound. */
+/**
+ * The analysis config the sidebar runs with: thresholds and the `dataLineageViz.maxNodes` island
+ * bound.
+ */
 export type AnalysisHostConfig = Pick<ExtensionConfig, 'analysis' | 'maxNodes'>;
 
 /**
@@ -305,7 +309,10 @@ class ToolHandler implements ToolServices {
     return this.logAndReturn('lineage_create_graph_preview', { name, nodes: scope.nodes, edges: scope.edges }, input);
   }
 
-  /** Stores a walked scope (`origin`, `nodes`, `edges`) as the turn's discovery scope, in the discover stage only. */
+  /**
+   * Stores a walked scope (`origin`, `nodes`, `edges`) as the turn's discovery scope, in the
+   * discover stage only.
+   */
   private storeScopeWhenDiscovering(sess: AiSession, scope: Record<string, unknown>, direction: 'upstream' | 'downstream' | 'bidirectional'): void {
     if (!Array.isArray(scope.nodes) || !Array.isArray(scope.edges) || typeof scope.origin !== 'string' || this.deriveLmStage(sess).kind !== 'discover') return;
     const nodeIds = scope.nodes.flatMap((node) => {
@@ -383,7 +390,8 @@ class ToolHandler implements ToolServices {
     }
 
     const parsed = parseToolInput(GetNeighborColumnsInputSchema, input);
-    // The ids a call may send ride the rejection as a check's facts (`engine.scopeNeighborIds`, the one owner), for the feedback levels.
+    // The ids a call may send ride the rejection as a check's facts (`engine.scopeNeighborIds`, the
+    // one owner), for the feedback levels.
     const acceptedIds = (path: string) => {
       const { ids: neighbors, omitted } = cappedAcceptedIds(engine.scopeNeighborIds());
       return neighbors.length > 0 ? { path, accepts: neighbors, ...(omitted > 0 ? { omitted } : {}) } : undefined;

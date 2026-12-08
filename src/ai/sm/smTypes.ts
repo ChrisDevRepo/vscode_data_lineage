@@ -234,7 +234,10 @@ export interface HopFindingKept {
 /** A single finding for a focus node. Off-path neighbors leave through `prune_neighbors`. */
 export type HopFinding = HopFindingKept;
 
-/** A held draft: a rejected call's valid fields; its `verdict` is absent when the call's own failed (a failed field is never held). */
+/**
+ * A held draft: a rejected call's valid fields; its `verdict` is absent when the call's own failed
+ * (a failed field is never held).
+ */
 export type HopFindingHeld = Omit<HopFindingKept, 'verdict'> & { verdict?: HopFindingKept['verdict'] };
 
 /**
@@ -659,7 +662,10 @@ export interface InvalidRoute {
      * `out_col` (its row's `acceptsAt`), the hop's Active columns.
      */
     accepts?: string[];
-    /** Feedback 3's example: a value at `path` (dotted) that the re-run check accepts there, a tracked endpoint the link attaches to. */
+    /**
+     * Feedback 3's example: a value at `path` (dotted) that the re-run check accepts there, a
+     * tracked endpoint the link attaches to.
+     */
     example?: { path: string; value: unknown };
     /** Entries the call's `column_flow` held, for a failure at one of its entries. */
     listed?: number;

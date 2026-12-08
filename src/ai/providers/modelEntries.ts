@@ -45,10 +45,16 @@ export const signInAccountOf = (provider: NamedProviderId): 'chatgpt' | undefine
  */
 const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
 
-/** Active AI transport modes: VS Code language models (`vscode.lm`) vs. direct OpenAI-compatible API keys. */
+/**
+ * Active AI transport modes: VS Code language models (`vscode.lm`) vs. direct OpenAI-compatible API
+ * keys.
+ */
 export type AiProviderMode = 'vscode-lm' | 'api-key';
 
-/** Reads a raw `dataLineageViz.ai.provider` value to its lane; `vscode-lm`, the setting's default, when absent or unknown. */
+/**
+ * Reads a raw `dataLineageViz.ai.provider` value to its lane; `vscode-lm`, the setting's default,
+ * when absent or unknown.
+ */
 export function parseAiProviderMode(raw: unknown): AiProviderMode {
   return raw === 'api-key' ? 'api-key' : 'vscode-lm';
 }
@@ -63,7 +69,7 @@ const PORT_OWNED_BODY_KEYS: readonly string[] = [
   'max_tokens', 'max_completion_tokens', 'max_output_tokens',
 ];
 
-/** Prefix of the id a live VS Code language model is offered under; no entry id may start with it. */
+/** Prefix of the id a live VS Code language model is offered under; no id may start with it. */
 export const LIVE_MODEL_ID_PREFIX = 'lm:';
 
 /** Header names that carry a credential; a key never belongs in a settings file. */

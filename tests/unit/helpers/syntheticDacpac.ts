@@ -14,8 +14,8 @@
  * `BodyScript`, so `dacpacExtractor.ts` always takes the unconditional read-direction path
  * (`processNonSpEdges`) for every declared dependency: one XML reference always yields exactly one
  * edge, source and target exactly as generated. An external-ref carrier procedure instead gets an
- * `OPENROWSET` body and no `BodyDependencies`, so `modelBuilder.ts`'s independent external-reference
- * scan discovers it and creates the matching virtual node.
+ * `OPENROWSET` body and no `BodyDependencies`, so `modelBuilder.ts`'s independent
+ * external-reference scan discovers it and creates the matching virtual node.
  */
 
 import JSZip from 'jszip';
@@ -24,7 +24,7 @@ import { generateDwhModel } from './dwhGraphGenerator';
 
 /** Parameters for {@link buildSyntheticDacpac}. */
 export interface SyntheticDacpacParams {
-  /** Total number of real (tracked) DACPAC objects to generate, spread across `schemaCount` schemas. */
+  /** Total real (tracked) DACPAC objects to generate, spread across `schemaCount` schemas. */
   objectCount: number;
   /** Exact number of schemas to distribute the objects across. */
   schemaCount: number;
@@ -34,7 +34,7 @@ export interface SyntheticDacpacParams {
    * node in the built model. Defaults to `0`.
    */
   externalRefCount?: number;
-  /** Seed forwarded to {@link generateDwhModel}; defaults to a fixed constant for reproducibility. */
+  /** Seed forwarded to {@link generateDwhModel}; defaults to a fixed value for reproducibility. */
   seed?: number;
 }
 
@@ -46,13 +46,13 @@ export interface SyntheticDacpacResult {
   objectCount: number;
   /** Number of distinct external references generated (each a unique `OPENROWSET` URL). */
   externalRefCount: number;
-  /** `objectCount + externalRefCount` — the expected working-graph node count when nothing is filtered. */
+  /** `objectCount + externalRefCount` — the expected working-graph node count when unfiltered. */
   totalNodeCount: number;
   /** Schema names present in the generated model. */
   schemaNames: string[];
   /** Real object count per schema name. */
   perSchemaObjectCount: Record<string, number>;
-  /** Expected resolved edge count from declared dependencies (excludes external-reference edges). */
+  /** Expected resolved edge count from declared dependencies (no external-reference edges). */
   edgeCount: number;
 }
 
@@ -73,7 +73,8 @@ function xmlEscape(value: string): string {
  * Serializes a {@link DatabaseModel} produced by {@link generateDwhModel} into a `model.xml` body.
  *
  * @param model - The generated model to serialize.
- * @returns The `model.xml` document text and the real (non-external) declared-dependency edge count.
+ * @returns The `model.xml` document text and the real (non-external) declared-dependency edge
+ *   count.
  */
 function serializeDwhModelToXml(model: DatabaseModel): { xml: string; edgeCount: number } {
   const byId = new Map(model.nodes.map(n => [n.id, n]));

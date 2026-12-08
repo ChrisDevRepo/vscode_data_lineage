@@ -138,7 +138,8 @@ describe.each(PROVIDERS)('named %s strict JSON', (provider) => {
     expect((error as StructuredOutputError).code).toBe(code);
   });
 
-  // langchainjs#11924: on Responses `withStructuredOutput` returns the model's JSON without running a Zod schema, so the port's own parse must run it.
+  // langchainjs#11924: on Responses `withStructuredOutput` returns the model's JSON without running
+  // a Zod schema, so the port's own parse must run it.
   it('runs the contract Zod parse on a structured reply: a refine rejects a schema-valid reply, a default and a transform shape the result', async () => {
     const contract = z.object({ a: z.string().transform((value) => value.toUpperCase()), n: z.number().default(7) }).refine((value) => value.a !== 'BAD', { message: 'a must not be bad' });
     const run = (text: string) => portFor(provider, { text }).port.generateStructured({ messages: [new HumanMessage('go')], schema: contract, phase: 'test' });

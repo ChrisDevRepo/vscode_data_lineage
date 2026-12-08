@@ -42,7 +42,10 @@ export interface SubmitFindingsNormalizationOptions {
   readonly identifierCaseSensitive?: boolean;
 }
 
-/** The node id fields of a `present_result` call the model may spell in any delimiter or letter case form. */
+/**
+ * The node id fields of a `present_result` call the model may spell in any delimiter or letter case
+ * form.
+ */
 interface PresentResultNodeIds {
   readonly sections?: ReadonlyArray<{ readonly node_ids?: readonly string[] }>;
   readonly notes?: ReadonlyArray<{ readonly node_id: string }>;
@@ -53,10 +56,10 @@ interface PresentResultNodeIds {
 
 /**
  * The one canonicalization of a `present_result` call's node ids (`sections[].node_ids`,
- * `notes[].node_id`, `highlight_groups[].node_ids`, `add_node_ids`, `prune_node_ids`) to the model's
- * ids, before validation. Like {@link normalizeSubmitFindingsInput} it changes only the spelling of
- * an id the model holds: an id it does not resolve stays as sent so the validation names it, and
- * `input` is never mutated. Repeated ids stay where the model sent them.
+ * `notes[].node_id`, `highlight_groups[].node_ids`, `add_node_ids`, `prune_node_ids`) to the
+ * model's ids, before validation. Like {@link normalizeSubmitFindingsInput} it changes only the
+ * spelling of an id the model holds: an id it does not resolve stays as sent so the validation
+ * names it, and `input` is never mutated. Repeated ids stay where the model sent them.
  *
  * @param identifierCaseSensitive - Proven source policy; missing/false retains legacy
  *   case-insensitive lookup.
@@ -186,9 +189,9 @@ export interface SearchQueryCatalog {
  * With `catalog`, a dotted name the catalog confirms as a column reference reads as one: three
  * parts `schema.object.column` when `schema.object` is an object, two parts `object.column` when
  * the first part is no schema and the object has that column. The column token is dropped like the
- * `db` token; the object is searched (an object that is also a schema name wins, deterministically).
- * Several schemas holding that object and column leave the schema out. Anything the catalog does not
- * confirm keeps the reading above.
+ * `db` token; the object is searched (an object that is also a schema name wins,
+ * deterministically). Several schemas holding that object and column leave the schema out. Anything
+ * the catalog does not confirm keeps the reading above.
  */
 export function normalizeSearchQueryInput(raw: string, catalog?: SearchQueryCatalog): { query: string; schemaHint?: string } {
   const input = (raw ?? '').trim();
@@ -244,9 +247,9 @@ const WINDOW_BEFORE = 20;
 export const WINDOW_AFTER = 14;
 
 /**
- * The short window around one character of a text, in its canonical JSON escape (a TAB shows as `\t`,
- * a line break as `\n`, a backslash as `\\`): the offender is invisible or uncountable to a model, so
- * the rejection quotes it by its neighbours, never more than the window.
+ * The short window around one character of a text, in its canonical JSON escape (a TAB shows as
+ * `\t`, a line break as `\n`, a backslash as `\\`): the offender is invisible or uncountable to a
+ * model, so the rejection quotes it by its neighbours, never more than the window.
  *
  * @param chars - The text as code points.
  * @param index - Offset of the located character in `chars`.
@@ -308,7 +311,8 @@ export function locateJsonTextFault(text: string): string | undefined {
       ended = closers.length === 0;
     }
   }
-  // Text cut inside a string asks for the rest of the sentence first: a bare closer would keep the cut sentence.
+  // Text cut inside a string asks for the rest of the sentence first: a bare closer would keep the
+  // cut sentence.
   return closers.length > 0
     ? at(`the text ends before the ${noun} closes`, chars.length - 1, `${inString ? 'finish the cut string, then add `"' : 'add `'}${closers.reverse().join('')}\` at the end`)
     : undefined;

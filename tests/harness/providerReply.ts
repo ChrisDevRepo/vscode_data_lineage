@@ -1,13 +1,16 @@
 /**
- * The reply an OpenAI-compatible endpoint gives a stubbed request: the same frames as a stream when the
- * request asked for one (`stream: true`), and as the one JSON body of a plain request otherwise. Tool and
- * structured calls are plain requests; text the user reads is streamed.
+ * The reply an OpenAI-compatible endpoint gives a stubbed request: the same frames as a stream when
+ * the request asked for one (`stream: true`), and as the one JSON body of a plain request
+ * otherwise. Tool and structured calls are plain requests; text the user reads is streamed.
  */
 const enc = new TextEncoder();
 
 type Frame = Record<string, any>;
 
-/** The frames as the server-sent events of a streamed reply, `[DONE]` closing a Chat Completions stream. */
+/**
+ * The frames as the server-sent events of a streamed reply, `[DONE]` closing a Chat Completions
+ * stream.
+ */
 function streamedReply(frames: readonly (Frame | '[DONE]')[]): Response {
   const body = frames.map((frame) => `${typeof frame === 'object' && typeof frame.type === 'string' ? `event: ${frame.type}\n` : ''}data: ${frame === '[DONE]' ? frame : JSON.stringify(frame)}\n\n`).join('');
   return new Response(enc.encode(body), { status: 200, headers: { 'content-type': 'text/event-stream' } });
@@ -15,7 +18,8 @@ function streamedReply(frames: readonly (Frame | '[DONE]')[]): Response {
 
 /**
  * @internal test seam: a provider stub answers a plain request with it.
- * The one body a plain request receives for the reply `frames` stream: the `response` of a Responses stream, the joined choice of a Chat Completions one.
+ * The one body a plain request receives for the reply `frames` stream: the `response` of a
+ * Responses stream, the joined choice of a Chat Completions one.
  */
 export function plainBody(frames: readonly (Frame | '[DONE]')[]): Frame {
   const events = frames.filter((frame): frame is Frame => typeof frame === 'object');
@@ -52,7 +56,10 @@ export function asksStream(init: { body?: unknown } | undefined): boolean {
   return typeof init?.body === 'string' && (JSON.parse(init.body) as { stream?: boolean }).stream === true;
 }
 
-/** `frames` as the endpoint answers a request: streamed when it asked for a stream, else as the plain body. */
+/**
+ * `frames` as the endpoint answers a request: streamed when it asked for a stream, else as the
+ * plain body.
+ */
 export function replyTo(streamed: boolean, frames: readonly (Frame | '[DONE]')[]): Response {
   return streamed
     ? streamedReply(frames)

@@ -1,6 +1,7 @@
 /**
- * Mutating tool handlers keep object ids and model-authored text off info-level log lines; counts stay at info.
- * The Logger removes credential-shaped text for every caller at every level, so no call site has to.
+ * Mutating tool handlers keep object ids and model-authored text off info-level log lines; counts
+ * stay at info. The Logger removes credential-shaped text for every caller at every level, so no
+ * call site has to.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';

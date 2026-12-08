@@ -120,8 +120,8 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
 });
 
 it('reads and writes the table updated through a CTE that joins it to a GROUP BY derived table', () => {
-  // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so the write
-  // lands on the base table; the CTE name itself is never a target.
+  // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so
+  // the write lands on the base table; the CTE name itself is never a target.
   const body = `WITH InventoryWithSales AS (
     SELECT inv.[ProductID], inv.[QtyOnHand], ISNULL(sold.[QtySold30d], 0) AS QtySold30d
     FROM [dbo].[Inventory] AS inv

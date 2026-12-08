@@ -81,7 +81,10 @@ export const MAX_TOOL_PROVIDER_CALLS = 4;
 /** Feedbacks served per hop: one per rejected reply but the last, which ends the hop. */
 const FEEDBACK_LEVELS = MAX_TOOL_PROVIDER_CALLS - 1;
 
-/** Byte bound for the rejection detail the phase state retains across graph attempts (never the detail the feedback renders). */
+/**
+ * Byte bound for the rejection detail the phase state retains across graph attempts (never the
+ * detail the feedback renders).
+ */
 const MAX_REJECTION_DETAIL_BYTES = 2_048;
 
 /*
@@ -134,11 +137,14 @@ interface ToolAttemptRejection {
   readonly hint?: string;
   readonly detail?: unknown;
   readonly issuePaths?: string[];
-  /** The issue codes of its faults (`errors[].code`), sorted: with the paths, what makes one reply's fault the same as the next one's. */
+  /**
+   * The issue codes of its faults (`errors[].code`), sorted: with the paths, what makes one reply's
+   * fault the same as the next one's.
+   */
   readonly issueCodes?: readonly string[];
   /** Offending entry ids the rejection names (`detail.entry_ids`). */
   readonly entryIds?: readonly string[];
-  /** Its faults as value-free lines ({@link renderFaults} pattern mode), for `<recent_rejections>`. */
+  /** Its faults as value-free lines ({@link renderFaults} pattern), for `<recent_rejections>`. */
   readonly faultLines?: readonly string[];
 }
 
@@ -155,7 +161,10 @@ type ToolOutcomeData =
       readonly entryIds?: readonly string[];
       readonly errors?: ToolError[];
       readonly held?: string[];
-      /** The held `lineage_present_result` draft the resend rule names ({@link ToolRejection.heldDraft}). */
+      /**
+       * The held `lineage_present_result` draft the resend rule names
+       * ({@link ToolRejection.heldDraft}).
+       */
       readonly heldDraft?: HeldDraftRepairContent;
       /**
        * Fields the retry sends beyond the issue paths: the required fields a call rejected before
@@ -268,7 +277,10 @@ interface ToolGenerationAttemptInput {
   readonly instructionContext?: InstructionContext;
   readonly priorObservations?: readonly ToolAttemptObservation[];
   readonly priorState?: ToolPhaseAttemptState;
-  /** The decisions a result's {@link ToolResult.control} may take in this phase; any other control result is its rejection. */
+  /**
+   * The decisions a result's {@link ToolResult.control} may take in this phase; any other control
+   * result is its rejection.
+   */
   readonly controls?: readonly ToolControl['kind'][];
   /** Reads authoritative session state after dispatch to detect completion. */
   readonly isPhaseComplete?: () => boolean;
@@ -311,7 +323,10 @@ export type SyntheticRejectionTrace = (rejection: {
 
 /** Graph-owned state and diagnostics supplied when executing a compiled plan. */
 interface ToolAttemptExecutionOptions {
-  /** Existing cumulative counters and transcript for this logical phase or hop; its transcript is served after the plan's messages. */
+  /**
+   * Existing cumulative counters and transcript for this logical phase or hop; its transcript is
+   * served after the plan's messages.
+   */
   readonly priorState?: ToolPhaseAttemptState;
   /** Secret-safe single-line diagnostic sink for unexpected dispatch errors. */
   readonly debugLog?: (message: string) => void;
@@ -421,7 +436,8 @@ export function recordToolAttempt(
 ): ToolPhaseAttemptState {
   const providerCalls = state.providerCalls + attempt.providerCalls;
   const stored = attempt.observations.length > 0;
-  // A text-only reply right after a rejected call is the nudge to call, not a new fault: it takes no level. An empty reply is a fault.
+  // A text-only reply right after a rejected call is the nudge to call, not a new fault: it takes
+  // no level. An empty reply is a fault.
   const nudge = attempt.rejections.length > 0
     && attempt.rejections.every(rejection => rejection.callId === '' && rejection.code === REJECTION_CODES.missingRequiredToolCall)
     && callRejectionPending(state);
@@ -542,7 +558,7 @@ function checkToolCallNotation(call: GeneratedToolCall): GeneratedToolCall {
   };
 }
 
-/** The rejected outcome of a {@link ToolRejection}, its detail whole: the feedback renders from it. */
+/** The rejected outcome of a {@link ToolRejection}, its detail whole: feedback renders from it. */
 function outcomeOfRejection(rejection: ToolRejection): ToolOutcomeData {
   return {
     status: 'rejected',
@@ -580,12 +596,18 @@ function previousReplyRejections(priorState?: ToolPhaseAttemptState): readonly T
   return priorState && count > 0 ? priorState.rejections.slice(-count) : [];
 }
 
-/** Whether the previous reply drew the rejection of a call: a fault pending whose tool result the transcript holds. */
+/**
+ * Whether the previous reply drew the rejection of a call: a fault pending whose tool result the
+ * transcript holds.
+ */
 function callRejectionPending(priorState?: ToolPhaseAttemptState): boolean {
   return previousReplyRejections(priorState).some(rejection => rejection.callId !== '');
 }
 
-/** The step-ending tool whose call the previous reply's rejection left pending, when one did: a rejected read is answered in prose, a rejected ending call is repaired. */
+/**
+ * The step-ending tool whose call the previous reply's rejection left pending, when one did: a
+ * rejected read is answered in prose, a rejected ending call is repaired.
+ */
 function pendingRejectedEndingTool(priorState: ToolPhaseAttemptState | undefined, stepEndingTools: ReadonlySet<string>): string | undefined {
   const pending = previousReplyRejections(priorState).filter(rejection => rejection.callId !== '' && stepEndingTools.has(rejection.toolName));
   return pending[pending.length - 1]?.toolName;
@@ -752,7 +774,10 @@ interface SynthesizedRejectionSpec {
   readonly toolName: string;
   /** The fields the nudge names ({@link nudgeFields}); only the call nudge states them. */
   readonly fields?: string;
-  /** `empty_generation` when the generation carried neither a tool call nor any text; its row states the rest. */
+  /**
+   * `empty_generation` when the generation carried neither a tool call nor any text; its row states
+   * the rest.
+   */
   readonly code: typeof REJECTION_CODES.emptyGeneration | typeof REJECTION_CODES.missingRequiredToolCall;
   readonly variant?: VariantOf<SynthesizedRejectionSpec['code']>;
   /**
@@ -770,7 +795,10 @@ interface SynthesizedRejectionSpec {
  */
 type SynthesizedRejectionMessages = readonly ModelMessage[];
 
-/** The call ids the message holds; an empty id is no id (a provider rejects a history call or result with it). */
+/**
+ * The call ids the message holds; an empty id is no id (a provider rejects a history call or result
+ * with it).
+ */
 const heldIds = (message: AIMessage): ReadonlySet<string | undefined> => new Set((message.tool_calls ?? []).map(call => call.id).filter(id => id !== ''));
 
 /**
@@ -801,7 +829,10 @@ function withheldCalls(message: AIMessage, calls: readonly GeneratedToolCall[]):
   });
 }
 
-/** The one correction of a reply that was not carried: each call's rejection text, named by its tool (the model no longer sees the call). */
+/**
+ * The one correction of a reply that was not carried: each call's rejection text, named by its tool
+ * (the model no longer sees the call).
+ */
 function correctionsOf(calls: readonly GeneratedToolCall[], results: readonly ModelMessage[]): string {
   const texts = results.map(result => result.text);
   return texts.map((text, at) => `${calls[at]!.toolName}: ${text}`).join('\n\n');
@@ -835,7 +866,8 @@ function emitSynthesizedRejection(
   input.traceSyntheticRejection?.({ toolName: rejection.toolName, code: rejection.code });
   const hasAttemptedTurn = spec.attempted.text.trim().length > 0
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
-  // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's tool result stays in the transcript and the nudge takes no level.
+  // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's
+  // tool result stays in the transcript and the nudge takes no level.
   const prior = spec.code !== REJECTION_CODES.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState;
   const note = modelUserMessage(renderRejection(
     built,
@@ -854,7 +886,7 @@ interface ToolCallDispatchLoopInput {
   /** One provider generation's ordered tool calls, dispatched in this same order. */
   readonly toolCalls: readonly GeneratedToolCall[];
   readonly servedSchemas: ReadonlyMap<string, z.ZodType>;
-  /** Latest reusable observation per key, so any `duplicate_read` notice cites the newest call id. */
+  /** Latest reusable observation per key, so `duplicate_read` notices cite the newest call id. */
   readonly reusableObservations: Map<string, ToolAttemptObservation>;
   /**
    * Keys of the phase's earlier accepted observations, all in the served transcript: repeating one
@@ -890,10 +922,11 @@ interface ToolCallDispatchLoopResult {
  * neither be held as the repair draft nor answer the first call's rejection within one reply. A
  * call whose argument names or text values carry tool-call notation ({@link toolCallNotationFault})
  * is rejected before dispatch; a draft already held stays as it is and the repair names its fields.
- * A backend-fault rejection closes the batch like a phase completion. Every call, dispatched or synthetically
- * closed, appends exactly one `ToolMessage` to {@link ToolCallDispatchLoopResult.toolMessages}, so
- * the caller's leading `AIMessage` pairs with as many results as calls. A cancellation is the one
- * exit leaving siblings unanswered; the caller then appends no message group.
+ * A backend-fault rejection closes the batch like a phase completion. Every call, dispatched or
+ * synthetically closed, appends exactly one `ToolMessage` to
+ * {@link ToolCallDispatchLoopResult.toolMessages}, so the caller's leading `AIMessage` pairs with
+ * as many results as calls. A cancellation is the one exit leaving siblings unanswered; the caller
+ * then appends no message group.
  */
 async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<ToolCallDispatchLoopResult> {
   const { input, toolCalls, servedSchemas, reusableObservations, priorObservationKeys, alreadyRead } = loop;
@@ -1125,7 +1158,8 @@ async function executeToolGenerationAttempt(
     throw new Error(`Single-generation model-port contract violated: completed generation recorded ${providerCalls} provider calls.`);
   }
 
-  // A no-call reply is a nudge to call the step's required tool, or, on a step with none, the step-ending tool whose rejected call is pending.
+  // A no-call reply is a nudge to call the step's required tool, or, on a step with none, the
+  // step-ending tool whose rejected call is pending.
   const nudgedTool = generated.toolCalls.length > 0
     ? undefined
     : input.requiredTerminalTool ?? (generated.text.trim().length > 0 ? pendingRejectedEndingTool(input.priorState, input.stepEndingTools) : undefined);

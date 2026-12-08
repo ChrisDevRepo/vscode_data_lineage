@@ -226,8 +226,9 @@ export function buildBbSynthesisBlock(
 
 /**
  * Renders the CT synthesis evidence block from validated column edges: the edges grouped by target
- * (each target and hop stated once) so `present_result` follows the actual traced path. Appended to the synthesis reminder when CT was
- * active and edges were recorded; off-trace nodes excluded by the scope filter are not listed.
+ * (each target and hop stated once) so `present_result` follows the actual traced path. Appended to
+ * the synthesis reminder when CT was active and edges were recorded; off-trace nodes excluded by
+ * the scope filter are not listed.
  *
  * @param nodeEdges - Node-level flow edges used to tell written intermediates from base feeds.
  * @param presentedNodeIds - Ids the render carries, bounding the enumerated highlight candidates;
@@ -381,8 +382,8 @@ const CAPTURED_ARTIFACT = /\$\$([\s\S]*?)\$\$|```[^\n`]*\n?[\s\S]*?```|`[^`\n]+`
  * Enumerates the `$$ … $$` formulas the hops captured, each keyed by the node whose detail slot
  * holds it: one `- <node>` line, then one line per formula.
  *
- * Captured SQL is not listed: the slot fences already serve it, each with its citation id. Output is
- * capture-ordered and de-duplicated per node (byte-stable).
+ * Captured SQL is not listed: the slot fences already serve it, each with its citation id. Output
+ * is capture-ordered and de-duplicated per node (byte-stable).
  *
  * @returns A markdown checklist, or an empty string when no hop captured a formula.
  */

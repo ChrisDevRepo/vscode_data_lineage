@@ -68,9 +68,9 @@ const SYNTHESIS_TOOLS: readonly string[] = [
 /**
  * Tools visible in the post-synthesis follow-up phase, which edits the report with no hop walk:
  * text edits, node adds and prunes re-render via `present_result`; anything that
- * needs new analysis is a fresh `start_exploration` proposal opening a new approval card. Every discovery read tool stays
- * available, so a question beyond the report is answered by walking the loaded graph instead of
- * starting over.
+ * needs new analysis is a fresh `start_exploration` proposal opening a new approval card. Every
+ * discovery read tool stays available, so a question beyond the report is answered by walking the
+ * loaded graph instead of starting over.
  */
 const COMPLETED_TOOLS: readonly string[] = [
   ...DISCOVERY_TOOLS,

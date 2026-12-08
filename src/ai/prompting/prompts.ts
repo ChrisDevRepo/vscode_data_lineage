@@ -38,7 +38,10 @@ export interface GeneralPromptContext {
   readonly totalSchemaCount: number;
   readonly visibleNodes: number;
   readonly totalNodes: number;
-  /** Present when the view's filters hide an object: the hidden types and name-exclusion patterns (schemas have their own line). */
+  /**
+   * Present when the view's filters hide an object: the hidden types and name-exclusion patterns
+   * (schemas have their own line).
+   */
   readonly filterHides?: { readonly types: readonly string[]; readonly namePatterns: readonly string[] };
   /** Checked source catalog policy; absent retains the legacy CI prompt. */
   readonly identifierCaseSensitive?: boolean;
@@ -48,8 +51,8 @@ export interface GeneralPromptContext {
 
 /**
  * Builds the base system prompt for all phases: role definition, injected app context (platform,
- * schemas, node counts, what the view's filters hide) and core grounding rules. LaTeX is absent; the capture recipe and synthesis
- * block state it where formulas are authored.
+ * schemas, node counts, what the view's filters hide) and core grounding rules. LaTeX is absent;
+ * the capture recipe and synthesis block state it where formulas are authored.
  *
  * The rendering rule lives here because it holds in every phase and matters most in discovery: a
  * model not told a diagram already exists will draw one, a second lineage graph no engine produced.
@@ -151,8 +154,9 @@ const CHAT_MARKDOWN_FORMAT = [
  * {@link buildGeneralSystemPrompt} and each tool's modelDescription owns which question it answers,
  * so this block states only the task (answer directly or call a read tool), the one lineage call
  * answering a dependency question, and the applied-bookmark rule: a question about a bookmarked
- * graph reads a stored run, not a scope walk that would open a fresh approval gate. Chat format lives in the YAML `discovery_chat` template; scope-depth
- * mechanics in `lineage_get_scope_bundle`'s `.describe()` texts.
+ * graph reads a stored run, not a scope walk that would open a fresh approval gate. Chat format
+ * lives in the YAML `discovery_chat` template; scope-depth mechanics in
+ * `lineage_get_scope_bundle`'s `.describe()` texts.
  *
  * The `over_discovery_budget` guard is unmentioned on purpose: in discovery only
  * `lineage_get_scope_bundle` can fire it, the discovery call site always honors the scope bundle's
@@ -292,12 +296,13 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
 }
 
 /**
- * Prompt for the Follow-Up phase (`sess.phase.kind === 'completed'`, a later user turn). The request
- * replays no turn of the finished run, so the protocol points at `lineage_get_screen_state` for the
- * preview's node ids and section labels and at `lineage_get_object_detail` and `lineage_search_ddl`
- * to re-derive node facts. It edits the existing answer (text edits, node adds and prunes, no hop
- * walk), answers questions beyond the report by walking the graph with the read tools,
- * and sends a fresh proposal, run only after approval, for anything that needs new SQL analysis.
+ * Prompt for the Follow-Up phase (`sess.phase.kind === 'completed'`, a later user turn). The
+ * request replays no turn of the finished run, so the protocol points at `lineage_get_screen_state`
+ * for the preview's node ids and section labels and at `lineage_get_object_detail` and
+ * `lineage_search_ddl` to re-derive node facts. It edits the existing answer (text edits, node adds
+ * and prunes, no hop walk), answers questions beyond the report by walking the graph with the read
+ * tools, and sends a fresh proposal, run only after approval, for anything that needs new SQL
+ * analysis.
  *
  * It receives {@link buildPresentationDetailContract} like every `present_result` stage (same
  * linking, labels and colors rules as `validatePresentResult`); depth differs: with no
@@ -382,15 +387,18 @@ export function buildGateReplyUserPrompt(scopeMd: string, reply: string): string
 export const SHOW_FULL_DESCRIPTION_TRIGGER = 'Show the full description';
 
 /**
- * Prompt of the "Next questions and related objects" follow-up pill. The chat host answers it on the
- * tool-free suggestion path, expanding it into compact facts before the model sees it.
+ * Prompt of the "Next questions and related objects" follow-up pill. The chat host answers it on
+ * the tool-free suggestion path, expanding it into compact facts before the model sees it.
  */
 export const NEXT_QUESTIONS_TRIGGER = 'What could I explore next?';
 
 /** Post-discovery action that asks the semantic router for a bounded graph preview. */
 export const SHOW_GRAPH_PREVIEW_TRIGGER = 'Show graph preview';
 
-/** Stable host-owned marker: a prompt that starts with it skips entry detection and runs the visual-render entry. */
+/**
+ * Stable host-owned marker: a prompt that starts with it skips entry detection and runs the
+ * visual-render entry.
+ */
 export const PREVIEW_REQUEST_MARKER = 'The user clicked the post-discovery "Show graph preview" link.';
 
 /**
@@ -573,14 +581,14 @@ export function buildMissionBriefBlock(brief: string, question: string, scopeNot
 /**
  * Renders the `<current_task>` XML block: per-hop dynamic content, the sub-question for the hop's
  * focus node, so it follows the capture recipe in the per-hop worker user message, never the
- * cacheable stable prefix. The input is exactly one task-ledger question; root tasks carry the `Root Question:` prefix, routed
- * questions render as the hop's sub-question. Prior tasks live in structured memory, not a
- * delimiter-bearing string.
+ * cacheable stable prefix. The input is exactly one task-ledger question; root tasks carry the
+ * `Root Question:` prefix, routed questions render as the hop's sub-question. Prior tasks live in
+ * structured memory, not a delimiter-bearing string.
  *
  * A hop tracking at least one column gets a `<column_trace>` block with only that per-hop set and
  * the column-source inspection hint. A hop tracking none runs under the BB contract and gets no
- * such block: its submission form has no `column_flow` field, and the hop's mode selects the stable system
- * prompt it runs under. Invariant CT rules live in the stable system prompt and CT capture
+ * such block: its submission form has no `column_flow` field, and the hop's mode selects the stable
+ * system prompt it runs under. Invariant CT rules live in the stable system prompt and CT capture
  * template so sliding-memory wipes do not repeat the rulebook each hop. When the engine routed this
  * focus to continue an earlier hop's column_flow, a `<lineage_questions>` block follows; it and the
  * sub-questions carry no priority label, and the questions are always this focus's own from its

@@ -131,7 +131,10 @@ export interface ProviderChat {
   /** Port identifier derived from the model. */
   readonly id: string;
   readonly identity: ModelIdentity;
-  /** Lane, effort and output cap the `wire-request` record states beside the identity; absent where unknown. */
+  /**
+   * Lane, effort and output cap the `wire-request` record states beside the identity; absent where
+   * unknown.
+   */
   readonly wire?: Pick<WireModelFacts, 'lane' | 'reasoningEffort' | 'maxOutputTokens'>;
   /** How the port asks for a structured result; absent for `functionCalling`. */
   readonly structuredOutput?: StructuredOutputOptions;
@@ -152,7 +155,7 @@ export interface ProviderChat {
     toolChoice: string | undefined,
     mode: ProviderRequestMode,
   ): ProviderRequest;
-  /** Throws the {@link ModelPortError} of a chunk that ends the generation as the provider's failure. */
+  /** Throws the {@link ModelPortError} of a chunk that ends generation as a provider failure. */
   check?(chunk: AIMessageChunk): void;
   /**
    * Throws the {@link ModelPortError} of a reply, joined from its chunks, that the provider did not
@@ -161,7 +164,10 @@ export interface ProviderChat {
   finish?(message: AIMessageChunk): void;
 }
 
-/** Marks a message with the entry that produced it; a later request replays only provider state it owns. */
+/**
+ * Marks a message with the entry that produced it; a later request replays only provider state it
+ * owns.
+ */
 export const ENTRY_KEY = 'entryId';
 
 /** What a port reports to: logs, wire capture and the turn's token budget. */
@@ -191,7 +197,8 @@ export interface ProviderModelPortOptions {
   readonly traceVerbose?: boolean;
   /**
    * Token budget resolved from this model's window and the workspace settings.
-   * Its `tokenMargin` is the port's one margin: counts read it and each reply's usage calibrates it.
+   * Its `tokenMargin` is the port's one margin: counts read it and each reply's usage calibrates
+   * it.
    */
   readonly budget: TurnTokenBudget;
 }
@@ -385,7 +392,10 @@ export class ProviderModelPort implements ModelPort {
     structured?: ProviderStructuredOutput,
   ): Promise<{
     message: AIMessageChunk;
-    /** The message's tool calls, in the provider's order; the ID is empty on a call the provider gave none. */
+    /**
+     * The message's tool calls, in the provider's order; the ID is empty on a call the provider
+     * gave none.
+     */
     toolCalls: readonly IdentifiedToolCall[];
     finishReason: 'tool-calls' | 'stop' | 'unknown';
     /** Provider-reported usage of the generation; absent when none. */
@@ -478,8 +488,9 @@ export class ProviderModelPort implements ModelPort {
         const { chunk, calls } = readReply(value);
         completeCalls = calls ?? completeCalls;
         received = true;
-        // Joined before the check, so a chunk the check refuses still reaches the failure's usage line.
-        // A complete message is the whole reply: joining it would merge its calls that share an ID.
+        // Joined before the check, so a chunk the check refuses still reaches the failure's usage
+        // line. A complete message is the whole reply: joining it would merge its calls that share
+        // an ID.
         message = calls ? chunk : message.concat(chunk);
         this.chat.check?.(chunk);
         const delta = chunk.text;
@@ -491,10 +502,11 @@ export class ProviderModelPort implements ModelPort {
       message.response_metadata = { ...message.response_metadata, [ENTRY_KEY]: this.identity.id };
       // Streamed chunks keep the provider's call order and every call. LangChain files a call apart
       // from `tool_calls` when its text cannot be completed to JSON, and completes a cut text into
-      // `tool_calls`; the chunks carry the text as streamed. A text that is no JSON stays that text,
-      // and the receiving boundary rejects the call by its ID instead of the turn failing. A call
-      // the provider sent with no ID has the empty one, and the attempt counts an empty ID as held
-      // by no message: it rejects that call for itself, as any call the transcript cannot record.
+      // `tool_calls`; the chunks carry the text as streamed. A text that is no JSON stays that
+      // text, and the receiving boundary rejects the call by its ID instead of the turn failing. A
+      // call the provider sent with no ID has the empty one, and the attempt counts an empty ID as
+      // held by no message: it rejects that call for itself, as any call the transcript cannot
+      // record.
       const toolCalls: IdentifiedToolCall[] = (completeCalls ?? (message.tool_call_chunks ?? []).map((chunk) => ({
         id: chunk.id,
         name: chunk.name ?? '',
@@ -584,7 +596,10 @@ function usageFields(usage: TokenUsage | undefined): string {
     : ' (provider usage unavailable)';
 }
 
-/** The o200k count of each message as the fit estimate counts it (its text and tool calls alone), the one split the trace states. */
+/**
+ * The o200k count of each message as the fit estimate counts it (its text and tool calls alone),
+ * the one split the trace states.
+ */
 const messageTokens = (messages: readonly BaseMessage[]): number[] => messages.map((message) => rawTokens(countableText(message)));
 
 /**
@@ -626,7 +641,10 @@ function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonl
   return handler;
 }
 
-/** The body fields a trace states: the ones that steer sampling, output length, output format, reasoning and tool use, never a header. */
+/**
+ * The body fields a trace states: the ones that steer sampling, output length, output format,
+ * reasoning and tool use, never a header.
+ */
 const WIRE_BODY_FIELDS = [
   'tool_choice', 'reasoning_effort', 'reasoning', 'text', 'output_config', 'thinking',
   'temperature', 'top_p', 'max_tokens', 'max_completion_tokens', 'max_output_tokens',
@@ -701,14 +719,17 @@ function incompleteReplyError(finish: 'length' | 'unknown', cap: number | undefi
     : new ModelPortError('provider_error', `Provider ended the generation with no text, no tool call and no finish_reason, as a reply cut at ${limit} does. ${advice}`);
 }
 
-/** The streamed arguments as JSON, the text itself when it is not valid JSON, `{}` when none streamed. */
+/** The streamed arguments as JSON, the text itself when not valid JSON, `{}` when none streamed. */
 function parseStreamedArguments(text: string | undefined): unknown {
   if (!text) return {};
   const parsed = parseJson(text);
   return parsed === undefined ? text : parsed;
 }
 
-/** A tool call with its provider call ID, empty when the provider sent none; `args` is the input exactly as streamed. */
+/**
+ * A tool call with its provider call ID, empty when the provider sent none; `args` is the input
+ * exactly as streamed.
+ */
 interface IdentifiedToolCall {
   readonly id: string;
   readonly name: string;
@@ -737,7 +758,10 @@ function toToolChoice(choice: ModelToolChoice | undefined): 'auto' | 'any' | 'no
   return 'auto';
 }
 
-/** The port error text for a provider reply that holds nothing to read: no event stream, or no completion in a plain body. */
+/**
+ * The port error text for a provider reply that holds nothing to read: no event stream, or no
+ * completion in a plain body.
+ */
 export const NO_EVENT_STREAM = 'Provider reply carried no event stream.';
 
 function failureCode(error: unknown): ModelPortErrorCode {

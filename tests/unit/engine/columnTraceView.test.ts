@@ -565,8 +565,8 @@ describe('columnTraceView layout settings', () => {
 
 /**
  * The AI badge and note draw above and below the card through `NodeToolbar`, outside the box Dagre
- * measures. At the default separation of 30 their ~32px band does not fit, and one node's note lands
- * on the next node's badge — so the band is carried by the vertical separation instead.
+ * measures. At the default separation of 30 their ~32px band does not fit, and one node's note
+ * lands on the next node's badge — so the band is carried by the vertical separation instead.
  */
 describe('columnTraceView AI annotation band', () => {
   const objects = mkObjects(mkObj('dbo.s1'), mkObj('dbo.s2'), mkObj('dbo.t'));

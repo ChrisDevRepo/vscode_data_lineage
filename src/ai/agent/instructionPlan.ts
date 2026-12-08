@@ -136,7 +136,10 @@ export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionCo
   readonly toolSchemaOverrides?: ReadonlyMap<string, z.ZodType>;
   /** Whether the next `submit_findings` is fresh (no held draft); read live. */
   readonly freshSubmission?: () => boolean;
-  /** The fields a held draft of the focus failed, which a retry must send; `null` without one; read live. */
+  /**
+   * The fields a held draft of the focus failed, which a retry must send; `null` without one; read
+   * live.
+   */
   readonly heldFailed?: () => readonly string[] | null;
   /** The CT hop's tracked-column facts narrowing the served `column_flow`; read live. */
   readonly hopColumns?: () => SubmitFindingsHopColumns;

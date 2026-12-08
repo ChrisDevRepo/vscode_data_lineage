@@ -3,8 +3,8 @@ import { panelBorderBox } from '../../../src/components/AiDescriptionOverlay';
 
 /**
  * GraphCanvas leaves the report panel's measured size free at the dock edge, so the measure is the
- * whole box: the border box, with the padding (the strip under the collapsed chat tab, the 8 px above
- * and below), not the content box a ResizeObserver entry reports as `contentRect`.
+ * whole box: the border box, with the padding (the strip under the collapsed chat tab, the 8 px
+ * above and below), not the content box a ResizeObserver entry reports as `contentRect`.
  */
 const entry = (parts: { borderBoxSize: { inlineSize: number; blockSize: number }[]; content: { width: number; height: number } }) => ({
   borderBoxSize: parts.borderBoxSize,

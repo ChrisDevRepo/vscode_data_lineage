@@ -34,11 +34,11 @@ function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): Model
 }
 
 /**
- * The plain client's `fetch` (the SDK's documented hook). LangChain reads a plain body as a completion and
- * fails with its own `TypeError` on one that holds none, and never reads `error`. The body is read once,
- * here, and handed on as a new `Response`. A failing body is handed on as a body that errors with the port
- * error: the SDK's retry sees a thrown fetch as a connection fault and sends the request again, and a read
- * error reaches the caller as it is.
+ * The plain client's `fetch` (the SDK's documented hook). LangChain reads a plain body as a
+ * completion and fails with its own `TypeError` on one that holds none, and never reads `error`.
+ * The body is read once, here, and handed on as a new `Response`. A failing body is handed on as a
+ * body that errors with the port error: the SDK's retry sees a thrown fetch as a connection fault
+ * and sends the request again, and a read error reaches the caller as it is.
  */
 function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
   return async (input, init) => {
@@ -167,7 +167,10 @@ function projectMessages(
     : { messages: projected };
 }
 
-/** Whether a chunk's metadata ends the generation on the provider's content filter (Chat Completions `finish_reason`, Responses `incomplete_details.reason`). */
+/**
+ * Whether a chunk's metadata ends the generation on the provider's content filter (Chat Completions
+ * `finish_reason`, Responses `incomplete_details.reason`).
+ */
 function isContentFilter(metadata: Record<string, unknown> | undefined): boolean {
   const incomplete = metadata?.incomplete_details;
   return metadata?.finish_reason === 'content_filter'
@@ -215,7 +218,8 @@ function wireToolChoice(choice: string | undefined, tools: readonly ChatTool[], 
 export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): ProviderChat {
   const { verbosity, body } = splitRequestBody(entry);
   const level = thinkingLevel(entry.requestBody);
-  // Streamed only for text the user reads as it arrives; tool and structured calls are plain requests.
+  // Streamed only for text the user reads as it arrives; tool and structured calls are plain
+  // requests.
   const models = { streamed: createChatModel(entry, apiKey, body, true), plain: createChatModel(entry, apiKey, body, false) };
   return {
     id: `provider:${entry.id}`,
@@ -229,9 +233,9 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
       return {
         model: streamed ? models.streamed : models.plain,
         messages: request.messages,
-        // A generic endpoint has no forced form every compatible server accepts, so a forced request
-        // goes as `auto` and graph feedback handles a turn without a call, unless the entry sets
-        // `forcedToolChoice`.
+        // A generic endpoint has no forced form every compatible server accepts, so a forced
+        // request goes as `auto` and graph feedback handles a turn without a call, unless the entry
+        // sets `forcedToolChoice`.
         toolChoice: forced && !entry.forcedToolChoice ? 'auto' : wireToolChoice(toolChoice, tools, entry.apiType),
         options: {
           ...(verbosity ? { verbosity } : {}),

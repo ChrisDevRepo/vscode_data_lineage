@@ -83,9 +83,9 @@ describe('trace security redaction', () => {
    *
    * @remarks
    * These records exist to be read after a bad run — pasted into an issue, diffed across lanes — so
-   * the question is not whether the emitter happens to omit credentials today but whether the record
-   * SHAPE has anywhere to put one. The guard is the oracle for that: a header-bearing field is
-   * refused by key before its value is ever inspected.
+   * the question is not whether the emitter happens to omit credentials today but whether the
+   * record SHAPE has anywhere to put one. The guard is the oracle for that: a header-bearing field
+   * is refused by key before its value is ever inspected.
    */
   describe('generation and provider-raw record surface', () => {
     const generation: GenerationRecord = {

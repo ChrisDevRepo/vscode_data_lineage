@@ -179,7 +179,7 @@ export function readDeclaredNumericSetting(
   return clamped !== undefined && Number.isFinite(clamped) ? clamped : fallback;
 }
 
-/** The `dataLineageViz.ai.*` numeric settings that size one AI turn, each held to its declaration. */
+/** The `dataLineageViz.ai.*` numeric settings sizing one AI turn, each held to its declaration. */
 export interface TurnSettings {
   /** `ai.discoveryNodeCap`: maximum scope nodes one catalog request admits. */
   readonly discoveryNodeCap: number;

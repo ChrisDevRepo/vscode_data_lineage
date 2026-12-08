@@ -452,7 +452,7 @@ describe('model search — commented matches', () => {
  * the same shape as `commented`: present only when a governing condition exists.
  */
 describe('model search — enclosing predicate', () => {
-  /** Runs `pattern` over one body and returns `[line, enclosingPredicate]` for every hit, in order. */
+  /** Runs `pattern` over a body and returns `[line, enclosingPredicate]` for each hit, in order. */
   function hits(bodyScript: string, pattern: string): [number, string | undefined][] {
     const compiled = compileSearchRegex(pattern);
     if (!compiled.ok) throw new Error(`${pattern} must compile`);

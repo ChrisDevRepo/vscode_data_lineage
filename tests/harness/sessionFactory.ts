@@ -1,4 +1,4 @@
-/** Loads public DACPAC data and production parse rules/templates into a headless runtime session. */
+/** Loads public DACPAC data and production parse rules/templates into a headless session. */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseAiOutputTemplatesYaml, parseParseRulesYaml, readAiOutputSections, REQUIRED_AI_TEMPLATE_KEYS } from '../../src/configCore';
@@ -46,8 +46,8 @@ export interface HarnessSessionOptions {
  *
  * @remarks
  * Same parser, same required-key projection, same "skip a key whose `instruction` is missing"
- * behaviour — only the VS Code file API and the user-overlay setting are left out, because a headless
- * lane has neither.
+ * behaviour — only the VS Code file API and the user-overlay setting are left out, because a
+ * headless lane has neither.
  */
 async function loadOutputTemplates(path: string): Promise<AiOutputTemplateSet> {
   const templates: AiOutputTemplates = { ...EMPTY_AI_TEMPLATES };
@@ -63,7 +63,7 @@ async function loadOutputTemplates(path: string): Promise<AiOutputTemplateSet> {
 export interface HarnessSession {
   /** A session in the state a completed model load leaves behind. */
   readonly session: AiSession;
-  /** The turn budget the caller's model port must carry (`calibrateTurnBudget` over the lane window). */
+  /** Turn budget the caller's model port must carry (`calibrateTurnBudget` over lane window). */
   readonly budget: TurnTokenBudget;
 }
 

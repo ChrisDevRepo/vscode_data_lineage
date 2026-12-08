@@ -1,6 +1,7 @@
 /**
  * Minimal `ToolServices` for driving a tool handler (typically `executeStartExploration`) without a
- * registry: a silent logger, the shipped turn budget, and a `logAndReturn` that records the payload.
+ * registry: a silent logger, the shipped turn budget, and a `logAndReturn` that records the
+ * payload.
  */
 import type { ToolServices } from '../../../../src/ai/tools/handlers/toolServices';
 import { toolResult } from '../../../../src/ai/tools/registry';

@@ -201,7 +201,10 @@ export interface InvalidGeneratedToolCall {
    * unproductive resend. Never dispatched, replayed or logged raw.
    */
   readonly input?: unknown;
-  /** Rejection category: tool-call notation in text, unknown tool, or a call of a reply the transcript cannot record whole. */
+  /**
+   * Rejection category: tool-call notation in text, unknown tool, or a call of a reply the
+   * transcript cannot record whole.
+   */
   readonly code:
     | typeof REJECTION_CODES.toolCallNotation
     | typeof REJECTION_CODES.unknownTool

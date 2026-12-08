@@ -159,7 +159,7 @@ export class AiTraceWriter {
     return this.enqueue(this.withNewToolDescriptions(record), true);
   }
 
-  /** A `wire-request` keeps a tool's description text only the first time the trace sees its hash. */
+  /** A `wire-request` keeps a tool's description only the first time the trace sees its hash. */
   private withNewToolDescriptions(record: AiTraceRecord): AiTraceRecord {
     if (record.type !== 'wire-request') return record;
     const tools = record.tools.map(({ description, ...tool }) => {

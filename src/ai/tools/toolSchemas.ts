@@ -252,16 +252,20 @@ export const GetScopeBundleModelSchema = z.object({
   include_ddl: ScopeIncludeDdlSchema,
 }).strict();
 
-/** The escape letter and the name of the C0 control characters a JSON escape (`\b`, `\t`, `\f`, `\r`) decodes to. */
+/**
+ * The escape letter and the name of the C0 control characters a JSON escape (`\b`, `\t`, `\f`,
+ * `\r`) decodes to.
+ */
 const CONTROL_ESCAPES: Readonly<Record<string, readonly [letter: string, name: string]>> = {
   '\b': ['b', 'BACKSPACE'], '\t': ['t', 'TAB'], '\f': ['f', 'FORM FEED'], '\r': ['r', 'CARRIAGE RETURN'],
 };
 
 /**
- * Names the invisible offender by the visible characters right after it (within the quoted window): the
- * JSON-escaped window shows a TAB as `\t`, which reads like the text the model meant. RFC 8259 section 7
- * forbids an unescaped control character inside a JSON string, so a decoded BACKSPACE, TAB, FORM FEED or CR
- * of a tool argument can only come from its escape; the reason says so, and nothing about intent.
+ * Names the invisible offender by the visible characters right after it (within the quoted window):
+ * the JSON-escaped window shows a TAB as `\t`, which reads like the text the model meant. RFC 8259
+ * section 7 forbids an unescaped control character inside a JSON string, so a decoded BACKSPACE,
+ * TAB, FORM FEED or CR of a tool argument can only come from its escape; the reason says so, and
+ * nothing about intent.
  */
 function directlyBefore(chars: readonly string[], index: number): string {
   const after = chars.slice(index + 1, index + 1 + WINDOW_AFTER);
@@ -275,13 +279,14 @@ function directlyBefore(chars: readonly string[], index: number): string {
 }
 
 /**
- * The control-character check of a model-written string: a C0 control character outside `allowed`, such as
- * the TAB a single JSON backslash makes of `\text`, rejects the field and stops its further checks,
- * not the checks of the object around it.
+ * The control-character check of a model-written string: a C0 control character outside `allowed`,
+ * such as the TAB a single JSON backslash makes of `\text`, rejects the field and stops its further
+ * checks, not the checks of the object around it.
  * With `accepted` (a short id) each offender is located by the text around it in its canonical JSON
- * escape (a TAB shows as `\t` beside a correctly escaped `\\text`), bounded to a window, with the write
- * the check accepts. Without it (a section body, whose lines and columns models cannot count) the reason
- * counts the offenders by character and names the JSON escape each comes from; the hint carries the fix.
+ * escape (a TAB shows as `\t` beside a correctly escaped `\\text`), bounded to a window, with the
+ * write the check accepts. Without it (a section body, whose lines and columns models cannot count)
+ * the reason counts the offenders by character and names the JSON escape each comes from; the hint
+ * carries the fix.
  */
 function controlCharacterCheck(allowed: string, accepted?: (char: string) => readonly string[]) {
   return (text: string, ctx: z.RefinementCtx) => {
@@ -292,7 +297,8 @@ function controlCharacterCheck(allowed: string, accepted?: (char: string) => rea
     const counts = new Map<string, number>();
     for (const index of offenders) counts.set(chars[index], (counts.get(chars[index]) ?? 0) + 1);
     const named = accepted
-      // Every offender, as sent and as accepted: the same window with the character written the way the check accepts.
+      // Every offender, as sent and as accepted: the same window with the character written the way
+      // the check accepts.
       ? offenders.map(index => {
         const write = accepted(chars[index]);
         const fixed = [...chars.slice(0, index), ...write, ...chars.slice(index + 1)];
@@ -302,9 +308,10 @@ function controlCharacterCheck(allowed: string, accepted?: (char: string) => rea
         const escape = CONTROL_ESCAPES[char];
         return escape ? `${count} ${escape[1]} (from "\\${escape[0]}" in your JSON text)` : `${count} ${hexOf(char)}`;
       });
-    // Pushed without `continue`: the string's later checks stop (implicit abort) while the object-level
-    // checks still run, so one rejection names every fault. `addIssue` always sets `continue`, and an
-    // explicit `false` skips even the checks that opt in to run after a fault (`superRefineAll`).
+    // Pushed without `continue`: the string's later checks stop (implicit abort) while the
+    // object-level checks still run, so one rejection names every fault. `addIssue` always sets
+    // `continue`, and an explicit `false` skips even the checks that opt in to run after a fault
+    // (`superRefineAll`).
     const [code, variant] = accepted ? ['invalid', 'node_id_control'] as const : ['control_character', 'counts'] as const;
     ctx.issues.push({ ...rowIssue(code, variant, [], { named: named.join('; '), count: offenders.length }), input: text });
   };
@@ -316,7 +323,10 @@ function controlCharacterCheck(allowed: string, accepted?: (char: string) => rea
  */
 const SectionBodySchema = z.string().superRefine(controlCharacterCheck('\n'));
 
-/** The section field's own statement of that check, so the first reply meets the constraint the recipe's LaTeX runs into. */
+/**
+ * The section field's own statement of that check, so the first reply meets the constraint the
+ * recipe's LaTeX runs into.
+ */
 const sectionBody = (recipe: string) => SectionBodySchema
   .describe(`Pre-formatted section body for the \`${recipe}\` recipe. In JSON, write each backslash twice and indent with spaces; line breaks are the only control characters.`);
 
@@ -344,7 +354,10 @@ const pruneNeighborsDescription = (unnamed: string): string =>
 const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An open neighbor named nowhere here is kept and visited.');
 const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('A `can_prune: true` neighbor named nowhere here must be an `upstream_columns` node or receive a column this `column_flow` maps.');
 
-/** Single source for the neighbor id describe text of `prune_neighbors[].id` and `questions[].nodeId`. */
+/**
+ * Single source for the neighbor id describe text of `prune_neighbors[].id` and
+ * `questions[].nodeId`.
+ */
 const NEIGHBOR_ID_DESCRIPTION = 'Neighbor id from `<hop_context>`.';
 
 /** One `prune_neighbors[]` entry. The id is what removes the neighbor. */
@@ -352,7 +365,10 @@ export const PruneNeighborSchema = z.object({
   id: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
 }).strict();
 
-/** Single source of the `questions` describe text; CT adds the column-continuation clause, BB has none. */
+/**
+ * Single source of the `questions` describe text; CT adds the column-continuation clause, BB has
+ * none.
+ */
 const questionsDescription = (clause: string): string =>
   `A question is optional. Ask an open neighbor only what its SQL must answer${clause}. No question to a pruned neighbor.`;
 const QUESTIONS_DESCRIPTION = questionsDescription('');

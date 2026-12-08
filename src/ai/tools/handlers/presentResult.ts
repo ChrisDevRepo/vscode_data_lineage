@@ -230,8 +230,8 @@ function rawEvidenceRejection(input: unknown, sess: AiSession): ToolRejection | 
  * The node ids of a call that failed the schema that name no loaded object, by pointer: a metadata
  * check that needs no valid call is reported with the schema faults, in one rejection. Graph edits
  * count when `graphEdits` (the stage serves them). The ids a field accepts ride `detail` for
- * feedback 2, once per field: the view at the first link fault of each linked field, the view without
- * its origin at the first prune fault.
+ * feedback 2, once per field: the view at the first link fault of each linked field, the view
+ * without its origin at the first prune fault.
  */
 function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, stage: PresentResultStage, graphEdits = stage === 'completed'): ToolRejection | undefined {
   if (typeof input !== 'object' || input === null) return undefined;
@@ -251,7 +251,8 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
   if (unknown.length === 0) return undefined;
   const view = sess.resultGraph?.nodeIds ?? [];
   const prune = unknown.find(({ path }) => path.startsWith('prune_node_ids'));
-  // The first fault of each linked field: a check holds its facts for the faults of its own field, so every field the model must repair has one.
+  // The first fault of each linked field: a check holds its facts for the faults of its own field,
+  // so every field the model must repair has one.
   const fieldOf = (path: string) => path.replace(/\d+/g, '*');
   const links = unknown.filter(({ path }) => !path.startsWith('prune_node_ids') && !path.startsWith('add_node_ids'))
     .filter(({ path }, at, all) => all.findIndex(other => fieldOf(other.path) === fieldOf(path)) === at);
@@ -370,7 +371,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const parsed = schema.check(presentResultHeldCheck(sess.presentResultRepairDraft.get(), heldAuthorization, retainableSections)).safeParse(input);
   if (!parsed.success) {
     const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
-    // A textless new label is a fault of the call as much as the schema's: one rejection names both.
+    // A textless new label is a fault of the call as much as the schema's: one rejection names
+    // both.
     const rawSections = isRecord(input) ? input.sections : undefined;
     const unkept = retainableSections && !leaves.sectionTextLeaves
       ? unkeptSectionIndexes(rawSections, sectionBodyKeys(retainableSections, sess.presentResultRepairDraft.get()?.sections))
@@ -395,7 +397,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           || (authorization.fields.includes(field) && (field === 'sections'
             ? (!retainableSections && (authorization.sectionOrder ? (held.sections?.length ?? 0) < authorization.sectionOrder.length : !(held.sections?.length)))
             : held[field] === undefined)));
-      // The retry requires what this rejection asks to resend: a failed field not held is never dropped unsent.
+      // The retry requires what this rejection asks to resend: a failed field not held is never
+      // dropped unsent.
       if (!repair) sess.presentResultRepairDraft.hold(held, { ...authorization, fields: retryFields });
       resend = repair?.resend;
     }
@@ -459,7 +462,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   } else {
     presentInput = mergePresentResultRepairPatch(EMPTY_DRAFT, input as PresentResultRepairPatch, { fields: [] }, model.identifierCaseSensitive, retainableSections !== null);
   }
-  // A failed graph edit is not applied; its fault joins the validation's, so one rejection names every fault.
+  // A failed graph edit is not applied; its fault joins the validation's, so one rejection names
+  // every fault.
   const graphEditViolations: PresentResultViolation[] = [];
 
   const isAmendment = presentResultStage === 'completed';
@@ -617,9 +621,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     ? { sectionOrder: sentSections.map(sectionKey) }
     : {});
   /**
-   * The index the call sent each entry of a merged keyed list at, the unsent ones after the sent: a fault names the
-   * index the call used, never the entry's place in the merged list (a removal the merge dropped leaves its index empty).
-   * A leaf repair indexes the held list as it is.
+   * The index the call sent each entry of a merged keyed list at, the unsent ones after the sent: a
+   * fault names the index the call used, never the entry's place in the merged list (a removal the
+   * merge dropped leaves its index empty). A leaf repair indexes the held list as it is.
    */
   const callIndexes = <T extends object>(merged: readonly T[] | undefined, sent: unknown, keyOf: (entry: T) => string, asHeld = false): number[] => {
     if (asHeld || !Array.isArray(sent)) return (merged ?? []).map((_, index) => index);
@@ -630,14 +634,17 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   /** The list in the order of its call indexes, for the validator that names them. */
   const inCallOrder = <T>(list: readonly T[] | undefined, indexes: readonly number[]): T[] | undefined =>
     list && list.map((_, index) => index).sort((x, y) => indexes[x]! - indexes[y]!).map(index => list[index]!);
-  /** The list placed at its call indexes, an index the call sent no entry for left empty: what a pointer of the call indexes. */
+  /**
+   * The list placed at its call indexes, an index the call sent no entry for left empty: what a
+   * pointer of the call indexes.
+   */
   const atCallIndex = <T>(list: readonly T[] | undefined, indexes: readonly number[]): T[] | undefined => {
     if (!list) return undefined;
     const placed: T[] = [];
     list.forEach((entry, index) => { placed[indexes[index]!] = entry; });
     return placed;
   };
-  /** A leaf indexes the held list: its section is found by key, and a dropped section has no leaf. */
+  /** A leaf indexes the held list: its section is found by key; a dropped section has no leaf. */
   const heldLeaves = (leaves: PresentResultRepairAuthorization['sectionTextLeaves'], listed: readonly ({ label?: string } | undefined)[] | undefined, draft: PresentResultInput) => {
     const keys = (draft.sections ?? []).map(sectionKey);
     const mapped = leaves?.flatMap(leaf => {
@@ -671,7 +678,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         ...failed,
         ...authorization.fields.filter(field => presentInput[field] === undefined),
       ]);
-      // The call's evidence and node-id faults join the schema faults, at the call's own pointers: no fault waits for the next reply.
+      // The call's evidence and node-id faults join the schema faults, at the call's own pointers:
+      // no fault waits for the next reply.
       const otherFaults = [...callFaults(input, s, sess, presentResultStage, false), ...graphEditFaults()];
       const failedEntries = nodeIdFaultEntries(otherFaults.flatMap(fault => fault.issuePaths ?? []), input as PresentResultRepairPatch);
       for (const field of faultFields(otherFaults)) owed.add(field);
@@ -823,7 +831,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     let resend: Resend | undefined;
     if (validation.repairable) {
       const paths = validation.rejection.issuePaths ?? [];
-      // Under a held draft `presentInput` is the merged draft, not a call's own fields; the paths index the call's order.
+      // Under a held draft `presentInput` is the merged draft, not a call's own fields; the paths
+      // index the call's order.
       const scopedHint = scan.malformed.length > 0 && !held
         ? holdRejectedPresentResult(
           sess.presentResultRepairDraft,

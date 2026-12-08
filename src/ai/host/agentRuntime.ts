@@ -80,9 +80,10 @@ export interface AgentRuntimeDeps {
 }
 
 /**
- * Environment flags that make LangChain construct a LangSmith tracer. The AI runtime has no external
- * telemetry integration, so failing closed keeps that boundary explicit without declaring LangSmith
- * as a dependency or mutating process-wide environment variables shared with the extension host.
+ * Environment flags that make LangChain construct a LangSmith tracer. The AI runtime has no
+ * external telemetry integration, so failing closed keeps that boundary explicit without declaring
+ * LangSmith as a dependency or mutating process-wide environment variables shared with the
+ * extension host.
  */
 const EXTERNAL_TRACING_FLAGS = [
   'LANGSMITH_TRACING',
@@ -167,7 +168,8 @@ export class AgentRuntime {
 
       for (;;) {
         assertExternalTracingDisabled();
-        // An approval turn builds the pending proposal's engine inside the graph; size by its scope.
+        // An approval turn builds the pending proposal's engine inside the graph; size by its
+        // scope.
         const recursionLimit = turnRecursionLimit(
           this.maxRounds,
           session.pendingExploration?.summary.scopeCount ?? session.stateMachine?.scopeSize ?? 0,

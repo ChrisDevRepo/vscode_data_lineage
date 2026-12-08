@@ -504,7 +504,10 @@ function deriveEnclosingPredicates(
   return result;
 }
 
-/** Finds nodes by column name; returns each node with its matching columns (tables, views, functions and external tables alike: any object with stored columns). */
+/**
+ * Finds nodes by column name; returns each node with its matching columns (tables, views, functions
+ * and external tables alike: any object with stored columns).
+ */
 export function searchColumns(
   nodes: SearchableNode[],
   query: string,

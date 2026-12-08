@@ -3,8 +3,8 @@
  *
  * Proves the two halves of the version tripwire independently: the host's single send choke point
  * stamps every outgoing frame, and a receive site rejects a frame whose version disagrees. The
- * receive-site checks are three lines of inline logic at four call sites, so they are exercised here
- * through the same predicate shape rather than by booting React — what must not regress is the
+ * receive-site checks are three lines of inline logic at four call sites, so they are exercised
+ * here through the same predicate shape rather than by booting React — what must not regress is the
  * decision (stamped-and-equal passes, anything else is rejected), not the JSX around it.
  */
 import { readFileSync } from 'node:fs';

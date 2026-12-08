@@ -68,7 +68,7 @@ export interface NamedProvider {
   create(entry: NamedModelEntry, credential: Credential, effort: string | undefined): NamedChatModel;
   /** The class option that sets a picker level. */
   effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
-  /** Call options of every request to the provider; `strict` makes every tool's arguments schema-bound. */
+  /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
   /**
    * Whether the provider accepts a forced tool call (`any` or a named tool). Anthropic refuses it

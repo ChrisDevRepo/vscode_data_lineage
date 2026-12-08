@@ -107,7 +107,10 @@ const AI_PANEL_DEFAULT_HEIGHT = 'min(360px, 45vh)';
 /** `window.vscode` state key the dock position is persisted under, beside other keys. */
 const AI_DOCK_STATE_KEY = 'aiDockPosition';
 
-/** Reverse of `aiSections`' per-section `nodeIds`: every section that badged `nodeId`, in order. @internal */
+/**
+ * Reverse of `aiSections`' per-section `nodeIds`: every section that badged `nodeId`, in order.
+ * @internal
+ */
 export function sectionsForNode(sections: readonly AiReportSection[], nodeId: string): number[] {
   return sections.filter(s => s.nodeIds.includes(nodeId)).map(s => s.n);
 }
@@ -220,7 +223,10 @@ export function useRebuildResumableFit(
   }, [armFit, generationRef]);
 }
 
-/** Reframes pane size changes unless a saved camera restore owns the view; user gestures win. @internal */
+/**
+ * Reframes pane size changes unless a saved camera restore owns the view; user gestures win.
+ * @internal
+ */
 export function useCanvasResizeFit(width: number, height: number, fitGraph: () => () => void, restoringViewport = false): void {
   const previousSize = useRef({ width, height });
   useEffect(() => {
@@ -2259,7 +2265,8 @@ export function GraphCanvas({
             staleNodeNames={NO_STALE_NAMES}
           />
         )}
-        {/* AI report column — docked to the chosen edge, collapsible to a slim rail; section chips scroll and highlight that section's nodes */}
+        {/* AI report column — docked to the chosen edge, collapsible to a slim rail; section chips
+            scroll and highlight that section's nodes */}
         {activeAiMetadata?.description && (
           <Suspense fallback={null}>
             <AiDescriptionOverlay

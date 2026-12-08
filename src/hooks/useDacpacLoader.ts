@@ -147,7 +147,8 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
   useEffect(() => {
     const handler = (event: MessageEvent) => {
       const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, event.data);
-      // `App` listens to the same frames and reports an invalid one; reporting it here too would show two toasts.
+      // `App` listens to the same frames and reports an invalid one; reporting it here too would
+      // show two toasts.
       if (!frame.ok) return;
       const msg = frame.data;
 

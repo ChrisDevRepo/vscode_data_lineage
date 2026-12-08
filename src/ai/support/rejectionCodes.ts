@@ -19,7 +19,10 @@ export const REJECTION_CODES = {
    * cut arguments, a repeated call id): not executed, to be sent again.
    */
   replyNotRecorded: 'reply_not_recorded',
-  /** A valid call the transcript cannot record itself (the message does not hold it): not executed, to be sent again. */
+  /**
+   * A valid call the transcript cannot record itself (the message does not hold it): not executed,
+   * to be sent again.
+   */
   callNotRecorded: 'call_not_recorded',
   /**
    * Provider returned neither a tool call nor any text; recorded as a rejection and counted toward
@@ -103,9 +106,12 @@ export const REJECTION_CODES = {
    * (`handlers/presentResult.ts`).
    */
   sectionTextRequired: 'section_text_required',
-  /** `present_result` leaves a detail slot's node out of every section (`handlers/presentResult.ts`). */
+  /** `present_result` omits a detail-slot node from all sections (`handlers/presentResult.ts`). */
   sectionNodeUncovered: 'section_node_uncovered',
-  /** `present_result` leaves a CT column-chain node out of every section and note (`handlers/presentResult.ts`). */
+  /**
+   * `present_result` leaves a CT column-chain node out of every section and note
+   * (`handlers/presentResult.ts`).
+   */
   chainNodeUncovered: 'chain_node_uncovered',
   /**
    * The provider emitted the synthetic structured-output/terminal tool call with empty required
@@ -169,10 +175,10 @@ export const REJECTION_CODES = {
   unknownColumns: 'unknown_columns',
   /** `start_exploration.origin` resolves to an object type that cannot start a CT walk. */
   ctOriginType: 'ct_origin_type',
-  /** `start_exploration.targetColumns` names loaded-model objects instead of columns (`smBase.ts`). */
+  /** `start_exploration.targetColumns` names loaded-model objects, not columns (`smBase.ts`). */
   targetColumnsNameObjects: 'target_columns_name_objects',
   /** `excludeNodeIds`/`passNodeIds` name nodes absent from the loaded model (`smBase.ts`). */
   unknownNodeIds: 'unknown_node_ids',
-  /** A depth with both sides at 0 levels, which would seed an empty scope (`tools.ts`, `smBase.ts`). */
+  /** A depth with both sides at 0 levels, which seeds an empty scope (`tools.ts`, `smBase.ts`). */
   asymmetricDepthBothZero: ASYMMETRIC_DEPTH_BOTH_ZERO,
 } as const;

@@ -89,8 +89,8 @@ export function escapeDelimitedJson(value: unknown, space?: number): string {
  * Redacts likely secrets from a provider error before it reaches a log, the webview or telemetry. A
  * `401`/`403` body can echo the `Authorization` header or API key, so it applies
  * {@link redactSecrets} (the one credential owner), then strips any long opaque run, URLs and
- * endpoint settings, and caps the length. Over-redaction is acceptable: an error message never needs
- * a 32+ char literal.
+ * endpoint settings, and caps the length. Over-redaction is acceptable: an error message never
+ * needs a 32+ char literal.
  */
 export function sanitizeProviderError(message: string): string {
   const redacted = redactSecrets(message)
@@ -167,8 +167,9 @@ const CHROMIUM_TRANSPORT_ERRORS = new Set([
  * wrapper such as `net::ERR_FAILED`), or `undefined`.
  *
  * A code is derived from prose only at a boundary where the raw error is still available (here and
- * `isModelUnavailable` in vscodeLmTransport.ts); everything downstream, {@link isTransportProviderError} above all, classifies on
- * `code` alone, so "never match on message text" holds where the decision is made.
+ * `isModelUnavailable` in vscodeLmTransport.ts); everything downstream,
+ * {@link isTransportProviderError} above all, classifies on `code` alone, so "never match on
+ * message text" holds where the decision is made.
  */
 function chromiumNetworkCode(message: string): string | undefined {
   for (const match of message.matchAll(/\bnet::ERR_[A-Z0-9_]+/g)) {

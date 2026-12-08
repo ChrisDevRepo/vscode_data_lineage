@@ -185,8 +185,8 @@ export function renderScopeSummaryMd(
 
 /**
  * The `Read as` lines of the user-facing full plan: the same active filters as
- * {@link renderScopeSummaryMd}, excluded objects grouped by excluding rule with every name, and the schema filter from its shorter side with every name
- * ({@link schemasLine}).
+ * {@link renderScopeSummaryMd}, excluded objects grouped by excluding rule with every name, and the
+ * schema filter from its shorter side with every name ({@link schemasLine}).
  */
 function fullPlanReadAs(summary: ScopeSummary): string[] {
   const readAs: string[] = [`- Schemas: ${schemasLine(summary)}`];

@@ -6,8 +6,8 @@ import { makeRejection } from '../../support/toolErrorEnvelope';
 /**
  * Resolves the canonical user question for an exploration from user-authored text only, never the
  * model's paraphrase (which anchors every hop and synthesis to the wrong text): the retained
- * verbatim discovery prompt covers approve-gate and follow-up flows, and the current turn's verbatim
- * prompt covers direct free-text entry.
+ * verbatim discovery prompt covers approve-gate and follow-up flows, and the current turn's
+ * verbatim prompt covers direct free-text entry.
  * `pendingInitQuestion` outranks the turn's prompt because callers supply it only while refining a
  * held proposal, where the prompt is the scope change ("skip DimCalendar") and it is the last
  * surviving copy of the question once the sliding-memory wipe removes the original chat turn.

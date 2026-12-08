@@ -21,6 +21,20 @@ export default tseslint.config(
     languageOptions: { parser: tseslint.parser },
     // Loaded without rules so existing `eslint-disable @typescript-eslint/...` comments resolve.
     plugins: { tsdoc, '@typescript-eslint': tseslint.plugin },
-    rules: { 'tsdoc/syntax': 'error' },
+    rules: {
+      'tsdoc/syntax': 'error',
+      // Deprecated; swap to @stylistic/max-len with ESLint 11. `code` is set high so only comments are judged.
+      'max-len': [
+        'error',
+        {
+          code: 100000,
+          comments: 100,
+          ignoreUrls: true,
+          ignoreStrings: true,
+          ignoreTemplateLiterals: true,
+          ignoreRegExpLiterals: true,
+        },
+      ],
+    },
   },
 );

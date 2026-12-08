@@ -42,7 +42,8 @@ function buildWorkerHopMessage(hop: HopContext | null, focusId: string): string 
     const { neighbors } = hopForJson;
     escapedBody = escapeDelimitedJson(neighbors?.length ? { ...hopForJson, neighbors: [] } : hopForJson, 2);
     if (neighbors?.length) {
-      // One compact line per neighbor inside the pretty array: same keys and values, fewer whitespace tokens.
+      // One compact line per neighbor inside the pretty array: same keys and values, fewer
+      // whitespace tokens.
       const lines = neighbors.map(neighbor => `    ${escapeDelimitedJson(neighbor)}`).join(',\n');
       escapedBody = escapedBody.replace('"neighbors": []', () => `"neighbors": [\n${lines}\n  ]`);
     }
@@ -184,8 +185,9 @@ function buildStableContextBlocks(sess: AiSession, engine: NavigationEngine | nu
 
 /**
  * Composes the lean per-hop worker user message: the capture recipe, the focus task, focus DDL +
- * neighbours, and rolling memory, stable block first. The only per-hop-volatile content; the stable mission/rules ride in the cached
- * system prompt ({@link buildActiveInstruction}), keeping the prefix byte-identical across hops.
+ * neighbours, and rolling memory, stable block first. The only per-hop-volatile content; the stable
+ * mission/rules ride in the cached system prompt ({@link buildActiveInstruction}), keeping the
+ * prefix byte-identical across hops.
  *
  * Blinkered-worker scope: what to analyse, the node + neighbours, and continuity memory (short-term
  * summaries + `recent_rejections`: earlier hops' ring, then the fault lines of this hop's calls the
@@ -253,8 +255,9 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
  * validates and assembles. The user message is the {@link buildSmCompletionEnvelope} archive, never
  * composed here.
  *
- * The prompt cites captured SQL by id only when the envelope shows a block: `capturedSql` comes from
- * the slots `engine.getResult()` hands the envelope builder, the same {@link assignEvidenceIds} ids.
+ * The prompt cites captured SQL by id only when the envelope shows a block: `capturedSql` comes
+ * from the slots `engine.getResult()` hands the envelope builder, the same
+ * {@link assignEvidenceIds} ids.
  */
 export function buildSynthesisInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
   const engine = sess.stateMachine as NavigationEngine | null;

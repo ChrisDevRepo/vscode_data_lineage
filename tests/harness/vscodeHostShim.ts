@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
-/** Thrown when production code reaches a `vscode` member the headless harness does not implement. */
+/** Thrown when production code reaches a `vscode` member the harness does not implement. */
 export class HarnessShimError extends Error {
   public constructor(member: string) {
     super(
@@ -27,11 +27,12 @@ let logSink: (line: string) => void = () => {};
 let injectedSettings: ReadonlyMap<string, string> = new Map();
 
 /**
- * Injects setting values for {@link getConfiguration} to answer with instead of the caller's default.
+ * Injects setting values for {@link getConfiguration} to answer with instead of the caller's
+ * default.
  *
  * @remarks
- * Opt-in per key: a key absent from `settings` still falls through to the caller's default verbatim,
- * so an A/B run that injects nothing behaves byte-identically to today's shim.
+ * Opt-in per key: a key absent from `settings` still falls through to the caller's default
+ * verbatim, so an A/B run that injects nothing behaves byte-identically to today's shim.
  * @param settings - Values keyed by the full dotted `section.key`, e.g.
  * `dataLineageViz.ai.outputTemplateFile`.
  */
@@ -50,7 +51,7 @@ export function setShimLogSink(sink: (line: string) => void): void {
   logSink = sink;
 }
 
-/** Configuration section that answers with the caller's declared default and never invents a value. */
+/** Configuration section that answers with the caller's declared default and invents no value. */
 export function getConfiguration(section?: string): Record<string, unknown> {
   const qualify = (key: string): string => (section ? `${section}.${key}` : key);
   return {
@@ -149,8 +150,8 @@ const implemented: Record<string, unknown> = {
  * @remarks
  * Assigned over `module.exports` rather than declared with `export =` so this file can keep its own
  * named exports for harness callers while still handing `require('vscode')` a proxy. Plain named
- * exports alone would answer `undefined` for every unimplemented member, which is exactly the silent
- * gap the shim exists to eliminate.
+ * exports alone would answer `undefined` for every unimplemented member, which is exactly the
+ * silent gap the shim exists to eliminate.
  */
 module.exports = new Proxy(implemented, {
   get: (target, property): unknown => {

@@ -85,8 +85,8 @@ const CAPTURE_FIELD: Readonly<Partial<Record<keyof AiOutputTemplates, string>>> 
 
 /**
  * Header of the bodied per-focus capture recipe, shared by every capture key: the one home of the
- * one-field-per-angle rule (the served schema names the fields), the exact-substring quoting rule and the `not established` wording, so
- * no capture key restates them.
+ * one-field-per-angle rule (the served schema names the fields), the exact-substring quoting rule
+ * and the `not established` wording, so no capture key restates them.
  */
 function captureRecipeHeader(): string {
   return [

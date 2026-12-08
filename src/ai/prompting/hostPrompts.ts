@@ -38,8 +38,8 @@ export type StagePromptContext = GeneralPromptContext & {
 
 /**
  * Derives the {@link StagePromptContext} from the loaded model + active filter. `visibleNodes`
- * counts what the view shows (the count `lineage_get_context` serves); `filterHides` is set when the
- * view's filters hide an object. With no model it degrades to zeros so
+ * counts what the view shows (the count `lineage_get_context` serves); `filterHides` is set when
+ * the view's filters hide an object. With no model it degrades to zeros so
  * discovery still renders; `dbPlatform` stays platform-typed rather than carrying a "no model"
  * sentence, since it renders under a `- Platform:` label where a non-platform value reads as a
  * category error and the zero counts already say nothing is loaded.

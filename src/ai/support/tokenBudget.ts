@@ -34,10 +34,16 @@ interface ExplorationLimits {
  */
 const START_TOKEN_MARGIN = 1.2;
 
-/** Smallest request, in `o200k_base` tokens, whose usage calibrates: below it fixed overhead dominates. */
+/**
+ * Smallest request, in `o200k_base` tokens, whose usage calibrates: below it fixed overhead
+ * dominates.
+ */
 const CALIBRATION_MIN_TOKENS = 5_000;
 
-/** Provider input below this share of the request's `o200k_base` count: the provider dropped part of it. */
+/**
+ * Provider input below this share of the request's `o200k_base` count: the provider dropped part of
+ * it.
+ */
 const TRUNCATION_SHARE = 0.9;
 
 /**
@@ -70,7 +76,7 @@ export class TokenMargin {
  * `tokenMargin` is the model entry's session margin, which the port calibrates.
  */
 export interface TurnTokenBudget {
-  /** Input window of the model the turn selected, for the trace only; 0 when the provider reports none. */
+  /** Input window of the model the turn selected, for the trace only; 0 when none is reported. */
   readonly modelWindowTokens: number;
   /** Pre-consent catalog-request caps. */
   readonly discovery: PhaseScopeBudget;
@@ -134,17 +140,17 @@ export type DiscoveryBudgetRejection = ToolRejection & {
 
 /**
  * The smallest input window a Copilot subscription model may report and still be offered: a low
- * boundary that keeps mini models out (`hiddenReason`, `vscodeLmTransport.ts`). It applies only when
- * the window is known (a window of 0 stays offered) and never to a BYOK or `ai.models` model. A
- * request too large for a model is not refused here: the provider's error passes through.
+ * boundary that keeps mini models out (`hiddenReason`, `vscodeLmTransport.ts`). It applies only
+ * when the window is known (a window of 0 stays offered) and never to a BYOK or `ai.models` model.
+ * A request too large for a model is not refused here: the provider's error passes through.
  */
 export const MIN_OFFERED_WINDOW_TOKENS = 32_000;
 
 
 /**
  * One turn's immutable budget for a model of `windowTokens` and the turn's settings. The settings
- * come from `readTurnSettings`, which holds each to its manifest range; the budget has no default of
- * them. A non-positive window means the provider reported none and is carried as 0: no
+ * come from `readTurnSettings`, which holds each to its manifest range; the budget has no default
+ * of them. A non-positive window means the provider reported none and is carried as 0: no
  * limit is sized from the window, so a request too large for the model passes the provider's error
  * through.
  */

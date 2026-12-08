@@ -167,7 +167,10 @@ export function getContext(
 }
 
 
-/** The `invalid_regex` rejection of both regex searches; `hint` is the repair of a pattern that does not compile. */
+/**
+ * The `invalid_regex` rejection of both regex searches; `hint` is the repair of a pattern that does
+ * not compile.
+ */
 const invalidQuery = (variant: 'too_long' | 'deadline' | 'not_compiled', hint?: string): ToolRejection => makeRejection({
   fault: { code: REJECTION_CODES.invalidRegex, variant, path: ['query'], facts: { limit: REGEX_MAX_LENGTH, ...(hint ? { hint } : {}) }, typed: false },
   reasonGroup: 'plain',
@@ -467,7 +470,8 @@ export function getObjectDetail(
  * @param activeFilter - The user's filter, or null when none is set.
  * @param budget - The calling turn's budget the discovery guard is measured against.
  * @param followUp - The caller is a follow-up on a presented result: an over-budget scope is
- *   refused with the edit hint and no `scope_proposal`, since a follow-up never opens an exploration.
+ *   refused with the edit hint and no `scope_proposal`, since a follow-up never opens an
+ *   exploration.
  * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `origin` resolves to a
  *   different canonical spelling.
  */
