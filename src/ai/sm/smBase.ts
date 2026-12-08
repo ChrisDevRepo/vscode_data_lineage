@@ -27,7 +27,7 @@ import { isRecord } from '../../utils/isRecord';
 import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
 import type { ApprovedBorder, ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
-import { ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
+import { allowsMissingColumnMetadata, ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
 import type { ColumnCarry, EngineInitSnapshot, EngineInternalsSnapshot, InvestigationTask, PendingLead, SmNodeAction, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmState, SmStatus } from './navigationSnapshotSchema';
 import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
@@ -295,9 +295,8 @@ export class NavigationEngine {
   /** Count of bodied (view/proc/function) nodes in scope — maintained incrementally. */
   private _bodiedScopeSize = 0;
   /**
-   * The hops the walk will take: `bodiedScopeSize` at gate approval, +1 per out-of-scope expansion
-   * and per kept end node that later gets a hop, −1 per prune, cut, kept end node, folded table and
-   * passed node.
+   * The hops the walk will take: `bodiedScopeSize` at gate approval, +1 per out-of-scope expansion,
+   * −1 per prune, cut, folded table and passed node.
    */
   private _totalNodes = 0;
   /** Hops that left `_totalNodes` since `init` through a settled prune or the cut after it. */
@@ -701,7 +700,7 @@ export class NavigationEngine {
       routeRequests.push({ nodeId: nid, question: q.question ?? '', ...(callerContext ? { callerContext } : {}) });
     }
 
-    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, focusNeighborIds, routeRequests, requested };
+    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, focusNeighborIds, columnEndpoints, routeRequests, requested };
   }
 
   /**
@@ -994,23 +993,8 @@ export class NavigationEngine {
    * walk in {@link enqueueHop}, so a prune of it from this focus is a no-op.
    */
   private isCarrierInto(carrierId: string, focusId: string): boolean {
-    return this.nodeStates.get(carrierId)?.action === 'passthrough' && !this.isKeptEndNode(carrierId)
+    return this.nodeStates.get(carrierId)?.action === 'passthrough'
       && this.objectRouteNeighbors(carrierId).includes(focusId);
-  }
-
-  /** A CT neighbour kept without a hop: no carrier, yet it can still become a sender. */
-  private isKeptEndNode(nodeId: string): boolean {
-    return this.nodeStates.get(nodeId)?.reason === 'kept_end_node';
-  }
-
-  /**
-   * A bodied node of the scope as it was approved: its hop was part of the expected total from the
-   * start, unlike a node the walk admitted later.
-   */
-  private isApprovedScopeHop(nodeId: string): boolean {
-    const node = this.nodeMap.get(nodeId);
-    return !!node && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(nodeId)
-      && !this.budgetExpansions.some(expansion => expansion.nodeId === nodeId);
   }
 
   /** Per-hop diagnostic snapshot for structured logging and AI-visible fields — safe to log. */
@@ -1277,11 +1261,11 @@ export class NavigationEngine {
    *
    * @param fallbackDepth - Hop-relative depth to judge by when no directed path resolves.
    */
-  private depthBorderBreach(targetId: string, fallbackDepth: number | undefined): number | null {
+  private depthBorderBreach(targetId: string, fallbackDepth: number | undefined, leg?: 'upstream' | 'downstream'): number | null {
     if (this.depthEnforcement !== 'strict') return null;
     const sides = this.directedDepthsFor(targetId);
     const resolved: number[] = [];
-    for (const side of ['upstream', 'downstream'] as const) {
+    for (const side of leg ? [leg] : ['upstream', 'downstream'] as const) {
       const depth = sides?.[side];
       if (depth === undefined) continue;
       if (depth <= this.depthLimits[side]) return null;
@@ -1360,7 +1344,9 @@ export class NavigationEngine {
     if (candidateDepth === undefined) {
       candidateDepth = (this.depthFromOrigin.get(focusId) ?? 0) + 1;
     }
-    const depthBreach = this.depthBorderBreach(nodeId, candidateDepth);
+    // A focus on one leg routes only along it: the depth a node has on the other side is no route from here.
+    const leg = this.objectRouteDirection(focusId);
+    const depthBreach = this.depthBorderBreach(nodeId, candidateDepth, leg === 'upstream' || leg === 'downstream' ? leg : undefined);
     return {
       border,
       depthBreach,
@@ -2354,6 +2340,7 @@ export class NavigationEngine {
         pruneTargets,
         pruneNeighborIds,
         focusNeighborIds,
+        columnEndpoints,
         routeRequests,
         requested,
       } = this.validateHopRoutes(
@@ -2426,6 +2413,18 @@ export class NavigationEngine {
               flowQuestionByNode.set(nid, `Trace downstream use of ${continuation.map(ref => `${ref.node}.${ref.col}`).join(', ')} in ${nid}; record any output mapping from its SQL.`);
             }
           }
+        }
+      }
+      if (this.tracer) {
+        // Owner 2026-12-07: a CT hop maps a column to each open prunable neighbor or prunes it.
+        for (const nid of this.requiredNeighborIds(focusId)) {
+          const carry = this.neighborCarryFor(nid, carryByNode, routeRequests.find(request => request.nodeId === nid)?.callerContext);
+          const node = this.nodeMap.get(nid)!;
+          // A table or view with no column list takes no mapped column.
+          const unmappable = !getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.length && !allowsMissingColumnMetadata(node);
+          if (columnEndpoints.has(nid) || pruneNeighborIds.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
+            || !this.neighborCapabilities(focusId, nid).can_prune) continue;
+          invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid } }));
         }
       }
       for (const [nid, question] of flowQuestionByNode) {
@@ -2725,7 +2724,6 @@ export class NavigationEngine {
           lineageQuestions: columnQuestions,
           freshScopeExpansion: isFreshExpansion,
           admitContractedBodiedTarget: !targetIsBodied,
-          keptEndWhenUntraced: !!this.tracer,
         });
       }
       const added = this._agenda.length - agendaSizeBefore;
@@ -2901,8 +2899,7 @@ export class NavigationEngine {
    * non-origin, unqueued neighbor is a carrier walked through on the same side (the bipartite
    * contraction of {@link enqueueHop}); a removed carrier ends the walk. Any other node is a
    * receiver: returned when unfinished (queued, or in scope and neither visited nor removed) and
-   * never walked through. A kept end node is unfinished only reversed: no hop waits on it, but a
-   * later route can still make it a sender.
+   * never walked through.
    */
   private noteWalk(nodeId: string, allowed: ReadonlyArray<'upstream' | 'downstream'>, reversed: boolean): string[] {
     if (!this.graph.hasNode(nodeId)) return [];
@@ -2923,7 +2920,7 @@ export class NavigationEngine {
         const queued = this._agenda.has(id);
         if (queued || id === this.originNodeId || SCRIPT_TYPES.has(node.type)) {
           const unfinished = queued
-            || (this.scopeNodeIds.has(id) && !this.visited.has(id) && !this.removedSet.has(id) && (reversed || !this.isKeptEndNode(id)));
+            || (this.scopeNodeIds.has(id) && !this.visited.has(id) && !this.removedSet.has(id));
           if (unfinished && sidesOf(id).includes(side)) out.add(id);
           continue;
         }
@@ -3023,9 +3020,8 @@ export class NavigationEngine {
     const retain = (nodeId: string, analysis: RemovalAnalysis): void => {
       this.memory.recordRejection(nodeId, routeText({ kind: 'prune_refused', variant: analysis.rejection ?? 'support', facts: { visited: analysis.disconnectedVisited.join(', ') } }), this.hopCount);
       this.log('debug', `[Prune] reject id=${nodeId} reason=${analysis.rejection ?? 'visited_support'} count=${analysis.disconnectedVisited.length}`);
-      // A refused prune stays in scope and routes like any other kept neighbour. In a column
-      // trace it names no question, so an arrival with no traced column is a kept end node.
-      this.enqueueHop(nodeId, this.tracer ? '' : this.memory.getUserQuestion() ?? '', 0, 2, { carry: { kind: 'carry', columns: [] }, keptEndWhenUntraced: !!this.tracer });
+      // Route a refused prune like any other kept neighbour, with no column carry.
+      this.enqueueHop(nodeId, this.memory.getUserQuestion() ?? '', 0, 2, { carry: { kind: 'carry', columns: [] } });
     };
     const batch = ready.filter(({ nodeId }) => {
       const alone = this.removalSupport(this.removedSet, new Set([...this.removedSet, nodeId]));
@@ -3159,11 +3155,6 @@ export class NavigationEngine {
        * `route_outcomes`, so a route with no effect is stated, never left `accepted:true`.
        */
       readonly dispositions?: Map<string, RouteSkipDisposition>;
-      /**
-       * Column-trace route of a committed hop: an arrival with no traced column and no question
-       * is a kept end node, not a hop. Contraction recursion inherits the flag.
-       */
-      readonly keptEndWhenUntraced?: boolean;
     },
   ): void {
     const {
@@ -3179,7 +3170,6 @@ export class NavigationEngine {
       parentTaskId,
       admitContractedBodiedTarget = false,
       dispositions,
-      keptEndWhenUntraced = false,
     } = opts;
     if (!this.scopeNodeIds.has(targetId) && priority !== 3) {
       const contractedTarget = this.nodeMap.get(targetId);
@@ -3226,33 +3216,17 @@ export class NavigationEngine {
     if (!this.tracer && activeColumns?.length) {
       throw new Error('BB agenda tasks must not carry active columns');
     }
-    if (keptEndWhenUntraced && !activeColumns?.length && !question.trim()) {
-      if (!this.nodeStates.has(targetId)) {
-        this.markNodeState(targetId, 'passthrough', 'engine', 'kept_end_node', { viaNodeId: this.currentFocusNodeId ?? this.originNodeId ?? undefined, atHop: this.hopCount });
-        // It takes no hop: it leaves the expected total until a question or a traced column queues
-        // one.
-        if (this.isApprovedScopeHop(targetId)) this._totalNodes--;
-      }
-      this.log('debug', `[Agenda] kept end node hop=${this.hopCount} id=${targetId} — no traced column, no question`);
-      return;
-    }
 
     if (SCRIPT_TYPES.has(node.type)) {
       if (this.tracer && node.type === 'function' && !activeColumns?.length && !getNodeColumns(node.id, this.nodeMap, this.store ?? undefined)?.length) {
         question = `${question}${question ? '\n' : ''}No declared scalar caller output binding is available for this function. This visit does not resolve a caller's column contribution; do not invent function columns or return destinations.`;
       }
       const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
-      // A kept end node of the approved scope was taken out of the expected total; a queued hop
-      // puts it back.
-      const backFromKeptEnd = this.isKeptEndNode(targetId) && this.isApprovedScopeHop(targetId);
       const alreadyQueued = this._agenda.has(targetId);
       this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : []) });
       if (!alreadyQueued && freshScopeExpansion) {
         this._totalNodes++;
         this.log('debug', `[Agenda] enqueue ${targetId} — out-of-scope expansion (total +1 → ${this._totalNodes})`);
-      } else if (!alreadyQueued && backFromKeptEnd) {
-        this._totalNodes++;
-        this.log('debug', `[Agenda] enqueue ${targetId} — kept end node, a hop (total +1 → ${this._totalNodes})`);
       }
       return;
     }
@@ -3322,11 +3296,11 @@ export class NavigationEngine {
       if (!continues) {
         this.log('debug', `[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
       }
-      const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? reAnchor : '';
+      const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? (startTable ? question : reAnchor) : '';
       this.enqueueHop(nid, forwarded, depth + 1, priority, {
         carry: neighborCarry, lineageQuestions: continues ? lineageQuestions : undefined,
         visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: tracks && carriedRefs?.length ? carriedRefs : undefined,
-        traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions, keptEndWhenUntraced,
+        traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions,
       });
     }
   }

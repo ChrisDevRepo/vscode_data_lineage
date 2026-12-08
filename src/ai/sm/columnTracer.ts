@@ -758,6 +758,6 @@ export function resolveColumnFlowTarget(
 }
 
 /** Tables and views need a column list; other objects keep the AI's column name. */
-function allowsMissingColumnMetadata(node: LineageNode): boolean {
+export function allowsMissingColumnMetadata(node: LineageNode): boolean {
   return node.type === 'procedure' || node.type === 'function' || node.type === 'external';
 }

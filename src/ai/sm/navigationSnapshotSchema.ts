@@ -70,7 +70,6 @@ const NodeStateSchema = z.object({
     'bb_prune_neighbor',
     'user_pass_filter',
     'non_bodied_passthrough',
-    'kept_end_node',
   ]),
   columns: z.array(NonEmptyString).optional(),
   viaNodeId: NonEmptyString.optional(),
