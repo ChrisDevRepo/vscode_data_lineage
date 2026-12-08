@@ -13,6 +13,7 @@ import { jsonPointer, makeRejection, repairHint, rowIssue, type CheckFact, type 
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
+import type { PresentationArtifact } from '../session/types';
 import { isRecord } from '../../utils/isRecord';
 import { z } from 'zod';
 import Graph from 'graphology';
@@ -374,11 +375,14 @@ export function unknownRemoveIndexes(rawSections: unknown, ...known: ReadonlyArr
  * @param held - The held draft, or `null`.
  * @param authorization - The held draft's authorization, or `null`.
  * @param committed - The committed report sections a render keeps, or `null`.
+ * @param committedView - The committed view fields a completed-stage call keeps, or `null`
+ *   ({@link committedViewFields}).
  */
 export function presentResultHeldCheck(
   held: PresentResultInput | null,
   authorization: PresentResultRepairAuthorization | null,
   committed: ReadonlyArray<{ label: string }> | null,
+  committedView: Partial<PresentResultInput> | null = null,
 ) {
   const authorized = {
     highlight_groups: authorization?.highlightLabelIndexes ?? [],
@@ -387,9 +391,9 @@ export function presentResultHeldCheck(
   return z.superRefine<unknown>((call, ctx) => {
     if (!isRecord(call)) return;
     for (const field of ['name', 'summary'] as const) {
-      if (typeof call[field] === 'string' && !call[field].trim() && !held?.[field]) ctx.addIssue(rowIssue('missing', 'empty', [field]));
+      if (typeof call[field] === 'string' && !call[field].trim() && !held?.[field] && !committedView?.[field]) ctx.addIssue(rowIssue('missing', 'empty', [field]));
     }
-    const kept = { highlight_groups: (held?.highlight_groups?.length ?? 0) > 0, sections: (held?.sections?.length ?? 0) > 0 || (committed?.length ?? 0) > 0 };
+    const kept = { highlight_groups: (held?.highlight_groups?.length ?? 0) > 0 || (committedView?.highlight_groups?.length ?? 0) > 0, sections: (held?.sections?.length ?? 0) > 0 || (committed?.length ?? 0) > 0 };
     for (const field of ['highlight_groups', 'sections'] as const) {
       const list = call[field];
       if (!Array.isArray(list)) continue;
@@ -416,6 +420,20 @@ export function presentResultHeldCheck(
       });
     }
   }, { when: () => true });
+}
+
+/**
+ * The view fields the committed presentation retains: what a completed-stage call keeps when it
+ * sends their empty form (`""` name or summary, `[]` highlight groups).
+ */
+export function committedViewFields(artifact: PresentationArtifact | null): Partial<PresentResultInput> {
+  if (!artifact) return {};
+  const { summary, highlightGroups } = artifact.aiMetadata;
+  return {
+    ...(artifact.name ? { name: artifact.name } : {}),
+    ...(summary ? { summary } : {}),
+    ...(highlightGroups.length > 0 ? { highlight_groups: highlightGroups.map(group => ({ label: group.label, color: group.color, node_ids: [...group.nodeIds] })) } : {}),
+  };
 }
 
 /**
@@ -518,7 +536,7 @@ export function noteKey(note: Partial<PresentNote>, identifierCaseSensitive: boo
 }
 
 /** The draft before any call: nothing held. */
-export const EMPTY_DRAFT: Partial<PresentResultInput> = {};
+const EMPTY_DRAFT: Partial<PresentResultInput> = {};
 
 /** Whether a sent value is its field's empty form (`null`, `""`, `[]`): it keeps the held value. */
 const emptyForm = (value: unknown): boolean => value === null || value === '' || (Array.isArray(value) && value.length === 0);
