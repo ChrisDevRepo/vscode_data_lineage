@@ -31,7 +31,7 @@ export interface CurrentHopActionPolicyResult {
 
 /**
  * Classifies current-hop prune actions without mutating engine state. A removed target is a
- * no-op and a queued target a valid losing vote (spec 06:14): both are notices. A prune the
+ * no-op and a queued target a valid losing vote (spec 06:15): both are notices. A prune the
  * backend cannot apply (spec 06:10) never reaches it: the route check rejects it.
  */
 export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInput): CurrentHopActionPolicyResult {
