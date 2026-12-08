@@ -124,7 +124,7 @@ export function buildScreenStateSlot(screen: string): string[] {
  *
  * @param analysisMode - Hop or session analysis mode. Synthesis composes CT as the BB protocol plus
  *   a column rider; the active protocol adds the CT scope rule for out-of-scope neighbors (its
- *   column aspect renders in `buildSmProtocol`).
+ *   column aspect renders in `buildSmProtocol`); a CT follow-up serves no graph edits.
  * @param filterHidesObjects - The view's filters hide an object (discovery only).
  * @param capturedSql - `detail_slots` carries a captured SQL block (synthesis only); `false` drops
  *   the sentences that cite a block by its id.
@@ -138,7 +138,7 @@ export function buildPhasePrompt(
   if (phase === 'discover') return buildDiscoveryPrompt(filterHidesObjects);
   if (phase === 'active') return buildActivePhasePrompt(analysisMode);
   if (phase === 'synthesis') return buildSynthesisPrompt(analysisMode, capturedSql);
-  return buildFollowUpPrompt();
+  return buildFollowUpPrompt(analysisMode);
 }
 
 /** Markdown formatting rules for follow-up chat replies (discovery's are in YAML). */
@@ -301,16 +301,17 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
  * request replays no turn of the finished run, so the protocol points at `lineage_get_screen_state`
  * for the preview's node ids and section labels and at `lineage_get_object_detail` and
  * `lineage_search_ddl` to re-derive node facts. It edits the existing answer (text edits, node adds
- * and prunes, no hop walk), answers questions beyond the report by walking the graph with the read
- * tools, and hands anything that needs new SQL analysis to `lineage_start_exploration` (origin and
- * goal), which leads to a proposal run only after approval.
+ * and prunes, none in a column trace, whose preview's objects are fixed; no hop walk), answers
+ * questions beyond the report by walking the graph with the read tools, and hands anything that
+ * needs new SQL analysis to `lineage_start_exploration` (origin and goal), which leads to a
+ * proposal run only after approval.
  *
  * It receives {@link buildPresentationDetailContract} like every `present_result` stage (same
  * linking, labels and colors rules as `validatePresentResult`); depth differs: with no
  * archive in the window, the completed depth does not lift captured warnings, formulas or
  * predicates.
  */
-function buildFollowUpPrompt(): string {
+function buildFollowUpPrompt(analysisMode: 'bb' | 'ct'): string {
   return [
     '# Follow-Up Protocol',
     'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels. Re-derive any node fact you need with `lineage_get_object_detail` or `lineage_search_ddl` before quoting it. You can walk the loaded graph or refine the visualization without starting over.',
@@ -320,7 +321,7 @@ function buildFollowUpPrompt(): string {
     '- Change graph color/role labels such as `source`, `transform`, or `target`: update `highlight_groups[]` and call `lineage_present_result`.',
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
-    `- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`,
+    ...(analysisMode === 'ct' ? ['- Adding or removing objects in a column trace preview is not supported.'] : [`- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`]),
     '- An object that needs new analysis, or a different origin, direction or scope, is a new trace: call `lineage_start_exploration` with `origin` and `mission_brief`; it runs only after the user approves.',
     '',
     'Answer a question beyond the report — another object, a wider neighbourhood — in chat by walking the loaded graph with the read tools (`lineage_get_scope_bundle` for sources, consumers and neighbours); the rendered graph changes only through `lineage_present_result` edits.',

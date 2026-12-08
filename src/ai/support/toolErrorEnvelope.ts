@@ -571,6 +571,7 @@ export const ISSUES = {
       messages: { reason: (_p, f) => passThrough(f.reason), hint: (_p, f) => passThrough(f.hint) },
       unknown_id: UNKNOWN_ID_TEXT.reason,
       unknown_add: { reason: UNKNOWN_ID_TEXT.reason, hint: UNKNOWN_ID_TEXT.hint },
+      objects_fixed: 'Adding or removing objects in a column trace preview is not supported.',
       keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
       keep_label: { ...keepTexts, hint: (_p, f) => `Use a label from the committed report: ${f.committed}.` },
       remove_section: {

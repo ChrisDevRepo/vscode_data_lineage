@@ -82,8 +82,8 @@ export function deriveStagePromptContext(
 /**
  * Composes the host system prompt for a phase: the grounded base + the phase protocol block.
  *
- * @param analysisMode - Hop or session mode forwarded to {@link buildPhasePrompt} so active and
- *   synthesis compose CT as BB plus a column rider.
+ * @param analysisMode - Hop or session mode forwarded to {@link buildPhasePrompt}: active and
+ *   synthesis compose CT as BB plus a column rider; a CT follow-up serves no graph edits.
  */
 export function buildHostStageSystemPrompt(
   phase: PromptPhase,

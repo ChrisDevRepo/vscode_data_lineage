@@ -17,6 +17,7 @@ import { NavigationEngine } from '../sm/smBase';
 import { activeModeOf, type LmStage } from '../tools/toolPolicy';
 import {
   StartExplorationHandoffProviderInputSchema,
+  presentResultSchemaForPhase,
   StartExplorationRefineProviderInputSchema,
 } from '../tools/toolSchemas';
 import {
@@ -730,7 +731,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
   };
 
   /**
-   * Ends the turn on an admission refusal: the user reads it; no gate opens, no model call follows.
+   * Ends the turn on a refusal: the user reads it; no gate opens, no model call follows.
    */
   const refusedTerminal = (text: string | undefined): AgentStateUpdate => {
     const refusal = text ?? '';
@@ -1146,20 +1147,28 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const priorAttempt = attemptStateFor(state, 'completed');
     if (priorAttempt.providerCalls === 0) sess.clearPresentResultFlag();
     const messages = state.messages;
+    const columnTrace = sess.resultGraph?.source === 'column_trace';
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'completed', {
       stage: { kind: 'completed' },
-      toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationHandoffProviderInputSchema]]),
+      toolSchemaOverrides: new Map<string, z.ZodType>([['lineage_start_exploration', StartExplorationHandoffProviderInputSchema],
+        ['lineage_present_result', presentResultSchemaForPhase('completed', columnTrace)]]),
       facts: { memorySections: ['conversation_history'] },
       messages,
-      system: buildHostStageSystemPrompt('completed', getCtx(state)),
-      controls: ['reroute'],
+      system: buildHostStageSystemPrompt('completed', getCtx(state), columnTrace ? 'ct' : 'bb'),
+      controls: ['reroute', 'refusal'],
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
       proseGate: 'buffer-until-tool',
     }, ['Follow-up', () => sess.presentResultRepairDraft.clear()]);
     if (attempt.terminal) return attempt.terminal;
     const { result: res, nextAttempt } = attempt;
     if (res.stop === 'reroute') return { executionTrigger: 'discovery_budget', entryTask: res.entry ?? null, toolAttempt: null, phase: 'sm_entry' };
-    if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'follow_up' };
+    // The model relays a refusal; one repeated to the reply budget ends the turn itself.
+    if (res.stop === 'refused' && nextAttempt.noProgressCalls >= MAX_TOOL_PROVIDER_CALLS) {
+      return refusedTerminal(res.refusal);
+    }
+    if (res.stop === 'continue' || res.stop === 'refused') {
+      return { toolAttempt: nextAttempt, phase: 'follow_up' };
+    }
     if (res.stop !== 'final' && res.stop !== 'phase_complete') {
       return { ...fail(repliesStop(nextAttempt, res, 'Follow-up', 'accepted answer or action')), toolAttempt: nextAttempt };
     }

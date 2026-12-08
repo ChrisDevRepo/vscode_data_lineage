@@ -243,7 +243,7 @@ interface ToolAttemptBody {
   readonly text: string;
   /** Consent payload when a successful call opened a gate. */
   readonly gate?: PendingGate;
-  /** The user's refusal text when a successful call ended the request at admission. */
+  /** The refusal text a successful call declared (ToolControl refusal). */
   readonly refusal?: string;
   /** Where `sm_entry` starts when the reroute came from a follow-up's hand-off call. */
   readonly entry?: EntryTask;

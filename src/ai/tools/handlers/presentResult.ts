@@ -33,7 +33,6 @@ import {
   type PresentResultViolation,
   type PresentResultInput,
   type PresentResultRepairPatch,
-  type PresentResultStage,
   type PresentNodeIdState,
   type PresentNodeIdStateLookup,
 } from '../../tools/presentResult';
@@ -232,11 +231,11 @@ function rawEvidenceRejection(input: unknown, sess: AiSession): ToolRejection | 
 /**
  * The node ids of a call that failed the schema that name no loaded object, by pointer: a metadata
  * check that needs no valid call is reported with the schema faults, in one rejection. Graph edits
- * count when `graphEdits` (the stage serves them). The ids a field accepts ride `detail` for
+ * count when `graphEdits` (the served schema has them). The ids a field accepts ride `detail` for
  * feedback 2, once per field: the view at the first link fault of each linked field, the view
  * without its origin at the first prune fault.
  */
-function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, stage: PresentResultStage, graphEdits = stage === 'completed'): ToolRejection | undefined {
+function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, graphEdits: boolean): ToolRejection | undefined {
   if (typeof input !== 'object' || input === null) return undefined;
   const model = s.requireModel();
   const modelNodeMap = getModelNodeMap(model);
@@ -279,8 +278,8 @@ function rawNodeIdRejection(input: unknown, s: ToolServices, sess: AiSession, st
  * ids (graph edits when `graphEdits`, else they were checked as edits). They join the first fault
  * found, so one rejection names every fault.
  */
-function callFaults(input: unknown, s: ToolServices, sess: AiSession, stage: PresentResultStage, graphEdits = stage === 'completed'): ToolRejection[] {
-  return [rawEvidenceRejection(input, sess), rawNodeIdRejection(input, s, sess, stage, graphEdits)]
+function callFaults(input: unknown, s: ToolServices, sess: AiSession, graphEdits: boolean): ToolRejection[] {
+  return [rawEvidenceRejection(input, sess), rawNodeIdRejection(input, s, sess, graphEdits)]
     .filter((fault): fault is ToolRejection => fault !== undefined);
 }
 
@@ -366,7 +365,16 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     return s.logAndReturn('lineage_present_result', rejection, rawInput);
   };
 
-  const presentResultStage: PresentResultStage = sess.phase.kind === 'completed' ? 'completed' : 'synthesis';
+  const presentResultStage = sess.phase.kind === 'completed' ? 'completed' : 'synthesis';
+  const columnTrace = sess.resultGraph?.source === 'column_trace';
+  // A column trace preview's objects are fixed: a follow-up graph edit is refused, nothing held.
+  const edits = PRESENT_RESULT_GRAPH_EDIT_FIELDS.filter(field =>
+    isRecord(input) && Array.isArray(input[field]) && input[field].length > 0);
+  if (presentResultStage === 'completed' && columnTrace && edits.length > 0) {
+    const fault = { code: REJECTION_CODES.validation, variant: 'objects_fixed' } as const;
+    const rejection = makeRejection({ fault, issuePaths: edits });
+    return { ...reject(rejection), control: { kind: 'refusal', text: rejection.reason } };
+  }
   const retainableSections = sess.retainableReportSections();
   const heldAuthorization = sess.presentResultRepairDraft.getAuthorization();
   const leaves = leafRepairsSent(input, {
@@ -377,7 +385,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const committedView = presentResultStage === 'completed'
     ? committedViewFields(sess.presentationArtifact)
     : {};
-  const schema = presentResultSchemaForPhase(presentResultStage);
+  const schema = presentResultSchemaForPhase(presentResultStage, columnTrace);
+  const graphEdits = 'add_node_ids' in schema.shape;
   const parsed = schema.check(presentResultHeldCheck(
     sess.presentResultRepairDraft.get(),
     heldAuthorization,
@@ -396,9 +405,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       ? [keepTextFault(retainableSections, !leaves.sectionTextLeaves, unkept.map(index => `sections.${index}`), sess.resultGraph?.nodeIds[0])]
       : [];
     const heldDraft = sess.presentResultRepairDraft.get();
-    const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ remove_sections: isRecord(input) ? input.remove_sections : undefined }, retainableSections, heldDraft), ...callFaults(input, s, sess, presentResultStage)];
+    const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ remove_sections: isRecord(input) ? input.remove_sections : undefined }, retainableSections, heldDraft), ...callFaults(input, s, sess, graphEdits)];
     const failedPaths = [...new Set(rejections.flatMap(rejection => rejection.issuePaths ?? []))];
-    const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
+    const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, graphEdits, model.identifierCaseSensitive);
     const authorization = sess.presentResultRepairDraft.getAuthorization();
     const held = sess.presentResultRepairDraft.get();
     let resend: Resend | undefined;
@@ -434,7 +443,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const oweFailedFields = (faults: readonly Pick<ToolRejection, 'issuePaths'>[]): { readonly resend?: Resend } | null => {
     if (!held || !authorization) return null;
     const failed = faultFields(faults);
-    const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, [...failed], retainableSections, presentResultStage === 'completed', model.identifierCaseSensitive);
+    const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, [...failed], retainableSections, graphEdits, model.identifierCaseSensitive);
     if (repair) return repair;
     const fields = [...authorization.fields, ...REPAIRABLE_FIELDS.filter(field => failed.has(field) && !authorization.fields.includes(field))];
     sess.presentResultRepairDraft.hold(held, { ...authorization, fields });
@@ -451,7 +460,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       );
     if (textlessNewLabels.length > 0) {
       // The call's id faults are named with it, and the retry owes every field it names.
-      const others = callFaults(input, s, sess, presentResultStage);
+      const others = callFaults(input, s, sess, graphEdits);
       const repair = oweFailedFields([{ issuePaths: ['sections'] }, ...others]);
       const acceptedNodeId = sess.resultGraph?.nodeIds[0];
       return reject(combineToolRejections([makeRejection({
@@ -525,7 +534,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       ...(capped ? { checks: [{ path: `${field}.${index}`, accepts: capped.ids, ...(capped.omitted > 0 ? { omitted: capped.omitted } : {}) }] } : {}),
     };
   };
-  if (sess.phase.kind === 'completed' && presentInput.add_node_ids?.length) {
+  if (presentInput.add_node_ids?.length) {
     const currentSet = new Set(resolvedNodeIds);
     const toAdd = [...new Set(presentInput.add_node_ids)].filter(id => !currentSet.has(id));
     const engine = sess.stateMachine;
@@ -553,7 +562,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     }
   }
 
-  if (sess.phase.kind === 'completed' && presentInput.prune_node_ids?.length) {
+  if (presentInput.prune_node_ids?.length) {
     if (presentInput.prune_node_ids.some(id => !modelNodeMap.has(id))) {
       // The view's nodes other than the origin are the ids a prune accepts (feedback 2).
       graphEditViolations.push(unknownEdit('prune_node_ids', presentInput.prune_node_ids, resolvedNodeIds.filter(node => node !== resultGraph.originNodeId)));
@@ -577,7 +586,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   }));
   /** A fault found after the graph edits joins the call's id faults in one rejection. */
   const rejectWithCallFaults = (...found: ToolRejection[]): ToolResult => {
-    const faults = [...found, ...callFaults(presentInput, s, sess, presentResultStage, false), ...graphEditFaults()];
+    const faults = [...found, ...callFaults(presentInput, s, sess, false), ...graphEditFaults()];
     oweFailedFields(faults);
     return reject(combineToolRejections(faults));
   };
@@ -701,7 +710,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       ]);
       // The call's evidence and node-id faults join the schema faults, at the call's own pointers:
       // no fault waits for the next reply.
-      const otherFaults = [...callFaults(input, s, sess, presentResultStage, false), ...graphEditFaults()];
+      const otherFaults = [...callFaults(input, s, sess, false), ...graphEditFaults()];
       const failedEntries = nodeIdFaultEntries(otherFaults.flatMap(fault => fault.issuePaths ?? []), input as PresentResultRepairPatch);
       for (const field of faultFields(otherFaults)) owed.add(field);
       const fields = REPAIRABLE_FIELDS.filter(field => owed.has(field));
@@ -826,7 +835,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   // the view still holds is exempt, unless this call adds it back.
   const linkedIds = [...(renderInput.sections ?? []).flatMap(sec => sec.node_ids ?? []), ...(renderInput.notes ?? []).map(note => note.node_id)];
   const coveredIds = new Set([...linkedIds, ...(isAmendment ? (resultGraph.notes ?? []).map(note => note.nodeId) : [])]);
-  const addedIds = new Set(presentInput.add_node_ids ?? []);
+  const addedIds = new Set(graphEditViolations.some(({ field }) => field === 'add_node_ids') ? [] : presentInput.add_node_ids);
   const prunedIds = new Set((resultGraph.node_states ?? []).filter(state => state.action === 'prune' && !addedIds.has(state.nodeId)).map(state => state.nodeId));
   const namedIds = new Set(externalViolations.flatMap(violation => violation.entryIds ?? []));
   const bareNodeIds = linkedIds.every(id => renderedNodeIds.has(id))
@@ -864,7 +873,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const notesAtCall = atCallIndex(renderInput.notes, notesAt);
   const validation = validatePresentResult(
     { ...renderInput, ...(callSections ? { sections: callSections } : {}), ...(callNotes ? { notes: callNotes } : {}) },
-    resolvedNodeIds, assembledBadges, assembledDescription, externalViolations, presentResultStage, nodeIdState,
+    resolvedNodeIds, assembledBadges, assembledDescription, externalViolations, graphEdits, nodeIdState,
     { sections: inCallOrder(sectionAt, sectionAt), notes: inCallOrder(notesAt, notesAt) },
   );
 
@@ -880,7 +889,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           { ...presentInput, sections: atCallIndex(presentInput.sections, sectionAt) },
           paths,
           retainableSections,
-          presentResultStage === 'completed',
+          graphEdits,
           model.identifierCaseSensitive,
         )
         : null;

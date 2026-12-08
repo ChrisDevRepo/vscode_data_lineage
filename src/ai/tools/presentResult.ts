@@ -23,14 +23,6 @@ import { connectedComponents } from 'graphology-components';
 type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closing' | 'sections' | 'notes' | 'highlight_groups' | 'add_node_ids' | 'prune_node_ids';
 
 /**
- * Stage `lineage_present_result` is called from, as classified by the caller. Drives stage-aware
- * wording in {@link PRESENT_REAL_ID_ROUTE}: `synthesis` never has `lineage_search_objects` on its
- * tool policy (`toolPolicy.ts`), so a hint naming it there is a guaranteed `unknown_tool` retry;
- * only `completed` exposes it.
- */
-export type PresentResultStage = 'synthesis' | 'completed';
-
-/**
  * The state the engine records for a node id the current result graph cannot link. The dispatcher
  * already resolved every `node_ids` entry against the whole model, so exactly one member of this
  * union is a hallucination; the rest are real objects the render does not carry, and calling those
@@ -71,19 +63,15 @@ export type PresentNodeIdStateLookup = (nodeId: string) => PresentNodeIdState;
 export const ADD_NODE_IDS_REVEALS = 'reveals any object in the approved exploration scope, or a table an analysed object reads or writes';
 
 /**
- * Route back for a real id the render does not carry, per stage, limited to what the tool accepts.
+ * Route back for a real id the render does not carry where the served schema takes graph edits.
  * `notes[].node_id` is absent on purpose: it is validated against the same result-graph set, so
- * offering it repeats the rejection. `add_node_ids` is accepted in Completed Phase only; every
- * other stage is left with prose.
+ * offering it repeats the rejection.
  */
-const PRESENT_REAL_ID_ROUTE: Readonly<Record<PresentResultStage, string>> = {
-  completed: `A real id outside the result graph can be brought into the view with add_node_ids, which ${ADD_NODE_IDS_REVEALS}.`,
-  synthesis: 'The result graph is locked this stage.',
-};
+const PRESENT_REAL_ID_ROUTE = `A real id outside the result graph can be brought into the view with add_node_ids, which ${ADD_NODE_IDS_REVEALS}.`;
 
 /**
- * Unknown-node-id repair hint: the actions every calling stage accepts. The route only one stage
- * offers (`add_node_ids`) rides on {@link PRESENT_REAL_ID_ROUTE}.
+ * Unknown-node-id repair hint: the actions every calling stage accepts. The `add_node_ids` route
+ * rides on {@link PRESENT_REAL_ID_ROUTE}.
  */
 const PRESENT_NODE_ID_HINT = 'Use the accepted canonical ids with their exact catalog casing. Remove the named ids from node_ids, or state the fact in sections[].text.';
 
@@ -1167,9 +1155,8 @@ export function findUnrenderedDetailSlotIds(
  * @param externalViolations - Findings from checks needing context this function lacks (the
  *   captured evidence, the result graph), reported alongside the structural rules
  *   ({@link PresentResultViolation}).
- * @param stage - The engine-derived calling stage, keeping the unknown-node-id route
- *   caller-possible ({@link PRESENT_REAL_ID_ROUTE}). Defaults to `'completed'`, the only stage
- *   whose tool policy includes `lineage_search_objects`.
+ * @param graphEdits - The served schema takes graph edits, keeping the unknown-node-id route
+ *   caller-possible ({@link PRESENT_REAL_ID_ROUTE}).
  * @param nodeIdState - Classifies an id the result graph cannot link
  *   ({@link PresentNodeIdStateLookup}). Omitted, every offender is `not_in_model`.
  * @returns A request object, or a structured error with correction hints.
@@ -1180,7 +1167,7 @@ export function validatePresentResult(
   assembledBadges?: Array<{ node_id: string; text: string }>,
   assembledDescription?: string,
   externalViolations: readonly PresentResultViolation[] = [],
-  stage: PresentResultStage = 'completed',
+  graphEdits = true,
   nodeIdState?: PresentNodeIdStateLookup,
   entryIndexes: { readonly sections?: readonly number[]; readonly notes?: readonly number[] } = {},
 ): PresentResultRequest | PresentResultFailure {
@@ -1250,7 +1237,7 @@ export function validatePresentResult(
    * undispositioned — so only those offenders earn its route.
    */
   const addNodeIdsReveals = unlinkableNodeIds.some(id => stateOf(id) !== 'not_in_model' && stateOf(id) !== 'out_of_scope');
-  const routeServed = stage === 'completed' ? addNodeIdsReveals : !allHallucinated;
+  const routeServed = graphEdits ? addNodeIdsReveals : !allHallucinated;
   const nodeIdNoun = allHallucinated
     ? 'contains unknown IDs'
     : 'names IDs the result graph cannot link';
@@ -1271,10 +1258,10 @@ export function validatePresentResult(
   const nodeIdRejectionTail = (sitesAtThisPath: typeof unlinkable): string => {
     if (nodeIdHintNeeded) return '';
     nodeIdHintNeeded = true;
-    if (stage === 'completed' && routeServed) repairFields.add('add_node_ids');
+    if (graphEdits && routeServed) repairFields.add('add_node_ids');
     const elsewhere = unlinkable.filter(site => !sitesAtThisPath.includes(site));
     return (elsewhere.length > 0 ? ` Also unlinkable here: ${renderNodeIdStates(elsewhere)}.` : '')
-      + (routeServed ? ` ${PRESENT_REAL_ID_ROUTE[stage]}` : '');
+      + (routeServed ? ` ${graphEdits ? PRESENT_REAL_ID_ROUTE : 'The result graph is locked this stage.'}` : '');
   };
 
   for (const [sectionIndex, sec] of (input.sections ?? []).entries()) {

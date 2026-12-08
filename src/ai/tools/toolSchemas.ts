@@ -970,10 +970,6 @@ const PresentResultSectionSchema = z.object({
   label: SectionLabelSchema.describe('What the section\'s nodes share, as heading and badge (30 chars). No object names.'),
   node_ids: z.array(NodeIdSchema).describe(SECTION_NODE_IDS_DESCRIPTION),
   text: SectionBodySchema.trim().min(1, 'Section is missing text — every final section label requires one detail body').describe('Detail body for this section.'),
-}, {
-  error: (issue) => issue.code === 'unrecognized_keys'
-    ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
-    : undefined,
 }).strict();
 
 /** The held entry a list item replaces, by zero-based index; null when it names none. */
@@ -995,10 +991,6 @@ const PresentResultSectionItemSchema = z.object({
   label: PresentResultSectionSchema.shape.label,
   node_ids: z.array(NodeIdSchema).nullable().describe(`${SECTION_NODE_IDS_DESCRIPTION} null keeps held.`),
   text: SectionBodySchema.trim().describe('Section body; an empty string keeps held unless it failed.'),
-}, {
-  error: (issue) => issue.code === 'unrecognized_keys'
-    ? 'A section holds only label, node_ids and text. Below-node captions go in the top-level notes array as {node_id, caption} objects, never inside a section.'
-    : undefined,
 }).strict();
 
 const PRESENT_RESULT_SECTIONS_DESCRIPTION =
@@ -1051,15 +1043,17 @@ export const PresentResultDraftSchema = PresentResultModelSchema.extend({
   notes: PresentResultModelSchema.shape.notes.optional(),
 }).strict();
 
-/** The synthesis stage's input: a new render, with no graph edits. */
+/** A render with no graph edits: synthesis, or a column trace follow-up (its objects are fixed). */
 const PresentResultSynthesisModelSchema = PresentResultModelSchema.omit({ prune_node_ids: true, add_node_ids: true }).strict();
 
 /** The validated `present_result` call of either stage. */
 export type PresentResultCall = z.infer<typeof PresentResultModelSchema>;
 
 /** The `present_result` schema of a stage: one per stage, held draft or committed report alike. */
-export function presentResultSchemaForPhase(phase?: string): typeof PresentResultModelSchema | typeof PresentResultSynthesisModelSchema {
-  return phase === 'synthesis' ? PresentResultSynthesisModelSchema : PresentResultModelSchema;
+export function presentResultSchemaForPhase(phase?: string, columnTrace = false): typeof PresentResultModelSchema | typeof PresentResultSynthesisModelSchema {
+  return phase === 'synthesis' || columnTrace
+    ? PresentResultSynthesisModelSchema
+    : PresentResultModelSchema;
 }
 
 /** The view fields of a lineage view, as `lineage_create_graph_preview` takes them. */
