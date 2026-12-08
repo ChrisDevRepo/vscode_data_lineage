@@ -4,6 +4,7 @@ import {
   AuiConfig,
   ComposerPrimitive,
   Tools,
+  useAuiState,
   useExternalStoreRuntime,
   type AppendMessage,
   type DirectiveFormatter,
@@ -253,7 +254,19 @@ function ChatWelcome() {
   );
 }
 
-const THREAD_COMPONENTS = { ComposerExtra, Welcome: ChatWelcome };
+/**
+ * The thread's working dot (the library's, as the Thread draws it by default), except while the
+ * turn waits on the user at an open gate: the card is the last thing shown and nothing is working.
+ */
+function WorkingIndicator() {
+  const atGate = useAuiState((s) => {
+    const last = s.message.parts.at(-1);
+    return last?.type === 'tool-call' && last.toolName === GATE_TOOL && last.result === undefined;
+  });
+  return atGate ? null : <span className="animate-pulse font-sans" aria-label="Assistant is working">●</span>;
+}
+
+const THREAD_COMPONENTS = { ComposerExtra, Welcome: ChatWelcome, Indicator: WorkingIndicator };
 
 /**
  * The chat: assistant-ui's Thread over an external-store runtime. The host owns every turn; this
