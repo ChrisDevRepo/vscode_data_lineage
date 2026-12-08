@@ -572,8 +572,9 @@ function heldSection(entry: CallSection, committedKept: boolean): PresentSection
  * held `node_ids` and text its null and `""` leave. An unindexed highlight list replaces the held
  * list; unindexed sections merge by label ({@link RepairDraftStore.mergeByKey}), where null
  * `node_ids` and `""` text keep the held section's, and are taken as sent when no section is held;
- * `notes` merge by node id. The refinement ({@link presentResultHeldCheck}) has checked the
- * indexes.
+ * under a section text-leaf repair they are a full resend that replaces the held list, a failed
+ * text kept by none; `notes` merge by node id. The refinement ({@link presentResultHeldCheck})
+ * has checked the indexes.
  *
  * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
  *   decides which note ids name one note.
@@ -623,7 +624,17 @@ export function mergePresentResultRepairPatch(
       };
       // Null node ids and "" text keep the held section's under the label.
       const patched = sent.map(({ index: _index, node_ids, text, ...rest }) => ({ ...rest, ...(node_ids !== null ? { node_ids } : {}), ...(text ? { text } : {}) }));
-      updates.sections = RepairDraftStore.mergeByKey<PresentSection>(draft.sections, patched, sectionKey)
+      // A list held for its failed text leaves is a full resend's: it replaces the held list, and
+      // a failed text is not kept.
+      const leaves = authorization.sectionTextLeaves;
+      const heldList = draft.sections;
+      const heldUnder = (entry: Partial<PresentSection>): Partial<PresentSection> => {
+        const at = heldList.findIndex(section => sectionKey(section) === sectionKey(entry));
+        return at < 0 ? {} : { ...heldList[at], ...(leaves?.some(leaf => leaf.index === at && leaf.fields.includes('text')) ? { text: '' } : {}) };
+      };
+      updates.sections = (leaves
+        ? patched.map(entry => ({ ...heldUnder(entry), ...entry }) as PresentSection)
+        : RepairDraftStore.mergeByKey<PresentSection>(heldList, patched, sectionKey))
         .map(section => ({ ...section, node_ids: section.node_ids ?? [] }))
         .sort((a, b) => rank(a) - rank(b));
       continue;
