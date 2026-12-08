@@ -33,7 +33,7 @@ export function gateRound(gate: readonly GateRoundPolicy[] | undefined, index: n
  * Evaluates one `approve.expect` assertion (`field~substring`, `field=count`, `!` negates) against
  * the pending proposal.
  */
-function evaluateGateExpectation(expr: string, session: Pick<AiSession, 'pendingExploration'>): boolean {
+export function evaluateGateExpectation(expr: string, session: Pick<AiSession, 'pendingExploration'>): boolean {
   const proposal = session.pendingExploration;
   if (!proposal) return false;
   const negated = expr.startsWith('!');
