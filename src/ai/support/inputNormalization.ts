@@ -88,6 +88,45 @@ export function normalizePresentResultNodeIds<T extends PresentResultNodeIds>(
   return { input: { ...input, ...present }, normalizations };
 }
 
+/** A run of backticks that opens or closes a code fence. */
+const FENCE_MARKER = /`{3,}/g;
+
+/**
+ * `text` with a closing marker line appended when it holds an odd number of fence markers: the last
+ * marker is then the unclosed opener, and the closing line repeats its run length (a longer opener
+ * is closed only by a marker at least as long).
+ */
+function closedFence(text: string): string {
+  const markers = text.match(FENCE_MARKER) ?? [];
+  return markers.length % 2 === 1 ? `${text}${text.endsWith('\n') ? '' : '\n'}${markers[markers.length - 1]}` : text;
+}
+
+/**
+ * The one normalization of an unclosed final code fence in the authored texts of a `present_result`
+ * call (`title`, `intro`, `closing`, `sections[].text`), before validation: the text gains one
+ * closing marker line and is otherwise unchanged, so the model owes no repair and loses no
+ * paragraph. A fence the closing marker does not make well formed (another language opener inside
+ * an SQL block) stays for the evidence check to reject. `input` is never mutated.
+ *
+ * @returns The input (the same object when nothing was closed) and the dot-paths of the texts
+ *   closed.
+ */
+export function closeUnclosedFences<T>(input: T): { readonly input: T; readonly closed: string[] } {
+  if (!isRecord(input)) return { input, closed: [] };
+  const closed: string[] = [];
+  const close = (value: unknown, path: string): unknown => {
+    if (typeof value !== 'string') return value;
+    const text = closedFence(value);
+    if (text !== value) closed.push(path);
+    return text;
+  };
+  const fields = Object.fromEntries((['title', 'intro', 'closing'] as const).flatMap(key => (key in input ? [[key, close(input[key], key)]] : [])));
+  const sections = Array.isArray(input.sections)
+    ? input.sections.map((section: unknown, at) => (isRecord(section) && 'text' in section ? { ...section, text: close(section.text, `sections.${at}.text`) } : section))
+    : input.sections;
+  return closed.length === 0 ? { input, closed } : { input: { ...input, ...fields, ...('sections' in input ? { sections } : {}) } as T, closed };
+}
+
 /**
  * One pre-parse boundary normalization for `submit_findings` payloads before strict BB/CT Zod
  * validation:

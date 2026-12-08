@@ -40,7 +40,7 @@ import {
 import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, PresentResultDraftSchema, type PresentResultRepairField } from '../../tools/toolSchemas';
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
-import { normalizePresentResultNodeIds, resolveModelNodeId } from '../../support/inputNormalization';
+import { closeUnclosedFences, normalizePresentResultNodeIds, resolveModelNodeId } from '../../support/inputNormalization';
 import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { isRecord } from '../../../utils/isRecord';
@@ -358,6 +358,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const rawInput = input;
   sess.beginPresentResultAttempt();
   const model = s.requireModel();
+  const fenced = closeUnclosedFences(input);
+  input = fenced.input;
+  for (const path of fenced.closed) s.logger.debug(`[Normalize] tool=present_result field=${path} closed an unclosed code fence`);
 
   const reject = (rejection: ToolRejection): ToolResult => {
     return s.logAndReturn('lineage_present_result', rejection, rawInput);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coerceStringifiedArguments } from '../../../src/ai/support/inputNormalization';
+import { closeUnclosedFences, coerceStringifiedArguments } from '../../../src/ai/support/inputNormalization';
 
 /**
  * Pins the schema-driven JSON-string decode at the model boundary: a string is decoded only where
@@ -67,5 +67,36 @@ describe('coerceStringifiedArguments', () => {
     const result = coerceStringifiedArguments(input, schema);
     expect(result.value).toBe(input);
     expect(result.paths).toEqual([]);
+  });
+});
+
+/**
+ * Pins the boundary close of an unclosed final code fence in the authored texts of a
+ * `present_result` call: one closing marker line, the text otherwise unchanged, input unmutated.
+ */
+describe('closeUnclosedFences', () => {
+  it.each([
+    ['a section text', { sections: [{ label: 'A', text: 'Code:\n```sql\nSELECT 1' }] }, { sections: [{ label: 'A', text: 'Code:\n```sql\nSELECT 1\n```' }] }, ['sections.0.text']],
+    ['a text ending in a line break', { closing: 'Tail\n```sql\nSELECT 1\n' }, { closing: 'Tail\n```sql\nSELECT 1\n```' }, ['closing']],
+    ['an opener of another language', { intro: '```python\nx' }, { intro: '```python\nx\n```' }, ['intro']],
+    ['a longer opener, closed by a marker of its length', { title: '````sql\nSELECT 1' }, { title: '````sql\nSELECT 1\n````' }, ['title']],
+    ['a fence after a closed one', { closing: '```\ny\n```\n```sql\nz' }, { closing: '```\ny\n```\n```sql\nz\n```' }, ['closing']],
+  ])('closes %s', (_name, input, expected, closed) => {
+    const original = structuredClone(input);
+    const result = closeUnclosedFences(input);
+    expect(result.input).toEqual(expected);
+    expect(result.closed).toEqual(closed);
+    expect(input).toEqual(original);
+  });
+
+  it.each([
+    ['closed fences', { sections: [{ text: '```sql\nSELECT 1\n```\nDone.' }, { text: '```sql S1\n```' }] }],
+    ['no fence', { title: 'T', sections: [{ text: 'Plain.' }] }],
+    ['a non-string text', { intro: 7, sections: 'x' }],
+    ['a non-object input', 'text'],
+  ])('returns the same input for %s', (_name, input) => {
+    const result = closeUnclosedFences(input);
+    expect(result.input).toBe(input);
+    expect(result.closed).toEqual([]);
   });
 });
