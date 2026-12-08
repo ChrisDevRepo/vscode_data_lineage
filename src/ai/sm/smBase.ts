@@ -609,6 +609,22 @@ export class NavigationEngine {
   }
 
   /**
+   * Why a prune of `id` cannot apply (spec 06:10): the origin, an object outside the scope or
+   * past an exact border, a visited node or the carrier contracted into the focus, an analyzed
+   * node. A removed or queued target is a notice of the action policy.
+   */
+  private inapplicablePruneVariant(id: string, focusId: string): 'origin' | 'out_of_scope' | 'visited' | 'analyzed' | undefined {
+    if (id === this.originNodeId) return 'origin';
+    const node = this.nodeMap.get(id);
+    if (!node) return undefined;
+    const { border, depthBreach } = this.admitsRoute(id, node, focusId);
+    if (border.kind === 'excluded' || border.kind === 'out_of_direction' || depthBreach !== null) return 'out_of_scope';
+    if (this.removedSet.has(id)) return undefined;
+    if (this.visited.has(id) || this.isCarrierInto(id, focusId)) return 'visited';
+    return this.memory.notedNodeIds.includes(id) ? 'analyzed' : undefined;
+  }
+
+  /**
    * Shared column_flow, prune_neighbors and questions route/conflict check against the current
    * focus. Used by both `submitFindings` and the schema-failed rejection path so conflicts never
    * pass into the held draft.
@@ -665,6 +681,10 @@ export class NavigationEngine {
       if (!target.resolved || target.resolved === focusId || !columnEndpoints.has(target.resolved)) continue;
       invalidRoutes.push(routeFault({ kind: 'prune_column_conflict', id: target.resolved, path: target.path }));
     }
+    for (const target of pruneTargets) {
+      const variant = target.resolved ? this.inapplicablePruneVariant(target.resolved, focusId) : undefined;
+      if (variant) invalidRoutes.push(routeFault({ kind: 'prune_inapplicable', id: target.resolved!, path: target.path, variant, accepts: prunable }));
+    }
 
     const routeRequests: ValidatedHop['routeRequests'] = [];
     const requested = new Set<string>();
@@ -715,7 +735,7 @@ export class NavigationEngine {
       routeRequests.push({ nodeId: nid, question: q.question ?? '', ...(callerContext ? { callerContext } : {}) });
     }
 
-    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, prunable, focusNeighborIds, columnEndpoints, routeRequests, requested };
+    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, focusNeighborIds, columnEndpoints, routeRequests, requested };
   }
 
   /**
@@ -2361,7 +2381,6 @@ export class NavigationEngine {
         entrySides,
         pruneTargets,
         pruneNeighborIds,
-        prunable,
         focusNeighborIds,
         columnEndpoints,
         routeRequests,
@@ -2473,29 +2492,12 @@ export class NavigationEngine {
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
       }
-      const outOfScopePruneIds = new Set<string>();
-      for (const target of pruneTargets) {
-        if (!target.resolved || target.resolved === this.originNodeId) continue;
-        const targetNode = this.nodeMap.get(target.resolved);
-        if (!targetNode) continue;
-        const { border, depthBreach } = this.admitsRoute(target.resolved, targetNode, focusId);
-        if (border.kind === 'excluded' || border.kind === 'out_of_direction'
-          || depthBreach !== null) {
-          outOfScopePruneIds.add(target.resolved);
-          invalidRoutes.push(routeFault({ kind: 'prune_inapplicable', id: target.resolved, path: target.path, variant: 'out_of_scope', accepts: prunable }));
-        }
-      }
+      // An inapplicable prune is already a fault of validateHopRoutes; the policy sorts the rest.
+      const inapplicable = new Set(invalidRoutes.flatMap(route => (route.kind === 'prune_inapplicable' ? [route.id] : [])));
       const actionPolicy = evaluateCurrentHopActionPolicy({
-        originId: this.originNodeId!,
-        pruneTargets: pruneTargets.filter(t => !t.resolved || !outOfScopePruneIds.has(t.resolved)),
-        visitedIds: new Set([
-          ...this.visited,
-          ...pruneTargets.flatMap(t => t.resolved && this.isCarrierInto(t.resolved, focusId) ? [t.resolved] : []),
-        ]),
+        pruneTargets: pruneTargets.filter(t => !t.resolved || !inapplicable.has(t.resolved)),
         removedIds: this.removedSet,
-        notedIds: new Set(this.memory.notedNodeIds),
         agendaIds: new Set(this._agenda.entries.map(entry => entry.nodeId)),
-        prunableIds: prunable,
       });
 
       for (const req of routeRequests) {
@@ -2581,7 +2583,7 @@ export class NavigationEngine {
         }
       }
 
-      const fatalRoutes = [...invalidRoutes, ...actionPolicy.routes].filter(isFatalRoute);
+      const fatalRoutes = invalidRoutes.filter(isFatalRoute);
       if (fatalRoutes.length > 0) {
         const routeRejection = buildRouteValidationRejection(fatalRoutes);
         this.lastRoutedRejected = fatalRoutes.length;
@@ -2589,7 +2591,7 @@ export class NavigationEngine {
       }
       if (sectionFaults.length > 0) return heldRejection(sectionFaults);
 
-      const notices = [...actionPolicy.routes, ...invalidRoutes].filter(r => !isFatalRoute(r));
+      const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => !isFatalRoute(r))];
       for (const notice of notices) {
         this.memory.recordRejection(notice.id, notice.reason, this.hopCount);
         this.log('debug', `[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind}`);
