@@ -325,8 +325,7 @@ function renderFlowFactsFragment(facts: NodeFlowFacts | undefined): string {
  * `node_states` entry is their only trace, so without grounded facts the model drops them from
  * sections/highlights/notes.
  *
- * Facts only, from {@link SmResult.edges}, `fullNodes` (type) and `node_states` (action; a kept end
- * node, which no hop read, is `kept, not analyzed`);
+ * Facts only, from {@link SmResult.edges}, `fullNodes` (type) and `node_states` (action);
  * `fullNodes` already excludes pruned nodes. A CT dependency carrying no traced value is kept and
  * unslotted, so it appears here too. A qualifying node with no `node_states` entry was never
  * dispositioned (scope reachability alone put it in the render), so it lists under its own heading
@@ -350,7 +349,7 @@ function buildPassthroughFlowFacts(result: SmResult, identifierCaseSensitive = f
 
   const renderLine = (n: { id: string; type: string }): string => {
     const state = stateById.get(n.id);
-    const descriptor = [n.type, state?.reason === 'kept_end_node' ? 'kept, not analyzed' : state?.action].filter(Boolean).join(', ');
+    const descriptor = [n.type, state?.action].filter(Boolean).join(', ');
     const prefix = descriptor ? ` — ${descriptor}` : '';
     return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id))}`;
   };

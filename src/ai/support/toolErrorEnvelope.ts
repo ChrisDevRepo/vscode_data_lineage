@@ -59,7 +59,7 @@ type RegistryCode = (typeof REJECTION_CODES)[keyof typeof REJECTION_CODES];
 const SCHEMA_CODES = ['type', 'json_text', 'unknown_key', 'never', 'missing', 'enum', 'size', 'invalid', 'control_character'] as const;
 type SchemaIssueCode = (typeof SCHEMA_CODES)[number];
 /** Route checks with a fault row of their own; their rejection keeps the shared registry code. */
-type RouteIssueCode = 'prune_question_conflict' | 'question_closed' | 'prune_column_conflict' | 'bad_return_target' | 'bad_caller_context' | 'question_not_neighbor' | 'prune_absent';
+type RouteIssueCode = 'prune_question_conflict' | 'question_closed' | 'prune_column_conflict' | 'bad_return_target' | 'bad_caller_context' | 'question_not_neighbor' | 'prune_absent' | 'neighbor_unaddressed';
 /** Schema refinements with a fault row of their own (`params.code`); their rejection keeps the schema fault's code. */
 type RefinementIssueCode = 'repeated_node_id';
 
@@ -361,6 +361,11 @@ export const ISSUES = {
     label: 'also named in /column_flow; the same submission cannot map and prune it',
     correction: 'A neighbor takes one action: map it in /column_flow or prune it in /prune_neighbors.',
     text: 'also named in /column_flow; the same submission cannot map and prune it, and a neighbor used only indirectly is kept with its indirect columns.',
+  },
+  neighbor_unaddressed: {
+    ...ROUTE_FAULT,
+    label: 'neither mapped in /column_flow nor named in /prune_neighbors',
+    correction: 'A neighbor takes one action: map a direct or indirect column to or from it in /column_flow, or prune it in /prune_neighbors.',
   },
   bad_return_target: {
     ...ROUTE_FAULT,
