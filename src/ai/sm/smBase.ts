@@ -244,7 +244,8 @@ export class NavigationEngine {
    * from `prune_neighbors`, `'keep'` from a route, question or CT `column_flow` reference). One
    * ballot per sender, keyed by its focus id, so a sender's later vote replaces its earlier one.
    * {@link tryResolvePrunes} removes the node only when every live sender has finished and all
-   * ballots read `'prune'`, or when the agenda empties. Checkpoints keep accepted ballots.
+   * ballots read `'prune'`, or when the agenda empties. A settled keep stays, so a later sender's
+   * prune is outvoted; a settled prune is final. Checkpoints keep accepted ballots.
    */
   private pruneBallots = new Map<string, Map<string, 'prune' | 'keep'>>();
   /**
@@ -1651,11 +1652,11 @@ export class NavigationEngine {
     return { rules: rules.filter(rule => rule.count > 0), named };
   }
 
-  /** Applies the shared graph removal policy with this session's scope, anchors and legs. */
+  /** Applies the shared graph removal policy with this session's scope, visited nodes and legs. */
   private removalSupport(removedBefore: ReadonlySet<string>, removedAfter: ReadonlySet<string>): RemovalAnalysis {
     return analyzeRemoval(this.graph, {
       originId: this.originNodeId ?? '', scope: this.scopeNodeIds, removedBefore, removedAfter,
-      visited: new Set([...this.visited, ...(this.tracer?.committedNodeIds() ?? [])]), currentNodeId: this.currentFocusNodeId ?? undefined, sides: this.allowedNoteSides(),
+      visited: this.visited, currentNodeId: this.currentFocusNodeId ?? undefined, sides: this.allowedNoteSides(),
     });
   }
 
@@ -2052,9 +2053,6 @@ export class NavigationEngine {
 
     if (!entry) {
       this.resolvePendingPrunes(true);
-      // A prune refused at run end routes its object: the hop it enqueued is dispatched before the
-      // run completes.
-      if (this._agenda.length > 0) return this.getHopContext();
       this._status = 'complete';
       this._totalNodes = this.hopCount;
       return { done: true };
@@ -2364,7 +2362,6 @@ export class NavigationEngine {
       const actionPolicy = evaluateCurrentHopActionPolicy({
         pruneTargets: pruneTargets.filter(t => !t.resolved || !inapplicable.has(t.resolved)),
         removedIds: this.removedSet,
-        agendaIds: new Set(this._agenda.entries.map(entry => entry.nodeId)),
       });
 
       for (const req of routeRequests) {
@@ -2475,6 +2472,12 @@ export class NavigationEngine {
     return this.directedDepthsFor(nodeId)?.downstream !== undefined;
   }
 
+  /** Takes a removed node out of the agenda and completes its tasks: a removed node gets no hop. */
+  private dropQueued(nodeId: string): void {
+    const queued = this._agenda.remove(nodeId);
+    if (queued) this.completeTasks(queued.taskIds);
+  }
+
   /**
    * Removes the open nodes the latest removals left without a directed path to the origin; a
    * surviving directed origin route on an approved leg protects a join. The shared graph policy
@@ -2487,8 +2490,7 @@ export class NavigationEngine {
     for (const id of dropped) {
       this.removedSet.add(id);
       this.pruneBallots.delete(id);
-      const queued = this._agenda.remove(id);
-      if (queued) this.completeTasks(queued.taskIds);
+      this.dropQueued(id);
       this.markNodeState(id, 'prune', 'engine', 'bb_prune_neighbor', { viaNodeId: cutNodeId, atHop: this.hopCount });
       const node = this.nodeMap.get(id);
       if (node && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(id)) {
@@ -2857,9 +2859,9 @@ export class NavigationEngine {
   /**
    * Removes every node of `nodeIds` whose live senders have finished and whose ballots all read
    * `'prune'` ({@link castBallot}), as ONE removal proposal so the removed set depends on the set
-   * of resolved prunes, never their order. `cutUnreachable` runs here, not at vote time. A node
-   * whose removal alone would disconnect visited analysis is retained; the rest are analysed
-   * together by {@link removalSupport}.
+   * of resolved prunes, never their order. A settled prune is final: the node is removed whatever
+   * it supports, and `cutUnreachable` drops the open nodes that lose their path with it, here and
+   * not at vote time ({@link removalSupport}).
    *
    * @param runEnded - The agenda is empty, so no remaining sender can be dispatched; the vote
    *   resolves on the ballots cast and unheard senders are logged.
@@ -2880,36 +2882,24 @@ export class NavigationEngine {
       }
       const voters = Array.from(ballots.keys());
       const pruneVoters = voters.filter(id => ballots.get(id) === 'prune');
-      this.pruneBallots.delete(nodeId);
       if (pruneVoters.length < voters.length) {
+        // A keep is final: its ballots stay and a later prune loses; only the losing prunes settle.
         if (pruneVoters.length > 0) {
+          for (const id of pruneVoters) ballots.delete(id);
           this.log('debug', `[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
           this.memory.recordRejection(nodeId, routeText({ kind: 'prune_kept' }), this.hopCount);
         }
         continue;
       }
+      this.pruneBallots.delete(nodeId);
       ready.push({ nodeId, voters });
     }
-    const retain = (nodeId: string, analysis: RemovalAnalysis): void => {
-      this.memory.recordRejection(nodeId, routeText({ kind: 'prune_refused', variant: analysis.rejection ?? 'support', facts: { visited: analysis.disconnectedVisited.join(', ') } }), this.hopCount);
-      this.log('debug', `[Prune] reject id=${nodeId} reason=${analysis.rejection ?? 'visited_support'} count=${analysis.disconnectedVisited.length}`);
-      // Route a refused prune like any other kept neighbour, with no column carry.
-      this.enqueueHop(nodeId, this.memory.getUserQuestion() ?? '', 0, 2, { carry: { kind: 'carry', columns: [] } });
-    };
-    const batch = ready.filter(({ nodeId }) => {
-      const alone = this.removalSupport(this.removedSet, new Set([...this.removedSet, nodeId]));
-      if (alone.rejection || alone.disconnectedVisited.length) { retain(nodeId, alone); return false; }
-      return true;
-    });
-    if (batch.length === 0) return;
-    const removal = this.removalSupport(this.removedSet, new Set([...this.removedSet, ...batch.map(b => b.nodeId)]));
-    if (removal.rejection || removal.disconnectedVisited.length) {
-      for (const { nodeId } of batch) retain(nodeId, removal);
-      return;
-    }
-    const first = [...batch].sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1))[0];
-    for (const { nodeId, voters } of batch) {
+    if (ready.length === 0) return;
+    const removal = this.removalSupport(this.removedSet, new Set([...this.removedSet, ...ready.map(r => r.nodeId)]));
+    const first = [...ready].sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1))[0];
+    for (const { nodeId, voters } of ready) {
       this.removedSet.add(nodeId);
+      this.dropQueued(nodeId);
       this.markNodeState(nodeId, 'prune', 'ai', 'bb_prune_neighbor', { viaNodeId: voters.at(-1) ?? nodeId, atHop: this.hopCount });
       if (!this.visited.has(nodeId) && SCRIPT_TYPES.has(this.nodeMap.get(nodeId)!.type) && this.scopeNodeIds.has(nodeId)) {
         this._totalNodes--;

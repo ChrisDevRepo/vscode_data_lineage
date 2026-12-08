@@ -728,17 +728,6 @@ export const NOTICES = {
     },
   },
   prune_noop_removed: { text: 'already pruned on an earlier hop.' },
-  prune_noop_queued: { text: 'queued for its own hop.' },
-  /** A prune the removal analysis refuses, per refusal; `support`: the cut disconnects visits. */
-  prune_refused: {
-    texts: {
-      origin: 'not removed — the origin is never pruned.',
-      'invalid-scope': 'not removed — it is outside the approved scope, so there is nothing to prune.',
-      'unknown-node': 'not removed — it is not in the loaded model, so there is nothing to prune.',
-      visited: 'not removed — it was already visited on an earlier hop and is retained.',
-      support: (_p, f) => `retained because removing it would disconnect previously visited analysis or saved column endpoints: ${f.visited}.`,
-    },
-  },
   /** A prune vote another sender's kept route outvotes. */
   prune_kept: { text: "prune_neighbors could not remove it — another sender's route still keeps it in the answer." },
 } as const satisfies Record<string, RowTexts>;

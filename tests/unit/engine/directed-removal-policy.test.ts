@@ -24,7 +24,6 @@ describe('shared directed removal policy', () => {
     const result = removal(chain, { visited: new Set(['A', 'B', 'C']) });
     expect(result.rejection).toBeUndefined();
     expect(result.cutIds).toEqual(['D']);
-    expect(result.disconnectedVisited).toEqual([]);
   });
 
   it('stops before a real shared join reached through a surviving arm', () => {
@@ -51,10 +50,10 @@ describe('shared directed removal policy', () => {
     expect(result.cutIds).toEqual(['D']);
   });
 
-  it('stops before visited B and reports its disconnected committed analysis for rejection', () => {
+  it('never cuts visited B although it loses its path: the removal is not refused', () => {
     const result = removal([['A', 'C'], ['C', 'B'], ['B', 'D']]);
-    expect(result.disconnectedVisited).toEqual(['B']);
-    expect(result.cutIds).toEqual([]);
+    expect(result.rejection).toBeUndefined();
+    expect(result.cutIds).toEqual(['D']);
   });
 
   it('refuses removal of a visited node other than the current node', () => {
