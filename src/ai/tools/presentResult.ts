@@ -391,9 +391,16 @@ export function presentResultHeldCheck(
   return z.superRefine<unknown>((call, ctx) => {
     if (!isRecord(call)) return;
     for (const field of ['name', 'summary'] as const) {
-      if (typeof call[field] === 'string' && !call[field].trim() && !held?.[field] && !committedView?.[field]) ctx.addIssue(rowIssue('missing', 'empty', [field]));
+      const keptValue = held?.[field] || committedView?.[field];
+      if (typeof call[field] === 'string' && !call[field].trim() && !keptValue) {
+        ctx.addIssue(rowIssue('missing', 'empty', [field]));
+      }
     }
-    const kept = { highlight_groups: (held?.highlight_groups?.length ?? 0) > 0 || (committedView?.highlight_groups?.length ?? 0) > 0, sections: (held?.sections?.length ?? 0) > 0 || (committed?.length ?? 0) > 0 };
+    const kept = {
+      highlight_groups: (held?.highlight_groups?.length ?? 0) > 0
+        || (committedView?.highlight_groups?.length ?? 0) > 0,
+      sections: (held?.sections?.length ?? 0) > 0 || (committed?.length ?? 0) > 0,
+    };
     for (const field of ['highlight_groups', 'sections'] as const) {
       const list = call[field];
       if (!Array.isArray(list)) continue;
@@ -426,13 +433,21 @@ export function presentResultHeldCheck(
  * The view fields the committed presentation retains: what a completed-stage call keeps when it
  * sends their empty form (`""` name or summary, `[]` highlight groups).
  */
-export function committedViewFields(artifact: PresentationArtifact | null): Partial<PresentResultInput> {
+export function committedViewFields(
+  artifact: PresentationArtifact | null,
+): Partial<PresentResultInput> {
   if (!artifact) return {};
   const { summary, highlightGroups } = artifact.aiMetadata;
   return {
     ...(artifact.name ? { name: artifact.name } : {}),
     ...(summary ? { summary } : {}),
-    ...(highlightGroups.length > 0 ? { highlight_groups: highlightGroups.map(group => ({ label: group.label, color: group.color, node_ids: [...group.nodeIds] })) } : {}),
+    ...(highlightGroups.length > 0
+      ? {
+        highlight_groups: highlightGroups.map(group => (
+          { label: group.label, color: group.color, node_ids: [...group.nodeIds] }
+        )),
+      }
+      : {}),
   };
 }
 

@@ -368,9 +368,16 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     sectionTextLeaves: heldAuthorization?.sectionTextLeaves,
   });
   // A completed-stage call keeps the committed name, summary and highlight groups, as sections.
-  const committedView = presentResultStage === 'completed' ? committedViewFields(sess.presentationArtifact) : {};
+  const committedView = presentResultStage === 'completed'
+    ? committedViewFields(sess.presentationArtifact)
+    : {};
   const schema = presentResultSchemaForPhase(presentResultStage);
-  const parsed = schema.check(presentResultHeldCheck(sess.presentResultRepairDraft.get(), heldAuthorization, retainableSections, committedView)).safeParse(input);
+  const parsed = schema.check(presentResultHeldCheck(
+    sess.presentResultRepairDraft.get(),
+    heldAuthorization,
+    retainableSections,
+    committedView,
+  )).safeParse(input);
   if (!parsed.success) {
     const schemaFault = rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidInput, input, schema });
     // A textless new label is a fault of the call as much as the schema's: one rejection names
@@ -460,9 +467,15 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         }],
       }), ...others]));
     }
-    presentInput = mergePresentResultRepairPatch({ ...committedView, ...held }, patch, authorization, model.identifierCaseSensitive, retainableSections !== null);
+    presentInput = mergePresentResultRepairPatch(
+      { ...committedView, ...held }, patch, authorization,
+      model.identifierCaseSensitive, retainableSections !== null,
+    );
   } else {
-    presentInput = mergePresentResultRepairPatch(committedView, input as PresentResultRepairPatch, { fields: [] }, model.identifierCaseSensitive, retainableSections !== null);
+    presentInput = mergePresentResultRepairPatch(
+      committedView, input as PresentResultRepairPatch, { fields: [] },
+      model.identifierCaseSensitive, retainableSections !== null,
+    );
   }
   // A failed graph edit is not applied; its fault joins the validation's, so one rejection names
   // every fault.
