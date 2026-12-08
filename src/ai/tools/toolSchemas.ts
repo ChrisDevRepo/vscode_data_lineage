@@ -976,7 +976,7 @@ function notesList<T extends z.ZodType<{ node_id: string; caption: string }>>(it
 /** Schema for a visual highlight group, grouping nodes by a shared role or status. */
 const HighlightGroupSchema = z.object({
   label: z.string().trim().min(1, 'Group label is required').max(PRESENT_RESULT_HIGHLIGHT_LABEL_MAX, overLength(PRESENT_RESULT_HIGHLIGHT_LABEL_MAX)).describe('Short legend label for the shared role or status.'),
-  color: HighlightSchemeSchema.describe('Role or status. `source`: the deepest origins feeding the answer. `target`: where the data lands, the queried object in an upstream trace. `transform`: nodes that create or change values. `good` / `warn` / `fail`: diagnostic status. One scheme per result.'),
+  color: HighlightSchemeSchema.describe('Role or status. `source`: the deepest origins feeding the answer. `target`: where the data lands, the queried object in an upstream trace. `transform`: nodes that create or change values. `good` / `warn` / `fail`: diagnostic status.'),
   node_ids: z.array(NodeIdSchema).describe('Node IDs sharing this role or status.'),
 }).strict();
 
