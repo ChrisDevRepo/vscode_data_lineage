@@ -13,6 +13,7 @@
 ### Changed
 - Column traces show join and filter columns as indirect sources.
 - AI follow-ups that name a border table bring in its next-level objects.
+- AI runs saved by an older build show no run memory.
 
 ### Fixed
 - Database connect waits for an idle Azure SQL database to resume.

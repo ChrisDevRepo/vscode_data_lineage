@@ -468,7 +468,7 @@ export const ISSUES = {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
       disconnected: { reason: 'is disconnected from the tracked columns of this hop.', hint: ATTACH_LINKS },
-      delete_target: { reason: 'A DELETE never produces direct lineage.', hint: 'Send each source as an indirect link: transforms filter or combine.' },
+      delete_target: { reason: 'A DELETE never produces direct lineage.', hint: "A DELETE's sources are the columns its condition reads, each with transforms filter or combine.", step: 'Replace each source of this entry with a column the DELETE condition reads.' },
     },
   },
   [REJECTION_CODES.contributorColNotOnSource]: {

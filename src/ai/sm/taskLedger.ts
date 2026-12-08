@@ -1,5 +1,5 @@
 import { normalizeColName, schemaKey } from '../../utils/sql';
-import type { InvestigationTask, PendingLead } from './navigationSnapshotSchema';
+import type { InvestigationTask } from './navigationSnapshotSchema';
 import type { ScalarReturnTarget } from './smTypes';
 
 /**
@@ -17,8 +17,6 @@ export type InvestigationTaskInput = {
   /** Task this one was split from, so a resolved child rolls up to its parent. */
   parentTaskId?: string;
   traversalSide?: InvestigationTask['traversalSide'];
-  /** Initial status; defaults to pending. */
-  status?: InvestigationTask['status'];
   /** Hop at which the task was raised. */
   createdHop: number;
   /** Hop at which the task was closed, when it is opened already resolved. */
@@ -36,21 +34,17 @@ function normalizeText(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-function leadIdentity(input: Pick<PendingLead, 'taskId' | 'nodeId' | 'fromNodeId' | 'reason'>, caseSensitive = false): string {
-  return JSON.stringify([input.taskId, schemaKey(input.nodeId, caseSensitive), schemaKey(input.fromNodeId, caseSensitive), input.reason]);
-}
-
-function stableId(prefix: 'task' | 'lead', identity: string): string {
+function stableId(identity: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < identity.length; i++) {
     hash ^= identity.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
-  return `${prefix}_${(hash >>> 0).toString(36)}`;
+  return `task_${(hash >>> 0).toString(36)}`;
 }
 
 /**
- * Engine-owned registry for investigation questions and post-run leads. Task identity is the exact
+ * Engine-owned registry for investigation questions. Task identity is the exact
  * normalized tuple, not a node-only or substring match, so two questions about the same node stay
  * distinct and retries are idempotent.
  */
@@ -63,8 +57,6 @@ export class TaskLedger {
   }
   private readonly tasks = new Map<string, InvestigationTask>();
   private readonly taskIdsByIdentity = new Map<string, string>();
-  private readonly leads = new Map<string, PendingLead>();
-  private readonly leadIdsByIdentity = new Map<string, string>();
 
   /** Returns immutable copies in insertion order. */
   public get investigationTasks(): ReadonlyArray<InvestigationTask> {
@@ -73,43 +65,10 @@ export class TaskLedger {
       : { ...task, ...(task.callerContext ? { callerContext: { ...task.callerContext } } : {}) });
   }
 
-  /** Returns immutable copies in insertion order. */
-  public get pendingLeads(): ReadonlyArray<PendingLead> {
-    return Array.from(this.leads.values(), lead => ({ ...lead }));
-  }
-
-  /** Clears all tasks and leads after a validated exploration re-initialization. */
+  /** Clears all tasks after a validated exploration re-initialization. */
   public clear(): void {
     this.tasks.clear();
     this.taskIdsByIdentity.clear();
-    this.leads.clear();
-    this.leadIdsByIdentity.clear();
-  }
-
-  /**
-   * Shared identity-keyed upsert for {@link ensureTask} and {@link ensureLead}: id lookup,
-   * `stableId` derivation and collision guard are identical; only the identity-hit and fresh-insert
-   * behavior (`onHit` / `buildRecord`) differs per caller.
-   */
-  private upsertByIdentity<T extends { id: string }>(
-    store: Map<string, T>,
-    idsByIdentity: Map<string, string>,
-    identity: string,
-    prefix: 'task' | 'lead',
-    collisionLabel: string,
-    onHit: (existing: T) => T,
-    buildRecord: (id: string) => T,
-  ): T {
-    const existingId = idsByIdentity.get(identity);
-    if (existingId) return onHit(store.get(existingId)!);
-
-    const id = stableId(prefix, identity);
-    const collision = store.get(id);
-    if (collision) throw new Error(`${collisionLabel} id collision: ${id}`);
-    const record = buildRecord(id);
-    store.set(id, record);
-    idsByIdentity.set(identity, id);
-    return record;
   }
 
   /** Creates or returns the task with the same normalized identity tuple. */
@@ -142,23 +101,23 @@ export class TaskLedger {
         : []),
       ...(input.callerContext ? [[input.callerContext.node, input.callerContext.col, input.callerContext.callerTaskId, input.callerContext.ddlHash]] : []),
     ]);
-    return this.upsertByIdentity(
-      this.tasks,
-      this.taskIdsByIdentity,
-      identity,
-      'task',
-      'Investigation task',
-      existing => existing,
-      id => ({
-        ...input,
-        ...(input.callerContext ? { callerContext: { ...input.callerContext } } : {}),
-        ...(input.kind === 'column_lineage' && input.returnTargets ? { returnTargets: input.returnTargets.map(target => ({ ...target })) } : {}),
-        ...(input.kind === 'column_lineage' && input.sourceRefs ? { sourceRefs: input.sourceRefs.map(ref => ({ ...ref })) } : {}),
-        id,
-        status: input.status ?? 'pending',
-        ...(canonicalColumns ? { activeColumns: canonicalColumns as [string, ...string[]] } : {}),
-      } as InvestigationTask),
-    );
+    const existingId = this.taskIdsByIdentity.get(identity);
+    if (existingId) return this.tasks.get(existingId)!;
+
+    const id = stableId(identity);
+    if (this.tasks.has(id)) throw new Error(`Investigation task id collision: ${id}`);
+    const task = {
+      ...input,
+      ...(input.callerContext ? { callerContext: { ...input.callerContext } } : {}),
+      ...(input.kind === 'column_lineage' && input.returnTargets ? { returnTargets: input.returnTargets.map(target => ({ ...target })) } : {}),
+      ...(input.kind === 'column_lineage' && input.sourceRefs ? { sourceRefs: input.sourceRefs.map(ref => ({ ...ref })) } : {}),
+      id,
+      status: 'pending',
+      ...(canonicalColumns ? { activeColumns: canonicalColumns as [string, ...string[]] } : {}),
+    } as InvestigationTask;
+    this.tasks.set(id, task);
+    this.taskIdsByIdentity.set(identity, id);
+    return task;
   }
 
   public getTask(taskId: string): InvestigationTask | undefined {
@@ -173,52 +132,5 @@ export class TaskLedger {
     if (status === 'resolved' && hop !== undefined) task.resolvedHop = hop;
     else if (status !== 'resolved') delete task.resolvedHop;
     return true;
-  }
-
-  /** Creates or updates the lead for a deferred task and boundary. */
-  public ensureLead(input: Omit<PendingLead, 'id' | 'status'> & { status?: PendingLead['status'] }): PendingLead {
-    const identity = leadIdentity(input, this.identifierCaseSensitive);
-    return this.upsertByIdentity(
-      this.leads,
-      this.leadIdsByIdentity,
-      identity,
-      'lead',
-      'Pending lead',
-      existing => {
-        existing.valueToUser = input.valueToUser;
-        return existing;
-      },
-      id => ({ ...input, id, status: input.status ?? 'pending' }),
-    );
-  }
-
-  /** Marks an unresolved lead scheduled and reactivates its task; `undefined` if it cannot be. */
-  public scheduleLead(leadId: string): PendingLead | undefined {
-    const lead = this.leads.get(leadId);
-    if (!lead || lead.status === 'resolved' || lead.status === 'dismissed') return undefined;
-    lead.status = 'scheduled';
-    this.setTaskStatus(lead.taskId, 'pending');
-    return lead;
-  }
-
-  /** Resolves every scheduled lead backed by the completed task. */
-  public resolveTaskLeads(taskId: string): void {
-    for (const lead of this.leads.values()) {
-      if (lead.taskId === taskId && lead.status === 'scheduled') lead.status = 'resolved';
-    }
-  }
-
-  /**
-   * Resolves every scheduled lead on a node whose hop completed, with its task. A follow-up add
-   * names an object, not a lead, so the leads it schedules on that object belong to other tasks;
-   * the analysed object answers them all.
-   */
-  public resolveNodeLeads(nodeId: string, hop: number): void {
-    const key = this.identifierKey(nodeId);
-    for (const lead of this.leads.values()) {
-      if (lead.status !== 'scheduled' || this.identifierKey(lead.nodeId) !== key) continue;
-      lead.status = 'resolved';
-      this.setTaskStatus(lead.taskId, 'resolved', hop);
-    }
   }
 }
