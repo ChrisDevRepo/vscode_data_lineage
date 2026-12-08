@@ -7,7 +7,7 @@ import {
 } from '@xyflow/react';
 import { Tooltip } from './ui/Tooltip';
 import { COLUMN_TRANSFORM_DIRECTION, type ColumnTransformClass } from '../engine/shared/bridgeContract';
-import { COLUMN_EDGE_DIM_OPACITY } from '../engine/columnTraceView';
+import { COLUMN_EDGE_DIM_OPACITY, COLUMN_TRANSFORM_CLASS_LABELS } from '../engine/columnTraceView';
 import type { ColumnLineState } from '../engine/columnTraceView';
 
 /** Stroke width of a column-view edge lit by hover or selection. */
@@ -60,14 +60,7 @@ export interface ColumnTraceEdgeData extends Record<string, unknown> {
   columns?: string[];
 }
 
-/** Display name of a transform class, as the first line of the chip tooltip; user-facing. */
-export const COLUMN_TRANSFORM_CLASS_LABELS: Readonly<Record<ColumnTransformClass, string>> = {
-  pass_through: 'Pass through',
-  compute: 'Compute',
-  aggregate: 'Aggregate',
-  combine: 'Combine',
-  filter: 'Filter',
-};
+export { COLUMN_TRANSFORM_CLASS_LABELS };
 
 /**
  * The distinct classes an edge marks — one glyph and one label per class. A value-only column edge

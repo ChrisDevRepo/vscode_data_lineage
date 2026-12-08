@@ -450,14 +450,15 @@ export class ColumnTracer {
         }
 
         // A column that only joins, filters, groups or orders rows is a stored indirect fact of
-        // this output: one per hop, endpoint pair and class set; it never carries or continues the
-        // trace.
+        // this output: one per hop, endpoint pair, class set and note; it never carries or
+        // continues the trace.
         const edgeIndirect = isIndirectOnly(cont.transforms);
         indirectSeen ||= edgeIndirect;
         if (edgeIndirect && [...this.aspect.edges, ...stagedEdges].some(edge => edge.hop_node === focusId
           && edge.from_node === fromNode && this.columnKey(edge.from_col) === this.columnKey(cont.col)
           && edge.to_node === toNodeForEdge && this.columnKey(edge.to_col) === this.columnKey(toCol)
-          && [...edge.transforms ?? []].sort().join() === [...cont.transforms ?? []].sort().join())) continue;
+          && [...edge.transforms ?? []].sort().join() === [...cont.transforms ?? []].sort().join()
+          && (edge.note ?? null) === (cont.note ?? null))) continue;
         if (!edgeIndirect) directStaged = true;
 
         stagedEdges.push({

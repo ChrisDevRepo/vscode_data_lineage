@@ -11,6 +11,15 @@ import { normalizeColName, schemaKey } from '../utils/sql';
 import { COLUMN_TRANSFORM_CLASSES, COLUMN_TRANSFORM_DIRECTION, isIndirectEdge, type ColumnAspectEdge, type ColumnTransformClass, type NodeVerdict } from './shared/bridgeContract';
 import type { ExtensionConfig } from './types';
 
+/** Display name of a transform class, as the first line of the chip tooltip; user-facing. */
+export const COLUMN_TRANSFORM_CLASS_LABELS: Readonly<Record<ColumnTransformClass, string>> = {
+  pass_through: 'Pass through',
+  compute: 'Compute',
+  aggregate: 'Aggregate',
+  combine: 'Combine',
+  filter: 'Filter',
+};
+
 /**
  * Whether the value arriving at a relation's target is the value that left its source. A property
  * of the two endpoint tuples, not the path: a chain of several mechanisms inside a CTE is still, at
@@ -121,8 +130,8 @@ export interface ColumnTraceViewEdge {
   transforms?: ColumnTransformClass[];
   /**
    * One-clause model note for the relation ("SUM of line totals"), absent when the model offered
-   * none. Printed verbatim as the chip tooltip's second line; a leg two relations share carries
-   * each distinct note on its own line.
+   * none. Printed verbatim as the chip tooltip's second line; a leg several relations share carries
+   * each distinct note on its own line, as `<classes>: <note>`.
    */
   note?: string;
 }
@@ -652,6 +661,7 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
 
   const edges: ColumnTraceViewEdge[] = [];
   const edgeByLeg = new Map<string, ColumnTraceViewEdge>();
+  const legRelations = new Map<ColumnTraceViewEdge, Array<{ transforms?: ColumnTransformClass[]; note?: string }>>();
 
   function pushEdge(
     index: number,
@@ -668,7 +678,14 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
     const shared = edgeByLeg.get(legKey);
     if (shared) {
       if (transforms) shared.transforms = [...new Set([...(shared.transforms ?? []), ...transforms])];
-      if (note && !shared.note?.split('\n').includes(note)) shared.note = shared.note ? `${shared.note}\n${note}` : note;
+      // A leg shared by several relationships keeps each note beside its own classes.
+      const relations = legRelations.get(shared)!;
+      const classKey = (c?: readonly ColumnTransformClass[]) => [...c ?? []].sort().join();
+      if (!relations.some(r => r.note === note && classKey(r.transforms) === classKey(transforms))) {
+        relations.push({ transforms, note });
+        const lines = relations.flatMap(r => r.note ? [r.transforms?.length ? `${r.transforms.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]).join(' + ')}: ${r.note}` : r.note] : []);
+        if (lines.length) shared.note = lines.join('\n');
+      }
       return;
     }
     const edge: ColumnTraceViewEdge = {
@@ -684,6 +701,7 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
     if (transforms) edge.transforms = transforms;
     if (note) edge.note = note;
     edgeByLeg.set(legKey, edge);
+    legRelations.set(edge, [{ transforms, note }]);
     edges.push(edge);
   }
 
