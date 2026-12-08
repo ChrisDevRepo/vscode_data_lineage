@@ -9,9 +9,11 @@
  *
  * The retry is the SDK's where the class leaves it on (`ChatOpenAI`); `ChatAnthropic` builds its
  * SDK client with retries off, so LangChain's own caller retries there (`maxRetries: 2`, the SDK
- * default; it never retries a 4xx other than 408/429). Every named request streams: the Anthropic
- * SDK refuses a plain request whose output cap could run past ten minutes, and Sign in with ChatGPT
- * requires a stream.
+ * default; it never retries a 4xx other than 408/429). Only text the user reads as it arrives
+ * streams; a tool call is one plain request, so the retry covers a connection reset or a 5xx there
+ * (a stream that has started is never retried). A structured call is plain too, except on the
+ * Responses lanes (`streamsStructured`). Sign in with ChatGPT requires a stream, so that entry
+ * streams every call.
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
@@ -29,7 +31,7 @@ import {
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
 import { effortLevels, signInAccountOf, type NamedModelEntry, type NamedProviderId } from './modelEntries';
-import { checkFinish, createChatOpenAi, ownProviderState } from './openAiTransport';
+import { checkFinish, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState } from './openAiTransport';
 
 /**
  * What an entry authenticates with: a key, or a token the host obtains and renews (asked per
@@ -63,13 +65,19 @@ type NamedChatModel = ChatOpenAI | ChatAnthropic;
 export interface NamedProvider {
   /**
    * The chat model of `entry`; `effort` is the picked thinking level, absent for the provider's
-   * own.
+   * own. `streaming` makes it a stream; otherwise it is one plain request/response.
    */
-  create(entry: NamedModelEntry, credential: Credential, effort: string | undefined): NamedChatModel;
+  create(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): NamedChatModel;
   /** The class option that sets a picker level. */
   effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
   /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
+  /**
+   * Whether a structured call streams. The OpenAI SDK parses the JSON text of a plain Responses
+   * reply and throws on a malformed text, which the port reads as a structured-output rejection
+   * only from a stream.
+   */
+  readonly streamsStructured: boolean;
   /**
    * Whether the provider accepts a forced tool call (`any` or a named tool). Anthropic refuses it
    * (400 on its current models, thinking or not): a forced call goes as `auto`.
@@ -136,7 +144,7 @@ const asDeveloperMessage = (message: BaseMessage): BaseMessage => (
   SystemMessage.isInstance(message) ? new ChatMessage({ role: 'developer', content: message.content }) : message
 );
 
-function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
+function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatOpenAI {
   const signedIn = isChatGptSignIn(entry);
   return createChatOpenAi({
     model: entry.model,
@@ -148,32 +156,36 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
     // no output cap (`maxTokens: -1` omits `max_output_tokens`).
     zdrEnabled: signedIn,
     maxTokens: signedIn ? -1 : entry.maxOutputTokens,
-    streaming: true,
+    streaming,
     ...(effort ? NAMED_PROVIDERS.openai.effort(effort) : {}),
   });
 }
 
-function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatOpenAI {
+function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatOpenAI {
   return createChatOpenAi({
     model: entry.model,
     apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
     configuration: { baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}` },
     useResponsesApi: true,
     maxTokens: entry.maxOutputTokens,
-    streaming: true,
+    streaming,
     ...(effort ? NAMED_PROVIDERS.azure.effort(effort) : {}),
   });
 }
 
-function createAnthropic(entry: NamedModelEntry, credential: Credential, effort: string | undefined): ChatAnthropic {
+function createAnthropic(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatAnthropic {
+  const picked = effort ? NAMED_PROVIDERS.anthropic.effort(effort) : {};
   return new ChatAnthropic({
     model: entry.model,
     apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
     anthropicApiUrl: withoutTrailingSlash(entry.url ?? ANTHROPIC_BASE_URL),
     maxTokens: entry.maxOutputTokens,
-    streaming: true,
+    streaming,
     maxRetries: 2,
-    ...(effort ? NAMED_PROVIDERS.anthropic.effort(effort) : {}),
+    ...picked,
+    // The SDK refuses a plain request whose output cap could run past ten minutes unless the
+    // client sets a request timeout: none, as the generic lane has.
+    clientOptions: { timeout: NO_REQUEST_TIMEOUT, ...picked.clientOptions },
   });
 }
 
@@ -265,6 +277,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
+    streamsStructured: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
   },
   openai: {
@@ -273,6 +286,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
+    streamsStructured: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
     listModels: logged('openai', listOpenAi),
   },
@@ -291,6 +305,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
       clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
     }),
     forcedToolChoice: false,
+    streamsStructured: false,
     // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
     // caches the request up to its last cacheable block, so the static system and tools prefix is
     // read from the cache.
@@ -311,15 +326,19 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     throw new ModelPortError('invalid_request', `Thinking level "${effort}" is not offered for model entry "${entry.id}".`);
   }
   const provider = NAMED_PROVIDERS[entry.provider];
-  const chat: NamedChatModel = provider.create(entry, credential, effort);
   const chatgpt = isChatGptSignIn(entry);
+  // Streamed only for text the user reads as it arrives (and a structured call where the provider
+  // says so); the rest are plain requests. A ChatGPT sign-in requires a stream, so it streams
+  // every call.
+  const streamed = provider.create(entry, credential, effort, true);
+  const models = { streamed, plain: chatgpt ? streamed : provider.create(entry, credential, effort, false) };
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
-    request: (messages: readonly BaseMessage[], _tools, toolChoice, { forced }) => ({
-      model: chat,
+    request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced }) => ({
+      model: streamed || (structured && provider.streamsStructured) ? models.streamed : models.plain,
       messages: chatgpt ? ownProviderState(messages, entry.id).map(asDeveloperMessage) : ownProviderState(messages, entry.id),
       options: provider.callOptions,
       // A provider that refuses a forced tool call gets `auto`.

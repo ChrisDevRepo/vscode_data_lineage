@@ -7,7 +7,7 @@ import type { NamedModelEntry } from '../../../src/ai/providers/modelEntries';
 import { toModelJsonSchema } from '../../../src/ai/tools/jsonSchema';
 import { shippedTurnBudget } from '../../harness/turnBudget';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
-import { replyTo } from '../../harness/providerReply';
+import { asksStream, replyTo } from '../../harness/providerReply';
 
 /**
  * Pins the strict JSON the named providers request through their LangChain class: every tool goes
@@ -29,7 +29,7 @@ const tools = [{ name: 'lineage_present_result', description: 'Present.', inputS
 type Body = Record<string, any>;
 type Reply = { text?: string; stop?: 'cut' | 'refusal'; call?: string };
 
-function responsesReply({ text, stop, call }: Reply): Response {
+function responsesReply({ text, stop, call }: Reply, streamed: boolean): Response {
   const response = (status: string, output: unknown[] = [], extra: Body = {}) => ({ id: 'resp_1', object: 'response', created_at: 1, model: 'gpt-x', status, output, ...extra });
   const message = (content: unknown[]) => ({ id: 'msg_1', type: 'message', role: 'assistant', status: 'completed', content });
   const frames: Body[] = [{ type: 'response.created', response: response('in_progress') }];
@@ -66,16 +66,22 @@ function responsesReply({ text, stop, call }: Reply): Response {
   frames.push(stop === 'cut'
     ? { type: 'response.incomplete', response: response('incomplete', output, { incomplete_details: { reason: 'max_output_tokens' } }) }
     : { type: 'response.completed', response: response('completed', output, { usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } }) });
-  return replyTo(true, frames);
+  return replyTo(streamed, frames);
 }
 
-function anthropicReply({ text, stop, call }: Reply): Response {
+function anthropicReply({ text, stop, call }: Reply, streamed: boolean): Response {
   const block = call !== undefined
     ? { start: { type: 'tool_use', id: 'toolu_1', name: 'lineage_present_result', input: {} }, delta: { type: 'input_json_delta', partial_json: call } }
     : { start: { type: 'text', text: '' }, delta: { type: 'text_delta', text: text ?? '' } };
   const reason = stop === 'cut' ? 'max_tokens' : stop === 'refusal' ? 'refusal' : call !== undefined ? 'tool_use' : 'end_turn';
+  const message = { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-4-5', stop_sequence: null };
+  // A tool or structured call is one plain request: its reply is the one message body.
+  if (!streamed) {
+    const content = call !== undefined ? [{ type: 'tool_use', id: 'toolu_1', name: 'lineage_present_result', input: JSON.parse(call) }] : [{ type: 'text', text: text ?? '' }];
+    return Response.json({ ...message, content, stop_reason: reason, usage: { input_tokens: 5, output_tokens: 3 } });
+  }
   return replyTo(true, [
-    { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-haiku-4-5', content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 1 } } },
+    { type: 'message_start', message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 1 } } },
     { type: 'content_block_start', index: 0, content_block: block.start },
     { type: 'content_block_delta', index: 0, delta: block.delta },
     { type: 'content_block_stop', index: 0 },
@@ -89,7 +95,7 @@ function portFor(provider: Provider, reply: Reply, wire?: WireRecord[]) {
   const bodies: Body[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: { body?: string }) => {
     bodies.push(JSON.parse(init?.body ?? '{}'));
-    return provider === 'anthropic' ? anthropicReply(reply) : responsesReply(reply);
+    return provider === 'anthropic' ? anthropicReply(reply, asksStream(init)) : responsesReply(reply, asksStream(init));
   }));
   const port = createNamedModelPort(ENTRIES[provider], { kind: 'api-key', apiKey: 'test-key' }, undefined, {
     budget: shippedTurnBudget(0),

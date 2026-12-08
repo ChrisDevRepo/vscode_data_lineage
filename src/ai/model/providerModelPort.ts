@@ -114,11 +114,12 @@ export interface ProviderStructuredOutput {
 
 /**
  * How a generation is requested: `streamed` when the user reads its text as it arrives (the rest is
- * one plain request/response); `forced` when the model must call a tool or return the structured
- * result.
+ * one plain request/response); `structured` when it asks for the structured result; `forced` when
+ * the model must call a tool or return the structured result.
  */
 interface ProviderRequestMode {
   readonly streamed: boolean;
+  readonly structured: boolean;
   readonly forced: boolean;
 }
 
@@ -454,7 +455,7 @@ export class ProviderModelPort implements ModelPort {
         sentMessages,
         tools,
         structured?.name ?? (tools.length > 0 || requiresTool ? toToolChoice(choice) : undefined),
-        { streamed: onTextDelta !== undefined, forced: structured !== undefined || requiresTool },
+        { streamed: onTextDelta !== undefined, structured: structured !== undefined, forced: structured !== undefined || requiresTool },
       );
       const structuredOutput: StructuredOutputOptions = this.chat.structuredOutput ?? { method: 'functionCalling' };
       // The tool choice goes with every request that offers a tool; a `jsonSchema` result offers
@@ -474,8 +475,9 @@ export class ProviderModelPort implements ModelPort {
         signal,
         ...(emitWire ? { callbacks: [wireRequestCapture(emitWire, tools)] } : {}),
       };
-      // Only text the user reads as it arrives is streamed. Any other call is one plain request, so
-      // the SDK's retry covers a provider 5xx; once a stream has started a failure ends the call.
+      // Only text the user reads as it arrives is streamed: `request` returns the chat's streaming
+      // model for it (`streamed`), its plain one otherwise. A plain request lets the SDK's retry
+      // cover a connection reset or provider 5xx; a stream that has started is never retried.
       const reply = onTextDelta
         ? await model.stream(request.messages, callOptions)
         : [await model.invoke(request.messages, callOptions)];

@@ -164,7 +164,7 @@ function profileLimits(lane: NamedProviderId, model: string, url: string): Pick<
   // The placeholder limits and key only build the chat object whose `profile` is read; nothing
   // is sent.
   const draft: NamedModelEntry = { id: 'profile', name: 'profile', provider: lane, model, ...(url ? { url } : {}), maxInputTokens: 1, maxOutputTokens: 1 };
-  const { maxInputTokens, maxOutputTokens } = NAMED_PROVIDERS[lane].create(draft, { kind: 'api-key', apiKey: 'unused' }, undefined).profile;
+  const { maxInputTokens, maxOutputTokens } = NAMED_PROVIDERS[lane].create(draft, { kind: 'api-key', apiKey: 'unused' }, undefined, false).profile;
   return { maxInputTokens, maxOutputTokens };
 }
 

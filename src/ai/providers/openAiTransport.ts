@@ -58,23 +58,23 @@ type ChatOpenAiOptions = NonNullable<ConstructorParameters<typeof ChatOpenAI>[0]
  * retry is the OpenAI SDK's own: connection errors, timeouts and 408/409/429/5xx, with backoff,
  * `retry-after`, and the turn's signal ending a pending wait. LangChain builds the SDK client with
  * retries off, so `configuration.maxRetries` restores the SDK's default of 2; `maxRetries: 0` turns
- * off LangChain's second layer, which would also retry other 4xx. `organization` and `project` are
- * `null` so ambient OpenAI env vars never attach headers to another endpoint.
+ * off LangChain's second layer, which would also retry other 4xx. No request timeout is set (the
+ * SDK aborts at once on 0, so its longest timer stands in): a plain request is one response whose
+ * length the generation sets, so only the turn's signal ends a stalled call. `organization` and
+ * `project` are `null` so ambient OpenAI env vars never attach headers to another endpoint.
  */
 export function createChatOpenAi({ configuration, ...options }: ChatOpenAiOptions): ChatOpenAI {
   return new ChatOpenAI({
     ...options,
-    configuration: { maxRetries: 2, organization: null, project: null, ...configuration },
+    configuration: { maxRetries: 2, timeout: NO_REQUEST_TIMEOUT, organization: null, project: null, ...configuration },
     maxRetries: 0,
   });
 }
 
 /**
- * The client for one entry. No request timeout is set (the SDK aborts at once on 0, so its longest
- * timer stands in): a plain request is one response whose length a local model's generation sets,
- * so only the turn's signal ends a stalled call. The output cap is the entry's `maxOutputTokens`
- * alone: the client writes the cap key (`max_tokens`, or `max_completion_tokens` for a reasoning
- * model name, `max_output_tokens` on Responses) after `requestBody`, which therefore names no cap.
+ * The client for one entry. The output cap is the entry's `maxOutputTokens` alone: the client
+ * writes the cap key (`max_tokens`, or `max_completion_tokens` for a reasoning model name,
+ * `max_output_tokens` on Responses) after `requestBody`, which therefore names no cap.
  * `streaming: false` is LangChain's plain request/response mode (it also sets `disableStreaming`):
  * the SDK retries a 5xx there, never inside a started stream. That client alone carries
  * `validatedFetch`, so a 200 body reaches LangChain only when it holds a completion.
@@ -86,7 +86,6 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     apiKey,
     configuration: {
       baseURL: entry.url,
-      timeout: NO_REQUEST_TIMEOUT,
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
       ...(streaming ? {} : { fetch: validatedFetch(entry.apiType) }),
     },
@@ -103,7 +102,7 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
 }
 
 /** The SDK's longest timer (about 24 days): no request timeout in practice. */
-const NO_REQUEST_TIMEOUT = 2 ** 31 - 1;
+export const NO_REQUEST_TIMEOUT = 2 ** 31 - 1;
 
 type Verbosity = 'low' | 'medium' | 'high';
 
