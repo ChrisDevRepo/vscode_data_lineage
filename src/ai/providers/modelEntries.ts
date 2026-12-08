@@ -194,6 +194,11 @@ export function isNamedEntry(entry: ModelEntry): entry is NamedModelEntry {
   return entry.provider !== undefined && entry.provider !== 'openai-compatible';
 }
 
+/** Whether the entry signs in under a ChatGPT plan, whose requests follow the plan-usage rules. */
+export function isChatGptSignIn(entry: ModelEntry): boolean {
+  return isNamedEntry(entry) && entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt';
+}
+
 /**
  * The thinking levels every model that takes the option accepts; a model listing or the entry's
  * `efforts` narrows or widens them.

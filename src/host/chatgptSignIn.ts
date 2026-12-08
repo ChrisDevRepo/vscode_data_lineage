@@ -2,16 +2,19 @@
  * Sign in with ChatGPT for a model entry: the OAuth authorization-code flow with PKCE and a
  * loopback redirect, plus the access-token refresh, as OpenAI documents it for open-source and
  * local apps (developers.openai.com/siwc/token-sharing-open-source). Written from that
- * documentation alone. The tokens, the issued client id and the install's host id live in
+ * documentation alone; `oauth4webapi` runs the protocol steps, the loopback listener and the
+ * stored session are ours. The tokens, the issued client id and the install's host id live in
  * SecretStorage only and are never logged.
  */
 
-import { createHash, createPublicKey, randomBytes, randomUUID, verify, type JsonWebKey as NodeJwk } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import * as oauth from 'oauth4webapi';
 import * as vscode from 'vscode';
 import { z } from 'zod';
 import { ModelPortError } from '../ai/model/modelPort';
+import { isChatGptSignIn, type NamedModelEntry } from '../ai/providers/modelEntries';
 import { errorMessage } from '../utils/errorMessage';
 import { sanitizeProviderError } from '../ai/support/text';
 import type { Logger } from '../utils/log';
@@ -19,10 +22,6 @@ import type { Logger } from '../utils/log';
 const ISSUER = 'https://auth.openai.com';
 const AUTHORIZE_URL = `${ISSUER}/api/accounts/authorize`;
 const TOKEN_URL = `${ISSUER}/api/accounts/oauth/token`;
-/**
- * Inference: OpenID discovery names the JWKS that signs the id token; the docs do not name its URL.
- */
-const DISCOVERY_URL = `${ISSUER}/.well-known/openid-configuration`;
 const CHATGPT_API_BASE = 'https://api.openai.com/v1';
 const BOOTSTRAP_CLIENT_ID = 'dynamic_agent_client';
 const SCOPE = 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
@@ -43,6 +42,14 @@ const SESSION_SECRET = 'dataLineageViz.ai.chatgpt.session';
 const TERMINAL_REFRESH_ERRORS = new Set([
   'invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused',
 ]);
+
+/**
+ * The endpoints the docs name. Inference: the JWKS that signs the id token is found through OpenID
+ * discovery, as the docs do not name its URL.
+ */
+const AS: oauth.AuthorizationServer = { issuer: ISSUER, authorization_endpoint: AUTHORIZE_URL, token_endpoint: TOKEN_URL };
+const REQUEST_OPTIONS = { signal: () => AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
+const TOKEN_OPTIONS = { ...REQUEST_OPTIONS, additionalParameters: { resource: CHATGPT_API_BASE } };
 
 const CHATGPT_SIGN_IN_REQUIRED = 'Your ChatGPT sign-in is no longer valid. Run "Data Lineage: Update AI Model Key" to sign in again.';
 
@@ -77,27 +84,18 @@ const StoredSchema = z.object({
 });
 type Stored = z.infer<typeof StoredSchema>;
 
+/** What the extension needs of a token response, on top of the library's own checks. */
 const TokenResponseSchema = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
-  id_token: z.string().optional(),
   expires_in: z.number().positive(),
   scope: z.string().optional(),
 });
 
-const base64url = (bytes: Buffer): string => bytes.toString('base64url');
-
-/** The `application/x-www-form-urlencoded` POST of the token endpoint. */
-async function postToken(form: Record<string, string>): Promise<Response> {
-  return fetch(TOKEN_URL, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(form),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-}
-
-/** The OAuth error code of a failed token response, else its status. */
+/**
+ * The OAuth error code of a failed token response, else its status. OpenAI sends the code either
+ * as `error` or as `error.code`; the library reads only the first.
+ */
 async function tokenErrorCode(response: Response): Promise<string> {
   try {
     const body = await response.json() as { error?: unknown };
@@ -107,43 +105,30 @@ async function tokenErrorCode(response: Response): Promise<string> {
   return `HTTP ${response.status}`;
 }
 
-interface IdClaims {
-  readonly iss?: unknown;
-  readonly sub?: unknown;
-  readonly aud?: unknown;
-  readonly exp?: unknown;
-  readonly nonce?: unknown;
-  readonly email?: unknown;
+/**
+ * Checks the identity token's signature against the issuer's JWKS; the library validates its
+ * claims while processing the response, and leaves the signature to this explicit call.
+ *
+ * @throws When the signature or the issuer's key set is not valid.
+ */
+async function checkIdTokenSignature(response: Response): Promise<void> {
+  const issuer = new URL(ISSUER);
+  const server = await oauth.processDiscoveryResponse(issuer, await oauth.discoveryRequest(issuer, REQUEST_OPTIONS));
+  await oauth.validateApplicationLevelSignature(server, response, REQUEST_OPTIONS);
 }
 
 /**
- * Checks the id token as the docs require: signature against the issuer's JWKS, `iss`, `aud`
- * (inference: the issued client id), `exp` and `nonce`, and reads the account it names (`sub`).
+ * The callback's parameters when it answers this sign-in's `state` without an error.
  *
- * @returns The account (`sub`) and its email, when the token carries one.
- * @throws {@link SignInError} when any check fails.
+ * @throws {@link SignInError} otherwise.
  */
-async function verifyIdToken(idToken: string, expected: { clientId: string; nonce: string }): Promise<{ sub: string; email?: string }> {
-  const [header, payload, signature] = idToken.split('.');
-  if (!header || !payload || !signature) throw new SignInError('The ChatGPT sign-in returned an unreadable identity token.');
-  const { kid, alg } = JSON.parse(Buffer.from(header, 'base64url').toString('utf8')) as { kid?: string; alg?: string };
-  if (alg !== 'RS256') throw new SignInError('The ChatGPT identity token uses an unsupported signature algorithm.');
-  const discovery = await (await fetch(DISCOVERY_URL, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })).json() as { jwks_uri?: string };
-  if (!discovery.jwks_uri?.startsWith(`${ISSUER}/`)) throw new SignInError('The ChatGPT sign-in did not publish its signing keys.');
-  const { keys } = await (await fetch(discovery.jwks_uri, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })).json() as { keys: (JsonWebKey & { kid?: string })[] };
-  const jwk = keys.find((key) => key.kid === kid);
-  if (!jwk || !verify('RSA-SHA256', Buffer.from(`${header}.${payload}`), createPublicKey({ key: jwk as NodeJwk, format: 'jwk' }), Buffer.from(signature, 'base64url'))) {
-    throw new SignInError('The ChatGPT identity token signature is not valid.');
+function checkCallback(query: URLSearchParams, state: string, clientId: string): URLSearchParams {
+  try {
+    return oauth.validateAuthResponse(AS, { client_id: clientId }, query, state);
+  } catch (error) {
+    const code = error instanceof oauth.AuthorizationResponseError ? /^[a-z_]{1,64}$/.exec(error.error)?.[0] : undefined;
+    throw new SignInError(`The ChatGPT sign-in was not completed${code ? ` (${code})` : ''}.`);
   }
-  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as IdClaims;
-  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (
-    claims.iss !== ISSUER || typeof claims.sub !== 'string' || !audiences.includes(expected.clientId)
-    || typeof claims.exp !== 'number' || claims.exp * 1000 <= Date.now() || claims.nonce !== expected.nonce
-  ) {
-    throw new SignInError('The ChatGPT identity token is not valid for this sign-in.');
-  }
-  return { sub: claims.sub, ...(typeof claims.email === 'string' ? { email: claims.email } : {}) };
 }
 
 /** A listening loopback server and the callback query it waits for. */
@@ -264,9 +249,9 @@ export class ChatgptSignIn {
     const { stored, version } = await this.withSession(async () => ({
       stored: await this.load(true), version: this.sessionVersion,
     }));
-    const verifier = base64url(randomBytes(32));
-    const state = base64url(randomBytes(16));
-    const nonce = base64url(randomBytes(16));
+    const verifier = oauth.generateRandomCodeVerifier();
+    const state = oauth.generateRandomState();
+    const nonce = oauth.generateRandomNonce();
     this.logger.info('ChatGPT sign-in started');
     const loopback = await startLoopback();
     this.logger.debug(`ChatGPT sign-in callback port ${new URL(loopback.redirectUri).port}`);
@@ -286,25 +271,25 @@ export class ChatgptSignIn {
         state,
         nonce,
         code_challenge_method: 'S256',
-        code_challenge: base64url(createHash('sha256').update(verifier).digest()),
+        code_challenge: await oauth.calculatePKCECodeChallenge(verifier),
       }).toString();
       this.logger.debug(`ChatGPT sign-in browser opened (first sign-in ${issued ? 'no' : 'yes'})`);
       const query = await awaitCallback(loopback, signal, () => vscode.env.openExternal(vscode.Uri.parse(authorize.toString())));
       // A reauthorization callback may omit `client_id`; a registration callback without one is
       // incomplete.
-      const returned = query.get('client_id');
+      const callback = checkCallback(query, state, issued ?? BOOTSTRAP_CLIENT_ID);
+      const returned = callback.get('client_id');
       const clientId = issued ?? returned;
-      const code = query.get('code');
-      const callbackError = /^[a-z_]{1,64}$/.exec(query.get('error') ?? '')?.[0];
-      if (query.get('state') !== state || !code || !clientId) throw new SignInError(`The ChatGPT sign-in was not completed${callbackError ? ` (${callbackError})` : ''}.`);
+      if (!clientId) throw new SignInError('The ChatGPT sign-in was not completed.');
       if (returned !== null && returned !== clientId) throw new SignInError('The ChatGPT sign-in was issued a different client; sign-in stopped.');
-      const response = await postToken({
-        grant_type: 'authorization_code', client_id: clientId, code, code_verifier: verifier, redirect_uri: loopback.redirectUri, resource: CHATGPT_API_BASE,
-      });
+      const client: oauth.Client = { client_id: clientId };
+      const response = await oauth.authorizationCodeGrantRequest(AS, client, oauth.None(), callback, loopback.redirectUri, verifier, TOKEN_OPTIONS);
       if (!response.ok) throw new SignInError(`The ChatGPT sign-in was refused (${await tokenErrorCode(response)}). Try again.`);
-      const tokens = TokenResponseSchema.parse(await response.json());
-      if (!tokens.scope?.split(' ').includes(INFERENCE_SCOPE) || !tokens.id_token) throw new SignInError('The ChatGPT sign-in did not grant the access this extension needs.');
-      const { sub, email } = await verifyIdToken(tokens.id_token, { clientId, nonce });
+      const processed = await oauth.processAuthorizationCodeResponse(AS, client, response, { expectedNonce: nonce, requireIdToken: true });
+      const tokens = TokenResponseSchema.parse(processed);
+      if (!tokens.scope?.split(' ').includes(INFERENCE_SCOPE)) throw new SignInError('The ChatGPT sign-in did not grant the access this extension needs.');
+      await checkIdTokenSignature(response);
+      const { sub, email } = oauth.getValidatedIdTokenClaims(processed)!;
       // A returning account must be the one the issued client was registered for, before its
       // tokens replace the stored ones.
       if (stored.sub !== undefined && stored.sub !== sub) {
@@ -319,12 +304,12 @@ export class ChatgptSignIn {
           accessToken: tokens.access_token,
           refreshToken: tokens.refresh_token,
           expiresAt: Date.now() + tokens.expires_in * 1000,
-          ...(email ? { email } : {}),
+          ...(typeof email === 'string' ? { email } : {}),
         });
         this.advanceSession();
       });
       this.logger.info('ChatGPT sign-in succeeded');
-      return email;
+      return typeof email === 'string' ? email : undefined;
     } catch (error) {
       if (error instanceof SignInError) {
         this.logger.error(`ChatGPT sign-in failed — provider=openai step=sign-in message="${error.message}"`, error);
@@ -336,6 +321,25 @@ export class ChatgptSignIn {
     } finally {
       loopback.close();
     }
+  }
+
+  /**
+   * Signs in like {@link signIn} unless a stored sign-in is still valid, which is reused.
+   * @returns The account's email, when known.
+   * @throws {@link SignInError} when the user cancels or the sign-in fails; {@link ModelPortError}
+   * `provider_error` when a due refresh of the stored sign-in fails.
+   */
+  async signInOrReuse(signal: AbortSignal): Promise<string | undefined> {
+    const stored = await this.storedSession();
+    if (!stored) return this.signIn(signal);
+    this.logger.info('ChatGPT sign-in reused');
+    return stored.email;
+  }
+
+  /** The bearer token for an entry that uses Sign in with ChatGPT. */
+  async token(entry: NamedModelEntry): Promise<string> {
+    if (!isChatGptSignIn(entry)) throw new ModelPortError('invalid_request', `Model entry "${entry.id}" does not use sign-in.`);
+    return this.accessToken();
   }
 
   /**
@@ -405,9 +409,8 @@ export class ChatgptSignIn {
   }
 
   private async refresh(stored: Stored, version: number): Promise<string> {
-    const response = await postToken({
-      grant_type: 'refresh_token', refresh_token: stored.refreshToken!, resource: CHATGPT_API_BASE, client_id: stored.clientId!,
-    });
+    const client: oauth.Client = { client_id: stored.clientId! };
+    const response = await oauth.refreshTokenGrantRequest(AS, client, oauth.None(), stored.refreshToken!, TOKEN_OPTIONS);
     if (!response.ok) {
       const code = await tokenErrorCode(response);
       this.logger.error(`ChatGPT token refresh failed — provider=openai step=refresh status=${response.status} code=${code}`, new Error(`HTTP ${response.status}`));
@@ -418,7 +421,7 @@ export class ChatgptSignIn {
       }
       throw new ModelPortError('provider_error', `The ChatGPT sign-in could not be refreshed (${code}).`);
     }
-    const tokens = TokenResponseSchema.parse(await response.json());
+    const tokens = TokenResponseSchema.parse(await oauth.processRefreshTokenResponse(AS, client, response));
     // The refresh token rotated: it is stored before anything else uses the new access token.
     await this.commitRefresh(version, () => this.save({
       ...stored, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000,
@@ -427,4 +430,15 @@ export class ChatgptSignIn {
     this.logger.debug(`ChatGPT access token valid for ${tokens.expires_in} s`);
     return tokens.access_token;
   }
+}
+
+const instances = new WeakMap<object, ChatgptSignIn>();
+
+/**
+ * The one {@link ChatgptSignIn} of a SecretStorage, so refreshes of a rotating token never overlap.
+ */
+export function chatgptSignIn(secrets: SecretStore, logger: Logger): ChatgptSignIn {
+  let instance = instances.get(secrets);
+  if (!instance) instances.set(secrets, instance = new ChatgptSignIn(secrets, logger));
+  return instance;
 }

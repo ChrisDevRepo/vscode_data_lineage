@@ -30,7 +30,7 @@ import {
   type ProviderChat,
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
-import { effortLevels, signInAccountOf, type NamedModelEntry, type NamedProviderId } from './modelEntries';
+import { effortLevels, isChatGptSignIn, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { checkFinish, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState } from './openAiTransport';
 
 /**
@@ -134,9 +134,6 @@ function apiKeyOf(credential: Credential, subject: string): string {
 
 /** The base URL as the SDKs join their paths to it. */
 const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
-
-/** Whether the entry signs in with a ChatGPT plan, whose requests follow the plan-usage rules. */
-const isChatGptSignIn = (entry: NamedModelEntry) => entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt';
 
 /**
  * ChatGPT plan usage rejects a `system` input item and takes the system text as a developer

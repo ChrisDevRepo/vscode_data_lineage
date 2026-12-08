@@ -14,7 +14,7 @@ import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import {
-  effortLevels, isNamedEntry, parseModelEntries, signInAccountOf, thinkingLevel, type ModelEntry,
+  effortLevels, isChatGptSignIn, isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LmModelInfo } from '../ai/providers/vscodeLmTransport';
@@ -26,8 +26,7 @@ import type { TurnSettings } from '../configCore';
 import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { notifyError, notifyWarningOnce } from '../utils/notifications';
-import type { SecretStore } from '../host/chatgptSignIn';
-import { modelSignIn } from '../host/modelSignIn';
+import { chatgptSignIn, type SecretStore } from '../host/chatgptSignIn';
 import { followupButtons, runTraceRequest } from './followupButtons';
 
 /** Window in which streamed text deltas are merged into one frame. */
@@ -59,7 +58,7 @@ interface ModelChoice {
  */
 function entryGroup(entry: ModelEntry): ChatModelGroup {
   if (!isNamedEntry(entry)) return 'api-key';
-  return entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt' ? 'chatgpt' : entry.provider;
+  return isChatGptSignIn(entry) ? 'chatgpt' : entry.provider;
 }
 
 /**
@@ -474,7 +473,7 @@ export class ChatController {
   /** The sources of a turn on `choice`: entries and keys, the sign-in token and the level. */
   private portSources(choice: ModelChoice): ModelPortSources {
     const sources = this.deps.modelSources();
-    const signIn = modelSignIn(sources.secrets, this.deps.logger);
+    const signIn = chatgptSignIn(sources.secrets, this.deps.logger);
     return { ...sources, token: (entry) => signIn.token(entry), effort: () => choice.effort };
   }
 

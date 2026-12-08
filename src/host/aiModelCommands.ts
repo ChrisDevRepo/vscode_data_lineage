@@ -10,7 +10,7 @@
 import * as vscode from 'vscode';
 import { modelUserMessage } from '../ai/model/modelPort';
 import {
-  apiKeySecretName, baseUrlFault, isNamedEntry, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseAiProviderMode, parseModelEntries, providerLabel, signInAccountOf,
+  apiKeySecretName, baseUrlFault, isChatGptSignIn, isNamedEntry, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseAiProviderMode, parseModelEntries, providerLabel, signInAccountOf,
   type AiProviderMode, type ModelEntry, type NamedModelEntry, type NamedProviderId,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
@@ -22,7 +22,7 @@ import { errorMessage } from '../utils/errorMessage';
 import type { Logger } from '../utils/log';
 import { notifyWarning } from '../utils/notifications';
 import { rawId, readRawList, rewriteRawList } from './rawSettingList';
-import { modelSignIn, type ModelSignIn } from './modelSignIn';
+import { chatgptSignIn, type ChatgptSignIn } from './chatgptSignIn';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
 
 export const ADD_AI_MODEL_COMMAND = 'dataLineageViz.ai.addModel';
@@ -127,7 +127,7 @@ function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) =
  * entry list. Resolves `undefined` when the endpoint answered, `'cancelled'` when the user
  * cancelled the progress notification, else the failure text.
  */
-function testConnection(entry: ModelEntry, apiKey: string | undefined, signIn: ModelSignIn, logger: Logger): Thenable<string | undefined> {
+function testConnection(entry: ModelEntry, apiKey: string | undefined, signIn: ChatgptSignIn, logger: Logger): Thenable<string | undefined> {
   return withCancellableProgress(`Testing ${entry.name}…`, async (signal) => {
     try {
       const port = await createConfiguredModelPort(
@@ -173,7 +173,7 @@ function profileLimits(lane: NamedProviderId, model: string, url: string): Pick<
  * (the user types the deployment name). A failure is shown and the user types the model name
  * instead.
  */
-async function loadListing(state: WizardState, signIn: ModelSignIn, logger: Logger): Promise<readonly ListedModel[] | undefined> {
+async function loadListing(state: WizardState, signIn: ChatgptSignIn, logger: Logger): Promise<readonly ListedModel[] | undefined> {
   const { lane } = state;
   if (lane === 'openai-compatible') return undefined;
   const credential: Credential = state.auth === 'sign-in' && signInAccountOf(lane) ? { kind: 'token', getToken: () => signIn.accessToken() } : { kind: 'api-key', apiKey: state.key! };
@@ -212,7 +212,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     void vscode.window.showInformationMessage('Model entries are only used when dataLineageViz.ai.provider is set to "api-key". In "vscode-lm" mode VS Code provides the models.');
     return undefined;
   }
-  const signIn = modelSignIn(secrets, logger);
+  const signIn = chatgptSignIn(secrets, logger);
   const savedKey = existing && !(isNamedEntry(existing) && existing.auth === 'sign-in') ? await secrets.get(apiKeySecretName(existing.id)) : undefined;
   const state: WizardState = existing
     ? {
@@ -469,9 +469,8 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
       logger.info('Removed AI model');
       logger.debug(`Removed AI model ${target.id}`);
       // The ChatGPT sign-in belongs to the install, not to the entry: it ends with its last user.
-      const usesChatgpt = (entry: ModelEntry) => isNamedEntry(entry) && entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt';
-      if (usesChatgpt(target) && !parseModelEntries(readRawList(AI_CONFIG_SECTION, MODELS_SETTING)).entries.some(usesChatgpt)) {
-        await modelSignIn(context.secrets, logger).signOutChatgpt();
+      if (isChatGptSignIn(target) && !parseModelEntries(readRawList(AI_CONFIG_SECTION, MODELS_SETTING)).entries.some(isChatGptSignIn)) {
+        await chatgptSignIn(context.secrets, logger).signOut();
       }
     }),
 
@@ -483,9 +482,9 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
       }
       const target = await entryFromArg(arg, 'Select the model the key belongs to', logger);
       if (!target) return false;
-      if (isNamedEntry(target) && target.auth === 'sign-in' && signInAccountOf(target.provider)) {
+      if (isChatGptSignIn(target)) {
         try {
-          const who = await withCancellableProgress(`Signing in for ${target.name}…`, (signal) => modelSignIn(context.secrets, logger).signIn(signal), SIGN_IN_PROGRESS);
+          const who = await withCancellableProgress(`Signing in for ${target.name}…`, (signal) => chatgptSignIn(context.secrets, logger).signIn(signal), SIGN_IN_PROGRESS);
           void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
           return true;
         } catch (err) {
