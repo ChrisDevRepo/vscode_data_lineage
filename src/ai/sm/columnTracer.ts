@@ -104,11 +104,6 @@ export class ColumnTracer {
     return columnAttachment(roots, this.aspect.edges, direction, columnEndpointKeyFactory(new Map(), this.identifierCaseSensitive));
   }
 
-  /** Distinct nodes at either end of a committed edge. */
-  committedNodeIds(): ReadonlySet<string> {
-    return new Set(this.aspect.edges.flatMap(edge => [edge.from_node, edge.to_node]));
-  }
-
   /** Replaces the active column set after a hop commits new edges. */
   setActiveColumns(columns: string[]): void {
     this.aspect.active_columns = columns;

@@ -722,17 +722,6 @@ export const NOTICES = {
     },
   },
   prune_noop_removed: { text: 'already pruned on an earlier hop.' },
-  prune_noop_queued: { text: 'queued for its own hop.' },
-  /** A prune the removal analysis refuses, per refusal; `support`: the cut disconnects visits. */
-  prune_refused: {
-    texts: {
-      origin: 'not removed — the origin is never pruned.',
-      'invalid-scope': 'not removed — it is outside the approved scope, so there is nothing to prune.',
-      'unknown-node': 'not removed — it is not in the loaded model, so there is nothing to prune.',
-      visited: 'not removed — it was already visited on an earlier hop and is retained.',
-      support: (_p, f) => `retained because removing it would disconnect previously visited analysis or saved column endpoints: ${f.visited}.`,
-    },
-  },
   /** A prune vote another sender's kept route outvotes. */
   prune_kept: { text: "prune_neighbors could not remove it — another sender's route still keeps it in the answer." },
 } as const satisfies Record<string, RowTexts>;
@@ -772,7 +761,7 @@ const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
  * One independently decidable fault: its dotted path and issue code, with the backend facts it
  * concerns (allowed `values`, accepted `types`, a size `bound`), never a submitted value. `stated`
  * marks a fault whose table correction the rejection's reason or hint already replaces (a
- * refinement's own hint, the variants of a union, a route fault's own reason).
+ * refinement's own hint, a route fault's own reason).
  */
 const ToolErrorShape = z.object({
   path: z.string(),
@@ -1540,7 +1529,7 @@ function servedType(node: JsonSchemaShape | undefined): string | undefined {
 /**
  * A value the served schema alone gives for a node (never a sent value): an enum's or const's first
  * member, a number within its bound, a boolean, the required members of an object, one entry of a
- * list and a placeholder for free text. A union takes its first branch that gives a value.
+ * list and a placeholder for free text. A nullable takes its non-null branch.
  */
 function exampleOf(node: JsonSchemaShape): unknown {
   const branches = schemaBranches(unwrapNullable(node)).filter(variant => variant.type !== 'null');
@@ -1865,9 +1854,9 @@ export function renderFeedbackExit(
 /**
  * Feedback 3 for a constraint fault, from the faults and the served schema alone (never a sent
  * value). A rejection with no fault gets the way out ({@link wayOut}). Otherwise the numbered
- * steps: one per faulted field whose repair the earlier text does not already state (a union
- * field's branches as choices of one step). A constraint fault has no exit, not even to omit its
- * field; a fact fault has no step ({@link renderFeedbackExit}).
+ * steps: one per faulted field whose repair the earlier text does not already state (several
+ * steps at one field are one step offering each). A constraint fault has no exit, not even to omit
+ * its field; a fact fault has no step ({@link renderFeedbackExit}).
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  * @param stated - The text the earlier levels hold; a step it already states is not repeated.
@@ -1889,7 +1878,7 @@ export function renderFeedbackSteps(
     const pointer = jsonPointer(schemaPath(fault.path));
     return new RegExp(`(?:Set |, )${escape(pointer)}(?:,| to one of )`).test(stated);
   };
-  // Two steps at one field are two branches of its union: one step offers both.
+  // Two steps at one field are one step offering both.
   const byField = new Map<string, Set<string>>();
   for (const { fault, example } of faultExamples(rejection, schema)) {
     const step = stepOf(fault, served, root, stated, example);
@@ -2157,14 +2146,6 @@ function definesKey(node: JsonSchemaShape, key: string): boolean {
     || (list !== undefined && definesKey(list.items!, key));
 }
 
-/**
- * Narrowed view of a Zod v4 `invalid_union` issue. Its `errors` field holds one sub-issue array per
- * union branch — the raw material {@link describeInvalidUnion} expands into a per-branch required-
- * field breakdown. (Zod v4 renamed the v3 `unionErrors: ZodError[]` shape to
- * `errors: $ZodIssue[][]`.)
- */
-type InvalidUnionIssue = Extract<z.core.$ZodIssue, { code: 'invalid_union' }>;
-
 /** Whether a received value is text that opens an object or array, where the schema needs one. */
 function isStructuredText(issue: z.core.$ZodIssue, received: unknown): issue is Extract<z.core.$ZodIssue, { code: 'invalid_type' }> {
   return issue.code === 'invalid_type' && typeof received === 'string' && /^\s*[[{]/.test(received)
@@ -2195,138 +2176,6 @@ function enrichedIssueMessage(issue: z.core.$ZodIssue, received: unknown): strin
     return `received text where ${issue.expected === 'array' ? 'an array' : 'an object'} is needed.`;
   }
   return baseIssueMessage(issue);
-}
-
-/**
- * Describes one union branch: its deduped required-field names (first-seen order, prefixed with the
- * union issue's own path so a nested union reads as a full path from the payload root) and one
- * model-facing line per sub-issue: the bare JSON Pointer when absent from `input` (the missing name
- * is the defect), else `"<path>: <enriched message>"` when present but matching no branch (e.g.
- * `/depth: Invalid input: expected number, received string`). Without the defect message a scalar
- * union collapses to `variant 1: /depth; variant 2: /depth`, naming the field but not the defect,
- * and the model regenerates the identical call blind.
- */
-function describeUnionBranch(
-  branchIssues: readonly z.core.$ZodIssue[],
-  basePath: readonly PropertyKey[],
-  input: unknown,
-): { fields: string[]; descriptors: string[] } {
-  const fields: string[] = [];
-  const descriptors: string[] = [];
-  for (const sub of branchIssues) {
-    const full = [...basePath, ...sub.path];
-    const field = full.join('.') || '(root)';
-    if (!fields.includes(field)) fields.push(field);
-    const received = input === undefined ? undefined : resolveAtPath(input, full);
-    descriptors.push(`${jsonPointer(full) || '(root)'}${received === undefined ? '' : `: ${enrichedIssueMessage(sub, received)}`}`);
-  }
-  return { fields, descriptors };
-}
-
-/**
- * Splices nested `invalid_union` sub-issues in place so every branch is one leaf alternative: Zod
- * wrappers such as `.nullable()` compile to a union whose first branch is the authored union, and
- * an authored union may nest too. Unspliced, the nested level adds a `"Invalid input"` variant
- * naming no field or defect, and variant numbering miscounts. A branch mixing nested-union and leaf
- * sub-issues keeps its leaves as one branch beside the spliced ones. Bounded by the schema's static
- * nesting.
- *
- * @param prefix - Path of the nested union being spliced, relative to the outermost union's path,
- *   rebased onto every leaf so a union on a named field (`depth.upstream`) keeps that field in the
- *   reason and `issuePaths` (a collapsed parent name resolves to the wrong value when the message
- *   is enriched).
- */
-function flattenUnionBranches(
-  issue: InvalidUnionIssue,
-  prefix: readonly PropertyKey[] = [],
-): (readonly z.core.$ZodIssue[])[] {
-  const out: (readonly z.core.$ZodIssue[])[] = [];
-  for (const branch of issue.errors.length > 0 ? issue.errors : [[]]) {
-    const leaves: z.core.$ZodIssue[] = [];
-    let spliced = false;
-    for (const sub of branch) {
-      if (sub.code === 'invalid_union') {
-        out.push(...flattenUnionBranches(sub, [...prefix, ...sub.path]));
-        spliced = true;
-      } else {
-        leaves.push(prefix.length > 0 ? { ...sub, path: [...prefix, ...sub.path] } : sub);
-      }
-    }
-    if (leaves.length > 0 || !spliced) out.push(leaves);
-  }
-  return out;
-}
-
-/**
- * The faults of the closest variant of a union the input nearly satisfies: the one branch with the
- * fewest faults, every one on a value the input carries, rebased onto the union's path. A union
- * with a tie, a branch that only accepts `null` (a nullable wrapper) or a closest variant that
- * misses a field (the input gives no sign which variant was meant) is left to
- * {@link describeInvalidUnion}.
- */
-function closestVariantIssues(issue: z.core.$ZodIssue, input: unknown): z.core.$ZodIssue[] {
-  if (issue.code !== 'invalid_union') return [issue];
-  const branches = flattenUnionBranches(issue);
-  const nullBranch = (branch: readonly z.core.$ZodIssue[]) => branch.every(sub => sub.code === 'invalid_type' && sub.expected === 'null');
-  const fewest = Math.min(...branches.map(branch => branch.length));
-  const closest = branches.filter(branch => branch.length === fewest);
-  if (branches.length < 2 || fewest === 0 || branches.some(nullBranch) || closest.length !== 1) return [issue];
-  const rebased = closest[0]!.map(sub => ({ ...sub, path: [...issue.path, ...sub.path] }) as z.core.$ZodIssue);
-  if (rebased.some(sub => resolveAtPath(input, sub.path) === undefined)) return [issue];
-  return rebased.flatMap(sub => closestVariantIssues(sub, input));
-}
-
-/**
- * The error with each union reduced to its closest variant's faults
- * ({@link closestVariantIssues}).
- */
-const withClosestVariants = (error: z.ZodError, input: unknown): z.ZodError => new z.ZodError(error.issues.flatMap(issue => closestVariantIssues(issue, input)));
-
-/**
- * Shared fragment naming a field the model never sent at all, reused by every rejection surface
- * that tells a missing field apart from one merely typed wrong ({@link describeInvalidUnion}) — one
- * wording, not a second phrase invented per call site.
- */
-const MISSING_FIELD_FRAGMENT = 'missing entirely from this call';
-
-/**
- * One union branch's text: the comma-joined descriptors, except a branch reducing to exactly one
- * bare (missing) field, which states that the field is required and absent rather than leaving a
- * lone field pointer to be read as the defect. Several fields, or one present-but-wrong-type field,
- * keep {@link describeUnionBranch}'s listing.
- */
-function describeUnionBranchText(descriptors: string[]): string {
-  if (descriptors.length === 0) return '(no field detail)';
-  if (descriptors.length === 1 && !descriptors[0].includes(':')) {
-    return `${descriptors[0]} is required and ${MISSING_FIELD_FRAGMENT}`;
-  }
-  return descriptors.join(', ');
-}
-
-/**
- * Expands one `invalid_union` issue into a mechanical "no variant matched" reason naming every
- * branch's required fields, plus the flattened, first-branch-first paths for `issuePaths`. Derived
- * purely from the ZodError's issue tree (no per-tool text), so it is generic across union schemas
- * (BB/CT `submit_findings`, entry-detection). Branches whose rendered text is byte-identical
- * collapse to one numbered entry; repeating a line under a second variant number adds nothing.
- *
- * @param input - The failed value, when available; enables per-field defect enrichment
- *   ({@link describeUnionBranch}).
- */
-function describeInvalidUnion(issue: InvalidUnionIssue, input?: unknown): { line: string; paths: string[] } {
-  const allPaths: string[] = [];
-  const branchTexts: string[] = [];
-  for (const branchIssues of flattenUnionBranches(issue)) {
-    const { fields, descriptors } = describeUnionBranch(branchIssues, issue.path, input);
-    for (const field of fields) if (!allPaths.includes(field)) allPaths.push(field);
-    const text = describeUnionBranchText(descriptors);
-    if (!branchTexts.includes(text)) branchTexts.push(text);
-  }
-  const branches = branchTexts.map((text, i) => `variant ${i + 1}: ${text}`);
-  return {
-    line: `input matched no variant; supply all required fields of one variant — ${branches.join('; ')}`,
-    paths: allPaths,
-  };
 }
 
 /**
@@ -2525,8 +2374,7 @@ function unrecognizedKeyRepairHint(error: z.ZodError, schema?: z.ZodType): strin
  * @param schema - The failed schema; lets a hint name the fields of an object and an array minimum.
  * @returns The distinct applicable hints joined, or `undefined` when none applies.
  */
-function zodFieldRepairHint(failure: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
-  const error = withClosestVariants(failure, input);
+function zodFieldRepairHint(error: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
   const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, schema), invalidValueRepairHint(error, input)]
     .filter((hint): hint is string => hint !== undefined);
   return hints.length > 0 ? hints.join(' ') : undefined;
@@ -2694,27 +2542,13 @@ function sizeKeyword(issue: Extract<z.core.$ZodIssue, { code: 'too_big' | 'too_s
  * The typed faults of one Zod issue: `invalid_type` is `missing` for an absent field, `never` for a
  * forbidden one, else `type`; `unrecognized_keys` one `unknown_key` per key; `invalid_value` is
  * `enum` (`missing` when absent); `too_big`/`too_small` `size` with its bound; a custom issue the
- * issue code on its `params.code`; every other issue `invalid`. A union names the faults of its
- * flattened branches, the accepted types of one path merged into one fault. A fault whose repair
- * the reason or hint states is `stated`: a union's variants, a refinement's `params.hint`.
+ * issue code on its `params.code`; every other issue `invalid`. A fault whose repair the reason or
+ * hint states is `stated`: a refinement's `params.hint`.
  */
 function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
   const path = issue.path.join('.');
   const absent = input !== undefined && issue.path.length > 0 && resolveAtPath(input, issue.path) === undefined;
   switch (issue.code) {
-    case 'invalid_union': {
-      const faults: ToolError[] = [];
-      for (const branch of flattenUnionBranches(issue)) {
-        for (const sub of branch) {
-          for (const fault of issueErrors({ ...sub, path: [...issue.path, ...sub.path] }, input)) {
-            const same = fault.code === 'type' && faults.find(other => other.code === 'type' && other.path === fault.path);
-            if (same) same.types = [...new Set([...(same.types ?? []), ...(fault.types ?? [])])];
-            else faults.push({ ...fault, stated: true });
-          }
-        }
-      }
-      return faults;
-    }
     case 'unrecognized_keys':
       return unrecognizedKeyPaths(issue).map(key => ({ path: key, code: 'unknown_key' }));
     case 'invalid_type':
@@ -2812,34 +2646,26 @@ interface ZodSource {
  * rejectionFromZodError}).
  */
 function renderZod({ code, failure, input, schema, resend, checks }: ZodSource): GroupSource {
-  const error = withClosestVariants(failure, input);
   const issuePaths: string[] = [];
   const errors: ToolError[] = [];
   const shown = new Map<string, { issue: z.core.$ZodIssue; message: string; corrections: string[]; others: string[] }>();
-  const mistyped = new Set(error.issues.filter(issue => issue.code === 'invalid_type').map(issue => jsonPointer(issue.path)));
-  for (const issue of error.issues) {
+  const mistyped = new Set(failure.issues.filter(issue => issue.code === 'invalid_type').map(issue => jsonPointer(issue.path)));
+  for (const issue of failure.issues) {
     if ((issue.code === 'too_big' || issue.code === 'too_small') && mistyped.has(jsonPointer(issue.path))) continue;
     // The fix of each fault rides its own reason line, so the fault is served once.
     const faults = issueErrors(issue, input);
     const corrections = [...new Set(faults.filter(fault => !fault.stated).flatMap(fault => faultCorrection(fault, schema)))];
     errors.push(...faults.map(fault => (corrections.length > 0 ? { ...fault, stated: true as const } : fault)));
-    let message: string;
-    if (issue.code === 'invalid_union') {
-      const { line, paths } = describeInvalidUnion(issue, input);
-      issuePaths.push(...paths);
-      message = line;
-    } else {
-      const path = issue.path.join('.');
-      if (issue.code === 'unrecognized_keys') issuePaths.push(...unrecognizedKeyPaths(issue));
-      else if (path) issuePaths.push(path);
-      message = faults.some(fault => fault.code === 'missing') && (issue.code === 'invalid_type' || issue.code === 'invalid_value')
-        ? `Required field${issue.code === 'invalid_value' ? `, expected one of ${issue.values.map(value => JSON.stringify(value)).join(', ')}` : expectedType(issue, schema)}`
-        : resend === undefined && isPresentInvalidValue(issue, input)
-          ? INVALID_VALUE_REASON
-          : input !== undefined
-            ? enrichedIssueMessage(issue, resolveAtPath(input, issue.path))
-            : baseIssueMessage(issue);
-    }
+    const path = issue.path.join('.');
+    if (issue.code === 'unrecognized_keys') issuePaths.push(...unrecognizedKeyPaths(issue));
+    else if (path) issuePaths.push(path);
+    const message = faults.some(fault => fault.code === 'missing') && (issue.code === 'invalid_type' || issue.code === 'invalid_value')
+      ? `Required field${issue.code === 'invalid_value' ? `, expected one of ${issue.values.map(value => JSON.stringify(value)).join(', ')}` : expectedType(issue, schema)}`
+      : resend === undefined && isPresentInvalidValue(issue, input)
+        ? INVALID_VALUE_REASON
+        : input !== undefined
+          ? enrichedIssueMessage(issue, resolveAtPath(input, issue.path))
+          : baseIssueMessage(issue);
     const shape = `${issue.code}|${message}|${issue.path.map(key => (typeof key === 'number' ? '*' : String(key))).join('.')}`;
     const first = shown.get(shape);
     if (first) first.others.push(jsonPointer(issue.path));

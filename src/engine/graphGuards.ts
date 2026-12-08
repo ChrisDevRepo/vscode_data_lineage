@@ -94,7 +94,6 @@ export interface RemovalContext {
 export interface RemovalAnalysis {
   before: Set<string>;
   after: Set<string>;
-  disconnectedVisited: string[];
   cutIds: string[];
   /** Invalid proposals have no cut. Callers must reject them before applying edits. */
   rejection?: 'origin' | 'invalid-scope' | 'unknown-node' | 'visited';
@@ -104,18 +103,18 @@ export interface RemovalAnalysis {
  * Analyzes the one pruning policy shared by AI navigation and interactive traces. Each permitted
  * leg walks from the origin in one direction; the cut is every open node the legs reached before
  * the removal and no leg reaches after it, so a surviving shared join stays and nothing is left
- * without a directed path to the origin. A current node may remove itself, but losing support for
- * another visited anchor is reported for atomic rejection. The origin is protected. Invalid scopes
+ * without a directed path to the origin. A visited anchor is never cut, and only the current node
+ * may remove itself. The origin is protected. Invalid scopes
  * or unknown removal nodes return a rejection without traversing missing nodes. Never mutates its
  * graph or inputs.
  *
  * @param context - Explicit scope, removal proposal, committed anchors and open direction legs.
- * @returns Support before/after, disconnected committed anchors, and exclusive open cut nodes.
+ * @returns Support before/after and the exclusive open cut nodes.
  */
 export function analyzeRemoval(graph: Graph, context: RemovalContext): RemovalAnalysis {
   const { originId, scope, removedBefore, removedAfter, visited, sides, currentNodeId } = context;
   const invalid = (rejection: NonNullable<RemovalAnalysis['rejection']>): RemovalAnalysis =>
-    ({ before: new Set(), after: new Set(), disconnectedVisited: [], cutIds: [], rejection });
+    ({ before: new Set(), after: new Set(), cutIds: [], rejection });
   if (removedAfter.has(originId)) return invalid('origin');
   if (!graph.hasNode(originId)) return invalid('unknown-node');
   if (!scope.has(originId) || [...removedBefore].some(id => !removedAfter.has(id))) return invalid('invalid-scope');
@@ -129,9 +128,8 @@ export function analyzeRemoval(graph: Graph, context: RemovalContext): RemovalAn
     for (const id of directedScopeReachable(graph, originId, side, scope, removedBefore)) before.add(id);
     for (const id of directedScopeReachable(graph, originId, side, scope, removedAfter)) after.add(id);
   }
-  const lost = [...before].filter(id => !after.has(id) && !removedAfter.has(id));
-  const disconnectedVisited = lost.filter(id => visited.has(id));
-  return { before, after, disconnectedVisited, cutIds: disconnectedVisited.length ? [] : lost };
+  const cutIds = [...before].filter(id => !after.has(id) && !removedAfter.has(id) && !visited.has(id));
+  return { before, after, cutIds };
 }
 
 /**

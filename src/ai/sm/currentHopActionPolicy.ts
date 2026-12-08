@@ -17,21 +17,19 @@ export interface CurrentHopActionPolicyInput {
   pruneTargets: CurrentHopActionTarget[];
   /** Nodes already removed by an earlier accepted prune. */
   removedIds: ReadonlySet<string>;
-  /** Nodes already queued for a hop of their own. */
-  agendaIds: ReadonlySet<string>;
 }
 
 /** Pure action classification consumed atomically by NavigationEngine. */
 export interface CurrentHopActionPolicyResult {
   /** Nonfatal no-op prunes recorded for the next hop. */
   notices: InvalidRoute[];
-  /** Resolved prune targets that are not removed or queued. */
+  /** Resolved prune targets that are not removed: each is a prune vote. */
   acceptedPruneIds: string[];
 }
 
 /**
  * Classifies current-hop prune actions without mutating engine state. A removed target is a
- * no-op and a queued target a valid losing vote: both are notices. A prune the
+ * no-op notice; every other target is a prune vote, whether or not the node is queued. A prune the
  * backend cannot apply never reaches it: the route check rejects it.
  */
 export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInput): CurrentHopActionPolicyResult {
@@ -42,8 +40,7 @@ export function evaluateCurrentHopActionPolicy(input: CurrentHopActionPolicyInpu
     const id = target.resolved;
     // An unresolved id is a rejection of the route check, never a notice.
     if (!id) continue;
-    const kind = input.removedIds.has(id) ? 'prune_noop_removed' : input.agendaIds.has(id) ? 'prune_noop_queued' : undefined;
-    if (kind) notices.push(routeFault({ kind, id, path: target.path }));
+    if (input.removedIds.has(id)) notices.push(routeFault({ kind: 'prune_noop_removed', id, path: target.path }));
     else acceptedPruneIds.push(id);
   }
 

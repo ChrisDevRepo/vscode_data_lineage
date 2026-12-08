@@ -46,6 +46,8 @@ export interface ToolContract<TSchema extends z.ZodType = z.ZodType> {
    * observation is visible, Feedback 2 does not name the tool as a fact reader.
    */
   readonly defaultRead?: Readonly<Record<string, unknown>>;
+  /** See {@link ToolDefinition.holdsRepairDraft}. */
+  readonly holdsRepairDraft?: ToolDefinition['holdsRepairDraft'];
 }
 
 /**
@@ -79,7 +81,7 @@ export const TOOL_DEFS = [
     modelDescription: 'Commits this hop: the focus node\'s verdict and analysis, and its neighbor decisions.',
   },
   {
-    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit',
+    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit', holdsRepairDraft: true,
     modelDescription: 'Authors the report: sections, notes and graph role/color highlights.',
     progressLabel: 'Formatting final report…',
   },
