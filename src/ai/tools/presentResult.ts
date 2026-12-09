@@ -283,28 +283,22 @@ export function leafRepairsFromPaths(
   rawHighlightGroups: unknown,
   rawSections: unknown,
 ): Pick<PresentResultRepairAuthorization, 'highlightLabelIndexes' | 'sectionTextLeaves'> {
-  const highlightGroupPaths = failedPaths.filter(path => path.startsWith('highlight_groups'));
-  const highlightLabelPaths = highlightGroupPaths.filter(path => /^highlight_groups\.\d+\.label$/.test(path));
-  const highlightLabelIndexes = highlightLabelPaths.length > 0
-    && highlightLabelPaths.length === highlightGroupPaths.length
-    && Array.isArray(rawHighlightGroups)
-    && highlightLabelPaths.every(path => Number(path.split('.')[1]) < rawHighlightGroups.length)
-    ? [...new Set(highlightLabelPaths.map(path => Number(path.split('.')[1])))].sort((left, right) => left - right)
-    : undefined;
-  const sectionPaths = failedPaths.filter(path => path.startsWith('sections'));
-  const sectionLeafPaths = sectionPaths.filter(path => /^sections\.\d+\.(label|text)$/.test(path));
-  const sectionTextLeaves = sectionLeafPaths.length > 0
-    && sectionLeafPaths.length === sectionPaths.length
-    && Array.isArray(rawSections)
-    && sectionLeafPaths.every(path => Number(path.split('.')[1]) < rawSections.length)
-    ? [...new Set(sectionLeafPaths.map(path => Number(path.split('.')[1])))].sort((left, right) => left - right).map(index => ({
-      index,
-      fields: [...new Set(sectionLeafPaths.filter(path => Number(path.split('.')[1]) === index).map(path => path.split('.')[2] as 'label' | 'text'))].sort(),
-    }))
-    : undefined;
+  // The `<field>.<index>.<leaf>` paths, when every failed path of the list is such a leaf.
+  const leaves = (field: string, leaf: string, raw: unknown): string[][] | undefined => {
+    const own = failedPaths.filter(path => path.startsWith(field));
+    const leafPaths = own.filter(path => new RegExp(`^${field}\\.\\d+\\.(?:${leaf})$`).test(path));
+    return leafPaths.length > 0 && leafPaths.length === own.length && Array.isArray(raw) && leafPaths.every(path => Number(path.split('.')[1]) < raw.length)
+      ? leafPaths.map(path => path.split('.')) : undefined;
+  };
+  const indexesOf = (paths: readonly string[][]) => [...new Set(paths.map(([, index]) => Number(index)))].sort((left, right) => left - right);
+  const labels = leaves('highlight_groups', 'label', rawHighlightGroups);
+  const texts = leaves('sections', 'label|text', rawSections);
   return {
-    ...(highlightLabelIndexes ? { highlightLabelIndexes } : {}),
-    ...(sectionTextLeaves ? { sectionTextLeaves } : {}),
+    ...(labels ? { highlightLabelIndexes: indexesOf(labels) } : {}),
+    ...(texts ? { sectionTextLeaves: indexesOf(texts).map(index => ({
+      index,
+      fields: [...new Set(texts.filter(parts => Number(parts[1]) === index).map(parts => parts[2] as 'label' | 'text'))].sort(),
+    })) } : {}),
   };
 }
 

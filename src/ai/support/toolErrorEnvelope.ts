@@ -1926,18 +1926,11 @@ export function renderFeedbackSteps(
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []) ?? {};
   if (levelFaults(rejection).length === 0) return wayOut(context);
-  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const isStated = (fault: LevelFault, step: string): boolean => {
-    if (stated.includes(step)) return true;
-    if (fault.code !== 'enum' || !step.startsWith('Set ') || step.endsWith(' as in the example.')) return false;
-    const pointer = jsonPointer(schemaPath(fault.path));
-    return new RegExp(`(?:Set |, )${escape(pointer)}(?:,| to one of )`).test(stated);
-  };
   // Two steps at one field are one step offering both.
   const byField = new Map<string, Set<string>>();
   for (const { fault, example } of faultExamples(rejection, schema)) {
     const step = stepOf(fault, served, root, stated, example);
-    if (step === undefined || isStated(fault, step)) continue;
+    if (step === undefined || stated.includes(step)) continue;
     const field = jsonPointer(schemaPath(fault.path));
     byField.set(field, (byField.get(field) ?? new Set<string>()).add(step));
   }
