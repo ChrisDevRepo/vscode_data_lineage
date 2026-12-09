@@ -11,7 +11,7 @@ import {
 } from './types';
 import type { SimpleExecuteResult } from '../types/database';
 import type { LogChannel } from '../utils/log';
-import { quoteIdentifier } from '../utils/sql';
+import { extractBaseType, quoteIdentifier } from '../utils/sql';
 import { executeSimpleQuery } from './connectionManager';
 import type { DbSession } from './db/dbSession';
 import type { ColumnStats, TableStats } from './shared/bridgeContract';
@@ -39,11 +39,6 @@ const TYPE_CATEGORIES: Record<string, ColCategory> = {
 
 /** String types whose `= ''` also matches whitespace-only values, so emptiness uses byte length. */
 const VARIABLE_LENGTH_STRINGS: ReadonlySet<string> = new Set(['varchar', 'nvarchar']);
-
-/** Lowercase base type name without length/precision ('varchar(max)' -\> 'varchar'). @internal */
-export function extractBaseType(typeStr: string): string {
-  return typeStr.replace(/\(.*$/, '').trim().toLowerCase();
-}
 
 /** Classifies a column definition into a category; `skip` for computed/unprofilable. @internal */
 export function classifyColumn(col: ColumnDef): ColCategory {

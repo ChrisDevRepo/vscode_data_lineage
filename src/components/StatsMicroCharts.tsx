@@ -1,4 +1,5 @@
 import { Tooltip } from './ui/Tooltip';
+import { extractBaseType } from '../utils/sql';
 
 /** Short UI labels for base SQL types. */
 const TYPE_BADGE_LABELS: Record<string, string> = {
@@ -22,7 +23,7 @@ const TYPE_BADGE_LABELS: Record<string, string> = {
  * @internal
  */
 export function typeBadgeLabel(typeStr: string): string {
-  const base = typeStr.replace(/\(.*$/, '').trim().toLowerCase();
+  const base = extractBaseType(typeStr);
   return TYPE_BADGE_LABELS[base] ?? base.toUpperCase().slice(0, 4);
 }
 

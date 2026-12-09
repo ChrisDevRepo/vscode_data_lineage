@@ -172,3 +172,8 @@ export function normalizeBodyScript(raw: string): string {
     .map(line => line.trimEnd().replace(/\t/g, '  '))
     .join('\n');
 }
+
+/** Lowercase base type name without length/precision ('varchar(max)' -\> 'varchar'). */
+export function extractBaseType(typeStr: string): string {
+  return typeStr.replace(/\(.*$/, '').trim().toLowerCase();
+}

@@ -720,7 +720,7 @@ export function createMessageHandlers(
         getSession().projectName = 'Demo';
       }));
     }),
-    'dacpac-visualize': loadHandler(async (host, live, msg) => {
+    'dacpac-visualize': loadHandler(async (host, _live, msg) => {
       host.log('debug', 'Bridge', `Dacpac visualize requested for schemas: ${msg.schemas?.join(', ')}`);
       if (!cachedDacpac) {
         host.log('error', 'Bridge', 'Dacpac visualize', { code: 'session-expired' });
@@ -728,7 +728,6 @@ export function createMessageHandlers(
         return;
       }
       const config = buildExtensionConfig(host.getConfiguration());
-      if (live().aborted) return;
       const sess = getSession();
       const projectName = msg.projectName ?? sess.projectName ?? 'dacpac';
       try {
