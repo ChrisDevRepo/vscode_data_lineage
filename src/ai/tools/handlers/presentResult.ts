@@ -72,6 +72,68 @@ function findUncoveredCtChainNodes(
   return required.filter(id => !linked.has(lc(id)));
 }
 
+const COVERAGE_GAPS = {
+  both: { what: 'neither a section link nor a note', fix: 'add one grounded /notes entry and link the id in /sections/*/node_ids.', path: 'notes', fields: ['sections', 'notes'] },
+  note: { what: 'a section link and no note', fix: 'add one grounded /notes entry.', path: 'notes', fields: ['notes'] },
+  section: { what: 'a note and no section link', fix: 'link the id in /sections/*/node_ids.', path: 'sections', fields: ['sections'] },
+} as const;
+
+function nodeCoverageFault(
+  missing: string[], gap: keyof typeof COVERAGE_GAPS, notesHeld = true,
+): PresentResultViolation[] {
+  if (missing.length === 0) return [];
+  const { what, fix, path, fields } = COVERAGE_GAPS[gap];
+  const correction = gap === 'note' && !notesHeld
+    ? 'Send the full /notes list: one grounded entry per linked node, including each node named above.'
+    : `For each one: ${fix}`;
+  return [{
+    field: 'sections',
+    messages: [`/sections or /notes: node(s) with ${what}: ${quoteIds(missing)}.`, correction],
+    repairFields: fields,
+    paths: [path],
+    entryIds: missing,
+    faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: missing }],
+  }];
+}
+
+function missingNoteCoverage(
+  nodeIds: readonly string[], linkedIds: ReadonlySet<string>, notedIds: ReadonlySet<string>, notesHeld = true,
+): PresentResultViolation[] {
+  return nodeCoverageFault(nodeIds.filter(id => linkedIds.has(id) && !notedIds.has(id)), 'note', notesHeld);
+}
+
+/** Coverage facts available before a synthesis call passes its schema. */
+function rawNoteCoverageFault(
+  input: unknown, sess: AiSession, model: ReturnType<ToolServices['requireModel']>, schemaFault: ToolRejection,
+): ToolRejection | undefined {
+  const graph = sess.resultGraph;
+  if (!graph || !isRecord(input) || !Array.isArray(input.notes)) return undefined;
+  const failed = faultFields([schemaFault]);
+  if (failed.has('sections') || failed.has('remove_sections')) return undefined;
+  const store = sess.presentResultRepairDraft;
+  const held = store.get();
+  const notesHeld = Boolean(held?.notes?.length);
+  // A failed list contributes no entries to a partial draft. A full resend names its own gaps.
+  const notes = notesHeld && failed.has('notes') ? [] : input.notes;
+  if (!notes.every((entry: unknown) => isRecord(entry) && typeof entry.node_id === 'string')) return undefined;
+  const submitted = { sections: input.sections, remove_sections: input.remove_sections, notes } as PresentResultRepairPatch;
+  const merged = mergePresentResultRepairPatch(
+    held ?? {}, submitted, store.getAuthorization() ?? { fields: [] }, model.identifierCaseSensitive,
+  );
+  const { input: normalized } = normalizePresentResultNodeIds(merged, getModelNodeMap(model), model.identifierCaseSensitive);
+  const links = (normalized.sections ?? []).flatMap(section => section.node_ids ?? []);
+  const noteIds = (normalized.notes ?? []).map(note => note.node_id);
+  const nodes = graph.nodeIds;
+  const nodeSet = new Set(nodes);
+  if (![...links, ...noteIds].every(id => nodeSet.has(id))) return undefined;
+  const [violation] = missingNoteCoverage(nodes, new Set(links), new Set(noteIds), notesHeld);
+  if (!violation) return undefined;
+  return makeRejection({
+    fault: { code: REJECTION_CODES.validation, variant: 'messages', facts: { reason: violation.messages.join('\n') }, typed: false },
+    issuePaths: [...violation.paths], entryIds: [...(violation.entryIds ?? [])], errors: [...(violation.faults ?? [])],
+  });
+}
+
 /**
  * Merges a render that amends a committed report into a complete section array by the one keyed
  * rule a held-draft repair uses ({@link RepairDraftStore.mergeByKey}): every committed section
@@ -406,6 +468,10 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       : [];
     const heldDraft = sess.presentResultRepairDraft.get();
     const rejections = [schemaFault, ...unkeptFault, ...unknownRemoveFaults({ remove_sections: isRecord(input) ? input.remove_sections : undefined }, retainableSections, heldDraft), ...callFaults(input, s, sess, graphEdits)];
+    const coverageFault = presentResultStage === 'synthesis'
+      ? rawNoteCoverageFault(input, sess, model, schemaFault)
+      : undefined;
+    if (coverageFault) rejections.push(coverageFault);
     const failedPaths = [...new Set(rejections.flatMap(rejection => rejection.issuePaths ?? []))];
     const repair = holdRejectedPresentResult(sess.presentResultRepairDraft, input, failedPaths, retainableSections, graphEdits, model.identifierCaseSensitive);
     const authorization = sess.presentResultRepairDraft.getAuthorization();
@@ -837,22 +903,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const unnamedIds = [...linkedIds, ...callNotedIds].every(id => renderedNodeIds.has(id))
     ? resolvedNodeIds.filter(id => !namedIds.has(id))
     : [];
-  const bareParts = [
-    { ids: unnamedIds.filter(id => !linkedIds.has(id) && !notedIds.has(id)), what: 'neither a section link nor a note', fix: 'add one grounded /notes entry and link the id in /sections/*/node_ids.', path: 'notes', repairFields: ['sections', 'notes'] },
-    { ids: unnamedIds.filter(id => linkedIds.has(id) && !notedIds.has(id)), what: 'a section link and no note', fix: 'add one grounded /notes entry.', path: 'notes', repairFields: ['notes'] },
-    { ids: unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), what: 'a note and no section link', fix: 'link the id in /sections/*/node_ids.', path: 'sections', repairFields: ['sections'] },
-  ] as const;
-  for (const { ids, what, fix, path, repairFields } of bareParts) {
-    if (ids.length === 0) continue;
-    externalViolations.push({
-      field: 'sections',
-      messages: [`/sections or /notes: node(s) with ${what}: ${quoteIds(ids)}.`, `For each one: ${fix}`],
-      repairFields,
-      paths: [path],
-      entryIds: ids,
-      faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: ids }],
-    });
-  }
+  externalViolations.push(
+    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && !notedIds.has(id)), 'both'),
+    ...missingNoteCoverage(unnamedIds, linkedIds, notedIds),
+    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), 'section'),
+  );
   externalViolations.push(...unknownEvidenceViolation(scan, evidenceBlocks));
 
   let smSnapshot: SmState | null | undefined;
