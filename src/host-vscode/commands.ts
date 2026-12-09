@@ -6,7 +6,6 @@ import { postToWebview } from './bridgeHost';
 import { Logger } from '../utils/log';
 import { notifyError, notifyWarning, notifyInfo } from './notices';
 import { searchCatalog } from '../utils/modelSearch';
-import { markGitIgnored } from '../utils/gitIgnoredDir';
 import { applyModelToSession, buildExtensionConfig, isModelOverLimit } from '../bridge/handlers/load';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { registerConnectionCommands } from './connectionCommands';
@@ -94,10 +93,9 @@ export function registerCommands(
     }),
 
     /**
-     * Dumps the AI State Machine (SM) state to a JSON file under the workspace's `tmp/sm-dumps`,
-     * for debugging deep-trace and non-deterministic AI failures. Returns the state, also when no
-     * workspace folder is open to write it to; `undefined` only with no state machine or a failed
-     * write.
+     * Opens the AI State Machine (SM) state as JSON in an unsaved editor tab, for debugging
+     * deep-trace and non-deterministic AI failures. Returns the state; `undefined` only with no
+     * state machine or a failed open.
      */
     vscode.commands.registerCommand('dataLineageViz.dumpSmState', async () => {
       const sess = getSession();
@@ -113,27 +111,13 @@ export function registerCommands(
       }
       try {
         const state = sm.toJSON();
-        const dump = JSON.stringify(state, null, 2);
-        const ts = new Date().toISOString().replace(/[:.]/g, '-');
-        const wsFolder = vscode.workspace.workspaceFolders?.[0];
-        if (!wsFolder) {
-          notifyWarning(aiLogger, 'Dump SM state', 'Data Lineage: No workspace folder open.', { command: 'dataLineageViz.dumpSmState' });
-          return state;
-        }
-        const dir = vscode.Uri.joinPath(wsFolder.uri, 'tmp', 'sm-dumps');
-        await vscode.workspace.fs.createDirectory(dir);
-        await markGitIgnored(dir.fsPath);
-        const fileUri = vscode.Uri.joinPath(dir, `sm-${ts}.json`);
-        await vscode.workspace.fs.writeFile(fileUri, Buffer.from(dump, 'utf-8'));
-        aiLogger.debug(`SM state dumped to ${fileUri.fsPath}`);
-        const doc = await vscode.workspace.openTextDocument(fileUri);
+        const doc = await vscode.workspace.openTextDocument({ content: JSON.stringify(state, null, 2), language: 'json' });
         await vscode.window.showTextDocument(doc);
         return state;
       } catch (err) {
         notifyError(aiLogger, 'Dump SM state', 'Data Lineage: Failed to dump SM state.', err, { command: 'dataLineageViz.dumpSmState' });
       }
     }),
-
 
     vscode.commands.registerCommand('dataLineageViz.createParseRules', () =>
       createYamlScaffold(context, configLogger, 'parseRules.yaml', 'defaultParseRules.yaml', 'parseRulesFile')

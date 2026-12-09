@@ -39,7 +39,7 @@ Include:
 ### Local files and configuration
 
 - Credential-shaped text is removed from log lines.
-- AI trace logging is off by default. **Enable AI Trace Logging for This Session** writes model and tool diagnostics to `tmp/lm-trace/` in the first workspace folder until the extension host restarts. **Dump AI State Machine** writes to `tmp/sm-dumps/`. **Copy Debug Info** copies to the clipboard.
+- AI trace logging is off by default. **Enable AI Trace Logging for This Session** writes model and tool diagnostics to `tmp/lm-trace/` in the first workspace folder until the extension host restarts. **Dump AI State Machine** opens the dump in an unsaved editor tab; nothing is written until you save it. **Copy Debug Info** copies to the clipboard.
 - These outputs can contain database and schema names, SQL, prompts and responses. Review them before sharing and keep them out of version control.
 - Custom YAML files (parse rules, DMV queries, AI templates) are trusted local configuration. Do not load untrusted YAML. In an untrusted workspace (Restricted Mode), workspace values of `dataLineageViz.parseRulesFile`, `dmvQueriesFile`, `excludePatterns` and `ai.outputTemplateFile` are ignored until the workspace is trusted; user-level values still apply.
 - The webview cannot make network requests; scripts load only from the extension.
