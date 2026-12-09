@@ -162,6 +162,8 @@ export interface DatabaseModel {
    * DSP. Optional so `buildModel` stays lane-agnostic; both production extractors always set it.
    */
   source?: ModelSource;
+  /** Live connection the model came from; absent for a DACPAC. Not in the webview schema. */
+  sourceIdentity?: { server: string; database: string };
 }
 
 /** Ingestion lane that produced a {@link DatabaseModel}. */
