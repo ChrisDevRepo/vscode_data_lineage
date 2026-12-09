@@ -39,7 +39,7 @@ import { reconcileAiView, reconcileSavedView, migrateSavedView, annotatedNodeIds
 import { BRIDGE_PROTOCOL_VERSION, ExtensionToWebviewMsgSchema, parseRejectionLogs, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { escapeRegexLiteral } from '../utils/sql';
 import { notifyUser } from '../utils/notify';
-import type { Project, FilterProfile, DacpacConnection, DatabaseConnection, AIViewMetadata } from '../engine/projectStore';
+import type { Project, FilterProfile, DacpacConnection, AIViewMetadata } from '../engine/projectStore';
 import { createProject, addFilterProfile, deleteFilterProfile, serializeFilter, deserializeFilter } from '../engine/projectStore';
 import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
 import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
@@ -167,7 +167,8 @@ export function App() {
   const [loadingStats, setLoadingStats] = useState<string | null>(null);
   const [loadingError, setLoadingError] = useState<string | null>(null);
   /** What the visualizing screen is loading: Retry runs it again, Cancel returns to its source. */
-  type LastLoad = { kind: 'project'; id: string } | { kind: 'create'; name: string; conn: DacpacConnection | DatabaseConnection | null };
+  type LastLoad = { kind: 'project'; id: string }
+    | { kind: 'create'; name: string; conn: DacpacConnection | null; schemas: Set<string> };
   const [lastLoad, setLastLoad] = useState<LastLoad | null>(null);
   /** Line the create form shows after a cancelled load. */
   const [createNotice, setCreateNotice] = useState<string | null>(null);
@@ -437,31 +438,33 @@ export function App() {
     setActiveProjectId(null);
   }, [loadingError, dacpacLoader.resetToStart]);
 
-  const handleCreateVisualize = useCallback((projectName: string, conn: DacpacConnection | DatabaseConnection | null) => {
+  const handleCreateVisualize = useCallback((projectName: string, conn: DacpacConnection | null, schemas: Set<string>) => {
     setLoadingPhase('load');
     setLoadingStats(null);
     setLoadingError(null);
     setCreateNotice(null);
     setSourceName(projectName);
 
-    if (conn && conn.type === 'dacpac') {
+    if (conn) {
       const project = createProject(projectName, conn);
       setActiveProjectId(project.id);
 
       host.post({ type: 'save-project', project });
-      dacpacLoader.visualize(dacpacLoader.selectedSchemas, projectName, project.id);
+      dacpacLoader.visualize(schemas, projectName, project.id);
     } else {
-      dacpacLoader.visualize(dacpacLoader.selectedSchemas, projectName);
+      dacpacLoader.visualize(schemas, projectName);
     }
 
-    setLastLoad({ kind: 'create', name: projectName, conn });
+    setLastLoad({ kind: 'create', name: projectName, conn, schemas });
     setView('visualizing');
-  }, [dacpacLoader.visualize, dacpacLoader.selectedSchemas, host]);
+  }, [dacpacLoader.visualize, host]);
 
   /** Re-runs the failed load; only a saved project or a live database can run again. */
   const retryLoad = useMemo(() => {
     if (lastLoad?.kind === 'project') return () => handleOpenProject(lastLoad.id);
-    if (lastLoad?.kind === 'create' && lastLoad.conn === null) return () => handleCreateVisualize(lastLoad.name, null);
+    if (lastLoad?.kind === 'create' && lastLoad.conn === null) {
+      return () => handleCreateVisualize(lastLoad.name, null, lastLoad.schemas);
+    }
     return null;
   }, [lastLoad, handleOpenProject, handleCreateVisualize]);
 

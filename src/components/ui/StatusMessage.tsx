@@ -3,7 +3,7 @@ import { Tooltip } from './Tooltip';
 
 type StatusType = 'error' | 'warning' | 'success' | 'info';
 
-interface StatusMessageProps {
+export interface StatusMessageProps {
   text: string;
   type: StatusType;
 }

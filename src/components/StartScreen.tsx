@@ -143,7 +143,7 @@ export const StartScreen = memo(function StartScreen({
 
   if (showProjects) {
     return (
-      <WizardPanel footer={footer}>
+      <WizardPanel footer={footer} logoUri={window.LOGO_URI}>
         <div className="flex items-center gap-2">
           <Tooltip content="Back" className="ln-tooltip--wizard">
             <button
@@ -264,7 +264,7 @@ export const StartScreen = memo(function StartScreen({
   }
 
   return (
-    <WizardPanel footer={footer}>
+    <WizardPanel footer={footer} logoUri={window.LOGO_URI}>
       {startMessage && (
         <StatusMessage text={startMessage} type="error" />
       )}

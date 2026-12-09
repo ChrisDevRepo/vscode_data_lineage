@@ -1,234 +1,143 @@
-import { memo, useState, useCallback, useMemo, useId } from 'react';
-import { Button } from './ui/Button';
-import { Tooltip } from './ui/Tooltip';
-import { WizardPanel } from './ui/WizardPanel';
-import { StatusMessage } from './ui/StatusMessage';
-import { SchemaSelector } from './SchemaSelector';
-import { Spinner } from './ui/Spinner';
+import { memo, useId, useMemo, useState } from 'react';
 import type { DacpacLoaderState } from '../hooks/useDacpacLoader';
 import type { DacpacConnection, DatabaseConnection, StoredConnectionInfo } from '../engine/projectStore';
 import { generateProjectName } from '../engine/projectStore';
-import { exceedsObjectLimit, formatObjectLimitMessage } from '../engine/modelFilters';
+import { formatObjectLimitMessage } from '../engine/modelFilters';
+import { CatalogOnboarding } from './CatalogOnboarding';
+import { Spinner } from './ui/Spinner';
+import { Tooltip } from './ui/Tooltip';
 
 interface CreateFlowProps {
-  /** The state object from the `useDacpacLoader` hook, managing the connection lifecycle. */
   loader: DacpacLoaderState;
-  /** Project name to start with; a load that was cancelled returns here with the name entered. */
   initialProjectName: string;
-  /** Line shown under Back, e.g. after a cancelled load. */
   notice: string | null;
-  /** The global maximum node limit, used for displaying warnings in the schema selector. */
   maxNodes: number;
-  /** Callback triggered to return to the previous screen (StartScreen). */
   onBack: () => void;
-  /**
-   * Finalizes project creation and starts the visualization, given the project name (user-defined
-   * or auto-generated) and the connection metadata (Dacpac or Database).
-   */
-  onVisualize: (projectName: string, connection: DacpacConnection | DatabaseConnection | null) => void;
+  onVisualize: (projectName: string, connection: DacpacConnection | null, schemas: Set<string>) => void;
 }
 
-/**
- * Wizard that guides the user through creating a lineage visualization in two phases: Source
- * Selection (open a .dacpac or connect to a live database), then, once a source is partially loaded
- * (Phase 1), Configuration: project name (auto-generated if blank), schemas to include, and a
- * warning when the scope exceeds the recommended node limit.
- */
+type Source = 'dacpac' | 'database';
+
+/** Adapts the editor's source pickers and project creation to catalog onboarding. */
 export const CreateFlow = memo(function CreateFlow({
-  loader,
-  initialProjectName,
-  notice,
-  maxNodes,
-  onBack,
-  onVisualize,
+  loader, initialProjectName, notice, maxNodes, onBack, onVisualize,
 }: CreateFlowProps) {
   const [projectName, setProjectName] = useState(initialProjectName);
   const projectNameInputId = useId();
+  const preview = useMemo(() => {
+    if (loader.schemaPreview) return loader.schemaPreview;
+    if (!loader.model) return null;
+    const { schemas, nodes, identifierCaseSensitive } = loader.model;
+    return { schemas, totalObjects: nodes.length, identifierCaseSensitive };
+  }, [loader.schemaPreview, loader.model]);
 
-  const schemaOrModel = loader.schemaPreview ?? loader.model;
-  const hasSource = !!schemaOrModel;
-  const isPhase1Loading = loader.isLoading && !loader.schemaPreview && !loader.model;
+  function fileConnection(schemas: ReadonlySet<string>): DacpacConnection | null {
+    return loader.filePath ? {
+      type: 'dacpac', path: loader.filePath, displayName: loader.fileName ?? '', schemas: [...schemas],
+    } : null;
+  }
 
-  /** Total object count across selected schemas, from the Phase 1 preview counts. */
-  const selectedCount = useMemo(() => {
-    const schemas = schemaOrModel?.schemas ?? [];
-    return schemas
-      .filter(s => loader.selectedSchemas.has(s.name))
-      .reduce((sum, s) => sum + s.nodeCount, 0);
-  }, [schemaOrModel, loader.selectedSchemas]);
-  const overLimit = exceedsObjectLimit(selectedCount, maxNodes);
-
-  const autoName = useCallback(() => {
+  function autoName(schemas: ReadonlySet<string>): string {
     if (!loader.fileName) return '';
-    if (loader.filePath) {
-      const conn: DacpacConnection = {
-        type: 'dacpac',
-        path: loader.filePath,
-        displayName: loader.fileName,
-        schemas: Array.from(loader.selectedSchemas),
-      };
-      return generateProjectName(conn);
-    }
-    const conn: DatabaseConnection = {
-      type: 'database',
-      connectionInfo: {} as StoredConnectionInfo,
-      sourceName: loader.fileName,
-      schemas: Array.from(loader.selectedSchemas),
+    const connection: DacpacConnection | DatabaseConnection = fileConnection(schemas) ?? {
+      type: 'database', connectionInfo: {} as StoredConnectionInfo, sourceName: loader.fileName,
+      schemas: [...schemas],
     };
-    return generateProjectName(conn);
-  }, [loader.fileName, loader.filePath, loader.selectedSchemas]);
-
-  const displayName = projectName || autoName();
-
-  const handleVisualize = useCallback(() => {
-    const name = displayName.trim() || autoName().trim() || loader.fileName || 'Project';
-    if (loader.filePath) {
-      const conn: DacpacConnection = {
-        type: 'dacpac',
-        path: loader.filePath,
-        displayName: loader.fileName ?? '',
-        schemas: Array.from(loader.selectedSchemas),
-      };
-      onVisualize(name, conn);
-    } else {
-      onVisualize(name, null);
-    }
-  }, [displayName, autoName, loader.filePath, loader.fileName, loader.selectedSchemas, onVisualize]);
-
-  const canVisualize = hasSource && loader.selectedSchemas.size > 0 && !loader.isLoading && !overLimit;
-
-  const footer = hasSource && !isPhase1Loading ? (
-    <Button variant="primary" className="w-full" disabled={!canVisualize} onClick={handleVisualize}>
-      Visualize
-    </Button>
-  ) : undefined;
+    return generateProjectName(connection);
+  }
 
   return (
-    <WizardPanel footer={footer}>
-      <button
-        className="flex items-center gap-1 text-xs hover:underline ln-text-link"
-        onClick={onBack}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3.5 h-3.5">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
-        </svg>
-        Back
-      </button>
-
-      {notice && <StatusMessage text={notice} type="info" />}
-
-      {/* Source selection — locked once source is loaded */}
-      {hasSource && !isPhase1Loading ? (
-        <div className="flex items-center gap-2 px-3 py-2.5 rounded-sm text-sm ln-file-picker" style={{ opacity: 0.7, cursor: 'default' }}>
-          {loader.filePath ? (
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 shrink-0">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
-            </svg>
-          ) : (
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 shrink-0">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 5.625c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" />
-            </svg>
-          )}
-          <Tooltip content={loader.filePath ?? loader.fileName} multiline maxWidth={420} className="ln-tooltip--wizard" asChild>
-            <span className="truncate flex-1">{loader.fileName}</span>
-          </Tooltip>
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--ln-wizard-fg-dim)' }}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
-          </svg>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <button
-            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-sm text-sm text-left ln-file-picker ln-list-item"
-            onClick={loader.openFile}
-            disabled={loader.isLoading}
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 shrink-0">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
-            </svg>
-            <span className="truncate">
-              {loader.fileName && loader.filePath ? loader.fileName : 'Open .dacpac file…'}
-            </span>
-            {isPhase1Loading && loader.loadingContext === 'dacpac' && <InlineSpinner />}
-          </button>
-
-          <div className="flex items-center gap-2">
-            <div className="flex-1 ln-border-top" />
-            <span className="text-xs ln-text-muted">or</span>
-            <div className="flex-1 ln-border-top" />
-          </div>
-
-          <button
-            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-sm text-sm text-left ln-file-picker ln-list-item"
-            onClick={loader.connectToDatabase}
-            disabled={loader.isLoading}
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4 shrink-0">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 5.625c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" />
-            </svg>
-            <span className="truncate">
-              {loader.fileName && !loader.filePath ? loader.fileName : 'Connect to database…'}
-            </span>
-            {isPhase1Loading && loader.loadingContext === 'database' && <InlineSpinner />}
-          </button>
-
-          {loader.status && (
-            <StatusMessage text={loader.status.text} type={loader.status.type} />
-          )}
+    <CatalogOnboarding<Source>
+      sourceKey={loader.filePath ?? loader.fileName}
+      preview={preview}
+      initialSelectedSchemas={loader.selectedSchemas.size ? loader.selectedSchemas : undefined}
+      sourcePicker={pick => <SourcePicker loader={loader} locked={preview !== null} onPick={pick} />}
+      details={schemas => (
+        <div className="space-y-1">
+          <label htmlFor={projectNameInputId} className="text-xs font-medium ln-text">Project name</label>
+          <input id={projectNameInputId} type="text" value={projectName || autoName(schemas)}
+            onChange={event => setProjectName(event.target.value)}
+            placeholder="e.g. AdventureWorks 2026-03-24 14:35"
+            className="w-full h-8 px-2 text-sm rounded-sm ln-input" />
         </div>
       )}
-
-      {/* Phase 2: project name + schema selector (shown after Phase 1 completes) */}
-      {hasSource && !isPhase1Loading && (
-        <>
-          <div className="space-y-1">
-            <label htmlFor={projectNameInputId} className="text-xs font-medium ln-text">Project name</label>
-            <input
-              id={projectNameInputId}
-              type="text"
-              value={displayName}
-              onChange={(e) => setProjectName(e.target.value)}
-              placeholder="e.g. AdventureWorks 2026-03-24 14:35"
-              className="w-full h-8 px-2 text-sm rounded-sm ln-input"
-            />
-          </div>
-
-          {(loader.schemaPreview ?? loader.model)?.schemas && (() => {
-            const schemas = (loader.schemaPreview ?? loader.model)!.schemas;
-            if (schemas.length === 0) {
-              return (
-                <div className="ln-status-warning text-xs px-3 py-2 rounded-sm">
-                  {loader.status?.text ?? 'No schemas found — the file may be empty or damaged.'}
-                </div>
-              );
-            }
-            return (
-              <>
-                <SchemaSelector
-                  schemas={schemas}
-                  identifierCaseSensitive={schemaOrModel?.identifierCaseSensitive}
-                  selectedSchemas={loader.selectedSchemas}
-                  onToggle={loader.toggleSchema}
-                  onSelectAll={loader.selectAllSchemas}
-                  onClearAll={loader.clearAllSchemas}
-                />
-                {overLimit ? (
-                  <StatusMessage text={formatObjectLimitMessage(selectedCount, maxNodes)} type="error" />
-                ) : (
-                  <div className="text-xs px-1" style={{ color: 'var(--ln-wizard-fg-dim)' }}>
-                    {`${selectedCount.toLocaleString()} objects selected`}
-                  </div>
-                )}
-              </>
-            );
-          })()}
-        </>
+      busy={loader.isLoading}
+      status={preview ? null : loader.status}
+      notice={notice}
+      logoUri={window.LOGO_URI}
+      maxNodes={maxNodes}
+      loadLabel="Visualize"
+      emptyMessage={loader.status?.text ?? 'No schemas found — the file may be empty or damaged.'}
+      formatLimitMessage={formatObjectLimitMessage}
+      onPreviewSource={source => source === 'dacpac' ? loader.openFile() : loader.connectToDatabase()}
+      onLoadSchemas={schemas => onVisualize(
+        projectName.trim() || autoName(schemas).trim() || loader.fileName || 'Project',
+        fileConnection(schemas), schemas,
       )}
-    </WizardPanel>
+      onBack={() => {
+        if (loader.isLoading) loader.cancelLoading();
+        onBack();
+      }}
+      onCancel={loader.cancelLoading}
+    />
   );
 });
 
-/** Inline loading indicator for wizard actions. */
-function InlineSpinner() {
-  return <Spinner className="w-4 h-4 ml-auto shrink-0" />;
+function SourcePicker({ loader, locked, onPick }: {
+  loader: DacpacLoaderState;
+  locked: boolean;
+  onPick: (source: Source) => void;
+}) {
+  const source = loader.filePath ? 'dacpac' : 'database';
+  if (locked) {
+    return (
+      <div className="flex items-center gap-2 px-3 py-2.5 rounded-sm text-sm ln-file-picker"
+        style={{ opacity: 0.7, cursor: 'default' }}>
+        <SourceIcon source={source} />
+        <Tooltip content={loader.filePath ?? loader.fileName} multiline maxWidth={420}
+          className="ln-tooltip--wizard" asChild>
+          <span className="truncate flex-1">{loader.fileName}</span>
+        </Tooltip>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5}
+          stroke="currentColor" className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--ln-wizard-fg-dim)' }}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+        </svg>
+      </div>
+    );
+  }
+
+  function option(kind: Source, label: string) {
+    return (
+      <button type="button"
+        className="w-full flex items-center gap-2 px-3 py-2.5 rounded-sm text-sm text-left ln-file-picker ln-list-item"
+        onClick={() => onPick(kind)} disabled={loader.isLoading}>
+        <SourceIcon source={kind} />
+        <span className="truncate">{(kind === source && loader.fileName) || label}</span>
+        {loader.isLoading && loader.loadingContext === kind && <Spinner className="w-4 h-4 ml-auto shrink-0" />}
+      </button>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {option('dacpac', 'Open .dacpac file…')}
+      <div className="flex items-center gap-2">
+        <div className="flex-1 ln-border-top" />
+        <span className="text-xs ln-text-muted">or</span>
+        <div className="flex-1 ln-border-top" />
+      </div>
+      {option('database', 'Connect to database…')}
+    </div>
+  );
+}
+
+function SourceIcon({ source }: { source: Source }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5}
+      stroke="currentColor" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d={source === 'dacpac'
+        ? 'M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z'
+        : 'M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 5.625c0 2.278-3.694 4.125-8.25 4.125S3.75 14.278 3.75 12'} />
+    </svg>
+  );
 }

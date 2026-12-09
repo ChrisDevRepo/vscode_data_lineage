@@ -62,9 +62,6 @@ export interface DacpacLoaderState {
   clearPendingVisualize: () => void;
   /** Starts the Phase 2 extraction for the selected schemas. */
   visualize: (selectedSchemas: Set<string>, projectName?: string, projectId?: string) => void;
-  toggleSchema: (name: string) => void;
-  selectAllSchemas: (names: string[]) => void;
-  clearAllSchemas: (names: string[]) => void;
 }
 
 /**
@@ -193,6 +190,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       if (msg.type === 'dacpac-schema-preview') {
         if (msg.config) applyConfig(msg.config);
         const name = msg.sourceName || 'dacpac';
+        isDatabaseSourceRef.current = false;
         setModel(null);  // clear stale model so visualize() routes to dacpac path
         setFilePath(msg.filePath ?? null);
         applySchemaPreview(msg.preview, name);
@@ -221,6 +219,8 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       if (msg.type === 'db-schema-preview') {
         if (msg.config) applyConfig(msg.config);
         const name = msg.sourceName || 'Database';
+        setModel(null);
+        setFilePath(null);
         applySchemaPreview(msg.preview, name);
         isDatabaseSourceRef.current = true;
         setIsLoading(false);
@@ -253,6 +253,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
   }, [onConfigReceived, applyModel, applySchemaPreview, host]);
 
   const visualize = useCallback((schemas: Set<string>, projectName?: string, projectId?: string) => {
+    setSelectedSchemas(schemas);
     const named = projectName ? { projectName } : {};
     if (schemaPreview !== null && model === null && !isDatabaseSourceRef.current) {
       host.post({ type: 'dacpac-visualize', schemas: Array.from(schemas), ...named, ...(projectId ? { projectId } : {}), loadId: beginLoad() });
@@ -269,6 +270,9 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
 
   const openFile = useCallback(() => {
     isDemoRef.current = false;
+    setIsLoading(true);
+    setLoadingContext('dacpac');
+    setStatus(null);
     host.post({ type: 'open-dacpac', loadId: beginLoad() });
   }, [host, beginLoad]);
 
@@ -329,32 +333,10 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
     setPendingVisualize(false);
   }, []);
 
-  const toggleSchema = useCallback((name: string) => {
-    setSelectedSchemas((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
-  }, []);
-
-  const selectAllSchemas = useCallback((names: string[]) => {
-    setSelectedSchemas(prev => new Set([...prev, ...names]));
-  }, []);
-
-  const clearAllSchemas = useCallback((names: string[]) => {
-    setSelectedSchemas(prev => {
-      const next = new Set(prev);
-      names.forEach(n => next.delete(n));
-      return next;
-    });
-  }, []);
-
   return {
     model, schemaPreview, selectedSchemas, isLoading, loadingContext, fileName, filePath, status,
     pendingAutoVisualize, pendingVisualize, isDemo: isDemoRef.current, projectId: projectIdRef.current,
     openFile, resetToStart, loadProject, loadDemo, connectToDatabase, cancelLoading,
     clearAutoVisualize, clearPendingVisualize, visualize,
-    toggleSchema, selectAllSchemas, clearAllSchemas,
   };
 }

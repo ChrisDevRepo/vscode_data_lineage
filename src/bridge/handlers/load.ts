@@ -447,23 +447,22 @@ export function createLoadHandlers(
       }
     },
     'open-dacpac': loadHandler(async (host, live) => {
-      const file = await dacpacs.pick();
-      if (file) {
-        bridgeLogger.info('Dacpac selected');
-        bridgeLogger.debug(`Selected dacpac: ${file.path}`);
-        const data = await file.read();
-        if (isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
-        const config = buildExtensionConfig(host.getConfiguration());
-        let extracted: Awaited<ReturnType<typeof extractSchemaPreview>>;
-        try {
-          extracted = await extractSchemaPreview(data);
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err);
-          dacpacLogger.error('Open dacpac', err);
-          dacpacLogger.debug(`Open dacpac failed: ${file.path}`);
-          host.postMessage({ type: 'db-error', message: `Could not open ${path.basename(file.path)}: ${reason}` });
+      let filePath: string | undefined;
+      try {
+        const file = await dacpacs.pick();
+        if (live().aborted) return;
+        if (!file) {
+          bridgeLogger.info('Dacpac picker cancelled');
+          host.postMessage({ type: 'db-cancelled' });
           return;
         }
+        filePath = file.path;
+        bridgeLogger.info('Dacpac selected');
+        bridgeLogger.debug(`Selected dacpac: ${filePath}`);
+        const data = await file.read();
+        if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
+        const config = buildExtensionConfig(host.getConfiguration());
+        const extracted = await extractSchemaPreview(data);
         if (live().aborted) return;
         const { preview } = extracted;
         state.cachedDacpac = extracted;
@@ -471,13 +470,17 @@ export function createLoadHandlers(
           type: 'dacpac-schema-preview',
           preview,
           config,
-          sourceName: path.basename(file.path, '.dacpac'),
-          filePath: file.path
+          sourceName: path.basename(filePath, '.dacpac'),
+          filePath,
         });
         dacpacLogger.info(`Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
-      } else {
-        bridgeLogger.info('Dacpac picker cancelled');
-        host.postMessage({ type: 'db-cancelled' });
+      } catch (err) {
+        if (live().aborted) return;
+        const reason = redactSecrets(err instanceof Error ? err.message : String(err));
+        const name = filePath ? path.basename(filePath) : 'DACPAC picker';
+        dacpacLogger.error('Open dacpac', err);
+        if (filePath) dacpacLogger.debug(`Open dacpac failed: ${filePath}`);
+        host.postMessage({ type: 'db-error', message: `Could not open ${name}: ${reason}` });
       }
     }),
     'load-project': loadHandler(async (host, live, msg) => {
