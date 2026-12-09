@@ -1,0 +1,124 @@
+/** Database import service: a session in, a schema preview or a lineage model out; no host. */
+
+import type { SimpleExecuteResult } from '../types/database';
+import { Logger, type LogChannel } from '../utils/log';
+import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, type DmvQuery } from './connectionManager';
+import type { DbSession } from './db/dbSession';
+import { buildModelFromDmv, buildSchemaPreview, validateQueryResult, type DmvResults } from './dmvExtractor';
+import type { DatabaseModel, SchemaPreview } from './types';
+
+/** The probe must not inherit the bulk-query budget; an unreachable server would stall it. */
+const PLATFORM_PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * Probes the platform; a failed or unusable probe yields `undefined` (explicit unknown platform),
+ * never a guessed default. `getServerInfo` is no fallback: it sends the same query.
+ */
+async function loadDatabasePlatform(
+  session: DbSession,
+  queries: DmvQuery[],
+  channel: LogChannel,
+  timeoutMs: number,
+): Promise<SimpleExecuteResult | undefined> {
+  const logger = Logger.create(channel, 'DB');
+  const platformQuery = queries.find(q => q.name === 'platform-info');
+  const probeTimeoutMs = Math.min(timeoutMs, PLATFORM_PROBE_TIMEOUT_MS);
+  const fallback = 'platform will be explicit unknown';
+
+  if (platformQuery) {
+    try {
+      const resultMap = await executeDmvQueries(session, [platformQuery], channel, undefined, probeTimeoutMs);
+      const platformInfo = resultMap.get('platform-info');
+      const missingColumns = platformInfo ? validateQueryResult('platform-info', platformInfo) : [];
+      if (platformInfo?.rows.length && missingColumns.length === 0) return platformInfo;
+      const reason = missingColumns.length > 0
+        ? `missing columns: ${missingColumns.join(', ')}`
+        : 'no rows';
+      logger.debug(`Platform query returned unusable metadata (${reason}) — ${fallback}`);
+    } catch (err) {
+      logger.debug(`Platform query failed — ${fallback}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else {
+    logger.debug(`Custom DMV configuration has no platform-info query — ${fallback}`);
+  }
+  return undefined;
+}
+
+/**
+ * Phase 1: lists the schemas of the connected database with their object counts, so the caller can
+ * pick which to import.
+ *
+ * @throws When `queries` has no `schema-preview` or the query returns no result.
+ */
+export async function previewDatabase(
+  session: DbSession,
+  { queries, timeoutMs }: { queries: DmvQuery[]; timeoutMs: number },
+  { channel }: { channel: LogChannel },
+): Promise<SchemaPreview> {
+  const logger = Logger.create(channel, 'DB');
+  const previewQuery = queries.find(q => q.name === 'schema-preview');
+  if (!previewQuery) throw new Error('Missing schema-preview query');
+  logger.info('Running schema preview query');
+  const resultMap = await executeDmvQueries(session, [previewQuery], channel, undefined, timeoutMs);
+  const result = resultMap.get('schema-preview');
+  if (!result) throw new Error('No schema preview result');
+  const preview = buildSchemaPreview(result, await loadDatabasePlatform(session, queries, channel, timeoutMs));
+  logger.info(`Phase 1 Complete — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
+  return preview;
+}
+
+/**
+ * Phase 2: runs the schema-filtered queries for `schemas` and builds the lineage model.
+ *
+ * @param onProgress - Called before each step; the total counts the platform probe and catalog.
+ * @throws When a required query (`nodes`, `columns`, `dependencies`) fails or returns no result.
+ */
+export async function importDatabase(
+  session: DbSession,
+  { schemas, queries, timeoutMs, externalRefs, database }: {
+    schemas: string[];
+    queries: DmvQuery[];
+    timeoutMs: number;
+    externalRefs: boolean;
+    database?: string;
+  },
+  { channel, onProgress }: { channel: LogChannel; onProgress: (step: number, total: number, label: string) => void },
+): Promise<DatabaseModel> {
+  const logger = Logger.create(channel, 'DB');
+  logger.info(`Running Phase 2 queries for ${schemas.length} schema(s)`);
+  logger.debug(`Running Phase 2 queries for schemas: ${schemas.join(', ')}`);
+  const allObjectsQuery = queries.find(q => q.name === 'all-objects');
+  const leadSteps = allObjectsQuery ? 2 : 1;
+  const totalSteps = queries.filter(isPhase2Query).length + leadSteps;
+  onProgress(1, totalSteps, 'Detecting database platform');
+  const platformInfo = await loadDatabasePlatform(session, queries, channel, timeoutMs);
+  let allObjectsResult: SimpleExecuteResult | undefined;
+  if (allObjectsQuery) {
+    onProgress(2, totalSteps, 'Loading object catalog');
+    try {
+      const catalogMap = await executeDmvQueries(session, [allObjectsQuery], channel, undefined, timeoutMs);
+      allObjectsResult = catalogMap.get('all-objects');
+    } catch (err) {
+      logger.warn('Object catalog unavailable — cross-schema references stay unresolved');
+      logger.debug(`Object catalog query failed — ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  const resultMap = await executeDmvQueriesFiltered(session, queries, schemas, channel, (step, total, label) => {
+    onProgress(step + leadSteps, total + leadSteps, label);
+  }, timeoutMs);
+  const requireResult = (name: 'nodes' | 'columns' | 'dependencies'): SimpleExecuteResult => {
+    const result = resultMap.get(name);
+    if (!result) throw new Error(`No '${name}' result from Phase 2 DMV queries`);
+    return result;
+  };
+  const dmvResults: DmvResults = {
+    nodes: requireResult('nodes'),
+    columns: requireResult('columns'),
+    dependencies: requireResult('dependencies'),
+    allObjects: allObjectsResult,
+    platformInfo,
+  };
+  const parseLogger = Logger.create(channel, 'Parse');
+  parseLogger.info(`Phase 2 Resolution: Starting object parsing for ${dmvResults.nodes.rowCount} nodes...`);
+  return buildModelFromDmv(dmvResults, database, externalRefs, (msg) => parseLogger.debug(msg));
+}

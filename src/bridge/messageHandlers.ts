@@ -20,9 +20,7 @@ import {
 } from '../engine/types';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../engine/dacpacExtractor';
 import { checkObjectLimit, formatObjectLimitMessage } from '../engine/modelFilters';
-import {
-  executeDmvQueries, executeDmvQueriesFiltered, executeSimpleQuery, isPhase2Query, type DmvQuery,
-} from '../engine/connectionManager';
+import { executeSimpleQuery, type DmvQuery } from '../engine/connectionManager';
 import { connectDatabase, connectionErrorHooks, loadDmvQueries, createDmvQueryCache } from '../host/dbHost';
 import { createDbEnv } from '../host/connectionCommands';
 import type { BuiltInEnv } from '../engine/db/builtInProvider';
@@ -30,10 +28,9 @@ import type { DbSession } from '../engine/db/dbSession';
 import { usesMssqlExtension } from '../engine/db/mssqlRetiring';
 import { connectionFailure, isTransientConnectionError, reportConnectionError } from '../host/connectionErrors';
 import { redactSecrets } from '../utils/redact';
-import { type SimpleExecuteResult } from '../types/database';
 import { buildColumnAggregations, buildProfilingQuery, buildRowCountQuery, parseProfilingResult, planProfilingSample, profilingRowFromResult } from '../engine/profilingEngine';
 import { type StatsMode } from '../engine/profilingEngine';
-import { buildModelFromDmv, buildSchemaPreview, validateQueryResult, type DmvResults } from '../engine/dmvExtractor';
+import { importDatabase, previewDatabase } from '../engine/databaseImport';
 import {
   createProject, updateProject, deleteProject,
   addFilterProfile, deleteFilterProfile,
@@ -252,7 +249,7 @@ export function createMessageHandlers(
     host: BridgeHost,
     dacpac: DacpacPreview,
     schemas: readonly string[],
-    config: Awaited<ReturnType<typeof readExtensionConfig>>,
+    config: ReturnType<typeof buildExtensionConfig>,
     project: { id: string; name: string } | null,
     sourceName: string,
   ): void {
@@ -464,7 +461,7 @@ export function createMessageHandlers(
         host.log('info', 'Bridge', 'No project store found, triggering migration');
         await migrateFromWorkspaceState(context);
       }
-      const config = await readExtensionConfig(host);
+      const config = buildExtensionConfig(host.getConfiguration());
       const store = loadProjectStore(context);
       const sess = getSession();
       postProjectsList(host, store);
@@ -587,7 +584,7 @@ export function createMessageHandlers(
         host.log('debug', 'Bridge', `Selected dacpac: ${dacpacPath}`);
         const data = await host.readFile(dacpacUri);
         if (isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
-        const config = await readExtensionConfig(host);
+        const config = buildExtensionConfig(host.getConfiguration());
         let extracted: Awaited<ReturnType<typeof extractSchemaPreview>>;
         try {
           extracted = await extractSchemaPreview(data);
@@ -638,7 +635,7 @@ export function createMessageHandlers(
           await saveProjectStore(context, updatedStore);
           postProjectsList(host, updatedStore);
 
-          const config = await readExtensionConfig(host);
+          const config = buildExtensionConfig(host.getConfiguration());
           const schemas = project.connection.schemas;
 
           const extracted = await extractSchemaPreview(data);
@@ -731,7 +728,7 @@ export function createMessageHandlers(
         host.postMessage({ type: 'db-error', message: 'Session expired. Please reopen the file.' });
         return;
       }
-      const config = await readExtensionConfig(host);
+      const config = buildExtensionConfig(host.getConfiguration());
       if (live().aborted) return;
       const sess = getSession();
       const projectName = msg.projectName ?? sess.projectName ?? 'dacpac';
@@ -865,7 +862,7 @@ export function createMessageHandlers(
     },
     'rebuild': async () => {
       host.log('debug', 'Bridge', 'Rebuild requested');
-      const config = await readExtensionConfig(host);
+      const config = buildExtensionConfig(host.getConfiguration());
       host.postMessage({ type: 'rebuild-config', config });
     },
     'reload': () => {
@@ -1050,7 +1047,7 @@ export function isModelOverLimit(model: DatabaseModel, maxNodes: number, logger:
 }
 
 async function handleLoadDemo(host: BridgeHost, getSession: () => AiSession, outputChannel: vscode.LogOutputChannel, onModelBuilt?: (model: DatabaseModel) => void) {
-  const config = await readExtensionConfig(host);
+  const config = buildExtensionConfig(host.getConfiguration());
   try {
     const demoUri = vscode.Uri.joinPath(host.getExtensionUri(), 'assets', 'demo.dacpac');
     host.log('debug', 'Dacpac', `Loading demo dacpac from: ${demoUri.fsPath}`);
@@ -1080,115 +1077,28 @@ async function handleLoadDemo(host: BridgeHost, getSession: () => AiSession, out
 
 async function runDbPhase1Host(host: BridgeHost, session: DbSession, outputChannel: vscode.LogOutputChannel, loadQueries: () => Promise<DmvQuery[]>) {
   const queries = await loadQueries();
-  const previewQuery = queries.find(q => q.name === 'schema-preview');
-  if (!previewQuery) throw new Error('Missing schema-preview query');
-  host.log('info', 'DB', 'Running schema preview query');
   const timeoutMs = readDeclaredNumericSetting(host.getConfiguration(), 'dmvQueryTimeout', DEFAULT_CONFIG.dmvQueryTimeout) * 1000;
-  const resultMap = await executeDmvQueries(session, [previewQuery], outputChannel, undefined, timeoutMs);
-  const result = resultMap.get('schema-preview');
-  if (!result) throw new Error('No schema preview result');
-  const platform = await loadDatabasePlatform(session, queries, outputChannel, timeoutMs);
-  const preview = buildSchemaPreview(result, platform.platformInfo);
-  const config = await readExtensionConfig(host);
+  const preview = await previewDatabase(session, { queries, timeoutMs }, { channel: outputChannel });
+  const config = buildExtensionConfig(host.getConfiguration());
   host.postMessage({ type: 'db-schema-preview', preview, config, sourceName: `${session.connectionInfo.server} / ${session.connectionInfo.database}` });
-  host.log('info', 'DB', `Phase 1 Complete — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
 }
 
 async function runDbPhase2Host(host: BridgeHost, session: DbSession, schemas: string[], outputChannel: vscode.LogOutputChannel, loadQueries: () => Promise<DmvQuery[]>, getSession: () => AiSession, currentDatabase?: string, sourceName?: string, onModelBuilt?: (model: DatabaseModel) => void, projectId?: string) {
   const queries = await loadQueries();
-  host.log('info', 'DB', `Running Phase 2 queries for ${schemas.length} schema(s)`);
-  host.log('debug', 'DB', `Running Phase 2 queries for schemas: ${schemas.join(', ')}`);
   const timeoutMs = readDeclaredNumericSetting(host.getConfiguration(), 'dmvQueryTimeout', DEFAULT_CONFIG.dmvQueryTimeout) * 1000;
-  const allObjectsQuery = queries.find(q => q.name === 'all-objects');
-  const leadSteps = allObjectsQuery ? 2 : 1;
-  const totalSteps = queries.filter(isPhase2Query).length + leadSteps;
-  host.postMessage({ type: 'db-progress', step: 1, total: totalSteps, label: 'Detecting database platform' });
-  const platformMetadata = await loadDatabasePlatform(session, queries, outputChannel, timeoutMs);
-  let allObjectsResult: SimpleExecuteResult | undefined;
-  if (allObjectsQuery) {
-    host.postMessage({ type: 'db-progress', step: 2, total: totalSteps, label: 'Loading object catalog' });
-    try {
-      const catalogMap = await executeDmvQueries(session, [allObjectsQuery], outputChannel, undefined, timeoutMs);
-      allObjectsResult = catalogMap.get('all-objects');
-    } catch (err) {
-      host.log('warn', 'DB', 'Object catalog unavailable — cross-schema references stay unresolved');
-      host.log('debug', 'DB', `Object catalog query failed — ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  const resultMap = await executeDmvQueriesFiltered(session, queries, schemas, outputChannel, (step, total, label) => {
-    host.postMessage({ type: 'db-progress', step: step + leadSteps, total: total + leadSteps, label });
-  }, timeoutMs);
-  const requireResult = (name: 'nodes' | 'columns' | 'dependencies'): SimpleExecuteResult => {
-    const result = resultMap.get(name);
-    if (!result) throw new Error(`No '${name}' result from Phase 2 DMV queries`);
-    return result;
-  };
-  const dmvResults: DmvResults = {
-    nodes: requireResult('nodes'),
-    columns: requireResult('columns'),
-    dependencies: requireResult('dependencies'),
-    allObjects: allObjectsResult,
-    ...platformMetadata,
-  };
-  const config = await readExtensionConfig(host);
+  const config = buildExtensionConfig(host.getConfiguration());
+  const model = await importDatabase(
+    session,
+    { schemas, queries, timeoutMs, externalRefs: config.externalRefs.enabled, database: currentDatabase },
+    { channel: outputChannel, onProgress: (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); } },
+  );
   const logger = Logger.create(outputChannel, 'Parse');
-  logger.info(`Phase 2 Resolution: Starting object parsing for ${dmvResults.nodes.rowCount} nodes...`);
-
-  const model = buildModelFromDmv(dmvResults, currentDatabase, config.externalRefs.enabled, (msg) => {
-    logger.debug(msg);
-  });
   if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
   logger.info(`Extraction Complete — ${model.nodes.length} nodes, ${model.edges.length} deps`);
 
   onModelBuilt?.(model);
   if (model.parseStats) handleParseStats(model.parseStats, outputChannel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
   host.postMessage({ type: 'db-model', model, config, sourceName: sourceName ?? 'Database', projectId });
-}
-
-/**
- * Upper bound for the platform probe, independent of `dmvQueryTimeout`. The probe is a single-row
- * `SERVERPROPERTY` read that blocks the Phase 2 sweep, so it must not inherit the bulk-query budget
- * (default 120 s): an unreachable server would stall the import behind a progress notification with
- * no steps.
- */
-const PLATFORM_PROBE_TIMEOUT_MS = 10_000;
-
-/**
- * Resolves the database platform before the Phase 2 model is built, as `buildModelFromDmv` needs it
- * at construction.
- *
- * Two tiers, neither may fail the import: the `platform-info` query, then an explicit unknown
- * label, never an invented `SQL Server` default. The session's `getServerInfo` is no third tier: it
- * sends the same query, so it cannot succeed where the probe did not.
- */
-async function loadDatabasePlatform(
-  session: DbSession,
-  queries: DmvQuery[],
-  outputChannel: vscode.LogOutputChannel,
-  timeoutMs: number,
-): Promise<Pick<DmvResults, 'platformInfo'>> {
-  const logger = Logger.create(outputChannel, 'DB');
-  const platformQuery = queries.find(q => q.name === 'platform-info');
-  const probeTimeoutMs = Math.min(timeoutMs, PLATFORM_PROBE_TIMEOUT_MS);
-  const fallback = 'platform will be explicit unknown';
-
-  if (platformQuery) {
-    try {
-      const resultMap = await executeDmvQueries(session, [platformQuery], outputChannel, undefined, probeTimeoutMs);
-      const platformInfo = resultMap.get('platform-info');
-      const missingColumns = platformInfo ? validateQueryResult('platform-info', platformInfo) : [];
-      if (platformInfo?.rows.length && missingColumns.length === 0) return { platformInfo };
-      const reason = missingColumns.length > 0
-        ? `missing columns: ${missingColumns.join(', ')}`
-        : 'no rows';
-      logger.debug(`Platform query returned unusable metadata (${reason}) — ${fallback}`);
-    } catch (err) {
-      logger.debug(`Platform query failed — ${fallback}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  } else {
-    logger.debug(`Custom DMV configuration has no platform-info query — ${fallback}`);
-  }
-  return {};
 }
 
 async function withDbProgressHost(
@@ -1432,10 +1342,6 @@ export function buildExtensionConfig(cfg: SettingReader): Record<string, any> {
       longestPathMinNodes: num('analysis.longestPathMinNodes'),
     },
   };
-}
-
-async function readExtensionConfig(host: BridgeHost): Promise<Record<string, any>> {
-  return buildExtensionConfig(host.getConfiguration());
 }
 
 import { buildWebviewCsp } from '../utils/cspBuilder';

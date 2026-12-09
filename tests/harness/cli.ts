@@ -21,8 +21,7 @@ import { BuiltInConnectionSchema } from '../../src/engine/db/connectionSettings'
 import { openBuiltInSession } from '../../src/engine/db/builtInProvider';
 import { loadDmvQueries } from '../../src/host/dbHost';
 import { DEFAULT_CONFIG } from '../../src/engine/types';
-import { executeDmvQueries, executeDmvQueriesFiltered } from '../../src/engine/connectionManager';
-import { buildModelFromDmv, buildSchemaPreview, validateQueryResult, type DmvResults } from '../../src/engine/dmvExtractor';
+import { importDatabase, previewDatabase } from '../../src/engine/databaseImport';
 import { createHeadlessLogger } from './headlessLogger';
 import { GateRoundSchema, type GateRoundPolicy } from './gatePolicy';
 import { runHarnessTurn, type HarnessTurnOptions } from './runTurn';
@@ -251,20 +250,11 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
       const closeOnAbort = () => { void session.dispose().catch(() => logger.error('Database session cleanup failed.')); };
       controller.signal.addEventListener('abort', closeOnAbort, { once: true });
       try {
-        const previewQuery = queries.find(q => q.name === 'schema-preview');
-        if (!previewQuery) throw new Error('Missing schema preview query.');
-        const previewResults = await executeDmvQueries(session, [previewQuery], outputChannel, undefined, options.timeoutMs);
-        const preview = buildSchemaPreview(previewResults.get('schema-preview')!);
+        const preview = await previewDatabase(session, { queries, timeoutMs: options.timeoutMs }, { channel: outputChannel });
         if (!preview.totalObjects) throw new Error('No visible test objects; check metadata permissions.');
-        const rows = await executeDmvQueriesFiltered(session, queries, preview.schemas.map(s => s.name), outputChannel, undefined, options.timeoutMs);
-        for (const name of ['nodes', 'columns', 'dependencies']) {
-          const value = rows.get(name);
-          if (!value || validateQueryResult(name, value).length) throw new Error('Invalid metadata result.');
-        }
-        const model = buildModelFromDmv({
-          nodes: rows.get('nodes')!, columns: rows.get('columns')!, dependencies: rows.get('dependencies')!,
-          allObjects: rows.get('all-objects'), constraints: rows.get('constraints'),
-        } satisfies DmvResults, db.database);
+        const model = await importDatabase(session, {
+          schemas: preview.schemas.map(s => s.name), queries, timeoutMs: options.timeoutMs, externalRefs: true, database: db.database,
+        }, { channel: outputChannel, onProgress: () => {} });
         if (!model.nodes.length) throw new Error('Metadata import returned no objects.');
         result.runtime = controller.signal.aborted ? 'cancelled' : 'ok';
         result.objects = model.nodes.length;
