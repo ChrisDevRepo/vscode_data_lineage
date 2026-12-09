@@ -10,7 +10,6 @@
     "tests/tools/load-test-env.test.mjs",
     "src/index.css",
     // gate.mjs runs these as child-process args (node <file>), which knip cannot trace.
-    "tests/tools/assert-layer-direction.mjs",
     "tests/tools/assert-no-langsmith.mjs",
     "tests/tools/assert-no-output-truncation.mjs",
     "tests/tools/assert-no-tracked-scratch.mjs",

@@ -5,11 +5,10 @@
  * header.
  */
 import { ModelPortError } from '../model/modelPort';
-import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
+import { ProviderModelPort, type ProviderChat, type ProviderModelPortOptions } from '../model/providerModelPort';
 import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
 import { createNamedModelPort, type Credential } from './namedProviders';
 import { createProviderModelPort } from './openAiTransport';
-import { createVscodeLmChat, type LmModelInfo } from './vscodeLmTransport';
 import { NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 
 /** Where the entry list and the keys live; the VS Code API fits it. */
@@ -28,8 +27,11 @@ export interface ModelPortSources {
    * The thinking level the chat picked for the entry; `undefined` leaves the entry's own `effort`.
    */
   readonly effort?: (entryId: string) => string | undefined;
-  /** The language model a live selection id resolves to right now. */
-  readonly lmModel: (id: string) => LmModelInfo | undefined;
+  /**
+   * The `vscode-lm` lane: the chat a live selection id resolves to right now; the host injects it.
+   * Absent on a host with no language-model catalog.
+   */
+  readonly lmChat?: (id: string) => ProviderChat | undefined;
 }
 
 /**
@@ -50,9 +52,9 @@ export async function createConfiguredModelPort(
   const { entryId, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (mode === 'api-key') throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);
-    const info = sources.lmModel(entryId);
-    if (!info) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entryId}".`);
-    return new ProviderModelPort(createVscodeLmChat(info.model), portOptions);
+    const chat = sources.lmChat?.(entryId);
+    if (!chat) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entryId}".`);
+    return new ProviderModelPort(chat, portOptions);
   }
   const { entries, invalid } = parseModelEntries(sources.models);
   const entry = mode === 'vscode-lm' ? undefined : entries.find((candidate) => candidate.id === entryId);

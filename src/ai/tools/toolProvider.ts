@@ -39,7 +39,6 @@ import { isConsentGateRejection, makeRejection, NoProjectLoadedError } from '../
 import { type TurnTokenBudget } from '../support/tokenBudget';
 import { buildLiveRun, type StoredRunReader } from '../session/runStore';
 import { appliedBookmarkNodeIds, presentRunRecall, presentScreenState } from './screenStatePresenter';
-import { postToWebview, type WebviewPostTarget } from '../../bridge/host';
 import { logNormalizations, normalizeNodeIds } from '../support/inputNormalization';
 import { getModelNodeMap, type AiViewPreviewMessage, type ToolServices } from './handlers/toolServices';
 import type { PreviewDelivery } from '../support/chatAnswer';
@@ -50,7 +49,12 @@ import { buildPreviewMetadata, cappedAcceptedIds, orderAndAssemble } from './pre
 import type { ModelPort } from '../model/modelPort';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
-type ResultPanel = WebviewPostTarget & { reveal(): void };
+/** The active result panel as the host hands it over: reveal it, send it one validated preview. */
+interface ResultPanel {
+  reveal(): void;
+  /** Resolves `false` when the send was dropped or refused; the caller names the outcome. */
+  send(message: AiViewPreviewMessage, logger: Logger): PromiseLike<boolean>;
+}
 /**
  * The analysis config the sidebar runs with: thresholds and the `dataLineageViz.maxNodes` island
  * bound.
@@ -142,7 +146,7 @@ class ToolHandler implements ToolServices {
     const panel = this.getPanel();
     if (!panel) return 'no_panel';
     panel.reveal();
-    return (await postToWebview(panel, message, this.logger, false)) ? 'delivered' : 'post_failed';
+    return (await panel.send(message, this.logger)) ? 'delivered' : 'post_failed';
   }
 
   public requireModel(): DatabaseModel {

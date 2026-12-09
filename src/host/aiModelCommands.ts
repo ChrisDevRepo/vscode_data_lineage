@@ -131,7 +131,7 @@ function testConnection(entry: ModelEntry, apiKey: string | undefined, signIn: C
   return withCancellableProgress(`Testing ${entry.name}…`, async (signal) => {
     try {
       const port = await createConfiguredModelPort(
-        { provider: 'api-key', models: [entry], secrets: { get: async () => apiKey }, lmModel: () => undefined, token: (e) => signIn.token(e) },
+        { provider: 'api-key', models: [entry], secrets: { get: async () => apiKey }, token: (e) => signIn.token(e) },
         { entryId: entry.id, budget: calibrateTurnBudget(entry.maxInputTokens, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
       );
       await port.completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal });

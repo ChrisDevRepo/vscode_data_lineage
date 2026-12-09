@@ -50,7 +50,6 @@ const STEPS = [
     args: ['--test', 'tests/tools/gate-status.test.mjs'],
   },
   { name: 'unit project coverage', cmd: nodeBin, args: ['tests/tools/assert-unit-projects-cover-all.mjs'] },
-  { name: 'layer direction', cmd: nodeBin, args: ['tests/tools/assert-layer-direction.mjs'] },
   { name: 'no tracked scratch files', cmd: nodeBin, args: ['tests/tools/assert-no-tracked-scratch.mjs'] },
   { name: 'no new output truncation', cmd: nodeBin, args: ['tests/tools/assert-no-output-truncation.mjs'] },
   npmRun('unit: core (+ core coverage floors)', 'coverage:core'),

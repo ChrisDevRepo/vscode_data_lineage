@@ -113,8 +113,16 @@ export async function loadLmCatalog(logger?: Logger): Promise<readonly LmModelIn
 }
 
 /** The model a live selection id names, if the catalog has it. */
-export function findLmModel(catalog: readonly LmModelInfo[] | undefined, id: string): LmModelInfo | undefined {
+function findLmModel(catalog: readonly LmModelInfo[] | undefined, id: string): LmModelInfo | undefined {
   return catalog?.find((info) => info.selectionId === id);
+}
+
+/** The chat for a catalog model id, or `undefined` when the catalog lacks it. */
+export function lmChatFor(catalog: readonly LmModelInfo[] | undefined): (id: string) => ProviderChat | undefined {
+  return (id) => {
+    const info = findLmModel(catalog, id);
+    return info && createVscodeLmChat(info.model);
+  };
 }
 
 /** Calls `listener` whenever the host's model list changes. */

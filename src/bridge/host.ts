@@ -127,6 +127,17 @@ export function postToWebview(
 }
 
 /**
+ * The panel as the AI tools use it: reveal it, and send one validated preview. A dropped frame is
+ * only a log line, so the AI host's failed-render notice is the one user-visible notice.
+ */
+export function toResultPanel(panel: (WebviewPostTarget & { reveal(): void }) | undefined) {
+  return panel && {
+    reveal: () => panel.reveal(),
+    send: (message: ExtensionToWebviewMsg, logger: Logger) => postToWebview(panel, message, logger, false),
+  };
+}
+
+/**
  * Validated send to the **detail-panel** webview ({@link ExtensionToDetailMsgSchema}); same
  * contract as {@link postToWebview}.
  */
