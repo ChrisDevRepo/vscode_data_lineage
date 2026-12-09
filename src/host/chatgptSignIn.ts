@@ -252,7 +252,7 @@ export class ChatgptSignIn {
     const verifier = oauth.generateRandomCodeVerifier();
     const state = oauth.generateRandomState();
     const nonce = oauth.generateRandomNonce();
-    this.logger.info('ChatGPT sign-in started');
+    this.logger.debug('ChatGPT sign-in started');
     const loopback = await startLoopback();
     this.logger.debug(`ChatGPT sign-in callback port ${new URL(loopback.redirectUri).port}`);
     // A registered install reauthorizes with its issued client id and no name hint; only the first

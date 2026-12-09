@@ -139,7 +139,6 @@ function buildDacpacModel(
   const objects = extractObjects(elements, allElements, identifierCaseSensitive);
   const deps = extractDependencies(elements);
   const c = countObjectsByType(objects);
-  logger?.debug(`Dacpac: Extracted ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function})`);
   logger?.info(`Dacpac extracted — ${objects.length} objects (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}) ${deps.length} deps`);
 
   const model = buildModel(

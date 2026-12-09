@@ -1783,14 +1783,14 @@ export class NavigationEngine {
       }
       const nodeRefs = this.nodeRefColumnTargets(requestedColumns);
       if (nodeRefs.length > 0) {
-        this.log?.debug(`[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
+        this.log?.debug(`[CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
         return startFault(REJECTION_CODES.targetColumnsNameObjects, 'targetColumns');
       }
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, requestedColumns);
       const explicitlyForeign = this.explicitlyForeignColumns(originNode, requestedColumns, declaredNames);
       if (declaredNames.length === 0 || resolved.length === 0 || unmatched.length > 0 || explicitlyForeign.length > 0) {
         const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : requestedColumns);
-        this.log?.debug(`[AI] [CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
+        this.log?.debug(`[CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
         return startFault(REJECTION_CODES.unknownColumns, 'targetColumns', {
           facts: { origin: originNode.id, columns: declaredNames.length },
           checks: declaredNames.length > 0 ? [{ path: 'targetColumns', object: originNode.id, columns: declaredNames }] : undefined,
@@ -1895,9 +1895,9 @@ export class NavigationEngine {
     const guiHiddenLine = guiHiddenIgnored.length > 0 ? ` gui_hidden_in_scope=[${guiHiddenIgnored.join(',')}]` : '';
     const excludeNodeIdsLine = excludeIds.resolved.length > 0 ? ` excludeNodeIds=[${trunc(excludeIds.resolved, 10)}]` : '';
     if (wasRefine) {
-      this.log?.info(`[BFS-refine] cause=user_refine origin=${originNode.id} dir=${direction} depth=${depthLabel}${excludeNodeIdsLine} → scope=Δ (was=${prevScopeSize} now=${this.scopeNodeIds.size}) (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${guiHiddenLine}`);
+      this.log?.debug(`[BFS-refine] cause=user_refine origin=${originNode.id} dir=${direction} depth=${depthLabel}${excludeNodeIdsLine} → scope=Δ (was=${prevScopeSize} now=${this.scopeNodeIds.size}) (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${guiHiddenLine}`);
     } else {
-      this.log?.info(`[BFS] origin=${originNode.id} dir=${direction} depth=${depthLabel} → scope=${this.scopeNodeIds.size} (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${excludeNodeIdsLine}${guiHiddenLine}`);
+      this.log?.debug(`[BFS] origin=${originNode.id} dir=${direction} depth=${depthLabel} → scope=${this.scopeNodeIds.size} (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${excludeNodeIdsLine}${guiHiddenLine}`);
     }
 
     const contractParts = [

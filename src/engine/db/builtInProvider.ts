@@ -388,7 +388,7 @@ export async function openBuiltInSession(
   const session = new BuiltInSession(raw, lib, connectionInfo, label, logger, env.loadQueries, env.queryTimeoutSeconds);
 
   options.onConnecting?.(AZURE_SQL_HOST.test(address.host) ? WAKING_LABEL : `Connecting to ${address.host}…`);
-  logger.info(`Connecting (${connection.authenticationType})`);
+  logger.debug(`Connecting (${connection.authenticationType})`);
   logger.debug(`Connection target: ${label}${database ? ` / ${database}` : ''}`);
   const started = Date.now();
   let cancelled: boolean;

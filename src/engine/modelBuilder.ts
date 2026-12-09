@@ -663,7 +663,6 @@ function buildNodesAndEdges(
 
   const ctx: EdgeContext = { identifierCaseSensitive, currentDatabase, mutationsByNode: new Map(), nodeIds, allNodeIds, allObjectMeta, nodeMap, edges, edgeKeys, stats, neighborPairs, grouped, crossDbRegexRefs, parseTrace };
 
-  logger?.debug(`Starting processing of ${nodes.length} nodes...`);
   let scriptedCount = 0;
 
   for (const node of nodes) {

@@ -71,7 +71,7 @@ export function openPanel(
       bridgeLogger.info('Open Demo invoked on existing panel — loading demo data.');
       activeTriggerDemo().catch(err => bridgeLogger.error(`Failed to trigger demo on active panel`, err));
     } else if (loadDemo) {
-      bridgeLogger.info('Open Demo invoked on existing panel, but no trigger function was available.');
+      bridgeLogger.warn('Open Demo invoked on existing panel, but no trigger function was available.');
     }
     return;
   }

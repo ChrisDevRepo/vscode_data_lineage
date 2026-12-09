@@ -321,7 +321,7 @@ export class ChatController {
         sink,
         signal: turn.abort.signal,
       });
-      turnLogger.info(`[${getSession().id}] chat turn terminal status=${result.outcome} modelCalls=${result.modelCalls}`);
+      turnLogger.info(`chat turn terminal status=${result.outcome} modelCalls=${result.modelCalls}`);
       // The runtime ends a failed turn by its result, not by a throw; the stop it reports is the
       // failure to log.
       stop = result.outcome === 'error' ? result.failure.turnStop : undefined;

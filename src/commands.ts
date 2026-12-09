@@ -215,7 +215,6 @@ export function registerCommands(
      * none.
      */
     vscode.commands.registerCommand('dataLineageViz.openExternalProject', async (uri: vscode.Uri) => {
-      configLogger.info('Forcing project load from a file');
       configLogger.debug(`Forcing project load from: ${uri.fsPath}`);
       try {
         const { extractDacpac } = await import('./engine/dacpacExtractor');

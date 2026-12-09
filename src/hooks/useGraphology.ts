@@ -117,7 +117,7 @@ export function useGraphology(): UseGraphologyReturn {
       });
 
     if (count > config.renderLimit) {
-      webLog('Filter', 'info', `Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`);
+      webLog('Filter', 'warn', `Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`);
       const result = buildGraphNoLayout(visible, config);
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);

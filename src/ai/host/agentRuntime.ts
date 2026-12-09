@@ -197,7 +197,7 @@ export class AgentRuntime {
       }
     } catch (err) {
       if (isCancellationOutcome(err, this.signal) || isPortCancellation(err)) {
-        this.logger?.debug('turn aborted — closed as cancelled');
+        this.logger?.info('turn aborted — closed as cancelled');
         await this.settleRunningNodes();
         return this.close('cancelled');
       }

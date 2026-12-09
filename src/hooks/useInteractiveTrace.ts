@@ -145,10 +145,7 @@ export function useInteractiveTrace(
     downstreamLevels: number,
   ) => {
     const { bfsGraph, autoPromoted } = resolveBfsGraph(nodeId, useFullModelRef.current, graph, fullGraph);
-    if (!bfsGraph) {
-      webLog('Filter', 'debug', `${label} skipped — graph not ready`);
-      return;
-    }
+    if (!bfsGraph) return;
     if (autoPromoted) {
       webLog('Filter', 'debug', `"${nodeId}" not in filtered graph — auto-promoting to full model`);
     }
@@ -159,7 +156,7 @@ export function useInteractiveTrace(
     webLog('Filter', 'debug', `${label}: "${nodeId}" up=${upstreamLevels} down=${downstreamLevels} fullModel=${useFullModelRef.current}${autoPromoted ? ' (auto-promoted)' : ''} → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`);
 
     if (mode === 'filtered' && nodeIds.size === 0 && fullGraph?.hasNode(nodeId)) {
-      webLog('Filter', 'warn', `0 results for "${nodeId}" — exists in model but has no connections`);
+      webLog('Filter', 'warn', '0 results — node exists in model but has no connections');
     }
 
     setFocus(null);
@@ -184,10 +181,7 @@ export function useInteractiveTrace(
 
   const applyTrace = useCallback(
     (upstreamLevels: number, downstreamLevels: number) => {
-      if (!trace.selectedNodeId) {
-        webLog('Filter', 'debug', `Apply skipped — no selectedNode`);
-        return;
-      }
+      if (!trace.selectedNodeId) return;
       runTrace('Apply', 'applied', trace.selectedNodeId, upstreamLevels, downstreamLevels);
     },
     [runTrace, trace.selectedNodeId]
@@ -204,15 +198,9 @@ export function useInteractiveTrace(
   }, [config]);
 
   const applyPath = useCallback((targetNodeId: string): boolean => {
-    if (!trace.selectedNodeId) {
-      webLog('Filter', 'debug', `Path skipped — no selectedNode`);
-      return false;
-    }
+    if (!trace.selectedNodeId) return false;
     const { bfsGraph: pathGraph } = resolveBfsGraph(trace.selectedNodeId, true, graph, fullGraph);
-    if (!pathGraph) {
-      webLog('Filter', 'debug', `Path skipped — graph not ready`);
-      return false;
-    }
+    if (!pathGraph) return false;
 
     const t0 = performance.now();
     const result = computeShortestPath(pathGraph, trace.selectedNodeId, targetNodeId);

@@ -451,7 +451,6 @@ export function createMessageHandlers(
       }
     },
     'show-detail': async (msg) => {
-      bridgeLogger.info('Node detail opened');
       bridgeLogger.debug(`Node detail opened — ${msg.node?.id || '(no node)'}`);
       if (msg.node) {
         lastDetailNode = msg.node;
@@ -549,7 +548,6 @@ export function createMessageHandlers(
       }
     },
     'open-dacpac': loadHandler(async (host, live) => {
-      bridgeLogger.info('Opening dacpac picker');
       const dacpacUri = await host.showOpenDialog({
         filters: { 'DACPAC': ['dacpac'] },
         title: 'Select a .dacpac file'
@@ -588,7 +586,6 @@ export function createMessageHandlers(
       }
     }),
     'load-project': loadHandler(async (host, live, msg) => {
-      bridgeLogger.info('Loading project');
       bridgeLogger.debug(`Loading project: ${msg.id}`);
       const store = loadProjectStore(context);
       const project = store.projects.find(p => p.id === msg.id);
@@ -691,14 +688,12 @@ export function createMessageHandlers(
       }
     },
     'load-demo': loadHandler(async (host, live) => {
-      bridgeLogger.debug('Loading demo');
       await handleLoadDemo(host, getSession, outputChannel, unlessCancelled(live, (m) => {
         setCurrentModel(m, false, null);
         getSession().projectName = 'Demo';
       }));
     }),
     'dacpac-visualize': loadHandler(async (host, _live, msg) => {
-      bridgeLogger.debug(`Dacpac visualize requested for schemas: ${msg.schemas?.join(', ')}`);
       if (!cachedDacpac) {
         bridgeLogger.error('Dacpac visualize', { code: 'session-expired' });
         host.postMessage({ type: 'db-error', message: 'Session expired. Please reopen the file.' });
@@ -716,7 +711,6 @@ export function createMessageHandlers(
       }
     }),
     'db-visualize': loadHandler(async (host, live, msg) => {
-      bridgeLogger.debug(`Database visualize requested for schemas: ${msg.schemas?.join(', ')}`);
       return withDbProgressHost(host, dbEnv, 'Loading selected schemas', async (patch, signal, onConnecting) => {
         if (!lastConnectionInfo) {
           bridgeLogger.error('Database visualize', { code: 'no-connection-info' });
@@ -786,7 +780,6 @@ export function createMessageHandlers(
       state.lastUiSyncAt = Date.now();
     },
     'db-connect': loadHandler((host) => {
-      bridgeLogger.debug('Database connect requested');
       return withDbProgressHost(host, dbEnv, 'Connecting', (_patch, signal, onConnecting) => connectDatabase(dbEnv, undefined, signal, onConnecting), (conn) => {
         lastConnectionInfo = conn.connectionInfo;
         return runDbPhase1Host(host, conn, outputChannel, dmvQueries.reload);
@@ -835,16 +828,13 @@ export function createMessageHandlers(
       await clearStoredRunLogged(msg.profileId);
     },
     'rebuild': async () => {
-      bridgeLogger.debug('Rebuild requested');
       const config = buildExtensionConfig(host.getConfiguration());
       host.postMessage({ type: 'rebuild-config', config });
     },
     'reload': () => {
-      bridgeLogger.debug('Reloading panel');
       host.executeCommand('dataLineageViz.open', { replace: true });
     },
     'request-projects': () => {
-      bridgeLogger.debug('Projects list requested');
       const store = loadProjectStore(context);
       postProjectsList(host, store, bridgeLogger);
     },
@@ -855,7 +845,6 @@ export function createMessageHandlers(
       }
     },
     'open-settings': () => {
-      bridgeLogger.debug('Opening extension settings');
       host.executeCommand('workbench.action.openSettings', 'dataLineageViz');
     },
     /**
@@ -887,7 +876,6 @@ export function createMessageHandlers(
      * fallback shows the document and warns.
      */
     'ai-open-in-editor': async (msg) => {
-      bridgeLogger.debug('Opening AI description in editor');
       const content = stripFocusNodeLinks(msg.markdown);
       const doc = await writeReportDocument(content);
       if (await settleReportPreviews(doc)) return;
@@ -1075,7 +1063,6 @@ async function runDbPhase2Host(host: BridgeHost, session: DbSession, schemas: st
   );
   const logger = Logger.create(outputChannel, 'Parse');
   if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
-  logger.info(`Extraction Complete — ${model.nodes.length} nodes, ${model.edges.length} deps`);
 
   onModelBuilt?.(model);
   if (model.parseStats) handleParseStats(model.parseStats, outputChannel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
@@ -1179,7 +1166,7 @@ async function handleTableStatsRequestHost(
   };
   const t0 = Date.now();
 
-  logger.info(`Profiling started (mode=${mode}, columns=${cols.length})`);
+  logger.debug(`Profiling started (mode=${mode}, columns=${cols.length})`);
   logger.debug(`Profiling target: ${schema}.${objectName}`);
   let session: DbSession | undefined;
   try {

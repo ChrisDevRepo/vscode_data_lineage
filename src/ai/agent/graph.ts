@@ -668,7 +668,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
     const sess = deps.getSession();
     const walk = captureDiscoveryWalkFromObservations(nextAttempt.observations, res.text, (toolName, callId) =>
-      deps.logger?.debug(`[Discovery] malformed canonical output tool=${toolName} callId=${trunc(sanitizeForLog(callId), 64)} — skipped for walk capture`));
+      deps.logger?.warn(`[Discovery] malformed canonical output tool=${toolName} callId=${trunc(sanitizeForLog(callId), 64)} — skipped for walk capture`));
     sess.settleDiscoveryTurn(state.prompt, res.text, walk, nextAttempt.observations.length > 0);
     const assistantMessage = res.text
       ? [modelAssistantMessage(res.text)]
@@ -1087,7 +1087,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       engine.identifierCaseSensitive,
     );
     const envelopeJson = JSON.stringify(envelope);
-    deps.logger?.info(
+    deps.logger?.debug(
       `[ai-present] phase=synthesis gate=authoring status=start slots=${result.detail_slots.length} nodes=${result.fullNodes.length} envelopeChars=${envelopeJson.length}`
     );
     const synthesisInstruction = buildSynthesisInstruction(sess, getCtx(state));
@@ -1118,7 +1118,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       if (res.stop === 'continue') {
         return { toolAttempt: nextAttempt, phase: 'synthesis' };
       }
-      deps.logger?.info(
+      // The error line is the chat host's.
+      deps.logger?.debug(
         `[ai-present] phase=synthesis gate=present_committed status=fail attempts=${sess.presentResultAttemptCountThisTurn}`
       );
       return { ...fail(repliesStop(nextAttempt, res, 'Synthesis', 'rendered result')), toolAttempt: nextAttempt };

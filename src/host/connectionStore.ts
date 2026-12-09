@@ -10,9 +10,10 @@ const CONNECTIONS_SETTING = 'connections';
 
 /**
  * Reads the saved built-in connections, tolerantly: an entry that fails validation is skipped with
- * a debug log (`logger`) naming its position and the failing fields, never its values.
+ * a warn line (`logger`) naming its position and the failing fields, never its values; unknown
+ * properties are ignored with a warn count and their names at debug.
  */
-export function readBuiltInConnections(logger?: Pick<Logger, 'debug'>): BuiltInConnection[] {
+export function readBuiltInConnections(logger?: Pick<Logger, 'debug' | 'warn'>): BuiltInConnection[] {
   const raw = vscode.workspace.getConfiguration(DATABASE_CONFIG_SECTION).get<unknown>(CONNECTIONS_SETTING);
   if (!Array.isArray(raw)) return [];
   const connections: BuiltInConnection[] = [];
@@ -20,12 +21,15 @@ export function readBuiltInConnections(logger?: Pick<Logger, 'debug'>): BuiltInC
     const parsed = BuiltInConnectionSchema.safeParse(entry);
     if (!parsed.success) {
       const fields = [...new Set(parsed.error.issues.map((i) => i.path.join('.') || 'entry'))].join(', ');
-      logger?.debug(`Skipped built-in connection #${index + 1}: invalid ${fields}`);
+      logger?.warn(`Skipped built-in connection #${index + 1}: invalid ${fields}`);
       return;
     }
     if (entry && typeof entry === 'object') {
       const ignored = Object.keys(entry).filter((k) => !(k in parsed.data));
-      if (ignored.length > 0) logger?.debug(`Built-in connection "${parsed.data.name}": ignored properties ${ignored.join(', ')}`);
+      if (ignored.length > 0) {
+        logger?.warn(`Built-in connection #${index + 1}: ignored properties (${ignored.length})`);
+        logger?.debug(`Built-in connection "${parsed.data.name}": ignored properties ${ignored.join(', ')}`);
+      }
     }
     connections.push(parsed.data);
   });

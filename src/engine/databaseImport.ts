@@ -58,7 +58,7 @@ export async function previewDatabase(
   const logger = Logger.create(channel, 'DB');
   const previewQuery = queries.find(q => q.name === 'schema-preview');
   if (!previewQuery) throw new Error('Missing schema-preview query');
-  logger.info('Running schema preview query');
+  logger.debug('Running schema preview query');
   const resultMap = await executeDmvQueries(session, [previewQuery], channel, undefined, timeoutMs);
   const result = resultMap.get('schema-preview');
   if (!result) throw new Error('No schema preview result');
@@ -86,7 +86,6 @@ export async function importDatabase(
   onProgress: (step: number, total: number, label: string) => void,
 ): Promise<DatabaseModel> {
   const logger = Logger.create(channel, 'DB');
-  logger.info(`Running Phase 2 queries for ${schemas.length} schema(s)`);
   logger.debug(`Running Phase 2 queries for schemas: ${schemas.join(', ')}`);
   const allObjectsQuery = queries.find(q => q.name === 'all-objects');
   const leadSteps = allObjectsQuery ? 2 : 1;
@@ -121,7 +120,7 @@ export async function importDatabase(
     platformInfo,
   };
   const parseLogger = Logger.create(channel, 'Parse');
-  parseLogger.info(`Phase 2 Resolution: Starting object parsing for ${dmvResults.nodes.rowCount} nodes...`);
+  parseLogger.debug(`Phase 2 Resolution: Starting object parsing for ${dmvResults.nodes.rowCount} nodes...`);
   const model = buildModelFromDmv(dmvResults, database, externalRefs, parseLogger);
   const { server, database: connected } = session.connectionInfo;
   return { ...model, sourceIdentity: { server, database: connected } };

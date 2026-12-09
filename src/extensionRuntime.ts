@@ -189,7 +189,6 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     getSession,
     outputChannel,
     (ctx, title, demo, replace) => {
-      Logger.create(outputChannel, 'Bridge').debug(`Command executed: openPanel (demo=${demo})`);
       return openPanel(
         ctx,
         title,
@@ -239,7 +238,6 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (e) => {
       if (!e.affectsConfiguration('dataLineageViz')) return;
-      configLogger.debug('Settings changed — dataLineageViz.*');
       clearOnceToasts();
 
       if (e.affectsConfiguration('dataLineageViz.ai.enabled')) {
@@ -247,7 +245,8 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
           .getConfiguration('dataLineageViz.ai')
           .get<boolean>('enabled', DEFAULT_AI_ENABLED);
         const msg = `AI features ${nowEnabled ? 'enabled' : 'disabled'}. Reload the window to apply.`;
-        configLogger.info(`Config changed — dataLineageViz.ai.enabled=${nowEnabled}; notification="${msg}"`);
+        configLogger.info(`Config changed — dataLineageViz.ai.enabled=${nowEnabled}`);
+        configLogger.debug(`Config changed — notification="${msg}"`);
         const pick = await vscode.window.showInformationMessage(msg, 'Reload Window');
         if (pick === 'Reload Window') {
           void vscode.commands.executeCommand('workbench.action.reloadWindow');
@@ -281,7 +280,8 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       for (const { key, label } of RELOAD_KEYS) {
         if (e.affectsConfiguration(key)) {
           const msg = `${label} changed. Reload your data source to apply.`;
-          configLogger.info(`Config changed — notification="${msg}"`);
+          configLogger.info(`Config changed — ${key}`);
+          configLogger.debug(`Config changed — notification="${msg}"`);
           const pick = await vscode.window.showInformationMessage(msg, 'Reload');
           if (pick === 'Reload') {
             const panel = getActivePanel();
@@ -328,6 +328,12 @@ export async function deactivate(): Promise<void> {
 
 export default { activateRuntime, deactivate };
 
+/** A skipped config item: warn gives the reason; the key (user-supplied in a file) is debug. */
+function skippedItem(logger: Logger, what: string, key: string, reason: string): void {
+  logger.warn(`Skipped ${what}: ${reason}`);
+  logger.debug(`Skipped ${what} '${key}'`);
+}
+
 /**
  * Loads AI Output Templates (structural instructions for summaries, section titles and badges) from
  * built-in assets and optional user overrides. Resolves to the validated, merged templates and the
@@ -355,12 +361,12 @@ async function loadAiOutputTemplates(
         builtIn[key] = entry.instruction.trim();
         builtInKeys.push(key);
       } else {
-        logger.debug(`Skipped AI template '${key}': built-in missing or non-string 'instruction' field`);
+        skippedItem(logger, 'AI template', key, "built-in missing or non-string 'instruction' field");
       }
     }
     sections = readAiOutputSections(parsed).sections;
     for (const key of applyOutputDefinitions(parsed.definitions)) {
-      logger.debug(`Skipped AI definition '${key}': built-in key is not one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
+      skippedItem(logger, 'AI definition', key, `built-in key is not one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
     }
   } catch (err) {
     notifyErrorOnce(
@@ -419,7 +425,7 @@ async function loadAiOutputTemplates(
         // Structural metadata, not a template key.
         if (key === 'schemaVersion' || key === 'definitions') continue;
         if (!required.has(key)) {
-          logger.warn(`Skipped AI template '${key}': unknown key — must be one of ${REQUIRED_AI_TEMPLATE_KEYS.join(', ')}`);
+          skippedItem(logger, 'AI template', key, `unknown key — must be one of ${REQUIRED_AI_TEMPLATE_KEYS.join(', ')}`);
         }
       }
     }
@@ -429,16 +435,16 @@ async function loadAiOutputTemplates(
         builtIn[key] = entry.instruction.trim();
         overlaid.push(key);
       } else if (entry !== undefined) {
-        logger.warn(`Skipped AI template '${key}': missing or non-string 'instruction' field in custom YAML`);
+        skippedItem(logger, 'AI template', key, "missing or non-string 'instruction' field in custom YAML");
       }
     }
     const custom = readAiOutputSections(parsed);
     for (const key of custom.rejected) {
-      logger.warn(`Skipped AI template '${key}' sections: must be a non-empty list of section labels — keeping the built-in labels`);
+      skippedItem(logger, 'AI template sections', key, 'must be a non-empty list of section labels — keeping the built-in labels');
     }
     sections = { ...sections, ...custom.sections };
     for (const key of applyOutputDefinitions(parsed.definitions)) {
-      logger.warn(`Skipped AI definition '${key}': unknown key — must be one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
+      skippedItem(logger, 'AI definition', key, `unknown key — must be one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
     }
     await persistAbsolutePath('ai.outputTemplateFile', customPath, resolved);
     logger.info(`Applied AI templates: ${builtInKeys.length} loaded from built-in, ${overlaid.length} overlaid from custom (${overlaid.join(', ') || 'none'})`);

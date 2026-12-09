@@ -246,7 +246,6 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
   if (adding) {
     const picked = await askPick({ canGoBack: false, placeholder: 'Which provider is the model from?', items: [...LANES] });
     if (typeof picked !== 'object') return undefined;
-    logger.debug(`Add AI Model: lane ${picked.lane}`);
     state.lane = picked.lane;
   }
 
@@ -275,7 +274,6 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         ];
         const answer = await askPick({ step, totalSteps, canGoBack: true, placeholder: 'How do you want to connect?', items, active: items.find((item) => item.auth === state.auth) });
         if (typeof answer === 'object') {
-          logger.debug(`Add AI Model: auth ${answer.auth}`);
           if (answer.auth !== state.auth) Object.assign(state, { auth: answer.auth, listing: undefined });
         }
         return outcome(answer);
@@ -300,7 +298,6 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       applies: () => true,
       run: async (step, totalSteps) => {
         if (adding && !generic() && state.listing === undefined) state.listing = await loadListing(state, signIn, logger);
-        logger.debug(`Add AI Model: model step lists ${state.listing?.length ?? 0} models`);
         const listing = adding ? state.listing : undefined;
         const answer = listing && listing.length > 0
           ? await askPick({
