@@ -1074,22 +1074,28 @@ async function handleLoadDemo(host: BridgeHost, getSession: () => AiSession, out
   }
 }
 
-async function runDbPhase1Host(host: BridgeHost, session: DbSession, outputChannel: vscode.LogOutputChannel, loadQueries: () => Promise<DmvQuery[]>) {
+/** Loads the DMV queries and reads the per-query budget in ms; the first step of both phases. */
+async function dmvInputs(host: BridgeHost, loadQueries: () => Promise<DmvQuery[]>) {
   const queries = await loadQueries();
-  const timeoutMs = readDeclaredNumericSetting(host.getConfiguration(), 'dmvQueryTimeout', DEFAULT_CONFIG.dmvQueryTimeout) * 1000;
-  const preview = await previewDatabase(session, { queries, timeoutMs }, { channel: outputChannel });
+  const cfg = host.getConfiguration();
+  const seconds = readDeclaredNumericSetting(cfg, 'dmvQueryTimeout', DEFAULT_CONFIG.dmvQueryTimeout);
+  return { queries, timeoutMs: seconds * 1000 };
+}
+
+async function runDbPhase1Host(host: BridgeHost, session: DbSession, outputChannel: vscode.LogOutputChannel, loadQueries: () => Promise<DmvQuery[]>) {
+  const preview = await previewDatabase(session, await dmvInputs(host, loadQueries), outputChannel);
   const config = buildExtensionConfig(host.getConfiguration());
   host.postMessage({ type: 'db-schema-preview', preview, config, sourceName: `${session.connectionInfo.server} / ${session.connectionInfo.database}` });
 }
 
 async function runDbPhase2Host(host: BridgeHost, session: DbSession, schemas: string[], outputChannel: vscode.LogOutputChannel, loadQueries: () => Promise<DmvQuery[]>, getSession: () => AiSession, currentDatabase?: string, sourceName?: string, onModelBuilt?: (model: DatabaseModel) => void, projectId?: string) {
-  const queries = await loadQueries();
-  const timeoutMs = readDeclaredNumericSetting(host.getConfiguration(), 'dmvQueryTimeout', DEFAULT_CONFIG.dmvQueryTimeout) * 1000;
+  const { queries, timeoutMs } = await dmvInputs(host, loadQueries);
   const config = buildExtensionConfig(host.getConfiguration());
   const model = await importDatabase(
     session,
     { schemas, queries, timeoutMs, externalRefs: config.externalRefs.enabled, database: currentDatabase },
-    { channel: outputChannel, onProgress: (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); } },
+    outputChannel,
+    (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); },
   );
   const logger = Logger.create(outputChannel, 'Parse');
   if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
@@ -1185,11 +1191,15 @@ async function handleTableStatsRequestHost(
     }, logger);
     return;
   }
-  const sampleThreshold = readDeclaredNumericSetting(cfg, 'tableStatistics.sampleThreshold', DEFAULT_CONFIG.tableStatistics.sampleThreshold);
-  const sampleSize = readDeclaredNumericSetting(cfg, 'tableStatistics.sampleSize', DEFAULT_CONFIG.tableStatistics.sampleSize);
-  const useApprox = cfg.get('tableStatistics.useApproxDistinct', DEFAULT_CONFIG.tableStatistics.useApproxDistinct);
-  const maxColumns = readDeclaredNumericSetting(cfg, 'tableStatistics.maxColumns', DEFAULT_CONFIG.tableStatistics.maxColumns);
-  const timeoutMs = readDeclaredNumericSetting(cfg, 'tableStatistics.queryTimeout', DEFAULT_CONFIG.tableStatistics.queryTimeout) * 1000;
+  const num = (key: 'sampleThreshold' | 'sampleSize' | 'maxColumns' | 'queryTimeout') =>
+    readDeclaredNumericSetting(cfg, `tableStatistics.${key}`, defaults[key]);
+  const limits = {
+    sampleThreshold: num('sampleThreshold'),
+    sampleSize: num('sampleSize'),
+    useApproxDistinct: cfg.get('tableStatistics.useApproxDistinct', defaults.useApproxDistinct),
+    maxColumns: num('maxColumns'),
+    queryTimeout: num('queryTimeout'),
+  };
   const t0 = Date.now();
 
   logger.info(`Profiling started (mode=${mode}, columns=${cols.length})`);
@@ -1204,8 +1214,8 @@ async function handleTableStatsRequestHost(
     const stats = await profileTable(
       session,
       { schema, objectName, objectType, columns: cols, mode },
-      { sampleThreshold, sampleSize, useApprox, maxColumns, timeoutMs },
-      { channel: outputChannel },
+      limits,
+      outputChannel,
     );
     if (!stats) {
       logger.info('No profileable columns — nothing to query');

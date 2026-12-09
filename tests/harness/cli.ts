@@ -250,11 +250,11 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
       const closeOnAbort = () => { void session.dispose().catch(() => logger.error('Database session cleanup failed.')); };
       controller.signal.addEventListener('abort', closeOnAbort, { once: true });
       try {
-        const preview = await previewDatabase(session, { queries, timeoutMs: options.timeoutMs }, { channel: outputChannel });
+        const preview = await previewDatabase(session, { queries, timeoutMs: options.timeoutMs }, outputChannel);
         if (!preview.totalObjects) throw new Error('No visible test objects; check metadata permissions.');
         const model = await importDatabase(session, {
           schemas: preview.schemas.map(s => s.name), queries, timeoutMs: options.timeoutMs, externalRefs: true, database: db.database,
-        }, { channel: outputChannel, onProgress: () => {} });
+        }, outputChannel, () => {});
         if (!model.nodes.length) throw new Error('Metadata import returned no objects.');
         result.runtime = controller.signal.aborted ? 'cancelled' : 'ok';
         result.objects = model.nodes.length;

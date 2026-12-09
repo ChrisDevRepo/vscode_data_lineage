@@ -5,7 +5,10 @@
  * sampling and platform-specific optimizations such as `APPROX_COUNT_DISTINCT`.
  */
 
-import { ENGINE_EDITION_FABRIC, ENGINE_EDITION_SYNAPSE_DEDICATED, type ColumnDef, type ObjectType } from './types';
+import {
+  ENGINE_EDITION_FABRIC, ENGINE_EDITION_SYNAPSE_DEDICATED, type ColumnDef, type ObjectType,
+  type TableStatsConfig,
+} from './types';
 import type { SimpleExecuteResult } from '../types/database';
 import type { LogChannel } from '../utils/log';
 import { quoteIdentifier } from '../utils/sql';
@@ -272,29 +275,6 @@ export function compactDate(raw: string): string {
   return `${datePart} ${hh}:${mm}`;
 }
 
-/** Short UI labels for base SQL types. */
-const TYPE_BADGE_LABELS: Record<string, string> = {
-  int: 'INT', bigint: 'INT', smallint: 'INT', tinyint: 'INT',
-  decimal: 'DEC', numeric: 'DEC', float: 'DEC', real: 'DEC',
-  money: 'DEC', smallmoney: 'DEC',
-  varchar: 'STR', nvarchar: 'STR', char: 'STR', nchar: 'STR',
-  date: 'DATE', datetime: 'DATE', datetime2: 'DATE',
-  smalldatetime: 'DATE', datetimeoffset: 'DATE', time: 'TIME',
-  bit: 'BIT',
-  uniqueidentifier: 'UUID',
-  binary: 'BIN', varbinary: 'BIN', image: 'BIN',
-  text: 'TXT', ntext: 'TXT',
-  xml: 'XML',
-  geography: 'GEO', geometry: 'GEO', hierarchyid: 'HIER',
-  sql_variant: 'VAR', timestamp: 'TS', rowversion: 'TS', sysname: 'STR',
-};
-
-/** 3-4 letter badge label for a SQL type: its base type's known label, else its first 4 letters. */
-export function typeBadgeLabel(typeStr: string): string {
-  const base = extractBaseType(typeStr);
-  return TYPE_BADGE_LABELS[base] ?? base.toUpperCase().slice(0, 4);
-}
-
 /**
  * Parses the single-row result of a profiling query into structured TableStats. A column without
  * an aggregate in the row (skipped type or over the `maxColumns` budget) is marked `skipped`.
@@ -422,25 +402,26 @@ export async function profileTable(
     columns: ColumnDef[];
     mode: StatsMode;
   },
-  { sampleThreshold, sampleSize, useApprox, maxColumns, timeoutMs }: {
-    sampleThreshold: number;
-    sampleSize: number;
-    useApprox: boolean;
-    maxColumns: number;
-    timeoutMs: number;
-  },
-  { channel }: { channel: LogChannel },
+  limits: Pick<
+    TableStatsConfig,
+    'sampleThreshold' | 'sampleSize' | 'useApproxDistinct' | 'maxColumns' | 'queryTimeout'
+  >,
+  channel: LogChannel,
 ): Promise<TableStats | undefined> {
   const budget = (query: string) => ({
-    ms: timeoutMs, message: `${query} query for ${schema}.${objectName} timed out after ${timeoutMs / 1000}s.`,
+    ms: limits.queryTimeout * 1000,
+    message: `${query} query for ${schema}.${objectName} timed out after ${limits.queryTimeout}s.`,
   });
   const engineEdition = (await session.getServerInfo()).engineEditionId;
-  const rowCountResult = await executeSimpleQuery(session, buildRowCountQuery(schema, objectName), channel, budget('Row count'));
-  const rowCount = rowCountResult.rowCount > 0 ? parseInt(rowCountResult.rows[0][0].displayValue, 10) || 0 : 0;
-  const memoryOptimized = rowCountResult.rowCount > 0 && rowCountResult.rows[0][1]?.displayValue === '1';
+  const rowCountSql = buildRowCountQuery(schema, objectName);
+  const counted = await executeSimpleQuery(session, rowCountSql, channel, budget('Row count'));
+  const rowCount = counted.rowCount > 0 ? parseInt(counted.rows[0][0].displayValue, 10) || 0 : 0;
+  const memoryOptimized = counted.rowCount > 0 && counted.rows[0][1]?.displayValue === '1';
 
-  const aggregations = buildColumnAggregations(columns, useApprox, mode, maxColumns);
-  const sample = planProfilingSample(engineEdition, { type: objectType, memoryOptimized }, rowCount, sampleThreshold, sampleSize);
+  const { useApproxDistinct, maxColumns, sampleThreshold, sampleSize } = limits;
+  const aggregations = buildColumnAggregations(columns, useApproxDistinct, mode, maxColumns);
+  const target = { type: objectType, memoryOptimized };
+  const sample = planProfilingSample(engineEdition, target, rowCount, sampleThreshold, sampleSize);
   const profilingSql = buildProfilingQuery(schema, objectName, aggregations, sample);
   if (!profilingSql) return undefined;
 
@@ -448,6 +429,8 @@ export async function profileTable(
   if (!profilingResult.rows.length) {
     throw new Error(`Profiling query returned no rows for ${schema}.${objectName}`);
   }
+  const row = profilingRowFromResult(profilingResult);
   const sampled = sample.kind !== 'none';
-  return parseProfilingResult(profilingRowFromResult(profilingResult), columns, rowCount, sampled, sampled ? sample.percent : undefined);
+  const percent = sampled ? sample.percent : undefined;
+  return parseProfilingResult(row, columns, rowCount, sampled, percent);
 }

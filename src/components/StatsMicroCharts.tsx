@@ -1,5 +1,30 @@
-import { typeBadgeLabel } from '../engine/profilingEngine';
 import { Tooltip } from './ui/Tooltip';
+
+/** Short UI labels for base SQL types. */
+const TYPE_BADGE_LABELS: Record<string, string> = {
+  int: 'INT', bigint: 'INT', smallint: 'INT', tinyint: 'INT',
+  decimal: 'DEC', numeric: 'DEC', float: 'DEC', real: 'DEC',
+  money: 'DEC', smallmoney: 'DEC',
+  varchar: 'STR', nvarchar: 'STR', char: 'STR', nchar: 'STR',
+  date: 'DATE', datetime: 'DATE', datetime2: 'DATE',
+  smalldatetime: 'DATE', datetimeoffset: 'DATE', time: 'TIME',
+  bit: 'BIT',
+  uniqueidentifier: 'UUID',
+  binary: 'BIN', varbinary: 'BIN', image: 'BIN',
+  text: 'TXT', ntext: 'TXT',
+  xml: 'XML',
+  geography: 'GEO', geometry: 'GEO', hierarchyid: 'HIER',
+  sql_variant: 'VAR', timestamp: 'TS', rowversion: 'TS', sysname: 'STR',
+};
+
+/**
+ * 3-4 letter badge label for a SQL type: its base type's known label, else its first 4 letters.
+ * @internal
+ */
+export function typeBadgeLabel(typeStr: string): string {
+  const base = typeStr.replace(/\(.*$/, '').trim().toLowerCase();
+  return TYPE_BADGE_LABELS[base] ?? base.toUpperCase().slice(0, 4);
+}
 
 /**
  * Theme-aware color per simplified data type label; {@link TypeBadge} uses it to categorize column

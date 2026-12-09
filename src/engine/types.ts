@@ -493,7 +493,7 @@ export interface AnalysisConfig {
 }
 
 /** Configuration for the table profiling/statistics engine. */
-interface TableStatsConfig {
+export interface TableStatsConfig {
   enabled: boolean;
   /** Whether standard profiling (MIN/MAX, string length range, AVG, STDEV, empty counts) is on. */
   standardModeEnabled: boolean;

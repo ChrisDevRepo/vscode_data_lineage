@@ -23,7 +23,6 @@ async function loadDatabasePlatform(
   const logger = Logger.create(channel, 'DB');
   const platformQuery = queries.find(q => q.name === 'platform-info');
   const probeTimeoutMs = Math.min(timeoutMs, PLATFORM_PROBE_TIMEOUT_MS);
-  const fallback = 'platform will be explicit unknown';
 
   if (platformQuery) {
     try {
@@ -31,15 +30,16 @@ async function loadDatabasePlatform(
       const platformInfo = resultMap.get('platform-info');
       const missingColumns = platformInfo ? validateQueryResult('platform-info', platformInfo) : [];
       if (platformInfo?.rows.length && missingColumns.length === 0) return platformInfo;
-      const reason = missingColumns.length > 0
-        ? `missing columns: ${missingColumns.join(', ')}`
-        : 'no rows';
-      logger.debug(`Platform query returned unusable metadata (${reason}) — ${fallback}`);
+      const reason = missingColumns.length ? `missing columns: ${missingColumns.join(', ')}` : 'no rows';
+      logger.debug(
+        `Platform query returned unusable metadata (${reason}) — platform will be explicit unknown`,
+      );
     } catch (err) {
-      logger.debug(`Platform query failed — ${fallback}: ${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      logger.debug(`Platform query failed — platform will be explicit unknown: ${message}`);
     }
   } else {
-    logger.debug(`Custom DMV configuration has no platform-info query — ${fallback}`);
+    logger.debug('Custom DMV configuration has no platform-info query — platform will be explicit unknown');
   }
   return undefined;
 }
@@ -53,7 +53,7 @@ async function loadDatabasePlatform(
 export async function previewDatabase(
   session: DbSession,
   { queries, timeoutMs }: { queries: DmvQuery[]; timeoutMs: number },
-  { channel }: { channel: LogChannel },
+  channel: LogChannel,
 ): Promise<SchemaPreview> {
   const logger = Logger.create(channel, 'DB');
   const previewQuery = queries.find(q => q.name === 'schema-preview');
@@ -82,7 +82,8 @@ export async function importDatabase(
     externalRefs: boolean;
     database?: string;
   },
-  { channel, onProgress }: { channel: LogChannel; onProgress: (step: number, total: number, label: string) => void },
+  channel: LogChannel,
+  onProgress: (step: number, total: number, label: string) => void,
 ): Promise<DatabaseModel> {
   const logger = Logger.create(channel, 'DB');
   logger.info(`Running Phase 2 queries for ${schemas.length} schema(s)`);
