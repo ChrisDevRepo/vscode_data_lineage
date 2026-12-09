@@ -136,7 +136,7 @@ export function buildPhasePrompt(
   capturedSql = true,
 ): string {
   if (phase === 'discover') return buildDiscoveryPrompt(filterHidesObjects);
-  if (phase === 'active') return buildActivePhasePrompt(analysisMode);
+  if (phase === 'active') return buildActivePhasePrompt();
   if (phase === 'synthesis') return buildSynthesisPrompt(analysisMode, capturedSql);
   return buildFollowUpPrompt(analysisMode);
 }
@@ -180,10 +180,9 @@ function buildDiscoveryPrompt(filterHidesObjects: boolean): string {
  * The active hop's task and boundaries; the served `submit_findings` schema owns which fields the
  * call requires, so no prose lists them. Field meanings (verdict words, `prune_neighbors`,
  * `questions`, the CT carry) live in the `submit_findings` schema. The CT column aspect renders
- * separately (`buildSmProtocol`); a CT hop adds only the scope rule for `column_flow` objects,
- * which a BB hop has no field for (CT ⊇ BB).
+ * separately (`buildSmProtocol`).
  */
-function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
+function buildActivePhasePrompt(): string {
   return [
     '# Active hop',
     'This hop reads one SQL object, `focus_node` in `<hop_context>`. Read its `bb_ddl`, where present. Neighbors carry no SQL; a question about a neighbor\'s logic belongs to its own hop. `<short_term_memory>` is neighbor summaries only, not evidence for this one.',
@@ -192,8 +191,7 @@ function buildActivePhasePrompt(analysisMode: 'bb' | 'ct'): string {
     '',
     '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
-    'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned; `questions` takes only an unvisited neighbor with `in_approved_scope: true` and no `out_of_direction`. A neighbor with `in_approved_scope: false` lies outside the filter context and is not traced; if it may be important for the user\'s question, say so in the section fields.'
-      + (analysisMode === 'ct' ? ' `column_flow` names it neither as an `upstream_columns` source nor as `writes_to`; in-scope sources and destinations stay as the SQL proves them.' : ''),
+    'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; neighbors with `can_prune: false` are not pruned; `questions` takes only an unvisited neighbor with `in_approved_scope: true` and no `out_of_direction`. A neighbor with `in_approved_scope: false` lies outside the filter context and is not traced; if it may be important for the user\'s question, say so in the section fields.',
   ].join('\n');
 }
 
