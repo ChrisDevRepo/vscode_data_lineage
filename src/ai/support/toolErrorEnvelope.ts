@@ -440,6 +440,7 @@ export const ISSUES = {
     step: 'In /prune_neighbors, name only a neighbor `<hop_context>` marks `can_prune: true`.',
     texts: {
       origin: 'the origin; it stays in every answer.',
+      not_neighbor: 'not a neighbor of the focus.',
       visited: 'already visited, or the object the focus was reached through; it stays on the answer path.',
       analyzed: 'already recorded as analyzed; it stays on the answer path.',
       out_of_scope: 'outside the approved scope (excluded, against the direction or past the depth limit); the walk never reaches it, so there is nothing to prune.',

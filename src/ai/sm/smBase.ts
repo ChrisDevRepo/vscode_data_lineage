@@ -550,12 +550,14 @@ export class NavigationEngine {
   }
 
   /**
-   * Why a prune of `id` cannot apply: the origin, an object outside the scope or
-   * past an exact border, a visited node or the carrier contracted into the focus, an analyzed
-   * node. A removed or queued target is a notice of the action policy.
+   * Why a prune of `id` cannot apply: the origin, an object that is not a neighbor of the focus,
+   * an object outside the scope or past an exact border, a visited node or the
+   * carrier contracted into the focus, an analyzed node. A removed or queued target is a notice of
+   * the action policy.
    */
-  private inapplicablePruneVariant(id: string, focusId: string): 'origin' | 'out_of_scope' | 'visited' | 'analyzed' | undefined {
+  private inapplicablePruneVariant(id: string, focusId: string, neighborIds: ReadonlySet<string>): 'origin' | 'not_neighbor' | 'out_of_scope' | 'visited' | 'analyzed' | undefined {
     if (id === this.originNodeId) return 'origin';
+    if (id !== focusId && !neighborIds.has(id)) return 'not_neighbor';
     const node = this.nodeMap.get(id);
     if (!node) return undefined;
     const { border, depthBreach } = this.admitsRoute(id, node, focusId);
@@ -614,6 +616,7 @@ export class NavigationEngine {
       ? new Set([...stagedColumnEdges.flatMap(edge => [edge.from_node, edge.to_node]), ...this.readableColumnFlowEndpoints(rawColumnFlow)])
       : new Set<string>();
     const focusNeighbors = this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : [];
+    const focusNeighborIds = new Set(focusNeighbors);
     const prunable = focusNeighbors.filter(id => this.neighborCapabilities(focusId, id).can_prune);
     for (const target of pruneTargets.filter(({ resolved }) => !resolved)) {
       invalidRoutes.push(routeFault({ kind: 'prune_absent', id: target.raw, path: target.path, accepts: prunable }));
@@ -623,13 +626,12 @@ export class NavigationEngine {
       invalidRoutes.push(routeFault({ kind: 'prune_column_conflict', id: target.resolved, path: target.path }));
     }
     for (const target of pruneTargets) {
-      const variant = target.resolved ? this.inapplicablePruneVariant(target.resolved, focusId) : undefined;
+      const variant = target.resolved ? this.inapplicablePruneVariant(target.resolved, focusId, focusNeighborIds) : undefined;
       if (variant) invalidRoutes.push(routeFault({ kind: 'prune_inapplicable', id: target.resolved!, path: target.path, variant, accepts: prunable }));
     }
 
     const routeRequests: ValidatedHop['routeRequests'] = [];
     const requested = new Set<string>();
-    const focusNeighborIds = this.graph.hasNode(focusId) ? new Set(this.graph.neighbors(focusId)) : new Set<string>();
     // The ids the question check accepts: the focus's neighbors still open to a question.
     const originWrites = this.originWrittenCarrierIds();
     const availableRoutes = questions.length > 0 ? [...focusNeighborIds].filter(id => this.isQuestionable(focusId, id, originWrites)) : [];
