@@ -844,9 +844,9 @@ export type DetailPanelToExtensionMsg = z.infer<typeof DetailPanelToExtensionMsg
 
 /**
  * Every message either webview may post to the host. The two panels keep separate dispatch unions
- * so each dispatcher stays exhaustive. One `acquireVsCodeApi()` handle type serves both bundles, so
- * `postMessage` is typed with this union: a shape neither dispatcher can receive fails to compile
- * instead of being dropped at the Zod seam.
+ * so each dispatcher stays exhaustive. One `HostTransport` type serves both bundles, so `post` is
+ * typed with this union: a shape neither dispatcher can receive fails to compile instead of being
+ * dropped at the Zod seam.
  * @public
  */
 export type WebviewToExtensionMsg = MainPanelToExtensionMsg | DetailPanelToExtensionMsg;

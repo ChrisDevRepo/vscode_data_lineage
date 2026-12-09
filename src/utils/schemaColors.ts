@@ -262,7 +262,7 @@ export function getExternalNodeColor(): string {
   return isDarkTheme() ? EXTERNAL_NODE_COLOR_DARK : EXTERNAL_NODE_COLOR_LIGHT;
 }
 
-/** Two-letter AI color codes mapped to CSS variables themed through `--vscode-charts-*` tokens. */
+/** Two-letter AI color codes mapped to CSS variables themed by the host theme (chart colors). */
 export const AI_COLOR_HEX: Record<string, string> = {
   bu: 'var(--ln-ai-bu)',
   gn: 'var(--ln-ai-gn)',

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer } from 'react';
-import { useVsCode } from '../../contexts/VsCodeContext';
+import { useHost } from '../../contexts/HostContext';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../../engine/shared/bridgeContract';
 import type { ChatToExtensionMsg } from '../../engine/shared/chatContract';
 import { chatReducer, initialChatState, type ChatState, type GateDecision } from './chatStore';
@@ -28,16 +28,16 @@ export interface ChatActions {
  * cannot be missed.
  */
 export function useChat(): { state: ChatState; actions: ChatActions } {
-  const vscodeApi = useVsCode();
+  const host = useHost();
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
 
   useEffect(() => {
-    const handler = (e: MessageEvent): void => {
-      const type = (e.data as { type?: unknown } | null)?.type;
+    const handler = (data: unknown): void => {
+      const type = (data as { type?: unknown } | null)?.type;
       if (typeof type !== 'string' || !type.startsWith('chat.')) return;
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, e.data);
+      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
       if (!frame.ok) {
-        vscodeApi.postMessage({ type: 'log', level: 'debug', text: `[Chat] Rejected host frame ${frame.msgType}` });
+        host.post({ type: 'log', level: 'debug', text: `[Chat] Rejected host frame ${frame.msgType}` });
         return;
       }
       const msg = frame.data;
@@ -55,33 +55,33 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
           break;
       }
     };
-    window.addEventListener('message', handler);
-    vscodeApi.postMessage({ type: 'chat.ready' });
-    return () => window.removeEventListener('message', handler);
-  }, [vscodeApi]);
+    const unsubscribe = host.subscribe(handler);
+    host.post({ type: 'chat.ready' });
+    return unsubscribe;
+  }, [host]);
 
   const turnId = state.turnId;
   const actions: ChatActions = {
     send: useCallback((text: string) => {
       dispatch({ type: 'send', text });
-      vscodeApi.postMessage({ type: 'chat.send', text });
-    }, [vscodeApi]),
-    followup: useCallback((offerId: string) => vscodeApi.postMessage({ type: 'chat.followup', offerId }), [vscodeApi]),
+      host.post({ type: 'chat.send', text });
+    }, [host]),
+    followup: useCallback((offerId: string) => host.post({ type: 'chat.followup', offerId }), [host]),
     cancel: useCallback(() => {
       // Stop is offered only while the host reports a turn, so `turnId` is set here.
-      if (turnId !== undefined) vscodeApi.postMessage({ type: 'chat.cancel', turnId });
-    }, [vscodeApi, turnId]),
+      if (turnId !== undefined) host.post({ type: 'chat.cancel', turnId });
+    }, [host, turnId]),
     decideGate: useCallback((gateTurnId, gateId, decision, text) => {
       dispatch({ type: 'gate-decided', turnId: gateTurnId, gateId, decision });
-      vscodeApi.postMessage({ type: 'chat.gate', turnId: gateTurnId, gateId, decision, ...(text ? { text } : {}) });
-    }, [vscodeApi]),
+      host.post({ type: 'chat.gate', turnId: gateTurnId, gateId, decision, ...(text ? { text } : {}) });
+    }, [host]),
     newChat: useCallback(() => {
       dispatch({ type: 'clear-followups' });
-      vscodeApi.postMessage({ type: 'chat.newChat' });
-    }, [vscodeApi]),
-    modelCommand: useCallback((command: ModelCommand) => vscodeApi.postMessage({ type: 'chat.modelCommand', command }), [vscodeApi]),
-    selectModel: useCallback((modelId: string) => vscodeApi.postMessage({ type: 'chat.selectModel', modelId }), [vscodeApi]),
-    selectEffort: useCallback((modelId: string, effort: string) => vscodeApi.postMessage({ type: 'chat.selectEffort', modelId, effort }), [vscodeApi]),
+      host.post({ type: 'chat.newChat' });
+    }, [host]),
+    modelCommand: useCallback((command: ModelCommand) => host.post({ type: 'chat.modelCommand', command }), [host]),
+    selectModel: useCallback((modelId: string) => host.post({ type: 'chat.selectModel', modelId }), [host]),
+    selectEffort: useCallback((modelId: string, effort: string) => host.post({ type: 'chat.selectEffort', modelId, effort }), [host]),
   };
   return { state, actions };
 }

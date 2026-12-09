@@ -1,8 +1,14 @@
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import './index.css';
+import './host-vscode/webview/theme.css';
+import { getHost, setHost } from './contexts/HostContext';
+import { createVsCodeTransport } from './host-vscode/webview/transport';
 
 z.config({ jitless: true });
+
+// The one place the host transport is chosen; other modules use `getHost` or `useHost`.
+setHost(createVsCodeTransport());
 
 const root = document.getElementById('root');
 if (!root) {
@@ -13,8 +19,7 @@ if (!root) {
  * Reports a failed bootstrap chunk load and leaves a visible message in place of the panel. The
  * dynamic imports carry the ErrorBoundary and, in detail mode, the global `unhandledrejection`
  * listener, so a chunk that fails to load has no other reporter: the panel would be blank and
- * nothing would reach the Output channel. `window.vscode` may be undefined here (detail mode
- * acquires it inside the failed chunk); the in-page message is then the only surface left.
+ * nothing would reach the Output channel; the in-page message stays the visible surface.
  *
  * @param surface - Which webview failed, labelling the Output-channel record.
  * @param mount - Element whose content the failure message replaces.
@@ -22,7 +27,7 @@ if (!root) {
  */
 function reportBootstrapFailure(surface: 'detail' | 'panel', mount: HTMLElement, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
-  window.vscode?.postMessage({
+  getHost().post({
     type: 'error',
     source: 'window-error',
     error: `${surface} webview failed to load: ${message}`,
@@ -34,12 +39,11 @@ function reportBootstrapFailure(surface: 'detail' | 'panel', mount: HTMLElement,
   mount.textContent = 'Data Lineage could not load this view. Reload the window; if it persists, reinstall the extension.';
   mount.style.setProperty('padding', '12px');
   mount.style.setProperty('font-size', '12px');
-  mount.style.setProperty('color', 'var(--vscode-errorForeground)');
+  mount.style.setProperty('color', 'var(--ln-error-text)');
 }
 
 if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
-  // Global error handlers and ErrorBoundary are set up in DetailApp.tsx module scope (window.vscode
-  // too).
+  // Global error handlers are set up in DetailApp.tsx module scope.
   Promise.all([
     import('./detail/DetailApp'),
     import('./components/ErrorBoundary'),
@@ -50,10 +54,10 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
           // ErrorBoundary.componentDidCatch already posts the `error` message, which the host
           // answers with the one error toast; a second toast here would show the crash twice. The
           // 800 ms delay lets the fallback render before disposal.
-          setTimeout(() => window.vscode?.postMessage({ type: 'close-detail' }), 800);
+          setTimeout(() => getHost().post({ type: 'close-detail' }), 800);
         }}
         fallback={
-          <div className="px-4 py-3 text-xs" style={{ color: 'var(--vscode-descriptionForeground)' }}>
+          <div className="px-4 py-3 text-xs" style={{ color: 'var(--ln-fg-description)' }}>
             Detail panel encountered an error — closing…
           </div>
         }
@@ -63,16 +67,12 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
     );
   }).catch(err => reportBootstrapFailure('detail', root, err));
 } else {
-    // Acquire VS Code API ONCE — this is the only place it should be called
-    const vscodeApi = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null;
-    window.vscode = vscodeApi ?? undefined; // Used by ErrorBoundary (class component, can't use context)
-
     // Global error handlers — surface silent failures in Debug Console + outputChannel
     window.addEventListener('unhandledrejection', (event) => {
       const isErr = event.reason instanceof Error;
       const msg = isErr ? event.reason.message : String(event.reason);
       const stack = isErr ? event.reason.stack : undefined;
-      window.vscode?.postMessage({
+      getHost().post({
         type: 'error',
         source: 'unhandled-rejection',
         error: msg,
@@ -85,10 +85,10 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
       // A browser notice with nothing thrown behind it goes to the log, not a toast the user cannot
       // act on.
       if (!(event.error instanceof Error)) {
-        window.vscode?.postMessage({ type: 'log', level: 'debug', text: `[Graph] Window notice: ${event.message}` });
+        getHost().post({ type: 'log', level: 'debug', text: `[Graph] Window notice: ${event.message}` });
         return;
       }
-      window.vscode?.postMessage({
+      getHost().post({
         type: 'error',
         source: 'window-error',
         error: event.message,
@@ -99,30 +99,27 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
 
     Promise.all([
     import('./components/App'),
-    import('./contexts/VsCodeContext'),
     import('./components/ErrorBoundary'),
     import('./engine/graphBuilder'),
-  ]).then(([{ App }, { VsCodeProvider }, { ErrorBoundary }, { setGraphLogSink }]) => {
+  ]).then(([{ App }, { ErrorBoundary }, { setGraphLogSink }]) => {
     // The engine has no bridge of its own: this is the one place the sink is installed, before the
     // first render can build one.
-    setGraphLogSink((level, text) => window.vscode?.postMessage({ type: 'log', level, text }));
+    setGraphLogSink((level, text) => getHost().post({ type: 'log', level, text }));
 
     createRoot(root).render(
       <ErrorBoundary
         onError={() => {
           // ErrorBoundary emits the error toast and Output log; this handler only auto-reopens the
           // panel, after an 800 ms delay so the fallback renders before the panel is recycled.
-          setTimeout(() => window.vscode?.postMessage({ type: 'reload' }), 800);
+          setTimeout(() => getHost().post({ type: 'reload' }), 800);
         }}
         fallback={
-          <div className="px-4 py-3 text-xs" style={{ color: 'var(--vscode-descriptionForeground)' }}>
+          <div className="px-4 py-3 text-xs" style={{ color: 'var(--ln-fg-description)' }}>
             App encountered an error — recovering…
           </div>
         }
       >
-        <VsCodeProvider api={vscodeApi}>
-          <App />
-        </VsCodeProvider>
+        <App />
       </ErrorBoundary>
     );
   }).catch(err => reportBootstrapFailure('panel', root, err));

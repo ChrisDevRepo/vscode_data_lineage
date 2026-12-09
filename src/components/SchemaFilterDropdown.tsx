@@ -101,7 +101,7 @@ export const SchemaFilterDropdown = memo(function SchemaFilterDropdown({
                 aria-label={`Focus schema ${schema}`}
                 aria-pressed={focusSchemas.has(schema)}
                 className="p-1 rounded-sm transition-colors"
-                style={{ color: focusSchemas.has(schema) ? 'var(--vscode-symbolIcon-functionForeground)' : 'var(--ln-fg-muted)' }}
+                style={{ color: focusSchemas.has(schema) ? 'var(--ln-symbol-function)' : 'var(--ln-fg-muted)' }}
               >
                 {focusSchemas.has(schema) ? '⭐' : '☆'}
               </button>

@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from 'react';
+import { onThemeKindChange } from '../../utils/themeKind';
 
 /**
  * Colors the SQL blocks `renderAiMarkdown` marked inside `ref`'s element. The Monaco tokenizer the
@@ -10,14 +11,13 @@ export function useSqlColorizing(ref: RefObject<HTMLElement | null>, html: strin
   useEffect(() => {
     const root = ref.current;
     if (!active || !root?.querySelector('code[data-lang="sql"]')) return;
-    let observer: MutationObserver | undefined;
+    let stopThemeWatch: (() => void) | undefined;
     let disposed = false;
     void import('./colorizeSql').then(({ colorizeSqlBlocks, applySqlTheme }) => {
       if (disposed) return;
       void colorizeSqlBlocks(root);
-      observer = new MutationObserver(applySqlTheme);
-      observer.observe(document.body, { attributes: true, attributeFilter: ['data-vscode-theme-kind'] });
+      stopThemeWatch = onThemeKindChange(applySqlTheme);
     });
-    return () => { disposed = true; observer?.disconnect(); };
+    return () => { disposed = true; stopThemeWatch?.(); };
   }, [ref, html, active]);
 }

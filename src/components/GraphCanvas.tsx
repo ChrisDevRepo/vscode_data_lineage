@@ -23,7 +23,7 @@ import {
   useViewportStore,
 } from '@xyflow/react';
 import Graph from 'graphology';
-import { useVsCode } from '../contexts/VsCodeContext';
+import { useHost } from '../contexts/HostContext';
 
 import { CustomNode } from './CustomNode';
 import { Spinner } from './ui/Spinner';
@@ -104,7 +104,7 @@ const AiDescriptionOverlay = lazy(async () => {
 const AI_PANEL_DEFAULT_WIDTH = 'min(440px, 55vw)';
 const AI_PANEL_DEFAULT_HEIGHT = 'min(360px, 45vh)';
 
-/** `window.vscode` state key the dock position is persisted under, beside other keys. */
+/** Host state key the dock position is persisted under, beside other keys. */
 const AI_DOCK_STATE_KEY = 'aiDockPosition';
 
 /**
@@ -787,7 +787,7 @@ export function GraphCanvas({
   const nodesInitializedRef = useRef(nodesInitialized);
   nodesInitializedRef.current = nodesInitialized;
   const displayedGraphRef = useRef({ nodes: flowNodes, edges: flowEdges, sourceNodes: flowNodes, sourceEdges: flowEdges });
-  const vscodeApi = useVsCode();
+  const host = useHost();
 
   /** Schema colours of the current graph, collision-resolved across its schemas. */
   const graphSchemaColors = useMemo(
@@ -860,7 +860,7 @@ export function GraphCanvas({
     );
   }, [fitView]);
   const [dockPosition, setDockPositionState] = useState<AiDockPosition>(() => {
-    const saved = (vscodeApi.getState() as Record<string, unknown> | undefined)?.[AI_DOCK_STATE_KEY];
+    const saved = (host.getState() as Record<string, unknown> | undefined)?.[AI_DOCK_STATE_KEY];
     return saved === 'left' || saved === 'bottom' ? saved : 'right';
   });
   /** The report panel's measured size on the current dock edge; null until it reports there. */
@@ -870,8 +870,8 @@ export function GraphCanvas({
     if (position === dockPosition) return;
     setDockPositionState(position);
     setPanelSizePx(null);
-    vscodeApi.setState({ ...(vscodeApi.getState() ?? {}), [AI_DOCK_STATE_KEY]: position });
-  }, [vscodeApi, dockPosition]);
+    host.setState({ ...(host.getState() ?? {}), [AI_DOCK_STATE_KEY]: position });
+  }, [host, dockPosition]);
   const handleAiPanelResize = useCallback((width: number, height: number) => {
     setPanelSizePx(prev => (prev && prev.width === width && prev.height === height) ? prev : { width, height });
   }, []);
@@ -936,14 +936,14 @@ export function GraphCanvas({
         layoutDirection: activeAiMetadata?.layoutDirection,
       });
     } catch (err) {
-      vscodeApi.postMessage({
+      host.post({
         type: 'log',
         level: 'warn',
         text: `[Graph] Column view unavailable: ${errorMessage(err)}`,
       });
       return null;
     }
-  }, [activeAiMetadata, config, flowNodes, flowEdges, model, vscodeApi]);
+  }, [activeAiMetadata, config, flowNodes, flowEdges, model, host]);
 
   /** Whether the column view — not the object view — is the rendering currently on stage. */
   const columnViewActive = columnView && !!columnTraceView;
@@ -1245,15 +1245,11 @@ export function GraphCanvas({
   }, [armPendingZoom, flowNodeLookup, zoomToNode, onNodeClick, graphMode, model, modelNodeNameLookup, onOpenExpandedSchemaViewForNode]);
 
   /** Host `focus-object` requests (the Search Objects quick pick) take the Quick Jump path. */
-  useEffect(() => {
-    const handler = (e: MessageEvent) => {
-      if ((e.data as { type?: unknown } | null)?.type !== 'focus-object') return;
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, e.data);
-      if (frame.ok && frame.data.type === 'focus-object') handleExecuteSearch(frame.data.name, frame.data.schema);
-    };
-    window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
-  }, [handleExecuteSearch]);
+  useEffect(() => host.subscribe((data) => {
+    if ((data as { type?: unknown } | null)?.type !== 'focus-object') return;
+    const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
+    if (frame.ok && frame.data.type === 'focus-object') handleExecuteSearch(frame.data.name, frame.data.schema);
+  }), [host, handleExecuteSearch]);
 
   const handleExportDrawio = useCallback(() => {
     const exportObjectNodes: FlowNode<CustomNodeData>[] = [];
@@ -1271,11 +1267,11 @@ export function GraphCanvas({
         : exportToDrawio(exportObjectNodes, exportEdges, schemas, clusterNodes, model?.identifierCaseSensitive);
       if (!xml) return;
       const base = (sourceName?.replace(/\.dacpac$/i, '') || 'lineage').trim().replace(/[\\/:*?"<>|]/g, '_');
-      vscodeApi.postMessage({ type: 'export-file', data: xml, defaultName: `${base}_lineage.drawio` });
+      host.post({ type: 'export-file', data: xml, defaultName: `${base}_lineage.drawio` });
     }).catch((err) => {
-      vscodeApi.postMessage({ type: 'error', error: `Draw.io export failed: ${err instanceof Error ? err.message : err}` });
+      host.post({ type: 'error', error: `Draw.io export failed: ${err instanceof Error ? err.message : err}` });
     });
-  }, [objectNodes, columnViewActive, localEdges, getEdges, availableSchemas, filter.schemas, sourceName, vscodeApi, model?.identifierCaseSensitive]);
+  }, [objectNodes, columnViewActive, localEdges, getEdges, availableSchemas, filter.schemas, sourceName, host, model?.identifierCaseSensitive]);
 
   /**
    * The one auto-fit: frames every node once the displayed graph is ready, with the shared padding
@@ -1909,8 +1905,8 @@ export function GraphCanvas({
   }, [graphErrorContext, highlightedNodeId, traceControlsByNode, trace]);
 
   useEffect(() => {
-    if (renderStateMessage) vscodeApi.postMessage(renderStateMessage);
-  }, [renderStateMessage, vscodeApi]);
+    if (renderStateMessage) host.post(renderStateMessage);
+  }, [renderStateMessage, host]);
 
   return (
     <ChatDock>
@@ -2082,7 +2078,7 @@ export function GraphCanvas({
         resetKey={`${graphErrorResetKey ?? ''}|col:${columnViewActive}`}
         context={graphErrorContext}
         onError={() => {
-          setTimeout(() => vscodeApi.postMessage({ type: 'reload' }), 800);
+          setTimeout(() => host.post({ type: 'reload' }), 800);
         }}
         fallback={
           <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--ln-fg-muted)' }}>

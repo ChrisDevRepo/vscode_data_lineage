@@ -144,7 +144,7 @@ function TransformClassGlyph({ transformClass }: { transformClass: ColumnTransfo
             fontSize="15"
             fontStyle="italic"
             fontWeight="600"
-            fontFamily="var(--vscode-font-family, sans-serif)"
+            fontFamily="var(--ln-font-family)"
           >
             fx
           </text>

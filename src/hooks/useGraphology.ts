@@ -11,9 +11,10 @@ import { createSchemaColorMap, getSchemaColorFromMap } from '../utils/schemaColo
 import { createLayoutWorkerClient } from '../utils/layoutWorkerClient';
 import LayoutWorker from '../utils/layout.worker?worker&inline';
 import { errorMessage } from '../utils/errorMessage';
+import { getHost } from '../contexts/HostContext';
 
 const logPrewarmSkipped = (reason: string): void => {
-  window.vscode?.postMessage({ type: 'log', text: `[Filter] Layout prewarm skipped (${reason})`, level: 'debug' });
+  getHost().post({ type: 'log', text: `[Filter] Layout prewarm skipped (${reason})`, level: 'debug' });
 };
 
 const layoutWorker = createLayoutWorkerClient(() => new LayoutWorker(), logPrewarmSkipped);
@@ -89,7 +90,7 @@ export function useGraphology(): UseGraphologyReturn {
     refuseOverObjectLimit(filterBySchemas(model, filter.schemas), config.maxNodes, 'Filter') !== null, []);
 
   const buildFromModel = useCallback((model: DatabaseModel, filter: FilterState, config: ExtensionConfig = DEFAULT_CONFIG, skipLayout = false, annotatedNodeIds?: readonly string[]): number => {
-    const log = (text: string, level: 'info' | 'warn' | 'error' | 'debug' = 'debug') => window.vscode?.postMessage({ type: 'log', text, level });
+    const log = (text: string, level: 'info' | 'warn' | 'error' | 'debug' = 'debug') => getHost().post({ type: 'log', text, level });
     const filtered = filterBySchemas(model, filter.schemas);
     if (refuseOverObjectLimit(filtered, config.maxNodes, 'Filter') !== null) return -1;
 

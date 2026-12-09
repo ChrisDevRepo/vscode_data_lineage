@@ -26,7 +26,7 @@ import { summarizeRenderedConnectivity } from '../engine/renderConnectivity';
 import { deriveModeCapabilities, resolveRemoveAction } from '../engine/modeCapabilities';
 import { useInteractiveTrace } from '../hooks/useInteractiveTrace';
 import { useDacpacLoader } from '../hooks/useDacpacLoader';
-import { useVsCode } from '../contexts/VsCodeContext';
+import { getHost, useHost, type HostTransport } from '../contexts/HostContext';
 import type { ColumnTraceNodeData, DatabaseModel, ObjectType, FilterState, ExtensionConfig, AnalysisMode, AnalysisType, GraphMode } from '../engine/types';
 import { DEFAULT_CONFIG } from '../engine/types';
 import { runAnalysis } from '../engine/graphAnalysis';
@@ -131,11 +131,11 @@ const getResetFilter = (schemas: ReadonlyArray<{ name: string }>): FilterState =
 });
 
 /** Reconciles a saved view against the loaded model and warns about the references it drops. */
-function reconcileWithWarning(profile: FilterProfile, model: DatabaseModel | null, vscodeApi: VsCodeAPI): FilterProfile {
+function reconcileWithWarning(profile: FilterProfile, model: DatabaseModel | null, host: HostTransport): FilterProfile {
   if (!model) return profile;
   const { profile: reconciled, unresolved } = reconcileSavedView(profile, model);
   if (unresolved.length) {
-    vscodeApi.postMessage({
+    host.post({
       type: 'show-warning',
       text: `Saved view has ${unresolved.length} unresolved object or schema reference(s). Those references were not restored.`,
     });
@@ -145,7 +145,7 @@ function reconcileWithWarning(profile: FilterProfile, model: DatabaseModel | nul
 
 /** Coordinates navigation, model lifecycle, graph filters and interaction modes. */
 export function App() {
-  const vscodeApi = useVsCode();
+  const host = useHost();
   const isAutoVisualize = document.body.dataset.autoVisualize === 'true';
   const [view, setView] = useState<AppView>(isAutoVisualize ? 'visualizing' : 'start');
   const [model, setModel] = useState<DatabaseModel | null>(null);
@@ -357,11 +357,11 @@ export function App() {
       setSourceName(project.name);
     }
 
-    vscodeApi.postMessage({ type: 'save-wizard-view', view: 'projects' });
+    host.post({ type: 'save-wizard-view', view: 'projects' });
     setLastLoad({ kind: 'project', id });
     dacpacLoader.loadProject(id);
     setView('visualizing');
-  }, [projects, dacpacLoader.loadProject, vscodeApi]);
+  }, [projects, dacpacLoader.loadProject, host]);
 
   const handleOpenLatest = useCallback(() => {
     if (!lastOpenedId) return;
@@ -371,14 +371,14 @@ export function App() {
   const handleDeleteProject = useCallback((id: string) => {
     setProjects(prev => prev.filter(p => p.id !== id));
     if (activeProjectId === id) setActiveProjectId(null);
-    vscodeApi.postMessage({ type: 'delete-project', id });
-  }, [activeProjectId, vscodeApi]);
+    host.post({ type: 'delete-project', id });
+  }, [activeProjectId, host]);
 
   const handleDeleteAllProjects = useCallback(() => {
     setProjects([]);
     setActiveProjectId(null);
-    projects.forEach(p => vscodeApi.postMessage({ type: 'delete-project', id: p.id }));
-  }, [projects, vscodeApi]);
+    projects.forEach(p => host.post({ type: 'delete-project', id: p.id }));
+  }, [projects, host]);
 
   const handleDemoClick = useCallback(() => {
     setLoadingPhase('load');
@@ -401,7 +401,7 @@ export function App() {
   reloadSourceRef.current = () => {
     if (view !== 'graph') return;
     if (!activeProjectId && !dacpacLoader.isDemo) {
-      vscodeApi.postMessage({ type: 'show-warning', text: 'Reopen the .dacpac file to apply the changed setting.' });
+      host.post({ type: 'show-warning', text: 'Reopen the .dacpac file to apply the changed setting.' });
       return;
     }
     resetScopedModes();
@@ -445,7 +445,7 @@ export function App() {
       const project = createProject(projectName, conn);
       setActiveProjectId(project.id);
 
-      vscodeApi.postMessage({ type: 'save-project', project });
+      host.post({ type: 'save-project', project });
       dacpacLoader.visualize(dacpacLoader.selectedSchemas, projectName, project.id);
     } else {
       dacpacLoader.visualize(dacpacLoader.selectedSchemas, projectName);
@@ -453,7 +453,7 @@ export function App() {
 
     setLastLoad({ kind: 'create', name: projectName, conn });
     setView('visualizing');
-  }, [dacpacLoader.visualize, dacpacLoader.selectedSchemas, vscodeApi]);
+  }, [dacpacLoader.visualize, dacpacLoader.selectedSchemas, host]);
 
   /** Re-runs the failed load; only a saved project or a live database can run again. */
   const retryLoad = useMemo(() => {
@@ -517,8 +517,8 @@ export function App() {
     setStartScreenMessage(null);
     setActiveProjectId(null);
     setActiveView(null);
-    vscodeApi.postMessage({ type: 'request-projects' });
-  }, [dacpacLoader.resetToStart, resetScopedModes, vscodeApi]);
+    host.post({ type: 'request-projects' });
+  }, [dacpacLoader.resetToStart, resetScopedModes, host]);
 
   /** Names of allowlist node IDs no longer present in the model (stale objects). */
   const bookmarkStaleNames = useMemo(() => {
@@ -642,8 +642,8 @@ export function App() {
   const handleRefresh = useCallback(() => {
     pendingRefreshReset.current = true;
     setCanvasResetKey((k) => k + 1);
-    vscodeApi.postMessage({ type: 'rebuild' });
-  }, [vscodeApi]);
+    host.post({ type: 'rebuild' });
+  }, [host]);
 
   const handleResetAll = useCallback(() => {
     if (model) {
@@ -691,8 +691,8 @@ export function App() {
       }, REBUILD_TIMEOUT_MS);
     }
     setCanvasResetKey((k) => k + 1);
-    vscodeApi.postMessage({ type: 'rebuild' });
-  }, [vscodeApi, model, clearRebuildTimeout]);
+    host.post({ type: 'rebuild' });
+  }, [host, model, clearRebuildTimeout]);
 
   const isTraceActive = modeCapabilities.isTraceActive;
 
@@ -721,18 +721,18 @@ export function App() {
 
       const node = model?.nodes.find(n => n.id === nodeId);
       if (!node) {
-        window.vscode?.postMessage({ type: 'log', level: 'warn', text: '[Bridge] handleNodeClick: node not in model' });
-        window.vscode?.postMessage({ type: 'log', text: `[Bridge] handleNodeClick: "${nodeId}" not in model (${model?.nodes.length ?? 0} nodes)` });
+        getHost().post({ type: 'log', level: 'warn', text: '[Bridge] handleNodeClick: node not in model' });
+        getHost().post({ type: 'log', text: `[Bridge] handleNodeClick: "${nodeId}" not in model (${model?.nodes.length ?? 0} nodes)` });
         return;
       }
       if (isDetailOpen) {
-        vscodeApi.postMessage({ type: 'update-detail', node, findQuery });
+        host.post({ type: 'update-detail', node, findQuery });
       } else if (findQuery) {
-        vscodeApi.postMessage({ type: 'show-detail', node, findQuery });
+        host.post({ type: 'show-detail', node, findQuery });
         setIsDetailOpen(true);
       }
     },
-    [model, vscodeApi, isDetailOpen, highlightedNodeId]
+    [model, host, isDetailOpen, highlightedNodeId]
   );
 
   /** Drops the node selection without selecting another — the canvas's click-away reset. */
@@ -744,8 +744,8 @@ export function App() {
   const handleSchemaNodeSelect = useCallback(() => {
     setHighlightedNodeId(null);
     setInfoBarNodeId(null);
-    if (isDetailOpen) vscodeApi.postMessage({ type: 'update-detail' });
-  }, [isDetailOpen, vscodeApi]);
+    if (isDetailOpen) host.post({ type: 'update-detail' });
+  }, [isDetailOpen, host]);
 
   /** Applies a lineage trace from a specific node; the trace opens unselected, so no node dims. */
   const handleTraceApply = useCallback((config: { upstreamLevels: number; downstreamLevels: number }) => {
@@ -811,10 +811,10 @@ export function App() {
     (nodeId: string) => {
       const node = model?.nodes.find(n => n.id === nodeId);
       if (!node) return;
-      vscodeApi.postMessage({ type: 'show-detail', node });
+      host.post({ type: 'show-detail', node });
       setIsDetailOpen(true);
     },
-    [model, vscodeApi]
+    [model, host]
   );
 
   const handleToggleType = useCallback(
@@ -876,7 +876,7 @@ export function App() {
       : new Set<string>([schema]);
     if (!guardSchemaSelection(model, schemas)) return 0;
     const next = { ...filter, focusSchemas: includeNeighbors ? new Set([schema]) : new Set<string>(), schemas };
-    window.vscode?.postMessage({ type: 'log', text: `[Filter] applyStarSchema: schema="${schema}", schemas=[${[...schemas].join(',')}], forceLayout=${forceLayout}` });
+    getHost().post({ type: 'log', text: `[Filter] applyStarSchema: schema="${schema}", schemas=[${[...schemas].join(',')}], forceLayout=${forceLayout}` });
     const count = rebuild(model, next, config, forceLayout);
     setFilter(next);
     return count;
@@ -1019,7 +1019,7 @@ export function App() {
     if (graph) {
       const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
       const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      window.vscode?.postMessage({ type: 'log', text: `[Trace] Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
+      getHost().post({ type: 'log', text: `[Trace] Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
       setAnalysisMode({ type, result, activeGroupId: null });
     }
   }, [endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot]);
@@ -1030,7 +1030,7 @@ export function App() {
       pendingAnalysisRef.current = null;
       const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
       const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      window.vscode?.postMessage({ type: 'log', text: `[Trace] Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
+      getHost().post({ type: 'log', text: `[Trace] Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
       setAnalysisMode({ type, result, activeGroupId: null });
     }
   }, [graph, config.analysis, config.maxNodes]);
@@ -1054,7 +1054,7 @@ export function App() {
     const group = analysisMode.result.groups.find(g => g.id === groupId);
     if (!group) return;
 
-    window.vscode?.postMessage({ type: 'log', text:
+    getHost().post({ type: 'log', text:
       `[Trace] Group selected: ${groupId} — ${group.nodeIds.length} nodeIds, flowNodes: ${flowNodes.length}`
     });
 
@@ -1147,7 +1147,7 @@ export function App() {
   }, false, { allowEmptyTextEntry: true });
 
   const handleApplyView = useCallback((saved: FilterProfile) => {
-    const profile = reconcileWithWarning(saved, model, vscodeApi);
+    const profile = reconcileWithWarning(saved, model, host);
     const isAdvanced = profile.filter.allowlistNodeIds !== undefined;
     const restored = deserializeFilter(profile.filter);
     if (!isAdvanced && model && !guardSchemaSelection(model, restored.schemas)) return;
@@ -1181,19 +1181,19 @@ export function App() {
       setFilter(restored);
       if (model) rebuild(model, restored, config, false, targetMode);
     }
-  }, [model, config, filter, rebuild, graphMode, schemaViewSoftDisabled, guardSchemaSelection, captureViewSnapshot, vscodeApi]);
+  }, [model, config, filter, rebuild, graphMode, schemaViewSoftDisabled, guardSchemaSelection, captureViewSnapshot, host]);
 
   useEffect(() => {
-    const handler = (e: MessageEvent) => {
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, e.data);
+    const handler = (data: unknown) => {
+      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
       if (!frame.ok) {
         if (frame.reason === 'version') {
-          window.vscode?.postMessage({
+          getHost().post({
             type: 'error',
             error: `[Bridge] Protocol mismatch on "${frame.msgType}": host sent v${String(frame.version)}, webview expects v${BRIDGE_PROTOCOL_VERSION}. Reload the window.`,
           });
         } else {
-          for (const line of parseRejectionLogs('Bridge', frame)) window.vscode?.postMessage(line);
+          for (const line of parseRejectionLogs('Bridge', frame)) getHost().post(line);
         }
         return;
       }
@@ -1268,7 +1268,7 @@ export function App() {
           unresolved = reconciled.unresolved;
           metadata = reconciled.metadata;
         }
-        window.vscode?.postMessage({ type: 'view-render-result', rendered: resolvedIds.length, of: msg.nodeIds.length, unresolved });
+        getHost().post({ type: 'view-render-result', rendered: resolvedIds.length, of: msg.nodeIds.length, unresolved });
         const preview: AiPreview = {
           name: msg.name,
           nodeIds: new Set<string>(resolvedIds),
@@ -1291,9 +1291,8 @@ export function App() {
         setAiPreview(preview);
       }
     };
-    window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
-  }, [view, handleApplyView, clearRebuildTimeout, captureViewSnapshot, reconcileExpandedSchemaView]);
+    return host.subscribe(handler);
+  }, [host, view, handleApplyView, clearRebuildTimeout, captureViewSnapshot, reconcileExpandedSchemaView]);
 
 
   const activeProject = projects.find(p => p.id === activeProjectId);
@@ -1343,8 +1342,8 @@ export function App() {
         detailOpen: isDetailOpen,
       },
     };
-    vscodeApi.postMessage({ type: 'filter-changed', uiState });
-  }, [filterKeyForHost, scopedViewShown, filterProfiles, model, vscodeApi, expandedSchemaView, trace.mode, trace.selectedNodeId, trace.targetNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.analysisType, trace.autoPromoted, graphMode, filteredCount, renderLimitHit, analysisMode, activeAdvancedProfile, isDetailOpen]);
+    host.post({ type: 'filter-changed', uiState });
+  }, [filterKeyForHost, scopedViewShown, filterProfiles, model, host, expandedSchemaView, trace.mode, trace.selectedNodeId, trace.targetNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.analysisType, trace.autoPromoted, graphMode, filteredCount, renderLimitHit, analysisMode, activeAdvancedProfile, isDetailOpen]);
 
   const isViewModified = useMemo(
     () => activeView !== null && JSON.stringify(serializeFilter(filter)) !== JSON.stringify(activeView.filter),
@@ -1361,9 +1360,9 @@ export function App() {
       { schemaVersion: 1 as const, projects: prev, lastOpenedId },
     ).projects);
     for (const profile of migrated) {
-      vscodeApi.postMessage({ type: 'save-view', projectId: activeProjectId, profile });
+      host.post({ type: 'save-view', projectId: activeProjectId, profile });
     }
-  }, [model, activeProjectId, filterProfiles, lastOpenedId, vscodeApi]);
+  }, [model, activeProjectId, filterProfiles, lastOpenedId, host]);
 
   const isFilterDirty = useMemo(() => {
     if (!model) return false;
@@ -1400,18 +1399,18 @@ export function App() {
       return addFilterProfile(store, activeProjectId, stamped).projects;
     });
 
-    vscodeApi.postMessage({ type: 'save-view', projectId: activeProjectId, profile: stamped });
+    host.post({ type: 'save-view', projectId: activeProjectId, profile: stamped });
 
     if (options?.clearAiPreview) setAiPreview(null);
     if (options?.activateProfile && stamped.filter.allowlistNodeIds !== undefined) {
       setActiveAdvancedProfile(stamped);
     }
     setActiveView(prev => (options?.activateProfile || prev?.id === stamped.id ? stamped : prev));
-  }, [activeProjectId, lastOpenedId, vscodeApi, graphMode, showExpandedSchemaClusters, expandedSchemaView]);
+  }, [activeProjectId, lastOpenedId, host, graphMode, showExpandedSchemaClusters, expandedSchemaView]);
 
   const handleSaveView = useCallback((name: string) => {
     if (!activeProjectId) {
-      vscodeApi.postMessage({ type: 'log', level: 'warn', text: '[SaveView] No active project — view not saved' });
+      host.post({ type: 'log', level: 'warn', text: '[SaveView] No active project — view not saved' });
       return;
     }
     const profile: FilterProfile = {
@@ -1421,14 +1420,14 @@ export function App() {
       filter: serializeFilter(filter),
     };
     persistFilterProfile(profile, { activateProfile: true });
-  }, [activeProjectId, filter, persistFilterProfile, vscodeApi]);
+  }, [activeProjectId, filter, persistFilterProfile, host]);
 
   const handleUpdateView = useCallback((profileId: string) => {
     if (!activeProjectId) return;
     const existing = filterProfiles.find(p => p.id === profileId);
     if (!existing) return;
-    persistFilterProfile({ ...reconcileWithWarning(existing, model, vscodeApi), filter: serializeFilter(filter) });
-  }, [activeProjectId, filter, filterProfiles, persistFilterProfile, model, vscodeApi]);
+    persistFilterProfile({ ...reconcileWithWarning(existing, model, host), filter: serializeFilter(filter) });
+  }, [activeProjectId, filter, filterProfiles, persistFilterProfile, model, host]);
 
   /** Saves a node allowlist (trace, path or analysis result) as a permanent bookmark. */
   const saveAllowlistBookmark = useCallback((name: string, nodeIds: string[], source: 'trace' | 'analysis') => {
@@ -1478,8 +1477,8 @@ export function App() {
       const store = { schemaVersion: 1 as const, projects: prev, lastOpenedId };
       return deleteFilterProfile(store, activeProjectId, profileId).projects;
     });
-    vscodeApi.postMessage({ type: 'delete-view', projectId: activeProjectId, profileId });
-  }, [activeProjectId, activeViewId, lastOpenedId, vscodeApi]);
+    host.post({ type: 'delete-view', projectId: activeProjectId, profileId });
+  }, [activeProjectId, activeViewId, lastOpenedId, host]);
 
   const filteredObjectIds = useMemo(() => new Set(flowNodes.map(n => n.id)), [flowNodes]);
 
@@ -1534,8 +1533,8 @@ export function App() {
   }), [activeProjectId, sourceName, displayMode, graphMode, trace.mode, expandedSchemaView, renderNodes, renderEdges, filteredCount, renderLimitHit]);
 
   const handleWizardViewChange = useCallback((v: 'main' | 'projects') => {
-    vscodeApi.postMessage({ type: 'save-wizard-view', view: v });
-  }, [vscodeApi]);
+    host.post({ type: 'save-wizard-view', view: v });
+  }, [host]);
 
   if (view === 'start') {
     return (
@@ -1722,7 +1721,7 @@ export function App() {
           if (node) {
             handleViewDdl(node.id);
           } else {
-            vscodeApi.postMessage({ type: 'show-detail' });
+            host.post({ type: 'show-detail' });
             setIsDetailOpen(true);
           }
         }}

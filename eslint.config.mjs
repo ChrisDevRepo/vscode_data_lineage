@@ -3,7 +3,10 @@ import tseslint from 'typescript-eslint';
 
 /** Host APIs core never imports, `import type` included. */
 const HOST_API_PATHS = [{ name: 'vscode', message: 'Core takes plain values, callbacks or a port; only the host files import vscode.' }];
-const HOST_API_PATTERNS = [{ group: ['@microsoft/vscode-azext-*', '**/host-vscode', '**/host-vscode/**'], message: 'Host specifics live in the host files behind a port.' }];
+const HOST_SDK_PATTERNS = [{ group: ['@microsoft/vscode-azext-*'], message: 'Host specifics live in the host files behind a port.' }];
+/** The host adapter folder: only the bootstrap picks it. */
+const HOST_DIR_PATTERNS = [{ group: ['**/host-vscode', '**/host-vscode/**'], message: 'Only the bootstrap (src/index.tsx) picks the host adapter; core reaches it through a port.' }];
+const HOST_API_PATTERNS = [...HOST_SDK_PATTERNS, ...HOST_DIR_PATTERNS];
 /** Forms `no-restricted-imports` cannot see: dynamic import, require, import-equals, inline type import. */
 const HOST_API_SYNTAX = [
   'ImportExpression[source.value="vscode"]',
@@ -11,13 +14,17 @@ const HOST_API_SYNTAX = [
   'TSExternalModuleReference[expression.value="vscode"]',
   'TSImportType[argument.literal.value="vscode"]',
 ].map((selector) => ({ selector, message: 'Core never loads vscode; only the host files do.' }));
-/** Host files that may import host APIs until they move to `src/host-vscode/`. */
+/** Host files that may import host APIs; the `src/{bridge,host}` and loose `src` entries move into `src/host-vscode/` later. */
 const HOST_FILES = [
+  'src/host-vscode/**',
   'src/{extension,extensionRuntime,panelProvider,sidebarProvider,commands}.ts',
   'src/{bridge,host}/**',
   'src/utils/{paths,migration,getUri}.ts',
   'src/ai/providers/vscodeLmTransport.ts',
 ];
+
+/** The webview bootstrap: the one core file that picks the host adapter, so it alone may import `host-vscode`. */
+const BOOTSTRAP_FILE = 'src/index.tsx';
 
 // Gate-enforced: tsdoc findings are errors; the gate's `lint` and `knip` steps fail on any finding.
 export default tseslint.config(
@@ -59,9 +66,17 @@ export default tseslint.config(
   {
     // Core zone: every `src` file that is not a host file.
     files: ['src/**/*.{ts,tsx}'],
-    ignores: HOST_FILES,
+    ignores: [...HOST_FILES, BOOTSTRAP_FILE],
     rules: {
       'no-restricted-imports': ['error', { paths: HOST_API_PATHS, patterns: HOST_API_PATTERNS }],
+      'no-restricted-syntax': ['error', ...HOST_API_SYNTAX],
+    },
+  },
+  {
+    // Bootstrap: core except that it may import the host adapter folder.
+    files: [BOOTSTRAP_FILE],
+    rules: {
+      'no-restricted-imports': ['error', { paths: HOST_API_PATHS, patterns: HOST_SDK_PATTERNS }],
       'no-restricted-syntax': ['error', ...HOST_API_SYNTAX],
     },
   },

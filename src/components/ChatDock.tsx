@@ -2,9 +2,9 @@ import {
   lazy, Suspense, useCallback, useEffect, useId, useState,
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from 'react';
-import { useVsCode } from '../contexts/VsCodeContext';
+import { useHost } from '../contexts/HostContext';
 
-/** `window.vscode` state keys holding the chat pane's width and open flag, beside other keys. */
+/** Host state keys holding the chat pane's width and open flag, beside other keys. */
 const CHAT_WIDTH_STATE_KEY = 'chatDockWidth';
 const CHAT_OPEN_STATE_KEY = 'chatDockOpen';
 /** Width of the pane before the user resizes it. */
@@ -38,9 +38,9 @@ export function ChatDock({ children }: { children: ReactNode }) {
 }
 
 function DockedChat({ children }: { children: ReactNode }) {
-  const vscodeApi = useVsCode();
+  const host = useHost();
   const paneId = useId();
-  const saved = vscodeApi.getState();
+  const saved = host.getState();
   const [open, setOpen] = useState(() => saved?.[CHAT_OPEN_STATE_KEY] === true);
   const [everOpened, setEverOpened] = useState(open);
   const [width, setWidth] = useState(() => {
@@ -48,8 +48,8 @@ function DockedChat({ children }: { children: ReactNode }) {
     return typeof value === 'number' && value > 0 ? value : CHAT_DEFAULT_WIDTH;
   });
   const remember = useCallback((key: string, value: number | boolean) => {
-    vscodeApi.setState({ ...(vscodeApi.getState() ?? {}), [key]: value });
-  }, [vscodeApi]);
+    host.setState({ ...(host.getState() ?? {}), [key]: value });
+  }, [host]);
 
   const toggle = useCallback((next: boolean) => {
     setOpen(next);

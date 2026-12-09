@@ -3,7 +3,7 @@ import { FloatingPortal } from '@floating-ui/react';
 import 'katex/dist/katex.min.css';
 import { Tooltip } from './ui/Tooltip';
 import { useDropdown } from '../hooks/useDropdown';
-import { useVsCode } from '../contexts/VsCodeContext';
+import { useHost } from '../contexts/HostContext';
 import { AI_SECTION_ID_PREFIX, renderAiMarkdown } from './markdown/renderAiMarkdown';
 import { useMarkdownLinks } from './markdown/useMarkdownLinks';
 import { useSqlColorizing } from './markdown/useSqlColorizing';
@@ -117,7 +117,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   onDockPositionChange,
   onPanelResize,
 }: AiDescriptionOverlayProps) {
-  const vscodeApi = useVsCode();
+  const host = useHost();
   const [maximized, setMaximized] = useState(false);
   const [fontScale, setFontScale] = useState<0 | 1 | 2>(0);
   const dockMenu = useDropdown();
@@ -172,7 +172,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   }
 
   function handleOpenInEditor() {
-    vscodeApi.postMessage({ type: 'ai-open-in-editor', markdown: description });
+    host.post({ type: 'ai-open-in-editor', markdown: description });
   }
 
   function handleSectionChip(n: number) {

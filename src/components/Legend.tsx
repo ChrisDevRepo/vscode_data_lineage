@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import { createSchemaColorMap, getSchemaColorFromMap, type SchemaColorMap } from '../utils/schemaColors';
 import { schemaKey } from '../utils/sql';
+import { getThemeKind, onThemeKindChange } from '../utils/themeKind';
 import { TRACE_NAVIGATOR_WIDTH } from './TraceTreePanel';
 
 interface LegendProps {
@@ -45,18 +46,9 @@ export const Legend = memo(function Legend({
 }: LegendProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [, setThemeKind] = useState(() => document.body.getAttribute('data-vscode-theme-kind') ?? '');
+  const [, setThemeKind] = useState(getThemeKind);
 
-  useEffect(() => {
-    const observer = new MutationObserver(() => {
-      setThemeKind(document.body.getAttribute('data-vscode-theme-kind') ?? '');
-    });
-    observer.observe(document.body, {
-      attributes: true,
-      attributeFilter: ['data-vscode-theme-kind'],
-    });
-    return () => observer.disconnect();
-  }, []);
+  useEffect(() => onThemeKindChange(() => setThemeKind(getThemeKind())), []);
 
   const colors = schemaColorMap ?? createSchemaColorMap(schemas, undefined, identifierCaseSensitive);
   const expandedSchemaKeys = new Set(Array.from(expandedSchemas ?? [], name => schemaKey(name, identifierCaseSensitive)));

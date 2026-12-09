@@ -211,7 +211,7 @@ export const SavedViewsDropdown = memo(function SavedViewsDropdown({
                                 className="px-1.5 py-0 text-[10px] rounded-sm font-medium"
                                 style={{
                                   background: 'var(--ln-warning-fg)',
-                                  color: 'var(--vscode-button-foreground, #fff)',
+                                  color: 'var(--ln-button-fg)',
                                   lineHeight: '18px',
                                 }}
                                 onClick={() => { onUpdateView(profile.id); }}

@@ -6,6 +6,7 @@ import 'monaco-editor/features/folding/register';
 import type * as Monaco from 'monaco-editor';
 import type { LineageNode } from '../engine/types';
 import { getMonacoTheme } from './monacoTheme';
+import { onThemeKindChange } from '../utils/themeKind';
 
 /** Configures the React loader with the core editor and SQL tokenizer only. */
 loader.config({ monaco: monacoEditor });
@@ -26,11 +27,7 @@ export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
   const [monacoTheme, setMonacoTheme] = useState(getMonacoTheme);
   findQueryRef.current = findQuery;
 
-  useEffect(() => {
-    const observer = new MutationObserver(() => setMonacoTheme(getMonacoTheme()));
-    observer.observe(document.body, { attributes: true, attributeFilter: ['data-vscode-theme-kind'] });
-    return () => observer.disconnect();
-  }, []);
+  useEffect(() => onThemeKindChange(() => setMonacoTheme(getMonacoTheme())), []);
 
   /** Highlights the search `query` inline in editor `ed`. */
   function applyHighlights(ed: Monaco.editor.IStandaloneCodeEditor, query: string | undefined) {

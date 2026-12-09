@@ -1,5 +1,5 @@
 import type { KeyboardEvent, MouseEvent, SyntheticEvent } from 'react';
-import { useVsCode } from '../../contexts/VsCodeContext';
+import { useHost } from '../../contexts/HostContext';
 import { FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { errorMessage } from '../../utils/errorMessage';
 
@@ -16,7 +16,7 @@ export interface MarkdownLinkHandlers {
  * click.
  */
 export function useMarkdownLinks(onFocusNode?: (nodeId: string) => void): MarkdownLinkHandlers {
-  const vscodeApi = useVsCode();
+  const host = useHost();
 
   function focusNodeFromHref(href: string): (() => void) | null {
     if (!href.startsWith(FOCUS_NODE_HREF_PREFIX) || !onFocusNode) return null;
@@ -25,7 +25,7 @@ export function useMarkdownLinks(onFocusNode?: (nodeId: string) => void): Markdo
     try {
       nodeId = decodeURIComponent(encoded);
     } catch (err) {
-      vscodeApi.postMessage({ type: 'log', level: 'debug', text: `[AI] focus link decode failed: ${encoded} (${errorMessage(err)})` });
+      host.post({ type: 'log', level: 'debug', text: `[AI] focus link decode failed: ${encoded} (${errorMessage(err)})` });
     }
     return () => onFocusNode(nodeId);
   }
@@ -40,7 +40,7 @@ export function useMarkdownLinks(onFocusNode?: (nodeId: string) => void): Markdo
       return;
     }
     if (/^https?:\/\//i.test(href)) {
-      vscodeApi.postMessage({ type: 'open-external', url: href });
+      host.post({ type: 'open-external', url: href });
     }
   }
 

@@ -60,7 +60,7 @@ function PhaseIcon({ status }: { status: PhaseStatus }) {
     return (
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"
         className="w-4 h-4 shrink-0"
-        style={{ color: 'var(--vscode-testing-iconPassed, #73c991)' }}>
+        style={{ color: 'var(--ln-success-fg)' }}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
       </svg>
     );
@@ -69,7 +69,7 @@ function PhaseIcon({ status }: { status: PhaseStatus }) {
     return (
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"
         className="w-4 h-4 shrink-0"
-        style={{ color: 'var(--vscode-editorError-foreground, #f14c4c)' }}>
+        style={{ color: 'var(--ln-editor-error-fg)' }}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
       </svg>
     );
@@ -202,7 +202,7 @@ export const VisualizingScreen = memo(function VisualizingScreen({
                       className="text-sm"
                       style={{
                         color: isError
-                          ? 'var(--vscode-editorError-foreground, #f14c4c)'
+                          ? 'var(--ln-editor-error-fg)'
                           : status === 'pending'
                           ? 'var(--ln-wizard-fg-muted)'
                           : 'inherit',
@@ -221,7 +221,7 @@ export const VisualizingScreen = memo(function VisualizingScreen({
                       className="text-xs mt-1 ml-7"
                       style={{
                         color: isError
-                          ? 'var(--vscode-editorError-foreground, #f14c4c)'
+                          ? 'var(--ln-editor-error-fg)'
                           : 'var(--ln-wizard-fg-muted)',
                       }}
                     >

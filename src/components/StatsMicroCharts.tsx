@@ -35,10 +35,10 @@ const BADGE_COLORS: Record<string, string> = {
   INT: 'var(--ln-analysis-icon)',      // blue
   DEC: 'var(--ln-analysis-icon)',      // blue
   STR: 'var(--ln-ai-gn)',             // green (themed)
-  DATE: 'var(--vscode-charts-purple, #a78bfa)', // purple (themed)
-  TIME: 'var(--vscode-charts-purple, #a78bfa)', // purple (themed)
+  DATE: 'var(--ln-chart-purple)', // purple (themed)
+  TIME: 'var(--ln-chart-purple)', // purple (themed)
   BIT: 'var(--ln-fg-muted)',           // gray
-  UUID: 'var(--vscode-charts-green, #2dd4bf)',   // teal (themed)
+  UUID: 'var(--ln-chart-green)',   // teal (themed)
   XML: 'var(--ln-fg-dim)',             // dim
   BIN: 'var(--ln-fg-dim)',             // dim
   TXT: 'var(--ln-fg-dim)',             // dim

@@ -1,6 +1,7 @@
 import type { DatabaseModel } from '../engine/types';
 import { checkObjectLimit, formatObjectLimitMessage } from '../engine/modelFilters';
 import { notifyUser } from './notify';
+import { getHost } from '../contexts/HostContext';
 
 /**
  * Refuses a model that exceeds `dataLineageViz.maxNodes` on the webview side: posts the shared
@@ -15,6 +16,6 @@ export function refuseOverObjectLimit(model: DatabaseModel, maxNodes: number, ta
   if (check.ok) return null;
   const text = formatObjectLimitMessage(check.count, check.limit);
   notifyUser(text);
-  window.vscode?.postMessage({ type: 'log', text: `[${tag}] Refused — ${text}`, level: 'info' });
+  getHost().post({ type: 'log', text: `[${tag}] Refused — ${text}`, level: 'info' });
   return text;
 }
