@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
 import { z } from 'zod';
 import { Logger, type LogCategory } from '../utils/log';
-import { isFirstToast, notifyError } from '../utils/notifications';
+import { notifyErrorOnce } from '../host/notices';
+import type { SettingReader } from '../configCore';
+import type { KeyValueStore } from '../ports';
 import {
   BRIDGE_PROTOCOL_VERSION,
   ExtensionToWebviewMsgSchema,
@@ -23,30 +25,29 @@ export interface BridgeHost {
    * a synthetic `Error`: its stack names only the logging site.
    */
   log(level: 'info' | 'debug' | 'warn' | 'error', cat: LogCategory, text: string, err?: any): void;
-  /** Displays a VS Code error notification to the user. */
-  showErrorMessage(msg: string): void;
-  /** Executes a VS Code command with optional arguments. */
+  /** Executes a host command with optional arguments. */
   executeCommand(command: string, ...args: any[]): Thenable<any>;
   /** Opens a URL in the user's default external browser. */
   openExternal(url: string): Thenable<boolean>;
-  /** Displays the standard VS Code file open dialog. */
-  showOpenDialog(options: vscode.OpenDialogOptions): Thenable<vscode.Uri[] | undefined>;
-  /** Displays the standard VS Code file save dialog. */
-  showSaveDialog(options: vscode.SaveDialogOptions): Thenable<vscode.Uri | undefined>;
-  /** Reads the contents of a file from the local file system. */
-  readFile(uri: vscode.Uri): Thenable<Uint8Array>;
-  /** Writes data to a file in the local file system. */
-  writeFile(uri: vscode.Uri, content: Uint8Array): Thenable<void>;
-  /** Displays a progress notification while executing an asynchronous task. */
-  withProgress<R>(options: vscode.ProgressOptions, task: (progress: vscode.Progress<any>, token: vscode.CancellationToken) => Thenable<R>): Thenable<R>;
+  /** Asks the user for one file; resolves its URI string, or `undefined` when cancelled. */
+  showOpenDialog(options: { title: string; filters: Record<string, string[]> }): Thenable<string | undefined>;
+  /** Asks where to save a file; resolves the chosen URI string, or `undefined` when cancelled. */
+  showSaveDialog(options: { defaultPath: string }): Thenable<string | undefined>;
+  /** Reads the contents of the file at a URI string. */
+  readFile(uri: string): Thenable<Uint8Array>;
+  /** Writes data to the file at a URI string. */
+  writeFile(uri: string, content: Uint8Array): Thenable<void>;
+  /**
+   * Runs `task` under a cancellable progress notification titled `title`; the signal aborts when
+   * the user cancels.
+   */
+  withProgress<R>(title: string, task: (signal: AbortSignal) => Thenable<R>): Thenable<R>;
   /** Retrieves the extension's workspace configuration. */
-  getConfiguration(): vscode.WorkspaceConfiguration;
+  getConfiguration(): SettingReader;
   /** Returns the base URI where the extension is installed. */
   getExtensionUri(): vscode.Uri;
   /** Accesses the extension's global persistent state storage. */
-  getGlobalState(): vscode.Memento;
-  /** Accesses the extension's workspace-specific persistent state storage. */
-  getWorkspaceState(): vscode.Memento;
+  getGlobalState(): KeyValueStore;
 }
 
 /** The minimum a send target must expose, so a panel and a bare view share one send path. */
@@ -88,14 +89,7 @@ function postValidated<S extends z.ZodTypeAny>(
       return Promise.resolve(false);
     }
     const message = `Data Lineage dropped an internal "${type}" message that failed validation — the view may be incomplete. See the Data Lineage output channel for detail.`;
-    notifyError(
-      logger,
-      operation,
-      message,
-      undefined,
-      undefined,
-      isFirstToast(`${label}(${type})`, message) ? vscode.window.showErrorMessage : () => {},
-    );
+    notifyErrorOnce(logger, operation, message, undefined, undefined, `${label}(${type})`);
     return Promise.resolve(false);
   }
   return target.webview.postMessage({
@@ -168,18 +162,20 @@ export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.Ext
       else if (level === 'error') logger.error(text, err);
       else logger.debug(text);
     },
-    showErrorMessage: (msg) => { void vscode.window.showErrorMessage(msg); },
     executeCommand: (cmd, ...args) => vscode.commands.executeCommand(cmd, ...args),
     openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
-    showOpenDialog: (opts) => vscode.window.showOpenDialog(opts),
-    showSaveDialog: (opts) => vscode.window.showSaveDialog(opts),
-    readFile: (uri) => vscode.workspace.fs.readFile(uri),
-    writeFile: (uri, content) => vscode.workspace.fs.writeFile(uri, content),
-    withProgress: (opts, task) => vscode.window.withProgress(opts, task),
+    showOpenDialog: async ({ title, filters }) => (await vscode.window.showOpenDialog({ canSelectMany: false, title, filters }))?.[0]?.toString(),
+    showSaveDialog: async ({ defaultPath }) => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath) }))?.toString(),
+    readFile: (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
+    writeFile: (uri, content) => vscode.workspace.fs.writeFile(vscode.Uri.parse(uri), content),
+    withProgress: (title, task) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (_progress, token) => {
+      const abort = new AbortController();
+      token.onCancellationRequested(() => abort.abort());
+      return task(abort.signal);
+    }),
     getConfiguration: () => vscode.workspace.getConfiguration('dataLineageViz'),
     getExtensionUri: () => context.extensionUri,
     getGlobalState: () => context.globalState,
-    getWorkspaceState: () => context.workspaceState,
   };
 }
 

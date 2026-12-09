@@ -27,7 +27,7 @@ async function picker(opts: { models?: unknown[]; catalog?: LmModelInfo[]; effor
     lmCatalog: () => opts.catalog,
     picks: new ModelPickStore({ get: (key) => memento.get(key), update: async (key, value) => void memento.set(key, value) }, 'k', () => undefined),
     logger,
-    showWarningMessage: () => undefined,
+    notifier: { info: () => undefined, warning: () => undefined, error: () => undefined },
   } as unknown as ChatHostDeps);
   controller.attachView({ post: (msg) => posted.push(msg) });
   await controller.receive({ type: 'chat.ready' });

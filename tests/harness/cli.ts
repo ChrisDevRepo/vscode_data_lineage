@@ -239,20 +239,13 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
     if (db) {
       const outputChannel = logger as unknown as vscode.LogOutputChannel;
       const queries = await loadDmvQueries(outputChannel, Uri.file(repoPath()) as vscode.Uri);
-      const token: vscode.CancellationToken = {
-        get isCancellationRequested() { return controller.signal.aborted; },
-        onCancellationRequested: listener => {
-          controller.signal.addEventListener('abort', listener, { once: true });
-          return { dispose: () => controller.signal.removeEventListener('abort', listener) };
-        },
-      };
       const session = await openBuiltInSession(db, {
         outputChannel, loadQueries: async () => queries,
         queryTimeoutSeconds: () => DEFAULT_CONFIG.dmvQueryTimeout,
         promptPassword: async () => undefined,
         acquireSqlToken: async () => { throw new Error('The headless harness has no Microsoft sign-in.'); },
         secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} } as unknown as vscode.SecretStorage,
-      }, { password: process.env.DB_TEST_PASSWORD, token });
+      }, { password: process.env.DB_TEST_PASSWORD, signal: controller.signal });
       if (!session) throw new Error('Database connection cancelled.');
       if (controller.signal.aborted) { await session.dispose(); throw new Error('Database connection cancelled.'); }
       const closeOnAbort = () => { void session.dispose().catch(() => logger.error('Database session cleanup failed.')); };

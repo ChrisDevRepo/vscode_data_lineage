@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
+import type { KeyValueStore } from '../ports';
 
 const SavedPickSchema = z.object({
   model: z.string().optional(),
@@ -9,26 +10,20 @@ const SavedPickSchema = z.object({
 /** What the picker saved: the picked model and the thinking level last set on each model. */
 export type SavedPick = z.infer<typeof SavedPickSchema>;
 
-/** The part of `vscode.Memento` the store uses. */
-export interface PickMemento {
-  get(key: string): unknown;
-  update(key: string, value: unknown): PromiseLike<void>;
-}
-
 /**
- * The user's model and per-model thinking-level picks in one Memento key, like a cookie. A write
- * that fails is reported to `onError`; the next read still sees the value, as the Memento keeps it
+ * The user's model and per-model thinking-level picks in one store key, like a cookie. A write
+ * that fails is reported to `onError`; the next read still sees the value, as the store keeps it
  * in memory. A stored value of the wrong shape is reported to `onError` and read as no pick.
  */
 export class ModelPickStore {
   constructor(
-    private readonly memento: PickMemento,
+    private readonly store: KeyValueStore,
     private readonly key: string,
     private readonly onError: (error: unknown) => void,
   ) {}
 
   get(): SavedPick {
-    const saved = this.memento.get(this.key);
+    const saved = this.store.get(this.key);
     if (saved === undefined) return {};
     const parsed = SavedPickSchema.safeParse(saved);
     if (parsed.success) return parsed.data;
@@ -67,6 +62,6 @@ export class ModelPickStore {
   }
 
   private write(pick: SavedPick): void {
-    Promise.resolve(this.memento.update(this.key, pick)).catch(this.onError);
+    Promise.resolve(this.store.update(this.key, pick)).catch(this.onError);
   }
 }

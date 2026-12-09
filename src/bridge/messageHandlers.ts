@@ -12,7 +12,8 @@ import {
   OUTPUT_POINTER,
   type LogCategory,
 } from '../utils/log';
-import { isFirstToast, notifyError, notifyWarning, notifyWarningOnce } from '../utils/notifications';
+import { notifyError, notifyWarning, notifyWarningOnce, vscodeNotifier } from '../host/notices';
+import { createNotices, isFirstToast } from '../utils/notifications';
 import { type BridgeHost } from './host';
 import {
   type DatabaseModel, type LineageNode, type ColumnDef, type ParseStats, DEFAULT_CONFIG,
@@ -58,7 +59,7 @@ import {
   stripFocusNodeLinks,
 } from '../engine/shared/bridgeContract';
 import { logRejectedFrame, summarizeZodError, postToDetail } from './host';
-import { readDeclaredNumericSetting } from '../configCore';
+import { readDeclaredNumericSetting, type SettingReader } from '../configCore';
 import { quoteIdentifier } from '../utils/sql';
 import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
 import type { ChatController } from './chatHandlers';
@@ -381,41 +382,37 @@ export function createMessageHandlers(
    * `msg.loadId` is the webview's id for the load; a request without one runs unstamped and cannot
    * be cancelled by id. `body` gets a host that stamps load-result messages with the id and drops
    * them once the load is cancelled; this closure is the only place the id is applied. The host's
-   * progress token also fires on cancel, stopping the connection and query steps that watch it.
+   * progress signal also aborts on cancel, stopping the connection and query steps that watch it.
+   * `live()` is the load's current abort signal; a retry replaces it, so read it at each check.
    *
    * The latest intent wins: starting a load cancels the previous one, because the webview drops its
    * results and a load that finished last must not set the session model or write the project store
    * behind the screen.
    *
    * A retry started by the connection-error toast after its load ended opens a new progress
-   * notification through the same host. While the load is current the retry gets a fresh source, so
-   * `cancel-load` still reaches it and its results are stamped. It is refused when a newer load
-   * replaced this one (the webview would drop its results) and while another retry runs, so one
-   * load never has two live sources and the live source gates every post.
+   * notification through the same host. While the load is current the retry gets a fresh abort
+   * controller, so `cancel-load` still reaches it and its results are stamped. It is refused when a
+   * newer load replaced this one (the webview would drop its results) and while another retry runs,
+   * so one load never has two live controllers and the live one gates every post.
    */
   function loadHandler<M extends { loadId?: string }>(
-    body: (host: BridgeHost, token: vscode.CancellationToken, msg: M) => Promise<void> | void,
+    body: (host: BridgeHost, live: () => AbortSignal, msg: M) => Promise<void> | void,
   ): (msg: M) => Promise<void> {
     return async (msg) => {
       const { loadId } = msg;
-      let source = new vscode.CancellationTokenSource();
+      let source = new AbortController();
       let ended = false;
       let retrying = false;
-      const mine = { id: loadId, cancel: () => source.cancel() };
+      const mine = { id: loadId, cancel: () => source.abort() };
       current?.cancel();
       current = mine;
-      /** Reads the live source, so a guard made before a retry still sees the retry's cancel. */
-      const token: vscode.CancellationToken = {
-        get isCancellationRequested() { return source.token.isCancellationRequested; },
-        onCancellationRequested: (listener, thisArgs, disposables) => source.token.onCancellationRequested(listener, thisArgs, disposables),
-      };
       const scoped: BridgeHost = {
         ...host,
         postMessage: (out: ExtensionToWebviewMsg) => {
           if (!loadId || !(LOAD_RESULT_TYPES as readonly string[]).includes(out.type)) return host.postMessage(out);
-          return source.token.isCancellationRequested ? Promise.resolve(false) : host.postMessage({ ...out, loadId } as ExtensionToWebviewMsg);
+          return source.signal.aborted ? Promise.resolve(false) : host.postMessage({ ...out, loadId } as ExtensionToWebviewMsg);
         },
-        withProgress: <R,>(options: vscode.ProgressOptions, task: (progress: vscode.Progress<unknown>, token: vscode.CancellationToken) => Thenable<R>) => {
+        withProgress: <R,>(title: string, task: (signal: AbortSignal) => Thenable<R>) => {
           const isRetry = ended;
           if (isRetry) {
             if (current !== mine || retrying) {
@@ -423,37 +420,29 @@ export function createMessageHandlers(
               return Promise.resolve(undefined as R);
             }
             retrying = true;
-            source = new vscode.CancellationTokenSource();
+            source = new AbortController();
           }
-          const mySource = source;
-          return host.withProgress(options, async (progress, progressToken) => {
-            const merged = new vscode.CancellationTokenSource();
-            const links = [progressToken, mySource.token].map((t) => t.onCancellationRequested(() => merged.cancel()));
+          const mySignal = source.signal;
+          return host.withProgress(title, async (progressSignal) => {
             try {
-              return await task(progress, merged.token);
+              return await task(AbortSignal.any([progressSignal, mySignal]));
             } finally {
-              links.forEach((link) => link.dispose());
-              merged.dispose();
-              if (isRetry) {
-                mySource.dispose();
-                retrying = false;
-              }
+              if (isRetry) retrying = false;
             }
           });
         },
       };
       try {
-        await body(scoped, token, msg);
+        await body(scoped, () => source.signal, msg);
       } finally {
         ended = true;
-        source.dispose();
       }
     };
   }
 
   /** Runs `fn` only while the load is live, so a cancelled load leaves no model in the session. */
-  const unlessCancelled = (token: vscode.CancellationToken, fn: (model: DatabaseModel) => void) =>
-    (model: DatabaseModel): void => { if (!token.isCancellationRequested) fn(model); };
+  const unlessCancelled = (live: () => AbortSignal, fn: (model: DatabaseModel) => void) =>
+    (model: DatabaseModel): void => { if (!live().aborted) fn(model); };
 
   const bridgeLogger = Logger.create(outputChannel, 'Bridge');
   /** A chat frame reaches the controller; without one (AI disabled) it is logged and dropped. */
@@ -586,17 +575,17 @@ export function createMessageHandlers(
         }
       }
     },
-    'open-dacpac': loadHandler(async (host, token) => {
+    'open-dacpac': loadHandler(async (host, live) => {
       host.log('info', 'Bridge', 'Opening dacpac picker');
-      const uris = await host.showOpenDialog({
-        canSelectMany: false,
+      const dacpacUri = await host.showOpenDialog({
         filters: { 'DACPAC': ['dacpac'] },
         title: 'Select a .dacpac file'
       });
-      if (uris && uris.length > 0) {
+      if (dacpacUri) {
+        const dacpacPath = vscode.Uri.parse(dacpacUri).fsPath;
         host.log('info', 'Bridge', 'Dacpac selected');
-        host.log('debug', 'Bridge', `Selected dacpac: ${uris[0].fsPath}`);
-        const data = await host.readFile(uris[0]);
+        host.log('debug', 'Bridge', `Selected dacpac: ${dacpacPath}`);
+        const data = await host.readFile(dacpacUri);
         if (isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
         const config = await readExtensionConfig(host);
         let extracted: Awaited<ReturnType<typeof extractSchemaPreview>>;
@@ -605,19 +594,19 @@ export function createMessageHandlers(
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
           host.log('error', 'Dacpac', 'Open dacpac', err);
-          host.log('debug', 'Dacpac', `Open dacpac failed: ${uris[0].fsPath}`);
-          host.postMessage({ type: 'db-error', message: `Could not open ${path.basename(uris[0].fsPath)}: ${reason}` });
+          host.log('debug', 'Dacpac', `Open dacpac failed: ${dacpacPath}`);
+          host.postMessage({ type: 'db-error', message: `Could not open ${path.basename(dacpacPath)}: ${reason}` });
           return;
         }
-        if (token.isCancellationRequested) return;
+        if (live().aborted) return;
         const { preview } = extracted;
         cachedDacpac = extracted;
         host.postMessage({
           type: 'dacpac-schema-preview',
           preview,
           config,
-          sourceName: path.basename(uris[0].fsPath, '.dacpac'),
-          filePath: uris[0].fsPath
+          sourceName: path.basename(dacpacPath, '.dacpac'),
+          filePath: dacpacPath
         });
         host.log('info', 'Dacpac', `Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
       } else {
@@ -625,7 +614,7 @@ export function createMessageHandlers(
         host.postMessage({ type: 'db-cancelled' });
       }
     }),
-    'load-project': loadHandler(async (host, token, msg) => {
+    'load-project': loadHandler(async (host, live, msg) => {
       host.log('info', 'Bridge', 'Loading project');
       host.log('debug', 'Bridge', `Loading project: ${msg.id}`);
       const store = loadProjectStore(context);
@@ -641,8 +630,8 @@ export function createMessageHandlers(
         try {
           const fileUri = vscode.Uri.file(project.connection.path);
           host.log('debug', 'Bridge', `Reading dacpac file: ${fileUri.fsPath}`);
-          const data = await host.readFile(fileUri);
-          if (token.isCancellationRequested || isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
+          const data = await host.readFile(fileUri.toString());
+          if (live().aborted || isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
 
           const refreshed = { ...project, updatedAt: new Date().toISOString() };
           const updatedStore = updateProject(store, refreshed);
@@ -653,7 +642,7 @@ export function createMessageHandlers(
           const schemas = project.connection.schemas;
 
           const extracted = await extractSchemaPreview(data);
-          if (token.isCancellationRequested) return;
+          if (live().aborted) return;
           if (schemas && schemas.length > 0) {
             host.log('debug', 'Bridge', `Extracting filtered dacpac for schemas: ${trunc(schemas, LOG_TRUNC_LIST)}`);
             const name = project.connection.displayName;
@@ -681,7 +670,7 @@ export function createMessageHandlers(
         const dbConn = project.connection;
         const wasLegacy = usesMssqlExtension(dbConn.connectionInfo);
         const storeReconnected = async (session: DbSession) => {
-          if (token.isCancellationRequested) return;
+          if (live().aborted) return;
           const updatedStore = updateProject(store, {
             ...project,
             connection: { ...dbConn, connectionInfo: session.connectionInfo },
@@ -690,14 +679,14 @@ export function createMessageHandlers(
           await saveProjectStore(context, updatedStore);
           postProjectsList(host, updatedStore);
         };
-        await withDbProgressHost(host, dbEnv, 'Loading project', (patch, progressToken, onConnecting) => connectDatabase(dbEnv, { ...dbConn.connectionInfo, ...patch }, progressToken, onConnecting), async (session) => {
+        await withDbProgressHost(host, dbEnv, 'Loading project', (patch, signal, onConnecting) => connectDatabase(dbEnv, { ...dbConn.connectionInfo, ...patch }, signal, onConnecting), async (session) => {
           lastConnectionInfo = session.connectionInfo;
           const schemas = dbConn.schemas;
           if (!schemas || schemas.length === 0) {
             await runDbPhase1Host(host, session, outputChannel, dmvQueries.reload);
             if (wasLegacy) await storeReconnected(session);
           } else {
-            await runDbPhase2Host(host, session, schemas, outputChannel, dmvQueries.reload, getSession, session.connectionInfo.database, dbConn.sourceName, unlessCancelled(token, (m) => {
+            await runDbPhase2Host(host, session, schemas, outputChannel, dmvQueries.reload, getSession, session.connectionInfo.database, dbConn.sourceName, unlessCancelled(live, (m) => {
               setCurrentModel(m, true, { id: project.id, name: project.name });
             }), project.id);
             await storeReconnected(session);
@@ -728,14 +717,14 @@ export function createMessageHandlers(
         await clearStoredRunLogged(profileId);
       }
     },
-    'load-demo': loadHandler(async (host, token) => {
+    'load-demo': loadHandler(async (host, live) => {
       host.log('debug', 'Bridge', 'Loading demo');
-      await handleLoadDemo(host, getSession, outputChannel, unlessCancelled(token, (m) => {
+      await handleLoadDemo(host, getSession, outputChannel, unlessCancelled(live, (m) => {
         setCurrentModel(m, false, null);
         getSession().projectName = 'Demo';
       }));
     }),
-    'dacpac-visualize': loadHandler(async (host, token, msg) => {
+    'dacpac-visualize': loadHandler(async (host, live, msg) => {
       host.log('debug', 'Bridge', `Dacpac visualize requested for schemas: ${msg.schemas?.join(', ')}`);
       if (!cachedDacpac) {
         host.log('error', 'Bridge', 'Dacpac visualize', { code: 'session-expired' });
@@ -743,7 +732,7 @@ export function createMessageHandlers(
         return;
       }
       const config = await readExtensionConfig(host);
-      if (token.isCancellationRequested) return;
+      if (live().aborted) return;
       const sess = getSession();
       const projectName = msg.projectName ?? sess.projectName ?? 'dacpac';
       try {
@@ -754,16 +743,16 @@ export function createMessageHandlers(
         host.postMessage({ type: 'db-error', message: `Could not build the lineage model: ${reason}` });
       }
     }),
-    'db-visualize': loadHandler(async (host, token, msg) => {
+    'db-visualize': loadHandler(async (host, live, msg) => {
       host.log('debug', 'Bridge', `Database visualize requested for schemas: ${msg.schemas?.join(', ')}`);
-      return withDbProgressHost(host, dbEnv, 'Loading selected schemas', async (patch, progressToken, onConnecting) => {
+      return withDbProgressHost(host, dbEnv, 'Loading selected schemas', async (patch, signal, onConnecting) => {
         if (!lastConnectionInfo) {
           host.log('error', 'Bridge', 'Database visualize', { code: 'no-connection-info' });
           host.postMessage({ type: 'db-error', message: 'No stored connection info. Please reconnect.' });
           return undefined;
         }
-        return connectDatabase(dbEnv, { ...lastConnectionInfo, ...patch }, progressToken, onConnecting);
-      }, async (conn, _progress, progressToken) => {
+        return connectDatabase(dbEnv, { ...lastConnectionInfo, ...patch }, signal, onConnecting);
+      }, async (conn, signal) => {
         const sourceName = `${conn.connectionInfo.server} / ${conn.connectionInfo.database}`;
         let pendingProject: ReturnType<typeof createProject> | null = null;
         if (msg.projectName) {
@@ -786,7 +775,7 @@ export function createMessageHandlers(
           }
         }
 
-        await runDbPhase2Host(host, conn, msg.schemas, outputChannel, dmvQueries.reload, getSession, conn.connectionInfo.database, sourceName, unlessCancelled(token, (m) => {
+        await runDbPhase2Host(host, conn, msg.schemas, outputChannel, dmvQueries.reload, getSession, conn.connectionInfo.database, sourceName, unlessCancelled(live, (m) => {
           if (pendingProject) {
             setCurrentModel(m, true, { id: pendingProject.id, name: pendingProject.name });
           } else {
@@ -795,7 +784,7 @@ export function createMessageHandlers(
           }
         }), pendingProject?.id);
 
-        if (pendingProject && !progressToken.isCancellationRequested) {
+        if (pendingProject && !signal.aborted) {
           const store = loadProjectStore(context);
           const updated = updateProject(store, pendingProject);
           await saveProjectStore(context, updated);
@@ -826,7 +815,7 @@ export function createMessageHandlers(
     },
     'db-connect': loadHandler((host) => {
       host.log('debug', 'Bridge', 'Database connect requested');
-      return withDbProgressHost(host, dbEnv, 'Connecting', (_patch, token, onConnecting) => connectDatabase(dbEnv, undefined, token, onConnecting), (conn) => {
+      return withDbProgressHost(host, dbEnv, 'Connecting', (_patch, signal, onConnecting) => connectDatabase(dbEnv, undefined, signal, onConnecting), (conn) => {
         lastConnectionInfo = conn.connectionInfo;
         return runDbPhase1Host(host, conn, outputChannel, dmvQueries.reload);
       });
@@ -907,10 +896,10 @@ export function createMessageHandlers(
     'export-file': async (msg) => {
       const defaultName = path.basename(msg.defaultName);
       host.log('debug', 'Bridge', `Exporting file: ${defaultName}`);
-      const uri = await host.showSaveDialog({ defaultUri: vscode.Uri.file(defaultName) });
-      if (uri) {
-        await host.writeFile(uri, Buffer.from(msg.data, 'utf-8'));
-        host.executeCommand('revealFileInOS', uri);
+      const saved = await host.showSaveDialog({ defaultPath: defaultName });
+      if (saved) {
+        await host.writeFile(saved, Buffer.from(msg.data, 'utf-8'));
+        host.executeCommand('revealFileInOS', vscode.Uri.parse(saved));
       }
     },
     /**
@@ -970,7 +959,7 @@ export function createMessageHandlers(
 
       host.log('error', 'Bridge', `Webview ${sanitizeForLog(source)} — messageType=error; source=${sanitizeForLog(source)}; component=${componentLine}`, err);
       host.log('debug', 'Bridge', `Webview ${sanitizeForLog(source)} error notification="${userMessage}" context=${contextLine}`);
-      if (isFirstToast('Webview error', userMessage)) host.showErrorMessage(userMessage);
+      if (isFirstToast('Webview error', userMessage)) vscodeNotifier.error(userMessage);
     },
     'show-warning': (msg) => {
       const text = typeof msg.text === 'string' ? msg.text : '';
@@ -1016,10 +1005,8 @@ export function createMessageHandlers(
 
 const MAX_DACPAC_BYTES = 50 * 1024 * 1024; // 50 MB
 
-/**
- * Toast sink for a failure the webview already shows inline via `db-error`: log it, show it once.
- */
-const SHOWN_INLINE = (): void => {};
+/** Notices for a failure the webview already shows inline via `db-error`: they only log. */
+const inlineNotices = createNotices({ info: () => {}, warning: () => {}, error: () => {} });
 
 /**
  * Refuses a dacpac over {@link MAX_DACPAC_BYTES}. Like {@link isModelOverLimit}, the refusal is
@@ -1030,13 +1017,12 @@ function isDacpacTooLarge(bytes: number, host: BridgeHost, outputChannel: vscode
   if (bytes <= MAX_DACPAC_BYTES) return false;
   const mb = (bytes / 1024 / 1024).toFixed(1);
   const message = `Dacpac too large (${mb} MB). Max supported is ${MAX_DACPAC_BYTES / 1024 / 1024} MB.`;
-  notifyError(
+  inlineNotices.notifyError(
     Logger.create(outputChannel, 'Dacpac'),
     'Validate dacpac size',
     message,
     new Error(`DACPAC size ${bytes} exceeds ${MAX_DACPAC_BYTES}`),
     { bytes, maxBytes: MAX_DACPAC_BYTES },
-    SHOWN_INLINE,
   );
   host.postMessage({ type: 'db-error', message });
   return true;
@@ -1052,13 +1038,12 @@ export function isModelOverLimit(model: DatabaseModel, maxNodes: number, logger:
   const check = checkObjectLimit(model, maxNodes);
   if (check.ok) return false;
   const message = formatObjectLimitMessage(check.count, check.limit);
-  notifyError(
+  (host ? inlineNotices.notifyError : notifyError)(
     logger,
     'Validate object count',
     message,
     new Error(`Model object count ${check.count} exceeds maxNodes ${check.limit}`),
     { count: check.count, limit: check.limit },
-    host ? SHOWN_INLINE : undefined,
   );
   host?.postMessage({ type: 'db-error', message });
   return true;
@@ -1069,7 +1054,7 @@ async function handleLoadDemo(host: BridgeHost, getSession: () => AiSession, out
   try {
     const demoUri = vscode.Uri.joinPath(host.getExtensionUri(), 'assets', 'demo.dacpac');
     host.log('debug', 'Dacpac', `Loading demo dacpac from: ${demoUri.fsPath}`);
-    const data = await host.readFile(demoUri);
+    const data = await host.readFile(demoUri.toString());
     if (isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
     const logger = Logger.create(outputChannel, 'Parse');
     const model = await extractDacpac(data, (msg) => logger.debug(msg), (msg) => logger.info(msg), {
@@ -1082,13 +1067,12 @@ async function handleLoadDemo(host: BridgeHost, getSession: () => AiSession, out
     host.postMessage({ type: 'dacpac-model', model, config, sourceName: 'AdventureWorks (Demo)', autoVisualize: true, isDemo: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    notifyError(
+    inlineNotices.notifyError(
       Logger.create(outputChannel, 'Dacpac'),
       'Load demo',
       `Data Lineage: Failed to load demo — ${msg}`,
       err,
       { asset: 'assets/demo.dacpac' },
-      SHOWN_INLINE,
     );
     host.postMessage({ type: 'db-error', message: `Failed to load demo — ${msg}` });
   }
@@ -1213,18 +1197,18 @@ async function withDbProgressHost(
   title: string,
   connectFn: (
     patch: Partial<StoredConnectionInfo> | undefined,
-    token: vscode.CancellationToken,
+    signal: AbortSignal,
     onConnecting: (label: string) => void,
   ) => Promise<DbSession | undefined>,
-  phaseFn: (session: DbSession, progress: vscode.Progress<{ message?: string; increment?: number }>, token: vscode.CancellationToken) => Promise<void>,
+  phaseFn: (session: DbSession, signal: AbortSignal) => Promise<void>,
 ) {
   const onConnecting = (label: string) => { void host.postMessage({ type: 'db-progress', label }); };
-  await host.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, async (progress, token) => {
+  await host.withProgress(title, async (signal) => {
     let session: DbSession | undefined;
     try {
-      session = await connectFn(undefined, token, onConnecting);
-      if (session && !token.isCancellationRequested) {
-        await phaseFn(session, progress, token);
+      session = await connectFn(undefined, signal, onConnecting);
+      if (session && !signal.aborted) {
+        await phaseFn(session, signal);
       } else {
         host.log('info', 'DB', `${title} cancelled or failed to connect`);
         host.postMessage({ type: 'db-cancelled' });
@@ -1236,12 +1220,12 @@ async function withDbProgressHost(
         // A retry reconnects the connection that failed, so a record stored by the retired mssql
         // extension is not asked to reconnect twice.
         const failed: Partial<StoredConnectionInfo> | undefined = target.connectionId ? { provider: 'builtIn', connectionId: target.connectionId } : undefined;
-        const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, env, title, (_patch, token, onConnecting) => connectFn({ ...failed, ...patch }, token, onConnecting), phaseFn);
+        const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, env, title, (_patch, signal, onConnecting) => connectFn({ ...failed, ...patch }, signal, onConnecting), phaseFn);
         const reported = reportConnectionError(
           failure.error,
           target,
           Logger.create(env.outputChannel, 'DB'),
-          connectionErrorHooks(env, target.connectionId, token.isCancellationRequested ? undefined : retry),
+          connectionErrorHooks(env, target.connectionId, signal.aborted ? undefined : retry),
         );
         host.postMessage({ type: 'db-error', message: reported.message, transient: isTransientConnectionError(failure.error) });
       } else {
@@ -1417,7 +1401,7 @@ function handleParseStats(stats: ParseStats, outputChannel: vscode.LogOutputChan
  *
  * @param cfg - Workspace configuration scoped to `dataLineageViz`.
  */
-export function buildExtensionConfig(cfg: vscode.WorkspaceConfiguration): Record<string, any> {
+export function buildExtensionConfig(cfg: SettingReader): Record<string, any> {
   const num = (key: string) => readDeclaredNumericSetting(cfg, key);
   return {
     excludePatterns: cfg.get<string[]>('excludePatterns'),

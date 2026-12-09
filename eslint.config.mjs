@@ -15,7 +15,7 @@ const HOST_API_SYNTAX = [
 const HOST_FILES = [
   'src/{extension,extensionRuntime,panelProvider,sidebarProvider,commands}.ts',
   'src/{bridge,host}/**',
-  'src/utils/{notifications,paths,migration,getUri}.ts',
+  'src/utils/{paths,migration,getUri}.ts',
   'src/ai/providers/vscodeLmTransport.ts',
 ];
 

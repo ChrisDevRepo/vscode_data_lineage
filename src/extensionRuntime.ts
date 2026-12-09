@@ -8,7 +8,8 @@ import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } fr
 import { postToWebview, toResultPanel } from './bridge/host';
 import type { ChatToExtensionMsg } from './engine/shared/chatContract';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from './utils/log';
-import { clearOnceToasts, notifyErrorOnce, notifyWarning, notifyWarningOnce } from './utils/notifications';
+import { notifyErrorOnce, notifyWarning, notifyWarningOnce, vscodeNotifier } from './host/notices';
+import { clearOnceToasts } from './utils/notifications';
 import { migrateProjectStore, type ProjectStore, type ProjectStoreDropReport } from './engine/projectStore';
 import { type AiOutputSections, type AiOutputTemplates, type AiOutputTemplateSet, EMPTY_AI_TEMPLATES, EMPTY_AI_SECTIONS, AI_TEMPLATE_SCHEMA_VERSION } from './ai/session/types';
 import { buildAiToolRegistry } from './ai/tools/toolProvider';
@@ -162,8 +163,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         turnSettings: () => readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz')),
         runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]),
         logger: aiLogger,
-        showErrorMessage: (message) => vscode.window.showErrorMessage(message),
-        showWarningMessage: (message) => vscode.window.showWarningMessage(message),
+        notifier: vscodeNotifier,
         traceWriter,
       });
       chat = controller;

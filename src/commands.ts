@@ -4,7 +4,7 @@ import { type AiSession } from './ai/session/session';
 import { getActivePanel } from './panelProvider';
 import { postToWebview } from './bridge/host';
 import { Logger } from './utils/log';
-import { notifyError, notifyWarning, notifyInfo } from './utils/notifications';
+import { notifyError, notifyWarning, notifyInfo } from './host/notices';
 import { searchCatalog } from './utils/modelSearch';
 import { markGitIgnored } from './utils/gitIgnoredDir';
 import { applyModelToSession, buildExtensionConfig, isModelOverLimit } from './bridge/messageHandlers';

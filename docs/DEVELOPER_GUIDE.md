@@ -304,8 +304,9 @@ against the code constants.
   Zod.
 - Log with [`src/utils/log.ts`](../src/utils/log.ts) and a category tag such
   as `[AI]` or `[Parse]`. Show errors and warnings to the user with the
-  helpers in [`src/utils/notifications.ts`](../src/utils/notifications.ts);
-  they log the detail first and remove credentials with `redactSecrets`.
+  helpers in [`src/host/notices.ts`](../src/host/notices.ts), built from
+  [`src/utils/notifications.ts`](../src/utils/notifications.ts); they log the
+  detail first and remove credentials with `redactSecrets`.
 - Put database, schema and object names in debug log lines only. Info lines
   carry counts and timing.
 - Document exported contracts with short TSDoc (`/** */`) that says why, not

@@ -3,7 +3,8 @@
 import * as vscode from 'vscode';
 import { resolveWorkspacePath, persistAbsolutePath } from '../utils/paths';
 import { Logger, type LogChannel } from '../utils/log';
-import { clearOnceToasts, notifyWarningOnce } from '../utils/notifications';
+import { clearOnceToasts } from '../utils/notifications';
+import { notifyWarningOnce } from './notices';
 import { isDmvQuery, parseBuiltInDmvConfig, parseDmvQueriesYaml, type DmvQuery, type DmvQueriesConfig } from '../engine/connectionManager';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { DbConnectionError, type DbSession } from '../engine/db/dbSession';
@@ -248,14 +249,14 @@ async function pickDatabase(connection: BuiltInConnection): Promise<string | und
  * database, so the project is stored with the new connection only after the user made it.
  *
  * @param stored - Connection saved with a project, when reconnecting.
- * @param token - Cancels a connect in progress.
+ * @param signal - Aborts a connect in progress.
  * @returns The open session, or `undefined` when the user cancelled.
  * @throws {@link DbConnectionError} when the connection cannot be opened.
  */
 export async function connectDatabase(
   env: BuiltInEnv,
   stored?: StoredConnectionInfo,
-  token?: vscode.CancellationToken,
+  signal?: AbortSignal,
   onConnecting?: (label: string) => void,
 ): Promise<DbSession | undefined> {
   const logger = Logger.create(env.outputChannel, 'DB');
@@ -286,7 +287,7 @@ export async function connectDatabase(
     return undefined;
   }
   try {
-    return await openBuiltInSession(connection, env, { database, token, onConnecting });
+    return await openBuiltInSession(connection, env, { database, signal, onConnecting });
   } catch (err) {
     throw new DbConnectionError(builtInTarget(connection, database), err);
   }

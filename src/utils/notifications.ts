@@ -1,4 +1,3 @@
-import * as vscode from 'vscode';
 import {
   LOG_TRUNC_JSON,
   Logger,
@@ -6,6 +5,7 @@ import {
   sanitizeForLog,
   trunc,
 } from './log';
+import type { Notifier } from '../ports';
 import { redactSecrets } from './redact';
 
 type NotifyContext = Record<string, unknown>;
@@ -67,43 +67,6 @@ function noticeDetailAndToast(logger: Logger, operation: string, userMessage: st
   return redactSecrets(userMessage);
 }
 
-/** Logs detailed error diagnostics before showing a concise VS Code error toast. */
-export function notifyError(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  error?: unknown,
-  context?: NotifyContext,
-  showErrorMessage: (message: string) => unknown = vscode.window.showErrorMessage,
-): void {
-  logger.error(operation, error);
-  showErrorMessage(noticeDetailAndToast(logger, operation, userMessage, context));
-}
-
-/** Logs detailed information diagnostics before showing a concise VS Code info toast. */
-export function notifyInfo(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  context?: NotifyContext,
-  showInformationMessage: (message: string) => unknown = vscode.window.showInformationMessage,
-): void {
-  logger.info(operation);
-  showInformationMessage(noticeDetailAndToast(logger, operation, userMessage, context));
-}
-
-/** Logs detailed warning diagnostics before showing a concise VS Code warning toast. */
-export function notifyWarning(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  context?: NotifyContext,
-  showWarningMessage: (message: string) => unknown = vscode.window.showWarningMessage,
-): void {
-  logger.warn(operation);
-  showWarningMessage(noticeDetailAndToast(logger, operation, userMessage, context));
-}
-
 /** Toasts already shown this session, keyed on operation and text; the logger records every one. */
 const shownToasts = new Set<string>();
 
@@ -120,25 +83,39 @@ export function isFirstToast(operation: string, userMessage: string): boolean {
   return true;
 }
 
-/** {@link notifyError} that shows its toast once per session for the same operation and text. */
-export function notifyErrorOnce(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  error?: unknown,
-  context?: NotifyContext,
-  showErrorMessage: (message: string) => unknown = vscode.window.showErrorMessage,
-): void {
-  notifyError(logger, operation, userMessage, error, context, isFirstToast(operation, userMessage) ? showErrorMessage : () => {});
-}
+/**
+ * The notify helpers over one {@link Notifier}: each logs the detail, then shows the concise toast
+ * through `notifier`. A `...Once` helper shows it once per session for the same key and text; the
+ * key defaults to the operation.
+ */
+export function createNotices(notifier: Notifier) {
+  function report(
+    level: keyof Notifier,
+    logger: Logger,
+    operation: string,
+    userMessage: string,
+    context?: NotifyContext,
+    error?: unknown,
+    onceKey?: string,
+  ): void {
+    if (level === 'error') logger.error(operation, error);
+    else if (level === 'info') logger.info(operation);
+    else logger.warn(operation);
+    const toast = noticeDetailAndToast(logger, operation, userMessage, context);
+    if (onceKey === undefined || isFirstToast(onceKey, userMessage)) notifier[level](toast);
+  }
 
-/** {@link notifyWarning} that shows its toast once per session for the same operation and text. */
-export function notifyWarningOnce(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  context?: NotifyContext,
-  showWarningMessage: (message: string) => unknown = vscode.window.showWarningMessage,
-): void {
-  notifyWarning(logger, operation, userMessage, context, isFirstToast(operation, userMessage) ? showWarningMessage : () => {});
+  return {
+    notifyError: (logger: Logger, operation: string, userMessage: string, error?: unknown, context?: NotifyContext): void =>
+      report('error', logger, operation, userMessage, context, error),
+    notifyInfo: (logger: Logger, operation: string, userMessage: string, context?: NotifyContext): void =>
+      report('info', logger, operation, userMessage, context),
+    notifyWarning: (logger: Logger, operation: string, userMessage: string, context?: NotifyContext): void =>
+      report('warning', logger, operation, userMessage, context),
+    notifyErrorOnce: (
+      logger: Logger, operation: string, userMessage: string, error?: unknown, context?: NotifyContext, onceKey = operation,
+    ): void => report('error', logger, operation, userMessage, context, error, onceKey),
+    notifyWarningOnce: (logger: Logger, operation: string, userMessage: string, context?: NotifyContext): void =>
+      report('warning', logger, operation, userMessage, context, undefined, operation),
+  };
 }

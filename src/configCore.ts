@@ -157,8 +157,9 @@ export function declaredNumericDefault(key: string): number {
  * Minimal reader surface of a `vscode.WorkspaceConfiguration`, structural so this module stays
  * host-free.
  */
-export interface NumericSettingReader {
+export interface SettingReader {
   get<T>(key: string): T | undefined;
+  get<T>(key: string, fallback: T): T;
 }
 
 /**
@@ -170,7 +171,7 @@ export interface NumericSettingReader {
  * @param fallback - Used when unset or not a finite number; defaults to the manifest default.
  */
 export function readDeclaredNumericSetting(
-  cfg: NumericSettingReader,
+  cfg: SettingReader,
   key: string,
   fallback: number = declaredNumericDefault(key),
 ): number {
@@ -197,7 +198,7 @@ export interface TurnSettings {
  *
  * @param cfg - The `dataLineageViz` configuration section.
  */
-export function readTurnSettings(cfg: NumericSettingReader): TurnSettings {
+export function readTurnSettings(cfg: SettingReader): TurnSettings {
   return {
     discoveryNodeCap: readDeclaredNumericSetting(cfg, 'ai.discoveryNodeCap'),
     discoveryTokenBudget: readDeclaredNumericSetting(cfg, 'ai.discoveryTokenBudget'),

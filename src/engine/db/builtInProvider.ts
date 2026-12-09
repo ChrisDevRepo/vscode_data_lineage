@@ -32,8 +32,8 @@ export interface BuiltInOpenOptions {
   password?: string;
   /** Database to open instead of the saved one. */
   database?: string;
-  /** Cancels a connect in progress; the socket is closed and the open resolves `undefined`. */
-  token?: { readonly isCancellationRequested: boolean; onCancellationRequested(listener: () => unknown): { dispose(): unknown } };
+  /** Aborts a connect in progress; the socket is closed and the open resolves `undefined`. */
+  signal?: AbortSignal;
   /** Told, once the sign-in is done and before the first attempt, what the wait is for. */
   onConnecting?: (label: string) => void;
 }
@@ -348,10 +348,10 @@ export async function openBuiltInSession(
     logger.info('Password prompt cancelled');
     return undefined;
   }
-  if (options.token?.isCancellationRequested) return undefined;
+  if (options.signal?.aborted) return undefined;
 
   const lib = await import('tedious');
-  if (options.token?.isCancellationRequested) return undefined;
+  if (options.signal?.aborted) return undefined;
   const encrypt = connection.encrypt ?? true;
   const trustServerCertificate = connection.trustServerCertificate ?? false;
   const address = resolveServerAddress(connection.server);
@@ -394,9 +394,10 @@ export async function openBuiltInSession(
   let cancelled: boolean;
   try {
     cancelled = await new Promise<boolean>((resolve, reject) => {
-      const subscription = options.token?.onCancellationRequested(() => resolve(true));
+      const onAbort = () => resolve(true);
+      options.signal?.addEventListener('abort', onAbort, { once: true });
       raw.connect((err?: Error) => {
-        subscription?.dispose();
+        options.signal?.removeEventListener('abort', onAbort);
         if (err) reject(err);
         else resolve(false);
       });

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { type AiSession } from './ai/session/session';
 import { Logger, OUTPUT_POINTER } from './utils/log';
-import { notifyErrorOnce } from './utils/notifications';
+import { notifyErrorOnce } from './host/notices';
 import { getUri } from './utils/getUri';
 import { getNonce } from './utils/getNonce';
 import type { ProjectStore } from './engine/projectStore';
@@ -151,7 +151,6 @@ export function openPanel(
         `Data Lineage: The requested action failed — ${OUTPUT_POINTER}.`,
         err,
         { messageType: msg.type },
-        host.showErrorMessage,
       );
     }
   }, undefined, panelDisposables);

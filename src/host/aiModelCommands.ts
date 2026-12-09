@@ -20,7 +20,7 @@ import { calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
 import { errorMessage } from '../utils/errorMessage';
 import type { Logger } from '../utils/log';
-import { notifyWarning } from '../utils/notifications';
+import { notifyWarning } from './notices';
 import { rawId, readRawList, rewriteRawList } from './rawSettingList';
 import { chatgptSignIn, type ChatgptSignIn } from './chatgptSignIn';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';

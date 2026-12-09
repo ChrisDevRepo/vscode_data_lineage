@@ -25,7 +25,8 @@ import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogF
 import type { TurnSettings } from '../configCore';
 import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
-import { notifyError, notifyWarningOnce } from '../utils/notifications';
+import { createNotices } from '../utils/notifications';
+import type { Notifier } from '../ports';
 import { chatgptSignIn, type SecretStore } from '../host/chatgptSignIn';
 import { followupButtons, runTraceRequest } from './followupButtons';
 
@@ -109,8 +110,7 @@ export interface ChatHostDeps {
    */
   readonly runModelCommand: (command: Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command']) => PromiseLike<unknown>;
   readonly logger: Logger;
-  readonly showErrorMessage: (message: string) => unknown;
-  readonly showWarningMessage: (message: string) => unknown;
+  readonly notifier: Notifier;
   readonly traceWriter?: AiTraceWriter;
   /**
    * The port factory; replaced only by tests.
@@ -338,13 +338,11 @@ export class ChatController {
         // phase, tool, field paths, the redacted external message of a provider or network stop)
         // and the model entry. The message the chat shows can name catalog objects, so it and the
         // sanitized cause chain go to debug; a provider's own failure line comes from the port.
-        notifyError(
+        createNotices(this.deps.notifier).notifyError(
           turnLogger,
           `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,
           `Data Lineage: the assistant could not finish — ${OUTPUT_POINTER}.`,
           failure,
-          undefined,
-          this.deps.showErrorMessage,
         );
         if (shown) turnLogger.debug(`Chat turn failed — userMessage="${sanitizeForLog(shown)}"`);
         if (stop?.diagnostic) turnLogger.debug(`Chat turn failed — ${formatProviderErrorDiagnostic(stop.diagnostic)}`);
@@ -413,12 +411,10 @@ export class ChatController {
     const { entries, invalid } = parseModelEntries(sources.models);
     const catalog = mode === 'api-key' ? undefined : this.deps.lmCatalog();
     if (invalid.length > 0) {
-      notifyWarningOnce(
+      createNotices(this.deps.notifier).notifyWarningOnce(
         this.deps.logger,
         'Chat model entries',
         `Data Lineage: ai.models entry ${invalid.map((entry) => `"${entry.name}"`).join(', ')} is invalid and is not offered.`,
-        undefined,
-        this.deps.showWarningMessage,
       );
     }
     // `shown` is the level the picker text names; `tag` tells a same-named model apart
