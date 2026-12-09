@@ -50,7 +50,7 @@ export const CreateFlow = memo(function CreateFlow({
     <CatalogOnboarding<Source>
       sourceKey={loader.filePath ?? loader.fileName}
       preview={preview}
-      initialSelectedSchemas={loader.selectedSchemas.size ? loader.selectedSchemas : undefined}
+      initialSelectedSchemas={loader.selectedSchemas}
       sourcePicker={pick => <SourcePicker loader={loader} locked={preview !== null} onPick={pick} />}
       details={schemas => (
         <div className="space-y-1">

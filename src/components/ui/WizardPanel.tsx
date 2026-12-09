@@ -1,28 +1,33 @@
 import { type ReactNode } from 'react';
 
-interface WizardPanelProps {
+/** Host content in display and keyboard order, with an optional logo above the title. */
+export interface WizardPanelProps {
+  title?: ReactNode;
+  navigation?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   logoUri?: string;
+  logoAlt?: string;
 }
 
-/**
- * Shared shell for wizard screens: dark, centered panel with a logo header, wrapping `children`
- * with an optional pinned footer.
- */
-export function WizardPanel({ children, footer, logoUri }: WizardPanelProps) {
+/** Centers the host's wizard content and keeps its footer below the scrollable body. */
+export function WizardPanel({
+  title, navigation, children, footer, logoUri, logoAlt = 'Data Lineage Viz',
+}: WizardPanelProps) {
   return (
     <div className="min-h-screen flex items-center justify-center p-4 ln-start-screen">
       <div className="w-full max-w-md ln-panel flex flex-col" style={{ borderRadius: 6, minHeight: 360 }}>
         {logoUri && <div className="flex items-center justify-center px-4 py-4 ln-border-bottom shrink-0">
           <img
             src={logoUri}
-            alt="Data Lineage Viz"
+            alt={logoAlt}
             className="h-10 w-auto"
             onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
           />
         </div>}
         <div className="px-4 py-4 space-y-4 flex-1 overflow-y-auto">
+          {title}
+          {navigation}
           {children}
         </div>
         {footer && (

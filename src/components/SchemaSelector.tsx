@@ -6,7 +6,7 @@ interface SchemaSelectorProps {
   schemas: SchemaInfo[];
   /** Checked source catalog comparison policy for palette identity. */
   identifierCaseSensitive?: boolean;
-  selectedSchemas: Set<string>;
+  selectedSchemas: ReadonlySet<string>;
   onToggle: (name: string) => void;
   /** Callback function to select all schemas in the current filtered list. */
   onSelectAll: (names: string[]) => void;
@@ -39,6 +39,7 @@ export const SchemaSelector = memo(function SchemaSelector({
         <label className="text-xs font-medium ln-text">Schemas</label>
         <div className="flex items-center gap-2">
           <button
+            type="button"
             className="text-[10px] hover:underline ln-text-link"
             onClick={() => onSelectAll(filteredSchemas.map(s => s.name))}
           >
@@ -46,6 +47,7 @@ export const SchemaSelector = memo(function SchemaSelector({
           </button>
           <span className="text-[10px] ln-text-muted">|</span>
           <button
+            type="button"
             className="text-[10px] hover:underline ln-text-link"
             onClick={() => onClearAll(filteredSchemas.map(s => s.name))}
           >
