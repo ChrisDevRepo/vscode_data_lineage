@@ -636,6 +636,7 @@ export function createLoadHandlers(
       });
     }),
     'cancel-load': (msg) => {
+      bridgeLogger.debug('Load cancel requested');
       if (state.current?.id === msg.loadId) state.current.cancel();
     },
   };

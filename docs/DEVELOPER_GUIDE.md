@@ -73,10 +73,8 @@ Extension Development Host.
 
 | Path | Owns |
 |------|------|
-| [`src/extension.ts`](../src/extension.ts), [`src/extensionRuntime.ts`](../src/extensionRuntime.ts) | Activation. `extension.ts` loads the runtime bundle; `extensionRuntime.ts` sets up providers and commands. |
-| [`src/commands.ts`](../src/commands.ts), [`src/sidebarProvider.ts`](../src/sidebarProvider.ts) | Command palette entries and the Quick Actions sidebar. |
-| [`src/panelProvider.ts`](../src/panelProvider.ts) | Creates the lineage webview panel and routes its messages. |
-| [`src/bridge/`](../src/bridge/) | Host-side message handlers for the webview and detail panel. |
+| [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter, the only code that imports `vscode`: activation (`extension.ts` loads the runtime bundle; `extensionRuntime.ts` sets up providers and commands), commands, the Quick Actions sidebar, the webview panel, sign-in, connection wizards and the connection store. |
+| [`src/bridge/`](../src/bridge/) | Host-free message handling for the webview and detail panel: handlers by feature in `handlers/`, one dispatcher (`dispatch.ts`), and the ports the host implements (`host.ts`). |
 | [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, regex SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
 | [`src/engine/graphBuilder.ts`](../src/engine/graphBuilder.ts) | Turns the database model into the directed graph the webview draws and analyses. |
 | [`src/engine/shared/`](../src/engine/shared/) | Code shared by the host, the webview and `src/ai/`: the Zod message contract (`bridgeContract.ts`), model schemas, SQL helpers. |
@@ -137,7 +135,7 @@ label.
   Platform detection finishes before the model for the selected schemas is
   built.
 - **Connections:** [`src/engine/db/`](../src/engine/db/) and the VS Code side in
-  [`src/host/`](../src/host/). The built-in `tedious` driver opens the connection. Saved connections live in the
+  [`src/host-vscode/`](../src/host-vscode/). The built-in `tedious` driver opens the connection. Saved connections live in the
   `dataLineageViz.database.connections` setting; passwords go to VS Code
   `SecretStorage`. See [`../SECURITY.md`](../SECURITY.md#connections).
 - **Saved projects:** [`src/engine/projectStore.ts`](../src/engine/projectStore.ts).
@@ -293,7 +291,7 @@ schema version.
 ### Add a setting or command
 
 Declare it under `contributes` in [`package.json`](../package.json) and
-register a command in [`src/commands.ts`](../src/commands.ts). A unit test
+register a command in [`src/host-vscode/commands.ts`](../src/host-vscode/commands.ts). A unit test
 (`tests/unit/engine/settings-manifest.test.ts`) checks setting defaults
 against the code constants.
 
@@ -304,7 +302,7 @@ against the code constants.
   Zod.
 - Log with [`src/utils/log.ts`](../src/utils/log.ts) and a category tag such
   as `[AI]` or `[Parse]`. Show errors and warnings to the user with the
-  helpers in [`src/host/notices.ts`](../src/host/notices.ts), built from
+  helpers in [`src/host-vscode/notices.ts`](../src/host-vscode/notices.ts), built from
   [`src/utils/notifications.ts`](../src/utils/notifications.ts); they log the
   detail first and remove credentials with `redactSecrets`.
 - Put database, schema and object names in debug log lines only. Info lines

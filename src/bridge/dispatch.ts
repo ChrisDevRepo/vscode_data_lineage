@@ -7,12 +7,9 @@ export type MessageHandlers<M extends { type: string }> = {
   [K in M['type']]: (msg: Extract<M, { type: K }>) => Promise<void> | void;
 };
 
-/** Frames that are too frequent for a debug line each, or already a log line themselves. */
-const QUIET_TYPES: ReadonlySet<string> = new Set(['filter-changed', 'render-state', 'log']);
-
 /**
- * The one path of a webview frame: validates `raw` against `schema`, logs its type at debug (never
- * the payload), runs its handler, and hands a throw to `onError`, which each panel sets for itself.
+ * The one path of a webview frame: validates `raw` against `schema`, runs its handler, and hands a
+ * throw to `onError`, which each panel sets for itself.
  * A malformed frame is logged and dropped.
  *
  * @param surface - Which panel sent the frame.
@@ -33,7 +30,6 @@ export async function dispatch<M extends { type: string }>(
     return;
   }
   const msg = parsed.data;
-  if (!QUIET_TYPES.has(msg.type)) logger.debug(`${surface} message ${msg.type}`);
   try {
     await run(msg);
   } catch (err) {
