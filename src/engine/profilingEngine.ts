@@ -7,7 +7,10 @@
 
 import { ENGINE_EDITION_FABRIC, ENGINE_EDITION_SYNAPSE_DEDICATED, type ColumnDef, type ObjectType } from './types';
 import type { SimpleExecuteResult } from '../types/database';
+import type { LogChannel } from '../utils/log';
 import { quoteIdentifier } from '../utils/sql';
+import { executeSimpleQuery } from './connectionManager';
+import type { DbSession } from './db/dbSession';
 import type { ColumnStats, TableStats } from './shared/bridgeContract';
 
 export type StatsMode = 'quick' | 'standard';
@@ -71,7 +74,7 @@ function floatMomentFragment(aggregate: 'AVG' | 'STDEV', qn: string, alias: stri
 }
 
 /** Pair of column name and its generated SQL aggregation fragments. */
-export interface ColumnAggregation {
+interface ColumnAggregation {
   colName: string;
   fragments: string[];
   category: ColCategory;
@@ -82,6 +85,7 @@ export interface ColumnAggregation {
  *
  * @param useApprox - Whether to use faster `APPROX_COUNT_DISTINCT`.
  * @param maxColumns - Budget for total columns profiled in a single pass.
+ * @internal
  */
 export function buildColumnAggregations(
   cols: ColumnDef[],
@@ -152,13 +156,13 @@ export const SAMPLE_ROWS_ALIAS = '__rows';
  * How a profiling query reads the object, decided once from known facts so the SQL and the stats
  * label come from the same value. `percent` is the share of the row count the sample targets.
  */
-export type ProfilingSample =
+type ProfilingSample =
   | { kind: 'none' }
   | { kind: 'top'; rows: number; percent: number }
   | { kind: 'tablesample'; percent: number };
 
 /** Facts about the profiled object that decide whether `TABLESAMPLE` is valid on it. */
-export interface ProfilingTarget {
+interface ProfilingTarget {
   /** Type in the loaded model; `undefined` when the model does not know the object. */
   type: ObjectType | undefined;
   /** `TableIsMemoryOptimized` read with the row count; `false` when unknown. */
@@ -176,6 +180,7 @@ export interface ProfilingTarget {
  * @param rowCount - Known total row count.
  * @param sampleThreshold - Row count above which sampling applies; negative disables sampling.
  * @param sampleSize - Target row count for the sample.
+ * @internal
  */
 export function planProfilingSample(
   engineEdition: number,
@@ -198,6 +203,7 @@ export function planProfilingSample(
  * query also returns the number of rows it read.
  *
  * @param sample - Sampling decision from {@link planProfilingSample}.
+ * @internal
  */
 export function buildProfilingQuery(
   schema: string,
@@ -226,6 +232,7 @@ function qiStr(name: string): string {
 /**
  * Row-count query summing `sys.partitions` rows for the heap/clustered index; the second column is
  * `TableIsMemoryOptimized` (1, 0, or NULL where the platform cannot tell).
+ * @internal
  */
 export function buildRowCountQuery(schema: string, tableName: string): string {
   const objectId = `OBJECT_ID(N'${qiStr(schema)}.${qiStr(tableName)}')`;
@@ -295,6 +302,7 @@ export function typeBadgeLabel(typeStr: string): string {
  * @param row - The raw relational result row.
  * @param sampled - Whether sampling was used.
  * @param samplePercent - Percentage of rows sampled.
+ * @internal
  */
 export function parseProfilingResult(
   row: Record<string, string>,
@@ -385,6 +393,7 @@ export function parseProfilingResult(
  * Turns the single row of a profiling query into the name → value map {@link parseProfilingResult}
  * reads. A NULL cell is left out, so an aggregate over no values (MIN of an all-NULL column) is
  * absent rather than the text `NULL`.
+ * @internal
  */
 export function profilingRowFromResult(result: SimpleExecuteResult): Record<string, string> {
   const row: Record<string, string> = {};
@@ -394,4 +403,51 @@ export function profilingRowFromResult(result: SimpleExecuteResult): Record<stri
     if (cell && !cell.isNull) row[column.columnName] = cell.displayValue;
   });
   return row;
+}
+
+/**
+ * Profiles one table or view on `session`: the row count, the sampling plan, then one aggregation
+ * query. Host-free; the caller owns the connection, the settings and the delivery of the result.
+ *
+ * @returns The statistics, or `undefined` when no column can be profiled (type unsupported or
+ *   excluded by `maxColumns`).
+ * @throws When a query fails, times out after `timeoutMs`, or the profiling query returns no rows.
+ */
+export async function profileTable(
+  session: DbSession,
+  { schema, objectName, objectType, columns, mode }: {
+    schema: string;
+    objectName: string;
+    objectType: ObjectType | undefined;
+    columns: ColumnDef[];
+    mode: StatsMode;
+  },
+  { sampleThreshold, sampleSize, useApprox, maxColumns, timeoutMs }: {
+    sampleThreshold: number;
+    sampleSize: number;
+    useApprox: boolean;
+    maxColumns: number;
+    timeoutMs: number;
+  },
+  { channel }: { channel: LogChannel },
+): Promise<TableStats | undefined> {
+  const budget = (query: string) => ({
+    ms: timeoutMs, message: `${query} query for ${schema}.${objectName} timed out after ${timeoutMs / 1000}s.`,
+  });
+  const engineEdition = (await session.getServerInfo()).engineEditionId;
+  const rowCountResult = await executeSimpleQuery(session, buildRowCountQuery(schema, objectName), channel, budget('Row count'));
+  const rowCount = rowCountResult.rowCount > 0 ? parseInt(rowCountResult.rows[0][0].displayValue, 10) || 0 : 0;
+  const memoryOptimized = rowCountResult.rowCount > 0 && rowCountResult.rows[0][1]?.displayValue === '1';
+
+  const aggregations = buildColumnAggregations(columns, useApprox, mode, maxColumns);
+  const sample = planProfilingSample(engineEdition, { type: objectType, memoryOptimized }, rowCount, sampleThreshold, sampleSize);
+  const profilingSql = buildProfilingQuery(schema, objectName, aggregations, sample);
+  if (!profilingSql) return undefined;
+
+  const profilingResult = await executeSimpleQuery(session, profilingSql, channel, budget('Profiling'));
+  if (!profilingResult.rows.length) {
+    throw new Error(`Profiling query returned no rows for ${schema}.${objectName}`);
+  }
+  const sampled = sample.kind !== 'none';
+  return parseProfilingResult(profilingRowFromResult(profilingResult), columns, rowCount, sampled, sampled ? sample.percent : undefined);
 }

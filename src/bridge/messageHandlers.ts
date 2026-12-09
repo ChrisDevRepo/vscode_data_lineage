@@ -20,7 +20,7 @@ import {
 } from '../engine/types';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../engine/dacpacExtractor';
 import { checkObjectLimit, formatObjectLimitMessage } from '../engine/modelFilters';
-import { executeSimpleQuery, type DmvQuery } from '../engine/connectionManager';
+import type { DmvQuery } from '../engine/connectionManager';
 import { connectDatabase, connectionErrorHooks, loadDmvQueries, createDmvQueryCache } from '../host/dbHost';
 import { createDbEnv } from '../host/connectionCommands';
 import type { BuiltInEnv } from '../engine/db/builtInProvider';
@@ -28,8 +28,7 @@ import type { DbSession } from '../engine/db/dbSession';
 import { usesMssqlExtension } from '../engine/db/mssqlRetiring';
 import { connectionFailure, isTransientConnectionError, reportConnectionError } from '../host/connectionErrors';
 import { redactSecrets } from '../utils/redact';
-import { buildColumnAggregations, buildProfilingQuery, buildRowCountQuery, parseProfilingResult, planProfilingSample, profilingRowFromResult } from '../engine/profilingEngine';
-import { type StatsMode } from '../engine/profilingEngine';
+import { profileTable, type StatsMode } from '../engine/profilingEngine';
 import { importDatabase, previewDatabase } from '../engine/databaseImport';
 import {
   createProject, updateProject, deleteProject,
@@ -1190,8 +1189,7 @@ async function handleTableStatsRequestHost(
   const sampleSize = readDeclaredNumericSetting(cfg, 'tableStatistics.sampleSize', DEFAULT_CONFIG.tableStatistics.sampleSize);
   const useApprox = cfg.get('tableStatistics.useApproxDistinct', DEFAULT_CONFIG.tableStatistics.useApproxDistinct);
   const maxColumns = readDeclaredNumericSetting(cfg, 'tableStatistics.maxColumns', DEFAULT_CONFIG.tableStatistics.maxColumns);
-  const timeoutSec = readDeclaredNumericSetting(cfg, 'tableStatistics.queryTimeout', DEFAULT_CONFIG.tableStatistics.queryTimeout);
-  const timeoutMs = timeoutSec * 1000;
+  const timeoutMs = readDeclaredNumericSetting(cfg, 'tableStatistics.queryTimeout', DEFAULT_CONFIG.tableStatistics.queryTimeout) * 1000;
   const t0 = Date.now();
 
   logger.info(`Profiling started (mode=${mode}, columns=${cols.length})`);
@@ -1203,20 +1201,13 @@ async function handleTableStatsRequestHost(
       void postToDetail(panel, { type: 'table-stats-error', objectRef, message: 'Connection cancelled.' }, logger);
       return;
     }
-    const serverInfo = await session.getServerInfo();
-    const engineEdition = serverInfo.engineEditionId;
-
-    const rowCountSql = buildRowCountQuery(schema, objectName);
-    const rowCountResult = await executeSimpleQuery(session, rowCountSql, outputChannel, {
-      ms: timeoutMs, message: `Row count query for ${schema}.${objectName} timed out after ${timeoutSec}s.`,
-    });
-    const rowCount = rowCountResult.rowCount > 0 ? parseInt(rowCountResult.rows[0][0].displayValue, 10) || 0 : 0;
-    const memoryOptimized = rowCountResult.rowCount > 0 && rowCountResult.rows[0][1]?.displayValue === '1';
-
-    const aggregations = buildColumnAggregations(cols, useApprox, mode, maxColumns);
-    const sample = planProfilingSample(engineEdition, { type: objectType, memoryOptimized }, rowCount, sampleThreshold, sampleSize);
-    const profilingSql = buildProfilingQuery(schema, objectName, aggregations, sample);
-    if (!profilingSql) {
+    const stats = await profileTable(
+      session,
+      { schema, objectName, objectType, columns: cols, mode },
+      { sampleThreshold, sampleSize, useApprox, maxColumns, timeoutMs },
+      { channel: outputChannel },
+    );
+    if (!stats) {
       logger.info('No profileable columns — nothing to query');
       void postToDetail(panel, {
         type: 'table-stats-error',
@@ -1225,19 +1216,7 @@ async function handleTableStatsRequestHost(
       }, logger);
       return;
     }
-
-    const profilingResult = await executeSimpleQuery(session, profilingSql, outputChannel, {
-      ms: timeoutMs, message: `Profiling query for ${schema}.${objectName} timed out after ${timeoutSec}s.`,
-    });
-    if (!profilingResult.rows.length) {
-      throw new Error(`Profiling query returned no rows for ${schema}.${objectName}`);
-    }
-    const resultRow = profilingRowFromResult(profilingResult);
-
-    const sampled = sample.kind !== 'none';
-    const samplePercent = sampled ? sample.percent : undefined;
-    const stats = parseProfilingResult(resultRow, cols, rowCount, sampled, samplePercent);
-    logger.info(`Table statistics ready — rows=${rowCount}${sampled ? ` (sampled ${samplePercent}%)` : ''} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
+    logger.info(`Table statistics ready — rows=${stats.rowCount}${stats.sampled ? ` (sampled ${stats.samplePercent}%)` : ''} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
     void postToDetail(panel, { type: 'table-stats-result', objectRef, stats, mode }, logger);
   } catch (err) {
     const failure = connectionFailure(err, session);
