@@ -233,8 +233,8 @@ export interface BodyScanShape {
 }
 
 /**
- * The one SQL-body search: the Detail Search sidebar and `lineage_search_ddl` both sweep through
- * here, and differ only in `shape` and in what they make of the rows.
+ * The in-memory body search used by Detail Search and `lineage_search_ddl`. They differ only in
+ * `shape` and in what they make of the rows.
  *
  * Sweeps a compiled pattern over every body once, building a row per match. `types` empty or
  * omitted admits every node that has a body. Each caller passes the body in `bodyScript`; where the

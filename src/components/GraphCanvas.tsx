@@ -47,7 +47,7 @@ import { BookmarkBanner } from './BookmarkBanner';
 import { BookmarkInfoCard } from './BookmarkInfoCard';
 import { Toolbar } from './Toolbar';
 import { NodeInfoBar } from './NodeInfoBar';
-import { DetailSearchSidebar } from './DetailSearchSidebar';
+import { DetailSearchSidebar, type SearchSqlBodies } from './DetailSearchSidebar';
 import type { FilterState, TraceState, ObjectType, ExtensionConfig, DatabaseModel, AnalysisMode, AnalysisType } from '../engine/types';
 import type { FilterProfile, AIViewMetadata } from '../engine/projectStore';
 import { getSchemaColor, getExternalNodeColor, AI_COLOR_HEX, AI_COLOR_GLOW, resolveAiColor } from '../utils/schemaColors';
@@ -530,6 +530,7 @@ interface GraphCanvasProps {
   onOpenDdlViewer?: () => void;
   isDetailSearchOpen?: boolean;
   onToggleDetailSearch?: () => void;
+  searchSqlBodies?: SearchSqlBodies;
   /** Whether the trace navigator is collapsed to its reopen button. */
   isTraceTreeCollapsed?: boolean;
   onToggleTraceTreeCollapsed?: () => void;
@@ -707,6 +708,7 @@ export function GraphCanvas({
   onOpenDdlViewer,
   isDetailSearchOpen,
   onToggleDetailSearch,
+  searchSqlBodies,
   isTraceTreeCollapsed,
   onToggleTraceTreeCollapsed,
   traceScopeGraph,
@@ -2189,6 +2191,7 @@ export function GraphCanvas({
                         <DetailSearchSidebar
                           onClose={onToggleDetailSearch}
                           allNodes={detailSearchNodes}
+                          searchSqlBodies={searchSqlBodies}
                           visibleNodeIds={visibleNodeIds}
                           collapsedSchemaNodeIds={collapsedSchemaNodeIds}
                           onResultClick={(nodeId, searchTerm) => {

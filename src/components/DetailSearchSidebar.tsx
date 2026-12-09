@@ -1,26 +1,31 @@
-import { useState, useMemo, useDeferredValue, memo } from 'react';
-import { SCRIPT_TYPES, type ObjectType, type ColumnDef } from '../engine/types';
+import { useState, useMemo, useDeferredValue, useEffect, memo } from 'react';
+import { SCRIPT_TYPES, type ObjectType } from '../engine/types';
 import { SidePanel } from './SidePanel';
-import { compileSearchRegex, mergeBodyAndColumnHits, scanBodyMatches, searchColumns, type BodyScanShape } from '../utils/modelSearch';
+import {
+  compileSearchRegex, mergeBodyAndColumnHits, scanBodyMatches, searchColumns,
+  type BodyScanShape, type SearchableNode,
+} from '../utils/modelSearch';
+import { errorMessage } from '../utils/errorMessage';
 import { escapeRegexLiteral } from '../utils/sql';
 import { highlightText } from './highlight';
 
-/** Search projection containing the node fields used by the detail sidebar. */
-interface DetailSearchNode {
-  id: string;
-  name: string;
-  schema: string;
-  type: ObjectType;
-  /** The raw SQL body script (stored procedure definition, view definition, etc.). */
-  bodyScript?: string;
-  columns?: ColumnDef[];
-}
+/**
+ * Searches SQL bodies in the host's active source for a trimmed literal of at least two characters.
+ * Keep the callback stable for that source and replace it when the source changes.
+ * Return snippets keyed by exact model node IDs. Reject with a user-facing error on failure.
+ */
+export type SearchSqlBodies = (
+  query: string, signal: AbortSignal,
+) => Promise<readonly { nodeId: string; snippet: string }[]>;
 
-interface DetailSearchSidebarProps {
+/** Detail Search controls and optional host search for SQL bodies. */
+export interface DetailSearchSidebarProps {
   onClose: () => void;
-  allNodes: DetailSearchNode[];
+  allNodes: SearchableNode[];
   /** Called when a search result is clicked, with the target node ID and the searched term. */
   onResultClick: (nodeId: string, searchTerm: string) => void;
+  /** Uses local SQL bodies when omitted. */
+  searchSqlBodies?: SearchSqlBodies;
   /**
    * IDs of nodes rendered in the graph after all filters. When provided, results whose node is
    * absent render dimmed under a "Not in Current Filter" separator, as in Quick Jump.
@@ -34,9 +39,20 @@ interface DetailSearchSidebarProps {
 }
 
 interface SearchResult {
-  node: DetailSearchNode;
+  node: SearchableNode;
   snippet: string;
 }
+
+interface BodySearchRequest {
+  query: string;
+  nodes: SearchableNode[];
+  search: SearchSqlBodies;
+}
+
+type BodySearchResult = { request: BodySearchRequest } & (
+  | { status: 'ready'; hits: SearchResult[] }
+  | { status: 'error'; message: string }
+);
 
 interface ResultRowProps {
   result: SearchResult;
@@ -143,18 +159,58 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
   onResultClick,
   visibleNodeIds,
   collapsedSchemaNodeIds,
+  searchSqlBodies,
 }: DetailSearchSidebarProps) {
   const [input, setInput] = useState('');
   const deferredInput = useDeferredValue(input);
-  const term = deferredInput.trim();
+  const term = (searchSqlBodies ? input : deferredInput).trim();
+  const request = useMemo<BodySearchRequest | null>(() => (
+    searchSqlBodies && term.length >= 2
+      ? { query: term, nodes: allNodes, search: searchSqlBodies }
+      : null
+  ), [searchSqlBodies, term, allNodes]);
+  const [hostResult, setHostResult] = useState<BodySearchResult | null>(null);
+  const currentResult = hostResult?.request === request ? hostResult : null;
+  const pending = request !== null && currentResult === null;
+  const showEmpty = !pending && currentResult?.status !== 'error';
 
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function run(pendingRequest: BodySearchRequest) {
+      try {
+        const matches = await pendingRequest.search(pendingRequest.query, signal);
+        if (signal.aborted) return;
+        const nodesById = new Map(pendingRequest.nodes.map(node => [node.id, node]));
+        const hits = matches.flatMap(({ nodeId, snippet }) => {
+          const node = nodesById.get(nodeId);
+          return node ? [{ node, snippet }] : [];
+        });
+        setHostResult({ request: pendingRequest, status: 'ready', hits });
+      } catch (error) {
+        if (!signal.aborted) {
+          setHostResult({ request: pendingRequest, status: 'error', message: errorMessage(error) });
+        }
+      }
+    }
+
+    void run(request);
+    return () => controller.abort();
+  }, [request]);
+
+  const columnResults = useMemo(() => searchColumns(allNodes, term), [allNodes, term]);
   const results = useMemo<SearchResult[]>(() => {
-    const q = term;
-    const literal = q.length >= 2 ? compileSearchRegex(escapeRegexLiteral(q)) : null;
-    const bodyResults = literal?.ok ? scanBodyMatches(allNodes, literal.regex, SCRIPT_TYPES, BODY_ROW_SHAPE).matches : [];
-    const colResults = searchColumns(allNodes, q);
-    return mergeBodyAndColumnHits(bodyResults, colResults);
-  }, [term, allNodes]);
+    if (searchSqlBodies) {
+      const hits = currentResult?.status === 'ready' ? currentResult.hits : [];
+      return mergeBodyAndColumnHits(hits, columnResults);
+    }
+    const literal = term.length >= 2 ? compileSearchRegex(escapeRegexLiteral(term)) : null;
+    const bodyResults = literal?.ok
+      ? scanBodyMatches(allNodes, literal.regex, SCRIPT_TYPES, BODY_ROW_SHAPE).matches : [];
+    return mergeBodyAndColumnHits(bodyResults, columnResults);
+  }, [term, allNodes, searchSqlBodies, currentResult, columnResults]);
 
   const { visible, clustered, outOfScope } = useMemo(() => {
     if (!visibleNodeIds) return { visible: results, clustered: [] as SearchResult[], outOfScope: [] as SearchResult[] };
@@ -186,7 +242,15 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
         />
       </div>
 
-      {term.length >= 2 && (
+      {pending && (
+        <div role="status" className="px-3 py-2 text-xs ln-text-muted">Searching SQL bodies…</div>
+      )}
+      {currentResult?.status === 'error' && (
+        <div role="alert" className="px-3 py-2 text-xs ln-status-error">
+          SQL body search failed. {currentResult.message}
+        </div>
+      )}
+      {term.length >= 2 && (results.length > 0 || showEmpty) && (
         <>
           {results.length === 0 ? (
             <div className="px-3 py-4 text-xs text-center" style={{ color: 'var(--ln-fg-muted)' }}>

@@ -7,8 +7,11 @@
 import Graph from 'graphology';
 import dagre from '@dagrejs/dagre';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
-import { DatabaseModel, LineageNode, TraceState, ExtensionConfig, DEFAULT_CONFIG, SchemaNodeData } from './types';
+import {
+  DEFAULT_CONFIG, type DatabaseModel, type TraceState, type ExtensionConfig, type SchemaNodeData,
+} from './types';
 import type { LogCategory } from './shared/bridgeContract';
+import { projectGraphNode, type GraphNodeAttributes } from './shared/graphNodeAttributes';
 import { notifyUser } from '../utils/notify';
 import { createSchemaColorMap, getExternalNodeColor, getSchemaColorFromMap, getSchemaDisplayColor, isExternalOnlyTypeBreakdown, type SchemaColorMap } from '../utils/schemaColors';
 import {
@@ -73,15 +76,9 @@ interface GraphResult {
   graph: Graph;
 }
 
-/** Node fields {@link buildLineageFlowNode} reads; `external*` are set only for external refs. */
-type LineageFlowNodeSource = Pick<
-  LineageNode,
-  'id' | 'name' | 'schema' | 'fullName' | 'type' | 'externalType' | 'externalUrl' | 'externalDatabase' | 'definitionUnreadable'
->;
-
 /** Builds a lineage flow node; a null `graph` (synthesized out-of-filter node) has zero degree. */
 function buildLineageFlowNode(
-  source: LineageFlowNodeSource,
+  source: GraphNodeAttributes,
   graph: Graph | null,
   position: { x: number; y: number },
   options?: { highlighted?: boolean; schemaColor?: string },
@@ -126,7 +123,7 @@ export function buildGraphologyGraph(model: DatabaseModel): Graph {
       dropped.push(`duplicate id ${node.id}`);
       continue;
     }
-    graph.addNode(node.id, { ...node });
+    graph.addNode(node.id, projectGraphNode(node));
   }
   if (dropped.length > 0) {
     logSink('Bridge', 'warn', `Nodes dropped — count=${dropped.length}`);
@@ -840,8 +837,8 @@ function buildExpandedSchemaViewFlowNodes(
 
   for (const id of individualIds) {
     if (!graph.hasNode(id)) continue;
-    const n = graph.getNodeAttributes(id) as Partial<LineageNode>;
-    const source: LineageFlowNodeSource = {
+    const n = graph.getNodeAttributes(id) as Partial<GraphNodeAttributes>;
+    const source: GraphNodeAttributes = {
       id: String(n.id ?? id),
       name: String(n.name ?? id),
       schema: String(n.schema ?? ''),

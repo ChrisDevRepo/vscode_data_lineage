@@ -13,24 +13,22 @@ import type {
   DatabaseModel,
   LineageNode,
 } from '../../engine/types';
+import { projectGraphNode } from '../../engine/shared/graphNodeAttributes';
 import { projectObject, type NodeSnapshotStore } from '../../engine/shared/objectDetail';
 import { normalizeBodyScript } from '../../utils/sql';
 
 /**
- * Constructs a minimal, directed topology-only graph from a DatabaseModel.
+ * Constructs a directed traversal graph from a DatabaseModel.
  *
  * @remarks
- * Decoupled from `graphBuilder.ts` so the AI's structural reasoning runs on a clean,
- * performance-oriented model — no layout (Dagre/React Flow) or visual metadata. Nodes carry the
- * model node's own fields exactly as `buildGraphologyGraph` does (same references, no copy of
- * column or body text), so `runAnalysis` reads the same `name` and `external*` attributes on
- * both graphs.
+ * Independent of layout dependencies. Uses the shared graph node attributes so analysis can read
+ * the same identity and display fields as the visual graph.
  */
 export function buildBareGraph(model: DatabaseModel): Graph {
   const graph = new Graph({ type: 'directed', multi: false });
 
   for (const node of model.nodes) {
-    graph.addNode(node.id, { ...node });
+    graph.addNode(node.id, projectGraphNode(node));
   }
 
   for (const edge of model.edges) {

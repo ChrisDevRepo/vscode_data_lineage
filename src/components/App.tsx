@@ -4,6 +4,7 @@ import { StartScreen } from './StartScreen';
 import { CreateFlow } from './CreateFlow';
 import { VisualizingScreen, type LoadingPhase } from './VisualizingScreen';
 import { GraphCanvas } from './GraphCanvas';
+import type { SearchSqlBodies } from './DetailSearchSidebar';
 import { ChatDock } from './ChatDock';
 import { NodeContextMenu, SchemaContextMenu } from './NodeContextMenu';
 import { useExpandedSchemaView, type ExpandedSchemaViewState } from '../hooks/useExpandedSchemaView';
@@ -146,8 +147,14 @@ function reconcileWithWarning(profile: FilterProfile, model: DatabaseModel | nul
   return reconciled;
 }
 
+/** Optional host capabilities for the lineage application. */
+export interface AppProps {
+  /** Searches bodies for the active source. Column search always uses the model. */
+  searchSqlBodies?: SearchSqlBodies;
+}
+
 /** Coordinates navigation, model lifecycle, graph filters and interaction modes. */
-export function App() {
+export function App({ searchSqlBodies }: AppProps) {
   const host = useHost();
   const isAutoVisualize = document.body.dataset.autoVisualize === 'true';
   const [view, setView] = useState<AppView>(isAutoVisualize ? 'visualizing' : 'start');
@@ -1639,6 +1646,7 @@ export function App() {
         infoBarNodeId={infoBarNodeId}
         onCloseInfoBar={() => setInfoBarNodeId(null)}
         isDetailSearchOpen={isDetailSearchOpen}
+        searchSqlBodies={searchSqlBodies}
         onToggleDetailSearch={() => setIsDetailSearchOpen(prev => !prev)}
         isTraceTreeCollapsed={isTraceTreeCollapsed}
         onToggleTraceTreeCollapsed={() => setIsTraceTreeCollapsed(prev => !prev)}
