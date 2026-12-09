@@ -26,7 +26,7 @@ import { summarizeRenderedConnectivity } from '../engine/renderConnectivity';
 import { deriveModeCapabilities, resolveRemoveAction } from '../engine/modeCapabilities';
 import { useInteractiveTrace } from '../hooks/useInteractiveTrace';
 import { useDacpacLoader } from '../hooks/useDacpacLoader';
-import { getHost, useHost, type HostTransport } from '../contexts/HostContext';
+import { useHost, type HostTransport } from '../contexts/HostContext';
 import type { ColumnTraceNodeData, DatabaseModel, ObjectType, FilterState, ExtensionConfig, AnalysisMode, AnalysisType, GraphMode } from '../engine/types';
 import { DEFAULT_CONFIG } from '../engine/types';
 import { runAnalysis } from '../engine/graphAnalysis';
@@ -721,8 +721,8 @@ export function App() {
 
       const node = model?.nodes.find(n => n.id === nodeId);
       if (!node) {
-        getHost().post({ type: 'log', level: 'warn', text: '[Bridge] handleNodeClick: node not in model' });
-        getHost().post({ type: 'log', text: `[Bridge] handleNodeClick: "${nodeId}" not in model (${model?.nodes.length ?? 0} nodes)` });
+        host.post({ type: 'log', level: 'warn', text: '[Bridge] handleNodeClick: node not in model' });
+        host.post({ type: 'log', text: `[Bridge] handleNodeClick: "${nodeId}" not in model (${model?.nodes.length ?? 0} nodes)` });
         return;
       }
       if (isDetailOpen) {
@@ -876,11 +876,11 @@ export function App() {
       : new Set<string>([schema]);
     if (!guardSchemaSelection(model, schemas)) return 0;
     const next = { ...filter, focusSchemas: includeNeighbors ? new Set([schema]) : new Set<string>(), schemas };
-    getHost().post({ type: 'log', text: `[Filter] applyStarSchema: schema="${schema}", schemas=[${[...schemas].join(',')}], forceLayout=${forceLayout}` });
+    host.post({ type: 'log', text: `[Filter] applyStarSchema: schema="${schema}", schemas=[${[...schemas].join(',')}], forceLayout=${forceLayout}` });
     const count = rebuild(model, next, config, forceLayout);
     setFilter(next);
     return count;
-  }, [model, config, rebuild, filter, guardSchemaSelection]);
+  }, [host, model, config, rebuild, filter, guardSchemaSelection]);
 
   const handleToggleFocusSchema = useCallback(
     (schema: string) => { applyStarSchema(schema, { toggle: true }); },
@@ -1019,10 +1019,10 @@ export function App() {
     if (graph) {
       const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
       const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      getHost().post({ type: 'log', text: `[Trace] Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
+      host.post({ type: 'log', text: `[Trace] Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
       setAnalysisMode({ type, result, activeGroupId: null });
     }
-  }, [endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot]);
+  }, [host, endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot]);
 
   useEffect(() => {
     if (pendingAnalysisRef.current && graph) {
@@ -1030,10 +1030,10 @@ export function App() {
       pendingAnalysisRef.current = null;
       const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
       const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      getHost().post({ type: 'log', text: `[Trace] Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
+      host.post({ type: 'log', text: `[Trace] Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
       setAnalysisMode({ type, result, activeGroupId: null });
     }
-  }, [graph, config.analysis, config.maxNodes]);
+  }, [host, graph, config.analysis, config.maxNodes]);
 
   useKeyboardShortcut(SHORTCUT_KEYS.excludeHighlightedNode, () => {
     if (!modeCapabilities.canExcludeHighlightedNode) return;
@@ -1054,7 +1054,7 @@ export function App() {
     const group = analysisMode.result.groups.find(g => g.id === groupId);
     if (!group) return;
 
-    getHost().post({ type: 'log', text:
+    host.post({ type: 'log', text:
       `[Trace] Group selected: ${groupId} — ${group.nodeIds.length} nodeIds, flowNodes: ${flowNodes.length}`
     });
 
@@ -1088,7 +1088,7 @@ export function App() {
       : undefined;
 
     applyAnalysisSubset(nodeIdSet, edgeIds, originId, analysisMode.type);
-  }, [analysisMode, graph, flowNodes.length, applyAnalysisSubset]);
+  }, [host, analysisMode, graph, flowNodes.length, applyAnalysisSubset]);
 
   const clearAnalysisGroup = useCallback(() => {
     if (!analysisMode) return;
@@ -1188,12 +1188,12 @@ export function App() {
       const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
       if (!frame.ok) {
         if (frame.reason === 'version') {
-          getHost().post({
+          host.post({
             type: 'error',
             error: `[Bridge] Protocol mismatch on "${frame.msgType}": host sent v${String(frame.version)}, webview expects v${BRIDGE_PROTOCOL_VERSION}. Reload the window.`,
           });
         } else {
-          for (const line of parseRejectionLogs('Bridge', frame)) getHost().post(line);
+          for (const line of parseRejectionLogs('Bridge', frame)) host.post(line);
         }
         return;
       }
@@ -1268,7 +1268,7 @@ export function App() {
           unresolved = reconciled.unresolved;
           metadata = reconciled.metadata;
         }
-        getHost().post({ type: 'view-render-result', rendered: resolvedIds.length, of: msg.nodeIds.length, unresolved });
+        host.post({ type: 'view-render-result', rendered: resolvedIds.length, of: msg.nodeIds.length, unresolved });
         const preview: AiPreview = {
           name: msg.name,
           nodeIds: new Set<string>(resolvedIds),
