@@ -527,7 +527,7 @@ export const ISSUES = {
   [REJECTION_CODES.sectionNodeUncovered]: {
     category: 'value',
     label: 'a detail slot id in no section',
-    step: 'Put each detail slot id named above in a /sections entry whose label no held section uses, with its text.',
+    step: 'Put each detail slot id named above in a /sections entry whose label no held section uses, with its text, and give it one grounded /notes entry.',
   },
   [REJECTION_CODES.chainNodeUncovered]: {
     category: 'value',

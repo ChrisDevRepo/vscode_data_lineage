@@ -1203,8 +1203,6 @@ export function validatePresentResult(
     allRepairable = false;
   }
 
-  const sectionLinkedNodeIds = new Set<string>();
-
   const resolvedSet = new Set(resolvedNodeIds);
   // A list the call sent keeps the call's indexes in every pointer; an entry the call did not send
   // follows its entries.
@@ -1265,24 +1263,17 @@ export function validatePresentResult(
       const sites = unlinkableUnder(jsonPointer(['sections', sectionAt(sectionIndex)]));
       addError(`${jsonPointer(['sections', sectionAt(sectionIndex)])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['sections'], [`sections.${sectionAt(sectionIndex)}`], unknownIds);
     }
-    for (const nodeId of sec.node_ids ?? []) {
-      if (resolvedSet.has(nodeId)) sectionLinkedNodeIds.add(nodeId);
-    }
   }
 
-  const noteNodeIds = new Set<string>();
   if (input.notes?.length) {
     for (const [noteIndex, note] of input.notes.entries()) {
-      if (resolvedSet.has(note.node_id)) {
-        noteNodeIds.add(note.node_id);
-      } else {
+      if (!resolvedSet.has(note.node_id)) {
         const sites = unlinkableUnder(jsonPointer(['notes', noteAt(noteIndex)]));
         addError(`${jsonPointer(['notes', noteAt(noteIndex), 'node_id'])} ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['notes'], [`notes.${noteAt(noteIndex)}.node_id`], [note.node_id]);
       }
     }
   }
 
-  const highlightedNodeIds = new Set<string>();
   // A repair patch can leave a held draft without the field: the schema that requires it never saw
   // the merged draft.
   if (!input.highlight_groups) {
@@ -1294,20 +1285,6 @@ export function validatePresentResult(
       const sites = unlinkableUnder(jsonPointer(['highlight_groups', groupIndex]));
       addError(`${jsonPointer(['highlight_groups', groupIndex])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['highlight_groups'], [`highlight_groups.${groupIndex}`], unknownIds);
     }
-    for (const nodeId of g.node_ids ?? []) {
-      if (resolvedSet.has(nodeId)) highlightedNodeIds.add(nodeId);
-    }
-  }
-
-  // An id an external violation already asks to place in a section (or note) is not repeated with a
-  // second repair.
-  const alreadyRepairedIds = new Set(externalViolations.flatMap(v => v.entryIds ?? []));
-  const unexplainedHighlightNodeIds = [...highlightedNodeIds].filter(id => !sectionLinkedNodeIds.has(id) && !noteNodeIds.has(id) && !alreadyRepairedIds.has(id));
-  if (unexplainedHighlightNodeIds.length > 0) {
-    addError(
-      `highlight_groups node_ids must be explained by sections[].node_ids or a notes caption: ${unexplainedHighlightNodeIds.join(', ')}. For each listed node, add it to a section's node_ids[] or add a notes entry for it — or drop it from highlight_groups[] if it is uncolored plumbing.`,
-      ['sections', 'notes', 'highlight_groups'],
-    );
   }
 
   if (errors.length > 0) {

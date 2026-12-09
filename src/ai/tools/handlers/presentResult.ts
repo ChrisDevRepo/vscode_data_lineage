@@ -819,7 +819,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       field: 'sections',
       messages: [
         `Detail slot(s) reached no section: ${quoteIds(unrenderedSlotIds)}.`,
-        'Add each id to a section\'s node_ids and write that object\'s captured findings into the same section\'s text; a notes caption or a highlight color does not carry them.',
+        'Add each id to a section\'s node_ids, write that object\'s captured findings into the same section\'s text and give it one grounded /notes entry.',
       ],
       repairFields: ['sections'],
       paths: ['sections'],
