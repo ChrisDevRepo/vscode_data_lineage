@@ -95,6 +95,28 @@
   --ln-symbol-function: var(--vscode-symbolIcon-functionForeground);
   --ln-validation-error-fg: var(--vscode-inputValidation-errorForeground, var(--vscode-errorForeground));
   --ln-validation-error-outline: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+
+  /* Tokens for the rules of `index.css` that read a host variable directly, each a copy of that
+     variable and its fallback. */
+  --ln-font-body: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  --ln-font-ui: var(--vscode-font-family);
+  --ln-font-editor: var(--vscode-editor-font-family);
+  --ln-font-editor-mono: var(--vscode-editor-font-family, monospace);
+  --ln-detail-tab-border: var(--vscode-panel-border, var(--vscode-widget-border, #444));
+  --ln-detail-tab-bg: var(--vscode-editor-background);
+  --ln-detail-tab-button-bg: var(--vscode-button-secondaryBackground);
+  --ln-detail-tab-button-fg: var(--vscode-button-secondaryForeground);
+  --ln-detail-tab-active-bg: var(--vscode-button-background);
+  --ln-detail-tab-active-fg: var(--vscode-button-foreground);
+  --ln-focus-outline: var(--vscode-focusBorder);
+  --ln-trace-action-border: var(--vscode-button-border, rgba(255, 255, 255, 0.72));
+  --ln-trace-action-disabled-bg: var(--vscode-disabledForeground, #9aa0a6);
+  --ln-trace-action-disabled-border: var(--vscode-contrastBorder, rgba(255, 255, 255, 0.4));
+  --ln-trace-add-bg: var(--vscode-charts-green, #188038);
+  --ln-trace-prune-bg: var(--vscode-charts-red, #c5221f);
+  --ln-picker-disabled-fg: var(--vscode-disabledForeground, var(--ln-fg-muted));
+  --ln-trace-config-bg: var(--vscode-editorWidget-background, var(--ln-bg));
+  --ln-find-match-bg: var(--vscode-editor-findMatchHighlightBackground, #ea5c0055);
 }
 
 /* Dark Theme Overrides */

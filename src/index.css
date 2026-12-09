@@ -22,11 +22,11 @@
 
 :root {
 
-  /* Tertiary text and glyphs (counts, separators, close marks) must meet AA: --vscode-disabledForeground is a
+  /* Tertiary text and glyphs (counts, separators, close marks) must meet AA: the host's disabled-foreground colour is a
      translucent grey (2.1:1 on the light toolbar) and stays only for decoration and disabled looks. */
   --ln-fg-dim: var(--ln-fg-muted);
 
-  /* Input boundaries need 3:1 against the surroundings (WCAG 1.4.11); the Modern themes' own --vscode-input-border
+  /* Input boundaries need 3:1 against the surroundings (WCAG 1.4.11); the Modern themes' own input border
      is about 1.5:1, so the boundary is the input text colour mixed into its background. HC themes use their border. */
   --ln-input-border: color-mix(in srgb, var(--ln-input-fg) 60%, var(--ln-input-bg));
 
@@ -78,7 +78,7 @@
   --ln-lit-edge-min-width: 2px;
 
   /* Wizard (start screen) — always dark/black palette regardless of VS Code theme.
-     Use --ln-wizard-* for ALL start screen + modal colors. Never use --vscode-* tokens
+     Use --ln-wizard-* for ALL start screen + modal colors. Never use host theme variables
      or --ln-* theme vars here — the wizard background is always #000000. */
   --ln-wizard-bg: #000000;
   --ln-wizard-fg: #ffffff;
@@ -162,7 +162,7 @@
   }
 }
 
-/* Variants the chat components declare; no graph component uses `dark:` or `data-open`. `dark:` follows the VS Code theme kind, not the OS. */
+/* Variants the chat components declare; no graph component uses `dark:` or `data-open`. `dark:` follows the VS Code theme kind, not the OS; Tailwind reads variants only from this stylesheet, so its theme-kind selector stays here. */
 @custom-variant dark (&:is(body[data-vscode-theme-kind="vscode-dark"] *, body[data-vscode-theme-kind="vscode-high-contrast"] *));
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
@@ -183,10 +183,10 @@ html, body, #root {
 }
 
 body {
-  font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-family: var(--ln-font-body);
 }
 
-/* `workbench.reduceMotion` — VS Code sets this class on the body. Transitions here are
+/* `workbench.reduceMotion` — VS Code sets this class on the body (a host-provided class, so it stays here). Transitions here are
    decorative and are dropped; the loading spinner keeps its animation, because a frozen
    spinner reads as a hung view rather than as reduced motion. */
 body.vscode-reduce-motion *,
@@ -303,8 +303,8 @@ body.vscode-reduce-motion *::after {
    `data-slot` hooks carry the same remap. */
 .ln-chat-dock-pane,
 [data-slot="popover-content"], [data-slot="tooltip-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"] {
-  --font-sans: var(--vscode-font-family);
-  --font-mono: var(--vscode-editor-font-family);
+  --font-sans: var(--ln-font-ui);
+  --font-mono: var(--ln-font-editor);
   --text-xs: calc(var(--ln-chat-font-size) * 0.85);
   --text-sm: var(--ln-chat-font-size);
   --text-base: calc(var(--ln-chat-font-size) * 1.1);
@@ -704,8 +704,8 @@ body.vscode-reduce-motion *::after {
   display: flex;
   gap: 4px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, #444));
-  background: var(--vscode-editor-background);
+  border-bottom: 1px solid var(--ln-detail-tab-border);
+  background: var(--ln-detail-tab-bg);
 }
 .ln-detail-tab-button {
   padding: 3px 10px;
@@ -713,12 +713,12 @@ body.vscode-reduce-motion *::after {
   cursor: pointer;
   border: none;
   border-radius: 3px;
-  background: var(--vscode-button-secondaryBackground);
-  color: var(--vscode-button-secondaryForeground);
+  background: var(--ln-detail-tab-button-bg);
+  color: var(--ln-detail-tab-button-fg);
 }
 .ln-detail-tab-button.active {
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
+  background: var(--ln-detail-tab-active-bg);
+  color: var(--ln-detail-tab-active-fg);
 }
 
 /* Section chips — sticky navigation strip under the report header; a chip scrolls to its
@@ -770,7 +770,7 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-font-0 { --ln-ai-description-step: 0px; }
 .ln-ai-description-font-1 { --ln-ai-description-step: 2px; }
 .ln-ai-description-font-2 { --ln-ai-description-step: 4px; }
-/* Wrapper the KaTeX extension emits around every expression; carries the original LaTeX in
+/* Wrapper the KaTeX extension emits around every expression (the class name is its own, not a theme value); carries the original LaTeX in
    `data-latex`. Kept inline so an expression flows with the sentence around it. */
 .ln-ai-description-md .vscode-katex-container {
   display: inline;
@@ -815,7 +815,7 @@ body.vscode-reduce-motion *::after {
   padding: 1px 5px;
   border-radius: 3px;
   font-size: var(--ln-ai-description-code-font-size);
-  font-family: var(--vscode-editor-font-family, monospace);
+  font-family: var(--ln-font-editor-mono);
 }
 .ln-ai-description-md pre {
   background: var(--ln-input-bg);
@@ -906,7 +906,7 @@ body.vscode-reduce-motion *::after {
 }
 
 .react-flow__node.selected {
-  outline: 2px solid var(--vscode-focusBorder);
+  outline: 2px solid var(--ln-focus-outline);
   outline-offset: 2px;
 }
 
@@ -1044,8 +1044,8 @@ body.vscode-reduce-motion *::after {
   width: 14px;
   height: 14px;
   border-radius: 999px;
-  border: 1px solid var(--vscode-button-border, rgba(255, 255, 255, 0.72));
-  color: var(--vscode-button-foreground, #ffffff);
+  border: 1px solid var(--ln-trace-action-border);
+  color: var(--ln-button-fg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1069,8 +1069,8 @@ body.vscode-reduce-motion *::after {
 }
 /* Grayed, non-interactive state — shown (not hidden) so the tooltip can explain why. */
 .ln-trace-node-action--disabled {
-  background: var(--vscode-disabledForeground, #9aa0a6);
-  border-color: var(--vscode-contrastBorder, rgba(255, 255, 255, 0.4));
+  background: var(--ln-trace-action-disabled-bg);
+  border-color: var(--ln-trace-action-disabled-border);
   opacity: 0.55;
   cursor: not-allowed;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 0 0 2px var(--ln-node-bg);
@@ -1087,11 +1087,11 @@ body.vscode-reduce-motion *::after {
 }
 .ln-trace-node-action--add {
   top: 11px;
-  background: var(--vscode-charts-green, #188038);
+  background: var(--ln-trace-add-bg);
 }
 .ln-trace-node-action--prune {
   top: 31px;
-  background: var(--vscode-charts-red, #c5221f);
+  background: var(--ln-trace-prune-bg);
 }
 .ln-trace-node-action-count {
   position: absolute;
@@ -1159,7 +1159,7 @@ body.vscode-reduce-motion *::after {
   background: var(--ln-hover-bg);
 }
 .ln-trace-node-picker__row:disabled {
-  color: var(--vscode-disabledForeground, var(--ln-fg-muted));
+  color: var(--ln-picker-disabled-fg);
 }
 .ln-trace-node-picker__reason {
   margin-left: 6px;
@@ -1548,7 +1548,7 @@ body.vscode-reduce-motion *::after {
 
 /* Trace config bar */
 .ln-trace-config {
-  background: var(--vscode-editorWidget-background, var(--ln-bg));
+  background: var(--ln-trace-config-bg);
   border-bottom: 1px solid var(--ln-border);
   overflow-x: auto;
   scrollbar-width: thin;
@@ -1709,7 +1709,7 @@ body.vscode-reduce-motion *::after {
 .ln-start-screen .ln-panel .ln-status-info svg {
   color: inherit;
 }
-/* Wizard error — always-dark-palette red, use instead of --vscode-editorError-foreground in start screen */
+/* Wizard error — always-dark-palette red, use instead of the editor error colour in start screen */
 .ln-wizard-text-error  { color: var(--ln-wizard-error); }
 .ln-wizard-error-btn   { color: var(--ln-wizard-error); border: 1px solid var(--ln-wizard-error); }
 
@@ -1772,7 +1772,7 @@ body.vscode-reduce-motion *::after {
 }
 
 .ln-detail-search-snippet {
-  font-family: var(--vscode-editor-font-family, monospace);
+  font-family: var(--ln-font-editor-mono);
   font-size: 11px;
   color: var(--ln-fg-muted);
   white-space: pre;
@@ -1783,7 +1783,7 @@ body.vscode-reduce-motion *::after {
 }
 
 .ln-detail-search-result mark {
-  background: var(--vscode-editor-findMatchHighlightBackground, #ea5c0055);
+  background: var(--ln-find-match-bg);
   color: var(--ln-fg);
   border-radius: 2px;
   padding: 0 1px;
