@@ -223,23 +223,13 @@ export function serializeExpandedSchemas(expandedSchemas: ReadonlySet<string> | 
   return expandedSchemas ? Array.from(expandedSchemas).sort() : [];
 }
 
-/** What the render-limit screen tells the user. The notice has no actions. */
-export interface RenderLimitFallback {
-  /** The one instruction under "Render limit reached". */
-  message: string;
-}
-
-/** Instruction on every render-limit screen. The notice offers no button. */
-const RENDER_LIMIT_NOTICE = 'Reduce filter scope or adjust VS Code settings.';
-
 /**
- * The render-limit notice: the current view stays selected and nothing is drawn. The same sentence
- * covers the base graph and a trace, path, analysis or AI scope; the user changes filters or
- * `dataLineageViz.renderLimit`, and the notice never switches views or shrinks a trace.
+ * Instruction on every render-limit screen: the current view stays selected and nothing is drawn.
+ * The same sentence covers the base graph and a trace, path, analysis or AI scope; the user changes
+ * filters or `dataLineageViz.renderLimit`, and the notice never switches views, shrinks a trace or
+ * offers a button.
  */
-export function deriveRenderLimitFallback(): RenderLimitFallback {
-  return { message: RENDER_LIMIT_NOTICE };
-}
+export const RENDER_LIMIT_NOTICE = 'Reduce filter scope or adjust VS Code settings.';
 
 /**
  * Node count a trace from `nodeId` at the given depths would render. BFS only, no layout, so it is

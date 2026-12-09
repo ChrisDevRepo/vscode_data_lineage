@@ -6,10 +6,9 @@ import type { ModelPort } from '../model/modelPort';
 import type { AiTraceWriter } from '../observability/aiTraceWriter';
 import type { AiSession } from '../session/session';
 import type { IToolRegistry } from '../tools/registry';
-import type { TurnEventSink } from './turnEventSink';
+import type { TurnEventSink, TurnResultStatus } from './turnEventSink';
 import type { GateDecision } from '../agent/state';
 import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
-import type { TurnOutcome } from '../core/agentCore';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
 /** Immutable request identity and input for one lineage turn. */
@@ -38,7 +37,7 @@ export type LineageRuntimeResult = {
   /** Provider calls attempted through the request's model port. */
   readonly modelCalls: number;
 } & (
-  | { readonly outcome: Exclude<TurnOutcome, 'error'> }
+  | { readonly outcome: Exclude<TurnResultStatus, 'error'> }
   /** An error outcome always carries its rendered stop. */
   | { readonly outcome: 'error'; readonly failure: AgentFailureDetail }
 );

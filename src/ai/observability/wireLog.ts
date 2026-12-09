@@ -4,8 +4,8 @@
  * and column names and SQL, so the sink exists only after the user enables AI trace logging for the
  * current extension-host session; that opt-in and the owner-only file are the privacy control.
  * `wire-request` always carries its messages (the prompts) and its `body` (the steering fields,
- * never the HTTP body); only the verbatim system text (`system`) and the `provider-raw` HTTP bodies
- * wait for the verbose switch. Free of `vscode` imports so every model port emits the same records.
+ * never the HTTP body); only the verbatim system text (`system`) waits for the verbose switch. Free
+ * of `vscode` imports so every model port emits the same records.
  */
 import { createHash } from 'node:crypto';
 import type { ProviderErrorDiagnostic } from '../support/text';
@@ -91,7 +91,7 @@ export type WireEvent =
        * The request fields that steer the model, as the chat model's own `invocation_params` state
        * them: the port's `WIRE_BODY_FIELDS` (tool choice, reasoning, output format, sampling and
        * output cap).
-       * Never a header or key; not the HTTP body, which is `provider-raw` and verbose only.
+       * Never a header or key, and not the HTTP body.
        */
       readonly body?: Readonly<Record<string, unknown>>;
       /** The verbatim system instruction, captured only while the trace runs verbose. */
@@ -153,17 +153,6 @@ export type WireEvent =
        * request.
        */
       readonly inputTruncated?: true;
-    }
-  | {
-      /** One verbatim provider HTTP body, verbose only; request headers are never captured. */
-      readonly type: 'provider-raw';
-      readonly direction: 'request' | 'response';
-      readonly url: string;
-      readonly method?: string;
-      readonly status?: number;
-      /** Response media type, without exposing the response's other headers. */
-      readonly contentType?: string;
-      readonly body: unknown;
     };
 
 /** One JSONL line: a captured event plus the generation it belongs to. */
@@ -178,9 +167,6 @@ export type WireRecord = WireEvent & {
 
 /** The per-generation measurement row. */
 export type GenerationRecord = Extract<WireRecord, { readonly type: 'generation' }>;
-
-/** One verbatim provider HTTP body, emitted only while the trace runs verbose. */
-export type ProviderRawRecord = Extract<WireRecord, { readonly type: 'provider-raw' }>;
 
 /**
  * Digests a system instruction into the stable identifier the trace records; hex, not base64, so

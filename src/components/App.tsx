@@ -11,7 +11,7 @@ import { buildSchemaGraph } from '../engine/graphBuilder';
 import {
   deriveGraphDisplayMode,
   deriveInitialGraphMode,
-  deriveRenderLimitFallback,
+  RENDER_LIMIT_NOTICE,
   deriveViewSnapshotTransition,
   userFilterForHost,
   aiPreviewDisplayFilter,
@@ -1497,8 +1497,7 @@ export function App() {
     scopedRenderedCount: isTraceActive ? trace.tracedNodeIds.size : tracedNodes.length,
   });
 
-  const renderLimitFallback = displayMode === 'renderLimit' ? deriveRenderLimitFallback() : null;
-  const showRenderLimitNotice = !!renderLimitFallback;
+  const showRenderLimitNotice = displayMode === 'renderLimit';
 
   const renderSurface = useMemo(() => showRenderLimitNotice
     ? { nodes: [], edges: [] }
@@ -1597,11 +1596,11 @@ export function App() {
     showExpandedSchemaClusters,
   });
 
-  const renderLimitNotice = (showRenderLimitNotice && renderLimitFallback) ? (
+  const renderLimitNotice = showRenderLimitNotice ? (
     <div className="absolute inset-0 z-40 flex items-center justify-center" style={{ background: 'color-mix(in srgb, var(--ln-bg) 70%, transparent)' }}>
       <div className="text-center p-8 max-w-md rounded-lg" style={{ ...RENDER_LIMIT_SURFACE_STYLE, color: 'var(--ln-fg)' }}>
         <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>Render limit reached</div>
-        <div style={{ fontSize: 13, color: 'var(--ln-fg-muted)' }}>{renderLimitFallback.message}</div>
+        <div style={{ fontSize: 13, color: 'var(--ln-fg-muted)' }}>{RENDER_LIMIT_NOTICE}</div>
       </div>
     </div>
   ) : null;

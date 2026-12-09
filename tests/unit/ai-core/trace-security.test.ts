@@ -3,7 +3,6 @@ import { sensitiveTraceReason } from '../../../src/ai/providers/traceSecurity';
 import {
   systemPromptHash,
   type GenerationRecord,
-  type ProviderRawRecord,
 } from '../../../src/ai/observability/wireLog';
 
 /**
@@ -87,7 +86,7 @@ describe('trace security redaction', () => {
    * record SHAPE has anywhere to put one. The guard is the oracle for that: a header-bearing field
    * is refused by key before its value is ever inspected.
    */
-  describe('generation and provider-raw record surface', () => {
+  describe('generation record surface', () => {
     const generation: GenerationRecord = {
       type: 'generation',
       requestId: 'request-1',
@@ -98,32 +97,18 @@ describe('trace security redaction', () => {
       latencyMs: 4210,
       usage: { inputTokens: 12_000, outputTokens: 480, totalTokens: 12_480 },
     };
-    const providerRaw: ProviderRawRecord = {
-      type: 'provider-raw',
-      requestId: 'request-1',
-      generation: 3,
-      direction: 'request',
-      url: 'https://api.fireworks.ai/inference/v1/chat/completions',
-      method: 'POST',
-      status: 200,
-      body: { model: 'deepseek/deepseek-chat', messages: [{ role: 'system', content: 'Trace lineage.' }] },
-    };
 
     it('retains a complete generation record, clear-text model id included', () => {
       expect(sensitiveTraceReason(generation)).toBeUndefined();
     });
 
-    it('retains a provider-raw body record — bodies are captured, headers are not', () => {
-      expect(sensitiveTraceReason(providerRaw)).toBeUndefined();
-    });
-
     it('refuses the same record the moment a header-bearing field is introduced', () => {
-      expect(sensitiveTraceReason({ ...providerRaw, headers: {} })).toBe('forbidden_key');
-      expect(sensitiveTraceReason({ ...providerRaw, requestHeaders: {} })).toBe('forbidden_key');
-      expect(sensitiveTraceReason({ ...providerRaw, authorization: 'Bearer redacted-shape' }))
+      expect(sensitiveTraceReason({ ...generation, headers: {} })).toBe('forbidden_key');
+      expect(sensitiveTraceReason({ ...generation, requestHeaders: {} })).toBe('forbidden_key');
+      expect(sensitiveTraceReason({ ...generation, authorization: 'Bearer redacted-shape' }))
         .toBe('forbidden_key');
       expect(sensitiveTraceReason({
-        ...providerRaw,
+        ...generation,
         body: { authorization: 'Bearer sk1F9mQpZ2xLbTnR4vHc0eWaYdJgKuS7' },
       })).toBe('forbidden_key');
     });

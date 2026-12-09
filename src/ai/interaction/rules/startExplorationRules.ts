@@ -1,7 +1,9 @@
-import type { InteractionRuleResult } from '../types';
 import { DEFAULT_EXPLORATION_QUESTION } from '../../sm/smTypes';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
-import { makeRejection } from '../../support/toolErrorEnvelope';
+import { makeRejection, type ToolRejection } from '../../support/toolErrorEnvelope';
+
+/** `null` means the rule passed. */
+type InteractionRuleResult = ToolRejection | null;
 
 /**
  * Resolves the canonical user question for an exploration from user-authored text only, never the

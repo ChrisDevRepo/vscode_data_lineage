@@ -25,8 +25,7 @@ import { isCancellationOutcome } from '../support/cancellation';
 import { describeTurnStop, sanitizeProviderErrorDiagnostic, type TurnStop } from '../support/text';
 import type { IToolRegistry } from '../tools/registry';
 import type { Logger } from '../../utils/log';
-import type { TurnEventSink } from '../runtime/turnEventSink';
-import type { TurnOutcome } from '../core/agentCore';
+import type { TurnEventSink, TurnResultStatus } from '../runtime/turnEventSink';
 import type { AiSession } from '../session/session';
 import { PendingGateSchema, type PendingGate } from '../session/sessionPhase';
 import { buildAgentGraph, turnRecursionLimit } from '../agent/graph';
@@ -36,7 +35,7 @@ import type { AgentStateUpdate, GateDecision } from '../agent/state';
 
 export { type GateDecision } from '../agent/state';
 
-/** Diagnostic detail behind a non-`ok` {@link TurnOutcome}. */
+/** Diagnostic detail behind a non-`ok` {@link TurnResultStatus}. */
 export interface AgentFailureDetail {
   /** Chat text of the stop, rendered once by {@link describeTurnStop}. */
   readonly message: string;
@@ -150,7 +149,7 @@ export class AgentRuntime {
   }
 
   /** Runs one user prompt through the graph, handling each LangGraph consent interrupt. */
-  public async run(prompt: string, executionTrigger: 'free_text' | 'run_trace' = 'free_text'): Promise<TurnOutcome> {
+  public async run(prompt: string, executionTrigger: 'free_text' | 'run_trace' = 'free_text'): Promise<TurnResultStatus> {
     const session = this.getSession();
     session.currentRoundId += 1;
     session.currentTurnPrompt = executionTrigger === 'run_trace' || prompt.startsWith(PREVIEW_REQUEST_MARKER) ? null : prompt;
@@ -186,7 +185,7 @@ export class AgentRuntime {
         }
 
         const state = result as {
-          outcome?: TurnOutcome | null;
+          outcome?: TurnResultStatus | null;
           error?: TurnStop | null;
           activeStop?: string | null;
         };
@@ -245,7 +244,7 @@ export class AgentRuntime {
    */
   private close(
     ...[status, error, detail]: [status: 'ok' | 'cancelled'] | [status: 'error', error: TurnStop, detail?: { readonly stop?: string }]
-  ): TurnOutcome {
+  ): TurnResultStatus {
     let claimed: boolean;
     let sinkFailure: { readonly cause: unknown } | undefined;
     const message = error && describeTurnStop(error, this.model.identity.name);

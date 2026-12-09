@@ -128,31 +128,30 @@ async function runTimed(
 }
 
 /**
- * Executes a batch of DMV queries sequentially; returns a map of query name to result.
- *
- * @param queryTimeoutMs - Optional per-query timeout in milliseconds.
+ * Runs `queries` sequentially and reports `step/total/label` before each; `expand` rewrites a
+ * query's SQL just before it runs.
  */
-export async function executeDmvQueries(
+async function runDmvQueries(
   session: DbSession,
   queries: DmvQuery[],
-  outputChannel: LogChannel,
-  onProgress?: (step: number, total: number, label: string) => void,
-  queryTimeoutMs?: number,
+  logger: Logger,
+  onProgress: ((step: number, total: number, label: string) => void) | undefined,
+  queryTimeoutMs: number | undefined,
+  expand: (sql: string) => string = sql => sql,
 ): Promise<Map<string, SimpleExecuteResult>> {
-  const logger = Logger.create(outputChannel, 'DB');
-
   const results = new Map<string, SimpleExecuteResult>();
   const total = queries.length;
 
-  for (let i = 0; i < queries.length; i++) {
+  for (let i = 0; i < total; i++) {
     const query = queries[i];
     const step = i + 1;
+    const sql = expand(query.sql);
 
     onProgress?.(step, total, query.name);
-    logger.debug(`Executing ${query.name} (${step}/${total}) — SQL: ${trunc(sanitizeForLog(query.sql), 300)}`);
+    logger.debug(`Executing ${query.name} (${step}/${total}) — SQL: ${trunc(sanitizeForLog(sql), 300)}`);
 
     const start = Date.now();
-    const result = await runTimed(session, query.sql, queryTimeoutMs, dmvTimeoutMessage(query.name, queryTimeoutMs ?? 0));
+    const result = await runTimed(session, sql, queryTimeoutMs, dmvTimeoutMessage(query.name, queryTimeoutMs ?? 0));
     const elapsed = ((Date.now() - start) / 1000).toFixed(1);
 
     logger.debug(`Query '${query.name}' — ${result.rowCount} rows (${elapsed}s)`);
@@ -160,6 +159,21 @@ export async function executeDmvQueries(
   }
 
   return results;
+}
+
+/**
+ * Executes a batch of DMV queries sequentially; returns a map of query name to result.
+ *
+ * @param queryTimeoutMs - Optional per-query timeout in milliseconds.
+ */
+export function executeDmvQueries(
+  session: DbSession,
+  queries: DmvQuery[],
+  outputChannel: LogChannel,
+  onProgress?: (step: number, total: number, label: string) => void,
+  queryTimeoutMs?: number,
+): Promise<Map<string, SimpleExecuteResult>> {
+  return runDmvQueries(session, queries, Logger.create(outputChannel, 'DB'), onProgress, queryTimeoutMs);
 }
 
 /**
@@ -175,7 +189,7 @@ export const isPhase2Query = (q: DmvQuery): boolean => (q.phase ?? 2) !== 1;
  *
  * @param queryTimeoutMs - Optional per-query timeout in milliseconds.
  */
-export async function executeDmvQueriesFiltered(
+export function executeDmvQueriesFiltered(
   session: DbSession,
   queries: DmvQuery[],
   schemas: string[],
@@ -184,7 +198,6 @@ export async function executeDmvQueriesFiltered(
   queryTimeoutMs?: number,
 ): Promise<Map<string, SimpleExecuteResult>> {
   const logger = Logger.create(outputChannel, 'DB');
-
   const phase2Queries = queries.filter(isPhase2Query);
 
   for (const q of phase2Queries) {
@@ -192,26 +205,7 @@ export async function executeDmvQueriesFiltered(
     if (warning) logger.warn(warning);
   }
 
-  const results = new Map<string, SimpleExecuteResult>();
-  const total = phase2Queries.length;
-
-  for (let i = 0; i < phase2Queries.length; i++) {
-    const query = phase2Queries[i];
-    const step = i + 1;
-    const sql = expandSchemaPlaceholder(query.sql, schemas);
-
-    onProgress?.(step, total, query.name);
-    logger.debug(`Executing ${query.name} (${step}/${total}) — SQL: ${trunc(sanitizeForLog(sql), 300)}`);
-
-    const start = Date.now();
-    const result = await runTimed(session, sql, queryTimeoutMs, dmvTimeoutMessage(query.name, queryTimeoutMs ?? 0));
-    const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-
-    logger.debug(`Query '${query.name}' — ${result.rowCount} rows (${elapsed}s)`);
-    results.set(query.name, result);
-  }
-
-  return results;
+  return runDmvQueries(session, phase2Queries, logger, onProgress, queryTimeoutMs, sql => expandSchemaPlaceholder(sql, schemas));
 }
 
 /**

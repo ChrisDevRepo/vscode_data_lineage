@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { AiGateRefineSchema, type AiGateRefine } from '../../engine/shared/bridgeContract';
 import { ColumnIdentifierSchema } from '../tools/toolSchemas';
 import { rowIssue } from '../support/toolErrorEnvelope';
-import type { TurnOutcome } from '../core/agentCore';
+import type { TurnResultStatus } from '../runtime/turnEventSink';
 import type { StagePromptContext } from '../prompting/hostPrompts';
 import type { PendingGate } from '../session/sessionPhase';
 import type { EntryTask } from '../tools/registry';
@@ -115,7 +115,7 @@ export const AgentState = Annotation.Root({
   gateDecision: Annotation<GateDecision | null>({ reducer: lastValue, default: () => null }),
   activeHopCount: Annotation<number>({ reducer: lastValue, default: () => 0 }),
   phase: Annotation<AgentGraphPhase>({ reducer: lastValue, default: () => 'init' }),
-  outcome: Annotation<TurnOutcome | null>({ reducer: lastValue, default: () => null }),
+  outcome: Annotation<TurnResultStatus | null>({ reducer: lastValue, default: () => null }),
   error: Annotation<TurnStop | null>({ reducer: lastValue, default: () => null }),
   activeStop: Annotation<string | null>({ reducer: lastValue, default: () => null }),
   /** Compact phase-local observations and cumulative budgets for graph-owned model attempts. */

@@ -91,7 +91,7 @@ export type TraceOrigin = 'extension-host' | 'headless-harness';
 export interface AiTraceOptions {
   /** Producer stamped into the opening record. Defaults to `extension-host`. */
   readonly origin?: TraceOrigin;
-  /** Captures full system-prompt text and verbatim provider request/response bodies. */
+  /** Captures the full system-prompt text. */
   readonly verbose?: boolean;
 }
 
@@ -146,7 +146,7 @@ export class AiTraceWriter {
     return this.filePath !== undefined && !this.closed;
   }
 
-  /** Whether the enabled trace captures system-prompt text and verbatim provider bodies. */
+  /** Whether the enabled trace captures system-prompt text. */
   public isVerbose(): boolean {
     return this.verbose && this.isEnabled();
   }
