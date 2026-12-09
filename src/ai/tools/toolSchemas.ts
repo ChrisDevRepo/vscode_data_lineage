@@ -122,7 +122,7 @@ const StartRefineProviderSchema = z.object({
   scopeNotes: ScopeNotesValueSchema.nullable().describe(SCOPE_NOTES_DESCRIPTION),
   mission_brief: MissionBriefValueSchema.nullable().describe(MISSION_BRIEF_DESCRIPTION),
   classification: ClassificationValueSchema.nullable().describe(CLASSIFICATION_DESCRIPTION),
-  proposalRevision: z.number().int().positive().describe('Revision shown by the pending approval gate. Other fields: `null` keeps the pending value, a sent value replaces it.'),
+  proposalRevision: z.number().int().positive().describe('Revision shown by the pending approval gate. Other fields: `null` keeps the pending value; `mission_brief` only while origin, analysisMode, targetColumns and depth are unchanged.'),
   analysisMode: z.enum(['bb', 'ct']).nullable().describe(
     ANALYSIS_MODE_DESCRIPTION,
   ),
