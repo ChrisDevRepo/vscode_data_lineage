@@ -116,6 +116,7 @@ export async function importDatabase(
     nodes: requireResult('nodes'),
     columns: requireResult('columns'),
     dependencies: requireResult('dependencies'),
+    constraints: resultMap.get('constraints'),
     allObjects: allObjectsResult,
     platformInfo,
   };
