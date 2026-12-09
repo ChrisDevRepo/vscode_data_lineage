@@ -314,7 +314,7 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
 function buildFollowUpPrompt(analysisMode: 'bb' | 'ct'): string {
   return [
     '# Follow-Up Protocol',
-    'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels. Re-derive any node fact you need with `lineage_get_object_detail` or `lineage_search_ddl` before quoting it. You can walk the loaded graph or refine the visualization without starting over.',
+    'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels and recalls what the run found per object. Quote a node fact from those findings; re-derive it with `lineage_get_object_detail` or `lineage_search_ddl` only when they do not state it, mark it stale or the user disputes it. You can walk the loaded graph or refine the visualization without starting over.',
     '',
     'Adjust the existing graph (default):',
     '- Re-label or regroup sections: call `lineage_present_result` with the changed sections; a rename lists the old label in `remove_sections` and sends the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
