@@ -17,21 +17,16 @@ alongside the registry files. The chat theme lives in `src/index.css`.
 The vendored files, all written by the CLI unless named under "Owned and removed files":
 
 - `components/assistant-ui/elements/collapsible-root.tsx`
-- `components/assistant-ui/elements/file.tsx`
 - `components/assistant-ui/elements/follow-up-suggestions.aui.tsx`
-- `components/assistant-ui/elements/image.tsx`
 - `components/assistant-ui/elements/markdown-text.tsx`
-- `components/assistant-ui/elements/media-player.tsx`
 - `components/assistant-ui/elements/model-selector.aui.tsx`
 - `components/assistant-ui/elements/model-selector.tsx`
 - `components/assistant-ui/elements/reasoning.aui.tsx`
 - `components/assistant-ui/elements/reasoning.tsx`
-- `components/assistant-ui/elements/surfaces.tsx`
 - `components/assistant-ui/elements/thread.aui.tsx`
 - `components/assistant-ui/elements/tool-fallback.aui.tsx`
 - `components/assistant-ui/elements/tool-group.aui.tsx`
 - `components/assistant-ui/elements/tooltip-icon-button.tsx`
-- `components/assistant-ui/utils/href.ts`
 - `components/assistant-ui/utils/model-selection.ts`
 - `components/assistant-ui/utils/useIsomorphicLayoutEffect.ts`
 - `components/ui/button.tsx`
@@ -54,7 +49,7 @@ The app has one markdown and KaTeX rendering path (`src/components/markdown/rend
   - `ThreadFollowupSuggestions` returns `null` when `state.followups` is empty and otherwise shows the row while `!s.thread.isRunning`.
 - **Not vendored:** the `syntax-highlighter` item and `hooks/use-copy-to-clipboard.ts`. The first is not imported by anything else; the second was imported only by the registry's markdown-text. Both are deleted after the pull.
 - **Moved:** the CLI writes the `utils` item (`lib/utils.ts`, which re-exports `cn` from the `cn` package) to `src/lib/utils.ts`, because the item carries `target: "lib/utils.ts"`. It is moved to `vendor/lib/utils.ts`, where the `@/lib/utils` import resolves.
-- **Thread adaptation:** `thread.aui.tsx` omits attachment controls because the runtime sends text only. The attachment components, state, preview hook and avatar are unused and removed.
+- **Thread adaptation:** `thread.aui.tsx` omits attachment controls and vendored file and image parts because the runtime sends text only. Remove the attachment components, state, preview hook and avatar, plus the unused `elements/{file,image,media-player,surfaces}.tsx` and `utils/href.ts` under `components/assistant-ui/`.
 - **Not installed:** `tw-shimmer`. The items declare `@import "tw-shimmer"`, a CSS-only package whose effect hard-codes colours; the chat theme in `src/index.css` leaves it out, so the library's `shimmer` class is a no-op.
 
 ## Re-pull

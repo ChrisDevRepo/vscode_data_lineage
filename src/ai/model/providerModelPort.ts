@@ -62,16 +62,13 @@ export interface ChatTool {
   };
 }
 
-/**
- * What a model returns: a message, or a structured output's `raw` message with its parse
- * (`null` when the parse failed).
- */
-type ProviderReply = BaseMessage | { readonly raw: BaseMessage; readonly parsed?: unknown };
+/** A provider message, optionally wrapped by the structured-output runnable. */
+type ProviderReply = BaseMessage | { readonly raw: BaseMessage };
 
 /**
  * How a chat model returns a structured result (LangChain's `withStructuredOutput` options):
  * `functionCalling`, one call of the structured-output tool, or `jsonSchema`, JSON text in the
- * output format the request sets, which the pipeline parses.
+ * output format the request sets.
  */
 type StructuredOutputOptions = Pick<StructuredOutputMethodOptions, 'method' | 'strict'>;
 
@@ -162,11 +159,8 @@ export interface ProviderChat {
   ): ProviderRequest;
   /** Throws the {@link ModelPortError} of a chunk that ends generation as a provider failure. */
   check?(chunk: AIMessageChunk): void;
-  /**
-   * Throws the {@link ModelPortError} of a reply, joined from its chunks, that the provider did not
-   * complete.
-   */
-  finish?(message: AIMessageChunk): void;
+  /** Validates the protocol's terminal status after a streamed reply's chunks have joined. */
+  finishStream?(message: AIMessageChunk): void;
 }
 
 /**
@@ -316,7 +310,7 @@ export class ProviderModelPort implements ModelPort {
     // A `jsonSchema` lane answers in reply text: its format description and rejections name no
     // tool call.
     const jsonReply = this.chat.structuredOutput?.method === 'jsonSchema';
-    const { toolCalls, parsed: textParse } = await this.collectGeneration(
+    const { toolCalls, message } = await this.collectGeneration(
       input.messages,
       input.system,
       [],
@@ -326,29 +320,30 @@ export class ProviderModelPort implements ModelPort {
       input.phase,
       { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.instructionContext?.schemaId },
     );
-    // A `jsonSchema` result is the pipeline's parse of the reply text, none when the text is no
-    // JSON; a `functionCalling` result is each structured-output call's input.
-    const payloads = jsonReply
-      ? (textParse === null || textParse === undefined ? [] : [textParse])
-      : toolCalls.filter((call) => call.name === STRUCTURED_OUTPUT_TOOL).map((call) => call.args);
-    const decoded = payloads.length === 1
-      ? this.decodeStringifiedArguments(STRUCTURED_OUTPUT_TOOL, payloads[0], outputSchema)
-      : undefined;
+    const hasExtraCalls = jsonReply
+      ? toolCalls.length > 0 || message.response_metadata.normalized_finish_reason === 'tool_call'
+      : toolCalls.length > 1;
+    if (hasExtraCalls) {
+      throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: jsonReply ? undefined : 'multiple' });
+    }
+    const [call] = toolCalls;
+    // The full reply must be JSON; LangChain's output parser also accepts Markdown fences.
+    const payload = jsonReply ? parseJson(message.text)
+      : call?.name === STRUCTURED_OUTPUT_TOOL ? call.args : undefined;
+    if (payload === undefined) {
+      throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: jsonReply ? 'no_json' : 'missing' });
+    }
+    const decoded = jsonReply && !isRecord(payload) ? payload
+      : this.decodeStringifiedArguments(STRUCTURED_OUTPUT_TOOL, payload, outputSchema);
     const notation = toolCallNotationFault(decoded);
     if (notation) {
       throw new StructuredOutputError(makeRejection({ code: REJECTION_CODES.invalidStructuredOutput, faults: notation.faults, hintGroup: 'each' }), REJECTION_CODES.invalidStructuredOutput);
     }
-    const parsed = payloads.length === 1 ? input.schema.safeParse(decoded) : undefined;
-    if (parsed?.success) return parsed.data;
-    const emptyRequiredPayload = payloads.length === 1
-      && isRecord(payloads[0]) && Object.keys(payloads[0]).length === 0;
-    if (emptyRequiredPayload) {
+    const parsed = input.schema.safeParse(decoded);
+    if (parsed.success) return parsed.data;
+    if (isRecord(payload) && Object.keys(payload).length === 0) {
       throw structuredError({ code: REJECTION_CODES.emptyStructuredOutput, variant: jsonReply ? 'json' : 'call' });
     }
-    if (payloads.length > 1) {
-      throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: 'multiple' });
-    }
-    if (!parsed) throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: jsonReply ? 'no_json' : 'missing' });
     throw new StructuredOutputError(rejectionFromZodError(parsed.error, { code: REJECTION_CODES.invalidStructuredOutput, input: decoded, schema: input.schema }), REJECTION_CODES.invalidStructuredOutput);
   }
 
@@ -407,8 +402,6 @@ export class ProviderModelPort implements ModelPort {
     usage?: TokenUsage;
     /** The request's window fit as the `[AI] usage` line states it. */
     fitFields: string;
-    /** A structured output's parse; `null` when the parse failed, absent for a plain reply. */
-    parsed?: unknown;
   }> {
     const wireLog = this.options.wireLog;
     const generation = this.modelCalls;
@@ -447,8 +440,8 @@ export class ProviderModelPort implements ModelPort {
     };
     const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens || 'n/a'}`
       + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
-    // Whether this request sent strict: only such a request is resent without it.
     let carriedStrict = false;
+    let received = false;
     try {
       const requiresTool = choice === 'required' || typeof choice === 'object';
       if (typeof choice === 'object' && !tools.some((tool) => tool.function.name === choice.toolName)) {
@@ -465,10 +458,9 @@ export class ProviderModelPort implements ModelPort {
       );
       const configured: StructuredOutputOptions = this.chat.structuredOutput ?? { method: 'functionCalling' };
       const structuredOutput: StructuredOutputOptions = strict ? configured : { method: configured.method };
-      carriedStrict = request.options?.strict === true || structuredOutput.strict === true;
-      // The tool choice goes with every request that offers a tool; a `jsonSchema` result offers
-      // none.
       const offersTool = structured ? structuredOutput.method === 'functionCalling' : tools.length > 0;
+      carriedStrict = (offersTool && request.options?.strict === true)
+        || (structured !== undefined && structuredOutput.strict === true);
       const model = structured
         ? request.model.withStructuredOutput(
           this.chat.structuredSchema === 'function'
@@ -489,12 +481,9 @@ export class ProviderModelPort implements ModelPort {
       const reply = onTextDelta
         ? await model.stream(request.messages, callOptions)
         : [await model.invoke(request.messages, callOptions)];
-      let received = false;
-      let parsed: unknown;
       let completeCalls: ReturnType<typeof readReply>['calls'];
       for await (const value of reply) {
         if (signal?.aborted) throw cancelledError();
-        if ('raw' in value) parsed = value.parsed;
         const { chunk, calls } = readReply(value);
         completeCalls = calls ?? completeCalls;
         received = true;
@@ -508,7 +497,7 @@ export class ProviderModelPort implements ModelPort {
       }
       if (signal?.aborted) throw cancelledError();
       if (!received) throw new ModelPortError('unsupported_response', NO_EVENT_STREAM);
-      this.chat.finish?.(message);
+      if (completeCalls === undefined) this.chat.finishStream?.(message);
       message.response_metadata = { ...message.response_metadata, [ENTRY_KEY]: this.identity.id };
       // Streamed chunks keep the provider's call order and every call. LangChain files a call apart
       // from `tool_calls` when its text cannot be completed to JSON, and completes a cut text into
@@ -551,13 +540,16 @@ export class ProviderModelPort implements ModelPort {
         ...(usage ? { usage } : {}),
         ...(truncated ? { inputTruncated: true } : {}),
       });
-      return { message, toolCalls, finishReason, usage, fitFields, parsed };
+      return { message, toolCalls, finishReason, usage, fitFields };
     } catch (error) {
       const failure = toPortError(error, signal);
       const cancelled = signal?.aborted || isPortCancellation(failure);
-      // The one exception to "no resend": a strict request the provider refused with 400 goes once
-      // more without strict; the Zod parse of the reply is unchanged.
-      const refused = strict && carriedStrict && isRecord(failure.cause) && failure.cause.status === 400;
+      // The strict fallback answers an explicit schema refusal before any reply part arrives.
+      const cause = failure.cause;
+      const providerCode = providerCodeOf(failure);
+      const refused = !cancelled && !received && strict && carriedStrict && isRecord(cause)
+        && cause.status === 400
+        && (providerCode === 'invalid_json_schema' || providerCode === 'invalid_function_parameters');
       if (!cancelled && !refused) {
         this.options.logger?.error(providerErrorLine(this.identity.vendor, failure, this.identity.id), undefined);
         const finish = message.response_metadata.finish_reason;
@@ -576,7 +568,7 @@ export class ProviderModelPort implements ModelPort {
       if (refused) {
         this.options.logger?.debug(
           `strict-fallback lane=${this.chat.wire?.lane ?? 'n/a'} vendor=${this.identity.vendor} phase=${phase ?? 'unknown'}`
-          + ` schema=${structured?.schemaId ?? 'tools'} status=400 provider_code=${providerCodeOf(failure)}`,
+          + ` schema=${structured?.schemaId ?? 'tools'} status=400 provider_code=${providerCodeForLog(failure)}`,
         );
         return this.collectGeneration(history, system, tools, choice, signal, onTextDelta, phase, structured, false);
       }
@@ -803,14 +795,15 @@ export function toPortError(error: unknown, signal: AbortSignal | undefined, cod
   return new ModelPortError(named, sanitizeProviderError(text) || `Language model request failed (${named}).`, error);
 }
 
-/**
- * The provider's own error code of a failure as an identifier (`code`, else `errorCode`, else
- * `type`); `n/a` when it has none.
- */
-function providerCodeOf(failure: ModelPortError): string {
+/** The provider's error code, or its category if it supplied no code. */
+function providerCodeOf(failure: ModelPortError): string | undefined {
   const cause = isRecord(failure.cause) ? failure.cause : {};
-  const code = [cause.code, cause.errorCode, cause.type].find((value) => typeof value === 'string' && value !== '');
-  return typeof code === 'string' ? safeIdentifier(code, { replacement: '_', maxLength: 64, fallback: 'unknown' }) : 'n/a';
+  return [cause.code, cause.errorCode, cause.type].find((value): value is string => typeof value === 'string' && value !== '');
+}
+
+function providerCodeForLog(failure: ModelPortError): string {
+  const code = providerCodeOf(failure);
+  return code === undefined ? 'n/a' : safeIdentifier(code, { replacement: '_', maxLength: 64, fallback: 'unknown' });
 }
 
 /**
@@ -822,6 +815,6 @@ export function providerErrorLine(provider: string, failure: ModelPortError, ent
   const cause = isRecord(failure.cause) ? failure.cause : {};
   return `provider-error provider=${provider}${entry === undefined ? '' : ` entry=${safeIdentifier(entry, { replacement: '_', maxLength: 128, fallback: 'unknown' })}`}`
     + ` status=${typeof cause.status === 'number' ? cause.status : 'n/a'} port_code=${failure.code}`
-    + ` provider_code=${providerCodeOf(failure)}`
+    + ` provider_code=${providerCodeForLog(failure)}`
     + ` message=${JSON.stringify(sanitizeProviderError(failure.message))}`;
 }

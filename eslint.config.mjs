@@ -1,19 +1,37 @@
 import tsdoc from 'eslint-plugin-tsdoc';
 import tseslint from 'typescript-eslint';
 
-/** Host APIs core never imports, `import type` included. */
-const HOST_API_PATHS = [{ name: 'vscode', message: 'Core takes plain values, callbacks or a port; only the host files import vscode.' }];
-const HOST_SDK_PATTERNS = [{ group: ['@microsoft/vscode-azext-*'], message: 'Host specifics live in the host files behind a port.' }];
-/** The host adapter folder: only the bootstrap picks it. */
-const HOST_DIR_PATTERNS = [{ group: ['**/host-vscode', '**/host-vscode/**'], message: 'Only the bootstrap (src/index.tsx) picks the host adapter; core reaches it through a port.' }];
-const HOST_API_PATTERNS = [...HOST_SDK_PATTERNS, ...HOST_DIR_PATTERNS];
-/** Forms `no-restricted-imports` cannot see: dynamic import, require, import-equals, inline type import. */
-const HOST_API_SYNTAX = [
-  'ImportExpression[source.value="vscode"]',
-  'CallExpression[callee.name="require"][arguments.0.value="vscode"]',
-  'TSExternalModuleReference[expression.value="vscode"]',
-  'TSImportType[argument.literal.value="vscode"]',
-].map((selector) => ({ selector, message: 'Core never loads vscode; only the host files do.' }));
+// The same patterns serve no-restricted-imports and ESLint's regex attribute selectors.
+const HOST_APIS = [
+  { regex: '^vscode$', message: 'Core takes plain values, callbacks or a port; only host files import vscode.' },
+  { regex: String.raw`^@microsoft\u002Fvscode-azext-`, message: 'Host specifics live in the host files behind a port.' },
+];
+const HOST_ADAPTER = {
+  regex: String.raw`(?:^|\u002F)host-vscode(?:\u002F|$)`,
+  message: 'Only the webview bootstrap picks the host adapter; core reaches it through a port.',
+};
+const WEBVIEW_COMPONENTS = {
+  regex: String.raw`(?:^|\u002F)components(?:\u002F|$)`,
+  message: 'The engine stays independent of the webview; move the shared type or helper out of src/components.',
+};
+
+function restrictImports(patterns) {
+  return {
+    'no-restricted-imports': ['error', { patterns }],
+    'no-restricted-syntax': ['error', ...patterns.map(({ regex, message }) => {
+      const match = `/${regex}/i`;
+      const selector = [
+        `ImportExpression[source.value=${match}]`,
+        `CallExpression[callee.name="require"][arguments.0.value=${match}]`,
+        `TSImportType[source.value=${match}]`,
+        `ImportExpression[source.expressions.length=0][source.quasis.0.value.cooked=${match}]`,
+        `CallExpression[callee.name="require"][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=${match}]`,
+      ].join(', ');
+      return { selector, message };
+    })],
+  };
+}
+
 /** The host adapter folder: the one place that may import host APIs. */
 const HOST_FILES = ['src/host-vscode/**'];
 
@@ -61,31 +79,16 @@ export default tseslint.config(
     // Core zone: every `src` file that is not a host file.
     files: ['src/**/*.{ts,tsx}'],
     ignores: [...HOST_FILES, BOOTSTRAP_FILE],
-    rules: {
-      'no-restricted-imports': ['error', { paths: HOST_API_PATHS, patterns: HOST_API_PATTERNS }],
-      'no-restricted-syntax': ['error', ...HOST_API_SYNTAX],
-    },
+    rules: restrictImports([...HOST_APIS, HOST_ADAPTER]),
   },
   {
     // Bootstrap: core except that it may import the host adapter folder.
     files: [BOOTSTRAP_FILE],
-    rules: {
-      'no-restricted-imports': ['error', { paths: HOST_API_PATHS, patterns: HOST_SDK_PATTERNS }],
-      'no-restricted-syntax': ['error', ...HOST_API_SYNTAX],
-    },
+    rules: restrictImports(HOST_APIS),
   },
   {
     // Engine zone: core, and independent of the webview layer.
     files: ['src/engine/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: HOST_API_PATHS,
-          patterns: [...HOST_API_PATTERNS, { group: ['**/components', '**/components/**'], message: 'The engine stays independent of the webview layer; move the shared type or helper out of src/components.' }],
-        },
-      ],
-      'no-restricted-syntax': ['error', ...HOST_API_SYNTAX],
-    },
+    rules: restrictImports([...HOST_APIS, HOST_ADAPTER, WEBVIEW_COMPONENTS]),
   },
 );

@@ -69,7 +69,6 @@ export function createDetailHandlers(
     panel: DetailPanel,
     { schema, objectName, mode, columns }: Extract<DetailPanelToExtensionMsg, { type: 'table-stats-request' }>,
   ): Promise<void> {
-    const cols = columns ?? [];
     const model = getSession().model;
     const logger = Logger.create(channel, 'Stats');
     const objectRef = { schema, objectName };
@@ -102,7 +101,7 @@ export function createDetailHandlers(
     };
     const t0 = Date.now();
 
-    logger.debug(`Profiling started (mode=${mode}, columns=${cols.length})`);
+    logger.debug(`Profiling started (mode=${mode}, columns=${columns.length})`);
     logger.debug(`Profiling target: ${schema}.${objectName}`);
     let session: Awaited<ReturnType<typeof db.connect>>;
     try {
@@ -113,7 +112,7 @@ export function createDetailHandlers(
       }
       const stats = await profileTable(
         session,
-        { schema, objectName, objectType, columns: cols, mode },
+        { schema, objectName, objectType, columns, mode },
         limits,
         channel,
       );

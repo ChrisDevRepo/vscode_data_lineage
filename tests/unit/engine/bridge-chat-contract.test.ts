@@ -25,10 +25,19 @@ describe('chat frames from the webview', () => {
     expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(true);
   });
 
+  it('accepts long text in a prompt and a gate refinement', () => {
+    const text = 'x'.repeat(50_001);
+    for (const msg of [
+      { type: 'chat.send', text },
+      { type: 'chat.gate', turnId: 's:r', gateId: 'g', decision: 'refine', text },
+    ]) {
+      expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(true);
+    }
+  });
+
   it.each<[string, unknown]>([
     ['an unknown chat type', { type: 'chat.delete' }],
     ['an empty prompt', { type: 'chat.send', text: '' }],
-    ['an oversized prompt', { type: 'chat.send', text: 'x'.repeat(50_001) }],
     ['a follow-up without an offer id', { type: 'chat.followup' }],
     ['a gate without gateId', { type: 'chat.gate', turnId: 't', decision: 'approve' }],
     ['a gate with an unknown decision', { type: 'chat.gate', turnId: 't', gateId: 'g', decision: 'hold' }],

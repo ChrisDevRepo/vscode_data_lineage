@@ -6,7 +6,7 @@
  * agent is injected; the retry is the SDK's and no request timeout is set (see `createChatModel`).
  * The key reaches only the client's `Authorization` header.
  */
-import { AIMessage, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage, type AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import { ChatOpenAI } from '@langchain/openai';
 import { thinkingLevel, type OpenAiModelEntry } from './modelEntries';
 import {
@@ -14,13 +14,13 @@ import {
   ProviderModelPort,
   toPortError,
   NO_EVENT_STREAM,
-  type ChatTool,
   type ProviderChat,
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
 import { ModelPortError } from '../model/modelPort';
 import { isRecord } from '../../utils/isRecord';
 import { parseJson } from '../support/inputNormalization';
+import { sanitizeProviderError } from '../support/text';
 
 /** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
 function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
@@ -166,47 +166,33 @@ function projectMessages(
     : { messages: projected };
 }
 
-/**
- * Whether a chunk's metadata ends the generation on the provider's content filter (Chat Completions
- * `finish_reason`, Responses `incomplete_details.reason`).
- */
-function isContentFilter(metadata: Record<string, unknown> | undefined): boolean {
-  const incomplete = metadata?.incomplete_details;
-  return metadata?.finish_reason === 'content_filter'
-    || (isRecord(incomplete) && incomplete.reason === 'content_filter');
-}
-
-/**
- * Ends the turn on a chunk whose metadata names a provider failure or a vendor safety refusal
- * (`blockedFinish`, a `finish_reason` besides `content_filter` that also ends it, or `refused`, a
- * Responses refusal, which LangChain files as `additional_kwargs.refusal` under a completed
- * status); resending the flagged text only repeats it.
- */
-export function checkFinish(metadata: Record<string, unknown> | undefined, blockedFinish?: string, refused = false): void {
-  // A choice that finished with `error` is the provider's failure, whatever it streamed before.
-  if (metadata?.finish_reason === 'error') {
+/** Stops on a provider failure or refusal, using the refusal text when the model supplies it. */
+export function checkFinish(message: AIMessageChunk): void {
+  const {
+    finish_reason: finish, normalized_finish_reason: normalized, incomplete_details: incomplete, status,
+  } = message.response_metadata;
+  if (finish === 'error' || normalized === 'error') {
     throw new ModelPortError('provider_error', 'Provider ended the generation with finish_reason error.');
   }
-  if (refused || isContentFilter(metadata) || (blockedFinish !== undefined && metadata?.finish_reason === blockedFinish)) {
-    throw new ModelPortError('blocked', 'Model declined to respond.');
+  const { refusal } = message.additional_kwargs;
+  if (typeof refusal === 'string' || finish === 'refusal' || finish === 'content_filter'
+    || normalized === 'refusal' || normalized === 'content_filter'
+    || (isRecord(incomplete) && incomplete.reason === 'content_filter')) {
+    const reason = typeof refusal === 'string' ? refusal
+      : message.contentBlocks.find(block => block.type === 'refusal')?.refusal;
+    throw new ModelPortError('blocked', sanitizeProviderError(reason || 'Model declined to respond.'));
+  }
+  if (status !== undefined && status !== 'completed' && !(status === 'incomplete' && normalized === 'length')) {
+    throw new ModelPortError('provider_error', 'The Responses reply did not complete successfully.');
   }
 }
 
-type WireToolChoice = NonNullable<Parameters<ChatOpenAI['bindTools']>[1]>['tool_choice'];
-
-/**
- * Maps a non-suppressed tool choice to its wire form. A forced choice (`'any'` or a tool name)
- * reaches this only for an entry with `forcedToolChoice`. Chat Completions takes `'any'` as
- * `required`; the Responses client drops string `'any'`, so a required call goes there as
- * `allowed_tools` with mode `required`.
- */
-function wireToolChoice(choice: string | undefined, tools: readonly ChatTool[], apiType: OpenAiModelEntry['apiType']): WireToolChoice {
-  if (choice !== 'any' || apiType === 'chat-completions') return choice;
-  return {
-    type: 'allowed_tools',
-    mode: 'required',
-    tools: tools.map((tool) => ({ type: 'function', name: tool.function.name })),
-  } as unknown as WireToolChoice;
+/** Responses streams publish their status with the terminal event, after the last output item. */
+export function checkResponsesStream(message: AIMessageChunk): void {
+  const { status } = message.response_metadata;
+  if (status !== 'completed' && status !== 'incomplete') {
+    throw new ModelPortError('provider_error', 'The Responses stream ended without a terminal event.');
+  }
 }
 
 /**
@@ -227,7 +213,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
     // The description is served once, as the function description; the parameters are the
     // schema alone.
     structuredSchema: 'function',
-    request(messages, tools, toolChoice, { streamed, forced }) {
+    request(messages, _tools, toolChoice, { streamed, forced }) {
       const request = projectMessages(messages, entry);
       return {
         model: streamed ? models.streamed : models.plain,
@@ -235,14 +221,15 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
         // A generic endpoint has no forced form every compatible server accepts, so a forced
         // request goes as `auto` and graph feedback handles a turn without a call, unless the entry
         // sets `forcedToolChoice`.
-        toolChoice: forced && !entry.forcedToolChoice ? 'auto' : wireToolChoice(toolChoice, tools, entry.apiType),
+        toolChoice: forced && !entry.forcedToolChoice ? 'auto' : toolChoice,
         options: {
           ...(verbosity ? { verbosity } : {}),
           ...(request.previousResponseId ? { previous_response_id: request.previousResponseId } : {}),
         },
       };
     },
-    check: (chunk) => checkFinish(chunk.response_metadata),
+    check: checkFinish,
+    finishStream: entry.apiType === 'responses' ? checkResponsesStream : undefined,
   };
 }
 

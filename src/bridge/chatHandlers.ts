@@ -184,11 +184,22 @@ export class ChatController {
   public async receive(msg: ChatToExtensionMsg): Promise<void> {
     const { logger } = this.deps;
     switch (msg.type) {
-      case 'chat.ready':
+      case 'chat.ready': {
+        const view = this.view;
+        this.ready = false;
+        // A recreated view has no active transcript or approval card. Settle that turn before
+        // exposing the composer again, while keeping the completed discovery exchanges.
+        const stopping = this.stopTurn();
+        if (stopping) {
+          await stopping;
+          if (this.view !== view) return;
+          this.deps.getSession().cancelPendingExploration();
+        }
         this.ready = true;
         this.post({ type: 'chat.history', messages: this.deps.getSession().getDiscoveryTranscript() });
         this.post(this.stateMsg());
         return;
+      }
       case 'chat.send':
         if (!this.ready) {
           logger.debug('[Chat] send rejected — the view has not sent ready');
@@ -264,15 +275,16 @@ export class ChatController {
       .catch((error: unknown) => this.deps.logger.error('Chat gate decision', error));
   }
 
-  /**
-   * Aborts a running turn, waits for it to end, then starts a fresh session (memory, state machine,
-   * gate, results, transcript).
-   */
+  private stopTurn(): Promise<void> | undefined {
+    const turn = this.turn;
+    turn?.abort.abort();
+    return turn?.done;
+  }
+
+  /** Ends the turn before starting a fresh chat session. */
   private async resetSession(): Promise<void> {
-    if (this.turn) {
-      this.turn.abort.abort();
-      await this.turn.done;
-    }
+    const stopping = this.stopTurn();
+    if (stopping) await stopping;
     this.deps.getSession().beginChatSession();
   }
 
@@ -404,7 +416,7 @@ export class ChatController {
   }
 
   private post(msg: ChatToWebviewMsg): void {
-    this.view?.post(msg);
+    if (this.ready) this.view?.post(msg);
   }
 
   /**

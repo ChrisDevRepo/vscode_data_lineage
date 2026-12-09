@@ -4,6 +4,7 @@ import { StartScreen } from './StartScreen';
 import { CreateFlow } from './CreateFlow';
 import { VisualizingScreen, type LoadingPhase } from './VisualizingScreen';
 import { GraphCanvas } from './GraphCanvas';
+import { ChatDock } from './ChatDock';
 import { NodeContextMenu, SchemaContextMenu } from './NodeContextMenu';
 import { useExpandedSchemaView, type ExpandedSchemaViewState } from '../hooks/useExpandedSchemaView';
 import { useGraphology } from '../hooks/useGraphology';
@@ -1604,7 +1605,7 @@ export function App() {
     </div>
   ) : null;
 
-  return (
+  const graphCanvas = (
     <ReactFlowProvider key={canvasResetKey}>
       <GraphCanvas
         renderLimitNotice={renderLimitNotice}
@@ -1727,6 +1728,13 @@ export function App() {
         }}
       />
 
+    </ReactFlowProvider>
+  );
+
+  return (
+    <>
+      <ChatDock>{graphCanvas}</ChatDock>
+
       {contextMenu?.kind === 'object' && (
         <NodeContextMenu
           x={contextMenu.x}
@@ -1770,6 +1778,6 @@ export function App() {
           onCollapse={handleCollapseExpandedSchemaViewSchema}
         />
       )}
-    </ReactFlowProvider>
+    </>
   );
 }

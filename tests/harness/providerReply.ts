@@ -49,7 +49,6 @@ export function plainBody(frames: readonly (Frame | '[DONE]')[]): Frame {
 }
 
 /**
- * @internal test seam: a provider stub reads it to answer a request the way it asked for.
  * Whether the request an endpoint stub received asked for a stream.
  */
 export function asksStream(init: { body?: unknown } | undefined): boolean {

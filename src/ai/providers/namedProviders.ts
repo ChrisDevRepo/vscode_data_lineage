@@ -12,7 +12,7 @@
  * default; it never retries a 4xx other than 408/429). Only text the user reads as it arrives
  * streams; a tool call is one plain request, so the retry covers a connection reset or a 5xx there
  * (a stream that has started is never retried). A structured call is plain too, except on the
- * Responses lanes (`streamsStructured`). Sign in with ChatGPT requires a stream, so that entry
+ * Responses lanes. Sign in with ChatGPT requires a stream, so that entry
  * streams every call.
  */
 import type { Logger } from '../../utils/log';
@@ -32,7 +32,9 @@ import {
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
 import { effortLevels, isChatGptSignIn, type NamedModelEntry, type NamedProviderId } from './modelEntries';
-import { checkFinish, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState } from './openAiTransport';
+import {
+  checkFinish, checkResponsesStream, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState,
+} from './openAiTransport';
 
 /**
  * What an entry authenticates with: a key, or a token the host obtains and renews (asked per
@@ -74,11 +76,10 @@ export interface NamedProvider {
   /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
   /**
-   * Whether a structured call streams. The OpenAI SDK parses the JSON text of a plain Responses
-   * reply and throws on a malformed text, which the port reads as a structured-output rejection
-   * only from a stream.
+   * Responses requires a terminal status on streams. Structured replies stream because the SDK
+   * parses plain JSON replies itself and throws before the port can reject malformed text.
    */
-  readonly streamsStructured: boolean;
+  readonly responses?: true;
   /**
    * Whether the provider accepts a forced tool call (`any` or a named tool). Anthropic refuses it
    * (400 on its current models, thinking or not): a forced call goes as `auto`.
@@ -292,7 +293,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
-    streamsStructured: true,
+    responses: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
   },
   openai: {
@@ -301,7 +302,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
-    streamsStructured: true,
+    responses: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
     listModels: logged('openai', listOpenAi),
   },
@@ -321,7 +322,6 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     }),
     forcedToolChoice: false,
     message: asNativeToolError,
-    streamsStructured: false,
     // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
     // caches the request up to its last cacheable block, so the static system and tools prefix is
     // read from the cache.
@@ -356,22 +356,14 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
     request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced, strict }) => ({
-      model: streamed || (structured && provider.streamsStructured) ? models.streamed : models.plain,
+      model: streamed || (structured && provider.responses) ? models.streamed : models.plain,
       messages: ownProviderState(messages, entry.id).map(chatgpt ? asDeveloperMessage : provider.message ?? ((message) => message)),
       options: strict ? provider.callOptions : lenientOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),
-    check: (chunk) => checkFinish(chunk.response_metadata, 'refusal', Boolean(chunk.additional_kwargs.refusal)),
-    finish: chatgpt
-      ? (message) => {
-        // Only `response.completed` ends a ChatGPT response; a failed, incomplete or cut stream
-        // fails.
-        if (message.response_metadata.status !== 'completed') {
-          throw new ModelPortError('provider_error', 'The ChatGPT response ended without response.completed.');
-        }
-      }
-      : undefined,
+    check: checkFinish,
+    finishStream: provider.responses ? checkResponsesStream : undefined,
   };
 }
 

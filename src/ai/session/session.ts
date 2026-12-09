@@ -279,7 +279,7 @@ export class AiSession {
    * Cleared in {@link resetExploration}.
    */
   public lastDiscoveryAnswer: string | null = null;
-  /** Count- and token-bounded canonical user/final-assistant discovery turns. */
+  /** Count-bounded canonical user/final-assistant discovery turns. */
   private discoveryTranscript: DiscoveryTranscriptTurn[] = [];
   /** Bounded accepted tool evidence, independent of provider-native transcript shapes. */
   private discoveryEvidence: RetainedDiscoveryEvidence[] = [];

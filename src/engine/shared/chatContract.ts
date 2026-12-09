@@ -5,9 +5,6 @@ import { z } from 'zod';
  * the graph webview). The frames join the two main-panel unions in `bridgeContract.ts`.
  */
 
-/** Upper bound, in characters, on one chat prompt or gate refinement text the webview may post. */
-const CHAT_TEXT_MAX_CHARS = 50_000;
-
 /** What the host's turn error and the composer notice both say when no `ai.models` entry exists. */
 export const NO_MODEL_MESSAGE = 'No model is configured. Run Data Lineage: Add AI Model, or use Add model in the chat.';
 
@@ -115,7 +112,7 @@ export const ChatToWebviewMsgSchemas = [ChatEventMsgSchema, ChatStateMsgSchema, 
 /** Webview→host chat frames, joined into `MainPanelToExtensionMsgSchema`; a refine decision
  * carries the change as `text`. */
 export const ChatToExtensionMsgSchemas = [
-  z.object({ type: z.literal('chat.send'), text: z.string().min(1).max(CHAT_TEXT_MAX_CHARS) }),
+  z.object({ type: z.literal('chat.send'), text: z.string().min(1) }),
   z.object({ type: z.literal('chat.followup'), offerId: ChatIdSchema }),
   z.object({ type: z.literal('chat.cancel'), turnId: ChatIdSchema }),
   z.object({
@@ -123,7 +120,7 @@ export const ChatToExtensionMsgSchemas = [
     turnId: ChatIdSchema,
     gateId: ChatIdSchema,
     decision: z.enum(['approve', 'refine', 'cancel']),
-    text: z.string().max(CHAT_TEXT_MAX_CHARS).optional(),
+    text: z.string().optional(),
   }).refine((msg) => msg.decision !== 'refine' || (msg.text ?? '').trim().length > 0, {
     path: ['text'],
     message: 'A refine decision needs the requested change as text.',

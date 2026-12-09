@@ -280,8 +280,8 @@ export default function ChatPane() {
   const runtime = useExternalStoreRuntime<ChatMessage>({
     messages: state.messages,
     isRunning: state.turnId !== undefined,
-    // The library's own disabled composer; the notice above tells the user why.
-    isDisabled: modelsMissing(state),
+    // A send needs the host's ready state and a model.
+    isDisabled: !state.ready || modelsMissing(state),
     convertMessage: toThreadMessage,
     onNew: async (message) => { actions.send(textOf(message)); },
     onCancel: async () => { actions.cancel(); },

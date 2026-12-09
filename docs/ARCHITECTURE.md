@@ -19,9 +19,9 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   storage under the entry id, never in settings, logs or the webview. Azure AI Foundry and
   Anthropic use keys. OpenAI also supports Sign in with ChatGPT and keeps its tokens in secret
   storage. VS Code owns Copilot sign-in.
-  Structured output goes through LangChain's `withStructuredOutput`: a synthetic tool, forced on
-  Azure and OpenAI and on an OpenAI-compatible entry only with `forcedToolChoice`; JSON-schema
-  output on Anthropic.
+  Structured output goes through LangChain's `withStructuredOutput`. Named Azure, OpenAI and
+  Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use
+  function calling. A generic entry can require the structured-output tool with `forcedToolChoice`.
 - AI code works on the loaded lineage model. It can read object and SQL
   definitions. It cannot connect to a database, run SQL, start an import, or
   start table statistics.
@@ -103,5 +103,5 @@ Sign-in methods, credential storage and connection settings are in
 - The extension has no telemetry and makes no other network calls. LangChain's
   `langsmith` dependency is replaced by an inert local stub and tracing flags
   are rejected.
-- AI trace logging and state dumps write to the workspace only when the user
-  starts them; see [`SECURITY.md`](../SECURITY.md).
+- AI trace logging writes to the workspace when enabled. State dumps open in an unsaved editor.
+  See [`SECURITY.md`](../SECURITY.md).
