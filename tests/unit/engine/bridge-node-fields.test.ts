@@ -8,7 +8,7 @@
  */
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { postToDetail } from '../../../src/bridge/host';
+import { postToDetail } from '../../../src/host-vscode/bridgeHost';
 import { ExtensionToDetailMsgSchema, type ExtensionToDetailMsg } from '../../../src/engine/shared/bridgeContract';
 import type { LineageNode } from '../../../src/engine/types';
 import { Logger } from '../../../src/utils/log';

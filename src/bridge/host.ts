@@ -1,45 +1,45 @@
-import * as vscode from 'vscode';
 import { z } from 'zod';
-import { Logger } from '../utils/log';
-import { notifyErrorOnce } from '../host-vscode/notices';
+import type { Logger, LogChannel } from '../utils/log';
 import type { SettingReader } from '../configCore';
-import type { KeyValueStore } from '../ports';
+import type { KeyValueStore, Notifier } from '../ports';
+import type { AiSession } from '../ai/session/session';
+import type { DmvQuery } from '../engine/connectionManager';
+import type { ConnectionErrorTarget, DbSession } from '../engine/db/dbSession';
+import type { extractSchemaPreview } from '../engine/dacpacExtractor';
+import type { LineageNode } from '../engine/types';
+import type { ProjectStore } from '../engine/projectStore';
 import {
   BRIDGE_PROTOCOL_VERSION,
-  ExtensionToWebviewMsgSchema,
-  type ExtensionToWebviewMsg,
-  ExtensionToDetailMsgSchema,
   type ExtensionToDetailMsg,
+  type ExtensionToWebviewMsg,
+  type StoredConnectionInfo,
 } from '../engine/shared/bridgeContract';
+import type { ChatController } from './chatHandlers';
 
 /**
- * Abstract extension-webview bridge. Decouples bridge logic from the concrete VS Code API so it can
- * be unit tested in pure Node.js.
+ * Abstract extension-webview bridge. Decouples bridge logic from the host's API so it can be unit
+ * tested in pure Node.js.
  */
 export interface BridgeHost {
   /** Sends a type-safe message from the extension host to the webview. */
-  postMessage(msg: ExtensionToWebviewMsg): Thenable<boolean>;
-  /** Executes a host command with optional arguments. */
-  executeCommand(command: string, ...args: any[]): Thenable<any>;
+  postMessage(msg: ExtensionToWebviewMsg): PromiseLike<boolean>;
   /** Opens a URL in the user's default external browser. */
-  openExternal(url: string): Thenable<boolean>;
+  openExternal(url: string): PromiseLike<boolean>;
   /** Asks the user for one file; resolves its URI string, or `undefined` when cancelled. */
-  showOpenDialog(options: { title: string; filters: Record<string, string[]> }): Thenable<string | undefined>;
+  showOpenDialog(options: { title: string; filters: Record<string, string[]> }): PromiseLike<string | undefined>;
   /** Asks where to save a file; resolves the chosen URI string, or `undefined` when cancelled. */
-  showSaveDialog(options: { defaultPath: string }): Thenable<string | undefined>;
+  showSaveDialog(options: { defaultPath: string }): PromiseLike<string | undefined>;
   /** Reads the contents of the file at a URI string. */
-  readFile(uri: string): Thenable<Uint8Array>;
+  readFile(uri: string): PromiseLike<Uint8Array>;
   /** Writes data to the file at a URI string. */
-  writeFile(uri: string, content: Uint8Array): Thenable<void>;
+  writeFile(uri: string, content: Uint8Array): PromiseLike<void>;
   /**
    * Runs `task` under a cancellable progress notification titled `title`; the signal aborts when
    * the user cancels.
    */
-  withProgress<R>(title: string, task: (signal: AbortSignal) => Thenable<R>): Thenable<R>;
+  withProgress<R>(title: string, task: (signal: AbortSignal) => PromiseLike<R>): PromiseLike<R>;
   /** Retrieves the extension's workspace configuration. */
   getConfiguration(): SettingReader;
-  /** Returns the base URI where the extension is installed. */
-  getExtensionUri(): vscode.Uri;
   /** Accesses the extension's global persistent state storage. */
   getGlobalState(): KeyValueStore;
 }
@@ -49,28 +49,30 @@ export interface WebviewPostTarget {
   readonly webview: { postMessage(message: unknown): PromiseLike<boolean> };
 }
 
+/** Raises the toast for a dropped frame, once per session and key. */
+export type DropNotice = (logger: Logger, operation: string, message: string, key: string) => void;
+
 /**
- * The single sanctioned host→webview send primitive. Raw `panel.webview.postMessage` bypasses the
- * contract; go through {@link postToWebview} / {@link postToDetail} (or
- * {@link BridgeHost.postMessage}, which delegates).
+ * The single sanctioned host→webview send primitive; a host's `postToWebview` / `postToDetail` pass
+ * the schema of their panel. Raw `panel.webview.postMessage` bypasses the contract.
  *
  * Validates `msg` against `schema` and **drops** a malformed frame (returns `false`): a send-side
- * bug that leaves the webview waiting for data that never arrives, so the drop is notified as well
- * as logged. A caller that already tells the user about its `false` result passes
- * `notifyDrop = false`, so one cause raises one notice.
+ * bug that leaves the webview waiting for data that never arrives, so the drop is logged and, with
+ * `onDrop`, notified. A caller that already tells the user about its `false` result passes no
+ * `onDrop`, so one cause raises one notice.
  *
  * Also stamps {@link BRIDGE_PROTOCOL_VERSION}, on the *parsed* payload: Zod strips unknown keys, so
  * stamping first would drop it, and adding it to the unions would be schema churn for every
  * handler.
  */
-function postValidated<S extends z.ZodTypeAny>(
+export function postValidated<S extends z.ZodTypeAny>(
   target: WebviewPostTarget,
   schema: S,
   msg: z.infer<S>,
   label: string,
   logger: Logger,
-  notifyDrop: boolean,
-): Thenable<boolean> {
+  onDrop?: DropNotice,
+): PromiseLike<boolean> {
   const parsed = schema.safeParse(msg);
   if (!parsed.success) {
     const type = (msg as { type?: string }).type ?? '?';
@@ -78,92 +80,18 @@ function postValidated<S extends z.ZodTypeAny>(
     // the reader to this line for the detail.
     const issues = parsed.error.issues.map(({ path, code }) => `${path.join('.') || '(root)'}:${code}`);
     const operation = `${label}(${type}) — dropped, failed validation issues=${issues.join(', ')}`;
-    if (!notifyDrop) {
+    if (!onDrop) {
       logger.error(operation, undefined);
       return Promise.resolve(false);
     }
     const message = `Data Lineage dropped an internal "${type}" message that failed validation — the view may be incomplete. See the Data Lineage output channel for detail.`;
-    notifyErrorOnce(logger, operation, message, undefined, undefined, `${label}(${type})`);
+    onDrop(logger, operation, message, `${label}(${type})`);
     return Promise.resolve(false);
   }
   return target.webview.postMessage({
     ...(parsed.data as Record<string, unknown>),
     protocolVersion: BRIDGE_PROTOCOL_VERSION,
   });
-}
-
-/**
- * Sends a validated message to the main lineage webview.
- *
- * @param notifyDrop - Show the error toast when a malformed frame is dropped (default); pass
- *   `false` when the caller's own notice already reaches the user, leaving only a log line.
- */
-export function postToWebview(
-  panel: WebviewPostTarget,
-  msg: ExtensionToWebviewMsg,
-  logger: Logger,
-  notifyDrop = true,
-): Thenable<boolean> {
-  return postValidated(
-    panel,
-    ExtensionToWebviewMsgSchema,
-    msg,
-    'postToWebview',
-    logger,
-    notifyDrop,
-  );
-}
-
-/**
- * The panel as the AI tools use it: reveal it, and send one validated preview. A dropped frame is
- * only a log line, so the AI host's failed-render notice is the one user-visible notice.
- */
-export function toResultPanel(panel: (WebviewPostTarget & { reveal(): void }) | undefined) {
-  return panel && {
-    reveal: () => panel.reveal(),
-    send: (message: ExtensionToWebviewMsg, logger: Logger) => postToWebview(panel, message, logger, false),
-  };
-}
-
-/**
- * Validated send to the **detail-panel** webview ({@link ExtensionToDetailMsgSchema}); same
- * contract as {@link postToWebview}.
- */
-export function postToDetail(
-  panel: vscode.WebviewPanel,
-  msg: ExtensionToDetailMsg,
-  logger: Logger,
-): Thenable<boolean> {
-  return postValidated(
-    panel,
-    ExtensionToDetailMsgSchema,
-    msg,
-    'postToDetail',
-    logger,
-    true,
-  );
-}
-
-/** Creates a concrete {@link BridgeHost} implementation tied to a specific WebviewPanel. */
-export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, outputChannel: vscode.LogOutputChannel): BridgeHost {
-  const bridgeLogger = Logger.create(outputChannel, 'Bridge');
-  return {
-    postMessage: (msg) => postToWebview(panel, msg, bridgeLogger),
-    executeCommand: (cmd, ...args) => vscode.commands.executeCommand(cmd, ...args),
-    openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
-    showOpenDialog: async ({ title, filters }) => (await vscode.window.showOpenDialog({ canSelectMany: false, title, filters }))?.[0]?.toString(),
-    showSaveDialog: async ({ defaultPath }) => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath) }))?.toString(),
-    readFile: (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
-    writeFile: (uri, content) => vscode.workspace.fs.writeFile(vscode.Uri.parse(uri), content),
-    withProgress: (title, task) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (_progress, token) => {
-      const abort = new AbortController();
-      token.onCancellationRequested(() => abort.abort());
-      return task(abort.signal);
-    }),
-    getConfiguration: () => vscode.workspace.getConfiguration('dataLineageViz'),
-    getExtensionUri: () => context.extensionUri,
-    getGlobalState: () => context.globalState,
-  };
 }
 
 /** Transforms a detailed ZodError into a concise, human-readable summary. */
@@ -189,4 +117,84 @@ export function logRejectedFrame(
   logger.error(`Rejected malformed ${surface} message — issues=${issues.join(', ')}`, undefined);
   const type = (rawMsg as { type?: unknown } | null | undefined)?.type;
   logger.debug(`Rejected ${surface} message type=${typeof type === 'string' ? type : '?'}`);
+}
+
+/** The detail panel as the handlers use it. */
+export interface DetailPanel {
+  setTitle(title: string): void;
+  reveal(): void;
+  dispose(): void;
+  /** Validated send; the host logs and notifies a dropped frame. */
+  post(msg: ExtensionToDetailMsg, logger: Logger): PromiseLike<boolean>;
+}
+
+/** A DACPAC file as the handlers see it: where it is, and its bytes. */
+export interface DacpacFile {
+  readonly path: string;
+  read(): PromiseLike<Uint8Array>;
+}
+
+/** A failed connect, or a driver error on an open session, with what the report needs. */
+interface ConnectionFailure {
+  readonly error: unknown;
+  readonly target: ConnectionErrorTarget;
+}
+
+/** The state one panel's handlers share; the composition root creates it with the handlers. */
+export interface HandlerState {
+  /** The one load the webview still waits for; starting another cancels it. */
+  current: { id?: string; cancel(): void } | undefined;
+  cachedDacpac: Awaited<ReturnType<typeof extractSchemaPreview>> | null;
+  lastConnectionInfo: StoredConnectionInfo | undefined;
+  detailPanel: DetailPanel | undefined;
+  /** The node the detail panel shows, or `null`. */
+  lastDetailNode: LineageNode | null;
+  readonly getSession: () => AiSession;
+}
+
+/** What the handlers need from their host; one adapter implements it per host. */
+export interface HandlerPorts {
+  readonly host: BridgeHost;
+  readonly channel: LogChannel;
+  readonly notifier: Notifier;
+  readonly store: { load(): ProjectStore; save(store: ProjectStore): Promise<void> };
+  /** Where the AI run records of saved views live. */
+  readonly runMemory: KeyValueStore;
+  /** Moves the project store of an older version into place. */
+  readonly migrate: () => Promise<void>;
+  /** Whether the panel opens on the demo model. */
+  readonly loadDemo: boolean;
+  readonly chat?: ChatController;
+  /** Live database access. */
+  readonly db: {
+    connect(info?: StoredConnectionInfo, signal?: AbortSignal, onConnecting?: (label: string) => void): Promise<DbSession | undefined>;
+    /** The failure behind `err`, or `undefined` when `err` is not a connection failure. */
+    failure(err: unknown, session?: DbSession): ConnectionFailure | undefined;
+    /** Reports the failure to the user and returns the text to show inline. */
+    report(
+      failure: ConnectionFailure,
+      logger: Logger,
+      hooks: { retry?: (patch?: Partial<StoredConnectionInfo>) => Promise<void> | void; grant?: string },
+    ): { message: string };
+    isTransient(err: unknown): boolean;
+    /** Loads the metadata queries again. */
+    loadQueries(): Promise<DmvQuery[]>;
+  };
+  /** DACPAC files: the open dialog, a project's file and the bundled demo. */
+  readonly dacpacs: {
+    pick(): Promise<DacpacFile | undefined>;
+    file(path: string): DacpacFile;
+    demo(): DacpacFile;
+    isNotFound(err: unknown): boolean;
+  };
+  /** Opens the detail panel; `onMessage` gets its raw frames, `onClosed` runs when it closes. */
+  openDetail(title: string, onMessage: (raw: unknown) => Promise<void>, onClosed: () => void): DetailPanel;
+  /** Shows the AI report markdown in the host's editor and preview. */
+  openReport(markdown: string): Promise<void>;
+  revealFile(uri: string): void;
+  openSettings(): void;
+  /** Reloads the panel. */
+  reload(): void;
+  /** Tells the host whether a model is loaded. */
+  setModelLoaded(loaded: boolean): void;
 }

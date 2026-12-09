@@ -2,7 +2,7 @@
  * Persisted AI-run checkpoints keyed by the bookmark that presented them. A bookmark saved from an
  * AI-authored view records the run that produced it, so a later turn can answer "what did this view
  * come from" without replaying the exploration. One record per saved view, and the view owns its
- * lifetime: `delete-view` and `delete-project` (`src/bridge/messageHandlers.ts`) clear their
+ * lifetime: `delete-view` and `delete-project` (`src/bridge/handlers/projects.ts`) clear their
  * records; a new route that removes a saved view must clear its record too.
  */
 import { createHash } from 'node:crypto';

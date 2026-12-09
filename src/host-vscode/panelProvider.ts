@@ -5,9 +5,10 @@ import { notifyErrorOnce } from './notices';
 import { getUri } from './getUri';
 import { getNonce } from '../utils/getNonce';
 import type { ProjectStore } from '../engine/projectStore';
-import { createBridgeHost, type BridgeHost } from '../bridge/host';
-import { logRejectedFrame, postToWebview } from '../bridge/host';
-import { createMessageHandlers, PROJECT_STORE_KEY, type ReportDocumentRef } from '../bridge/messageHandlers';
+import { createBridgeHost, postToWebview } from './bridgeHost';
+import { createMessageHandlers, type ReportDocumentRef } from './handlers';
+import { dispatch } from '../bridge/dispatch';
+import { PROJECT_STORE_KEY } from '../bridge/handlers/projects';
 import type { ChatController } from '../bridge/chatHandlers';
 import {
   MainPanelToExtensionMsgSchema,
@@ -89,7 +90,7 @@ export function openPanel(
   activePanel = panel;
   panel.webview.html = getWebviewHtml(panel.webview, context.extensionUri, loadDemo, chat !== undefined);
 
-  const host: BridgeHost = createBridgeHost(panel, context, outputChannel);
+  const host = createBridgeHost(panel, context, outputChannel);
 
   let detailPanel: vscode.WebviewPanel | undefined;
   /** Disposables scoped to this panel instance, released when the panel closes. */
@@ -134,26 +135,20 @@ export function openPanel(
     cleanup().catch(err => bridgeLogger.warn(`Cleanup failed — next session may reuse stale state: ${err}`));
   });
 
-  panel.webview.onDidReceiveMessage(async (rawMsg) => {
-    const parsed = MainPanelToExtensionMsgSchema.safeParse(rawMsg);
-    if (!parsed.success) {
-      logRejectedFrame(bridgeLogger, 'webview', rawMsg, parsed.error);
-      return;
-    }
-    const msg = parsed.data;
-    const handler = handlers[msg.type] as (m: MainPanelToExtensionMsg) => Promise<void> | void;
-    try {
-      await handler(msg);
-    } catch (err) {
-      notifyErrorOnce(
-        bridgeLogger,
-        `Handler '${msg.type}' threw unexpectedly`,
-        `Data Lineage: The requested action failed — ${OUTPUT_POINTER}.`,
-        err,
-        { messageType: msg.type },
-      );
-    }
-  }, undefined, panelDisposables);
+  panel.webview.onDidReceiveMessage((rawMsg) => dispatch(
+    MainPanelToExtensionMsgSchema,
+    'webview',
+    rawMsg,
+    bridgeLogger,
+    (msg) => (handlers[msg.type] as (m: MainPanelToExtensionMsg) => Promise<void> | void)(msg),
+    (err, msg) => notifyErrorOnce(
+      bridgeLogger,
+      `Handler '${msg.type}' threw unexpectedly`,
+      `Data Lineage: The requested action failed — ${OUTPUT_POINTER}.`,
+      err,
+      { messageType: msg.type },
+    ),
+  ), undefined, panelDisposables);
 }
 
 import { buildWebviewCsp } from '../utils/cspBuilder';
@@ -200,4 +195,4 @@ function getWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, loadD
 </html>`;
 }
 
-export { buildDebugDump } from '../bridge/messageHandlers';
+export { buildDebugDump } from './handlers';

@@ -4,8 +4,9 @@ import { getSession } from '../ai/session/session';
 import { registerCommands } from './commands';
 import { openPanel, getActivePanel, PROJECT_STORE_KEY, buildDebugDump } from './panelProvider';
 import { ChatController } from '../bridge/chatHandlers';
+import { chatgptSignIn } from './chatgptSignIn';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './aiModelCommands';
-import { postToWebview, toResultPanel } from '../bridge/host';
+import { postToWebview, toResultPanel } from './bridgeHost';
 import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce, notifyWarning, notifyWarningOnce, vscodeNotifier } from './notices';
@@ -23,7 +24,7 @@ import { DEFAULT_AI_ENABLED, parseAiOutputTemplatesYaml, parseParseRulesYaml, re
 import { applyOutputDefinitions, OUTPUT_DEFINITION_KEYS } from '../ai/prompting/outputDefinitions';
 import { resolveWorkspacePath, persistAbsolutePath } from './paths';
 import { ModelPickStore } from '../bridge/modelPickStore';
-import { buildExtensionConfig } from '../bridge/messageHandlers';
+import { buildExtensionConfig } from '../bridge/handlers/load';
 
 declare const __BUILD_TIMESTAMP__: string;
 
@@ -155,6 +156,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
             provider: readAiProviderMode(),
             models: cfg.get('models'),
             secrets: context.secrets,
+            token: (entry) => chatgptSignIn(context.secrets, aiLogger).token(entry),
             lmChat: lmChatFor(lmCatalog),
           };
         },

@@ -14,11 +14,8 @@ const HOST_API_SYNTAX = [
   'TSExternalModuleReference[expression.value="vscode"]',
   'TSImportType[argument.literal.value="vscode"]',
 ].map((selector) => ({ selector, message: 'Core never loads vscode; only the host files do.' }));
-/** Host files that may import host APIs; the bridge files here move into `src/host-vscode/` or lose their `vscode` use. */
-const HOST_FILES = [
-  'src/host-vscode/**',
-  'src/bridge/{host,messageHandlers,chatHandlers}.ts',
-];
+/** The host adapter folder: the one place that may import host APIs. */
+const HOST_FILES = ['src/host-vscode/**'];
 
 /** The webview bootstrap: the one core file that picks the host adapter, so it alone may import `host-vscode`. */
 const BOOTSTRAP_FILE = 'src/index.tsx';

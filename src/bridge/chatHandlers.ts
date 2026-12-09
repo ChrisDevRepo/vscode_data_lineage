@@ -17,7 +17,6 @@ import {
   effortLevels, isChatGptSignIn, isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
-import type { LmModelInfo } from '../host-vscode/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
@@ -27,7 +26,6 @@ import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { createNotices } from '../utils/notifications';
 import type { Notifier } from '../ports';
-import { chatgptSignIn, type SecretStore } from '../host-vscode/chatgptSignIn';
 import { followupButtons, runTraceRequest } from './followupButtons';
 
 /** Window in which streamed text deltas are merged into one frame. */
@@ -89,17 +87,27 @@ export interface ChatView {
   post(msg: ChatToWebviewMsg): void;
 }
 
+/** One language model the host lists, as the picker offers it. */
+interface LiveModel {
+  readonly selectionId: string;
+  readonly id: string;
+  readonly name: string;
+  readonly vendor: string;
+  /** The input window the model reports. */
+  readonly maxInputTokens: number;
+}
+
 /** What the controller needs from the host. */
 export interface ChatHostDeps {
   readonly runtime: Pick<LineageRuntime, 'run' | 'resumeGate'>;
   readonly getSession: () => AiSession;
-  /** Current `ai.models` and SecretStorage; read afresh per use. */
-  readonly modelSources: () => ModelPortSources & { readonly secrets: SecretStore };
+  /** Current `ai.models`, the key store and the sign-in token source; read afresh per use. */
+  readonly modelSources: () => ModelPortSources;
   /**
    * The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until
    * first loaded.
    */
-  readonly lmCatalog: () => readonly LmModelInfo[] | undefined;
+  readonly lmCatalog: () => readonly LiveModel[] | undefined;
   /** The model the user picked, kept across sessions. */
   readonly picks: ModelPickStore;
   /** The `ai.*` numeric settings that size a turn. */
@@ -465,9 +473,7 @@ export class ChatController {
 
   /** The sources of a turn on `choice`: entries and keys, the sign-in token and the level. */
   private portSources(choice: ModelChoice): ModelPortSources {
-    const sources = this.deps.modelSources();
-    const signIn = chatgptSignIn(sources.secrets, this.deps.logger);
-    return { ...sources, token: (entry) => signIn.token(entry), effort: () => choice.effort };
+    return { ...this.deps.modelSources(), effort: () => choice.effort };
   }
 
   /** The token margin of model entry `id`, created at the start value on its first turn. */

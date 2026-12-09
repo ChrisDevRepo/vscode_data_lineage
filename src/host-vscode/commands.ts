@@ -2,12 +2,12 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { type AiSession } from '../ai/session/session';
 import { getActivePanel } from './panelProvider';
-import { postToWebview } from '../bridge/host';
+import { postToWebview } from './bridgeHost';
 import { Logger } from '../utils/log';
 import { notifyError, notifyWarning, notifyInfo } from './notices';
 import { searchCatalog } from '../utils/modelSearch';
 import { markGitIgnored } from '../utils/gitIgnoredDir';
-import { applyModelToSession, buildExtensionConfig, isModelOverLimit } from '../bridge/messageHandlers';
+import { applyModelToSession, buildExtensionConfig, isModelOverLimit } from '../bridge/handlers/load';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { registerConnectionCommands } from './connectionCommands';
 import { loadDmvQueries } from './dbHost';
@@ -224,10 +224,11 @@ export function registerCommands(
         const model = await extractDacpac(buffer, undefined, {
           externalRefsEnabled: config.externalRefs.enabled,
         });
-        if (isModelOverLimit(model, config.maxNodes, configLogger)) return;
+        if (isModelOverLimit(model, config.maxNodes, configLogger, notifyError)) return;
         const sess = getSession();
 
         applyModelToSession(sess, model, false, null);
+        void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', true);
         sess.projectName = path.basename(uri.fsPath, '.dacpac');
 
         const panel = getActivePanel();

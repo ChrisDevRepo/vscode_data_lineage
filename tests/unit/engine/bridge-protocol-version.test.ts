@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { postToDetail, postToWebview } from '../../../src/bridge/host';
+import { postToDetail, postToWebview } from '../../../src/host-vscode/bridgeHost';
 import {
   BRIDGE_PROTOCOL_VERSION,
   ExtensionToDetailMsgSchema,
