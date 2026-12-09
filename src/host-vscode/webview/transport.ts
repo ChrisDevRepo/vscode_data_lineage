@@ -1,4 +1,4 @@
-import type { HostTransport } from '../../contexts/HostContext';
+import type { HostTransport } from '../../ports';
 import type { WebviewToExtensionMsg } from '../../engine/shared/bridgeContract';
 
 /** The handle `acquireVsCodeApi()` returns; `postMessage` takes the bridge's outbound union. */

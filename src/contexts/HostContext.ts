@@ -1,17 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { WebviewToExtensionMsg } from '../engine/shared/bridgeContract';
-
-/**
- * The webview's one channel to its host: `post` sends the bridge's outbound union, `subscribe`
- * delivers every later host frame (no replay) and returns the unsubscribe, `getState` / `setState`
- * persist view state across reloads. The host adapter implements it; core never names the host.
- */
-export interface HostTransport {
-  post(message: WebviewToExtensionMsg): void;
-  subscribe(handler: (data: unknown) => void): () => void;
-  getState(): Record<string, unknown> | undefined;
-  setState(state: Record<string, unknown>): void;
-}
+import type { HostTransport } from '../ports';
 
 /** Stands in until the bootstrap installs a transport (and in tests): sends and hears nothing. */
 let host: HostTransport = {

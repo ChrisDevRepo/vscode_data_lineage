@@ -1,3 +1,5 @@
+import type { WebviewToExtensionMsg } from './engine/shared/bridgeContract';
+
 /** A short message shown to the user; the host's own result is not read. */
 export interface Notifier {
   info(message: string): unknown;
@@ -9,4 +11,16 @@ export interface Notifier {
 export interface KeyValueStore {
   get(key: string): unknown;
   update(key: string, value: unknown): PromiseLike<void>;
+}
+
+/**
+ * The webview's one channel to its host: `post` sends the bridge's outbound union, `subscribe`
+ * delivers every later host frame (no replay) and returns the unsubscribe, `getState` / `setState`
+ * persist view state across reloads. The host adapter implements it; core never names the host.
+ */
+export interface HostTransport {
+  post(message: WebviewToExtensionMsg): void;
+  subscribe(handler: (data: unknown) => void): () => void;
+  getState(): Record<string, unknown> | undefined;
+  setState(state: Record<string, unknown>): void;
 }
