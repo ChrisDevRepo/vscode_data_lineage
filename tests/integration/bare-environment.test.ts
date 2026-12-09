@@ -12,7 +12,7 @@ import { announceLaneTier } from './laneTier';
  * This lane launches with extensions disabled and supplies no language-model fixture. Its
  * assertions verify the absent integrations instead of assuming they are absent. It proves
  * activation completes and the core surface is live in a bare host; the containment for a failing
- * AI block is the `try/catch` around it in `src/extension.ts`.
+ * AI block is the `try/catch` around it in `src/host-vscode/extension.ts`.
  */
 suite('Bare environment — no model entry or database extension', () => {
   const EXTENSION_ID = 'datahelper-chwagner.data-lineage-viz';

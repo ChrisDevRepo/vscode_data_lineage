@@ -1,7 +1,7 @@
 /** The VS Code side of a database connection: DMV query loading and caching, session opening. */
 
 import * as vscode from 'vscode';
-import { resolveWorkspacePath, persistAbsolutePath } from '../utils/paths';
+import { resolveWorkspacePath, persistAbsolutePath } from './paths';
 import { Logger, type LogChannel } from '../utils/log';
 import { clearOnceToasts } from '../utils/notifications';
 import { notifyWarningOnce } from './notices';

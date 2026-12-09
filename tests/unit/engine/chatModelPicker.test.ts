@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { ChatController, formatInputCapacity, type ChatHostDeps } from '../../../src/bridge/chatHandlers';
 import { ModelPickStore } from '../../../src/bridge/modelPickStore';
-import type { LmModelInfo } from '../../../src/ai/providers/vscodeLmTransport';
+import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
 import type { ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
 
 const base = { maxOutputTokens: 8_000 };

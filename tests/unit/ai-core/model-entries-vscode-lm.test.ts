@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import { LIVE_MODEL_ID_PREFIX, parseModelEntries } from '../../../src/ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../../../src/ai/providers/modelPortFactory';
 import { shippedTurnBudget } from '../../harness/turnBudget';
-import { createVscodeLmChat, type LmModelInfo } from '../../../src/ai/providers/vscodeLmTransport';
+import { createVscodeLmChat, type LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
 
 /**
  * VS Code language models come only from `vscode.lm`: a `vscode-lm` `ai.models` entry is invalid,

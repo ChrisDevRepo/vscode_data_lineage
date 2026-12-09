@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { z } from 'zod';
 import { Logger } from '../utils/log';
-import { notifyErrorOnce } from '../host/notices';
+import { notifyErrorOnce } from '../host-vscode/notices';
 import type { SettingReader } from '../configCore';
 import type { KeyValueStore } from '../ports';
 import {

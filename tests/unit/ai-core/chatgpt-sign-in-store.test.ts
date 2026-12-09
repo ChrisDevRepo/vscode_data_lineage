@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { ModelPortError } from '../../../src/ai/model/modelPort';
-import { ChatgptSignIn } from '../../../src/host/chatgptSignIn';
+import { ChatgptSignIn } from '../../../src/host-vscode/chatgptSignIn';
 import type { Logger } from '../../../src/utils/log';
 
 const browser = vi.hoisted(() => ({ opened: () => {} }));

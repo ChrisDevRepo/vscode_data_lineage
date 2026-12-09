@@ -10,13 +10,13 @@ import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager
 import { BaseChatModel, type BaseChatModelCallOptions } from '@langchain/core/language_models/chat_models';
 import { AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, type BaseMessage, type MessageContent, type UsageMetadata } from '@langchain/core/messages';
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
-import { cancelledError, ModelPortError } from '../model/modelPort';
-import { isRecord } from '../../utils/isRecord';
-import { toPortError, type ChatTool, type ProviderChat } from '../model/providerModelPort';
-import { MIN_OFFERED_WINDOW_TOKENS } from '../support/tokenBudget';
-import { parseJson } from '../support/inputNormalization';
-import { LIVE_MODEL_ID_PREFIX } from './modelEntries';
-import type { Logger } from '../../utils/log';
+import { cancelledError, ModelPortError } from '../ai/model/modelPort';
+import { isRecord } from '../utils/isRecord';
+import { toPortError, type ChatTool, type ProviderChat } from '../ai/model/providerModelPort';
+import { MIN_OFFERED_WINDOW_TOKENS } from '../ai/support/tokenBudget';
+import { parseJson } from '../ai/support/inputNormalization';
+import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
+import type { Logger } from '../utils/log';
 
 /** One language model as the host lists it, free of `vscode` types except the handle. */
 export interface LmModelInfo {

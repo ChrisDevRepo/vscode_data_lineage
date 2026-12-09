@@ -11,7 +11,7 @@ import { sanitizeProviderErrorDiagnostic } from '../../src/ai/support/text';
 import { AiTraceWriter } from '../../src/ai/observability/aiTraceWriter';
 import { apiKeySecretName, isNamedEntry, parseModelEntries, type ModelEntry } from '../../src/ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../../src/ai/providers/modelPortFactory';
-import { lmChatFor, loadLmCatalog } from '../../src/ai/providers/vscodeLmTransport';
+import { lmChatFor, loadLmCatalog } from '../../src/host-vscode/vscodeLmTransport';
 import type { ProviderModelPortOptions, ProviderModelPort } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
 import { followupButtons, runTraceRequest } from '../../src/bridge/followupButtons';
@@ -19,7 +19,7 @@ import { MainPanelToExtensionMsgSchema } from '../../src/engine/shared/bridgeCon
 import { readStoredRun, type StoredAiRun } from '../../src/ai/session/runStore';
 import { BuiltInConnectionSchema } from '../../src/engine/db/connectionSettings';
 import { openBuiltInSession } from '../../src/engine/db/builtInProvider';
-import { loadDmvQueries } from '../../src/host/dbHost';
+import { loadDmvQueries } from '../../src/host-vscode/dbHost';
 import { DEFAULT_CONFIG } from '../../src/engine/types';
 import { importDatabase, previewDatabase } from '../../src/engine/databaseImport';
 import { createHeadlessLogger } from './headlessLogger';

@@ -17,7 +17,7 @@ import {
   effortLevels, isChatGptSignIn, isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
-import type { LmModelInfo } from '../ai/providers/vscodeLmTransport';
+import type { LmModelInfo } from '../host-vscode/vscodeLmTransport';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
@@ -27,7 +27,7 @@ import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
 import { createNotices } from '../utils/notifications';
 import type { Notifier } from '../ports';
-import { chatgptSignIn, type SecretStore } from '../host/chatgptSignIn';
+import { chatgptSignIn, type SecretStore } from '../host-vscode/chatgptSignIn';
 import { followupButtons, runTraceRequest } from './followupButtons';
 
 /** Window in which streamed text deltas are merged into one frame. */

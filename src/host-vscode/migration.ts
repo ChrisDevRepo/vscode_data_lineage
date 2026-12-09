@@ -7,7 +7,7 @@ import {
   generateProjectName,
   type ProjectStoreDropReport,
 } from '../engine/projectStore';
-import { Logger } from './log';
+import { Logger } from '../utils/log';
 
 /**
  * Migrates legacy workspace-state connection metadata (DACPAC and database) into the project store,

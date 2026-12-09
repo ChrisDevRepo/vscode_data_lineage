@@ -2,7 +2,7 @@
  * Pure config parsing for extension startup: YAML config files and the numeric bounds of
  * `dataLineageViz.*` settings.
  *
- * No `vscode` import: `src/extension.ts` is the host wrapper that performs the
+ * No `vscode` import: `src/host-vscode/extension.ts` is the host wrapper that performs the
  * `vscode.workspace.fs` read plus logging and notification around these functions.
  */
 import * as yaml from 'js-yaml';

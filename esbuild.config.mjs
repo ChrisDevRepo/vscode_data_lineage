@@ -88,14 +88,14 @@ const configs = [
   { ...sharedConfig, entryPoints: ['./src/ai/support/regexSearch.worker.ts'], outfile: 'out/regexSearch.worker.js' },
   {
     ...sharedConfig,
-    entryPoints: ['./src/extension.ts'],
+    entryPoints: ['./src/host-vscode/extension.ts'],
     outfile: 'out/extension.js',
     external: ['vscode'],
     plugins: [excludeLangSmithGatewayPlugin, deferredRuntimePlugin],
   },
   {
     ...sharedConfig,
-    entryPoints: ['./src/extensionRuntime.ts'],
+    entryPoints: ['./src/host-vscode/extensionRuntime.ts'],
     outfile: 'out/extensionRuntime.js',
     external: ['vscode'],
   },

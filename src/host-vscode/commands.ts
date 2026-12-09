@@ -1,17 +1,17 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { type AiSession } from './ai/session/session';
+import { type AiSession } from '../ai/session/session';
 import { getActivePanel } from './panelProvider';
-import { postToWebview } from './bridge/host';
-import { Logger } from './utils/log';
-import { notifyError, notifyWarning, notifyInfo } from './host/notices';
-import { searchCatalog } from './utils/modelSearch';
-import { markGitIgnored } from './utils/gitIgnoredDir';
-import { applyModelToSession, buildExtensionConfig, isModelOverLimit } from './bridge/messageHandlers';
-import type { AiTraceWriter } from './ai/observability/aiTraceWriter';
-import { registerConnectionCommands } from './host/connectionCommands';
-import { loadDmvQueries } from './host/dbHost';
-import { registerAiModelCommands } from './host/aiModelCommands';
+import { postToWebview } from '../bridge/host';
+import { Logger } from '../utils/log';
+import { notifyError, notifyWarning, notifyInfo } from './notices';
+import { searchCatalog } from '../utils/modelSearch';
+import { markGitIgnored } from '../utils/gitIgnoredDir';
+import { applyModelToSession, buildExtensionConfig, isModelOverLimit } from '../bridge/messageHandlers';
+import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
+import { registerConnectionCommands } from './connectionCommands';
+import { loadDmvQueries } from './dbHost';
+import { registerAiModelCommands } from './aiModelCommands';
 
 /** Registers all user-facing and internal commands; returns their disposables. */
 export function registerCommands(
@@ -217,7 +217,7 @@ export function registerCommands(
     vscode.commands.registerCommand('dataLineageViz.openExternalProject', async (uri: vscode.Uri) => {
       configLogger.debug(`Forcing project load from: ${uri.fsPath}`);
       try {
-        const { extractDacpac } = await import('./engine/dacpacExtractor');
+        const { extractDacpac } = await import('../engine/dacpacExtractor');
 
         const buffer = await vscode.workspace.fs.readFile(uri);
         const config = buildExtensionConfig(vscode.workspace.getConfiguration('dataLineageViz'));

@@ -4,7 +4,7 @@
  */
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatgptSignIn } from '../../../src/host/chatgptSignIn';
+import { ChatgptSignIn } from '../../../src/host-vscode/chatgptSignIn';
 import type { Logger } from '../../../src/utils/log';
 
 const browser = vi.hoisted(() => ({ opened: (_url: string) => {} }));

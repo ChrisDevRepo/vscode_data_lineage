@@ -11,7 +11,7 @@ import {
   LOG_TRUNC_JSON,
   OUTPUT_POINTER,
 } from '../utils/log';
-import { notifyError, notifyWarning, notifyWarningOnce, vscodeNotifier } from '../host/notices';
+import { notifyError, notifyWarning, notifyWarningOnce, vscodeNotifier } from '../host-vscode/notices';
 import { createNotices, isFirstToast } from '../utils/notifications';
 import { type BridgeHost } from './host';
 import {
@@ -20,12 +20,12 @@ import {
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../engine/dacpacExtractor';
 import { checkObjectLimit, formatObjectLimitMessage } from '../engine/modelFilters';
 import type { DmvQuery } from '../engine/connectionManager';
-import { connectDatabase, connectionErrorHooks, loadDmvQueries, createDmvQueryCache } from '../host/dbHost';
-import { createDbEnv } from '../host/connectionCommands';
+import { connectDatabase, connectionErrorHooks, loadDmvQueries, createDmvQueryCache } from '../host-vscode/dbHost';
+import { createDbEnv } from '../host-vscode/connectionCommands';
 import type { BuiltInEnv } from '../engine/db/builtInProvider';
 import type { DbSession } from '../engine/db/dbSession';
 import { usesMssqlExtension } from '../engine/db/mssqlRetiring';
-import { connectionFailure, isTransientConnectionError, reportConnectionError } from '../host/connectionErrors';
+import { connectionFailure, isTransientConnectionError, reportConnectionError } from '../host-vscode/connectionErrors';
 import { redactSecrets } from '../utils/redact';
 import { profileTable, type StatsMode } from '../engine/profilingEngine';
 import { importDatabase, previewDatabase } from '../engine/databaseImport';

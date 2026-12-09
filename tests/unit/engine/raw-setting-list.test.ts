@@ -20,7 +20,7 @@ vi.mock('vscode', () => ({
   },
 }));
 
-import { rawId, readRawList, rewriteRawList } from '../../../src/host/rawSettingList';
+import { rawId, readRawList, rewriteRawList } from '../../../src/host-vscode/rawSettingList';
 
 beforeEach(() => { store.values.clear(); store.failNext = false; });
 
