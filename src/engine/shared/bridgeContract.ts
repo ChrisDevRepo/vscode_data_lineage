@@ -160,6 +160,7 @@ const LineageEdgeSchema = z.object({
   source: z.string(),
   target: z.string(),
   type: z.enum(['body', 'dependency', 'exec']).optional(),
+  deleteOnly: z.literal(true).optional(),
 });
 
 const SchemaInfoSchema = z.object({
