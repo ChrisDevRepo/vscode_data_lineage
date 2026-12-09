@@ -1965,6 +1965,7 @@ export interface HeldDraftRepairContent {
   readonly fields: readonly string[];
   readonly merged: readonly string[];
   readonly entries?: readonly string[];
+  readonly labelKeyed?: readonly string[];
 }
 
 /** The call a rejection answers, as {@link renderRejection} renders it. */
@@ -2035,7 +2036,7 @@ export function renderRejectionLines(rejection: ToolRejection, call: RejectedCal
   const wholeList = wholeListClause(rejection, failed.filter(pointer => !held?.merged.includes(pointer)), call.schema);
   const lines = (kind: RejectionLine['kind'], texts: readonly string[]): RejectionLine[] => texts.map(text => ({ kind, text }));
   const faults = lines('fault', [rejection.reason, ...renderFaults(rejection, call.schema)]);
-  const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], held !== undefined, wholeList, call.schema, held?.entries);
+  const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], wholeList, call.schema, held);
   const hint = lines('hint', rejection.hint ? [rejection.hint] : []);
   if (level === 1) return [...faults, ...hint, ...after];
   const joined = (list: readonly RejectionLine[]) => list.map(({ text }) => text).join('\n');
@@ -2156,7 +2157,8 @@ export const NOTHING_HELD = 'Nothing is held';
  * keyed resend rule is resent whole. Held entries a repair replaces by `index` are one line before
  * the rule: a highlight group has no empty form that keeps its color and node ids.
  */
-function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined, entries: readonly string[] = []): RejectionLine[] {
+function resendRule(failed: readonly string[], held: readonly string[], wholeList: string | undefined,
+  schema?: () => z.ZodType | undefined, heldDraft?: HeldDraftRepairContent): RejectionLine[] {
   const owed = schema ? owedFields(schema).map(field => jsonPointer([field])) : [];
   if (held.length === 0 && !heldDraft) {
     if (failed.length === 0) return [];
@@ -2171,8 +2173,11 @@ function resendRule(failed: readonly string[], held: readonly string[], heldDraf
     ...(kept.length > 0 ? [`an empty string, [] or null keeps a held field: ${kept.join(', ')}`] : []),
     ...(wholeList ? [wholeList] : []),
   ].join('; ');
+  const entries = heldDraft?.entries ?? [];
   const replace = entries.length > 0 ? [{ kind: 'resend' as const, text: `Replace ${entries.join(', ')}: send each with its index and its other fields as first sent.` }] : [];
-  return [...replace, ...(clauses ? [{ kind: 'resend' as const, text: `${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`, ...(kept.length > 0 ? { keeps: kept } : {}) }] : [])];
+  const byLabel = (heldDraft?.labelKeyed ?? []).filter(pointer => failed.includes(pointer))
+    .map(pointer => ({ kind: 'resend' as const, text: `Send null at ${pointer}/*/index to match each entry by label.` }));
+  return [...replace, ...byLabel, ...(clauses ? [{ kind: 'resend' as const, text: `${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`, ...(kept.length > 0 ? { keeps: kept } : {}) }] : [])];
 }
 
 /** The character position a located parse fault names in its reason. */

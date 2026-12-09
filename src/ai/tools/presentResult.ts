@@ -248,7 +248,12 @@ export function heldDraftForRepair(store: RepairDraftStore<PresentResultInput, P
     ...(authorization?.highlightLabelIndexes ?? []).map(index => jsonPointer(['highlight_groups', index])),
     ...(authorization?.sectionTextLeaves ?? []).filter(leaf => leaf.fields.includes('label')).map(leaf => jsonPointer(['sections', leaf.index])),
   ];
-  return { fields, merged: ['/sections', '/notes', ...(authorization?.highlightLabelIndexes ? ['/highlight_groups'] : [])], entries };
+  return {
+    fields,
+    merged: ['/sections', '/notes', ...(authorization?.highlightLabelIndexes ? ['/highlight_groups'] : [])],
+    entries,
+    ...(held.sections?.length && !authorization?.sectionTextLeaves?.length ? { labelKeyed: ['/sections'] } : {}),
+  };
 }
 
 /** Whether a list entry names a held entry by its `index`. */
