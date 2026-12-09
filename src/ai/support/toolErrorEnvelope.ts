@@ -1737,7 +1737,7 @@ function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[])
  * content moves to the enclosing field that defines it, else a sent string to the prose field;
  * any other value names the fields its object takes (the fault's `types`).
  */
-function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, example: FaultExample | undefined): string | undefined {
+function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, example: FaultExample | undefined): string | { text: string; moveTo: string[] } | undefined {
   const segments = schemaPath(fault.path);
   const node = jsonSchemaNodeAt(served, segments);
   const pointer = jsonPointer(segments);
@@ -1778,11 +1778,9 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     case 'unknown_key': {
       const key = node ? undefined : String(segments.at(-1));
       const home = key === undefined ? undefined : ancestorHome(served, segments.slice(0, -1), key);
-      if (home) return `Move the content of ${pointer} to ${jsonPointer(home)}.`;
-      const text = fault.types?.[0] === 'string';
-      if (text && prose.length > 0) {
-        return `Move the content of ${pointer} to ${prose.join(' or ')}.`;
-      }
+      const move = (to: string[]) => ({ text: `Move the content of ${pointer} to ${to.join(' or ')}.`, moveTo: to });
+      if (home) return move([jsonPointer(home)]);
+      if (fault.types?.[0] === 'string' && prose.length > 0) return move(prose);
       return takesOnly(key === undefined ? segments : segments.slice(0, -1));
     }
     case 'never':
@@ -1922,27 +1920,35 @@ export function renderFeedbackSteps(
   schema: (() => z.ZodType | undefined) | undefined,
   context: FeedbackContext,
   stated: string,
-): string[] {
+): RejectionLine[] {
   const served = schema?.();
   const root = jsonSchemaNodeAt(served, []) ?? {};
-  if (levelFaults(rejection).length === 0) return wayOut(context);
+  if (levelFaults(rejection).length === 0) return wayOut(context).map(text => ({ kind: 'exit', text }));
   // Two steps at one field are one step offering both.
-  const byField = new Map<string, Set<string>>();
+  const byField = new Map<string, Map<string, StepRepair[]>>();
   for (const { fault, example } of faultExamples(rejection, schema)) {
-    const step = stepOf(fault, served, root, stated, example);
+    const found = stepOf(fault, served, root, stated, example);
+    const step = typeof found === 'string' ? found : found?.text;
     if (step === undefined || stated.includes(step)) continue;
     const field = jsonPointer(schemaPath(fault.path));
-    byField.set(field, (byField.get(field) ?? new Set<string>()).add(step));
+    const choices = byField.get(field) ?? new Map<string, StepRepair[]>();
+    choices.set(step, [...(choices.get(step) ?? []), { code: fault.code, pointer: field, ...(typeof found === 'object' ? { moveTo: found.moveTo } : {}) }]);
+    byField.set(field, choices);
   }
-  const joined = [...byField].map(([field, choices]) => [field, [...choices]
-    .map((step, index) => (index === 0 ? step : `${step.charAt(0).toLowerCase()}${step.slice(1)}`)).join(' or ').replace(/\. or /g, ', or ')] as const);
+  const joined = [...byField].map(([field, choices]) => [field, [...choices.keys()]
+    .map((step, index) => (index === 0 ? step : `${step.charAt(0).toLowerCase()}${step.slice(1)}`)).join(' or ').replace(/\. or /g, ', or '), [...choices.values()].flat()] as const);
   // Entries of one list whose steps differ only in the index are one step, `/sections/*/text`.
-  const merged = new Map<string, string[]>();
-  for (const [field, step] of joined) {
+  const merged = new Map<string, Array<readonly [string, StepRepair[]]>>();
+  for (const [field, step, repairs] of joined) {
     const key = step.split(field).join(wildcardIndexes(field));
-    merged.set(key, [...(merged.get(key) ?? []), step]);
+    merged.set(key, [...(merged.get(key) ?? []), [step, repairs]]);
   }
-  return [...new Set([...merged].map(([key, steps]) => (steps.length > 1 ? key : steps[0]!)))].map((step, index) => `${index + 1}. ${step}`);
+  const steps = new Map<string, StepRepair[]>();
+  for (const [key, group] of merged) {
+    const text = group.length > 1 ? key : group[0]![0];
+    steps.set(text, [...(steps.get(text) ?? []), ...group.flatMap(([, repairs]) => repairs)]);
+  }
+  return [...steps].map(([text, repairs], index) => ({ kind: 'step', text: `${index + 1}. ${text}`, repairs }));
 }
 
 /**
@@ -1976,56 +1982,86 @@ export interface RejectedCall {
   readonly noCall?: true;
 }
 
+/** The fault a step repairs: its code and JSON Pointer, and for a move the fields it moves to. */
+interface StepRepair {
+  readonly code: string;
+  readonly pointer: string;
+  readonly moveTo?: readonly string[];
+}
+
 /**
- * The model-facing content of one rejection as plain text, by feedback level. Level 1: the reason,
- * its fault lines ({@link renderFaults}), its hint and the resend rule ({@link resendRule}). Level
- * 2 adds the facts level 1 lacked ({@link feedbackFactParts}, the check facts, the move of a
- * located fault), never a line it holds. Level 3 adds, for a constraint fault, an example and the
- * numbered steps; for a fact fault the exit. Code, issue paths and detail stay on the paired
- * `ToolMessage.artifact`.
+ * One part of a rejection's text and what it is: the reason is one `fault` part, however many text
+ * lines it holds.
+ * @internal
+ */
+export interface RejectionLine {
+  readonly kind: 'fault' | 'hint' | 'resend' | 'fact' | 'example' | 'step' | 'exit';
+  readonly text: string;
+  readonly repairs?: readonly StepRepair[];
+  /** The resend rule's held fields an empty form keeps, by JSON Pointer. */
+  readonly keeps?: readonly string[];
+}
+
+/**
+ * The model-facing content of one rejection as plain text, by feedback level: the lines of
+ * {@link renderRejectionLines} joined.
  *
  * @param level - The feedback level, 1 to 3, `toolAttempt.ts` counts.
  * @param previousReply - The rejections the previous reply drew.
  * @param unsent - Fields the retry sends beyond the issue paths (see `correction.unsent`).
  */
 export function renderRejection(rejection: ToolRejection, call: RejectedCall, level: number, previousReply: readonly PriorRejection[] = [], unsent: readonly string[] = []): string {
+  return renderRejectionLines(rejection, call, level, previousReply, unsent).map(({ text }) => text).join('\n');
+}
+
+/**
+ * The lines of one rejection's text by feedback level, each with its kind. Level 1: the reason,
+ * its fault lines ({@link renderFaults}), its hint and the resend rule ({@link resendRule}). Level
+ * 2 adds the facts level 1 lacked ({@link feedbackFactParts}, the check facts, the move of a
+ * located fault), never a line it holds. Level 3 adds, for a constraint fault, an example and the
+ * numbered steps; for a fact fault the exit. Code, issue paths and detail stay on the paired
+ * `ToolMessage.artifact`.
+ * @internal
+ */
+export function renderRejectionLines(rejection: ToolRejection, call: RejectedCall, level: number, previousReply: readonly PriorRejection[] = [], unsent: readonly string[] = []): RejectionLine[] {
   const held = rejection.heldDraft;
   const failed = call.schema ? fieldsToCorrect(rejection.issuePaths ?? [], call.schema, unsent) : [];
   // A held draft's merged lists (keyed or indexed entries) are no whole-list resend.
   const wholeList = wholeListClause(rejection, failed.filter(pointer => !held?.merged.includes(pointer)), call.schema);
-  const faults = [rejection.reason, ...renderFaults(rejection, call.schema)];
+  const lines = (kind: RejectionLine['kind'], texts: readonly string[]): RejectionLine[] => texts.map(text => ({ kind, text }));
+  const faults = lines('fault', [rejection.reason, ...renderFaults(rejection, call.schema)]);
   const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], held !== undefined, wholeList, call.schema, held?.entries);
-  const hint = rejection.hint ? [rejection.hint] : [];
-  if (level === 1) return [...faults, ...hint, ...after].join('\n');
-  const stated = [...faults, ...hint, ...after].join('\n');
-  const added = (lines: readonly string[]) => lines.filter(line => !stated.includes(line));
+  const hint = lines('hint', rejection.hint ? [rejection.hint] : []);
+  if (level === 1) return [...faults, ...hint, ...after];
+  const joined = (list: readonly RejectionLine[]) => list.map(({ text }) => text).join('\n');
+  const stated = joined([...faults, ...hint, ...after]);
+  const added = (kind: RejectionLine['kind'], texts: readonly string[]) => lines(kind, texts.filter(text => !stated.includes(text)));
   // The tools to call instead: a rejected call's tool is not among them; a reply with no call
   // rejected none.
   const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
-  const checked = added(checkFacts(rejection));
-  const move = added(faultMoveLine(call.toolName, rejection, previousReply));
+  const checked = added('fact', checkFacts(rejection));
+  const move = added('fact', faultMoveLine(call.toolName, rejection, previousReply));
   const { head, fields, tail } = feedbackFactParts(rejection, call.schema, context);
   // The served description is feedback 2's fact unless a fact beyond constraint lines is added (a
   // home, shape, reader, id or move, or the description of a choice): a constraint line restates
   // keywords the tool definition carries.
-  const describe = [...checked, ...move, ...added([...head, ...tail])].length === 0
+  const describe = [...checked, ...move, ...added('fact', [...head, ...tail])].length === 0
     && !fields.some(({ node, faults, inherited }) => isChoice(faults) && descriptionOf(node, inherited));
   const levelTwo = [
     ...faults,
     ...checked,
     ...hint,
-    ...added([...head, ...meaningLines(fields, describe), ...tail]),
+    ...added('fact', [...head, ...meaningLines(fields, describe), ...tail]),
     ...after,
     ...move,
   ];
-  if (level === 2) return levelTwo.join('\n');
-  const before = levelTwo.join('\n');
+  if (level === 2) return levelTwo;
   return [
     ...levelTwo,
-    ...added(renderFeedbackExample(rejection, call.schema)),
-    ...renderFeedbackSteps(rejection, call.schema, context, before),
-    ...renderFeedbackExit(faultClasses(rejection).facts, call.schema, context),
-  ].join('\n');
+    ...added('example', renderFeedbackExample(rejection, call.schema)),
+    ...renderFeedbackSteps(rejection, call.schema, context, joined(levelTwo)),
+    ...lines('exit', renderFeedbackExit(faultClasses(rejection).facts, call.schema, context)),
+  ];
 }
 
 /**
@@ -2115,12 +2151,12 @@ export const NOTHING_HELD = 'Nothing is held';
  * keyed resend rule is resent whole. Held entries a repair replaces by `index` are one line before
  * the rule: a highlight group has no empty form that keeps its color and node ids.
  */
-function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined, entries: readonly string[] = []): string[] {
+function resendRule(failed: readonly string[], held: readonly string[], heldDraft: boolean, wholeList: string | undefined, schema?: () => z.ZodType | undefined, entries: readonly string[] = []): RejectionLine[] {
   const owed = schema ? owedFields(schema).map(field => jsonPointer([field])) : [];
   if (held.length === 0 && !heldDraft) {
     if (failed.length === 0) return [];
     const fields = [...failed, ...owed.filter(pointer => !failed.includes(pointer))];
-    return [`${NOTHING_HELD}: resend the full call with ${fields.join(', ')}${wholeList ? `; ${wholeList}` : ''}.`];
+    return [{ kind: 'resend', text: `${NOTHING_HELD}: resend the full call with ${fields.join(', ')}${wholeList ? `; ${wholeList}` : ''}.` }];
   }
   const served = schema ? requiredFields(schema()).map(field => jsonPointer([field])) : failed;
   const required = [...failed.filter(pointer => served.includes(pointer)), ...owed.filter(pointer => !failed.includes(pointer))];
@@ -2130,8 +2166,8 @@ function resendRule(failed: readonly string[], held: readonly string[], heldDraf
     ...(kept.length > 0 ? [`an empty string, [] or null keeps a held field: ${kept.join(', ')}`] : []),
     ...(wholeList ? [wholeList] : []),
   ].join('; ');
-  const replace = entries.length > 0 ? [`Replace ${entries.join(', ')}: send each with its index and its other fields as first sent.`] : [];
-  return [...replace, ...(clauses ? [`${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`] : [])];
+  const replace = entries.length > 0 ? [{ kind: 'resend' as const, text: `Replace ${entries.join(', ')}: send each with its index and its other fields as first sent.` }] : [];
+  return [...replace, ...(clauses ? [{ kind: 'resend' as const, text: `${clauses.charAt(0).toUpperCase()}${clauses.slice(1)}.`, ...(kept.length > 0 ? { keeps: kept } : {}) }] : [])];
 }
 
 /** The character position a located parse fault names in its reason. */
