@@ -51,7 +51,7 @@ async function archive(rootFlag?:string,catalog?:string,azure=false,containment?
 it('DACPAC checked model comparator survives full and phase-two extraction; missing/CI metadata does not infer twins',async()=>{
  const buffer=await archive('True');const model=await extractDacpac(buffer);expect(model.identifierCaseSensitive).toBe(true);expect(model.nodes.map(n=>n.id)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]']);
  const preview=await extractSchemaPreview(buffer);expect(preview.preview.totalObjects).toBe(2);expect(preview.preview.identifierCaseSensitive).toBe(true);
- expect(extractDacpacFiltered(preview.elements,new Set(['dbo']),preview.dspName,undefined,undefined,{identifierCaseSensitive:preview.identifierCaseSensitive}).nodes).toHaveLength(2);
+ expect(extractDacpacFiltered(preview.elements,new Set(['dbo']),preview.dspName,undefined,{identifierCaseSensitive:preview.identifierCaseSensitive}).nodes).toHaveLength(2);
  for(const flag of [undefined,'False','true','garbled'])expect((await extractDacpac(await archive(flag))).nodes).toHaveLength(1);
 });
 it('Azure DACPAC fixed CI catalog overrides CS data; unknown catalog fails closed to CI',async()=>{
@@ -197,7 +197,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     const model = await extractDacpac(buffer);
     const preview = await extractSchemaPreview(buffer);
     const selected = new Set(['Sales']);
-    const extracted = extractDacpacFiltered(preview.elements, selected, preview.dspName, undefined, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive });
+    const extracted = extractDacpacFiltered(preview.elements, selected, preview.dspName, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive });
     const expected = (cs ? ['Sales.Upper'] : ['Sales.Upper', 'sales.Lower']).map(key).sort();
     for (const filtered of [extracted, filterBySchemas(model, selected)]) {
       expect(filtered.nodes.map(node => node.id).sort()).toEqual(expected);
@@ -395,11 +395,11 @@ describe('identifier comparison follows checked catalog metadata', () => {
     const model = await extractDacpac(buffer);
     expect(model.nodes).toHaveLength(cs ? 2 : 1);
     const preview = await extractSchemaPreview(buffer);
-    expect(extractDacpacFiltered(preview.elements, new Set(['dbo']), preview.dspName, undefined, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive }).nodes).toHaveLength(cs ? 2 : 1);
+    expect(extractDacpacFiltered(preview.elements, new Set(['dbo']), preview.dspName, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive }).nodes).toHaveLength(cs ? 2 : 1);
   });
 
   it('does not allow caller options to override missing checked DACPAC metadata', async () => {
-    const model = await extractDacpac(await archive(undefined, '0', true), undefined, undefined, { identifierCaseSensitive: true });
+    const model = await extractDacpac(await archive(undefined, '0', true), undefined, { identifierCaseSensitive: true });
     expect(model.nodes).toHaveLength(1);
     expect(model.identifierCaseSensitive).not.toBe(true);
   });

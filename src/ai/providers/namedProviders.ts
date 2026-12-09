@@ -15,6 +15,7 @@
  * Responses lanes (`streamsStructured`). Sign in with ChatGPT requires a stream, so that entry
  * streams every call.
  */
+import type { Logger } from '../../utils/log';
 import Anthropic from '@anthropic-ai/sdk';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import type { ChatOpenAI } from '@langchain/openai';
@@ -106,10 +107,11 @@ export interface NamedProvider {
 /** What a listing reports to: the caller's cancellation and the two logs. */
 interface ListOptions {
   readonly signal?: AbortSignal;
-  /** The model count; never a key or an address. */
-  readonly debugLog?: (message: string) => void;
-  /** The output channel at error level: a failing listing's {@link providerErrorLine}. */
-  readonly errorLog?: (message: string) => void;
+  /**
+   * The model count at debug and a failing listing's {@link providerErrorLine} at error; never a
+   * key or an address.
+   */
+  readonly logger?: Logger;
 }
 
 /**
@@ -223,14 +225,14 @@ function logged(
   provider: NamedProviderId,
   list: (credential: Credential, url: string | undefined, signal: AbortSignal | undefined) => Promise<readonly ListedModel[]>,
 ): NonNullable<NamedProvider['listModels']> {
-  return async (credential, url, { signal, debugLog, errorLog } = {}) => {
+  return async (credential, url, { signal, logger } = {}) => {
     try {
       const models = await list(credential, url, signal);
-      debugLog?.(`[AI] model-list provider=${provider} count=${models.length}`);
+      logger?.debug(`model-list provider=${provider} count=${models.length}`);
       return models;
     } catch (error) {
       const failure = toPortError(error, signal);
-      errorLog?.(providerErrorLine(provider, failure));
+      logger?.error(providerErrorLine(provider, failure), undefined);
       throw failure;
     }
   };

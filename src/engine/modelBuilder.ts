@@ -20,7 +20,7 @@ import {
 } from './types';
 import { parseSqlBody, extractExternalRefs } from './sqlBodyParser';
 import { quoteIdentifier, stripBrackets, splitSqlName, schemaKey } from '../utils/sql';
-import { trunc, sanitizeForLog } from '../utils/log';
+import { Logger, trunc, sanitizeForLog } from '../utils/log';
 import { ColumnStore } from './columnStore';
 import { SYSTEM_SCHEMAS, XML_METHODS, CLR_TYPE_METHODS } from './shared/sqlMetadata';
 import { normalizeName } from './shared/sqlIdentifier';
@@ -46,9 +46,9 @@ function makeParseTraceCallback(
   ctx.parseTrace.budget--;
   const label = `${node.schema}.${node.name}`;
   const sqlPreview = trunc(sanitizeForLog((node.bodyScript ?? '').trim()), 200);
-  ctx.parseTrace.emit(`Trace [${label}] sql=${sqlPreview}`);
+  ctx.parseTrace.logger.debug(`Trace [${label}] sql=${sqlPreview}`);
   return (ruleName, category, added) => {
-    ctx.parseTrace!.emit(`Trace [${label}]   rule=${ruleName} cat=${category} +${added} refs`);
+    ctx.parseTrace!.logger.debug(`Trace [${label}]   rule=${ruleName} cat=${category} +${added} refs`);
   };
 }
 
@@ -66,10 +66,10 @@ export function buildModel(
   allObjects?: ExtractedObject[],
   currentDatabase?: string,
   externalRefsEnabled = true,
-  onDebugLog?: (msg: string) => void,
+  logger?: Logger,
   identifierCaseSensitive = false,
 ): DatabaseModel {
-  const { nodes, edges, stats, neighborPairs } = buildNodesAndEdges(objects, deps, allObjects, currentDatabase, externalRefsEnabled, onDebugLog, identifierCaseSensitive);
+  const { nodes, edges, stats, neighborPairs } = buildNodesAndEdges(objects, deps, allObjects, currentDatabase, externalRefsEnabled, logger, identifierCaseSensitive);
 
   const schemaCanonical = new Map<string, string>();
   for (const node of nodes) {
@@ -385,14 +385,14 @@ interface EdgeContext {
 
 /**
  * Sample-mode parse-rule trace state: each firing rule of the first `budget` scripted bodies
- * through `parseSqlBody` is logged via `emit`. Set `budget` to a representative sample size (e.g.
- * 5).
+ * through `parseSqlBody` is logged at debug through `logger`. Set `budget` to a representative
+ * sample size (e.g. 5).
  */
 interface ParseTraceCtx {
   /** Remaining bodies to trace before tracing stops. */
   budget: number;
-  /** Receiver of the formatted log line; callers route it to `Logger.create(ch, 'Parse').debug`. */
-  emit: (msg: string) => void;
+  /** Receives each trace line at debug. */
+  logger: Logger;
 }
 
 /**
@@ -633,7 +633,7 @@ function processSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext):
 /**
  * Primary internal builder for the node and edge lists.
  *
- * @param onDebugLog - Optional sink for sampled parser diagnostics.
+ * @param logger - Optional sink for sampled parser diagnostics.
  * @returns Nodes, edges, statistics and neighbor index pairs.
  */
 function buildNodesAndEdges(
@@ -642,7 +642,7 @@ function buildNodesAndEdges(
   allObjects?: ExtractedObject[],
   currentDatabase?: string,
   externalRefsEnabled = true,
-  onDebugLog?: (msg: string) => void,
+  logger?: Logger,
   identifierCaseSensitive: boolean = false,
 ): { nodes: LineageNode[]; edges: LineageEdge[]; stats: ParseStats; neighborPairs: Array<{ source: string; target: string }> } {
   const { nodes, nodeIds } = buildNodeList(objects, identifierCaseSensitive);
@@ -656,14 +656,14 @@ function buildNodesAndEdges(
   const nodeMap = new Map(nodes.map(n => [n.id, n]));
   const crossDbRegexRefs = new Map<string, { sources: string[]; targets: string[] }>();
 
-  const parseTrace: ParseTraceCtx | undefined = onDebugLog
-    ? { budget: PARSE_TRACE_BUDGET, emit: onDebugLog }
+  const parseTrace: ParseTraceCtx | undefined = logger
+    ? { budget: PARSE_TRACE_BUDGET, logger }
     : undefined;
   const traceStartBudget = parseTrace?.budget ?? 0;
 
   const ctx: EdgeContext = { identifierCaseSensitive, currentDatabase, mutationsByNode: new Map(), nodeIds, allNodeIds, allObjectMeta, nodeMap, edges, edgeKeys, stats, neighborPairs, grouped, crossDbRegexRefs, parseTrace };
 
-  if (onDebugLog) onDebugLog(`Starting processing of ${nodes.length} nodes...`);
+  logger?.debug(`Starting processing of ${nodes.length} nodes...`);
   let scriptedCount = 0;
 
   for (const node of nodes) {
@@ -684,9 +684,9 @@ function buildNodesAndEdges(
     }
   }
 
-  if (onDebugLog) onDebugLog(`Finished processing. Scripted objects found: ${scriptedCount}`);
+  logger?.debug(`Finished processing. Scripted objects found: ${scriptedCount}`);
   if (parseTrace && traceStartBudget > 0 && parseTrace.budget === 0) {
-    onDebugLog!(`Parse trace sample limit reached (${traceStartBudget} bodies) — see [Parse] aggregate stats for full counts`);
+    logger!.debug(`Parse trace sample limit reached (${traceStartBudget} bodies) — see [Parse] aggregate stats for full counts`);
   }
 
   createVirtualNodes(nodes, nodeIds, edges, edgeKeys, crossDbRegexRefs, grouped.crossDbMetaDeps, ctx.mutationsByNode, currentDatabase, identifierCaseSensitive, externalRefsEnabled);

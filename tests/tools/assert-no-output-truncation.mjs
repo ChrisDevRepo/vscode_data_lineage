@@ -13,7 +13,7 @@ const ELLIPSIS = /…|\\u2026|\.\.\.['"`]/;
 const CUT_MARKERS = /truncated to|\[truncated|…\[\+|\\u2026 ?\[\+|\bcapRejectionText\b|\bcapUtf8Text\b|\bcapPreviewProse\b/;
 const TRUNC_CALL = /\btrunc(?:AtWordBoundary)?\(/;
 const TRUNC_DEFINITION = /\bfunction\s+trunc(?:AtWordBoundary)?\(/;
-const LOG_CALL = /\.(?:debug|info|warn|error|trace|log)\(|\b(?:log|debugLog|onDebugLog|debugLogger)\??\(/;
+const LOG_CALL = /\.(?:debug|info|warn|error|trace|log)\(|\b(?:log|debugLog|debugLogger)\??\(/;
 
 /**
  * Visible elisions accepted as intentional, plus the log helper file. One entry per line: file, a

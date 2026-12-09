@@ -10,7 +10,6 @@ import {
   safeStringifyForLog,
   LOG_TRUNC_JSON,
   OUTPUT_POINTER,
-  type LogCategory,
 } from '../utils/log';
 import { notifyError, notifyWarning, notifyWarningOnce, vscodeNotifier } from '../host/notices';
 import { createNotices, isFirstToast } from '../utils/notifications';
@@ -75,31 +74,6 @@ declare const __BUILD_TIMESTAMP__: string;
 /** Maximum number of recent webview errors retained for diagnostics. */
 const MAX_LAST_ERRORS = 10;
 
-const WEBVIEW_LOG_CATEGORIES: Readonly<Record<string, LogCategory>> = {
-  ai: 'AI',
-  bridge: 'Bridge',
-  config: 'Config',
-  db: 'DB',
-  dacpac: 'Dacpac',
-  detail: 'Detail',
-  filter: 'Filter',
-  parse: 'Parse',
-  project: 'Project',
-  stats: 'Stats',
-  trace: 'Filter',
-  graph: 'Bridge',
-  saveview: 'Project',
-};
-
-function parseWebviewLog(text: string): { category: LogCategory; message: string } {
-  const match = /^\s*\[([A-Za-z][A-Za-z0-9]*)\]\s*/.exec(text);
-  if (!match) return { category: 'Bridge', message: text };
-  return {
-    category: WEBVIEW_LOG_CATEGORIES[match[1].toLowerCase()] ?? 'Bridge',
-    message: text.slice(match[0].length),
-  };
-}
-
 /**
  * Splits a project list into records the webview contract accepts and those it rejects. The send
  * validates the whole frame, so one bad record would cost every project; partitioning keeps the
@@ -119,11 +93,11 @@ export function partitionSendableProjects(
   return { sendable, rejected };
 }
 
-function postProjectsList(host: BridgeHost, store: ProjectStore): void {
+function postProjectsList(host: BridgeHost, store: ProjectStore, logger: Logger): void {
   const { sendable, rejected } = partitionSendableProjects(store.projects);
   for (const record of rejected) {
-    host.log('warn', 'Bridge', 'A saved project failed validation and was not sent to the view');
-    host.log('debug', 'Bridge', `Project "${record.id}" was not sent to the view — ${record.issues}`);
+    logger.warn('A saved project failed validation and was not sent to the view');
+    logger.debug(`Project "${record.id}" was not sent to the view — ${record.issues}`);
   }
   void host.postMessage({
     type: 'projects-list',
@@ -238,6 +212,10 @@ export function createMessageHandlers(
   chat?: ChatController,
 ): MessageHandlerBundle {
 
+  const bridgeLogger = Logger.create(outputChannel, 'Bridge');
+  const dacpacLogger = Logger.create(outputChannel, 'Dacpac');
+  const filterLogger = Logger.create(outputChannel, 'Filter');
+
   type DacpacPreview = Awaited<ReturnType<typeof extractSchemaPreview>>;
   let cachedDacpac: DacpacPreview | null = null;
   /**
@@ -253,7 +231,7 @@ export function createMessageHandlers(
     sourceName: string,
   ): void {
     const logger = Logger.create(outputChannel, 'Parse');
-    const model = extractDacpacFiltered(dacpac.elements, new Set(schemas), dacpac.dspName, (msg) => logger.debug(msg), (msg) => logger.info(msg), {
+    const model = extractDacpacFiltered(dacpac.elements, new Set(schemas), dacpac.dspName, logger, {
       externalRefsEnabled: config.externalRefs.enabled,
       identifierCaseSensitive: dacpac.identifierCaseSensitive,
     });
@@ -320,8 +298,8 @@ export function createMessageHandlers(
     for (const tab of previews.filter((candidate) => !candidate.isActive)) {
       const closed = await Promise.resolve(vscode.window.tabGroups.close(tab)).catch(() => false);
       if (!closed) {
-        host.log('warn', 'Bridge', 'A hidden report preview tab could not be closed');
-        host.log('debug', 'Bridge', `Hidden report preview tab "${tab.label}" could not be closed`);
+        bridgeLogger.warn('A hidden report preview tab could not be closed');
+        bridgeLogger.debug(`Hidden report preview tab "${tab.label}" could not be closed`);
       }
     }
     return previews.some((tab) => tab.isActive);
@@ -347,9 +325,9 @@ export function createMessageHandlers(
     try {
       await clearStoredRun(context.globalState, profileId);
     } catch (err) {
-      host.log('warn', 'Bridge', 'Failed to clear AI run memory for a saved view');
-      host.log('debug', 'Bridge', `AI run memory clear failed — ${err instanceof Error ? err.message : String(err)}`);
-      host.log('debug', 'Bridge', `AI run memory not cleared for view ${profileId}`);
+      bridgeLogger.warn('Failed to clear AI run memory for a saved view');
+      bridgeLogger.debug(`AI run memory clear failed — ${err instanceof Error ? err.message : String(err)}`);
+      bridgeLogger.debug(`AI run memory not cleared for view ${profileId}`);
     }
   }
 
@@ -412,7 +390,7 @@ export function createMessageHandlers(
           const isRetry = ended;
           if (isRetry) {
             if (current !== mine || retrying) {
-              host.log('info', 'Bridge', 'Retry skipped — a newer load replaced this one or a retry is running');
+              bridgeLogger.info('Retry skipped — a newer load replaced this one or a retry is running');
               return Promise.resolve(undefined as R);
             }
             retrying = true;
@@ -440,7 +418,6 @@ export function createMessageHandlers(
   const unlessCancelled = (live: () => AbortSignal, fn: (model: DatabaseModel) => void) =>
     (model: DatabaseModel): void => { if (!live().aborted) fn(model); };
 
-  const bridgeLogger = Logger.create(outputChannel, 'Bridge');
   /** A chat frame reaches the controller; without one (AI disabled) it is logged and dropped. */
   const chatFrame = (msg: ChatToExtensionMsg): Promise<void> | void => {
     if (chat) return chat.receive(msg);
@@ -448,7 +425,7 @@ export function createMessageHandlers(
   };
   const handlers: WebviewMessageHandlers = {
     'ready': async () => {
-      host.log('info', 'Bridge', 'Webview ready');
+      bridgeLogger.info('Webview ready');
       if (loadDemoFlag) {
         await handleLoadDemo(host, getSession, outputChannel, (m) => {
           setCurrentModel(m, false, null);
@@ -457,25 +434,25 @@ export function createMessageHandlers(
         return;
       }
       if (host.getGlobalState().get(PROJECT_STORE_KEY) === undefined) {
-        host.log('info', 'Bridge', 'No project store found, triggering migration');
+        bridgeLogger.info('No project store found, triggering migration');
         await migrateFromWorkspaceState(context);
       }
       const config = buildExtensionConfig(host.getConfiguration());
       const store = loadProjectStore(context);
       const sess = getSession();
-      postProjectsList(host, store);
+      postProjectsList(host, store, bridgeLogger);
       // Every `ready` (first, or after a webview reload) re-syncs the session's model: a load a
       // command installed before the webview could receive it, or a post lost across a reload, is
       // delivered here.
       if (sess.model) {
-        host.log('info', 'Bridge', 'Restoring the session model');
-        host.log('debug', 'Bridge', `Restoring session for project: ${sess.projectName}`);
+        bridgeLogger.info('Restoring the session model');
+        bridgeLogger.debug(`Restoring session for project: ${sess.projectName}`);
         host.postMessage({ type: 'dacpac-model', model: sess.model, config, sourceName: sess.projectName ?? 'Project', autoVisualize: true, projectId: sess.currentProjectId ?? undefined });
       }
     },
     'show-detail': async (msg) => {
-      host.log('info', 'Bridge', 'Node detail opened');
-      host.log('debug', 'Bridge', `Node detail opened — ${msg.node?.id || '(no node)'}`);
+      bridgeLogger.info('Node detail opened');
+      bridgeLogger.debug(`Node detail opened — ${msg.node?.id || '(no node)'}`);
       if (msg.node) {
         lastDetailNode = msg.node;
       } else {
@@ -499,7 +476,7 @@ export function createMessageHandlers(
         detailPanel.webview.onDidReceiveMessage(async (rawM) => {
           const parsed = DetailPanelToExtensionMsgSchema.safeParse(rawM);
           if (!parsed.success) {
-            logRejectedFrame((level, text) => host.log(level, 'Bridge', text), 'detail-panel', rawM, parsed.error);
+            logRejectedFrame(bridgeLogger, 'detail-panel', rawM, parsed.error);
             return;
           }
           try {
@@ -531,7 +508,7 @@ export function createMessageHandlers(
               await handlers['show-warning'](m);
             }
           } catch (err) {
-            host.log('error', 'Bridge', 'Detail panel handler threw unexpectedly', err);
+            bridgeLogger.error('Detail panel handler threw unexpectedly', err);
           }
         });
       } else {
@@ -572,25 +549,25 @@ export function createMessageHandlers(
       }
     },
     'open-dacpac': loadHandler(async (host, live) => {
-      host.log('info', 'Bridge', 'Opening dacpac picker');
+      bridgeLogger.info('Opening dacpac picker');
       const dacpacUri = await host.showOpenDialog({
         filters: { 'DACPAC': ['dacpac'] },
         title: 'Select a .dacpac file'
       });
       if (dacpacUri) {
         const dacpacPath = vscode.Uri.parse(dacpacUri).fsPath;
-        host.log('info', 'Bridge', 'Dacpac selected');
-        host.log('debug', 'Bridge', `Selected dacpac: ${dacpacPath}`);
+        bridgeLogger.info('Dacpac selected');
+        bridgeLogger.debug(`Selected dacpac: ${dacpacPath}`);
         const data = await host.readFile(dacpacUri);
-        if (isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
+        if (isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
         const config = buildExtensionConfig(host.getConfiguration());
         let extracted: Awaited<ReturnType<typeof extractSchemaPreview>>;
         try {
           extracted = await extractSchemaPreview(data);
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
-          host.log('error', 'Dacpac', 'Open dacpac', err);
-          host.log('debug', 'Dacpac', `Open dacpac failed: ${dacpacPath}`);
+          dacpacLogger.error('Open dacpac', err);
+          dacpacLogger.debug(`Open dacpac failed: ${dacpacPath}`);
           host.postMessage({ type: 'db-error', message: `Could not open ${path.basename(dacpacPath)}: ${reason}` });
           return;
         }
@@ -604,20 +581,20 @@ export function createMessageHandlers(
           sourceName: path.basename(dacpacPath, '.dacpac'),
           filePath: dacpacPath
         });
-        host.log('info', 'Dacpac', `Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
+        dacpacLogger.info(`Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
       } else {
-        host.log('info', 'Bridge', 'Dacpac picker cancelled');
+        bridgeLogger.info('Dacpac picker cancelled');
         host.postMessage({ type: 'db-cancelled' });
       }
     }),
     'load-project': loadHandler(async (host, live, msg) => {
-      host.log('info', 'Bridge', 'Loading project');
-      host.log('debug', 'Bridge', `Loading project: ${msg.id}`);
+      bridgeLogger.info('Loading project');
+      bridgeLogger.debug(`Loading project: ${msg.id}`);
       const store = loadProjectStore(context);
       const project = store.projects.find(p => p.id === msg.id);
       if (!project) {
-        host.log('error', 'Bridge', 'Load project', { code: 'project-not-found' });
-        host.log('debug', 'Bridge', `Project not found: ${msg.id}`);
+        bridgeLogger.error('Load project', { code: 'project-not-found' });
+        bridgeLogger.debug(`Project not found: ${msg.id}`);
         host.postMessage({ type: 'db-error', message: `Project not found: ${msg.id}` });
         return;
       }
@@ -625,14 +602,14 @@ export function createMessageHandlers(
       if (project.connection.type === 'dacpac') {
         try {
           const fileUri = vscode.Uri.file(project.connection.path);
-          host.log('debug', 'Bridge', `Reading dacpac file: ${fileUri.fsPath}`);
+          bridgeLogger.debug(`Reading dacpac file: ${fileUri.fsPath}`);
           const data = await host.readFile(fileUri.toString());
-          if (live().aborted || isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
+          if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
 
           const refreshed = { ...project, updatedAt: new Date().toISOString() };
           const updatedStore = updateProject(store, refreshed);
           await saveProjectStore(context, updatedStore);
-          postProjectsList(host, updatedStore);
+          postProjectsList(host, updatedStore, bridgeLogger);
 
           const config = buildExtensionConfig(host.getConfiguration());
           const schemas = project.connection.schemas;
@@ -640,25 +617,25 @@ export function createMessageHandlers(
           const extracted = await extractSchemaPreview(data);
           if (live().aborted) return;
           if (schemas && schemas.length > 0) {
-            host.log('debug', 'Bridge', `Extracting filtered dacpac for schemas: ${trunc(schemas, LOG_TRUNC_LIST)}`);
+            bridgeLogger.debug(`Extracting filtered dacpac for schemas: ${trunc(schemas, LOG_TRUNC_LIST)}`);
             const name = project.connection.displayName;
             installFilteredDacpac(host, extracted, schemas, config, { id: project.id, name }, name);
           } else {
-            host.log('debug', 'Bridge', 'No schemas in project, showing preview');
+            bridgeLogger.debug('No schemas in project, showing preview');
             const { preview } = extracted;
             cachedDacpac = extracted;
             host.postMessage({ type: 'dacpac-schema-preview', preview, config, sourceName: project.connection.displayName });
-            host.log('info', 'Dacpac', `Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
+            dacpacLogger.info(`Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
           }
         } catch (err) {
           if (err instanceof vscode.FileSystemError && err.code === 'FileNotFound') {
-            host.log('warn', 'Bridge', 'Dacpac file not found');
-            host.log('debug', 'Bridge', `Dacpac file not found: ${project.connection.path}`);
+            bridgeLogger.warn('Dacpac file not found');
+            bridgeLogger.debug(`Dacpac file not found: ${project.connection.path}`);
             host.postMessage({ type: 'last-dacpac-gone' });
           } else {
             const reason = err instanceof Error ? err.message : String(err);
-            host.log('error', 'Bridge', 'Load project', err);
-            host.log('debug', 'Bridge', `Load project failed: ${project.connection.path}`);
+            bridgeLogger.error('Load project', err);
+            bridgeLogger.debug(`Load project failed: ${project.connection.path}`);
             host.postMessage({ type: 'db-error', message: `Could not load ${project.connection.displayName}: ${reason}` });
           }
         }
@@ -673,7 +650,7 @@ export function createMessageHandlers(
             updatedAt: new Date().toISOString(),
           });
           await saveProjectStore(context, updatedStore);
-          postProjectsList(host, updatedStore);
+          postProjectsList(host, updatedStore, bridgeLogger);
         };
         await withDbProgressHost(host, dbEnv, 'Loading project', (patch, signal, onConnecting) => connectDatabase(dbEnv, { ...dbConn.connectionInfo, ...patch }, signal, onConnecting), async (session) => {
           lastConnectionInfo = session.connectionInfo;
@@ -691,39 +668,39 @@ export function createMessageHandlers(
       }
     }),
     'save-project': async (msg) => {
-      host.log('debug', 'Bridge', `Saving project: ${msg.project?.name}`);
+      bridgeLogger.debug(`Saving project: ${msg.project?.name}`);
       const store = loadProjectStore(context);
       const updated = updateProject(store, msg.project);
       await saveProjectStore(context, updated);
       const sess = getSession();
       sess.currentProjectId = msg.project.id;
       sess.projectName = msg.project.name;
-      postProjectsList(host, updated);
+      postProjectsList(host, updated, bridgeLogger);
     },
     'delete-project': async (msg) => {
-      host.log('debug', 'Bridge', `Deleting project: ${msg.id}`);
+      bridgeLogger.debug(`Deleting project: ${msg.id}`);
       const store = loadProjectStore(context);
       const profileIds = (store.projects.find(p => p.id === msg.id)?.filterProfiles ?? []).map(fp => fp.id);
       const updated = deleteProject(store, msg.id);
       await saveProjectStore(context, updated);
       const sess = getSession();
       if (sess.currentProjectId === msg.id) sess.currentProjectId = null;
-      postProjectsList(host, updated);
+      postProjectsList(host, updated, bridgeLogger);
       for (const profileId of profileIds) {
         await clearStoredRunLogged(profileId);
       }
     },
     'load-demo': loadHandler(async (host, live) => {
-      host.log('debug', 'Bridge', 'Loading demo');
+      bridgeLogger.debug('Loading demo');
       await handleLoadDemo(host, getSession, outputChannel, unlessCancelled(live, (m) => {
         setCurrentModel(m, false, null);
         getSession().projectName = 'Demo';
       }));
     }),
     'dacpac-visualize': loadHandler(async (host, _live, msg) => {
-      host.log('debug', 'Bridge', `Dacpac visualize requested for schemas: ${msg.schemas?.join(', ')}`);
+      bridgeLogger.debug(`Dacpac visualize requested for schemas: ${msg.schemas?.join(', ')}`);
       if (!cachedDacpac) {
-        host.log('error', 'Bridge', 'Dacpac visualize', { code: 'session-expired' });
+        bridgeLogger.error('Dacpac visualize', { code: 'session-expired' });
         host.postMessage({ type: 'db-error', message: 'Session expired. Please reopen the file.' });
         return;
       }
@@ -734,15 +711,15 @@ export function createMessageHandlers(
         installFilteredDacpac(host, cachedDacpac, msg.schemas, config, msg.projectId ? { id: msg.projectId, name: projectName } : null, projectName);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        host.log('error', 'Dacpac', 'Dacpac visualize', err);
+        dacpacLogger.error('Dacpac visualize', err);
         host.postMessage({ type: 'db-error', message: `Could not build the lineage model: ${reason}` });
       }
     }),
     'db-visualize': loadHandler(async (host, live, msg) => {
-      host.log('debug', 'Bridge', `Database visualize requested for schemas: ${msg.schemas?.join(', ')}`);
+      bridgeLogger.debug(`Database visualize requested for schemas: ${msg.schemas?.join(', ')}`);
       return withDbProgressHost(host, dbEnv, 'Loading selected schemas', async (patch, signal, onConnecting) => {
         if (!lastConnectionInfo) {
-          host.log('error', 'Bridge', 'Database visualize', { code: 'no-connection-info' });
+          bridgeLogger.error('Database visualize', { code: 'no-connection-info' });
           host.postMessage({ type: 'db-error', message: 'No stored connection info. Please reconnect.' });
           return undefined;
         }
@@ -783,7 +760,7 @@ export function createMessageHandlers(
           const store = loadProjectStore(context);
           const updated = updateProject(store, pendingProject);
           await saveProjectStore(context, updated);
-          postProjectsList(host, updated);
+          postProjectsList(host, updated, bridgeLogger);
         }
       });
     }),
@@ -798,7 +775,7 @@ export function createMessageHandlers(
       sess.renderLimitHit = uiState.renderLimitHit;
       getUiDiagnostics(sess).lastUiSyncAt = Date.now();
       if (prevCount !== uiState.filteredCount || prevHit !== uiState.renderLimitHit) {
-        host.log('debug', 'Filter', `State sync — ${uiState.filteredCount} nodes, renderLimitHit=${uiState.renderLimitHit}`);
+        filterLogger.debug(`State sync — ${uiState.filteredCount} nodes, renderLimitHit=${uiState.renderLimitHit}`);
       }
     },
     'render-state': (msg) => {
@@ -809,40 +786,39 @@ export function createMessageHandlers(
       state.lastUiSyncAt = Date.now();
     },
     'db-connect': loadHandler((host) => {
-      host.log('debug', 'Bridge', 'Database connect requested');
+      bridgeLogger.debug('Database connect requested');
       return withDbProgressHost(host, dbEnv, 'Connecting', (_patch, signal, onConnecting) => connectDatabase(dbEnv, undefined, signal, onConnecting), (conn) => {
         lastConnectionInfo = conn.connectionInfo;
         return runDbPhase1Host(host, conn, outputChannel, dmvQueries.reload);
       });
     }),
     'cancel-load': (msg) => {
-      host.log('debug', 'Bridge', 'Load cancel requested');
+      bridgeLogger.debug('Load cancel requested');
       if (current?.id === msg.loadId) current.cancel();
     },
     'save-view': async (msg) => {
-      const logger = Logger.create(outputChannel, 'Bridge');
-      logger.debug(`Saving filter view: "${msg.profile?.name}" (projectId: ${msg.projectId})`);
+      bridgeLogger.debug(`Saving filter view: "${msg.profile?.name}" (projectId: ${msg.projectId})`);
       try {
         const store = loadProjectStore(context);
         const updated = addFilterProfile(store, msg.projectId, msg.profile);
         await saveProjectStore(context, updated);
-        logger.info('Saved filter view');
-        postProjectsList(host, updated);
+        bridgeLogger.info('Saved filter view');
+        postProjectsList(host, updated, bridgeLogger);
         try {
           const sess = getSession();
           const run = buildStoredRun(msg.profile, sess.presentationArtifact, id => sess.columnStore.getDdl(id));
           if (run) {
             const chars = await writeStoredRun(context.globalState, msg.profile.id, run);
-            logger.debug(`AI run memory stored for "${msg.profile?.name}" (${chars} chars).`);
+            bridgeLogger.debug(`AI run memory stored for "${msg.profile?.name}" (${chars} chars).`);
           } else {
-            logger.debug(`AI run memory kept for "${msg.profile?.name}" — the save resolves to no presented run.`);
+            bridgeLogger.debug(`AI run memory kept for "${msg.profile?.name}" — the save resolves to no presented run.`);
           }
         } catch (runErr) {
-          logger.warn('Failed to store AI run memory for the saved view');
-          logger.debug(`AI run memory store failed — ${runErr instanceof Error ? runErr.message : String(runErr)}`);
+          bridgeLogger.warn('Failed to store AI run memory for the saved view');
+          bridgeLogger.debug(`AI run memory store failed — ${runErr instanceof Error ? runErr.message : String(runErr)}`);
         }
       } catch (err) {
-        logger.error('Failed to save filter view', err);
+        bridgeLogger.error('Failed to save filter view', err);
         throw err;
       }
     },
@@ -851,35 +827,35 @@ export function createMessageHandlers(
       await saveProjectStore(context, { ...store, lastWizardView: msg.view });
     },
     'delete-view': async (msg) => {
-      host.log('debug', 'Bridge', `Deleting filter view: ${msg.profileId}`);
+      bridgeLogger.debug(`Deleting filter view: ${msg.profileId}`);
       const store = loadProjectStore(context);
       const updated = deleteFilterProfile(store, msg.projectId, msg.profileId);
       await saveProjectStore(context, updated);
-      postProjectsList(host, updated);
+      postProjectsList(host, updated, bridgeLogger);
       await clearStoredRunLogged(msg.profileId);
     },
     'rebuild': async () => {
-      host.log('debug', 'Bridge', 'Rebuild requested');
+      bridgeLogger.debug('Rebuild requested');
       const config = buildExtensionConfig(host.getConfiguration());
       host.postMessage({ type: 'rebuild-config', config });
     },
     'reload': () => {
-      host.log('debug', 'Bridge', 'Reloading panel');
+      bridgeLogger.debug('Reloading panel');
       host.executeCommand('dataLineageViz.open', { replace: true });
     },
     'request-projects': () => {
-      host.log('debug', 'Bridge', 'Projects list requested');
+      bridgeLogger.debug('Projects list requested');
       const store = loadProjectStore(context);
-      postProjectsList(host, store);
+      postProjectsList(host, store, bridgeLogger);
     },
     'open-external': async (msg) => {
       if (msg.url) {
-        host.log('debug', 'Bridge', `Opening external URL: ${msg.url}`);
+        bridgeLogger.debug(`Opening external URL: ${msg.url}`);
         await host.openExternal(msg.url);
       }
     },
     'open-settings': () => {
-      host.log('debug', 'Bridge', 'Opening extension settings');
+      bridgeLogger.debug('Opening extension settings');
       host.executeCommand('workbench.action.openSettings', 'dataLineageViz');
     },
     /**
@@ -890,7 +866,7 @@ export function createMessageHandlers(
      */
     'export-file': async (msg) => {
       const defaultName = path.basename(msg.defaultName);
-      host.log('debug', 'Bridge', `Exporting file: ${defaultName}`);
+      bridgeLogger.debug(`Exporting file: ${defaultName}`);
       const saved = await host.showSaveDialog({ defaultPath: defaultName });
       if (saved) {
         await host.writeFile(saved, Buffer.from(msg.data, 'utf-8'));
@@ -911,7 +887,7 @@ export function createMessageHandlers(
      * fallback shows the document and warns.
      */
     'ai-open-in-editor': async (msg) => {
-      host.log('debug', 'Bridge', 'Opening AI description in editor');
+      bridgeLogger.debug('Opening AI description in editor');
       const content = stripFocusNodeLinks(msg.markdown);
       const doc = await writeReportDocument(content);
       if (await settleReportPreviews(doc)) return;
@@ -919,14 +895,15 @@ export function createMessageHandlers(
         await vscode.commands.executeCommand('markdown.showPreviewToSide', doc.uri);
       } catch (err) {
         await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside });
-        host.log('warn', 'Bridge', 'Markdown preview unavailable — the report opened as a Markdown document');
-        host.log('debug', 'Bridge', `Markdown preview unavailable — ${err instanceof Error ? err.message : String(err)}`);
+        bridgeLogger.warn('Markdown preview unavailable — the report opened as a Markdown document');
+        bridgeLogger.debug(`Markdown preview unavailable — ${err instanceof Error ? err.message : String(err)}`);
       }
     },
     'log': (msg) => {
       const level = msg.level ?? 'debug';
-      const { category, message } = parseWebviewLog(msg.text ?? '');
-      host.log(level, category, message);
+      const logger = Logger.create(outputChannel, msg.category);
+      if (level === 'error') logger.error(msg.text, undefined);
+      else logger[level](msg.text);
     },
     'error': (msg) => {
       const source = msg.source ?? 'unknown';
@@ -952,30 +929,29 @@ export function createMessageHandlers(
         ? `Data Lineage hit an error and is reloading the view — ${OUTPUT_POINTER}.`
         : `Data Lineage encountered an unexpected error — ${OUTPUT_POINTER}.`;
 
-      host.log('error', 'Bridge', `Webview ${sanitizeForLog(source)} — messageType=error; source=${sanitizeForLog(source)}; component=${componentLine}`, err);
-      host.log('debug', 'Bridge', `Webview ${sanitizeForLog(source)} error notification="${userMessage}" context=${contextLine}`);
+      bridgeLogger.error(`Webview ${sanitizeForLog(source)} — messageType=error; source=${sanitizeForLog(source)}; component=${componentLine}`, err);
+      bridgeLogger.debug(`Webview ${sanitizeForLog(source)} error notification="${userMessage}" context=${contextLine}`);
       if (isFirstToast('Webview error', userMessage)) vscodeNotifier.error(userMessage);
     },
     'show-warning': (msg) => {
       const text = typeof msg.text === 'string' ? msg.text : '';
       notifyWarningOnce(
-        Logger.create(outputChannel, 'Bridge'),
+        bridgeLogger,
         'Webview warning notification',
         `Data Lineage: ${text}`,
         { messageType: 'show-warning' },
       );
     },
     'view-render-result': (msg) => {
-      const logger = Logger.create(outputChannel, 'Bridge');
       if (msg.of === 0) return;
       if (msg.rendered === msg.of) {
-        logger.debug(`AI view rendered — ${msg.rendered}/${msg.of} nodes resolved`);
+        bridgeLogger.debug(`AI view rendered — ${msg.rendered}/${msg.of} nodes resolved`);
       } else if (msg.rendered > 0) {
-        logger.info(`AI view rendered ${msg.rendered}/${msg.of} — ${msg.unresolved.length} scoped id(s) not in the loaded model`);
-        logger.debug(`AI view unresolved ids: ${trunc(msg.unresolved.join(', '), 200)}`);
+        bridgeLogger.info(`AI view rendered ${msg.rendered}/${msg.of} — ${msg.unresolved.length} scoped id(s) not in the loaded model`);
+        bridgeLogger.debug(`AI view unresolved ids: ${trunc(msg.unresolved.join(', '), 200)}`);
       } else {
-        logger.warn(`AI view rendered 0/${msg.of} — none of the scoped objects are in the loaded render model`);
-        logger.debug(`AI view unresolved ids: ${trunc(msg.unresolved.join(', '), 200)}`);
+        bridgeLogger.warn(`AI view rendered 0/${msg.of} — none of the scoped objects are in the loaded render model`);
+        bridgeLogger.debug(`AI view unresolved ids: ${trunc(msg.unresolved.join(', '), 200)}`);
       }
     },
     'chat.send': chatFrame,
@@ -1008,12 +984,12 @@ const inlineNotices = createNotices({ info: () => {}, warning: () => {}, error: 
  * posted as a `db-error`, so the loader shows it inline and leaves its loading state instead of
  * spinning to its timeout.
  */
-function isDacpacTooLarge(bytes: number, host: BridgeHost, outputChannel: vscode.LogOutputChannel): boolean {
+function isDacpacTooLarge(bytes: number, host: BridgeHost, logger: Logger): boolean {
   if (bytes <= MAX_DACPAC_BYTES) return false;
   const mb = (bytes / 1024 / 1024).toFixed(1);
   const message = `Dacpac too large (${mb} MB). Max supported is ${MAX_DACPAC_BYTES / 1024 / 1024} MB.`;
   inlineNotices.notifyError(
-    Logger.create(outputChannel, 'Dacpac'),
+    logger,
     'Validate dacpac size',
     message,
     new Error(`DACPAC size ${bytes} exceeds ${MAX_DACPAC_BYTES}`),
@@ -1046,24 +1022,25 @@ export function isModelOverLimit(model: DatabaseModel, maxNodes: number, logger:
 
 async function handleLoadDemo(host: BridgeHost, getSession: () => AiSession, outputChannel: vscode.LogOutputChannel, onModelBuilt?: (model: DatabaseModel) => void) {
   const config = buildExtensionConfig(host.getConfiguration());
+  const dacpacLogger = Logger.create(outputChannel, 'Dacpac');
   try {
     const demoUri = vscode.Uri.joinPath(host.getExtensionUri(), 'assets', 'demo.dacpac');
-    host.log('debug', 'Dacpac', `Loading demo dacpac from: ${demoUri.fsPath}`);
+    dacpacLogger.debug(`Loading demo dacpac from: ${demoUri.fsPath}`);
     const data = await host.readFile(demoUri.toString());
-    if (isDacpacTooLarge(data.byteLength, host, outputChannel)) return;
+    if (isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
     const logger = Logger.create(outputChannel, 'Parse');
-    const model = await extractDacpac(data, (msg) => logger.debug(msg), (msg) => logger.info(msg), {
+    const model = await extractDacpac(data, logger, {
       externalRefsEnabled: config.externalRefs.enabled,
     });
     if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
     onModelBuilt?.(model);
     if (model.parseStats) handleParseStats(model.parseStats, outputChannel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
-    host.log('info', 'Dacpac', `Demo loaded: ${model.nodes.length} nodes`);
+    dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
     host.postMessage({ type: 'dacpac-model', model, config, sourceName: 'AdventureWorks (Demo)', autoVisualize: true, isDemo: true });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     inlineNotices.notifyError(
-      Logger.create(outputChannel, 'Dacpac'),
+      dacpacLogger,
       'Load demo',
       `Data Lineage: Failed to load demo — ${msg}`,
       err,
@@ -1117,6 +1094,7 @@ async function withDbProgressHost(
   phaseFn: (session: DbSession, signal: AbortSignal) => Promise<void>,
 ) {
   const onConnecting = (label: string) => { void host.postMessage({ type: 'db-progress', label }); };
+  const dbLogger = Logger.create(env.outputChannel, 'DB');
   await host.withProgress(title, async (signal) => {
     let session: DbSession | undefined;
     try {
@@ -1124,7 +1102,7 @@ async function withDbProgressHost(
       if (session && !signal.aborted) {
         await phaseFn(session, signal);
       } else {
-        host.log('info', 'DB', `${title} cancelled or failed to connect`);
+        dbLogger.info(`${title} cancelled or failed to connect`);
         host.postMessage({ type: 'db-cancelled' });
       }
     } catch (err) {
@@ -1138,20 +1116,20 @@ async function withDbProgressHost(
         const reported = reportConnectionError(
           failure.error,
           target,
-          Logger.create(env.outputChannel, 'DB'),
+          dbLogger,
           connectionErrorHooks(env, target.connectionId, signal.aborted ? undefined : retry),
         );
         host.postMessage({ type: 'db-error', message: reported.message, transient: isTransientConnectionError(failure.error) });
       } else {
         const message = redactSecrets(err instanceof Error ? err.message : String(err));
-        host.log('error', 'DB', title, err);
+        dbLogger.error(title, err);
         host.postMessage({ type: 'db-error', message });
       }
     } finally {
       if (session) {
         await session.dispose().catch((err: unknown) => {
-          host.log('warn', 'DB', 'Disconnect failed');
-          host.log('debug', 'DB', `Disconnect failed — ${err instanceof Error ? err.message : String(err)}`);
+          dbLogger.warn('Disconnect failed');
+          dbLogger.debug(`Disconnect failed — ${err instanceof Error ? err.message : String(err)}`);
         });
       }
     }
@@ -1237,13 +1215,13 @@ async function handleTableStatsRequestHost(
       void postToDetail(panel, { type: 'table-stats-error', objectRef, message: reported.message }, logger);
       return;
     }
-    host.log('error', 'Stats', 'Profiling failed', { code: err instanceof Error ? err.name : typeof err });
-    host.log('debug', 'Stats', `Profiling failed — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
+    logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err });
+    logger.debug(`Profiling failed — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
     void postToDetail(panel, { type: 'table-stats-error', objectRef, message: redactSecrets(err instanceof Error ? err.message : String(err)) }, logger);
   } finally {
     if (session) {
       await session.dispose().catch((err: unknown) =>
-        host.log('warn', 'Stats', `Disconnect failed: ${err instanceof Error ? err.message : String(err)}`));
+        logger.warn(`Disconnect failed: ${err instanceof Error ? err.message : String(err)}`));
     }
   }
 }

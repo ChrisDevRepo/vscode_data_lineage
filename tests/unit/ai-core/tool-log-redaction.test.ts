@@ -26,7 +26,7 @@ function completedWorld() {
   const built = buildModel({
     nodes: [node('dbo.O', 'view')], edges: [], origin: 'dbo.O',
   });
-  const engine = new NavigationEngine(built.model, built.graph, () => {}, {});
+  const engine = new NavigationEngine(built.model, built.graph, undefined, {});
   expect(engine.init({ question: 'q', origin: 'dbo.O', analysisMode: 'bb', direction: directionFromDepth(BOTH), depthIntent: BOTH })).toMatchObject({ ok: true });
   engine.getHopContext();
   expect(engine.submitFindings({ verdict: 'analyze', summary: 'S', sections: [{ angle: 'technical', text: 'a' }] }))

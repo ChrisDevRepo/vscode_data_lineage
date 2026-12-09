@@ -3,6 +3,7 @@ import { z } from 'zod';
 import './index.css';
 import './host-vscode/webview/theme.css';
 import { getHost, setHost } from './contexts/HostContext';
+import { webLog } from './utils/webLog';
 import { createVsCodeTransport } from './host-vscode/webview/transport';
 
 z.config({ jitless: true });
@@ -85,7 +86,7 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
       // A browser notice with nothing thrown behind it goes to the log, not a toast the user cannot
       // act on.
       if (!(event.error instanceof Error)) {
-        getHost().post({ type: 'log', level: 'debug', text: `[Graph] Window notice: ${event.message}` });
+        webLog('Bridge', 'debug', `Window notice: ${event.message}`);
         return;
       }
       getHost().post({
@@ -104,7 +105,7 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
   ]).then(([{ App }, { ErrorBoundary }, { setGraphLogSink }]) => {
     // The engine has no bridge of its own: this is the one place the sink is installed, before the
     // first render can build one.
-    setGraphLogSink((level, text) => getHost().post({ type: 'log', level, text }));
+    setGraphLogSink(webLog);
 
     createRoot(root).render(
       <ErrorBoundary

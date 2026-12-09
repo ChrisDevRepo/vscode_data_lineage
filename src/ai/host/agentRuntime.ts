@@ -197,12 +197,12 @@ export class AgentRuntime {
       }
     } catch (err) {
       if (isCancellationOutcome(err, this.signal) || isPortCancellation(err)) {
-        this.logger?.debug('[AI] turn aborted — closed as cancelled');
+        this.logger?.debug('turn aborted — closed as cancelled');
         await this.settleRunningNodes();
         return this.close('cancelled');
       }
       // The error line is the chat host's; a thrown text or stack can echo content: debug only.
-      if (!(err instanceof ModelPortError)) this.logger?.debug(`[AI] LangGraph turn failed — ${err instanceof Error ? err.stack : String(err)}`);
+      if (!(err instanceof ModelPortError)) this.logger?.debug(`LangGraph turn failed — ${err instanceof Error ? err.stack : String(err)}`);
       const stop = classifyTurnStop(err, sanitizeProviderErrorDiagnostic(err, 'turn'));
       return this.close('error', err instanceof GraphRecursionError ? { ...stop, code: 'recursion_limit' } : stop);
     }

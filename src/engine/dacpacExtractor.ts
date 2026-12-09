@@ -28,7 +28,7 @@ import {
 } from './types';
 import { buildModel, parseName, normalizeName } from './modelBuilder';
 import { quoteIdentifier, stripBrackets, schemaKey, normalizeColName, splitSqlName } from '../utils/sql';
-import { trunc } from '../utils/log';
+import { Logger, trunc } from '../utils/log';
 
 interface DacpacExtractionOptions {
   externalRefsEnabled?: boolean;
@@ -61,20 +61,19 @@ function countObjectsByType(objs: ExtractedObject[]): Record<'table' | 'view' | 
  */
 export async function extractDacpac(
   buffer: Uint8Array | ArrayBuffer,
-  onDebugLog?: (msg: string) => void,
-  onInfoLog?: (msg: string) => void,
+  logger?: Logger,
   options: DacpacExtractionOptions = {},
 ): Promise<DatabaseModel> {
   const xml = await extractModelXml(buffer);
-  if (onDebugLog) onDebugLog(`Dacpac: ZIP loaded — model.xml=${xml.length} chars`);
+  logger?.debug(`Dacpac: ZIP loaded — model.xml=${xml.length} chars`);
 
   const { elements, dspName, identifierCaseSensitive } = parseElements(xml);
-  if (onDebugLog) onDebugLog(`Dacpac: model.xml parsed — ${elements.length} elements (dsp=${dspName || 'unspecified'})`);
+  logger?.debug(`Dacpac: model.xml parsed — ${elements.length} elements (dsp=${dspName || 'unspecified'})`);
 
   const emptyWarning = elements.length === 0
     ? 'This dacpac appears to be empty.'
     : 'No tables, views, or stored procedures found in this file.';
-  return buildDacpacModel(elements, elements, dspName, { ...options, identifierCaseSensitive }, emptyWarning, onDebugLog, onInfoLog);
+  return buildDacpacModel(elements, elements, dspName, { ...options, identifierCaseSensitive }, emptyWarning, logger);
 }
 
 /**
@@ -106,12 +105,11 @@ export function extractDacpacFiltered(
   elements: XmlElement[],
   selectedSchemas: Set<string>,
   dspName?: string,
-  onDebugLog?: (msg: string) => void,
-  onInfoLog?: (msg: string) => void,
+  logger?: Logger,
   options: DacpacExtractionOptions = {},
 ): DatabaseModel {
   const identifierCaseSensitive = options.identifierCaseSensitive === true;
-  if (onDebugLog) onDebugLog(`Dacpac: Filtering by schemas=[${trunc(Array.from(selectedSchemas), 20)}]`);
+  logger?.debug(`Dacpac: Filtering by schemas=[${trunc(Array.from(selectedSchemas), 20)}]`);
 
   const lowerSchemas = new Set(Array.from(selectedSchemas).map(s => schemaKey(s, identifierCaseSensitive)));
   const filtered = elements.filter(el => {
@@ -120,9 +118,9 @@ export function extractDacpacFiltered(
     const { schema } = parseName(name);
     return lowerSchemas.has(schemaKey(schema, identifierCaseSensitive));
   });
-  if (onDebugLog) onDebugLog(`Dacpac: Filter — ${elements.length} → ${filtered.length} tracked elements after schema filter`);
+  logger?.debug(`Dacpac: Filter — ${elements.length} → ${filtered.length} tracked elements after schema filter`);
 
-  return buildDacpacModel(filtered, elements, dspName, options, 'No tables, views, or stored procedures found for selected schemas.', onDebugLog, onInfoLog);
+  return buildDacpacModel(filtered, elements, dspName, options, 'No tables, views, or stored procedures found for selected schemas.', logger);
 }
 
 /**
@@ -135,15 +133,14 @@ function buildDacpacModel(
   dspName: string | undefined,
   options: DacpacExtractionOptions,
   emptyWarning: string,
-  onDebugLog?: (msg: string) => void,
-  onInfoLog?: (msg: string) => void,
+  logger?: Logger,
 ): DatabaseModel {
   const identifierCaseSensitive = options.identifierCaseSensitive === true;
   const objects = extractObjects(elements, allElements, identifierCaseSensitive);
   const deps = extractDependencies(elements);
   const c = countObjectsByType(objects);
-  if (onDebugLog) onDebugLog(`Dacpac: Extracted ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function})`);
-  if (onInfoLog) onInfoLog(`Dacpac extracted — ${objects.length} objects (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}) ${deps.length} deps`);
+  logger?.debug(`Dacpac: Extracted ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function})`);
+  logger?.info(`Dacpac extracted — ${objects.length} objects (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}) ${deps.length} deps`);
 
   const model = buildModel(
     objects,
@@ -151,7 +148,7 @@ function buildDacpacModel(
     extractObjectsLightweight(allElements, identifierCaseSensitive),
     options.databaseName,
     options.externalRefsEnabled ?? DEFAULT_CONFIG.externalRefs.enabled,
-    onDebugLog,
+    logger,
     identifierCaseSensitive,
   );
   return {

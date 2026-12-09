@@ -14,7 +14,6 @@ import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationCall } from '..
 import { PendingGateSchema } from '../../session/sessionPhase';
 import { renderScopeSummaryMd } from '../../prompting/scopeSummaryRenderer';
 import { redactMissionBriefForLog } from '../../support/missionBriefDiagnostics';
-import { toEngineLog } from '../../support/engineLog';
 import {
   evaluateBbTargetColumnsRule,
   evaluateAlreadyStartedRule,
@@ -41,7 +40,7 @@ export function handOffToEntry(input: unknown, s: ToolServices, servedSchema: z.
   const parsed = parseToolInput(servedSchema, input);
   if (!parsed.ok) return s.logAndReturn('lineage_start_exploration', parsed.error, loggedInput);
   const { origin, mission_brief: missionBrief } = parsed.data as { origin: string; mission_brief: string };
-  s.logger.debug(`[AI] [Follow-up] new trace handed to entry origin=${sanitizeForLog(origin)}`);
+  s.logger.debug(`[Follow-up] new trace handed to entry origin=${sanitizeForLog(origin)}`);
   const result = s.logAndReturn('lineage_start_exploration', { handed_off: true }, loggedInput);
   return { ...result, control: { kind: 'reroute', entry: { origin, missionBrief } } };
 }
@@ -92,14 +91,13 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
     return s.logAndReturn('lineage_start_exploration', parallelViolation, loggedInput);
   }
   if (sess.phase.kind === 'completed' && prior && prior.status === 'complete') {
-    s.logger.debug(`[AI] [Proposal] completed result preserved during replacement review origin=${sanitizeForLog(data.origin ?? '')}`);
+    s.logger.debug(`[Proposal] completed result preserved during replacement review origin=${sanitizeForLog(data.origin ?? '')}`);
   }
   const activeFilter = isRefining
     ? structuredClone(sess.pendingExploration!.activeFilter)
     : s.buildActiveFilter(sess);
 
-  const engineLog = toEngineLog(s.logger);
-  const engine = new NavigationEngine(m, g, engineLog, { activeFilter }, sess.columnStore);
+  const engine = new NavigationEngine(m, g, s.logger, { activeFilter }, sess.columnStore);
 
   const pendingInit = sess.pendingExploration?.init;
   const listOr = (sent: readonly string[] | null | undefined, fallback: readonly string[] = []): string[] => [...(sent ?? fallback)];
@@ -129,7 +127,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
     ? (data.targetColumns ?? (isRefining ? pendingInit?.targetColumns : undefined))
     : undefined;
   if (refineAnalysisMode === 'bb' && isRefining && pendingInit?.targetColumns?.length) {
-    s.logger.debug(`[AI] [StartExploration] refine to BB drops proposal targetColumns cols=[${trunc(pendingInit.targetColumns.join(','), 120)}] origin=${sanitizeForLog(refineOrigin)}`);
+    s.logger.debug(`[StartExploration] refine to BB drops proposal targetColumns cols=[${trunc(pendingInit.targetColumns.join(','), 120)}] origin=${sanitizeForLog(refineOrigin)}`);
   }
   const sameStringSet = (a?: string[], b?: string[]): boolean => {
     const norm = (v?: string[]): string => [...(v ?? [])].map(identifierKey).sort().join('\u0000');
@@ -202,13 +200,13 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
     summary,
   };
   if (isRefining && sess.pendingExploration && sameExplorationProposal(nextProposal, sess.pendingExploration)) {
-    s.logger.debug(`[AI] [Proposal] no-op refine rejected revision=${sess.pendingExploration.revision}`);
+    s.logger.debug(`[Proposal] no-op refine rejected revision=${sess.pendingExploration.revision}`);
     return s.logAndReturn('lineage_start_exploration', makeRejection({ fault: { code: REJECTION_CODES.noOpRefine } }), loggedInput);
   }
   sess.storePendingExploration(nextProposal);
   sess.startExplorationRoundId = sess.currentRoundId;
   const proposalRevision = sess.pendingExploration!.revision;
-  s.logger.debug(`[AI] [Proposal] revision=${proposalRevision} origin=${sanitizeForLog(refineOrigin)} direction=${refineDirection} depth=${sanitizeForLog(JSON.stringify(depthIntent))}`);
+  s.logger.debug(`[Proposal] revision=${proposalRevision} origin=${sanitizeForLog(refineOrigin)} direction=${refineDirection} depth=${sanitizeForLog(JSON.stringify(depthIntent))}`);
 
   if (sess.phase.kind === 'idle' || sess.phase.kind === 'completed' || isRefining) {
     const baseDetail = renderScopeSummaryMd(summary, proposalRevision, classification);

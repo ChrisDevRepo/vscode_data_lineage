@@ -1,21 +1,22 @@
 import type { DatabaseModel } from '../engine/types';
 import { checkObjectLimit, formatObjectLimitMessage } from '../engine/modelFilters';
 import { notifyUser } from './notify';
-import { getHost } from '../contexts/HostContext';
+import type { LogCategory } from '../engine/shared/bridgeContract';
+import { webLog } from './webLog';
 
 /**
  * Refuses a model that exceeds `dataLineageViz.maxNodes` on the webview side: posts the shared
- * limit warning to the host and logs the refusal under `tag` (`Visualize`, `Filter`). The one place
+ * limit warning to the host and logs the refusal under `category`. The one place
  * the webview wires {@link checkObjectLimit} to the host channels, so every surface refuses alike.
  *
  * @param model - Candidate model, already filtered to the selection under evaluation.
  * @returns The refusal message, or `null` when within the limit.
  */
-export function refuseOverObjectLimit(model: DatabaseModel, maxNodes: number, tag: string): string | null {
+export function refuseOverObjectLimit(model: DatabaseModel, maxNodes: number, category: LogCategory): string | null {
   const check = checkObjectLimit(model, maxNodes);
   if (check.ok) return null;
   const text = formatObjectLimitMessage(check.count, check.limit);
   notifyUser(text);
-  getHost().post({ type: 'log', text: `[${tag}] Refused — ${text}`, level: 'info' });
+  webLog(category, 'info', `Refused — ${text}`);
   return text;
 }

@@ -137,7 +137,7 @@ export function openPanel(
   panel.webview.onDidReceiveMessage(async (rawMsg) => {
     const parsed = MainPanelToExtensionMsgSchema.safeParse(rawMsg);
     if (!parsed.success) {
-      logRejectedFrame((level, text) => level === 'error' ? bridgeLogger.error(text, undefined) : bridgeLogger.debug(text), 'webview', rawMsg, parsed.error);
+      logRejectedFrame(bridgeLogger, 'webview', rawMsg, parsed.error);
       return;
     }
     const msg = parsed.data;

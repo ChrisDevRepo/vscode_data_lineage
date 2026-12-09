@@ -65,7 +65,7 @@ import type { PendingGate } from '../session/sessionPhase';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
 import { classifyRejectionCode } from '../tools/toolProvider';
 import { isRecord } from '../../utils/isRecord';
-import { sanitizeForLog } from '../../utils/log';
+import { type Logger, sanitizeForLog } from '../../utils/log';
 import { isCancellationOutcome } from '../support/cancellation';
 import { safeIdentifier } from '../support/logIdentifier';
 
@@ -293,10 +293,11 @@ interface ToolGenerationAttemptInput {
   readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, rejection: ToolRejection | null) => void;
   /** Suppresses planning prose until a tool-bearing outcome is known. */
   readonly proseGate?: 'buffer-until-tool';
-  /** Secret-safe single-line diagnostic sink for unexpected dispatch errors. */
-  readonly debugLog?: (message: string) => void;
-  /** Error-level sink for an unexpected dispatch exception: tool and error class, no message. */
-  readonly errorLog?: (message: string) => void;
+  /**
+   * Secret-safe single-line diagnostics for unexpected dispatch errors (debug), and the tool and
+   * error class of an unexpected dispatch exception (error), never its message.
+   */
+  readonly logger?: Logger;
   /** See {@link ToolAttemptExecutionOptions.traceSyntheticRejection}. */
   readonly traceSyntheticRejection?: SyntheticRejectionTrace;
   /** See {@link ToolAttemptExecutionOptions.presentResultRepairDraftContext}. */
@@ -311,7 +312,7 @@ interface ToolGenerationAttemptInput {
  * `IToolRegistry.invoke`; one raised here never reaches it, so without this hook the failures the
  * model was charged for would be invisible to a trace consumer. Carries the enumerated code, tool
  * name and trace disposition; the reason prose stays on
- * {@link ToolGenerationAttemptInput.debugLog}, keeping this module free of observability imports.
+ * {@link ToolGenerationAttemptInput.logger}, keeping this module free of observability imports.
  */
 export type SyntheticRejectionTrace = (rejection: {
   callId?: string;
@@ -328,10 +329,8 @@ interface ToolAttemptExecutionOptions {
    * served after the plan's messages.
    */
   readonly priorState?: ToolPhaseAttemptState;
-  /** Secret-safe single-line diagnostic sink for unexpected dispatch errors. */
-  readonly debugLog?: (message: string) => void;
-  /** Error-level sink for an unexpected dispatch exception: tool and error class, no message. */
-  readonly errorLog?: (message: string) => void;
+  /** See {@link ToolGenerationAttemptInput.logger}. */
+  readonly logger?: Logger;
   /**
    * Observability sink for rejections this module raises without dispatching a tool.
    *
@@ -695,13 +694,13 @@ function safeLogIdentifier(value: string, fallback: string): string {
  * rejection count.
  */
 function logSyntheticRejection(
-  input: Pick<ToolGenerationAttemptInput, 'debugLog' | 'phase'>,
+  input: Pick<ToolGenerationAttemptInput, 'logger' | 'phase'>,
   source: string,
   call: ToolOutcomeIdentity,
   code: string,
   reason: string,
 ): void {
-  input.debugLog?.(
+  input.logger?.debug(
     `[Reject] source=${source}`
     + ` phase=${safeLogIdentifier(input.phase, 'unknown')}`
     + ` tool=${safeLogIdentifier(call.toolName, 'unknown')}`
@@ -734,12 +733,12 @@ async function dispatchRegistryTool(
   } catch (error) {
     if (isCancellationOutcome(error, input.signal)) return null;
     if (error instanceof NoProjectLoadedError) {
-      input.debugLog?.(`[AI] tool-no-project tool=${call.toolName} callId=${safeCallId(call.callId)}`);
+      input.logger?.debug(`tool-no-project tool=${call.toolName} callId=${safeCallId(call.callId)}`);
       return toolResult(makeRejection({ fault: { code: REJECTION_CODES.noProjectLoaded } }));
     }
     const diagnostic = sanitizeProviderErrorDiagnostic(error, input.phase);
-    input.errorLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} class=${diagnostic.name}`);
-    input.debugLog?.(`[AI] tool-execution-error source=dispatcher tool=${call.toolName} callId=${safeCallId(call.callId)} ${formatProviderErrorDiagnostic(diagnostic)}`);
+    input.logger?.error(`tool-execution-error source=dispatcher tool=${call.toolName} class=${diagnostic.name}`, undefined);
+    input.logger?.debug(`tool-execution-error source=dispatcher tool=${call.toolName} callId=${safeCallId(call.callId)} ${formatProviderErrorDiagnostic(diagnostic)}`);
     return toolResult(makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError } }));
   }
 }
@@ -762,8 +761,7 @@ export async function executeToolAttempt(
     messages: [...plan.input.messages, ...(priorState?.messages ?? [])],
     phase: plan.frame.phase,
     instructionContext: plan.context,
-    debugLog: options.debugLog,
-    errorLog: options.errorLog,
+    logger: options.logger,
     traceSyntheticRejection: options.traceSyntheticRejection,
     presentResultRepairDraftContext: options.presentResultRepairDraftContext,
     onToolCallNotation: options.onToolCallNotation,
@@ -848,7 +846,7 @@ function correctionsOf(calls: readonly GeneratedToolCall[], results: readonly Mo
  * travels as a user message because no tool call was received to answer.
  */
 function emitSynthesizedRejection(
-  input: Pick<ToolGenerationAttemptInput, 'debugLog' | 'phase' | 'traceSyntheticRejection' | 'priorState' | 'registry' | 'requiredTerminalTool' | 'stepEndingTools'>,
+  input: Pick<ToolGenerationAttemptInput, 'logger' | 'phase' | 'traceSyntheticRejection' | 'priorState' | 'registry' | 'requiredTerminalTool' | 'stepEndingTools'>,
   rejections: ToolAttemptRejection[],
   spec: SynthesizedRejectionSpec,
   alreadyRead?: readonly string[],
@@ -858,7 +856,7 @@ function emitSynthesizedRejection(
   const built = makeRejection({ fault: { code: spec.code, variant: spec.variant, facts, typed: false } });
   const rejection: ToolAttemptRejection = { callId: '', toolName: spec.toolName, code: built.code, reason: built.reason, hint: built.hint };
   rejections.push(rejection);
-  input.debugLog?.(
+  input.logger?.debug(
     `[Reject] source=graph_attempt`
     + ` phase=${safeLogIdentifier(input.phase, 'unknown')}`
     + ` tool=${safeLogIdentifier(rejection.toolName, 'unknown')}`
@@ -1014,7 +1012,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       const outcome = recordToolOutcome({ ...call, schema: retrySchema, ...feedback }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
       const rejection = outcome.rejection!;
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
-      input.debugLog?.(
+      input.logger?.debug(
         `[Reject] source=${isNotation ? 'provider_prevalidation' : 'provider_generation'}`
         + ` phase=${safeLogIdentifier(input.phase, 'unknown')}`
         + ` tool=${safeLogIdentifier(call.toolName, 'unknown')}`
@@ -1047,7 +1045,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       input.onToolResult?.(call.toolName, call.input, false, null);
       const outcome = recordToolOutcome(feedbackCall, { status: 'executed', detail: { result: reused.result, data: reused.data, observe: false } }, calls, observations, rejections);
       toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
-      input.debugLog?.(`[AI] tool-result-reused phase=${safeLogIdentifier(input.phase, 'unknown')} tool=${safeLogIdentifier(call.toolName, 'unknown')} callId=${safeCallId(call.callId)}`);
+      input.logger?.debug(`tool-result-reused phase=${safeLogIdentifier(input.phase, 'unknown')} tool=${safeLogIdentifier(call.toolName, 'unknown')} callId=${safeCallId(call.callId)}`);
       continue;
     }
     const progressLabel = definition ? definition.progressLabel : `Running ${call.toolName}…`;

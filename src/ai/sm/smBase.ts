@@ -15,8 +15,8 @@ import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
 import { buildNodeMap, getNodeColumns, getNodeDdl } from '../support/graphUtils';
 import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor } from '../prompting/smPrompts';
 import { edgeApiType, presentColumnCompact } from '../support/aiPresenter';
-import { analyzeRemoval, bfsDepthMap, bfsReachable, type LogFn, type RemovalAnalysis } from '../../engine/graphGuards';
-import { trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
+import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
+import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
 import { compileExclusionMatcher, normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { AiMemoryManager, type DetailSlot } from '../session/memoryManager';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
@@ -182,8 +182,8 @@ export class NavigationEngine {
   private deleteOnlyWrites?: Set<string>;
   /** Optional column store for deep column-level metadata. */
   protected readonly store: ColumnStore | null;
-  /** Logging function for tracing engine activity. */
-  protected readonly log: LogFn;
+  /** The caller's logger under an `[Engine]` scope; absent when the caller keeps no log. */
+  protected readonly log: Logger | undefined;
   protected readonly nodeMap: Map<string, LineageNode>;
   protected memory: AiMemoryManager;
 
@@ -386,7 +386,7 @@ export class NavigationEngine {
   constructor(
     model: DatabaseModel,
     graph: Graph,
-    log: LogFn,
+    log: Logger | undefined,
     config: {
       activeFilter?: SerializedFilterState | null;
       memory?: AiMemoryManager;
@@ -395,11 +395,11 @@ export class NavigationEngine {
   ) {
     this.model = model;
     this._agenda = new AgendaManager(model.identifierCaseSensitive, (nodeId, columns) => {
-      this.log('debug', `[Agenda] ordinary carry kept as a separate task beside a scalar return node=${nodeId} columns=[${columns.join(', ')}]`);
+      this.log?.debug(`[Agenda] ordinary carry kept as a separate task beside a scalar return node=${nodeId} columns=[${columns.join(', ')}]`);
     });
     this.taskLedger = new TaskLedger(model.identifierCaseSensitive);
     this.graph = graph;
-    this.log = log;
+    this.log = log?.scoped('Engine');
     this.store = store ?? null;
     this.nodeMap = buildNodeMap(model);
     this.memory = config.memory ?? new AiMemoryManager();
@@ -419,9 +419,9 @@ export class NavigationEngine {
     let invalidPatterns = 0;
     const isGuiExcluded = compileExclusionMatcher(config.activeFilter?.exclusionPatterns ?? [], (pattern, err) => {
       invalidPatterns += 1;
-      this.log('debug', `[Filter] Skipping invalid GUI exclusion pattern "${pattern}": ${err instanceof Error ? err.message : String(err)}`);
+      this.log?.debug(`[Filter] Skipping invalid GUI exclusion pattern "${pattern}": ${err instanceof Error ? err.message : String(err)}`);
     });
-    if (invalidPatterns > 0) this.log('warn', `[Filter] Skipped invalid GUI exclusion patterns count=${invalidPatterns}`);
+    if (invalidPatterns > 0) this.log?.warn(`[Filter] Skipped invalid GUI exclusion patterns count=${invalidPatterns}`);
     if (isGuiExcluded) {
       for (const n of this.nodeMap.values()) {
         if (isGuiExcluded(n)) this.guiExcludedNodeIds.add(this.identifierKey(n.id));
@@ -720,7 +720,7 @@ export class NavigationEngine {
   public applyHeldContent(incoming: Partial<HopSubmission>): Partial<HopSubmission> {
     const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
     if (!held) return incoming;
-    this.log('debug', `[Hold] held sections restored hop=${this.hopCount} focus=${this.heldFindingFocus}`);
+    this.log?.debug(`[Hold] held sections restored hop=${this.hopCount} focus=${this.heldFindingFocus}`);
     const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
     const carried: Partial<HopFindingKept> = {};
     for (const field of ['verdict', ...HELD_CARRIED_FIELDS] as const) {
@@ -1691,7 +1691,7 @@ export class NavigationEngine {
     // Settling another ballot must never route work on behalf of the pruned focus.
     this.currentFocusNodeId = null;
     this.finishHopCommit();
-    this.log('debug', `[Self-Prune] hop=${this.hopCount} id=${focusId} via=${sourceId}`);
+    this.log?.debug(`[Self-Prune] hop=${this.hopCount} id=${focusId} via=${sourceId}`);
     return { ok: true };
   }
 
@@ -1752,7 +1752,7 @@ export class NavigationEngine {
     const excludeIds = partition(params.excludeNodeIds ?? []);
     const passIds = partition(params.passNodeIds ?? []);
     if (excludeIds.unresolved.length > 0 || passIds.unresolved.length > 0) {
-      this.log('debug', `[NL] excludeNodeIds resolved=[${excludeIds.resolved.join(',')}] unresolved=[${excludeIds.unresolved.join(',')}] passNodeIds resolved=[${passIds.resolved.join(',')}] unresolved=[${passIds.unresolved.join(',')}]`);
+      this.log?.debug(`[NL] excludeNodeIds resolved=[${excludeIds.resolved.join(',')}] unresolved=[${excludeIds.unresolved.join(',')}] passNodeIds resolved=[${passIds.resolved.join(',')}] unresolved=[${passIds.unresolved.join(',')}]`);
       const issuePaths = [
         ...(excludeIds.unresolved.length > 0 ? ['excludeNodeIds'] : []),
         ...(passIds.unresolved.length > 0 ? ['passNodeIds'] : []),
@@ -1764,7 +1764,7 @@ export class NavigationEngine {
       });
     }
     if (excludeIds.resolved.length + passIds.resolved.length > 0) {
-      this.log('debug', `[NL] excludeNodeIds resolved=[${trunc(excludeIds.resolved, LOG_TRUNC_LIST)}] passNodeIds resolved=[${trunc(passIds.resolved, LOG_TRUNC_LIST)}]`);
+      this.log?.debug(`[NL] excludeNodeIds resolved=[${trunc(excludeIds.resolved, LOG_TRUNC_LIST)}] passNodeIds resolved=[${trunc(passIds.resolved, LOG_TRUNC_LIST)}]`);
     }
 
     const resolvedOriginId = resolveModelNodeId(params.origin, this.nodeMap, this.model.identifierCaseSensitive);
@@ -1783,20 +1783,20 @@ export class NavigationEngine {
       }
       const nodeRefs = this.nodeRefColumnTargets(requestedColumns);
       if (nodeRefs.length > 0) {
-        this.log('debug', `[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
+        this.log?.debug(`[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
         return startFault(REJECTION_CODES.targetColumnsNameObjects, 'targetColumns');
       }
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, requestedColumns);
       const explicitlyForeign = this.explicitlyForeignColumns(originNode, requestedColumns, declaredNames);
       if (declaredNames.length === 0 || resolved.length === 0 || unmatched.length > 0 || explicitlyForeign.length > 0) {
         const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : requestedColumns);
-        this.log('debug', `[AI] [CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
+        this.log?.debug(`[AI] [CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
         return startFault(REJECTION_CODES.unknownColumns, 'targetColumns', {
           facts: { origin: originNode.id, columns: declaredNames.length },
           checks: declaredNames.length > 0 ? [{ path: 'targetColumns', object: originNode.id, columns: declaredNames }] : undefined,
         });
       }
-      this.log('debug', `[Admit] guard=ct_target_columns phase=init focus=${originNode.id} active=${resolved.length} — tracing [${resolved.join(', ')}]`);
+      this.log?.debug(`[Admit] guard=ct_target_columns phase=init focus=${originNode.id} active=${resolved.length} — tracing [${resolved.join(', ')}]`);
       targetColumns = resolved;
     }
 
@@ -1816,11 +1816,11 @@ export class NavigationEngine {
     this.memory.setUserQuestion(params.question);
     if (params.mission_brief !== undefined) {
       this.memory.setMissionBrief(params.mission_brief);
-      this.log('debug', `[Mission] provenance=engine_init len=${params.mission_brief.length}`);
+      this.log?.debug(`[Mission] provenance=engine_init len=${params.mission_brief.length}`);
     }
     if (params.scopeNotes?.length) {
       this.memory.setScopeNotes(params.scopeNotes);
-      this.log('debug', `[Mission] scope_notes count=${params.scopeNotes.length}`);
+      this.log?.debug(`[Mission] scope_notes count=${params.scopeNotes.length}`);
     }
 
     this.excludedTypes = new Set((params.excludeTypes ?? []).map(t => t.toLowerCase()));
@@ -1830,7 +1830,7 @@ export class NavigationEngine {
     this.excludedSchemas = new Set((params.excludeSchemas ?? [...this.guiHiddenSchemas]).map(s => this.identifierKey(s)).filter(s => s !== originSchema));
     this.excludedNodeIds = new Set(excludeIds.resolved.map(s => this.identifierKey(s)).filter(id => id !== originId));
     if (excludeIds.resolved.some(id => this.identifierKey(id) === originId)) {
-      this.log('debug', `[Border] origin ${originNode.id} named in excludeNodeIds — kept in scope as the origin`);
+      this.log?.debug(`[Border] origin ${originNode.id} named in excludeNodeIds — kept in scope as the origin`);
     }
     this.passNodeIds = new Set(passIds.resolved.map(s => this.identifierKey(s)));
     if (this.hasUserFilter) {
@@ -1849,9 +1849,7 @@ export class NavigationEngine {
     const sideLabel = (side: DepthSideValue): string => `${side.levels}:${side.exactness}`;
     const depthLabel = `up=${sideLabel(depthIntent.upstream)} down=${sideLabel(depthIntent.downstream)}`;
     const capSide = (value: number): string => (Number.isFinite(value) ? String(value) : 'all');
-    this.log(
-      'debug',
-      `[Depth] resolved ${depthLabel} `
+    this.log?.debug(`[Depth] resolved ${depthLabel} `
       + `enforcement=${this.depthEnforcement} `
       + `cap=up:${capSide(this.depthLimits.upstream)}/down:${capSide(this.depthLimits.downstream)} `
       + `budget=${this.depthBudget ?? 'none'}`,
@@ -1897,9 +1895,9 @@ export class NavigationEngine {
     const guiHiddenLine = guiHiddenIgnored.length > 0 ? ` gui_hidden_in_scope=[${guiHiddenIgnored.join(',')}]` : '';
     const excludeNodeIdsLine = excludeIds.resolved.length > 0 ? ` excludeNodeIds=[${trunc(excludeIds.resolved, 10)}]` : '';
     if (wasRefine) {
-      this.log('info', `[BFS-refine] cause=user_refine origin=${originNode.id} dir=${direction} depth=${depthLabel}${excludeNodeIdsLine} → scope=Δ (was=${prevScopeSize} now=${this.scopeNodeIds.size}) (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${guiHiddenLine}`);
+      this.log?.info(`[BFS-refine] cause=user_refine origin=${originNode.id} dir=${direction} depth=${depthLabel}${excludeNodeIdsLine} → scope=Δ (was=${prevScopeSize} now=${this.scopeNodeIds.size}) (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${guiHiddenLine}`);
     } else {
-      this.log('info', `[BFS] origin=${originNode.id} dir=${direction} depth=${depthLabel} → scope=${this.scopeNodeIds.size} (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${excludeNodeIdsLine}${guiHiddenLine}`);
+      this.log?.info(`[BFS] origin=${originNode.id} dir=${direction} depth=${depthLabel} → scope=${this.scopeNodeIds.size} (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${excludeNodeIdsLine}${guiHiddenLine}`);
     }
 
     const contractParts = [
@@ -1917,7 +1915,7 @@ export class NavigationEngine {
     const contractHash = Math.abs(h).toString(16).padStart(8, '0').slice(0, 8);
     const filtersDigest = `excludeTypes=${this.excludedTypes.size},excludeSchemas=${this.excludedSchemas.size},excludeNodeIds=${this.excludedNodeIds.size},passNodeIds=${this.passNodeIds.size}`;
     const nlInterp = (params.excludeNodeIds?.length ?? 0) + (params.passNodeIds?.length ?? 0) > 0 ? 'identifiers→nodeIds' : 'none';
-    this.log('debug', `[Contract] hash=${contractHash} origin=${originNode.id} scope=${this.scopeNodeIds.size} filters=${filtersDigest} nl_interp=${nlInterp}`);
+    this.log?.debug(`[Contract] hash=${contractHash} origin=${originNode.id} scope=${this.scopeNodeIds.size} filters=${filtersDigest} nl_interp=${nlInterp}`);
 
     this._direction = direction;
     const { question, mission_brief } = params;
@@ -2089,8 +2087,8 @@ export class NavigationEngine {
    * @param reason - User-facing reason exposed as {@link errorReason}.
    */
   private failInvariant(nodeId: string, field: string, reason: string): HopContext {
-    this.log('error', `[Invariant] dispatch refused field=${field} hop=${this.hopCount + 1} — engine stopped`);
-    this.log('debug', `[Invariant] dispatch refused node=${nodeId} field=${field}`);
+    this.log?.error('engine', new Error(`[Invariant] dispatch refused field=${field} hop=${this.hopCount + 1} — engine stopped`));
+    this.log?.debug(`[Invariant] dispatch refused node=${nodeId} field=${field}`);
     this._status = 'error';
     this._errorReason = reason;
     return { done: false };
@@ -2315,7 +2313,7 @@ export class NavigationEngine {
         if (requested.has(nid) || pruneNeighborIds.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
-        this.log('debug', `[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
+        this.log?.debug(`[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
       }
       // An inapplicable prune is already a fault of validateHopRoutes; the policy sorts the rest.
       const inapplicable = new Set(invalidRoutes.flatMap(route => (route.kind === 'prune_inapplicable' ? [route.id] : [])));
@@ -2334,7 +2332,7 @@ export class NavigationEngine {
             : border.kind === 'out_of_direction' ? 'out_of_direction' as const
             : 'depth' as const;
           routeOutcomes.push({ nodeId: nNode.id, accepted: false, reason });
-          this.log('debug', `[Agenda] route ignore hop=${this.hopCount} id=${nNode.id} ← ${focusId} reason=${reason}`
+          this.log?.debug(`[Agenda] route ignore hop=${this.hopCount} id=${nNode.id} ← ${focusId} reason=${reason}`
             + (reason === 'depth' ? ` depth=${depthBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}` : ''));
           continue;
         }
@@ -2342,7 +2340,7 @@ export class NavigationEngine {
         acceptedNids.add(nid);
         routeOutcomes.push({ nodeId: nNode.id, accepted: true });
         if (!this.scopeNodeIds.has(nid)) scopeAddNids.add(nid);
-        this.log('debug', `[Agenda] route accept hop=${this.hopCount} id=${nNode.id} ← ${focusId} subq=${trunc(req.question, 80)}`);
+        this.log?.debug(`[Agenda] route accept hop=${this.hopCount} id=${nNode.id} ← ${focusId} subq=${trunc(req.question, 80)}`);
       }
       for (const nid of actionPolicy.acceptedPruneIds) {
         prunedNeighborNids.add(nid);
@@ -2392,9 +2390,9 @@ export class NavigationEngine {
         const unaccountedColumns = submittedFlow.length === 0 && focusId !== this.originNodeId && this.currentReturnTargets().length === 0
           ? [] : this.tracer.unaccountedActiveColumns(submittedFlow, traceDirection);
         if (unaccountedColumns.length > 0) {
-          this.log('debug', `[Admit] guard=ct_completeness phase=active focus=${focusId} reason=unaccounted columns=[${unaccountedColumns.join(', ')}] — left to the model, not rejected`);
+          this.log?.debug(`[Admit] guard=ct_completeness phase=active focus=${focusId} reason=unaccounted columns=[${unaccountedColumns.join(', ')}] — left to the model, not rejected`);
         } else {
-          this.log('debug', `[Admit] guard=ct_completeness phase=active focus=${focusId} reason=all_accounted active=${this.tracer.activeColumns.length}`);
+          this.log?.debug(`[Admit] guard=ct_completeness phase=active focus=${focusId} reason=all_accounted active=${this.tracer.activeColumns.length}`);
         }
       }
 
@@ -2409,7 +2407,7 @@ export class NavigationEngine {
       const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => !isFatalRoute(r))];
       for (const notice of notices) {
         this.memory.recordRejection(notice.id, notice.reason, this.hopCount);
-        this.log('debug', `[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind}`);
+        this.log?.debug(`[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind}`);
       }
 
       return this.applyValidatedHop({
@@ -2418,7 +2416,7 @@ export class NavigationEngine {
         stagedColumnFlowEntries,
       });
     } catch (err: unknown) {
-      this.log('error', '[Engine] Exception in submitFindings', err);
+      this.log?.error('engine', err);
       this._status = 'error';
       return makeRejection({ fault: { code: REJECTION_CODES.engineCrash } });
     }
@@ -2458,7 +2456,7 @@ export class NavigationEngine {
       }
     }
     if (dropped.length > 0) {
-      this.log('debug', `[Cut] hop=${this.hopCount} via=${cutNodeId} dropped=[${dropped.join(', ')}] (total → ${this._totalNodes})`);
+      this.log?.debug(`[Cut] hop=${this.hopCount} via=${cutNodeId} dropped=[${dropped.join(', ')}] (total → ${this._totalNodes})`);
     }
   }
 
@@ -2483,7 +2481,7 @@ export class NavigationEngine {
         this.depthFromOrigin.set(nid, this.directedDepthFromOrigin(nid)?.depth ?? focusDepth + 1);
       }
       this.budgetExpansions.push({ nodeId: nid, depth: focusDepth + 1, atHop: this.hopCount });
-      this.log('debug', `[Depth] auto-add beyond initial scope id=${nid} depth=${focusDepth + 1} hop=${this.hopCount}`);
+      this.log?.debug(`[Depth] auto-add beyond initial scope id=${nid} depth=${focusDepth + 1} hop=${this.hopCount}`);
     }
 
     for (const nid of prunedNeighborNids) this.recordBallot(nid, focusId, 'prune');
@@ -2503,7 +2501,7 @@ export class NavigationEngine {
     if (this.tracer && stagedColumnEdges.length > 0) {
       this.tracer.edges.push(...stagedColumnEdges);
       lineageQuestionsByNode = this.tracer.getColumnLineageQuestionsByNode(focusId, this.hopCount, this.columnRoots(), this.columnClosureDirection());
-      this.log('debug', `[CT] column_flow hop=${this.hopCount} focus=${focusId} entries=${this.lastHopColumnFlowEntries} total_edges=${this.tracer.edges.length} active_cols=${this.tracer.activeColumns.join(',')}`);
+      this.log?.debug(`[CT] column_flow hop=${this.hopCount} focus=${focusId} entries=${this.lastHopColumnFlowEntries} total_edges=${this.tracer.edges.length} active_cols=${this.tracer.activeColumns.join(',')}`);
     }
 
     for (const state of stagedCtNodeStates) {
@@ -2587,7 +2585,7 @@ export class NavigationEngine {
 
     for (const o of routeOutcomes) {
       if (o.accepted) continue;
-      this.log('debug', `[Agenda] route outcome hop=${this.hopCount} focus=${focusId} id=${o.nodeId} accepted=false reason=${o.reason ?? 'none'}`);
+      this.log?.debug(`[Agenda] route outcome hop=${this.hopCount} focus=${focusId} id=${o.nodeId} accepted=false reason=${o.reason ?? 'none'}`);
     }
     this.finishHopCommit();
     const outcomes = routeOutcomes.length > 0 ? { route_outcomes: routeOutcomes } : {};
@@ -2804,7 +2802,7 @@ export class NavigationEngine {
     let ballots = this.pruneBallots.get(nodeId);
     if (!ballots) { ballots = new Map(); this.pruneBallots.set(nodeId, ballots); }
     ballots.set(focusId, vote);
-    if (vote === 'prune') this.log('debug', `[Prune] vote hop=${this.hopCount} via=${focusId} id=${nodeId}`);
+    if (vote === 'prune') this.log?.debug(`[Prune] vote hop=${this.hopCount} via=${focusId} id=${nodeId}`);
     return true;
   }
 
@@ -2843,7 +2841,7 @@ export class NavigationEngine {
       const unheard = this.liveSenders(nodeId);
       if (unheard.length > 0) {
         if (!runEnded) continue;
-        this.log('debug', `[Prune] resolve at run end id=${nodeId} unheard=[${trunc(unheard.join(', '), LOG_TRUNC_CONTENT)}] — agenda empty, no sender left to dispatch`);
+        this.log?.debug(`[Prune] resolve at run end id=${nodeId} unheard=[${trunc(unheard.join(', '), LOG_TRUNC_CONTENT)}] — agenda empty, no sender left to dispatch`);
       }
       const voters = Array.from(ballots.keys());
       const pruneVoters = voters.filter(id => ballots.get(id) === 'prune');
@@ -2851,7 +2849,7 @@ export class NavigationEngine {
         // A keep is final: its ballots stay and a later prune loses; only the losing prunes settle.
         if (pruneVoters.length > 0) {
           for (const id of pruneVoters) ballots.delete(id);
-          this.log('debug', `[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
+          this.log?.debug(`[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
           this.memory.recordRejection(nodeId, routeText({ kind: 'prune_kept' }), this.hopCount);
         }
         continue;
@@ -2869,9 +2867,9 @@ export class NavigationEngine {
       if (!this.visited.has(nodeId) && SCRIPT_TYPES.has(this.nodeMap.get(nodeId)!.type) && this.scopeNodeIds.has(nodeId)) {
         this._totalNodes--;
         this.planHopsPruned++;
-        this.log('debug', `[Prune] prune_neighbor ${nodeId} — bodied scope node (total −1 → ${this._totalNodes})`);
+        this.log?.debug(`[Prune] prune_neighbor ${nodeId} — bodied scope node (total −1 → ${this._totalNodes})`);
       }
-      this.log('debug', `[Prune] resolve id=${nodeId} removed votes=${voters.length}/${voters.length}`);
+      this.log?.debug(`[Prune] resolve id=${nodeId} removed votes=${voters.length}/${voters.length}`);
     }
     this.cutUnreachable(first.voters.at(-1) ?? first.nodeId, removal);
   }
@@ -2920,7 +2918,7 @@ export class NavigationEngine {
   /** The source-qualified question a column continuation leaves at a pass node it cannot cross. */
   private passNodeUnresolvedQuestion(passNodeId: string, refs: ReadonlyArray<{ node: string; col: string }>): string {
     const named = refs.map(ref => `\`${ref.node}.${ref.col}\``).join(', ');
-    this.log('debug', `[Agenda] column continuation stops at pass node=${passNodeId} refs=[${named}] — unresolved, dispatched with no traced column`);
+    this.log?.debug(`[Agenda] column continuation stops at pass node=${passNodeId} refs=[${named}] — unresolved, dispatched with no traced column`);
     return `Column ${named} continues through \`${passNodeId}\`, which the approved scope passes through without analysis; no column mapping through it is recorded, so this continuation stays unresolved.`;
   }
 
@@ -3008,15 +3006,13 @@ export class NavigationEngine {
     if (!this.scopeNodeIds.has(targetId) && priority !== 3) {
       if (!admitContractedBodiedTarget || !this.canAdmitSqlNode(targetId, 'contraction')) {
         dispositions?.set(targetId, 'not_enqueued');
-        this.log('debug', `[Disposition] enqueue drop ${targetId} — out-of-scope target (priority=${priority}) via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'}`);
+        this.log?.debug(`[Disposition] enqueue drop ${targetId} — out-of-scope target (priority=${priority}) via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'}`);
         return;
       }
       const contractionBreach = this.depthBorderBreach(targetId, depth);
       if (contractionBreach !== null) {
         const via = this.currentFocusNodeId ?? this.originNodeId;
-        this.log(
-          'debug',
-          `[Depth] contraction skipped hop=${this.hopCount} id=${targetId} ← ${via ?? '(none)'} `
+        this.log?.debug(`[Depth] contraction skipped hop=${this.hopCount} id=${targetId} ← ${via ?? '(none)'} `
           + `depth=${contractionBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}`,
         );
         dispositions?.set(targetId, 'not_enqueued');
@@ -3024,18 +3020,18 @@ export class NavigationEngine {
       }
       const admittedDepth = this.directedDepthFromOrigin(targetId)?.depth ?? depth;
       this.admitToScope(targetId, admittedDepth);
-      this.log('debug', `[Depth] contraction add beyond initial scope id=${targetId} depth=${admittedDepth} hop=${this.hopCount}`);
+      this.log?.debug(`[Depth] contraction add beyond initial scope id=${targetId} depth=${admittedDepth} hop=${this.hopCount}`);
     }
     if (this.visited.has(targetId) || this.removedSet.has(targetId)) {
       const removed = this.removedSet.has(targetId);
-      this.log('debug', `[Disposition] enqueue skip ${targetId} — already ${removed ? 'removed' : 'visited'} via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'} hop=${this.hopCount}`);
+      this.log?.debug(`[Disposition] enqueue skip ${targetId} — already ${removed ? 'removed' : 'visited'} via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'} hop=${this.hopCount}`);
       dispositions?.set(targetId, removed ? 'already_pruned' : 'already_visited');
       return;
     }
     this.resolveKept(targetId);
     const node = this.nodeMap.get(targetId);
     if (!node) {
-      this.log('debug', `[Disposition] enqueue drop ${targetId} — absent from the loaded graph model`);
+      this.log?.debug(`[Disposition] enqueue drop ${targetId} — absent from the loaded graph model`);
       return;
     }
 
@@ -3053,7 +3049,7 @@ export class NavigationEngine {
       this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : []) });
       if (!alreadyQueued && freshScopeExpansion) {
         this._totalNodes++;
-        this.log('debug', `[Agenda] enqueue ${targetId} — out-of-scope expansion (total +1 → ${this._totalNodes})`);
+        this.log?.debug(`[Agenda] enqueue ${targetId} — out-of-scope expansion (total +1 → ${this._totalNodes})`);
       }
       return;
     }
@@ -3064,7 +3060,7 @@ export class NavigationEngine {
       this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
       if (!alreadyQueued && !SCRIPT_TYPES.has(node.type)) {
         this._totalNodes++;
-        this.log('debug', `[Agenda] enqueue ${targetId} — non-bodied direct push (total +1 → ${this._totalNodes})`);
+        this.log?.debug(`[Agenda] enqueue ${targetId} — non-bodied direct push (total +1 → ${this._totalNodes})`);
       }
       return;
     }
@@ -3126,7 +3122,7 @@ export class NavigationEngine {
           ? buildPassthroughReAnchor(targetId, nid, tracks && Boolean(carried?.length), question.trim().length > 0)
           : '';
       if (!continues) {
-        this.log('debug', `[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
+        this.log?.debug(`[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
       }
       const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? (startTable ? question : reAnchor) : '';
       this.enqueueHop(nid, forwarded, depth + 1, priority, {
@@ -3301,7 +3297,7 @@ export class NavigationEngine {
         ? getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.map(c => factsTable ? presentColumnCompact(c) : c.name)
         : undefined;
       const attributedColumns = this.tracer
-        ? this.tracer.determineActiveColumnsForCandidate(nid, [], undefined, this.log, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
+        ? this.tracer.determineActiveColumnsForCandidate(nid, [], undefined, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
         : [];
       const neighbor: HopNeighborDisclosure = {
         id: nid, s: n.schema, n: n.name, t: n.type,
@@ -3432,7 +3428,7 @@ export class NavigationEngine {
       if (stranded.length === 0) return sinks;
       for (const id of stranded) for (const nid of this.graph.neighbors(id)) sinks.delete(nid);
     }
-    this.log('debug', `[Disposition] sink trim abandoned — ${stranded.length} node(s) still stranded (${trunc(stranded.join(', '), 200)})`);
+    this.log?.debug(`[Disposition] sink trim abandoned — ${stranded.length} node(s) still stranded (${trunc(stranded.join(', '), 200)})`);
     return new Set();
   }
 
@@ -3458,23 +3454,23 @@ export class NavigationEngine {
     for (const id of columnBorder) if (undispositioned.delete(id)) borderSinks.add(id);
     this.renderDroppedIds = new Set(undispositioned);
     if (borderSinks.size > 0) {
-      this.log('debug', `[Disposition] getResult withholds ${borderSinks.size} column-chain endpoint(s) — ${trunc(Array.from(borderSinks).join(', '), 200)} (past the render border, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
+      this.log?.debug(`[Disposition] getResult withholds ${borderSinks.size} column-chain endpoint(s) — ${trunc(Array.from(borderSinks).join(', '), 200)} (past the render border, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
     }
     if (undispositioned.size > 0) {
       for (const id of undispositioned) finalNodeIds.delete(id);
-      this.log('debug', `[Disposition] getResult drops ${undispositioned.size} undispositioned sink node(s) — ${trunc(Array.from(undispositioned).join(', '), 200)} (in scope, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
+      this.log?.debug(`[Disposition] getResult drops ${undispositioned.size} undispositioned sink node(s) — ${trunc(Array.from(undispositioned).join(', '), 200)} (in scope, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
     }
 
     const orphaned = Array.from(this.scopeNodeIds).filter(
       id => !finalNodeIds.has(id) && !this.removedSet.has(id) && !undispositioned.has(id));
     if (orphaned.length > 0) {
       for (const id of orphaned) this.renderDroppedIds.add(id);
-      this.log('debug', `[Disposition] getResult drops ${orphaned.length} scope node(s) unreachable from origin under removedSet — ${trunc(orphaned.join(', '), 200)} (orphaned by a prune; never dispositioned themselves)`);
+      this.log?.debug(`[Disposition] getResult drops ${orphaned.length} scope node(s) unreachable from origin under removedSet — ${trunc(orphaned.join(', '), 200)} (orphaned by a prune; never dispositioned themselves)`);
     }
 
     const droppedSlots = mem.detail_slots.filter(slot => !finalNodeIds.has(slot.nodeId) && !undispositioned.has(slot.nodeId));
     if (droppedSlots.length > 0) {
-      this.log('debug', `[Disposition] getResult drops ${droppedSlots.length} analyzed detail slot(s) unreachable from origin under removedSet/scope — ${trunc(droppedSlots.map(s => s.nodeId).join(', '), 200)} (conservation delta; expected empty)`);
+      this.log?.debug(`[Disposition] getResult drops ${droppedSlots.length} analyzed detail slot(s) unreachable from origin under removedSet/scope — ${trunc(droppedSlots.map(s => s.nodeId).join(', '), 200)} (conservation delta; expected empty)`);
     }
 
     const finalEdges: Array<[string, string, string]> = [];
@@ -3561,7 +3557,7 @@ export class NavigationEngine {
       return parseNavigationSnapshot(snapshot);
     } catch (err) {
       if (err instanceof InvalidEngineCheckpointError) {
-        this.log('error', '[Checkpoint] serialize rejected', err);
+        this.log?.error('engine', err);
       }
       throw err;
     }

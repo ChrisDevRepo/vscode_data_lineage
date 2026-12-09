@@ -11,10 +11,10 @@ import { createSchemaColorMap, getSchemaColorFromMap } from '../utils/schemaColo
 import { createLayoutWorkerClient } from '../utils/layoutWorkerClient';
 import LayoutWorker from '../utils/layout.worker?worker&inline';
 import { errorMessage } from '../utils/errorMessage';
-import { getHost } from '../contexts/HostContext';
+import { webLog } from '../utils/webLog';
 
 const logPrewarmSkipped = (reason: string): void => {
-  getHost().post({ type: 'log', text: `[Filter] Layout prewarm skipped (${reason})`, level: 'debug' });
+  webLog('Filter', 'debug', `Layout prewarm skipped (${reason})`);
 };
 
 const layoutWorker = createLayoutWorkerClient(() => new LayoutWorker(), logPrewarmSkipped);
@@ -90,11 +90,10 @@ export function useGraphology(): UseGraphologyReturn {
     refuseOverObjectLimit(filterBySchemas(model, filter.schemas), config.maxNodes, 'Filter') !== null, []);
 
   const buildFromModel = useCallback((model: DatabaseModel, filter: FilterState, config: ExtensionConfig = DEFAULT_CONFIG, skipLayout = false, annotatedNodeIds?: readonly string[]): number => {
-    const log = (text: string, level: 'info' | 'warn' | 'error' | 'debug' = 'debug') => getHost().post({ type: 'log', text, level });
     const filtered = filterBySchemas(model, filter.schemas);
     if (refuseOverObjectLimit(filtered, config.maxNodes, 'Filter') !== null) return -1;
 
-    const visible = visibleModel(model, serializeFilter(filter), (pattern, err) => log(`[Filter] Skipping invalid exclusion pattern "${pattern}": ${errorMessage(err)}`, 'debug'));
+    const visible = visibleModel(model, serializeFilter(filter), (pattern, err) => webLog('Filter', 'debug', `Skipping invalid exclusion pattern "${pattern}": ${errorMessage(err)}`));
 
     const count = visible.nodes.length;
     setFilteredCount(count);
@@ -118,7 +117,7 @@ export function useGraphology(): UseGraphologyReturn {
       });
 
     if (count > config.renderLimit) {
-      log(`[Filter] Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`, 'info');
+      webLog('Filter', 'info', `Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`);
       const result = buildGraphNoLayout(visible, config);
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);
@@ -136,7 +135,7 @@ export function useGraphology(): UseGraphologyReturn {
       setFlowEdges(result.flowEdges);
       setGraph(result.graph);
       setMetrics(getGraphMetrics(result.graph));
-      log(`[Filter] Schema View - ${count} nodes (layout skipped)`, 'info');
+      webLog('Filter', 'info', `Schema View - ${count} nodes (layout skipped)`);
       prewarmObjectLayout(result.graph, config);
       return count;
     }
@@ -147,8 +146,8 @@ export function useGraphology(): UseGraphologyReturn {
       result = buildGraph(visible, config, annotatedNodeIds);
     } catch (e) {
       // The layout already told the user; render nothing rather than nodes at invented positions.
-      log('[Filter] Graph build failed', 'error');
-      log(`[Filter] Graph build failed — ${errorMessage(e)}`);
+      webLog('Filter', 'error', 'Graph build failed');
+      webLog('Filter', 'debug', `Graph build failed — ${errorMessage(e)}`);
       setFlowNodes([]);
       setFlowEdges([]);
       setGraph(null);
@@ -159,7 +158,7 @@ export function useGraphology(): UseGraphologyReturn {
     setFlowEdges(result.flowEdges);
     setGraph(result.graph);
     setMetrics(getGraphMetrics(result.graph));
-    log(`[Filter] Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`, 'info');
+    webLog('Filter', 'info', `Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`);
     return count;
   }, []);
 

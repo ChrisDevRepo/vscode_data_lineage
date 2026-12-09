@@ -21,6 +21,7 @@ import {
 } from './types';
 import { buildModel, normalizeName } from './modelBuilder';
 import type { SimpleExecuteResult, DbCellValue } from '../types/database';
+import type { Logger } from '../utils/log';
 import { quoteIdentifier, schemaKey } from '../utils/sql';
 
 /** Aggregates raw query results from various system catalog views. */
@@ -83,7 +84,7 @@ export function buildSchemaPreview(result: SimpleExecuteResult, platformInfo?: S
  * @param results - Raw DMV query results to assemble.
  * @param currentDatabase - Current database name for local-object resolution.
  * @param externalRefsEnabled - Whether external reference nodes should be emitted.
- * @param onDebugLog - Debug logger callback.
+ * @param logger - Receives the extraction diagnostics.
  *
  * @returns A resolved DatabaseModel including the graph and metadata.
  */
@@ -91,21 +92,21 @@ export function buildModelFromDmv(
   results: DmvResults,
   currentDatabase?: string,
   externalRefsEnabled = true,
-  onDebugLog?: (msg: string) => void,
+  logger?: Logger,
 ): DatabaseModel {
   const identifierCaseSensitive = checkedIdentifierCaseSensitivity(results.platformInfo);
   const objects = extractObjects(results, identifierCaseSensitive);
   const deps = extractDependencies(results);
   const allObjects = results.allObjects ? extractAllObjects(results.allObjects, identifierCaseSensitive) : undefined;
-  if (onDebugLog) {
+  if (logger) {
     const c = { table: 0, view: 0, procedure: 0, function: 0 } as Record<string, number>;
     for (const o of objects) if (o.type in c) c[o.type]++;
     const colCount = results.columns.rowCount;
     const constraintCols = results.constraints ? buildColumnIndex(results.constraints) : undefined;
     const fkCount = results.constraints?.rows.filter(r => cellValue(r, constraintCols!, 'constraint_type') === 'FK').length ?? 0;
-    onDebugLog(`DMV extract — ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}, columns=${colCount}, fks=${fkCount})`);
+    logger.debug(`DMV extract — ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}, columns=${colCount}, fks=${fkCount})`);
   }
-  const model = buildModel(objects, deps, allObjects, currentDatabase, externalRefsEnabled, onDebugLog, identifierCaseSensitive);
+  const model = buildModel(objects, deps, allObjects, currentDatabase, externalRefsEnabled, logger, identifierCaseSensitive);
   const dbPlatform = results.platformInfo ? mapEnginePlatform(results.platformInfo) : UNKNOWN_DB_PLATFORM;
 
   const warnings: string[] = [];

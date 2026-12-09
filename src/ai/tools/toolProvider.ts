@@ -242,7 +242,7 @@ class ToolHandler implements ToolServices {
         ids,
         getDdl,
         isInModel: id => nodeMap.has(id),
-        onIdNormalized: (raw, canonical) => this.logger.debug(`[AI] get_screen_state id resolved raw=${sanitizeForLog(raw)} resolved=${sanitizeForLog(canonical)}`),
+        onIdNormalized: (raw, canonical) => this.logger.debug(`get_screen_state id resolved raw=${sanitizeForLog(raw)} resolved=${sanitizeForLog(canonical)}`),
         hasPendingProposal: sess.pendingExploration !== null,
       }), input);
     }

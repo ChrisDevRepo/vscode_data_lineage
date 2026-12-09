@@ -33,6 +33,7 @@ import { DEFAULT_CONFIG } from '../engine/types';
 import { runAnalysis } from '../engine/graphAnalysis';
 import { scopeModelForVisualize } from '../engine/modelFilters';
 import { refuseOverObjectLimit } from '../utils/objectLimitGuard';
+import { webLog } from '../utils/webLog';
 import { reconcileAiView, reconcileSavedView, migrateSavedView, annotatedNodeIdsFromAiMetadata } from './aiViewReconcile';
 import { BRIDGE_PROTOCOL_VERSION, ExtensionToWebviewMsgSchema, parseRejectionLogs, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { escapeRegexLiteral } from '../utils/sql';
@@ -224,7 +225,7 @@ export function App() {
     (dacpacModel: DatabaseModel, selectedSchemas: Set<string>) => {
       const trimmed = scopeModelForVisualize(dacpacModel, selectedSchemas, config.excludePatterns, notifyUser);
 
-      const refusal = refuseOverObjectLimit(trimmed, config.maxNodes, 'Visualize');
+      const refusal = refuseOverObjectLimit(trimmed, config.maxNodes, 'Bridge');
       if (refusal !== null) {
         setLoadingError(refusal);
         return;
@@ -722,8 +723,8 @@ export function App() {
 
       const node = model?.nodes.find(n => n.id === nodeId);
       if (!node) {
-        host.post({ type: 'log', level: 'warn', text: '[Bridge] handleNodeClick: node not in model' });
-        host.post({ type: 'log', text: `[Bridge] handleNodeClick: "${nodeId}" not in model (${model?.nodes.length ?? 0} nodes)` });
+        webLog('Bridge', 'warn', 'handleNodeClick: node not in model');
+        webLog('Bridge', 'debug', `handleNodeClick: "${nodeId}" not in model (${model?.nodes.length ?? 0} nodes)`);
         return;
       }
       if (isDetailOpen) {
@@ -877,7 +878,7 @@ export function App() {
       : new Set<string>([schema]);
     if (!guardSchemaSelection(model, schemas)) return 0;
     const next = { ...filter, focusSchemas: includeNeighbors ? new Set([schema]) : new Set<string>(), schemas };
-    host.post({ type: 'log', text: `[Filter] applyStarSchema: schema="${schema}", schemas=[${[...schemas].join(',')}], forceLayout=${forceLayout}` });
+    webLog('Filter', 'debug', `applyStarSchema: schema="${schema}", schemas=[${[...schemas].join(',')}], forceLayout=${forceLayout}`);
     const count = rebuild(model, next, config, forceLayout);
     setFilter(next);
     return count;
@@ -1020,7 +1021,7 @@ export function App() {
     if (graph) {
       const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
       const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      host.post({ type: 'log', text: `[Trace] Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
+      webLog('Filter', 'debug', `Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes`);
       setAnalysisMode({ type, result, activeGroupId: null });
     }
   }, [host, endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot]);
@@ -1031,7 +1032,7 @@ export function App() {
       pendingAnalysisRef.current = null;
       const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
       const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      host.post({ type: 'log', text: `[Trace] Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes` });
+      webLog('Filter', 'debug', `Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes`);
       setAnalysisMode({ type, result, activeGroupId: null });
     }
   }, [host, graph, config.analysis, config.maxNodes]);
@@ -1055,9 +1056,7 @@ export function App() {
     const group = analysisMode.result.groups.find(g => g.id === groupId);
     if (!group) return;
 
-    host.post({ type: 'log', text:
-      `[Trace] Group selected: ${groupId} — ${group.nodeIds.length} nodeIds, flowNodes: ${flowNodes.length}`
-    });
+    webLog('Filter', 'debug', `Group selected: ${groupId} — ${group.nodeIds.length} nodeIds, flowNodes: ${flowNodes.length}`);
 
     setAnalysisMode(prev => prev ? { ...prev, activeGroupId: groupId } : null);
 
@@ -1411,7 +1410,7 @@ export function App() {
 
   const handleSaveView = useCallback((name: string) => {
     if (!activeProjectId) {
-      host.post({ type: 'log', level: 'warn', text: '[SaveView] No active project — view not saved' });
+      webLog('Project', 'warn', 'No active project — view not saved');
       return;
     }
     const profile: FilterProfile = {

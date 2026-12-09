@@ -222,14 +222,9 @@ export function registerCommands(
 
         const buffer = await vscode.workspace.fs.readFile(uri);
         const config = buildExtensionConfig(vscode.workspace.getConfiguration('dataLineageViz'));
-        const model = await extractDacpac(
-          buffer,
-          undefined,
-          undefined,
-          {
-            externalRefsEnabled: config.externalRefs.enabled,
-          },
-        );
+        const model = await extractDacpac(buffer, undefined, {
+          externalRefsEnabled: config.externalRefs.enabled,
+        });
         if (isModelOverLimit(model, config.maxNodes, configLogger)) return;
         const sess = getSession();
 

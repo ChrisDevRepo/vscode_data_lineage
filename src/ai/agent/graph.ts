@@ -34,7 +34,6 @@ import { PREVIEW_REQUEST_MARKER, STALE_GATE_TRIGGER_REPLY, buildGateReplySystemP
 import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSummaryRenderer';
 import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
-import { toEngineLog } from '../support/engineLog';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { buildNodeMap } from '../support/graphUtils';
@@ -373,14 +372,14 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const nextAttempt = recordToolAttempt(priorAttempt, res, terminalTools);
     const last = nextAttempt.rejections[nextAttempt.rejections.length - 1];
     deps.logger?.debug(
-      `[AI] [Attempt] phase=${phaseLabel} providerCalls=${nextAttempt.providerCalls} noProgressCalls=${nextAttempt.noProgressCalls} observations=${nextAttempt.observations.length} stop=${nextAttempt.stopReason ?? res.stop}`
+      `[Attempt] phase=${phaseLabel} providerCalls=${nextAttempt.providerCalls} noProgressCalls=${nextAttempt.noProgressCalls} observations=${nextAttempt.observations.length} stop=${nextAttempt.stopReason ?? res.stop}`
       + `${startedAt !== undefined ? ` durationMs=${Math.max(0, Date.now() - startedAt)}` : ''}`
       + `${last ? ` lastReject=${last.toolName}:${last.code}` : ''}`,
     );
     // Escalation from the last feedback (level 3) on; levels 1 and 2 stay at debug.
     const level = rejectionLevel(priorAttempt);
     if (last && res.rejections.length > 0 && level >= MAX_TOOL_PROVIDER_CALLS - 1) {
-      deps.logger?.warn(`[AI] [Escalation] phase=${nextAttempt.phase} tool=${last.toolName} code=${last.code} level=${level}`);
+      deps.logger?.warn(`[Escalation] phase=${nextAttempt.phase} tool=${last.toolName} code=${last.code} level=${level}`);
     }
     return nextAttempt;
   };
@@ -427,8 +426,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
   ): Promise<ToolAttemptResult> => {
     return executeToolAttempt(deps.model, plan, {
       priorState,
-      debugLog: message => deps.logger?.debug(message),
-      errorLog: message => deps.logger?.error(message, undefined),
+      logger: deps.logger,
       traceSyntheticRejection: deps.traceSyntheticRejection,
       presentResultRepairDraftContext: () => heldDraftForRepair(deps.getSession().presentResultRepairDraft),
       onToolCallNotation: {
@@ -463,7 +461,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (!reason) return null;
     const fault = [...nextAttempt.rejections].reverse().find(rejection => classifyRejectionCode(rejection.code) === 'backend_fault')?.code ?? 'unknown';
     deps.logger?.debug(
-      `[AI] [Breaker] phase=${nextAttempt.phase} reason=${reason} noProgressCalls=${nextAttempt.noProgressCalls}`
+      `[Breaker] phase=${nextAttempt.phase} reason=${reason} noProgressCalls=${nextAttempt.noProgressCalls}`
       + (reason === 'backend_fault' ? ` code=${fault}` : ''),
     );
     if (reason === 'backend_fault') return { reason, stop: { source: 'internal', code: fault, phase: nextAttempt.phase } };
@@ -552,11 +550,11 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const trigger = parseGateTrigger(state.prompt);
     if (trigger) {
       if (!held || held.revision !== trigger.revision) {
-        deps.logger?.debug(`[AI] [Gate] ${trigger.action} for revision=${trigger.revision} ignored — pending=${held?.revision ?? 'none'}`);
+        deps.logger?.debug(`[Gate] ${trigger.action} for revision=${trigger.revision} ignored — pending=${held?.revision ?? 'none'}`);
         deps.sink.stream(STALE_GATE_TRIGGER_REPLY);
         return { ctx, messages, outcome: 'ok', toolAttempt: null, phase: 'done' };
       }
-      deps.logger?.debug(`[AI] [Gate] ${trigger.action} turn claims held proposal — revision=${held.revision}`);
+      deps.logger?.debug(`[Gate] ${trigger.action} turn claims held proposal — revision=${held.revision}`);
       return trigger.action === 'approve'
         ? { ctx, messages, gate: held.gate, gateDecision: { kind: 'approve' }, phase: 'gate_approve' }
         : { ctx, messages, gate: held.gate, gateDecision: { kind: 'cancel' }, phase: 'gate_cancel' };
@@ -578,13 +576,13 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       } catch (error) {
         if (!(error instanceof StructuredOutputError)) throw error;
         deps.logger?.debug(
-          `[AI] [Gate] typed-reply classification failed, proposal stays pending — revision=${held.revision} code=${error.code} reason=${sanitizeForLog(error.reason)}`,
+          `[Gate] typed-reply classification failed, proposal stays pending — revision=${held.revision} code=${error.code} reason=${sanitizeForLog(error.reason)}`,
         );
         deps.sink.stream(UNREAD_GATE_REPLY);
         return { ctx, messages, outcome: 'ok', toolAttempt: null, phase: 'done' };
       }
       if (action === 'approve') {
-        deps.logger?.debug(`[AI] [Gate] typed reply approves held proposal — revision=${held.revision}`);
+        deps.logger?.debug(`[Gate] typed reply approves held proposal — revision=${held.revision}`);
         return {
           ctx,
           messages,
@@ -594,11 +592,11 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         };
       }
       if (action === 'cancel') {
-        deps.logger?.debug(`[AI] [Gate] typed reply cancels held proposal — revision=${held.revision}`);
+        deps.logger?.debug(`[Gate] typed reply cancels held proposal — revision=${held.revision}`);
         return { ctx, messages, gate: held.gate, gateDecision: { kind: 'cancel' }, phase: 'gate_cancel' };
       }
       if (action === 'change') {
-        deps.logger?.debug(`[AI] [Gate] held proposal claims prompt as refinement — revision=${held.revision}`);
+        deps.logger?.debug(`[Gate] held proposal claims prompt as refinement — revision=${held.revision}`);
         return {
           ctx,
           messages,
@@ -607,7 +605,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
           phase: 'gate_refine',
         };
       }
-      deps.logger?.debug(`[AI] [Gate] typed reply is not about the held proposal — answered normally, revision=${held.revision} stays pending`);
+      deps.logger?.debug(`[Gate] typed reply is not about the held proposal — answered normally, revision=${held.revision} stays pending`);
     }
 
     if (sess.phase.kind === 'completed' && sess.resultGraph) {
@@ -629,7 +627,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     } catch (error) {
       if (!(error instanceof StructuredOutputError)) throw error;
       // A missing classification never ends the turn: the question is read as discovery.
-      deps.logger?.debug(`[AI] [Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
+      deps.logger?.debug(`[Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
       return { ctx, messages, entry: 'discovery', executionTrigger: 'free_text', targetColumns: null, resolvedOrigin: null, toolAttempt: null, phase: 'detect_entry' };
     }
 
@@ -670,7 +668,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
     const sess = deps.getSession();
     const walk = captureDiscoveryWalkFromObservations(nextAttempt.observations, res.text, (toolName, callId) =>
-      deps.logger?.debug(`[AI] [Discovery] malformed canonical output tool=${toolName} callId=${trunc(sanitizeForLog(callId), 64)} — skipped for walk capture`));
+      deps.logger?.debug(`[Discovery] malformed canonical output tool=${toolName} callId=${trunc(sanitizeForLog(callId), 64)} — skipped for walk capture`));
     sess.settleDiscoveryTurn(state.prompt, res.text, walk, nextAttempt.observations.length > 0);
     const assistantMessage = res.text
       ? [modelAssistantMessage(res.text)]
@@ -681,7 +679,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         ...assistantMessage,
       ],
       nextAttempt.observations,
-      message => deps.logger?.debug(message),
+      deps.logger,
     );
     const closingNotices = sess.takeClosingNotices();
     if (closingNotices) deps.sink.stream(closingNotices);
@@ -804,7 +802,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, 'gate_refine', refineStartedAt);
     if (res.stop === 'error') {
-      deps.logger?.warn(`[AI] Scope refinement failed — ${turnStopLogFields(res.turnStop)}, proposal kept pending`);
+      deps.logger?.warn(`Scope refinement failed — ${turnStopLogFields(res.turnStop)}, proposal kept pending`);
       return keepPendingGate(res.turnStop);
     }
     if (res.stop === 'gate') {
@@ -823,7 +821,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (stopped?.reason === 'backend_fault') return { ...failStopped(stopped, nextAttempt), toolAttempt: nextAttempt };
     if (stopped) {
       // The turn goes on, so no turn-terminal error line follows this stop.
-      deps.logger?.error(`[AI] [Stop] phase=${stopped.stop.phase} reason=${stopped.reason} ${turnStopLogFields(stopped.stop)} disposition=proposal_pending`, undefined);
+      deps.logger?.error(`[Stop] phase=${stopped.stop.phase} reason=${stopped.reason} ${turnStopLogFields(stopped.stop)} disposition=proposal_pending`, undefined);
       return keepPendingGate(stopped.stop);
     }
     if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'gate_refine' };
@@ -840,23 +838,22 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (!expectedRevision) return fail('Approved gate is missing its exploration proposal revision.');
     if (!sess.model || !sess.graph) return fail('Approved exploration cannot start without a loaded model and graph.');
     const cachedDiscoverySummary = sess.pendingExploration?.discoverySummary;
-    const engineLog = toEngineLog(deps.logger);
     const activation = sess.activatePendingExploration(expectedRevision, (proposal) => {
       const candidate = new NavigationEngine(
         sess.model!,
         sess.graph!,
-        engineLog,
+        deps.logger,
         { activeFilter: proposal.activeFilter },
         sess.columnStore,
       );
       candidate.classification = proposal.classification;
       const initialized = candidate.init(proposal.init);
       if ('code' in initialized) return initialized;
-      deps.logger?.debug(`[AI] [Proposal] approved revision=${proposal.revision} origin=${sanitizeForLog(proposal.init.origin)} depth=${sanitizeForLog(JSON.stringify(proposal.init.depthIntent))}`);
+      deps.logger?.debug(`[Proposal] approved revision=${proposal.revision} origin=${sanitizeForLog(proposal.init.origin)} depth=${sanitizeForLog(JSON.stringify(proposal.init.depthIntent))}`);
       return candidate;
     });
     if (activation.kind === 'rejected') {
-      deps.logger?.debug(`[AI] approved proposal activation rejected — revision=${expectedRevision} reason=${sanitizeForLog(activation.reason)}`);
+      deps.logger?.debug(`approved proposal activation rejected — revision=${expectedRevision} reason=${sanitizeForLog(activation.reason)}`);
       return fail({ source: 'internal', code: 'activation_rejected', phase: 'gate_approve' });
     }
     deps.clearPreview?.();
@@ -922,7 +919,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       classification = sess.requireLockedClassification();
     } catch (err) {
       // The error line is the chat host's; the thrown text and stack stay at debug.
-      deps.logger?.debug(`[AI] classification lock missing in active worker — ${err instanceof Error ? err.stack : String(err)}`);
+      deps.logger?.debug(`classification lock missing in active worker — ${err instanceof Error ? err.stack : String(err)}`);
       return fail(classifyTurnStop(err, sanitizeProviderErrorDiagnostic(err, 'active')));
     }
 
@@ -1006,7 +1003,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const stopped = attemptStop(nextAttempt, 'Exploration active hop', { object: focusId.replace(/[[\]]/g, '') });
     if (stopped) {
       deps.logger?.debug(
-        `[AI] [Stop] phase=active reason=${stopped.reason} focus=${focusId} submittedHops=${state.activeHopCount} disposition=error`,
+        `[Stop] phase=active reason=${stopped.reason} focus=${focusId} submittedHops=${state.activeHopCount} disposition=error`,
       );
       emitHopConvergenceSummary(progress.current, focusId, nextAttempt, 'failed');
       return {
@@ -1028,7 +1025,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     // accepted call already dispatched the next one); its transcript is wiped below.
     for (const line of nextAttempt.rejections.flatMap(rejection => rejection.faultLines ?? [])) sess.memory.recordRejection(undefined, line, progress.current);
     sess.setHopCount(hop);
-    deps.logger?.debug(`[AI] [Hop ${hop}] sliding memory wipe — trigger=submit_ok messagesBefore=${state.messages.length}`);
+    deps.logger?.debug(`[Hop ${hop}] sliding memory wipe — trigger=submit_ok messagesBefore=${state.messages.length}`);
     if (committedFinding.value && committedFinding.value.summary.trim()) {
       // Escape only the display copy: formulas and identifiers are literal summary text.
       const display = truncAtWordBoundary(committedFinding.value.summary.replace(/\s+/g, ' ').trim(), 135);
@@ -1057,7 +1054,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     sess.resetExploration();
     sess.setHopCount(hopCount);
     sess.hopLog = hopLog;
-    deps.logger?.debug(`[AI] [Stop] phase=active reason=${stop} hop=${hopCount} source=${turnStop.source} code=${turnStop.code}`);
+    deps.logger?.debug(`[Stop] phase=active reason=${stop} hop=${hopCount} source=${turnStop.source} code=${turnStop.code}`);
     return {
       outcome: 'error',
       error: turnStop,
@@ -1079,7 +1076,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       classification = sess.requireLockedClassification();
     } catch (err) {
       // The error line is the chat host's; the thrown text and stack stay at debug.
-      deps.logger?.debug(`[AI] classification lock missing at synthesis — ${err instanceof Error ? err.stack : String(err)}`);
+      deps.logger?.debug(`classification lock missing at synthesis — ${err instanceof Error ? err.stack : String(err)}`);
       return fail(classifyTurnStop(err, sanitizeProviderErrorDiagnostic(err, 'synthesis')));
     }
     deps.sink.status('synthesizing', 'Synthesising...');
@@ -1318,7 +1315,7 @@ function logClassificationGating(
 ): void {
   if (gatedKeys.length === 0) return;
   deps.logger?.debug(
-    `[AI] [Prompt] capture keys excluded by classification — stage=${stage} classification=${sanitizeForLog(classification)} keys=${sanitizeForLog([...new Set(gatedKeys)].join(', '))}`,
+    `[Prompt] capture keys excluded by classification — stage=${stage} classification=${sanitizeForLog(classification)} keys=${sanitizeForLog([...new Set(gatedKeys)].join(', '))}`,
   );
 }
 
@@ -1476,7 +1473,7 @@ function renderFailedSynthesisAnswer(
   if (closing) deps.sink.stream(closing);
   deps.sink.stream(`\n\n${SYNTHESIS_RENDER_FAILED_NOTICE}`);
   deps.logger?.debug(
-    `[AI] [Repair] synthesis breaker tripped — authoredText=${Boolean(answer)} heldDraft=${Boolean(draft)}.`,
+    `[Repair] synthesis breaker tripped — authoredText=${Boolean(answer)} heldDraft=${Boolean(draft)}.`,
   );
   sess.markSynthesisRenderDegraded('synthesis_breaker');
 }

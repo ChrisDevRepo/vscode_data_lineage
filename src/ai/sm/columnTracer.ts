@@ -9,15 +9,9 @@ import { getNodeColumns } from '../support/graphUtils';
 import { ColumnStore } from '../../engine/columnStore';
 import { computeUnaccounted } from './smCompleteness';
 import { normalizeColName, schemaKey } from '../../utils/sql';
+import type { Logger } from '../../utils/log';
 import { DirectedGraph } from 'graphology';
 import { bfsFromNode } from 'graphology-traversal';
-
-/**
- * Debug/info/warn/error sink shape shared by every optional logger this module accepts — a local
- * alias, not `engine/graphGuards`' `LogFn`, since `columnTracer.ts` isn't on the
- * `src/ai -> src/engine` coupling allowlist.
- */
-type TracerLogFn = (level: 'info' | 'debug' | 'warn' | 'error', msg: string, err?: unknown) => void;
 
 /** Traces column-level lineage (Column Flow) between database objects. */
 export class ColumnTracer {
@@ -62,7 +56,7 @@ export class ColumnTracer {
     droppedEndpointIds: ReadonlySet<string>,
     roots: readonly { node: string; col: string }[],
     direction: 'upstream' | 'downstream' | 'both',
-    log?: TracerLogFn,
+    log?: Logger,
     rendered?: ReadonlySet<string>,
   ): ColumnAspect {
     const present = this.aspect.edges.filter(
@@ -70,14 +64,14 @@ export class ColumnTracer {
     const kept = rendered ? present.filter(e => rendered.has(e.to_node) && rendered.has(e.hop_node)) : present;
     if (kept.length < present.length) {
       const absent = present.filter(e => !kept.includes(e)).map(e => `${e.from_node}.${e.from_col} -> ${e.to_node}.${e.to_col} (hop ${e.hop_node})`);
-      log?.('debug', `[Disposition] getResult withholds ${absent.length} column edge(s) whose destination or authoring hop is not in the delivered object result — ${absent.join(', ')}`);
+      log?.debug(`[Disposition] getResult withholds ${absent.length} column edge(s) whose destination or authoring hop is not in the delivered object result — ${absent.join(', ')}`);
     }
     const endpointKey = columnEndpointKeyFactory(new Map(), this.identifierCaseSensitive);
     const closure = columnAttachment(roots, kept, direction, endpointKey);
     const attached = kept.filter(e => closure.attaches(e));
     if (attached.length < kept.length) {
       const detached = kept.filter(e => !attached.includes(e)).map(e => `${e.from_node}.${e.from_col} -> ${e.to_node}.${e.to_col}`);
-      log?.('debug', `[Disposition] getResult withholds ${detached.length} column edge(s) outside the closure of the tracked roots — ${detached.join(', ')}`);
+      log?.debug(`[Disposition] getResult withholds ${detached.length} column edge(s) outside the closure of the tracked roots — ${detached.join(', ')}`);
     }
     const delivered = attached.map(e => isIndirectOnly(e.transforms) || closure.direct(e) ? e : { ...e, indirect: true as const });
     return delivered.every((e, i) => e === this.aspect.edges[i]) && delivered.length === this.aspect.edges.length
@@ -127,10 +121,9 @@ export class ColumnTracer {
    * Resolves which columns are active for a candidate node, bounded to the traced spine: the
    * columns flowing *from* it into the tracked chain (staged by the routing hop), plus a non-bodied
    * carrier it writes, since a carrier is never analysed and its producers owe the column.
-   * Off-spine `entryColumns` are dropped, NORMALIZE-WITH-LOG via `log`. An empty spine (candidate
-   * not yet staged) falls back to `entryColumns` so the node still dispatches.
+   * An empty spine (candidate not yet staged) falls back to `entryColumns` so the node still
+   * dispatches.
    *
-   * @param log - Optional logger; the caller supplies the one it already holds.
    * @param traceDirection - `from_node`/`from_col` name the supplier side (next node, upstream);
    *   `to_node`/`to_col` the write target (next node, downstream).
    * @param roots - With `direction`, the chain of {@link spineEndpointsFor}.
@@ -139,7 +132,6 @@ export class ColumnTracer {
     candidateNodeId: string,
     entryColumns: string[],
     writtenCarrierIds: ReadonlySet<string> = new Set(),
-    log: TracerLogFn | undefined,
     traceDirection: 'upstream' | 'downstream',
     roots: readonly { node: string; col: string }[],
     direction: 'upstream' | 'downstream' | 'both',
@@ -151,13 +143,6 @@ export class ColumnTracer {
     }
     if (spineByNorm.size === 0) return entryColumns;
     const spine = [...spineByNorm.values()];
-    if (log && entryColumns.length > 0) {
-      const spineNorms = new Set(spineByNorm.keys());
-      const dropped = entryColumns.filter((c) => !spineNorms.has(this.columnKey(c)));
-      if (dropped.length > 0) {
-        log('debug', `[Normalize] entry columns bound to spine id=${candidateNodeId} from=[${entryColumns.join(', ')}] to=[${spine.join(', ')}] — off-spine entry column(s) dropped: [${dropped.join(', ')}]`);
-      }
-    }
     return spine;
   }
 
@@ -267,7 +252,7 @@ export class ColumnTracer {
     nodeMap: Map<string, LineageNode>,
     model: DatabaseModel,
     store: ColumnStore | null,
-    log: TracerLogFn | undefined,
+    log: Logger | undefined,
     removedSet: ReadonlySet<string> | undefined,
     traceDirection: 'upstream' | 'downstream',
     incomingRefs?: readonly { node: string; col: string }[],
@@ -372,7 +357,7 @@ export class ColumnTracer {
       }
       if (entry.writes_to === null && focusNode.type === 'procedure'
         && model.edges.some(e => identifierKey(e.source) === identifierKey(focusId) && edgeApiType(e, focusNode.type) === 'write')) {
-        log?.('debug', `[CT] writes_to null on writer focus="${focusId}" out_col="${entry.out_col}" — no writer edge staged`);
+        log?.debug(`[CT] writes_to null on writer focus="${focusId}" out_col="${entry.out_col}" — no writer edge staged`);
       }
       const toCol = resolvedTarget?.attributionCol ?? entry.out_col;
       if (toNodeObj && !entry.returns_to) {
@@ -439,7 +424,7 @@ export class ColumnTracer {
           continue;
         }
         if (validNeighborCols.size === 0) {
-          log?.('debug', `[CT] unverifiable contributor column "${cont.col}" on "${cont.node}" — ${neighbor.type} metadata fallback`);
+          log?.debug(`[CT] unverifiable contributor column "${cont.col}" on "${cont.node}" — ${neighbor.type} metadata fallback`);
         }
 
         // Adjacency is judged last so a nonexistent column or a literal keeps its own refusal

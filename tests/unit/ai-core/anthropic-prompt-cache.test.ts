@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Logger } from '../../../src/utils/log';
 import { createNamedModelPort } from '../../../src/ai/providers/namedProviders';
 import type { NamedModelEntry } from '../../../src/ai/providers/modelEntries';
 import { asksStream } from '../../harness/providerReply';
@@ -35,7 +36,7 @@ describe('named Anthropic prompt caching', () => {
       return reply(asksStream(init));
     }));
     const lines: string[] = [];
-    const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, undefined, { budget: shippedTurnBudget(0), debugLog: (line) => lines.push(line) });
+    const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, undefined, { budget: shippedTurnBudget(0), logger: Logger.create({ info() {}, debug: (line) => lines.push(line), warn() {}, error() {}, show() {} }, 'AI') });
     const result = await port.generateToolTurn({ messages: [], tools: [], phase: 'test', ...(streamed ? { onTextDelta: () => undefined } : {}) });
     expect(result.status).toBe('completed');
     expect(bodies).toHaveLength(1);

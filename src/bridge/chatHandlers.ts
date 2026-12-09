@@ -310,8 +310,7 @@ export class ChatController {
       const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.portSources(entry), {
         entryId: entry.id,
         requestId,
-        debugLog: (message) => turnLogger.debug(message),
-        errorLog: (message) => turnLogger.error(message, undefined),
+        logger: turnLogger,
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),

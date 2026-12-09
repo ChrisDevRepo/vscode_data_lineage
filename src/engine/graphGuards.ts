@@ -11,12 +11,6 @@ import type Graph from 'graphology';
 import { bfsFromNode } from 'graphology-traversal';
 import type { DatabaseModel } from './types';
 
-/**
- * Logging callback injected into state machines for operational tracing; the optional error
- * preserves caught stacks at production adapters without tying the engine to a concrete logger.
- */
-export type LogFn = (level: 'info' | 'debug' | 'warn' | 'error', msg: string, err?: unknown) => void;
-
 /** Directional side of a lineage node when listing direct neighbors. */
 export type NeighborSide = 'in' | 'out';
 

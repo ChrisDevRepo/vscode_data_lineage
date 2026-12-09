@@ -17,7 +17,7 @@ import type { SessionPhase, PendingGate } from '../session/sessionPhase';
 import { ClassificationSchema, type ClassificationValue } from '../session/classification';
 import { RepairDraftStore } from '../support/repairDraftStore';
 import type { ToolRejection } from '../support/toolErrorEnvelope';
-import { sanitizeForLog, trunc } from '../../utils/log';
+import { type Logger, sanitizeForLog, trunc } from '../../utils/log';
 import type { PresentResultInput, PresentResultRepairAuthorization } from '../tools/presentResult';
 import type { LmStage } from '../tools/toolPolicy';
 
@@ -461,18 +461,18 @@ export class AiSession {
    * Appends canonical conversation text and accepted discovery evidence. Provider-native tool calls
    * and `tool` messages are never retained; evidence is the result value of a
    * successful graph-owned observation. The oldest evidence and transcript turns are evicted first
-   * on their count bounds; every eviction or drop is normalize-with-log via `debugLog` when
+   * on their count bounds; every eviction or drop is normalize-with-log via `logger` when
    * supplied. No token bound applies: a history too large for the model is the provider's error.
    *
    * @param turnMessages - Canonical user/assistant messages from the completed discovery turn.
    * @param observations - Graph-owned tool observations eligible for cross-turn grounding.
-   * @param debugLog - Debug sink for a normalized eviction/drop; the session holds no logger of its
+   * @param logger - Debug sink for a normalized eviction/drop; the session holds no logger of its
    *   own.
    */
   public appendDiscoveryTurn(
     turnMessages: readonly ModelMessage[],
     observations: readonly DiscoveryEvidenceObservation[] = [],
-    debugLog?: (message: string) => void,
+    logger?: Logger,
   ): void {
     let user: string | null = null;
     let assistant: string | null = null;
@@ -495,19 +495,19 @@ export class AiSession {
       ]);
       while (this.discoveryTranscript.length > MAX_DISCOVERY_TRANSCRIPT_TURNS) {
         this.discoveryTranscript.shift();
-        debugLog?.(`[AI] [Discovery] oldest transcript turn evicted — turnsRemaining=${this.discoveryTranscript.length} cap=${MAX_DISCOVERY_TRANSCRIPT_TURNS}`);
+        logger?.debug(`[Discovery] oldest transcript turn evicted — turnsRemaining=${this.discoveryTranscript.length} cap=${MAX_DISCOVERY_TRANSCRIPT_TURNS}`);
       }
     }
     for (const observation of observations) {
       const toolName = observation.toolName ? trunc(sanitizeForLog(observation.toolName), 64) : '(missing)';
       if (!observation.toolName) {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=missing_tool_name`);
+        logger?.debug(`[Discovery] evidence observation dropped — tool=${toolName} reason=missing_tool_name`);
         continue;
       }
       this.discoveryEvidence.push({ toolName: observation.toolName, result: observation.data });
       while (this.discoveryEvidence.length > MAX_DISCOVERY_EVIDENCE_OBSERVATIONS) {
         const evicted = this.discoveryEvidence.shift();
-        debugLog?.(`[AI] [Discovery] oldest evidence observation evicted — tool=${evicted ? trunc(sanitizeForLog(evicted.toolName), 64) : '(unknown)'} remaining=${this.discoveryEvidence.length}`);
+        logger?.debug(`[Discovery] oldest evidence observation evicted — tool=${evicted ? trunc(sanitizeForLog(evicted.toolName), 64) : '(unknown)'} remaining=${this.discoveryEvidence.length}`);
       }
     }
   }

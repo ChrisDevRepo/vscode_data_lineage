@@ -5,10 +5,10 @@ import { TraceState, ExtensionConfig, DEFAULT_CONFIG, AnalysisType, DatabaseMode
 import { applyTraceToFlow, buildGraphologyGraph } from '../engine/graphBuilder';
 import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths, type TracePruneIntent } from '../engine/traceScope';
 import { notifyUser } from '../utils/notify';
-import { getHost } from '../contexts/HostContext';
 import { directNeighborIds } from '../engine/graphGuards';
 import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../engine/shared/lineageTrace';
 import { traceSizeByDepth } from '../engine/graphDisplayMode';
+import { webLog } from '../utils/webLog';
 
 /** State and control actions returned by `useInteractiveTrace`. */
 interface UseInteractiveTraceReturn {
@@ -146,23 +146,20 @@ export function useInteractiveTrace(
   ) => {
     const { bfsGraph, autoPromoted } = resolveBfsGraph(nodeId, useFullModelRef.current, graph, fullGraph);
     if (!bfsGraph) {
-      getHost().post({ type: 'log', text: `[Trace] ${label} skipped — graph not ready` });
+      webLog('Filter', 'debug', `${label} skipped — graph not ready`);
       return;
     }
     if (autoPromoted) {
-      getHost().post({ type: 'log', text: `[Trace] "${nodeId}" not in filtered graph — auto-promoting to full model` });
+      webLog('Filter', 'debug', `"${nodeId}" not in filtered graph — auto-promoting to full model`);
     }
 
     const t0 = performance.now();
     const { nodeIds, edgeIds } = traceNodeWithLevels(bfsGraph, nodeId, upstreamLevels, downstreamLevels);
     const ms = (performance.now() - t0).toFixed(1);
-    getHost().post({ type: 'log', text:
-      `[Trace] ${label}: "${nodeId}" up=${upstreamLevels} down=${downstreamLevels} fullModel=${useFullModelRef.current}${autoPromoted ? ' (auto-promoted)' : ''} → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`
-    });
+    webLog('Filter', 'debug', `${label}: "${nodeId}" up=${upstreamLevels} down=${downstreamLevels} fullModel=${useFullModelRef.current}${autoPromoted ? ' (auto-promoted)' : ''} → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`);
 
     if (mode === 'filtered' && nodeIds.size === 0 && fullGraph?.hasNode(nodeId)) {
-      getHost().post({ type: 'log', level: 'warn', text:
-        `[Trace] 0 results for "${nodeId}" — exists in model but has no connections` });
+      webLog('Filter', 'warn', `0 results for "${nodeId}" — exists in model but has no connections`);
     }
 
     setFocus(null);
@@ -188,7 +185,7 @@ export function useInteractiveTrace(
   const applyTrace = useCallback(
     (upstreamLevels: number, downstreamLevels: number) => {
       if (!trace.selectedNodeId) {
-        getHost().post({ type: 'log', text: `[Trace] Apply skipped — no selectedNode` });
+        webLog('Filter', 'debug', `Apply skipped — no selectedNode`);
         return;
       }
       runTrace('Apply', 'applied', trace.selectedNodeId, upstreamLevels, downstreamLevels);
@@ -208,12 +205,12 @@ export function useInteractiveTrace(
 
   const applyPath = useCallback((targetNodeId: string): boolean => {
     if (!trace.selectedNodeId) {
-      getHost().post({ type: 'log', text: `[Trace] Path skipped — no selectedNode` });
+      webLog('Filter', 'debug', `Path skipped — no selectedNode`);
       return false;
     }
     const { bfsGraph: pathGraph } = resolveBfsGraph(trace.selectedNodeId, true, graph, fullGraph);
     if (!pathGraph) {
-      getHost().post({ type: 'log', text: `[Trace] Path skipped — graph not ready` });
+      webLog('Filter', 'debug', `Path skipped — graph not ready`);
       return false;
     }
 
@@ -221,14 +218,10 @@ export function useInteractiveTrace(
     const result = computeShortestPath(pathGraph, trace.selectedNodeId, targetNodeId);
     const ms = (performance.now() - t0).toFixed(1);
     if (!result) {
-      getHost().post({ type: 'log', text:
-        `[Trace] Path: "${trace.selectedNodeId}" → "${targetNodeId}" not found (${ms}ms)`
-      });
+      webLog('Filter', 'debug', `Path: "${trace.selectedNodeId}" → "${targetNodeId}" not found (${ms}ms)`);
       return false;
     }
-    getHost().post({ type: 'log', text:
-      `[Trace] Path: "${trace.selectedNodeId}" → "${targetNodeId}" found, ${result.nodeIds.size} nodes (${ms}ms)`
-    });
+    webLog('Filter', 'debug', `Path: "${trace.selectedNodeId}" → "${targetNodeId}" found, ${result.nodeIds.size} nodes (${ms}ms)`);
 
     setFocus(null);
     setTrace(createTrace(config, {
@@ -251,9 +244,7 @@ export function useInteractiveTrace(
     originId?: string,
     analysisType?: AnalysisType
   ) => {
-    getHost().post({ type: 'log', text:
-      `[Trace] Analysis subset: ${analysisType ?? 'unknown'} — ${nodeIds.size} nodes, ${edgeIds.size} edges (flowNodes: ${flowNodes.length})`
-    });
+    webLog('Filter', 'debug', `Analysis subset: ${analysisType ?? 'unknown'} — ${nodeIds.size} nodes, ${edgeIds.size} edges (flowNodes: ${flowNodes.length})`);
     setFocus(null);
     setTrace(createTrace(config, {
       mode: 'analysis',
@@ -286,9 +277,7 @@ export function useInteractiveTrace(
       trace.downstreamLevels
     );
     const ms = (performance.now() - t0).toFixed(1);
-    getHost().post({ type: 'log', text:
-      `[Trace] Toggle fullModel=${next}: "${trace.selectedNodeId}" → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`
-    });
+    webLog('Filter', 'debug', `Toggle fullModel=${next}: "${trace.selectedNodeId}" → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`);
 
     setTrace(prev => {
       const manualAddedNodeIds = next ? prev.manualAddedNodeIds
@@ -432,12 +421,10 @@ export function useInteractiveTrace(
     if (!base.selectedNodeId || !isEditableTraceMode(base.mode) || !focusBaseGraph) return false;
     const union = unionConnectingPaths(focusBaseGraph, base.selectedNodeId, targetIds);
     if (!union) {
-      getHost().post({ type: 'log', text: `[Trace] Focus paths skipped — a route is unreachable`, level: 'debug' });
+      webLog('Filter', 'debug', `Focus paths skipped — a route is unreachable`);
       return false;
     }
-    getHost().post({ type: 'log', text:
-      `[Trace] Focus paths: "${base.selectedNodeId}" → ${targetIds.length} targets, ${union.nodeIds.size} nodes, ${union.edgeIds.size} edges`
-    });
+    webLog('Filter', 'debug', `Focus paths: "${base.selectedNodeId}" → ${targetIds.length} targets, ${union.nodeIds.size} nodes, ${union.edgeIds.size} edges`);
     setFocus({ previous: base, targetIds });
     setTrace(createTrace(config, {
       mode: 'path-applied',

@@ -3,6 +3,23 @@ import { ChatToExtensionMsgSchemas, ChatToWebviewMsgSchemas } from './chatContra
 import { ExplorationDepthSelectionSchema } from './explorationDepthContract';
 import { OBJECT_TYPES, type ExtensionConfig, type SchemaPreview, type TraceAffordanceSnapshot } from '../types';
 
+/** Categories that tag extension log entries; a webview `log` frame names one. */
+const LOG_CATEGORIES = [
+  'DB',
+  'Dacpac',
+  'Parse',
+  'Config',
+  'Project',
+  'AI',
+  'Stats',
+  'Detail',
+  'Bridge',
+  'Filter',
+  'Storage',
+] as const;
+
+export type LogCategory = (typeof LOG_CATEGORIES)[number];
+
 /**
  * Bridge contract: the strict, type-safe contract for every IPC message between the Extension Host
  * and the Webview.
@@ -615,14 +632,14 @@ export function validateBridgeFrame<S extends z.ZodTypeAny>(
  * which name payload fields, go to the debug line only.
  */
 export function parseRejectionLogs(
-  tag: string,
+  category: LogCategory,
   frame: { msgType: string; issues: readonly z.core.$ZodIssue[] },
-): Array<{ type: 'log'; level: 'warn' | 'debug'; text: string }> {
+): Array<{ type: 'log'; level: 'warn' | 'debug'; category: LogCategory; text: string }> {
   const codes = [...new Set(frame.issues.map((issue) => issue.code))].join(',');
   const paths = frame.issues.slice(0, 5).map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
   return [
-    { type: 'log', level: 'warn', text: `[${tag}] Host message "${frame.msgType}" rejected — issues=${codes}` },
-    { type: 'log', level: 'debug', text: `[${tag}] Host message "${frame.msgType}" issue paths — ${paths.join('; ')}` },
+    { type: 'log', level: 'warn', category, text: `Host message "${frame.msgType}" rejected — issues=${codes}` },
+    { type: 'log', level: 'debug', category, text: `Host message "${frame.msgType}" issue paths — ${paths.join('; ')}` },
   ];
 }
 
@@ -776,6 +793,7 @@ const WebviewErrorMessageSchema = z.object({
 const WebviewLogMessageSchema = z.object({
   type: z.literal('log'),
   level: z.enum(['info', 'warn', 'error', 'debug']).optional(),
+  category: z.enum(LOG_CATEGORIES),
   text: z.string().max(WEBVIEW_LOG_MAX_CHARS),
 });
 

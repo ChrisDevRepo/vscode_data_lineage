@@ -253,8 +253,8 @@ describe('layout failure', () => {
   });
 
   it('dagreLayout reports the failure to the installed sink at error level, the message at debug', () => {
-    const lines: Array<{ level: string; text: string }> = [];
-    setGraphLogSink((level, text) => lines.push({ level, text }));
+    const lines: Array<{ category: string; level: string; text: string }> = [];
+    setGraphLogSink((category, level, text) => lines.push({ category, level, text }));
     const spy = throwingLayout();
     try {
       expect(() => dagreLayout(layoutInput(['sink.a', 'sink.b']))).toThrow();
@@ -264,7 +264,7 @@ describe('layout failure', () => {
     }
 
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toEqual({ level: 'error', text: '[Graph] Dagre layout failed' });
+    expect(lines[0]).toEqual({ category: 'Bridge', level: 'error', text: 'Dagre layout failed' });
     expect(lines[1].level).toBe('debug');
     expect(lines[1].text).toContain('rank assignment failed');
   });

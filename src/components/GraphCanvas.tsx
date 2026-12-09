@@ -85,6 +85,7 @@ import { SHORTCUT_KEYS, ESC_PRIORITY } from '../ui/keyboardShortcuts';
 import type { AiReportSection, AiDockPosition } from './AiDescriptionOverlay';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { errorMessage } from '../utils/errorMessage';
+import { webLog } from '../utils/webLog';
 
 /**
  * Custom node types for React Flow. Must stay at module level: defined inside the component, React
@@ -936,11 +937,7 @@ export function GraphCanvas({
         layoutDirection: activeAiMetadata?.layoutDirection,
       });
     } catch (err) {
-      host.post({
-        type: 'log',
-        level: 'warn',
-        text: `[Graph] Column view unavailable: ${errorMessage(err)}`,
-      });
+      webLog('Bridge', 'warn', `Column view unavailable: ${errorMessage(err)}`);
       return null;
     }
   }, [activeAiMetadata, config, flowNodes, flowEdges, model, host]);

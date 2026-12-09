@@ -8,6 +8,7 @@ import Graph from 'graphology';
 import dagre from '@dagrejs/dagre';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { DatabaseModel, LineageNode, TraceState, ExtensionConfig, DEFAULT_CONFIG, SchemaNodeData } from './types';
+import type { LogCategory } from './shared/bridgeContract';
 import { notifyUser } from '../utils/notify';
 import { createSchemaColorMap, getExternalNodeColor, getSchemaColorFromMap, getSchemaDisplayColor, isExternalOnlyTypeBreakdown, type SchemaColorMap } from '../utils/schemaColors';
 import {
@@ -19,11 +20,8 @@ import {
   type SchemaProjectionNode,
 } from './schemaProjection';
 
-/**
- * Receives a diagnostic line raised while a graph is built or laid out; `text` already carries its
- * `[Category]` prefix.
- */
-type GraphLogSink = (level: 'info' | 'debug' | 'warn' | 'error', text: string) => void;
+/** Receives a diagnostic line raised while a graph is built or laid out. */
+type GraphLogSink = (category: LogCategory, level: 'info' | 'debug' | 'warn' | 'error', text: string) => void;
 
 /** Where this module's diagnostics go; a no-op by default so the engine works without `window`. */
 let logSink: GraphLogSink = () => {};
@@ -131,8 +129,8 @@ export function buildGraphologyGraph(model: DatabaseModel): Graph {
     graph.addNode(node.id, { ...node });
   }
   if (dropped.length > 0) {
-    logSink('warn', `[Graph] Nodes dropped — count=${dropped.length}`);
-    logSink('debug', `[Graph] Nodes dropped — ${dropped.join('; ')}`);
+    logSink('Bridge', 'warn', `Nodes dropped — count=${dropped.length}`);
+    logSink('Bridge', 'debug', `Nodes dropped — ${dropped.join('; ')}`);
   }
   for (const edge of model.edges) {
     if (graph.hasNode(edge.source) && graph.hasNode(edge.target)) {
@@ -197,9 +195,9 @@ function gridLayout(nodeIds: string[], cols: number = GRID_DEFAULT_COLS): Map<st
   return positions;
 }
 
-/** Emits a `[Trace] <msg>` log line through {@link setGraphLogSink} at `warn` level. */
+/** Emits a `Filter` log line through {@link setGraphLogSink} at `warn` level. */
 function logTraceWarn(msg: string): void {
-  logSink('warn', `[Trace] ${msg}`);
+  logSink('Filter', 'warn', msg);
 }
 
 /** Trace modes that trigger synthesis of out-of-filter nodes and edges into the visible set. */
@@ -414,8 +412,8 @@ export function layoutCacheKey({ nodeIds, edges, config, ranker, direction, size
  * built with invented positions and no layout is cached.
  */
 function reportLayoutFailure(what: string, e: unknown): void {
-  logSink('error', `[Graph] ${what} failed`);
-  logSink('debug', `[Graph] ${what} failed — ${e instanceof Error ? e.message : String(e)}`);
+  logSink('Bridge', 'error', `${what} failed`);
+  logSink('Bridge', 'debug', `${what} failed — ${e instanceof Error ? e.message : String(e)}`);
   notifyUser(`The ${what.toLowerCase()} failed, so the graph cannot be positioned. See the Data Lineage output log for details.`);
 }
 

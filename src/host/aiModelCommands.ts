@@ -179,7 +179,7 @@ async function loadListing(state: WizardState, signIn: ChatgptSignIn, logger: Lo
   const credential: Credential = state.auth === 'sign-in' && signInAccountOf(lane) ? { kind: 'token', getToken: () => signIn.accessToken() } : { kind: 'api-key', apiKey: state.key! };
   try {
     const listed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Loading models…' }, async () => (
-      NAMED_PROVIDERS[lane].listModels?.(credential, state.url || undefined, { debugLog: (message) => logger.debug(message), errorLog: (message) => logger.error(message, undefined) })
+      NAMED_PROVIDERS[lane].listModels?.(credential, state.url || undefined, { logger })
     ));
     if (listed) logger.info(`Listed ${lane} models: ${listed.length}`);
     return listed;

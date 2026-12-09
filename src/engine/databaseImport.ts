@@ -121,7 +121,7 @@ export async function importDatabase(
   };
   const parseLogger = Logger.create(channel, 'Parse');
   parseLogger.info(`Phase 2 Resolution: Starting object parsing for ${dmvResults.nodes.rowCount} nodes...`);
-  const model = buildModelFromDmv(dmvResults, database, externalRefs, (msg) => parseLogger.debug(msg));
+  const model = buildModelFromDmv(dmvResults, database, externalRefs, parseLogger);
   const { server, database: connected } = session.connectionInfo;
   return { ...model, sourceIdentity: { server, database: connected } };
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer } from 'react';
 import { useHost } from '../../contexts/HostContext';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../../engine/shared/bridgeContract';
 import type { ChatToExtensionMsg } from '../../engine/shared/chatContract';
+import { webLog } from '../../utils/webLog';
 import { chatReducer, initialChatState, type ChatState, type GateDecision } from './chatStore';
 
 /** A guided model command the view can ask the host to run. */
@@ -37,7 +38,7 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
       if (typeof type !== 'string' || !type.startsWith('chat.')) return;
       const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
       if (!frame.ok) {
-        host.post({ type: 'log', level: 'debug', text: `[Chat] Rejected host frame ${frame.msgType}` });
+        webLog('Bridge', 'debug', `Rejected host frame ${frame.msgType}`);
         return;
       }
       const msg = frame.data;

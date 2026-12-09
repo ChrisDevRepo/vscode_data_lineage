@@ -86,17 +86,17 @@ export async function composeDiscoverySummaryText(
       parsed = DiscoverySummarySchema.safeParse(composed);
       if (parsed.success) break;
       rejectReason = parsed.error.issues.map((issue: z.core.$ZodIssue) => issue.message).join('; ');
-      logger?.debug(`[AI] [DiscoveryHandoff] attempt=${attempt} rejected reason=${sanitizeForLog(rejectReason)}`);
+      logger?.debug(`[DiscoveryHandoff] attempt=${attempt} rejected reason=${sanitizeForLog(rejectReason)}`);
     }
     if (!parsed?.success) {
-      logger?.warn('[AI] [DiscoveryHandoff] status=degraded reason=invalid_summary_after_retry');
+      logger?.warn('[DiscoveryHandoff] status=degraded reason=invalid_summary_after_retry');
       return undefined;
     }
-    logger?.debug(`[AI] [DiscoveryHandoff] status=composed chars=${parsed.data.length}`);
+    logger?.debug(`[DiscoveryHandoff] status=composed chars=${parsed.data.length}`);
     return parsed.data;
   } catch (err) {
     if (signal?.aborted) throw err;
-    logger?.error('[AI] [DiscoveryHandoff] compose failed unexpectedly', err);
+    logger?.error('[DiscoveryHandoff] compose failed unexpectedly', err);
     return undefined;
   }
 }

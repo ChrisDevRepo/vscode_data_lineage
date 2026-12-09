@@ -2,6 +2,7 @@
  * Structured logging for the extension host: the helpers enforce a consistent `[Category] message`
  * format so entries stay traceable across the extension, bridge and engine.
  */
+import type { LogCategory } from '../engine/shared/bridgeContract';
 import { redactSecrets } from './redact';
 
 /** The channel calls the extension makes; `vscode.LogOutputChannel` satisfies it. */
@@ -21,20 +22,6 @@ export const OUTPUT_CHANNEL_NAME = 'Data Lineage Viz';
  */
 export const OUTPUT_POINTER = `see the "${OUTPUT_CHANNEL_NAME}" Output channel for details`;
 
-/** Categories that tag extension log entries. */
-export type LogCategory =
-  | 'DB'
-  | 'Dacpac'
-  | 'Parse'
-  | 'Config'
-  | 'Project'
-  | 'AI'
-  | 'Stats'
-  | 'Detail'
-  | 'Bridge'
-  | 'Filter'
-  | 'Storage';
-
 /**
  * The one redaction point for output-channel text: every {@link Logger} line, at every level and
  * for every caller, passes through here, so no call site has to remove a credential itself.
@@ -43,58 +30,17 @@ function normalizeLogMessage(msg: string): string {
   return sanitizeForLog(redactSecrets(msg));
 }
 
-/** Removes stale manual category tags before the structured logger adds the canonical one. */
-function normalizeCategorizedLogMessage(cat: LogCategory, msg: string): string {
-  let norm = normalizeLogMessage(msg);
-  const prefix = `[${cat}]`;
-  while (norm === prefix || norm.startsWith(`${prefix} `)) {
-    norm = norm.slice(prefix.length).trimStart();
-  }
-  return norm;
-}
-
-/**
- * Logs a user-meaningful milestone: a major state transition, successful operation or startup
- * event. Keep frequency low (≤ ~20 per session) to keep the signal high.
- *
- * @param msg - Format: `Operation — key result (timing)`
- */
-function logInfo(ch: LogChannel, cat: LogCategory, msg: string, tag = ''): void {
-  const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.info(`[${cat}] ${norm}${tag}`);
-}
-
-/**
- * Logs a developer-centric event or state transition, visible only at the 'Debug' log level:
- * internal logic flow, tool calls, payload inspection.
- *
- * @param msg - Format: `Detail — context, parameters, timing`
- */
-function logDebug(ch: LogChannel, cat: LogCategory, msg: string, tag = ''): void {
-  const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.debug(`[${cat}] ${norm}${tag}`);
-}
-
-/**
- * Logs a degraded state or non-critical failure: the feature continues with limits, or after a
- * successful fallback.
- *
- * @param msg - Format: `What happened — what system did → recovery hint`
- */
-function logWarn(ch: LogChannel, cat: LogCategory, msg: string, tag = ''): void {
-  const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.warn(`[${cat}] ${norm}${tag}`);
-}
-
 /**
  * Logger scoped to a channel and category, so services and classes need not repeat the parameters.
- * A logger made by {@link Logger.forTurn} ends every line with the turn's ids.
+ * A logger made by {@link Logger.forTurn} ends every line with the turn's ids; one made by
+ * {@link Logger.scoped} starts every info, debug and warn message with its `[Name] `.
  */
 export class Logger {
   constructor(
     private readonly ch: LogChannel,
     private readonly cat: LogCategory,
     private readonly tag = '',
+    private readonly scope = '',
   ) {}
 
   /** Creates a Logger; `cat` is the category prefix (e.g. `'Config'`, `'Bridge'`) of every line. */
@@ -108,12 +54,39 @@ export class Logger {
    * never user content.
    */
   forTurn(turnId: string, requestId: string): Logger {
-    return new Logger(this.ch, this.cat, ` turn=${turnId} requestId=${requestId}`);
+    return new Logger(this.ch, this.cat, ` turn=${turnId} requestId=${requestId}`, this.scope);
   }
 
-  info(msg: string): void { logInfo(this.ch, this.cat, msg, this.tag); }
-  debug(msg: string): void { logDebug(this.ch, this.cat, msg, this.tag); }
-  warn(msg: string): void { logWarn(this.ch, this.cat, msg, this.tag); }
+  private line(msg: string): string {
+    return `[${this.cat}] ${normalizeLogMessage(this.scope + msg)}${this.tag}`;
+  }
+
+  /** The same logger with `[name] ` before each info, debug and warn message (not the error op). */
+  scoped(name: string): Logger {
+    return new Logger(this.ch, this.cat, this.tag, `${this.scope}[${name}] `);
+  }
+
+  /**
+   * Logs a user-meaningful milestone: a major state transition, successful operation or startup
+   * event. Keep frequency low (≤ ~20 per session) to keep the signal high.
+   *
+   * @param msg - Format: `Operation — key result (timing)`
+   */
+  info(msg: string): void { this.ch.info(this.line(msg)); }
+  /**
+   * Logs a developer-centric event or state transition, visible only at the 'Debug' log level:
+   * internal logic flow, tool calls, payload inspection.
+   *
+   * @param msg - Format: `Detail — context, parameters, timing`
+   */
+  debug(msg: string): void { this.ch.debug(this.line(msg)); }
+  /**
+   * Logs a degraded state or non-critical failure: the feature continues with limits, or after a
+   * successful fallback.
+   *
+   * @param msg - Format: `What happened — what system did → recovery hint`
+   */
+  warn(msg: string): void { this.ch.warn(this.line(msg)); }
   /**
    * Logs the failed operation at error level (operation, error class, code) and the message and
    * stack on a companion debug line.
@@ -210,7 +183,7 @@ function identifierOrUndefined(value: unknown): string | undefined {
  * is logged. Any string is prose and goes to debug.
  */
 function logError(ch: LogChannel, cat: LogCategory, op: string, err: unknown, tag = ''): void {
-  const operation = normalizeCategorizedLogMessage(cat, op);
+  const operation = normalizeLogMessage(op);
   const code = identifierOrUndefined((err as { code?: unknown } | null | undefined)?.code);
   const detail = code !== undefined && typeof err === 'object' && !(err instanceof Error);
   const number = (err as { number?: unknown } | null | undefined)?.number;

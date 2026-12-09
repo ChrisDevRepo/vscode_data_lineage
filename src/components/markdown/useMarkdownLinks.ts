@@ -2,6 +2,7 @@ import type { KeyboardEvent, MouseEvent, SyntheticEvent } from 'react';
 import { useHost } from '../../contexts/HostContext';
 import { FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { errorMessage } from '../../utils/errorMessage';
+import { webLog } from '../../utils/webLog';
 
 /** Click and Space handlers for the links inside a `renderAiMarkdown` container. */
 export interface MarkdownLinkHandlers {
@@ -25,7 +26,7 @@ export function useMarkdownLinks(onFocusNode?: (nodeId: string) => void): Markdo
     try {
       nodeId = decodeURIComponent(encoded);
     } catch (err) {
-      host.post({ type: 'log', level: 'debug', text: `[AI] focus link decode failed: ${encoded} (${errorMessage(err)})` });
+      webLog('AI', 'debug', `focus link decode failed: ${encoded} (${errorMessage(err)})`);
     }
     return () => onFocusNode(nodeId);
   }

@@ -41,7 +41,7 @@ import { coerceStringifiedArguments, parseJson } from '../support/inputNormaliza
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { isRecord } from '../../utils/isRecord';
 import { safeIdentifier } from '../support/logIdentifier';
-import { sanitizeForLog, trunc } from '../../utils/log';
+import { type Logger, sanitizeForLog, trunc } from '../../utils/log';
 import {
   STRUCTURED_OUTPUT_FORMAT_DESCRIPTION,
   STRUCTURED_OUTPUT_TOOL,
@@ -177,17 +177,16 @@ export const ENTRY_KEY = 'entryId';
 
 /** What a port reports to: logs, wire capture and the turn's token budget. */
 export interface ProviderModelPortOptions {
-  readonly debugLog?: (message: string) => void;
   /**
-   * Output-channel sink for a provider's failure ({@link providerErrorLine}); the failure also
-   * reaches the trace and the chat.
+   * Output-channel logger: debug lines per call, and a provider's failure
+   * ({@link providerErrorLine}) at error level; the failure also reaches the trace and the chat.
    */
-  readonly errorLog?: (message: string) => void;
+  readonly logger?: Logger;
   /** Native request identifier shared by wire and runtime lifecycle records. */
   readonly requestId?: string;
   /**
    * Debug wire sink, supplied only when session trace logging is enabled. Unlike
-   * {@link debugLog} it carries model content (prompts, tool payloads, SQL), so it never
+   * the {@link logger} it carries model content (prompts, tool payloads, SQL), so it never
    * reaches the output channel and is absent unless the user opted in.
    */
   readonly wireLog?: (record: WireRecord) => void;
@@ -233,7 +232,7 @@ export class ProviderModelPort implements ModelPort {
     this.id = chat.id;
     this.identity = chat.identity;
     const { id, vendor, family, version } = this.identity;
-    this.options.debugLog?.(`[AI] model id=${id} vendor=${vendor} family=${family} version=${version}`
+    this.options.logger?.debug(`model id=${id} vendor=${vendor} family=${family} version=${version}`
       + (chat.wire?.reasoningEffort ? ` effort=${chat.wire.reasoningEffort}` : ''));
   }
 
@@ -282,13 +281,13 @@ export class ProviderModelPort implements ModelPort {
       }
 
       if (content.length === 0) {
-        this.options.debugLog?.(
-          `[AI] empty-generation phase=${input.phase} call=${this.modelCalls}`,
+        this.options.logger?.debug(
+          `empty-generation phase=${input.phase} call=${this.modelCalls}`,
         );
       }
 
-      this.options.debugLog?.(
-        `[AI] usage phase=${input.phase} outcome=${finishReason} call=${this.modelCalls}`
+      this.options.logger?.debug(
+        `usage phase=${input.phase} outcome=${finishReason} call=${this.modelCalls}`
         + ` observed_parts=${content.length} observed_text_chars=${text.length}`
         + ` tool_calls=${toolCalls.length} duration_ms=${Date.now() - startedAt}`
         + fitFields + usageFields(usage),
@@ -357,8 +356,8 @@ export class ProviderModelPort implements ModelPort {
   private decodeStringifiedArguments(toolName: string, args: unknown, jsonSchema: unknown): unknown {
     const decoded = coerceStringifiedArguments(args, jsonSchema);
     if (decoded.paths.length > 0) {
-      this.options.debugLog?.(
-        `[AI] tool-input-decoded tool=${toolName} paths=${trunc(sanitizeForLog(decoded.paths.join(',')), 200)}`,
+      this.options.logger?.debug(
+        `tool-input-decoded tool=${toolName} paths=${trunc(sanitizeForLog(decoded.paths.join(',')), 200)}`,
       );
     }
     return decoded.value;
@@ -539,8 +538,8 @@ export class ProviderModelPort implements ModelPort {
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
         && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens);
       if (truncated) {
-        this.options.debugLog?.(
-          `[AI] input-truncated phase=${phase ?? 'unknown'} call=${generation}`
+        this.options.logger?.debug(
+          `input-truncated phase=${phase ?? 'unknown'} call=${generation}`
           + ` input_tokens=${usage.inputTokens} request_o200k_tokens=${requestTokens}${fitFields}`,
         );
       }
@@ -560,10 +559,10 @@ export class ProviderModelPort implements ModelPort {
       // more without strict; the Zod parse of the reply is unchanged.
       const refused = strict && carriedStrict && isRecord(failure.cause) && failure.cause.status === 400;
       if (!cancelled && !refused) {
-        this.options.errorLog?.(providerErrorLine(this.identity.vendor, failure, this.identity.id));
+        this.options.logger?.error(providerErrorLine(this.identity.vendor, failure, this.identity.id), undefined);
         const finish = message.response_metadata.finish_reason;
-        this.options.debugLog?.(
-          `[AI] usage phase=${phase ?? 'unknown'} outcome=failed call=${generation} code=${failure.code}`
+        this.options.logger?.debug(
+          `usage phase=${phase ?? 'unknown'} outcome=failed call=${generation} code=${failure.code}`
           + ` finish=${typeof finish === 'string' && finish !== '' ? safeIdentifier(finish, { replacement: '_', maxLength: 40, fallback: 'unknown' }) : 'none'}`
           + ` duration_ms=${Date.now() - startedAt}${fitFields}${usageFields(toUsage(message.usage_metadata))}`,
         );
@@ -575,8 +574,8 @@ export class ProviderModelPort implements ModelPort {
         });
       }
       if (refused) {
-        this.options.debugLog?.(
-          `[AI] strict-fallback lane=${this.chat.wire?.lane ?? 'n/a'} vendor=${this.identity.vendor} phase=${phase ?? 'unknown'}`
+        this.options.logger?.debug(
+          `strict-fallback lane=${this.chat.wire?.lane ?? 'n/a'} vendor=${this.identity.vendor} phase=${phase ?? 'unknown'}`
           + ` schema=${structured?.schemaId ?? 'tools'} status=400 provider_code=${providerCodeOf(failure)}`,
         );
         return this.collectGeneration(history, system, tools, choice, signal, onTextDelta, phase, structured, false);
@@ -821,7 +820,7 @@ function providerCodeOf(failure: ModelPortError): string {
  */
 export function providerErrorLine(provider: string, failure: ModelPortError, entry?: string): string {
   const cause = isRecord(failure.cause) ? failure.cause : {};
-  return `[AI] provider-error provider=${provider}${entry === undefined ? '' : ` entry=${safeIdentifier(entry, { replacement: '_', maxLength: 128, fallback: 'unknown' })}`}`
+  return `provider-error provider=${provider}${entry === undefined ? '' : ` entry=${safeIdentifier(entry, { replacement: '_', maxLength: 128, fallback: 'unknown' })}`}`
     + ` status=${typeof cause.status === 'number' ? cause.status : 'n/a'} port_code=${failure.code}`
     + ` provider_code=${providerCodeOf(failure)}`
     + ` message=${JSON.stringify(sanitizeProviderError(failure.message))}`;

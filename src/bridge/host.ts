@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { z } from 'zod';
-import { Logger, type LogCategory } from '../utils/log';
+import { Logger } from '../utils/log';
 import { notifyErrorOnce } from '../host/notices';
 import type { SettingReader } from '../configCore';
 import type { KeyValueStore } from '../ports';
@@ -19,12 +19,6 @@ import {
 export interface BridgeHost {
   /** Sends a type-safe message from the extension host to the webview. */
   postMessage(msg: ExtensionToWebviewMsg): Thenable<boolean>;
-  /**
-   * Records a log entry. {@link Logger} removes credential-shaped text from the line, the error
-   * message and the stack at every level. When there is no thrown error, pass a message string, not
-   * a synthetic `Error`: its stack names only the logging site.
-   */
-  log(level: 'info' | 'debug' | 'warn' | 'error', cat: LogCategory, text: string, err?: any): void;
   /** Executes a host command with optional arguments. */
   executeCommand(command: string, ...args: any[]): Thenable<any>;
   /** Opens a URL in the user's default external browser. */
@@ -155,13 +149,6 @@ export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.Ext
   const bridgeLogger = Logger.create(outputChannel, 'Bridge');
   return {
     postMessage: (msg) => postToWebview(panel, msg, bridgeLogger),
-    log: (level, cat, text, err) => {
-      const logger = Logger.create(outputChannel, cat);
-      if (level === 'info') logger.info(text);
-      else if (level === 'warn') logger.warn(text);
-      else if (level === 'error') logger.error(text, err);
-      else logger.debug(text);
-    },
     executeCommand: (cmd, ...args) => vscode.commands.executeCommand(cmd, ...args),
     openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
     showOpenDialog: async ({ title, filters }) => (await vscode.window.showOpenDialog({ canSelectMany: false, title, filters }))?.[0]?.toString(),
@@ -189,17 +176,17 @@ export function summarizeZodError(err: z.ZodError): string {
  * Logs a rejected webview frame as one error line holding issue paths and codes only; the frame's
  * `type` comes from the sender before validation, so it is logged at debug only.
  *
- * @param log - Sink for the two lines.
+ * @param logger - Receives the error line and the debug line.
  * @param surface - Which panel sent the frame.
  */
 export function logRejectedFrame(
-  log: (level: 'error' | 'debug', text: string) => void,
+  logger: Logger,
   surface: 'webview' | 'detail-panel',
   rawMsg: unknown,
   error: z.ZodError,
 ): void {
   const issues = error.issues.map(({ path, code }) => `${path.join('.') || '(root)'}:${code}`);
-  log('error', `Rejected malformed ${surface} message — issues=${issues.join(', ')}`);
+  logger.error(`Rejected malformed ${surface} message — issues=${issues.join(', ')}`, undefined);
   const type = (rawMsg as { type?: unknown } | null | undefined)?.type;
-  log('debug', `Rejected ${surface} message type=${typeof type === 'string' ? type : '?'}`);
+  logger.debug(`Rejected ${surface} message type=${typeof type === 'string' ? type : '?'}`);
 }

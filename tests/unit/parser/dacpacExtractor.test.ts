@@ -483,22 +483,22 @@ async function testNamesAndTypesRoundTrip() {
 async function testDacpacExtractionOptions() {
   const buffer = await makeExternalRefDacpac();
 
-  const enabled = await extractDacpac(buffer, undefined, undefined, { externalRefsEnabled: true });
+  const enabled = await extractDacpac(buffer, undefined, { externalRefsEnabled: true });
   expect(enabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),
     'Full extract: externalRefsEnabled=true creates virtual file node').toBe(true);
 
-  const disabled = await extractDacpac(buffer, undefined, undefined, { externalRefsEnabled: false });
+  const disabled = await extractDacpac(buffer, undefined, { externalRefsEnabled: false });
   expect(!disabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),
     'Full extract: externalRefsEnabled=false suppresses virtual file node').toBe(true);
 
   const { elements, dspName } = await extractSchemaPreview(buffer);
-  const filteredEnabled = extractDacpacFiltered(elements, new Set(['dbo']), dspName, undefined, undefined, {
+  const filteredEnabled = extractDacpacFiltered(elements, new Set(['dbo']), dspName, undefined, {
     externalRefsEnabled: true,
   });
   expect(filteredEnabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),
     'Filtered extract: externalRefsEnabled=true creates virtual file node').toBe(true);
 
-  const filteredDisabled = extractDacpacFiltered(elements, new Set(['dbo']), dspName, undefined, undefined, {
+  const filteredDisabled = extractDacpacFiltered(elements, new Set(['dbo']), dspName, undefined, {
     externalRefsEnabled: false,
   });
   expect(!filteredDisabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),

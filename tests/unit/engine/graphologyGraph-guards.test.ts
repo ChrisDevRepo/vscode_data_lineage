@@ -25,14 +25,14 @@ function modelOf(nodes: LineageNode[], edges: LineageEdge[]): DatabaseModel {
   return { nodes, edges, schemas: [], catalog: {}, neighborIndex: {} } as unknown as DatabaseModel;
 }
 
-type LoggedLine = { level: string; text: string };
+type LoggedLine = { category: string; level: string; text: string };
 
 describe('buildGraphologyGraph — defensive guards', () => {
   let logged: LoggedLine[];
 
   beforeEach(() => {
     logged = [];
-    setGraphLogSink((level, text) => { logged.push({ level, text }); });
+    setGraphLogSink((category, level, text) => { logged.push({ category, level, text }); });
   });
 
   afterEach(() => {
@@ -46,8 +46,8 @@ describe('buildGraphologyGraph — defensive guards', () => {
 
     expect(graph.order).toBe(0);
     expect(logged).toEqual([
-      { level: 'warn', text: '[Graph] Nodes dropped — count=1' },
-      { level: 'debug', text: '[Graph] Nodes dropped — empty id (dbo.Ghost)' },
+      { category: 'Bridge', level: 'warn', text: 'Nodes dropped — count=1' },
+      { category: 'Bridge', level: 'debug', text: 'Nodes dropped — empty id (dbo.Ghost)' },
     ]);
   });
 
@@ -65,8 +65,8 @@ describe('buildGraphologyGraph — defensive guards', () => {
     expect(graph.order).toBe(1);
     expect(graph.getNodeAttribute('[dbo].[table1]', 'name')).toBe('Table1');
     expect(logged).toEqual([
-      { level: 'warn', text: '[Graph] Nodes dropped — count=1' },
-      { level: 'debug', text: '[Graph] Nodes dropped — duplicate id [dbo].[table1]' },
+      { category: 'Bridge', level: 'warn', text: 'Nodes dropped — count=1' },
+      { category: 'Bridge', level: 'debug', text: 'Nodes dropped — duplicate id [dbo].[table1]' },
     ]);
   });
 
