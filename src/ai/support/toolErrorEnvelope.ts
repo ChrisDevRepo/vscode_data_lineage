@@ -205,7 +205,11 @@ export const ISSUES = {
       depth_pair: 'Provide both upstream_depth and downstream_depth.',
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
       angle_once: 'Each capture angle occurs once.',
-      node_id_control: { reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`, hint: 'An id holds no control characters: send it exactly as served.' },
+      node_id_control: {
+        reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`,
+        hint: 'An id holds no control characters: send it exactly as served.',
+        step: 'Send the id with each control character named above removed and the rest unchanged.',
+      },
       ids_or_filter: 'ids names objects with target "recall_ids" and is [] with any other target.',
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source.',
