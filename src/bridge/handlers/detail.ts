@@ -1,10 +1,9 @@
 import { Logger } from '../../utils/log';
 import type { HandlerPorts, HandlerState, DetailPanel } from '../host';
 import { dispatch, type MessageHandlers } from '../dispatch';
-import { DEFAULT_CONFIG, type ColumnDef, type DatabaseModel, type LineageNode } from '../../engine/types';
-import type { StoredConnectionInfo } from '../../engine/shared/bridgeContract';
+import { DEFAULT_CONFIG, type LineageNode } from '../../engine/types';
 import { redactSecrets } from '../../utils/redact';
-import { profileTable, type StatsMode } from '../../engine/profilingEngine';
+import { profileTable } from '../../engine/profilingEngine';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { quoteIdentifier } from '../../utils/sql';
 import { readDeclaredNumericSetting } from '../../configCore';
@@ -68,13 +67,10 @@ export function createDetailHandlers(
 
   async function handleTableStatsRequestHost(
     panel: DetailPanel,
-    storedConnectionInfo: StoredConnectionInfo | undefined,
-    schema: string,
-    objectName: string,
-    mode: StatsMode,
-    cols: ColumnDef[],
-    model: DatabaseModel | null,
+    { schema, objectName, mode, columns }: Extract<DetailPanelToExtensionMsg, { type: 'table-stats-request' }>,
   ): Promise<void> {
+    const cols = columns ?? [];
+    const model = getSession().model;
     const logger = Logger.create(channel, 'Stats');
     const objectRef = { schema, objectName };
     const cfg = host.getConfiguration();
@@ -110,7 +106,7 @@ export function createDetailHandlers(
     logger.debug(`Profiling target: ${schema}.${objectName}`);
     let session: Awaited<ReturnType<typeof db.connect>>;
     try {
-      session = await db.connect(storedConnectionInfo);
+      session = await db.connect(state.lastConnectionInfo);
       if (!session) {
         void panel.post({ type: 'table-stats-error', objectRef, message: 'Connection cancelled.' }, logger);
         return;
@@ -168,7 +164,7 @@ export function createDetailHandlers(
       if (panel && !getSession().isDbSession) {
         void panel.post({ type: 'table-stats-error', objectRef: { schema: m.schema, objectName: m.objectName }, message: 'Table statistics need a database project.' }, bridgeLogger);
       } else if (panel) {
-        await handleTableStatsRequestHost(panel, state.lastConnectionInfo, m.schema, m.objectName, m.mode, m.columns ?? [], getSession().model);
+        await handleTableStatsRequestHost(panel, m);
       }
     } else if (m.type === 'close-detail') {
       panel?.dispose();

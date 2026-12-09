@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { getSession } from '../ai/session/session';
 import { registerCommands } from './commands';
-import { openPanel, getActivePanel, PROJECT_STORE_KEY, buildDebugDump } from './panelProvider';
+import { openPanel, getActivePanel } from './panelProvider';
+import { buildDebugDump } from './handlers';
 import { ChatController } from '../bridge/chatHandlers';
 import { chatgptSignIn } from './chatgptSignIn';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './aiModelCommands';
@@ -11,7 +12,7 @@ import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce, notifyWarning, notifyWarningOnce, vscodeNotifier } from './notices';
 import { clearOnceToasts } from '../utils/notifications';
-import { migrateProjectStore, type ProjectStore, type ProjectStoreDropReport } from '../engine/projectStore';
+import { migrateProjectStore, type ProjectStoreDropReport } from '../engine/projectStore';
 import { type AiOutputSections, type AiOutputTemplates, type AiOutputTemplateSet, EMPTY_AI_TEMPLATES, EMPTY_AI_SECTIONS, AI_TEMPLATE_SCHEMA_VERSION } from '../ai/session/types';
 import { buildAiToolRegistry } from '../ai/tools/toolProvider';
 import { readStoredRun } from '../ai/session/runStore';
@@ -25,6 +26,8 @@ import { applyOutputDefinitions, OUTPUT_DEFINITION_KEYS } from '../ai/prompting/
 import { resolveWorkspacePath, persistAbsolutePath } from './paths';
 import { ModelPickStore } from '../bridge/modelPickStore';
 import { buildExtensionConfig } from '../bridge/handlers/load';
+import { PROJECT_STORE_KEY } from '../bridge/handlers/projects';
+import type { HandlerPorts } from '../bridge/host';
 
 declare const __BUILD_TIMESTAMP__: string;
 
@@ -83,9 +86,13 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     );
   };
 
-  const loadStore = (c: vscode.ExtensionContext): ProjectStore =>
-    migrateProjectStore(c.globalState.get(PROJECT_STORE_KEY), reportDroppedProjects);
-  const saveStore = async (c: vscode.ExtensionContext, s: ProjectStore) => { await c.globalState.update(PROJECT_STORE_KEY, s); };
+  const persistence: Pick<HandlerPorts, 'store' | 'migrate'> = {
+    store: {
+      load: () => migrateProjectStore(context.globalState.get(PROJECT_STORE_KEY), reportDroppedProjects),
+      save: async (store) => { await context.globalState.update(PROJECT_STORE_KEY, store); },
+    },
+    migrate: async () => { await migrateFromWorkspaceState(context, PROJECT_STORE_KEY, outputChannel, reportDroppedProjects); },
+  };
   const traceWriter = new AiTraceWriter((error, firstFailure) => {
     const message = `[AI] trace writer failed: ${error instanceof Error ? error.name : 'Error'}`;
     if (firstFailure) logger.warn(message);
@@ -196,9 +203,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         title,
         getSession,
         outputChannel,
-        loadStore,
-        saveStore,
-        async (c) => { await migrateFromWorkspaceState(c, PROJECT_STORE_KEY, outputChannel, reportDroppedProjects); },
+        persistence,
         demo,
         replace,
         chat,

@@ -135,7 +135,7 @@ export interface DacpacFile {
 }
 
 /** A failed connect, or a driver error on an open session, with what the report needs. */
-interface ConnectionFailure {
+export interface ConnectionFailure {
   readonly error: unknown;
   readonly target: ConnectionErrorTarget;
 }
@@ -158,8 +158,6 @@ export interface HandlerPorts {
   readonly channel: LogChannel;
   readonly notifier: Notifier;
   readonly store: { load(): ProjectStore; save(store: ProjectStore): Promise<void> };
-  /** Where the AI run records of saved views live. */
-  readonly runMemory: KeyValueStore;
   /** Moves the project store of an older version into place. */
   readonly migrate: () => Promise<void>;
   /** Whether the panel opens on the demo model. */
@@ -170,13 +168,15 @@ export interface HandlerPorts {
     connect(info?: StoredConnectionInfo, signal?: AbortSignal, onConnecting?: (label: string) => void): Promise<DbSession | undefined>;
     /** The failure behind `err`, or `undefined` when `err` is not a connection failure. */
     failure(err: unknown, session?: DbSession): ConnectionFailure | undefined;
-    /** Reports the failure to the user and returns the text to show inline. */
+    /**
+     * Reports the failure to the user; returns the text to show inline and whether one automatic
+     * retry can succeed.
+     */
     report(
       failure: ConnectionFailure,
       logger: Logger,
       hooks: { retry?: (patch?: Partial<StoredConnectionInfo>) => Promise<void> | void; grant?: string },
-    ): { message: string };
-    isTransient(err: unknown): boolean;
+    ): { message: string; transient: boolean };
     /** Loads the metadata queries again. */
     loadQueries(): Promise<DmvQuery[]>;
   };

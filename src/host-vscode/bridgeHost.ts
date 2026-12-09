@@ -9,14 +9,6 @@ import {
   type ExtensionToWebviewMsg,
 } from '../engine/shared/bridgeContract';
 
-/** The bridge host with the VS Code members that only this host's own handlers use. */
-export interface VsCodeBridgeHost extends BridgeHost {
-  /** Executes a host command with optional arguments. */
-  executeCommand(command: string, ...args: any[]): Thenable<any>;
-  /** Returns the base URI where the extension is installed. */
-  getExtensionUri(): vscode.Uri;
-}
-
 /** A dropped frame raises one error toast per session, keyed on the label and message type. */
 const dropNotice: DropNotice = (logger, operation, message, key) =>
   notifyErrorOnce(logger, operation, message, undefined, undefined, key);
@@ -53,11 +45,10 @@ export function postToDetail(panel: vscode.WebviewPanel, msg: ExtensionToDetailM
 }
 
 /** Creates a concrete {@link BridgeHost} implementation tied to a specific WebviewPanel. */
-export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, outputChannel: vscode.LogOutputChannel): VsCodeBridgeHost {
+export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, outputChannel: vscode.LogOutputChannel): BridgeHost {
   const bridgeLogger = Logger.create(outputChannel, 'Bridge');
   return {
     postMessage: (msg) => postToWebview(panel, msg, bridgeLogger),
-    executeCommand: (cmd, ...args) => vscode.commands.executeCommand(cmd, ...args),
     openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
     showOpenDialog: async ({ title, filters }) => (await vscode.window.showOpenDialog({ canSelectMany: false, title, filters }))?.[0]?.toString(),
     showSaveDialog: async ({ defaultPath }) => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath) }))?.toString(),
@@ -69,7 +60,6 @@ export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.Ext
       return task(abort.signal);
     }),
     getConfiguration: () => vscode.workspace.getConfiguration('dataLineageViz'),
-    getExtensionUri: () => context.extensionUri,
     getGlobalState: () => context.globalState,
   };
 }

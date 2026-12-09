@@ -4,12 +4,11 @@ import { Logger, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce } from './notices';
 import { getUri } from './getUri';
 import { getNonce } from '../utils/getNonce';
-import type { ProjectStore } from '../engine/projectStore';
 import { createBridgeHost, postToWebview } from './bridgeHost';
 import { createMessageHandlers, type ReportDocumentRef } from './handlers';
 import { dispatch } from '../bridge/dispatch';
-import { PROJECT_STORE_KEY } from '../bridge/handlers/projects';
 import type { ChatController } from '../bridge/chatHandlers';
+import type { HandlerPorts } from '../bridge/host';
 import {
   MainPanelToExtensionMsgSchema,
   type MainPanelToExtensionMsg,
@@ -22,8 +21,6 @@ let activeTriggerDemo: (() => Promise<void>) | undefined;
  * session.
  */
 const reportDocumentRef: ReportDocumentRef = {};
-
-export { PROJECT_STORE_KEY };
 
 /** Retrieves the currently active lineage webview panel, if one exists. */
 export function getActivePanel() { return activePanel; }
@@ -42,9 +39,7 @@ export function openPanel(
   title: string,
   getSession: () => AiSession,
   outputChannel: vscode.LogOutputChannel,
-  loadProjectStore: (context: vscode.ExtensionContext) => ProjectStore,
-  saveProjectStore: (context: vscode.ExtensionContext, store: ProjectStore) => Promise<void>,
-  migrateFromWorkspaceState: (context: vscode.ExtensionContext) => Promise<void>,
+  persistence: Pick<HandlerPorts, 'store' | 'migrate'>,
   loadDemo = false,
   replace = false,
   chat?: ChatController,
@@ -58,7 +53,7 @@ export function openPanel(
         bridgeLogger.info('Reload requested — replacing the existing panel.');
         const disposed = new Promise<void>((resolve) => existing.onDidDispose(() => resolve()));
         existing.dispose();
-        void disposed.then(() => openPanel(context, title, getSession, outputChannel, loadProjectStore, saveProjectStore, migrateFromWorkspaceState, false, false, chat));
+        void disposed.then(() => openPanel(context, title, getSession, outputChannel, persistence, false, false, chat));
         return;
       }
       bridgeLogger.info('Open Wizard invoked with a panel open — asking the view to go back.');
@@ -92,7 +87,6 @@ export function openPanel(
 
   const host = createBridgeHost(panel, context, outputChannel);
 
-  let detailPanel: vscode.WebviewPanel | undefined;
   /** Disposables scoped to this panel instance, released when the panel closes. */
   const panelDisposables: vscode.Disposable[] = [];
 
@@ -103,7 +97,6 @@ export function openPanel(
     chatView?.dispose();
     activePanel = undefined;
     activeTriggerDemo = undefined;
-    detailPanel?.dispose();
     while (panelDisposables.length > 0) panelDisposables.pop()?.dispose();
 
     // The chat controller owns the exploration state (its view dispose above resets the session).
@@ -120,11 +113,8 @@ export function openPanel(
     context,
     getSession,
     outputChannel,
-    loadProjectStore,
-    saveProjectStore,
-    migrateFromWorkspaceState,
+    persistence,
     loadDemo,
-    (dp) => detailPanel = dp,
     reportDocumentRef,
     chat,
   );
@@ -194,5 +184,3 @@ function getWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, loadD
 </body>
 </html>`;
 }
-
-export { buildDebugDump } from './handlers';

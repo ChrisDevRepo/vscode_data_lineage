@@ -17,18 +17,12 @@ import { MIN_OFFERED_WINDOW_TOKENS } from '../ai/support/tokenBudget';
 import { parseJson } from '../ai/support/inputNormalization';
 import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
 import type { Logger } from '../utils/log';
+import type { LiveModel } from '../bridge/chatHandlers';
 
 /** One language model as the host lists it, free of `vscode` types except the handle. */
-export interface LmModelInfo {
-  /** Id the model is offered under: the reserved prefix, vendor and model id. */
-  readonly selectionId: string;
-  readonly id: string;
-  readonly name: string;
-  readonly vendor: string;
+export interface LmModelInfo extends LiveModel {
   readonly family: string;
   readonly version: string;
-  /** The input window the model reports. */
-  readonly maxInputTokens: number;
   /** Opaque to every caller but {@link createVscodeLmChat}. */
   readonly model: vscode.LanguageModelChat;
 }

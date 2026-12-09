@@ -7,6 +7,7 @@
 import * as vscode from 'vscode';
 import type { Logger } from '../utils/log';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
+import type { ConnectionFailure } from '../bridge/host';
 import { describeConnection, type BuiltInConnection } from '../engine/db/connectionSettings';
 import { DbConnectionError, MicrosoftSignInError, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
 import { readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
@@ -282,7 +283,7 @@ export function builtInTarget(connection: BuiltInConnection, database: string | 
  * The error and target to report for a failed connect, or for a driver error on the open `session`;
  * `undefined` for any other error.
  */
-export function connectionFailure(err: unknown, session?: DbSession): { error: unknown; target: ConnectionErrorTarget } | undefined {
+export function connectionFailure(err: unknown, session?: DbSession): ConnectionFailure | undefined {
   if (err instanceof DbConnectionError) return { error: err.original, target: err.target };
   return session && isDriverError(err) ? { error: err, target: targetFromStored(session.connectionInfo, session.provider) } : undefined;
 }

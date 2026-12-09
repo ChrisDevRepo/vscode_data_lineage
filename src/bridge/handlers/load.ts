@@ -81,20 +81,20 @@ function isDacpacTooLarge(bytes: number, host: BridgeHost, logger: Logger): bool
 /**
  * Refuses a built model that exceeds `dataLineageViz.maxNodes`: the shared `checkObjectLimit` gate
  * for every load path. With a webview bridge the refusal is posted as a `db-error`, shown inline,
- * and the loader leaves its loading state at once instead of timing out. Without `host` it is the
- * toast `notifyError` raises.
+ * and the loader leaves its loading state at once instead of timing out. Given a `notifyError`
+ * instead (the command path, no webview) it is the toast that function raises.
  */
 export function isModelOverLimit(
   model: DatabaseModel,
   maxNodes: number,
   logger: Logger,
-  notifyError: typeof inlineNotices.notifyError,
-  host?: BridgeHost,
+  via: BridgeHost | typeof inlineNotices.notifyError,
 ): boolean {
   const check = checkObjectLimit(model, maxNodes);
   if (check.ok) return false;
   const message = formatObjectLimitMessage(check.count, check.limit);
-  (host ? inlineNotices.notifyError : notifyError)(
+  const [notifyError, host] = typeof via === 'function' ? [via, undefined] : [inlineNotices.notifyError, via];
+  notifyError(
     logger,
     'Validate object count',
     message,
@@ -221,7 +221,7 @@ export function createLoadHandlers(
       externalRefsEnabled: config.externalRefs.enabled,
       identifierCaseSensitive: dacpac.identifierCaseSensitive,
     });
-    if (isModelOverLimit(model, config.maxNodes, logger, notices.notifyError, host)) return;
+    if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);
     setCurrentModel(model, false, project);
     if (model.parseStats) handleParseStats(model.parseStats, channel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
@@ -323,7 +323,7 @@ export function createLoadHandlers(
       const model = await extractDacpac(data, logger, {
         externalRefsEnabled: config.externalRefs.enabled,
       });
-      if (isModelOverLimit(model, config.maxNodes, logger, notices.notifyError, host)) return;
+      if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
       onModelBuilt?.(model);
       if (model.parseStats) handleParseStats(model.parseStats, channel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
       dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
@@ -364,7 +364,7 @@ export function createLoadHandlers(
       (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); },
     );
     const logger = Logger.create(channel, 'Parse');
-    if (isModelOverLimit(model, config.maxNodes, logger, notices.notifyError, host)) return;
+    if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
 
     onModelBuilt?.(model);
     if (model.parseStats) handleParseStats(model.parseStats, channel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
@@ -402,7 +402,7 @@ export function createLoadHandlers(
           const failed: Partial<StoredConnectionInfo> | undefined = target.connectionId ? { provider: 'builtIn', connectionId: target.connectionId } : undefined;
           const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, title, (_patch, signal, onConnecting) => connectFn({ ...failed, ...patch }, signal, onConnecting), phaseFn);
           const reported = db.report(failure, dbLogger, { retry: signal.aborted ? undefined : retry });
-          host.postMessage({ type: 'db-error', message: reported.message, transient: db.isTransient(failure.error) });
+          host.postMessage({ type: 'db-error', message: reported.message, transient: reported.transient });
         } else {
           const message = redactSecrets(err instanceof Error ? err.message : String(err));
           dbLogger.error(title, err);

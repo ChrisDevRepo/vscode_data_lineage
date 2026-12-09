@@ -88,7 +88,8 @@ export interface ChatView {
 }
 
 /** One language model the host lists, as the picker offers it. */
-interface LiveModel {
+export interface LiveModel {
+  /** Id the model is offered under: the reserved prefix, vendor and model id. */
   readonly selectionId: string;
   readonly id: string;
   readonly name: string;

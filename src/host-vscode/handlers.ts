@@ -4,16 +4,15 @@ import { type AiSession } from '../ai/session/session';
 import { Logger } from '../utils/log';
 import { buildWebviewCsp } from '../utils/cspBuilder';
 import { getNonce } from '../utils/getNonce';
-import type { ProjectStore } from '../engine/projectStore';
 import type { MainPanelToExtensionMsg } from '../engine/shared/bridgeContract';
 import type { MessageHandlers } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
-import type { DacpacFile, HandlerPorts, HandlerState } from '../bridge/host';
+import type { BridgeHost, DacpacFile, HandlerPorts, HandlerState } from '../bridge/host';
 import { createLoadHandlers } from '../bridge/handlers/load';
 import { createProjectHandlers } from '../bridge/handlers/projects';
 import { createDetailHandlers } from '../bridge/handlers/detail';
 import { createSettingsHandlers, formatDebugDump } from '../bridge/handlers/settings';
-import { postToDetail, type VsCodeBridgeHost } from './bridgeHost';
+import { postToDetail } from './bridgeHost';
 import { vscodeNotifier } from './notices';
 import {
   connectDatabase, connectionErrorHooks, createDmvQueryCache, loadDmvQueries,
@@ -131,23 +130,19 @@ function createReportOpener(reportDocumentRef: ReportDocumentRef, bridgeLogger: 
  * Creates the IPC bridge between the Extension Host and the Webview: the handlers of every main
  * panel message, built over this host's ports.
  *
- * @param setDetailPanel - Told of the detail panel as it opens and closes, so the main panel's
- *   disposal closes it.
+ * @param persistence - Where the project store lives and how an older one is moved into place.
  * @param reportDocumentRef - Holder of the untitled AI report document, owned by the caller so one
  *   report document survives the handlers being re-created when the panel is reopened. Defaults to
  *   a private holder.
  * @returns The per-message-type handler map plus the panel-dispose cleanup.
  */
 export function createMessageHandlers(
-  host: VsCodeBridgeHost,
+  host: BridgeHost,
   context: vscode.ExtensionContext,
   getSession: () => AiSession,
   outputChannel: vscode.LogOutputChannel,
-  loadProjectStore: (context: vscode.ExtensionContext) => ProjectStore,
-  saveProjectStore: (context: vscode.ExtensionContext, store: ProjectStore) => Promise<void>,
-  migrateFromWorkspaceState: (context: vscode.ExtensionContext) => Promise<void>,
+  persistence: Pick<HandlerPorts, 'store' | 'migrate'>,
   loadDemoFlag: boolean,
-  setDetailPanel: (panel: vscode.WebviewPanel | undefined) => void,
   reportDocumentRef: ReportDocumentRef = {},
   chat?: ChatController,
 ): MessageHandlerBundle {
@@ -162,21 +157,21 @@ export function createMessageHandlers(
     host,
     channel: outputChannel,
     notifier: vscodeNotifier,
-    store: { load: () => loadProjectStore(context), save: (store) => saveProjectStore(context, store) },
-    runMemory: context.globalState,
-    migrate: () => migrateFromWorkspaceState(context),
+    ...persistence,
     loadDemo: loadDemoFlag,
     chat,
     db: {
       connect: (...args) => connectDatabase(dbEnv, ...args),
       failure: connectionFailure,
-      report: (failure, logger, { retry, grant }) => reportConnectionError(
-        failure.error,
-        failure.target,
-        logger,
-        { ...connectionErrorHooks(dbEnv, failure.target.connectionId, retry), ...(grant && { grant }) },
-      ),
-      isTransient: isTransientConnectionError,
+      report: (failure, logger, { retry, grant }) => ({
+        message: reportConnectionError(
+          failure.error,
+          failure.target,
+          logger,
+          { ...connectionErrorHooks(dbEnv, failure.target.connectionId, retry), ...(grant && { grant }) },
+        ).message,
+        transient: isTransientConnectionError(failure.error),
+      }),
       loadQueries: dmvQueries.reload,
     },
     dacpacs: {
@@ -185,21 +180,17 @@ export function createMessageHandlers(
         return picked ? dacpacFile(vscode.Uri.parse(picked), picked) : undefined;
       },
       file: (filePath) => dacpacFile(vscode.Uri.file(filePath)),
-      demo: () => dacpacFile(vscode.Uri.joinPath(host.getExtensionUri(), 'assets', 'demo.dacpac')),
+      demo: () => dacpacFile(vscode.Uri.joinPath(context.extensionUri, 'assets', 'demo.dacpac')),
       isNotFound: (err) => err instanceof vscode.FileSystemError && err.code === 'FileNotFound',
     },
     openDetail: (title, onMessage, onClosed) => {
-      const extensionUri = host.getExtensionUri();
+      const extensionUri = context.extensionUri;
       const panel = vscode.window.createWebviewPanel('dataLineageDetail', title, vscode.ViewColumn.Beside, {
         enableScripts: true,
         localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'dist'), vscode.Uri.joinPath(extensionUri, 'images')],
       });
       panel.webview.html = getDetailWebviewHtml(panel.webview, extensionUri);
-      panel.onDidDispose(() => {
-        setDetailPanel(undefined);
-        onClosed();
-      });
-      setDetailPanel(panel);
+      panel.onDidDispose(onClosed);
       panel.webview.onDidReceiveMessage(onMessage);
       return {
         setTitle: (text) => { panel.title = text; },
@@ -209,9 +200,9 @@ export function createMessageHandlers(
       };
     },
     openReport: createReportOpener(reportDocumentRef, bridgeLogger),
-    revealFile: (uri) => { host.executeCommand('revealFileInOS', vscode.Uri.parse(uri)); },
-    openSettings: () => { host.executeCommand('workbench.action.openSettings', 'dataLineageViz'); },
-    reload: () => { host.executeCommand('dataLineageViz.open', { replace: true }); },
+    revealFile: (uri) => { vscode.commands.executeCommand('revealFileInOS', vscode.Uri.parse(uri)); },
+    openSettings: () => { vscode.commands.executeCommand('workbench.action.openSettings', 'dataLineageViz'); },
+    reload: () => { vscode.commands.executeCommand('dataLineageViz.open', { replace: true }); },
     setModelLoaded: (loaded) => { void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', loaded); },
   };
 
@@ -226,6 +217,7 @@ export function createMessageHandlers(
   return {
     handlers,
     cleanup: async () => {
+      state.detailPanel?.dispose();
       dmvQueries.dispose();
     },
     triggerDemoLoad: async () => handlers['load-demo']({ type: 'load-demo' }),
