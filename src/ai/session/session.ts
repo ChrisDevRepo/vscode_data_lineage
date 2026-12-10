@@ -152,6 +152,7 @@ export class AiSession {
   public stateMachine: NavigationEngine | null = null;
   /** Latest AI/user-refined proposal awaiting approval; never an active RuntimeFrame. */
   public pendingExploration: PendingExplorationProposal | null = null;
+  private proposalRevisionCounter = 0;
   public resultGraph: ResultGraph | null = null;
   /**
    * Latest bounded discovery scope from `lineage_get_scope_bundle`; backs
@@ -583,7 +584,7 @@ export class AiSession {
   ): void {
     this.pendingExploration = {
       ...proposal,
-      revision: (this.pendingExploration?.revision ?? 0) + 1,
+      revision: ++this.proposalRevisionCounter,
     };
   }
 
