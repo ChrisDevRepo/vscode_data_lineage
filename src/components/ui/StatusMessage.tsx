@@ -3,9 +3,12 @@ import { Tooltip } from './Tooltip';
 
 type StatusType = 'error' | 'warning' | 'success' | 'info';
 
+/** Message content and severity for a wizard status banner. */
 export interface StatusMessageProps {
   text: string;
   type: StatusType;
+  /** Overrides the title inferred from the message and severity. */
+  title?: string;
 }
 
 const ICONS: Record<StatusType, string> = {
@@ -41,19 +44,24 @@ const MAX_BODY = 120;
  * is often at the end of a driver message; other types shorten long text and keep the full text in
  * a hover tooltip.
  */
-export const StatusMessage = memo(function StatusMessage({ text, type }: StatusMessageProps) {
-  const title = extractTitle(text, type);
+export const StatusMessage = memo(function StatusMessage({
+  text, type, title = extractTitle(text, type),
+}: StatusMessageProps) {
   const needsTooltip = type !== 'error' && text.length > MAX_BODY;
   const body = needsTooltip ? text.slice(0, MAX_BODY) + '…' : text;
 
   const content = (
-    <div className={`flex items-start gap-2 px-3 py-2 rounded-sm ln-status-${type}`}>
+    <div
+      role={type === 'error' ? 'alert' : 'status'}
+      className={`flex items-start gap-2 px-3 py-2 rounded-sm ln-status-${type}`}
+    >
       <svg
         xmlns="http://www.w3.org/2000/svg"
         fill="none"
         viewBox="0 0 24 24"
         strokeWidth={1.5}
         stroke="currentColor"
+        aria-hidden="true"
         className="w-4 h-4 shrink-0 mt-0.5"
       >
         <path strokeLinecap="round" strokeLinejoin="round" d={ICONS[type]} />
