@@ -36,6 +36,7 @@ const BRACKET_TOKEN_RE = new RegExp(BRACKET_IDENTIFIER, 'g');
  * `[schema].[table].[column]`.
  */
 const BRACKET_CHAIN_RE = new RegExp(`(?:${BRACKET_IDENTIFIER}\\.)+${BRACKET_IDENTIFIER}`, 'g');
+const TRACE_EXCLUSION_RE = /^\s*(?:[-,;:–—]\s*)?(?:exclude|excluding)\s+$/i;
 
 /**
  * Whether the message is the host command `/clear` (alias `/new`): the chat host starts a new chat
@@ -62,7 +63,7 @@ export function detectSlashRoute(prompt: string): SlashRoute | null {
   if (match[1].toLowerCase() === 'search') {
     return { entry: 'discovery', trigger: 'free_text', targetColumns: null, origins: [], columnOrigins: [] };
   }
-  const { columns, origins, columnOrigins } = parseTraceNames(prompt.slice(match[0].length));
+  const { columns, origins, columnOrigins } = parseTraceNames(prompt.slice(match[0].length).trimStart());
   return { entry: columns ? 'column_trace' : 'discovery', trigger: 'slash_trace', targetColumns: columns, origins, columnOrigins };
 }
 
@@ -71,13 +72,20 @@ export function detectSlashRoute(prompt: string): SlashRoute | null {
  * of 3+ parts (`[schema].[table].[column]`) contributes its last token as a column and the rest as
  * an object id; a 2-part `[schema].[object]` is an object id whole, no column; a bare `[X]` is
  * neither. Two ids named separately in one sentence never combine into a fabricated chain.
+ * With a leading argument, a name introduced by an explicit exclusion is outside the start scope.
  * `columns` is `null` when none were named.
  */
 function parseTraceNames(text: string): { columns: string[] | null; origins: string[]; columnOrigins: string[] } {
   const columns: string[] = [];
   const origins = new Set<string>();
   const columnOrigins = new Set<string>();
-  for (const chainMatch of text.matchAll(BRACKET_CHAIN_RE)) {
+  const chains = [...text.matchAll(BRACKET_CHAIN_RE)];
+  const startsWithArgument = chains[0]?.index === 0;
+  let previousEnd = 0;
+  for (const chainMatch of chains) {
+    const gap = text.slice(previousEnd, chainMatch.index);
+    previousEnd = chainMatch.index + chainMatch[0].length;
+    if (startsWithArgument && TRACE_EXCLUSION_RE.test(gap)) continue;
     const tokens = [...chainMatch[0].matchAll(BRACKET_TOKEN_RE)].map(m => m[0]);
     const hasColumn = tokens.length >= 3;
     const origin = (hasColumn ? tokens.slice(0, -1) : tokens).join('.');
