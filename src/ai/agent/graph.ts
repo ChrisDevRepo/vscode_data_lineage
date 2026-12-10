@@ -16,6 +16,7 @@ import type { ClassificationValue } from '../session/classification';
 import { NavigationEngine } from '../sm/smBase';
 import { activeModeOf, type LmStage } from '../tools/toolPolicy';
 import {
+  columnTraceCommandStartSchema,
   StartExplorationHandoffProviderInputSchema,
   presentResultSchemaForPhase,
   StartExplorationRefineProviderInputSchema,
@@ -36,7 +37,7 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
-import { buildNodeMap } from '../support/graphUtils';
+import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { selectInitialAgentStage } from './entryRouting';
@@ -226,6 +227,12 @@ function resolveTraceOrigins(origins: string[], model: ReturnType<AgentGraphDeps
     const resolved = resolveModelNodeId(id, nodeMap, caseSensitive);
     return [resolved ?? normalizeName(id, caseSensitive), resolved];
   }));
+}
+
+/** Declared columns on the trace start in the currently loaded model. */
+function traceStartColumnNames(session: AiSession, origin: string): string[] {
+  const model = session.model;
+  return model ? getNodeColumns(origin, getModelNodeMap(model), session.columnStore)?.map(column => column.name) ?? [] : [];
 }
 
 /** One graph node: the state in, its update out. */
@@ -529,7 +536,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const held = sess.phase.kind === 'awaiting_gate' && sess.pendingExploration
       ? { gate: sess.phase.gate, revision: sess.pendingExploration.revision }
       : null;
-    if (held && (slash || runTrace || preview)) sess.cancelPendingExploration();
+    if (held && (runTrace || preview)) sess.cancelPendingExploration();
     if (runTrace) {
       return { ctx, messages, entry: 'discovery', targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
     }
@@ -538,12 +545,26 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }
     if (slash) {
       const origins = resolveTraceOrigins(slash.targetColumns ? slash.columnOrigins : slash.origins, sess.model);
-      if (slash.targetColumns && origins.size > 1) {
-        const reply = 'Choose one table or view as the start object and name its columns to trace.';
-        deps.sink.stream(reply);
-        return { ctx, messages: [...messages, modelAssistantMessage(reply)], outcome: 'ok', toolAttempt: null, phase: 'done' };
-      }
       const resolvedOrigin = origins.size === 1 ? origins.values().next().value ?? null : null;
+      if (slash.targetColumns) {
+        const traceOrigin = sess.model?.nodes.find(node => node.id === resolvedOrigin);
+        let reply: string | undefined;
+        if (traceOrigin?.type !== 'table' && traceOrigin?.type !== 'view') {
+          reply = 'Choose one table or view as the start object and name its columns to trace.';
+        } else {
+          const declared = traceStartColumnNames(sess, traceOrigin.id);
+          const { unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive, 'literal');
+          if (unmatched.length) {
+            const missing = [...new Set(unmatched)].map(escapeMarkdownText).join(', ');
+            reply = `The loaded model could not resolve ${missing} on ${escapeMarkdownText(traceOrigin.id)}. Name existing columns to trace.`;
+          }
+        }
+        if (reply) {
+          deps.sink.stream(reply);
+          return { ctx, messages: [...messages, modelAssistantMessage(reply)], outcome: 'ok', toolAttempt: null, phase: 'done' };
+        }
+      }
+      if (held) sess.cancelPendingExploration();
       return { ctx, messages, entry: slash.entry, executionTrigger: slash.trigger, targetColumns: slash.targetColumns, resolvedOrigin, phase: 'detect_entry' };
     }
 
@@ -693,11 +714,17 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const requiredTerminalTool = discoveryBudget ? 'lineage_start_exploration' : undefined;
     const priorAttempt = attemptStateFor(state, 'sm_entry');
     const messages = state.messages;
+    const sess = deps.getSession();
+    const commandOrigin = state.executionTrigger === 'slash_trace' && targetColumns?.length ? state.resolvedOrigin : null;
+    const commandStart = commandOrigin && targetColumns
+      ? columnTraceCommandStartSchema(commandOrigin, targetColumns, traceStartColumnNames(sess, commandOrigin), sess.model?.identifierCaseSensitive)
+      : undefined;
     const startedAt = Date.now();
     const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(compileInstructionPlan({
         kind: 'converse',
         stage: { kind: 'sm_entry' },
         registry: deps.registry,
+        ...(commandStart ? { toolSchemaOverrides: new Map([['lineage_start_exploration', commandStart]]) } : {}),
         facts: explorationFacts(targetColumns?.length ? 'ct' : 'bb', targetColumns, { memorySections: ['conversation_history'] }),
         messages,
         system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin, state.entryTask),

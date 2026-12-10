@@ -12,7 +12,7 @@ import { filterExclusions } from '../../engine/shared/modelFilters';
 import { bothSidesClosed, directionFromDepth, resolveDepthBorder, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
-import { buildNodeMap, getNodeColumns, getNodeDdl } from '../support/graphUtils';
+import { buildNodeMap, foreignQualifiedColumns, getNodeColumns, getNodeDdl, matchDeclaredColumns } from '../support/graphUtils';
 import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor } from '../prompting/smPrompts';
 import { edgeApiType, presentColumnCompact } from '../support/aiPresenter';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
@@ -1017,36 +1017,7 @@ export class NavigationEngine {
       }
       return { resolved: bare, unmatched: [] };
     }
-    const byNorm = new Map<string, string>(nodeColumns.map((c) => [this.columnKey(c.name), c.name]));
-    const resolved: string[] = [];
-    const unmatched: string[] = [];
-    for (const requested of columns) {
-      const exact = byNorm.get(this.columnKey(requested));
-      const lastSegment = splitSqlName(requested).at(-1) ?? requested;
-      const suffix = exact === undefined ? byNorm.get(this.columnKey(lastSegment)) : undefined;
-      const match = exact ?? suffix;
-      if (match !== undefined) {
-        if (!resolved.includes(match)) resolved.push(match);
-      } else {
-        unmatched.push(requested);
-      }
-    }
-    return { resolved, unmatched };
-  }
-
-  /**
-   * Finds CT targets whose qualifier does not name the approved origin. A declared column name
-   * may itself contain a dot. An unqualified object name is checked against the selected origin.
-   */
-  private explicitlyForeignColumns(origin: LineageNode, requested: readonly string[], declaredNames: readonly string[]): string[] {
-    const declared = new Set(declaredNames.map(name => this.columnKey(name)));
-    const originParts = splitSqlName(origin.id).map(part => this.columnKey(part));
-    return requested.filter(raw => {
-      if (declared.has(this.columnKey(raw))) return false;
-      const qualifier = splitSqlName(raw).slice(0, -1);
-      const expected = originParts.slice(originParts.length - qualifier.length);
-      return qualifier.length > originParts.length || qualifier.some((part, index) => this.columnKey(part) !== expected[index]);
-    });
+    return matchDeclaredColumns(columns, nodeColumns.map(column => column.name), this.model.identifierCaseSensitive);
   }
 
   /**
@@ -1827,7 +1798,7 @@ export class NavigationEngine {
         return startFault(REJECTION_CODES.targetColumnsNameObjects, 'targetColumns');
       }
       const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, requestedColumns);
-      const explicitlyForeign = this.explicitlyForeignColumns(originNode, requestedColumns, declaredNames);
+      const explicitlyForeign = foreignQualifiedColumns(originNode.id, requestedColumns, declaredNames, this.model.identifierCaseSensitive);
       if (declaredNames.length === 0 || resolved.length === 0 || unmatched.length > 0 || explicitlyForeign.length > 0) {
         const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : requestedColumns);
         this.log?.debug(`[CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);

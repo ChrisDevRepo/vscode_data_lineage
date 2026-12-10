@@ -15,7 +15,7 @@ import type {
 } from '../../engine/types';
 import { projectGraphNode } from '../../engine/shared/graphNodeAttributes';
 import { projectObject, type NodeSnapshotStore } from '../../engine/shared/objectDetail';
-import { normalizeBodyScript } from '../../utils/sql';
+import { normalizeBodyScript, normalizeColName, schemaKey, splitSqlName } from '../../utils/sql';
 
 /**
  * Constructs a directed traversal graph from a DatabaseModel.
@@ -55,6 +55,39 @@ export function getNodeColumns(
   store?: NodeSnapshotStore,
 ): ColumnDef[] | undefined {
   return projectObject(nodeMap.get(nodeId) ?? { id: nodeId }, store).columns;
+}
+
+/** Resolves SQL references or already decoded names against declared columns. */
+export function matchDeclaredColumns(
+  requested: readonly string[],
+  declared: readonly string[],
+  caseSensitive = false,
+  spelling: 'reference' | 'literal' = 'reference',
+): { resolved: string[]; unmatched: string[] } {
+  const normalizer = spelling === 'literal' ? schemaKey : normalizeColName;
+  const key = (name: string) => normalizer(name, caseSensitive);
+  const byName = new Map(declared.map(name => [key(name), name]));
+  const resolved = new Set<string>();
+  const unmatched: string[] = [];
+  for (const raw of requested) {
+    const column = byName.get(key(raw)) ?? (spelling === 'reference' ? byName.get(key(splitSqlName(raw).at(-1) ?? raw)) : undefined);
+    if (column === undefined) unmatched.push(raw);
+    else resolved.add(column);
+  }
+  return { resolved: [...resolved], unmatched };
+}
+
+/** Finds qualified columns that name another object. A declared column may contain a period. */
+export function foreignQualifiedColumns(origin: string, requested: readonly string[], declared: readonly string[], caseSensitive = false): string[] {
+  const key = (name: string) => normalizeColName(name, caseSensitive);
+  const declaredKeys = new Set(declared.map(key));
+  const originParts = splitSqlName(origin).map(key);
+  return requested.filter(raw => {
+    if (declaredKeys.has(key(raw))) return false;
+    const qualifier = splitSqlName(raw).slice(0, -1);
+    const expected = originParts.slice(originParts.length - qualifier.length);
+    return qualifier.length > originParts.length || qualifier.some((part, index) => key(part) !== expected[index]);
+  });
 }
 
 /** Retrieves the stored DDL for a specific node (blank lines dropped, tabs expanded). */

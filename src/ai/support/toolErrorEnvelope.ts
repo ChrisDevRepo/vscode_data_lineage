@@ -214,6 +214,7 @@ export const ISSUES = {
       refine_ct: 'A BB-to-CT refinement requires named target columns.',
       entry_ct_columns: { reason: 'column_trace requires at least one explicitly named column.', step: 'Name columns in /targetColumns, or set /entry to another route.' },
       entry_other_columns: { reason: 'Only column_trace takes a /targetColumns list.', step: 'Send /targetColumns as null, or set /entry to column_trace.' },
+      trace_command_value: (_p, facts) => `Use ${facts.required} from the /trace command.`,
       depth_both: 'Use either depth or the asymmetric depth fields, not both.',
       depth_pair: 'Provide both upstream_depth and downstream_depth.',
       depth_direction: 'Asymmetric depths are valid only for bidirectional scope retrieval.',
