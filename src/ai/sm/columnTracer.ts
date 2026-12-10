@@ -300,6 +300,7 @@ export class ColumnTracer {
       ? this.aspect.active_columns.map(col => ({ node: focusId, col }))
       : incomingRefs ?? committedRefs;
     const anchors = new Set(anchorRefs.map(ref => endpointKey(ref.node, ref.col)));
+    const qualifiedRefs = [...(incomingRefs ?? []), ...incomingDownstreamRefs];
 
     for (let entryIndex = 0; entryIndex < columnFlow.length; entryIndex++) {
       const entry = columnFlow[entryIndex];
@@ -333,6 +334,15 @@ export class ColumnTracer {
         continue;
       }
 
+      // Only a qualified incoming task can bind a procedure output without an explicit destination.
+      const unboundProcedureOutput = focusNode.type === 'procedure' && !entry.writes_to && !entry.returns_to
+        && entry.upstream_columns.length > 0
+        && !qualifiedRefs.some(ref => endpointKey(ref.node, ref.col) === endpointKey(focusId, entry.out_col));
+      if (unboundProcedureOutput) {
+        invalidRoutes.push(routeFault({ kind: 'untracked_out_col', id: focusId,
+          path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'unbound_procedure_output' }));
+      }
+
       const stagedBeforeEntry = stagedEdges.length;
       const resolvedTarget = resolveColumnFlowTarget(entry, focusId, nodeMap, model.identifierCaseSensitive);
       const toNodeId = resolvedTarget?.attributionTo ?? null;
@@ -341,6 +351,12 @@ export class ColumnTracer {
         invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: entry.writes_to.node, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: 'writes_to' }));
         continue;
       }
+      const selfProcedureTarget = !!entry.writes_to && focusNode.type === 'procedure' && toNodeObj?.id === focusId;
+      if (selfProcedureTarget) {
+        invalidRoutes.push(routeFault({ kind: 'bad_writes_to_target', id: focusId,
+          path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: 'self' }));
+      }
+      const invalidProcedureOutput = unboundProcedureOutput || selfProcedureTarget;
       const verbs = new Set<string>();
       if (entry.writes_to && toNodeObj && toNodeId && identifierKey(toNodeId) !== identifierKey(focusId)) {
         const focusLower = identifierKey(focusId);
@@ -360,7 +376,7 @@ export class ColumnTracer {
         log?.debug(`[CT] writes_to null on writer focus="${focusId}" out_col="${entry.out_col}" — no writer edge staged`);
       }
       const toCol = resolvedTarget?.attributionCol ?? entry.out_col;
-      if (toNodeObj && !entry.returns_to) {
+      if (toNodeObj && !entry.returns_to && !selfProcedureTarget) {
         const toCols = new Set<string>((getNodeColumns(toNodeObj.id, nodeMap, store ?? undefined) || []).map((c) => this.columnKey(c.name)));
         if (toCols.size === 0 && !allowsMissingColumnMetadata(toNodeObj)) {
           invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to_metadata', facts: { type: toNodeObj.type } }));
@@ -404,7 +420,7 @@ export class ColumnTracer {
         }
 
         const fromNode = resolveModelNodeId(cont.node, nodeMap, model.identifierCaseSensitive) ?? identifierKey(cont.node);
-        if (fromNode === toNodeForEdge && this.columnKey(cont.col) === this.columnKey(toCol)) {
+        if (!selfProcedureTarget && fromNode === toNodeForEdge && this.columnKey(cont.col) === this.columnKey(toCol)) {
           invalidRoutes.push(routeFault({ kind: 'self_loop_column', id: fromNode, path: at }));
           continue;
         }
@@ -433,6 +449,7 @@ export class ColumnTracer {
           invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: neighbor.id, path: `${at}.node`, variant: 'neighbor', facts: { focus: focusId } }));
           continue;
         }
+        if (invalidProcedureOutput) continue;
 
         // A column that only joins, filters, groups or orders rows is a stored indirect fact of
         // this output: one per hop, endpoint pair, class set and note; it never carries or
@@ -457,6 +474,8 @@ export class ColumnTracer {
           ...(cont.note ? { note: cont.note } : {}),
         });
       }
+
+      if (invalidProcedureOutput) continue;
 
       // A delete-only write supplies no value: its target gets no writer edge.
       const deleteOnlyTarget = verbs.size > 0 && [...verbs].every(verb => verb === 'delete');

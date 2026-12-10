@@ -490,6 +490,23 @@ export class NavigationEngine {
     return new Set(this.getCurrentTasks().flatMap(task => task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : [])).size > 1;
   }
 
+  /** Proves that no admitted route can bind an output of the current procedure. */
+  private hasNoProcedureOutput(focusId: string): boolean {
+    const focus = this.nodeMap.get(focusId);
+    if (focus?.type !== 'procedure' || this.currentReturnTargets().length > 0) return false;
+    const focusKey = this.identifierKey(focusId);
+    if (this.incomingColumnRefs().some(ref => this.identifierKey(ref.node) === focusKey)) return false;
+
+    const originWrites = this.originWrittenCarrierIds();
+    return !this.model.edges.some(edge => {
+      if (this.identifierKey(edge.source) !== focusKey || edgeApiType(edge, focus.type) === 'read') return false;
+      const targetId = resolveModelNodeId(edge.target, this.nodeMap, this.model.identifierCaseSensitive);
+      const target = targetId ? this.nodeMap.get(targetId) : undefined;
+      if (!target) return true;
+      return this.outsideAdmission(target.id, target, focusId, originWrites)?.admitted !== false;
+    });
+  }
+
   /**
    * The column reference check of one `column_flow` at the focus: routes, entry sides, edges.
    * `entries` carry the call's own indexes.
@@ -591,7 +608,16 @@ export class NavigationEngine {
       // A fault of one entry carries the list's sent size: the feedback shows `[]` only when every
       // sent entry is faulted.
       const listed = Array.isArray(rawColumnFlow) ? rawColumnFlow.length : columnFlowEntries.length;
-      invalidRoutes.push(...validated.invalidRoutes.map(route => (route.path?.startsWith('column_flow.') && listed > 0 ? { ...route, listed } : route)));
+      const unboundPaths = new Set(validated.invalidRoutes.filter(route => route.variant === 'unbound_procedure_output').map(route => route.path));
+      const needsEmptyList = listed > 0 && listed === columnFlowEntries.length
+        && columnFlowEntries.every(({ index }) => unboundPaths.has(`column_flow.${index}.out_col`))
+        && this.hasNoProcedureOutput(focusId);
+      invalidRoutes.push(...validated.invalidRoutes.map(route => {
+        const located = route.path?.startsWith('column_flow.') && listed > 0 ? { ...route, listed } : route;
+        return needsEmptyList && route.variant === 'unbound_procedure_output'
+          ? { ...located, variant: 'no_procedure_outputs' }
+          : located;
+      }));
       entrySides = validated.entrySides;
       for (const edge of validated.stagedEdges) edge.hop = this.hopCount;
       stagedColumnEdges.push(...validated.stagedEdges);

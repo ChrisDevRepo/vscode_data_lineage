@@ -98,6 +98,19 @@ const outsideScope = (limit: string) => ({
  */
 const SECTION_FIELDS = 'the section fields';
 
+const PROCEDURE_OUTPUT_REPAIR = {
+  hint: 'A /column_flow entry needs an in-scope SQL destination or an already-qualified incoming output. '
+    + 'Send /column_flow as [] when none qualify. '
+    + `Keep findings about out-of-scope writes and final result sets in ${SECTION_FIELDS}.`,
+  prose: true,
+  step: 'For a write beyond scope, name the destination column and the boundary that ends the trace.',
+} as const;
+
+const UNBOUND_PROCEDURE_OUTPUT = {
+  reason: 'This procedure output has no write destination or qualified incoming binding.',
+  ...PROCEDURE_OUTPUT_REPAIR,
+} as const;
+
 /** The reason of an object id the loaded model lacks, shared by its table rows. */
 const NOT_IN_MODEL = 'not an object of the loaded model.';
 
@@ -472,6 +485,11 @@ export const ISSUES = {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
       disconnected: { reason: 'is disconnected from the tracked columns of this hop.', hint: ATTACH_LINKS },
+      unbound_procedure_output: UNBOUND_PROCEDURE_OUTPUT,
+      no_procedure_outputs: {
+        ...UNBOUND_PROCEDURE_OUTPUT,
+        hint: 'This hop has no eligible column output. Resend /column_flow as [].',
+      },
       delete_target: { reason: 'A DELETE never produces direct lineage.', hint: "A DELETE's sources are the columns its condition reads, each with transforms filter or combine.", step: 'Replace each source of this entry with a column the DELETE condition reads.' },
     },
   },
@@ -501,6 +519,7 @@ export const ISSUES = {
     texts: {
       no_dependency: (_p, f) => `${f.focus} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.`,
       reader: (_p, f) => `The writes_to node only reads ${f.focus} — a downstream reader is never the write destination.`,
+      self: { reason: 'The procedure is not its own table write destination.', ...PROCEDURE_OUTPUT_REPAIR },
     },
   },
   [REJECTION_CODES.prunedContributor]: {
@@ -859,7 +878,7 @@ type FaultTemplate = (pointer: string, facts: TextFacts) => string | undefined;
 /** The text of a reason or a hint: fixed, or a template over the fault's own facts. */
 type Text = string | FaultTemplate;
 /** One variant's texts: its reason alone, or its reason, hint and feedback 3's step. */
-type Variant = Text | { readonly reason?: Text; readonly hint?: Text; readonly step?: Text };
+type Variant = Text | { readonly reason?: Text; readonly hint?: Text; readonly step?: Text; readonly prose?: true };
 /** A row's texts per named fault `variant`. */
 type FaultTexts = Readonly<Record<string, Variant>>;
 
@@ -1453,7 +1472,11 @@ function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | 
     }
   }
   const home = answerHomes(root);
-  const prose = (unknownKeys || faults.some(fault => isFactFault(fault, checksOf(rejection)) || ROWS[fault.code]?.prose)) && home.length > 0 ? `Prose goes in ${home.join(' or ')}.` : undefined;
+  const prose = home.length > 0 && (unknownKeys || faults.some(fault => {
+    const row = ROWS[fault.code];
+    const variant = fault.variant ? row?.texts?.[fault.variant] : undefined;
+    return isFactFault(fault, checksOf(rejection)) || row?.prose || (typeof variant === 'object' && variant.prose);
+  })) ? `Prose goes in ${home.join(' or ')}.` : undefined;
   // A shape inside another listed shape is already served by it.
   const outermost = [...shapes].filter(([at]) => ![...shapes.keys()].some(other => other !== '' && other !== at && at.startsWith(`${other}/`)));
   return {
