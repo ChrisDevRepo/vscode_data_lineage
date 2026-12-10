@@ -9,7 +9,7 @@
  */
 
 import { definitionText } from './outputDefinitions';
-import { escapePromptText } from '../support/text';
+import { escapeDelimitedJson, escapePromptText } from '../support/text';
 import { ADD_NODE_IDS_REVEALS } from '../tools/presentResult';
 import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
 
@@ -571,6 +571,9 @@ export function buildMissionBriefBlock(brief: string, question: string, scopeNot
   return lines.join('\n');
 }
 
+type CurrentTaskForPrompt = Pick<InvestigationTask, 'kind' | 'question' | 'traversalSide'>
+  & Pick<Extract<InvestigationTask, { kind: 'column_lineage' }>, 'sourceRefs'>;
+
 /**
  * Renders the `<current_task>` XML block: per-hop dynamic content, the sub-question for the hop's
  * focus node, so it follows the capture recipe in the per-hop worker user message, never the
@@ -578,7 +581,7 @@ export function buildMissionBriefBlock(brief: string, question: string, scopeNot
  * `Root Question:` prefix, routed questions render as the hop's sub-question. Prior tasks live in
  * structured memory, not a delimiter-bearing string.
  *
- * A hop tracking at least one column gets a `<column_trace>` block with only that per-hop set and
+ * A hop tracking columns gets a `<column_trace>` block with active names, qualified arrivals and
  * the column-source inspection hint. A hop tracking none runs under the BB contract and gets no
  * such block: its submission form has no `column_flow` field, and the hop's mode selects the stable
  * system prompt it runs under. Invariant CT rules live in the stable system prompt and CT capture
@@ -599,7 +602,7 @@ export function buildMissionBriefBlock(brief: string, question: string, scopeNot
  *   no element would render.
  */
 export function buildCurrentTaskBlock(
-  currentTasks: ReadonlyArray<Pick<InvestigationTask, 'kind' | 'question'>>,
+  currentTasks: readonly CurrentTaskForPrompt[],
   columnTraceColumns?: string[],
   columnLineageQuestions?: string[],
   narrowOutCol = false,
@@ -620,9 +623,13 @@ export function buildCurrentTaskBlock(
     lines.push(
       `  <column_trace>`,
       `    Active columns: [${columnTraceColumns.map(escapePromptText).join(', ')}]`,
-      `    ${instruction}`,
-      `  </column_trace>`,
     );
+    for (const task of currentTasks) {
+      if (task.kind !== 'column_lineage' || !task.sourceRefs?.length) continue;
+      const leg = task.traversalSide ? ` (${task.traversalSide})` : '';
+      lines.push(`    Incoming columns${leg}: ${escapeDelimitedJson(task.sourceRefs)}`);
+    }
+    lines.push(`    ${instruction}`, `  </column_trace>`);
   }
   if (columnTraceColumns?.length && columnLineageQuestions?.length) {
     lines.push(
