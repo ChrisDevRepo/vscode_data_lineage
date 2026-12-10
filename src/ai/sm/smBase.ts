@@ -33,7 +33,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, jsonPointer, makeRejection, routeText, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
+import { combineToolRejections, makeRejection, routeText, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -524,29 +524,28 @@ export class NavigationEngine {
   }
 
   /**
-   * Resolved model node ids named anywhere in `column_flow` (`upstream_columns`, `writes_to`,
-   * `returns_to`). Reads the raw entries so a schema-failed entry still raises its
-   * `prune_column_conflict` in the first rejection.
+   * Indexed paths to resolved column endpoints, including those in schema-failed entries.
    */
-  private readableColumnFlowEndpoints(rawFlow: unknown): string[] {
-    if (!Array.isArray(rawFlow)) return [];
-    const endpoints: string[] = [];
-    const addNode = (value: unknown): void => {
-      if (typeof value !== 'string') return;
-      const resolved = resolveModelNodeId(value, this.nodeMap, this.model.identifierCaseSensitive);
-      if (resolved) endpoints.push(resolved);
+  private readableColumnFlowPaths(rawFlow: unknown): Map<string, string[]> {
+    const paths = new Map<string, string[]>();
+    if (!Array.isArray(rawFlow)) return paths;
+    const addNode = (value: unknown, path: string): void => {
+      if (!isRecord(value) || typeof value.node !== 'string') return;
+      const resolved = resolveModelNodeId(value.node, this.nodeMap, this.model.identifierCaseSensitive);
+      if (resolved) paths.set(resolved, [...(paths.get(resolved) ?? []), `${path}.node`]);
     };
-    for (const entry of rawFlow) {
+    for (const [index, entry] of rawFlow.entries()) {
       if (!isRecord(entry)) continue;
+      const path = `column_flow.${index}`;
       if (Array.isArray(entry.upstream_columns)) {
-        for (const ref of entry.upstream_columns) {
-          if (isRecord(ref)) addNode(ref.node);
+        for (const [sourceIndex, ref] of entry.upstream_columns.entries()) {
+          addNode(ref, `${path}.upstream_columns.${sourceIndex}`);
         }
       }
-      if (isRecord(entry.writes_to)) addNode(entry.writes_to.node);
-      if (isRecord(entry.returns_to)) addNode(entry.returns_to.node);
+      addNode(entry.writes_to, `${path}.writes_to`);
+      addNode(entry.returns_to, `${path}.returns_to`);
     }
-    return endpoints;
+    return paths;
   }
 
   /**
@@ -603,16 +602,16 @@ export class NavigationEngine {
       resolved: resolveModelNodeId(prune.id, this.nodeMap, this.model.identifierCaseSensitive),
       path: `prune_neighbors.${prune.index}.id`,
     }));
-    // Every prune entry under its resolved id, with the pointers that name it: a conflict always
-    // has a pointer.
-    const prunePointers = new Map<string, string[]>();
+    // List every prune path under its canonical id, so a conflict can name all opposing entries.
+    const prunePaths = new Map<string, string[]>();
     for (const target of pruneTargets) {
       const key = target.resolved ?? this.identifierKey(target.raw);
-      prunePointers.set(key, [...(prunePointers.get(key) ?? []), jsonPointer(target.path.split('.'))]);
+      prunePaths.set(key, [...(prunePaths.get(key) ?? []), target.path]);
     }
-    const columnEndpoints = this.tracer
-      ? new Set([...stagedColumnEdges.flatMap(edge => [edge.from_node, edge.to_node]), ...this.readableColumnFlowEndpoints(rawColumnFlow)])
-      : new Set<string>();
+    const columnPaths = this.tracer ? this.readableColumnFlowPaths(rawColumnFlow) : new Map<string, string[]>();
+    const columnEndpoints = new Set([
+      ...stagedColumnEdges.flatMap(edge => [edge.from_node, edge.to_node]), ...columnPaths.keys(),
+    ]);
     const focusNeighbors = this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : [];
     const focusNeighborIds = new Set(focusNeighbors);
     const prunable = focusNeighbors.filter(id => this.neighborCapabilities(focusId, id).can_prune);
@@ -620,8 +619,11 @@ export class NavigationEngine {
       invalidRoutes.push(routeFault({ kind: 'prune_absent', id: target.raw, path: target.path, accepts: prunable }));
     }
     for (const target of pruneTargets) {
-      if (!target.resolved || target.resolved === focusId || !columnEndpoints.has(target.resolved)) continue;
-      invalidRoutes.push(routeFault({ kind: 'prune_column_conflict', id: target.resolved, path: target.path }));
+      if (!target.resolved || target.resolved === focusId) continue;
+      const relatedPaths = columnPaths.get(target.resolved);
+      if (relatedPaths) invalidRoutes.push(routeFault({
+        kind: 'prune_column_conflict', id: target.resolved, path: target.path, relatedPaths,
+      }));
     }
     for (const target of pruneTargets) {
       const variant = target.resolved ? this.inapplicablePruneVariant(target.resolved, focusId, focusNeighborIds) : undefined;
@@ -649,9 +651,9 @@ export class NavigationEngine {
         invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, variant: this.outsideLimit(nid, focusId) }));
         continue;
       }
-      const conflictingPrunePointers = prunePointers.get(nid);
-      if (conflictingPrunePointers) {
-        invalidRoutes.push(routeFault({ kind: 'prune_question_conflict', id: nid, path, facts: { named: conflictingPrunePointers.join(', ') } }));
+      const relatedPaths = prunePaths.get(nid);
+      if (relatedPaths) {
+        invalidRoutes.push(routeFault({ kind: 'prune_question_conflict', id: nid, path, relatedPaths }));
         continue;
       }
       let callerContext: FunctionCallerContext | undefined;
@@ -677,7 +679,7 @@ export class NavigationEngine {
       routeRequests.push({ nodeId: nid, question: q.question ?? '', ...(callerContext ? { callerContext } : {}) });
     }
 
-    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePointers, focusNeighborIds, columnEndpoints, routeRequests, requested };
+    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, routeRequests, requested };
   }
 
   /**
@@ -2207,7 +2209,7 @@ export class NavigationEngine {
         stagedColumnEdges,
         entrySides,
         pruneTargets,
-        prunePointers,
+        prunePaths,
         focusNeighborIds,
         columnEndpoints,
         routeRequests,
@@ -2291,25 +2293,25 @@ export class NavigationEngine {
           const node = this.nodeMap.get(nid)!;
           // A table or view with no column list takes no mapped column.
           const unmappable = !getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.length && !allowsMissingColumnMetadata(node);
-          if (columnEndpoints.has(nid) || prunePointers.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
+          if (columnEndpoints.has(nid) || prunePaths.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
             || !this.neighborCapabilities(focusId, nid).can_prune) continue;
           invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid } }));
         }
       }
       for (const [nid, question] of flowQuestionByNode) {
-        if (requested.has(nid) || prunePointers.has(nid) || !this.nodeMap.has(nid) || this.visited.has(nid) || this.removedSet.has(nid)) continue;
+        if (requested.has(nid) || prunePaths.has(nid) || !this.nodeMap.has(nid) || this.visited.has(nid) || this.removedSet.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question });
       }
       // A queued function may owe a second caller even though no new traversal is required.
       for (const nid of focusNeighborIds) {
-        if (!this._agenda.has(nid) || requested.has(nid) || prunePointers.has(nid)) continue;
+        if (!this._agenda.has(nid) || requested.has(nid) || prunePaths.has(nid)) continue;
         if (this.neighborCarryFor(nid, carryByNode).kind !== 'scalar_return') continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
       }
       for (const nid of this.requiredNeighborIds(focusId)) {
-        if (requested.has(nid) || prunePointers.has(nid)) continue;
+        if (requested.has(nid) || prunePaths.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
         this.log?.debug(`[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);

@@ -605,6 +605,8 @@ export interface InvalidRoute {
     reason: string;
     /** Exact submit_findings field path that must be corrected. */
     path?: string;
+    /** Exact paths of opposing actions in the same submission. */
+    relatedPaths?: string[];
     /** The kind's row text variant the reason states ({@link routeFault}). */
     variant?: string;
     /** Complete catalog column names of this object, never tracked subsets or input unions. */

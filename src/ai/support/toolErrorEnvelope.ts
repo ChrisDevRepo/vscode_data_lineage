@@ -383,7 +383,7 @@ export const ISSUES = {
     ...ROUTE_FAULT,
     label: 'also named in /prune_neighbors; the same submission cannot prune and investigate it',
     correction: 'A neighbor takes one action: name it in /questions or in /prune_neighbors.',
-    text: (_p, f) => `also named at ${f.named}; the same submission cannot prune and investigate it.`,
+    text: 'The same submission cannot prune and investigate the same neighbor.',
   },
   question_closed: {
     ...ROUTE_FAULT,
@@ -396,7 +396,7 @@ export const ISSUES = {
     ...ROUTE_FAULT,
     label: 'also named in /column_flow; the same submission cannot map and prune it',
     correction: 'A neighbor takes one action: map it in /column_flow or prune it in /prune_neighbors.',
-    text: 'also named in /column_flow; the same submission cannot map and prune it, and a neighbor used only indirectly is kept with its indirect columns.',
+    text: 'The same submission cannot map and prune the same neighbor, and a neighbor used only indirectly is kept with its indirect columns.',
   },
   neighbor_unaddressed: {
     ...ROUTE_FAULT,
@@ -779,6 +779,8 @@ const SCHEMA_ISSUE_CODES: ReadonlySet<string> = new Set(SCHEMA_CODES);
  */
 const ToolErrorShape = z.object({
   path: z.string(),
+  /** Other indexed fields of the same fault, for a conflict between actions. */
+  relatedPaths: z.array(z.string()).min(1).optional(),
   code: z.enum(ISSUE_CODES),
   values: z.array(z.string()).optional(),
   types: z.array(z.string()).optional(),
@@ -991,7 +993,10 @@ function mergeToolErrors(errors: readonly ToolError[]): ToolError[] {
     const key = JSON.stringify([error.path, error.code, subjects]);
     const known = merged.get(key);
     const values = known?.values || error.values ? [...new Set([...(known?.values ?? []), ...(error.values ?? [])])] : undefined;
-    merged.set(key, { ...known, ...error, ...(values ? { values } : {}) });
+    const relatedPaths = known?.relatedPaths || error.relatedPaths
+      ? [...new Set([...(known?.relatedPaths ?? []), ...(error.relatedPaths ?? [])])] : undefined;
+    merged.set(key, { ...known, ...error, ...(values ? { values } : {}),
+      ...(relatedPaths ? { relatedPaths } : {}) });
   }
   return [...merged.values()];
 }
@@ -1232,6 +1237,16 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
   return node && acceptsNull(node) && !owed ? [...lines, NULL_EXIT] : lines;
 }
 
+/** JSON Pointers that locate a fault, led by its primary path. */
+const faultPointers = (path: string, relatedPaths: readonly string[] = []): string[] =>
+  [path, ...relatedPaths].map(part => jsonPointer(part.split('.')));
+
+interface PointerLedReason {
+  pointers: string[];
+  text: string;
+  conflict?: ToolError;
+}
+
 /**
  * The model-facing lines of a rejection's faults: one `<pointer>: label. correction` line per path
  * with a correction the rejection does not already state (`stated`); paths with the same text share
@@ -1249,11 +1264,22 @@ export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType 
     const at = schemaPath(path);
     return at.length > 0 && !jsonSchemaNodeAt(served, at) && root !== undefined && definesKey(root, String(at.at(-1)));
   };
-  const led = mode.pattern ? pointerLedReasons(rejection) : [];
-  const named = new Set(led.flatMap(line => [...line.pointers, ...line.sides]));
+  const errors = rejection.errors ?? [];
+  const conflicts = new Map<string, PointerLedReason>();
+  if (mode.pattern) {
+    for (const error of errors) {
+      if (!error.relatedPaths) continue;
+      const pointers = faultPointers(error.path, error.relatedPaths);
+      const text = faultText({ code: error.code }, 'reason')!;
+      conflicts.set(`${pointers.join(', ')}: ${text}`, { pointers, text, conflict: error });
+    }
+  }
+  const led = mode.pattern ? pointerLedReasons(rejection, conflicts) : [];
+  const named = new Set(led.filter(line => !line.conflict).flatMap(line => [...line.pointers, ...line.sides]));
   const byPath = new Map<string, ToolError[]>();
-  for (const error of rejection.errors ?? []) {
-    if (mode.pattern && (named.has(jsonPointer(error.path.split('.'))) || (error.code === 'unknown_key' && !keyOfSchema(error.path)))) continue;
+  for (const error of errors) {
+    if (mode.pattern && (error.relatedPaths || named.has(jsonPointer(error.path.split('.')))
+      || (error.code === 'unknown_key' && !keyOfSchema(error.path)))) continue;
     byPath.set(error.path, [...(byPath.get(error.path) ?? []), error]);
   }
   const lines = new Map<string, string[]>();
@@ -1266,9 +1292,12 @@ export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType 
   }
   const pointer = (path: string) => (mode.pattern ? wildcardIndexes(jsonPointer(path.split('.'))) : jsonPointer(path.split('.')));
   const faultLines = [...lines].map(([text, paths]) => [[...new Set(paths.filter(Boolean).map(pointer))].join(', '), text].filter(Boolean).join(': '));
-  const reasonLines = led.map(({ pointers, sides, text }) => {
-    const corrections = [...new Set((rejection.errors ?? []).filter(error => pointers.includes(jsonPointer(error.path.split('.')))).flatMap(error => faultCorrection(error, served)))];
-    return `${[...new Set([...pointers, ...sides].map(wildcardIndexes))].join(', ')}: ${[text, ...corrections].join(' ').replace(POINTER_TOKEN, wildcardIndexes)}`;
+  const reasonLines = led.map(({ pointers, sides, text, conflict }) => {
+    const faults = conflict ? [conflict] : errors.filter(error => !error.relatedPaths
+      && pointers.includes(jsonPointer(error.path.split('.'))));
+    const corrections = [...new Set(faults.flatMap(error => faultCorrection(error, served)))];
+    const paths = [...new Set([...pointers, ...sides].map(wildcardIndexes))];
+    return `${paths.join(', ')}: ${[text, ...corrections].join(' ').replace(POINTER_TOKEN, wildcardIndexes)}`;
   });
   return [...new Set([...faultLines, ...reasonLines])];
 }
@@ -1276,30 +1305,29 @@ export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType 
 /** A JSON Pointer inside a sentence. */
 const POINTER_TOKEN = /\/[^\s,;:.]+/g;
 
-/**
- * The reason lines of a rejection led by pointers (`p1, p2: text`), each also led by the entry
- * pointers its text names under an issue path no typed fault and no other line names (the other
- * side of a conflict).
- */
-function pointerLedReasons(rejection: ToolRejection): Array<{ pointers: string[]; sides: string[]; text: string }> {
-  const led = rejection.reason.split('\n').flatMap(line => {
+/** Keeps the feedback order while taking conflict locations from their typed faults. */
+function pointerLedReasons(
+  rejection: ToolRejection,
+  conflicts: ReadonlyMap<string, PointerLedReason>,
+): Array<PointerLedReason & { sides: string[] }> {
+  const led = rejection.reason.split('\n').flatMap<PointerLedReason>(line => {
+    const conflict = conflicts.get(line);
+    if (conflict) return [conflict];
     const header = /^(\/[^:]+): /.exec(line)?.[1];
     const pointers = header?.split(', ') ?? [];
     return header && pointers.every(pointer => /^\/\S*$/.test(pointer)) ? [{ pointers, text: line.slice(header.length + 2) }] : [];
   });
   const named = new Set([...led.flatMap(line => line.pointers), ...(rejection.errors ?? []).map(error => jsonPointer(error.path.split('.')))]);
   const sides = (rejection.issuePaths ?? []).map(path => jsonPointer(path.split('.'))).filter(side => !named.has(side));
-  return led.map(({ pointers, text }) => {
-    const tokens = text.match(POINTER_TOKEN) ?? [];
-    return { pointers, sides: tokens.filter(token => sides.some(side => token.startsWith(`${side}/`))), text };
-  });
+  return led.map(line => ({ ...line, sides: line.conflict ? [] :
+    (line.text.match(POINTER_TOKEN) ?? []).filter(token => sides.some(side => token.startsWith(`${side}/`))) }));
 }
 
 /**
  * A fault the feedback levels answer: its dotted path and issue or rejection code, with the facts
  * a schema fault carries.
  */
-type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts' | 'example' | 'variant'>>;
+type LevelFault = { path: string; code: string } & Partial<Pick<ToolError, 'values' | 'types' | 'bound' | 'listed' | 'taken' | 'accepts' | 'example' | 'variant' | 'relatedPaths'>>;
 
 /** The faults of a rejection: its typed errors, else its code at each issue path. */
 function levelFaults(rejection: ToolRejection): LevelFault[] {
@@ -1682,7 +1710,7 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
       || fault.values?.includes(String(fault.example!.value)) || checks.some(check => check.path === fault.example!.path && check.accepts?.includes(String(fault.example!.value)));
     return exampleLine(at, fault.example.value, !SCHEMA_ISSUE_CODES.has(fault.code) || listed);
   }
-  if (code === 'unknown_key' || code === 'never' || code in CONFLICT_FIELDS) return undefined;
+  if (code === 'unknown_key' || code === 'never' || fault.relatedPaths) return undefined;
   // An evidence id: the opening line of a captured block shows the shape.
   if (code === REJECTION_CODES.evidenceIdUnknown) {
     const id = values?.[0];
@@ -2576,12 +2604,6 @@ function routeCode(errors: readonly FatalRoute[]): string {
   return rows.length === 1 ? FAULT_ROW[rows[0]].wire ?? rows[0] : REJECTION_CODES.routeValidationFailed;
 }
 
-/** The fields a prune conflict names besides its path: neither action is valid held content. */
-const CONFLICT_FIELDS: Partial<Record<InvalidRouteKind, readonly string[]>> = {
-  prune_column_conflict: ['prune_neighbors', 'column_flow'],
-  prune_question_conflict: ['prune_neighbors'],
-};
-
 /**
  * The group of fatal route checks: one `pointer: reason` line per check (its row text, {@link
  * routeText}), the verb-led order of each kind as the hint, each check's facts as `detail`, a
@@ -2592,7 +2614,7 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
   const located = errors.flatMap(e => (e.path ? [e.path] : []));
   return grouped({
     code: routeCode(errors),
-    reason: errors.map(e => (e.path ? `${jsonPointer(e.path.split('.'))}: ${e.reason}` : e.reason)).join('\n'),
+    reason: errors.map(e => (e.path ? `${faultPointers(e.path, e.relatedPaths).join(', ')}: ${e.reason}` : e.reason)).join('\n'),
     hint: routeDirectives(errors).join(' '),
     detail: errors.map(e => ({
       id: e.id,
@@ -2600,8 +2622,8 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
       reason: e.reason,
     })),
     checks: errors.flatMap(e => (e.columns ? [{ path: e.path ?? '', object: e.id, columns: e.columns }] : [])),
-    issuePaths: [...located, ...errors.flatMap(e => CONFLICT_FIELDS[e.kind] ?? [])],
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}), ...(e.variant ? { variant: e.variant } : {}), stated: true as const }] : [])),
+    issuePaths: [...located, ...errors.flatMap(e => e.relatedPaths ?? [])],
+    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}), ...(e.variant ? { variant: e.variant } : {}), ...(e.relatedPaths ? { relatedPaths: e.relatedPaths } : {}), stated: true as const }] : [])),
   });
 }
 
