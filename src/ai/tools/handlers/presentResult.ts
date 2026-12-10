@@ -52,26 +52,6 @@ import { isCancellationOutcome } from '../../support/cancellation';
 import { RepairDraftStore } from '../../support/repairDraftStore';
 import { toModelJsonSchema } from '../jsonSchema';
 
-function findUncoveredCtChainNodes(
-  resultGraph: AiSession['resultGraph'],
-  input: PresentResultInput,
-  resolvedNodeIds: string[],
-  slottedNodeIds: readonly string[],
-  identifierCaseSensitive = false,
-): string[] {
-  const lc = (id: string): string => schemaKey(id, identifierCaseSensitive);
-  const pruned = (resultGraph?.node_states ?? []).filter(state => state.action === 'prune').map(state => state.nodeId);
-  const required = requiredCtChainNodeIds(resultGraph?.columnAspect?.edges ?? [], resolvedNodeIds, [...slottedNodeIds, ...pruned], lc);
-  if (required.length === 0) return [];
-
-  const linked = new Set<string>();
-  for (const sec of input.sections ?? []) {
-    for (const id of sec.node_ids ?? []) linked.add(lc(id));
-  }
-  for (const note of input.notes ?? []) linked.add(lc(note.node_id));
-  return required.filter(id => !linked.has(lc(id)));
-}
-
 const COVERAGE_GAPS = {
   both: { what: 'neither a section link nor a note', fix: 'add one grounded /notes entry and link the id in /sections/*/node_ids.', path: 'notes', fields: ['sections', 'notes'] },
   note: { what: 'a section link and no note', fix: 'add one grounded /notes entry.', path: 'notes', fields: ['notes'] },
@@ -174,11 +154,8 @@ function resolveRetainedSections(
 function mergeAmendedNotes(
   committed: ReadonlyArray<{ nodeId: string; summary: string }> | undefined,
   supplied: ReadonlyArray<{ node_id: string; caption: string }>,
-  renderedNodeIds: readonly string[],
 ): Array<{ nodeId: string; text: string }> {
-  const rendered = new Set(renderedNodeIds);
-  const byNode = new Map<string, string>();
-  for (const note of committed ?? []) if (rendered.has(note.nodeId) && note.summary) byNode.set(note.nodeId, note.summary);
+  const byNode = new Map((committed ?? []).map(note => [note.nodeId, note.summary]));
   for (const note of supplied) byNode.set(note.node_id, note.caption);
   return [...byNode].map(([nodeId, text]) => ({ nodeId, text }));
 }
@@ -827,8 +804,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   s.logger.debug(`presentResult section[0] preview: ${trunc(renderInput.sections?.[0]?.text ?? '(empty)', 200)}`);
 
   const renderedNodeIds = new Set(resolvedNodeIds);
+  const detailSlotIds = sess.memory.notedNodeIds;
   const unrenderedSlotIds = findUnrenderedDetailSlotIds(
-    requiredDetailSlotIds(sess.memory.notedNodeIds, renderedNodeIds),
+    requiredDetailSlotIds(detailSlotIds, renderedNodeIds),
     renderInput,
   );
   if (unrenderedSlotIds.length > 0) {
@@ -864,20 +842,32 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   );
   s.logger.debug(`[Presentation] Output assembled title="${trunc(presentInput.title ?? '(none)', 60)}"`);
 
+  const linkedIds = new Set((renderInput.sections ?? []).flatMap(sec => sec.node_ids ?? []));
+  const callNotedIds = (renderInput.notes ?? []).map(note => note.node_id);
+  const retainedNotes = isAmendment
+    ? resultGraph.notes?.filter(note => renderedNodeIds.has(note.nodeId) && note.summary)
+    : undefined;
+  const notedIds = new Set([...callNotedIds, ...(retainedNotes ?? []).map(note => note.nodeId)]);
+  const prunedIds = (resultGraph.node_states ?? [])
+    .filter(state => state.action === 'prune').map(state => state.nodeId);
+  const ctChainIds = new Set(requiredCtChainNodeIds(
+    resultGraph.columnAspect?.edges ?? [], resolvedNodeIds, [...detailSlotIds, ...prunedIds],
+    id => schemaKey(id, model.identifierCaseSensitive),
+  ));
   const externalViolations: PresentResultViolation[] = [...graphEditViolations, ...scan.malformed];
-  const uncoveredCtNodes = findUncoveredCtChainNodes(resultGraph, renderInput, resolvedNodeIds, sess.memory.notedNodeIds, model.identifierCaseSensitive);
-  if (uncoveredCtNodes.length > 0) {
+  const ctNodesMissingBoth = [...ctChainIds].filter(id => !linkedIds.has(id) && !notedIds.has(id));
+  if (ctNodesMissingBoth.length > 0) {
     externalViolations.push({
       field: 'sections',
       messages: [
-        `/sections or /notes: CT column-chain node(s) missing from final presentation: ${quoteIds(uncoveredCtNodes)}.`,
+        `/sections or /notes: CT column-chain node(s) missing from final presentation: ${quoteIds(ctNodesMissingBoth)}.`,
         'For each one: add one grounded /notes entry and link the id in /sections/*/node_ids. Tables carry their column-chain columns, direct or indirect, even when they have no detail slot.',
       ],
       repairFields: ['sections', 'notes'],
       paths: ['sections', 'notes'],
-      entryIds: uncoveredCtNodes,
+      entryIds: ctNodesMissingBoth,
       // At /notes, its other home, so its step stays apart from a detail slot's /sections step.
-      faults: [{ path: 'notes', code: REJECTION_CODES.chainNodeUncovered, stated: true, values: uncoveredCtNodes }],
+      faults: [{ path: 'notes', code: REJECTION_CODES.chainNodeUncovered, stated: true, values: ctNodesMissingBoth }],
     });
   }
   if (unrenderedSlotIds.length > 0) {
@@ -893,16 +883,11 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       faults: [{ path: 'sections', code: REJECTION_CODES.sectionNodeUncovered, stated: true, values: unrenderedSlotIds }],
     });
   }
-  // Every node of the view carries a section link and a note (a highlight places no text); a
-  // committed note of an amendment counts. A call naming an id the view lacks fails at that entry
-  // first, so the nodes it would have linked wait for the retry.
-  const linkedIds = new Set((renderInput.sections ?? []).flatMap(sec => sec.node_ids ?? []));
-  const callNotedIds = (renderInput.notes ?? []).map(note => note.node_id);
-  const notedIds = new Set([...callNotedIds, ...(isAmendment ? (resultGraph.notes ?? []).map(note => note.nodeId) : [])]);
+  // An invalid link or note ID defers general coverage until the retry. CT chain coverage still
+  // reports a missing link or note in the same response.
   const namedIds = new Set(externalViolations.flatMap(violation => violation.entryIds ?? []));
-  const unnamedIds = [...linkedIds, ...callNotedIds].every(id => renderedNodeIds.has(id))
-    ? resolvedNodeIds.filter(id => !namedIds.has(id))
-    : [];
+  const allIdsInView = [...linkedIds, ...callNotedIds].every(id => renderedNodeIds.has(id));
+  const unnamedIds = resolvedNodeIds.filter(id => !namedIds.has(id) && (allIdsInView || ctChainIds.has(id)));
   externalViolations.push(
     ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && !notedIds.has(id)), 'both'),
     ...missingNoteCoverage(unnamedIds, linkedIds, notedIds),
@@ -974,7 +959,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
   const runId = sess.explorationRunId ?? sess.id;
   const renderedNotes = isAmendment
-    ? mergeAmendedNotes(resultGraph.notes, validation.notes, validation.node_ids)
+    ? mergeAmendedNotes(retainedNotes, validation.notes)
     : validation.notes.map(n => ({ nodeId: n.node_id, text: n.caption }));
   const aiMetadata: PresentationArtifact['aiMetadata'] = {
     ...buildPreviewMetadata({ ...validation, notes: renderedNotes }, { modelName: sess.modelName ?? 'unknown', runId }),
