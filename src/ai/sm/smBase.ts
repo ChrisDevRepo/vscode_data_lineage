@@ -610,8 +610,6 @@ export class NavigationEngine {
       const key = target.resolved ?? this.identifierKey(target.raw);
       prunePointers.set(key, [...(prunePointers.get(key) ?? []), jsonPointer(target.path.split('.'))]);
     }
-    const pruneNeighborIds = new Set(prunePointers.keys());
-
     const columnEndpoints = this.tracer
       ? new Set([...stagedColumnEdges.flatMap(edge => [edge.from_node, edge.to_node]), ...this.readableColumnFlowEndpoints(rawColumnFlow)])
       : new Set<string>();
@@ -651,8 +649,9 @@ export class NavigationEngine {
         invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, variant: this.outsideLimit(nid, focusId) }));
         continue;
       }
-      if (pruneNeighborIds.has(nid)) {
-        invalidRoutes.push(routeFault({ kind: 'prune_question_conflict', id: nid, path, facts: { named: prunePointers.get(nid)!.join(', ') } }));
+      const conflictingPrunePointers = prunePointers.get(nid);
+      if (conflictingPrunePointers) {
+        invalidRoutes.push(routeFault({ kind: 'prune_question_conflict', id: nid, path, facts: { named: conflictingPrunePointers.join(', ') } }));
         continue;
       }
       let callerContext: FunctionCallerContext | undefined;
@@ -678,7 +677,7 @@ export class NavigationEngine {
       routeRequests.push({ nodeId: nid, question: q.question ?? '', ...(callerContext ? { callerContext } : {}) });
     }
 
-    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, pruneNeighborIds, focusNeighborIds, columnEndpoints, routeRequests, requested };
+    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePointers, focusNeighborIds, columnEndpoints, routeRequests, requested };
   }
 
   /**
@@ -2208,7 +2207,7 @@ export class NavigationEngine {
         stagedColumnEdges,
         entrySides,
         pruneTargets,
-        pruneNeighborIds,
+        prunePointers,
         focusNeighborIds,
         columnEndpoints,
         routeRequests,
@@ -2292,25 +2291,25 @@ export class NavigationEngine {
           const node = this.nodeMap.get(nid)!;
           // A table or view with no column list takes no mapped column.
           const unmappable = !getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.length && !allowsMissingColumnMetadata(node);
-          if (columnEndpoints.has(nid) || pruneNeighborIds.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
+          if (columnEndpoints.has(nid) || prunePointers.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
             || !this.neighborCapabilities(focusId, nid).can_prune) continue;
           invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid } }));
         }
       }
       for (const [nid, question] of flowQuestionByNode) {
-        if (requested.has(nid) || pruneNeighborIds.has(nid) || !this.nodeMap.has(nid) || this.visited.has(nid) || this.removedSet.has(nid)) continue;
+        if (requested.has(nid) || prunePointers.has(nid) || !this.nodeMap.has(nid) || this.visited.has(nid) || this.removedSet.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question });
       }
       // A queued function may owe a second caller even though no new traversal is required.
       for (const nid of focusNeighborIds) {
-        if (!this._agenda.has(nid) || requested.has(nid) || pruneNeighborIds.has(nid)) continue;
+        if (!this._agenda.has(nid) || requested.has(nid) || prunePointers.has(nid)) continue;
         if (this.neighborCarryFor(nid, carryByNode).kind !== 'scalar_return') continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
       }
       for (const nid of this.requiredNeighborIds(focusId)) {
-        if (requested.has(nid) || pruneNeighborIds.has(nid)) continue;
+        if (requested.has(nid) || prunePointers.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
         this.log?.debug(`[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
