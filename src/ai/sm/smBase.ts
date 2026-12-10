@@ -1416,8 +1416,8 @@ export class NavigationEngine {
 
   /**
    * Object-graph ids an `upstream_columns` contributor may name at one hop: the focus's neighbors
-   * plus the read suppliers of its declared scalar callers. The served `node` enum and the
-   * contributor admission both read it, so a column edge never leaves the object graph.
+   * except procedures that only read the focus, plus the read suppliers of its scalar callers.
+   * Both source eligibility and contributor admission use this set.
    */
   private columnContributorIds(focusId: string): Set<string> {
     const callers = uniqueScalarReturnTargets([
@@ -1425,6 +1425,19 @@ export class NavigationEngine {
       ...this.getCurrentTasks().flatMap(task => task.callerContext ? [{ node: task.callerContext.node, col: task.callerContext.col }] : []),
     ], this.model.identifierCaseSensitive).map(target => target.node);
     const candidates = new Set(this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : []);
+    const focus = this.nodeMap.get(focusId);
+    if (focus && candidates.size > 0) {
+      const readers = new Set<string>();
+      const otherConnections = new Set(this.graph.inNeighbors(focusId));
+      for (const edge of this.model.edges) {
+        if (edge.source !== focusId || this.nodeMap.get(edge.target)?.type !== 'procedure') continue;
+        const connections = edgeApiType(edge, focus.type) === 'read' ? readers : otherConnections;
+        connections.add(edge.target);
+      }
+      for (const reader of readers) {
+        if (!otherConnections.has(reader)) candidates.delete(reader);
+      }
+    }
     for (const caller of callers) {
       if (this.graph.hasNode(caller)) for (const supplier of this.graph.inNeighbors(caller)) candidates.add(supplier);
     }
