@@ -647,7 +647,11 @@ export function buildRecentRejectionsBlock(
   if (recentRejections.length === 0) return '';
   return [
     '<recent_rejections>',
-    ...recentRejections.map(r => `- ${r.nodeId === undefined || r.reason.includes(`\`${r.nodeId}\``) ? '' : `${r.nodeId} `}${r.atHop === undefined ? '' : `(hop ${r.atHop}): `}${r.reason}`),
+    ...recentRejections.map(({ nodeId, reason, atHop }) => {
+      const node = nodeId === undefined || reason.includes(`\`${nodeId}\``) ? '' : `${nodeId} `;
+      const hop = atHop === undefined ? '' : `(hop ${atHop}): `;
+      return escapePromptText(`- ${node}${hop}${reason}`);
+    }),
     '</recent_rejections>',
   ].join('\n');
 }
@@ -667,7 +671,7 @@ export function buildMemoryBlock(
   recentRejections: Array<{ nodeId?: string; reason: string; atHop?: number }> = [],
 ): string {
   const stmText = stm.length > 0
-    ? stm.map(s => `- ${s.nodeId}: ${s.summary}`).join('\n')
+    ? stm.map(({ nodeId, summary }) => escapePromptText(`- ${nodeId}: ${summary}`)).join('\n')
     : 'No neighbor summary.';
   const blocks = [
     '<short_term_memory>',
