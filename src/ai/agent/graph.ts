@@ -37,6 +37,7 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
+import { CT_START_CLARIFICATION } from '../support/toolErrorEnvelope';
 import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
@@ -550,7 +551,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         const traceOrigin = sess.model?.nodes.find(node => node.id === resolvedOrigin);
         let reply: string | undefined;
         if (traceOrigin?.type !== 'table' && traceOrigin?.type !== 'view') {
-          reply = 'Choose one table or view as the start object and name its columns to trace.';
+          reply = CT_START_CLARIFICATION;
         } else {
           const declared = traceStartColumnNames(sess, traceOrigin.id);
           const { unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive, 'literal');

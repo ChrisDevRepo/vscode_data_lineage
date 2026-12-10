@@ -18,6 +18,7 @@ import {
   evaluateBbTargetColumnsRule,
   evaluateAlreadyStartedRule,
   evaluateParallelStartRule,
+  mentionedCtObjects,
   resolveCanonicalQuestion,
 } from '../../interaction/rules/startExplorationRules';
 import type { ToolResult } from '../registry';
@@ -89,6 +90,14 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const parallelViolation = evaluateParallelStartRule(sess.startExplorationRoundId, sess.currentRoundId);
   if (parallelViolation && !isRefining) {
     return s.logAndReturn('lineage_start_exploration', parallelViolation, loggedInput);
+  }
+  if (!isRefining && data.analysisMode === 'ct' && sess.currentTurnPrompt !== null
+      && mentionedCtObjects(sess.currentTurnPrompt, m).size === 0) {
+    const rejection = makeRejection({
+      fault: { code: REJECTION_CODES.ctOriginType, variant: 'unnamed', path: ['origin'] },
+      reasonGroup: 'plain',
+    });
+    return { ...s.logAndReturn('lineage_start_exploration', rejection, loggedInput), control: { kind: 'refusal', text: rejection.reason } };
   }
   if (sess.phase.kind === 'completed' && prior && prior.status === 'complete') {
     s.logger.debug(`[Proposal] completed result preserved during replacement review origin=${sanitizeForLog(data.origin ?? '')}`);

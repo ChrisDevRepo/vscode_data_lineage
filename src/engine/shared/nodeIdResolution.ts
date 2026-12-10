@@ -8,6 +8,11 @@ import { normalizeName } from './sqlIdentifier';
 import { quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import type { DatabaseModel } from '../types';
 
+/** Makes formatting characters and outer whitespace insignificant to node reference matching. */
+export function normalizeNodeReferenceText(raw: string): string {
+  return raw.replace(/\p{Cf}/gu, '').trim();
+}
+
 /**
  * Resolves a user/model-supplied node id against a canonical node map. Accepts equivalent
  * identifier delimiters and CI case variants; CS requires exact catalog casing. Returns the
@@ -17,7 +22,7 @@ import type { DatabaseModel } from '../types';
  *   casing.
  */
 export function resolveModelNodeId(raw: string, nodeMap: Map<string, unknown>, identifierCaseSensitive = false): string | null {
-  const input = (raw ?? '').replace(/\p{Cf}/gu, '').trim();
+  const input = normalizeNodeReferenceText(raw ?? '');
   if (!input) return null;
 
   if (identifierCaseSensitive) {

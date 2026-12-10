@@ -165,6 +165,7 @@ const BOTH_DEPTH_SIDES = 'both depth sides are 0';
 
 /** The repair of an origin the loaded model lacks, shared by its table rows. */
 const ORIGIN_REPAIR = 'Resolve /origin with lineage_search_objects.';
+export const CT_START_CLARIFICATION = 'Choose one table or view as the start object and name its columns to trace.';
 
 /**
  * Every issue code's fixed category and fault/correction text: each registry code and each schema
@@ -688,6 +689,7 @@ export const ISSUES = {
       reason: 'A column trace must start at a table or view.',
       hint: 'Use the table or view and columns the user named. If they did not name exactly one eligible start object, ask them to choose one.',
     },
+    texts: { unnamed: CT_START_CLARIFICATION },
   },
   [REJECTION_CODES.outOfScopeOrNotNeighbor]: {
     category: 'reference',
