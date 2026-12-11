@@ -33,6 +33,8 @@ export interface PendingExplorationProposal {
   readonly activeFilter: SerializedFilterState | null;
   /** Post-filter scope snapshot rendered at the approval gate. */
   readonly summary: ScopeSummary;
+  /** Current-catalog evidence for a user-designated start, captured when this revision was stored. */
+  readonly ctStartEvidence?: { readonly origin: string; readonly model: DatabaseModel };
   /** The discovery-to-hop handoff memo composed for this exact revision; absent until attached. */
   readonly discoverySummary?: string;
 }
@@ -50,8 +52,9 @@ export function sameExplorationProposal(
   left: Omit<PendingExplorationProposal, 'revision' | 'discoverySummary'>,
   right: PendingExplorationProposal | Omit<PendingExplorationProposal, 'revision'>,
 ): boolean {
-  const { revision: _revision, discoverySummary: _discoverySummary, ...rightRest } = right as PendingExplorationProposal;
-  return canonicalJson(left) === canonicalJson(rightRest);
+  const { ctStartEvidence: _leftEvidence, ...leftScope } = left;
+  const { revision: _revision, discoverySummary: _discoverySummary, ctStartEvidence: _rightEvidence, ...rightScope } = right as PendingExplorationProposal;
+  return canonicalJson(leftScope) === canonicalJson(rightScope);
 }
 
 /** Outcome of attempting to start or resume a navigation engine session. */
@@ -622,6 +625,9 @@ export class AiSession {
     if (!proposal) return { kind: 'rejected', reason: 'missing_pending_proposal' };
     if (proposal.revision !== expectedRevision) {
       return { kind: 'rejected', reason: `stale_proposal_revision:${expectedRevision}->${proposal.revision}` };
+    }
+    if (proposal.init.analysisMode === 'ct' && proposal.ctStartEvidence && proposal.ctStartEvidence.model !== this.model) {
+      return { kind: 'rejected', reason: 'stale_ct_start_catalog' };
     }
     const built = factory(proposal);
     if ('code' in built) return { kind: 'rejected', reason: built.code };

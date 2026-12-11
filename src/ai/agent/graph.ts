@@ -37,6 +37,7 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { extractShortTermMemory } from '../support/smMemoryCore';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
+import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
 import { CT_START_CLARIFICATION } from '../support/toolErrorEnvelope';
 import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
@@ -523,8 +524,11 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     return terminal ? { terminal, nextAttempt } : { result, nextAttempt };
   };
 
+  let ctStartBinding: CtStartBinding | undefined;
   const detectEntryNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
     const sess = deps.getSession();
+    const turnBinding = turnCtStartBinding(sess, sess.currentTurnPrompt);
+    ctStartBinding = turnBinding;
     const ctx = deriveStagePromptContext(sess.model, sess.filter, sess.uiState);
     deps.sink.status('scoping', 'Scoping...');
     const messages: ModelMessage[] = state.messages.length > 0
@@ -566,6 +570,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         }
       }
       if (held) sess.cancelPendingExploration();
+      // Bind after the cancel: a pre-cancel revision would stale-refuse this valid slash start.
+      if (slash.trigger === 'slash_trace') ctStartBinding = { ...turnCtStartBinding(sess, sess.currentTurnPrompt), origin: resolvedOrigin, columns: slash.targetColumns };
       return { ctx, messages, entry: slash.entry, executionTrigger: slash.trigger, targetColumns: slash.targetColumns, resolvedOrigin, phase: 'detect_entry' };
     }
 
@@ -641,25 +647,32 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         kind: 'structured',
         phase: 'detect_entry',
         contract: { id: 'entry_detection', schema: EntryDetectionSchema },
-        facts: { memorySections: ['conversation_history'] },
-        messages: state.messages.length > 0 ? state.messages : messages,
+        messages: [modelUserMessage(state.prompt)],
         system: buildEntryDetectorSystemPrompt(ctx),
         signal: deps.signal,
       }));
     } catch (error) {
       if (!(error instanceof StructuredOutputError)) throw error;
+      ctStartBinding = turnBinding;
       // A missing classification never ends the turn: the question is read as discovery.
       deps.logger?.debug(`[Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
       return { ctx, messages, entry: 'discovery', executionTrigger: 'free_text', targetColumns: null, resolvedOrigin: null, toolAttempt: null, phase: 'detect_entry' };
     }
 
+    ctStartBinding = bindCtStartClaim({ ...turnBinding, columns: entry.targetColumns }, deps.getSession(),
+      state.prompt, entry.startObjectSpans);
+    const { origin } = ctStartBinding;
+    if (entry.entry === 'column_trace' && origin === null) {
+      deps.sink.stream(CT_START_CLARIFICATION);
+      return { ctx, messages: [...messages, modelAssistantMessage(CT_START_CLARIFICATION)], outcome: 'ok', toolAttempt: null, phase: 'done' };
+    }
     return {
       ctx,
       messages,
       entry: entry.entry,
       executionTrigger: 'free_text',
-      targetColumns: entry.targetColumns ?? null,
-      resolvedOrigin: null,
+      targetColumns: entry.targetColumns,
+      resolvedOrigin: entry.entry === 'column_trace' ? origin : null,
       toolAttempt: null,
       phase: 'detect_entry',
     };
@@ -725,6 +738,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         kind: 'converse',
         stage: { kind: 'sm_entry' },
         registry: deps.registry,
+        callContext: { ctStartBinding: ctStartBinding ?? turnCtStartBinding(sess, null) },
         ...(commandStart ? { toolSchemaOverrides: new Map([['lineage_start_exploration', commandStart]]) } : {}),
         facts: explorationFacts(targetColumns?.length ? 'ct' : 'bb', targetColumns, { memorySections: ['conversation_history'] }),
         messages,
@@ -801,6 +815,14 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }
 
     const refine = state.gateDecision.refine;
+    const priorEvidence = proposal.ctStartEvidence;
+    const refinementBinding: CtStartBinding = {
+      ...turnCtStartBinding(sess, sess.currentTurnPrompt),
+      origin: refine.origin !== undefined ? resolveCtExplicitOrigin(sess, refine.origin)
+        : priorEvidence?.model === sess.model ? priorEvidence.origin : null,
+      columns: refine.targetColumns ?? null,
+      refinementText: refine.origin === undefined ? refine.instruction : undefined,
+    };
     deps.sink.status('scoping', 'Refining scope...');
     const scopeMd = renderScopeSummaryMd(proposal.summary, proposal.revision, proposal.classification);
     const effectiveMode = refine.analysisMode ?? proposal.init.analysisMode ?? 'bb';
@@ -817,6 +839,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       kind: 'converse',
       stage: { kind: 'sm_entry' },
       registry: deps.registry,
+      callContext: { ctStartBinding: refinementBinding },
       toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationRefineProviderInputSchema]]),
       facts: explorationFacts(effectiveMode, effectiveTargets, { memorySections: ['conversation_history', 'scope_summary'] }),
       messages,
@@ -1186,7 +1209,12 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }, ['Follow-up', () => sess.presentResultRepairDraft.clear()]);
     if (attempt.terminal) return attempt.terminal;
     const { result: res, nextAttempt } = attempt;
-    if (res.stop === 'reroute') return { executionTrigger: 'discovery_budget', entryTask: res.entry ?? null, toolAttempt: null, phase: 'sm_entry' };
+    if (res.stop === 'reroute') {
+      // A completed handoff carries only its own current-turn designation evidence, or none.
+      ctStartBinding = bindCtStartClaim(ctStartBinding ?? turnCtStartBinding(sess, state.prompt), sess,
+        state.prompt, res.entry?.startObjectSpans ?? []);
+      return { executionTrigger: 'discovery_budget', entryTask: res.entry ?? null, toolAttempt: null, phase: 'sm_entry' };
+    }
     // The model relays a refusal; one repeated to the reply budget ends the turn itself.
     if (res.stop === 'refused' && nextAttempt.noProgressCalls >= MAX_TOOL_PROVIDER_CALLS) {
       return refusedTerminal(res.refusal);

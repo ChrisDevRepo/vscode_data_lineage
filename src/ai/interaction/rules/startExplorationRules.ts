@@ -13,6 +13,17 @@ const NAME_PART = `(?:${ANY_IDENT.source}|"(?:[^"]|"")+")`;
 const NAME_REFERENCE = new RegExp(`${NAME_PART}(?:\\s*\\.\\s*${NAME_PART})*`, 'gu');
 const SINGLE_IDENTIFIER = new RegExp(`^(?:${ANY_IDENT.source})$`, 'u');
 
+/**
+ * Complete identifier tokens of a user text, for counting verbatim designation occurrences: a
+ * qualified column is one token, so its table prefix is not a separate occurrence, and a name
+ * embedded in a longer word never matches. The dot stays strict so a sentence-final period before
+ * a capitalized word does not read as a qualifier. Same identifier grammar as NAME_REFERENCE.
+ */
+export const NAME_TOKEN = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}_@$#.\[\]"])${NAME_PART}(?:\.${NAME_PART})*(?![\p{L}\p{M}\p{N}_@$#\[\]"])`,
+  'gu',
+);
+
 interface CtMentionCatalog {
   readonly nodes: ReadonlyArray<{ id: string; name: string; type: string }>;
   readonly identifierCaseSensitive?: boolean;

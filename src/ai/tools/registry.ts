@@ -5,6 +5,7 @@
  * parallel array can drift. VS Code-free and Map-backed, so it is unit-testable and usable from a
  * model transport or a LangGraph node.
  */
+import type { CtStartBinding, StartObjectSpan } from '../interaction/rules/ctStartBinding';
 import type { z } from 'zod';
 import type { ModelToolDefinition } from '../model/modelPort';
 import type { PendingGate } from '../session/sessionPhase';
@@ -57,12 +58,15 @@ export interface ToolDefinition {
 export interface ToolCallContext {
   /** The input schema the model was served for this call, when a phase replaced the catalog's. */
   readonly servedSchema?: z.ZodType;
+  /** The turn's verified start designation a CT proposal must anchor to. */
+  readonly ctStartBinding?: CtStartBinding;
 }
 
 /** Where a reroute into `sm_entry` starts: the origin and the goal a follow-up named. */
 export interface EntryTask {
   readonly origin: string;
   readonly missionBrief: string;
+  readonly startObjectSpans?: readonly StartObjectSpan[];
 }
 
 /** What a call decided beyond its text, declared by the tool that owns the decision. */
@@ -197,7 +201,7 @@ export function resolveRegistrySchemas(
   };
   return {
     register: () => { throw new Error('resolveRegistrySchemas: view is read-only'); },
-    invoke: (name, input, callId, context) => reg.invoke(name, input, callId, { servedSchema: context?.servedSchema ?? resolvers.get(name)?.() }),
+    invoke: (name, input, callId, context) => reg.invoke(name, input, callId, { ...context, servedSchema: context?.servedSchema ?? resolvers.get(name)?.() }),
     getTools: () => reg.getTools().map(projected),
     get: (name) => {
       const tool = reg.get(name);

@@ -21,6 +21,11 @@ export const ColumnIdentifierSchema = z.string().trim().min(1).regex(/^[^*%?]+$/
   'A column name as the user wrote it; a wildcard is not a column name.',
 );
 
+export const StartObjectSpansSchema = z.array(z.object({
+  text: z.string().min(1).describe('Complete SQL identifier copied verbatim, including a column if the user wrote a qualified column name.'),
+  occurrence: z.number().int().min(1).describe('One-based occurrence of text among identical complete SQL identifiers in the latest user message.'),
+}).strict()).describe('Every object the latest user message designates as a trace start, independently of targetColumns. Copy only start designations. Use an empty list when the message leaves the start unspecified.');
+
 /**
  * `""` is no brief. Start-field descriptions sit at each property, so a nullable one is described
  * once.
@@ -125,6 +130,9 @@ const StartRefineProviderSchema = z.object({
   mission_brief: MissionBriefValueSchema.nullable().describe(MISSION_BRIEF_DESCRIPTION),
   classification: ClassificationValueSchema.nullable().describe(CLASSIFICATION_DESCRIPTION),
   proposalRevision: z.number().int().positive().describe('Revision shown by the pending approval gate. Other fields: `null` keeps the pending value; `mission_brief` only while origin, analysisMode, targetColumns and depth are unchanged.'),
+  startObjectSpans: StartObjectSpansSchema.describe(
+    'Every object the current user change instruction designates as a trace start. Copy complete identifiers and count occurrences only in that verbatim instruction, never from the held proposal. Return [] when the user designates no new start.',
+  ),
   analysisMode: z.enum(['bb', 'ct']).nullable().describe(
     ANALYSIS_MODE_DESCRIPTION,
   ),
@@ -168,7 +176,7 @@ export const StartExplorationFreshProviderInputSchema = z.object({
  */
 export type StartExplorationCall = {
   readonly [K in keyof z.output<typeof StartExplorationFreshProviderInputSchema>]?: z.output<typeof StartExplorationFreshProviderInputSchema>[K] | null;
-} & { readonly proposalRevision?: number };
+} & { readonly proposalRevision?: number; readonly startObjectSpans?: z.output<typeof StartObjectSpansSchema> };
 
 /** Enforces the qualified column trace arguments already resolved from the user's command. */
 export function columnTraceCommandStartSchema(origin: string, columns: readonly string[], declaredColumns: readonly string[], identifierCaseSensitive?: boolean) {
@@ -198,12 +206,13 @@ export const StartExplorationRefineProviderInputSchema = StartRefineProviderSche
 
 /**
  * The completed follow-up's hand-off: where a new trace starts and why. It opens no gate; the
- * follow-up turn ends and `sm_entry` writes the full proposal from these two fields, so the one
- * approval card is the normal one.
+ * follow-up turn ends and `sm_entry` writes the full proposal, so the one approval card is the
+ * normal one.
  */
 export const StartExplorationHandoffProviderInputSchema = z.object({
   origin: StartOriginSchema.describe(START_ORIGIN_DESCRIPTION),
   mission_brief: z.string().regex(/\S/u, 'Mission brief must contain non-whitespace content.').describe(MISSION_BRIEF_DESCRIPTION),
+  startObjectSpans: StartObjectSpansSchema,
 }).strict();
 
 const ScopeOriginSchema = z.string().min(1).describe('Canonical object ID at the center of the requested lineage scope.');

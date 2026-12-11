@@ -300,6 +300,9 @@ export const ISSUES = {
     ...CHECKED_INPUT,
     label: 'breaks the input contract of this tool',
     texts: {
+      ct_start_mode: (_p, f) => 'Set /analysisMode to ' + f.target + ' for the requested column trace.',
+      ct_start_origin: (_p, f) => 'Set /origin to the user-named start ' + f.target + '.',
+      ct_start_columns: (_p, f) => 'Send the complete set of requested start columns in /targetColumns: ' + f.target + '.',
       unlocked: (_p, f) => `At least one of ${f.missing} is required when verdict is analyze or passthrough.`,
       locked: (_p, f) => `classification=${f.classification} requires ${f.required}. This submission is missing ${f.missing}.`,
     },

@@ -60,7 +60,7 @@ import {
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
 import { sensitiveTraceReason } from '../providers/traceSecurity';
-import { modelToolDefinitions, toolResult, type EntryTask, type IToolRegistry, type RegisteredTool, type ToolControl, type ToolResult } from '../tools/registry';
+import { modelToolDefinitions, toolResult, type EntryTask, type IToolRegistry, type RegisteredTool, type ToolCallContext, type ToolControl, type ToolResult } from '../tools/registry';
 import type { PendingGate } from '../session/sessionPhase';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
 import { classifyRejectionCode } from '../tools/toolProvider';
@@ -267,6 +267,7 @@ interface ToolGenerationAttemptInput {
   readonly system?: string;
   /** Canonical authorized registry view for this phase. */
   readonly registry: IToolRegistry;
+  readonly callContext?: Omit<ToolCallContext, 'servedSchema'>;
   /** Turn stream used for status and permitted prose. */
   readonly sink: TurnEventSink;
   /** Host cancellation propagated to the provider call. */
@@ -729,7 +730,7 @@ async function dispatchRegistryTool(
   servedSchema: z.ZodType | undefined,
 ): Promise<ToolResult | null> {
   try {
-    return await input.registry.invoke(call.toolName, call.input, call.callId, { servedSchema });
+    return await input.registry.invoke(call.toolName, call.input, call.callId, { ...input.callContext, servedSchema });
   } catch (error) {
     if (isCancellationOutcome(error, input.signal)) return null;
     if (error instanceof NoProjectLoadedError) {

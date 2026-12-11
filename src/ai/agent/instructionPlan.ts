@@ -23,6 +23,7 @@ import {
   overrideRegistrySchemas,
   resolveRegistrySchemas,
   type IToolRegistry,
+  type ToolCallContext,
   type ToolControl,
 } from '../tools/registry';
 import { getAllowedLmToolNames, getStepEndingLmToolNames, type LmStage } from '../tools/toolPolicy';
@@ -113,6 +114,7 @@ interface ConversePlanInput {
   readonly system?: string;
   readonly registry: IToolRegistry;
   readonly sink: TurnEventSink;
+  readonly callContext?: Omit<ToolCallContext, 'servedSchema'>;
   readonly signal?: AbortSignal;
   readonly controls?: readonly ToolControl['kind'][];
   readonly isPhaseComplete?: () => boolean;

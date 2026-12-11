@@ -10,7 +10,7 @@ import { DEFAULT_EXPLORATION_QUESTION, type DepthIntent } from '../../sm/smTypes
 import { depthSidesDiffer, directionFromDepth, type DepthSideValue } from '../../../engine/shared/explorationDepthContract';
 import { sanitizeForLog, trunc } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
-import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationCall } from '../../tools/toolSchemas';
+import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationCall, type StartExplorationHandoffProviderInputSchema } from '../../tools/toolSchemas';
 import { PendingGateSchema } from '../../session/sessionPhase';
 import { renderScopeSummaryMd } from '../../prompting/scopeSummaryRenderer';
 import { redactMissionBriefForLog } from '../../support/missionBriefDiagnostics';
@@ -21,12 +21,14 @@ import {
   mentionedCtObjects,
   resolveCanonicalQuestion,
 } from '../../interaction/rules/startExplorationRules';
+import { bindCtStartClaim, currentCtStartBinding, matchesCtStartColumns, type CtStartBinding } from '../../interaction/rules/ctStartBinding';
+import { resolveModelNodeId } from '../../support/inputNormalization';
 import type { ToolResult } from '../registry';
-import type { ToolServices } from './toolServices';
+import { getModelNodeMap, type ToolServices } from './toolServices';
 import { composeDiscoverySummaryText } from './discoverySummary';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import { checkScopeAdmission } from '../../support/tokenBudget';
-import { makeRejection } from '../../support/toolErrorEnvelope';
+import { makeRejection, CT_START_CLARIFICATION } from '../../support/toolErrorEnvelope';
 
 /** The one place the model's whole-chain level count becomes the engine's `'all'`. */
 const engineLevels = (levels: number | 'all'): number | 'all' => (levels === WHOLE_CHAIN_DEPTH ? 'all' : levels);
@@ -40,10 +42,10 @@ export function handOffToEntry(input: unknown, s: ToolServices, servedSchema: z.
   const loggedInput = redactMissionBriefForLog(input);
   const parsed = parseToolInput(servedSchema, input);
   if (!parsed.ok) return s.logAndReturn('lineage_start_exploration', parsed.error, loggedInput);
-  const { origin, mission_brief: missionBrief } = parsed.data as { origin: string; mission_brief: string };
+  const { origin, mission_brief: missionBrief, startObjectSpans } = parsed.data as z.output<typeof StartExplorationHandoffProviderInputSchema>;
   s.logger.debug(`[Follow-up] new trace handed to entry origin=${sanitizeForLog(origin)}`);
   const result = s.logAndReturn('lineage_start_exploration', { handed_off: true }, loggedInput);
-  return { ...result, control: { kind: 'reroute', entry: { origin, missionBrief } } };
+  return { ...result, control: { kind: 'reroute', entry: { origin, missionBrief, startObjectSpans } } };
 }
 
 /**
@@ -52,7 +54,7 @@ export function handOffToEntry(input: unknown, s: ToolServices, servedSchema: z.
  * @param servedSchema - The schema the model was served for this call (fresh or refine); the
  *   input is parsed against it and a rejection names its fields.
  */
-export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema: z.ZodType): Promise<ToolResult> {
+export async function executeStartExploration(input: unknown, s: ToolServices, servedSchema: z.ZodType, binding?: CtStartBinding): Promise<ToolResult> {
   const loggedInput = redactMissionBriefForLog(input);
   const sess = s.getSession();
   const m = s.requireModel();
@@ -128,6 +130,25 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   });
   const refineQuestion = canonicalRefineQuestion ?? DEFAULT_EXPLORATION_QUESTION;
   const refineAnalysisMode = data.analysisMode ?? pendingInit?.analysisMode;
+  // A refine's new span claim is anchored to the change instruction's own verbatim text; empty
+  // spans keep the proven prior origin, and a failed claim replaces it with no authority.
+  const claim = isRefining && binding?.refinementText !== undefined && data.startObjectSpans?.length
+    ? bindCtStartClaim(binding, sess, binding.refinementText, data.startObjectSpans) : binding;
+  const enforceBinding = claim !== undefined && (refineAnalysisMode === 'ct' || claim.columns !== null);
+  const boundStart = (path: 'origin' | 'analysisMode' | 'targetColumns', variant: 'ct_start_origin' | 'ct_start_mode' | 'ct_start_columns', expected: string): ToolResult =>
+    s.logAndReturn('lineage_start_exploration', makeRejection({
+      fault: { code: REJECTION_CODES.invalidInput, path: [path], variant, facts: { target: expected }, typed: false },
+    }), loggedInput);
+  if (enforceBinding) {
+    if (!currentCtStartBinding(claim, sess) || claim.origin === null) {
+      const result = s.logAndReturn('lineage_start_exploration', { clarification: CT_START_CLARIFICATION }, loggedInput);
+      return { ...result, control: { kind: 'refusal', text: CT_START_CLARIFICATION } };
+    }
+    if (refineAnalysisMode !== 'ct') return boundStart('analysisMode', 'ct_start_mode', 'ct');
+    if (resolveModelNodeId(refineOrigin, getModelNodeMap(m), m.identifierCaseSensitive) !== claim.origin) {
+      return boundStart('origin', 'ct_start_origin', claim.origin);
+    }
+  }
   const bbTargetConflict = refineAnalysisMode === 'bb'
     ? evaluateBbTargetColumnsRule(data.targetColumns)
     : null;
@@ -187,6 +208,10 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const initResult = engine.init(proposalInit);
 
   if ('code' in initResult) return s.logAndReturn('lineage_start_exploration', initResult, loggedInput);
+  if (enforceBinding && claim.origin !== null && claim.columns !== null &&
+    !matchesCtStartColumns(sess, claim.origin, claim.columns, engine.currentTargetColumns ?? [])) {
+    return boundStart('targetColumns', 'ct_start_columns', claim.columns.join(', '));
+  }
   const classification = data.classification ?? sess.pendingExploration!.classification;
   engine.classification = classification;
   const summary = engine.getScopeSummary();
@@ -202,7 +227,10 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
     return { ...s.logAndReturn('lineage_start_exploration', rejection, loggedInput), control: { kind: 'refusal', text: rejection.reason } };
   }
 
+  const provedOrigin = claim && currentCtStartBinding(claim, sess) && claim.origin === engine.currentOrigin
+    ? claim.origin : null;
   const nextProposal = {
+    ...(provedOrigin ? { ctStartEvidence: { origin: provedOrigin, model: m } } : {}),
     init: proposalInit,
     classification,
     activeFilter,

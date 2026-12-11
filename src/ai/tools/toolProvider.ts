@@ -342,10 +342,10 @@ class ToolHandler implements ToolServices {
     return !followUp && result.rejection?.code === REJECTION_CODES.overDiscoveryBudget ? { ...result, control: { kind: 'reroute' } } : result;
   }
 
-  public startExploration(input: unknown, servedSchema: z.ZodType) {
+  public startExploration(input: unknown, servedSchema: z.ZodType, binding: ToolCallContext['ctStartBinding']) {
     return this.deriveLmStage(this.getSession()).kind === 'completed'
       ? handOffToEntry(input, this, servedSchema)
-      : executeStartExploration(input, this, servedSchema);
+      : executeStartExploration(input, this, servedSchema, binding);
   }
 
   public submitFindings(input: unknown, servedSchema: z.ZodType) {
@@ -464,7 +464,7 @@ export function buildAiToolRegistry(
     lineage_get_screen_state: (input) => handler.getScreenState(input),
     lineage_search_objects: (input) => handler.searchObjects(input),
     lineage_get_scope_bundle: (input) => handler.getScopeBundle(input),
-    lineage_start_exploration: (input, context) => handler.startExploration(input, requireServedSchema('lineage_start_exploration', context)),
+    lineage_start_exploration: (input, context) => handler.startExploration(input, requireServedSchema('lineage_start_exploration', context), context?.ctStartBinding),
     lineage_submit_findings: (input, context) => handler.submitFindings(input, requireServedSchema('lineage_submit_findings', context)),
     lineage_prune_current: (input) => executePruneCurrent(input, handler),
     lineage_present_result: (input) => handler.presentResult(input),

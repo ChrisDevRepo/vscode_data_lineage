@@ -2,7 +2,7 @@ import { Annotation, messagesStateReducer } from '@langchain/langgraph';
 import type { ModelMessage } from '../model/modelPort';
 import { z } from 'zod';
 import { AiGateRefineSchema, type AiGateRefine } from '../../engine/shared/bridgeContract';
-import { ColumnIdentifierSchema } from '../tools/toolSchemas';
+import { ColumnIdentifierSchema, StartObjectSpansSchema } from '../tools/toolSchemas';
 import { rowIssue } from '../support/toolErrorEnvelope';
 import type { TurnResultStatus } from '../runtime/turnEventSink';
 import type { StagePromptContext } from '../prompting/hostPrompts';
@@ -36,6 +36,7 @@ export const EntryDetectionSchema = z.object({
     ),
   targetColumns: z.array(ColumnIdentifierSchema).nullable()
     .describe('Explicit user-named columns for column_trace; null for discovery or visual_render.'),
+  startObjectSpans: StartObjectSpansSchema,
 }).strict().superRefine((value, ctx) => {
   if (value.entry === 'column_trace' && (!value.targetColumns || value.targetColumns.length === 0)) {
     ctx.addIssue(rowIssue('invalid', 'entry_ct_columns', ['targetColumns']));
