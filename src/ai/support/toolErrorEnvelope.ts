@@ -149,6 +149,8 @@ const CALL_NOW: FaultTemplate = (_p, f) => f.offered
   : `Call ${f.tool} now, with ${f.fields}.`;
 const ONE_PER_LABEL = 'Send one entry per section label.';
 const ATTACH_LINKS = 'Attach each link to a tracked column.';
+const REPAIR_WRITE_TARGET = 'Set writes_to to the table and column this hop\'s SQL writes, '
+  + 'or to null when it writes no table or only a table outside the approved scope.';
 const DUPLICATE_LABEL = 'Duplicate section label — each final label must map to exactly one section text';
 /**
  * A whole text a producer wrote outside this table (a validator's messages, a gate's detail);
@@ -394,8 +396,12 @@ export const ISSUES = {
   },
   [REJECTION_CODES.routeValidationFailed]: {
     ...ROUTE_FAULT,
+    fact: 'checked',
     label: 'reference not valid for this hop',
-    texts: { caller_changed: { reason: 'Caller SQL or task provenance changed after this function investigation was declared.', hint: 'Start a new exploration.' } },
+    texts: {
+      caller_changed: { reason: 'Caller SQL or task provenance changed after this function investigation was declared.', hint: 'Start a new exploration.' },
+      write_target: { hint: REPAIR_WRITE_TARGET },
+    },
   },
   prune_question_conflict: {
     ...ROUTE_FAULT,
@@ -520,7 +526,8 @@ export const ISSUES = {
   [REJECTION_CODES.writesToNamesReader]: {
     category: 'reference',
     label: 'a downstream reader, not a write destination',
-    correction: 'Set writes_to to the table and column this hop\'s SQL writes, or to null when it writes no table or only a table outside the approved scope. A downstream reader is never a write destination; every open neighbor you do not prune is visited anyway.',
+    correction: `${REPAIR_WRITE_TARGET} A downstream reader is never a write destination; `
+      + 'every open neighbor you do not prune is visited anyway.',
     texts: {
       no_dependency: (_p, f) => `${f.focus} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.`,
       reader: (_p, f) => `The writes_to node only reads ${f.focus} — a downstream reader is never the write destination.`,
@@ -2607,6 +2614,7 @@ export const ROUTE_ROW = {
   bad_contributor_col: REJECTION_CODES.contributorColNotOnSource,
   self_loop_column: REJECTION_CODES.columnSelfLoop,
   bad_writes_to_target: REJECTION_CODES.writesToNamesReader,
+  exec_write_target: REJECTION_CODES.routeValidationFailed,
   pruned_contributor: REJECTION_CODES.prunedContributor,
   column_out_of_scope: REJECTION_CODES.columnOutOfScope,
 } as const satisfies Partial<Record<FatalRoute['kind'], IssueCode>>;

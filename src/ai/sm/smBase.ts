@@ -612,8 +612,13 @@ export class NavigationEngine {
       const needsEmptyList = listed > 0 && listed === columnFlowEntries.length
         && columnFlowEntries.every(({ index }) => unboundPaths.has(`column_flow.${index}.out_col`))
         && this.hasNoProcedureOutput(focusId);
+      let acceptedWrites: string[] | undefined;
       invalidRoutes.push(...validated.invalidRoutes.map(route => {
         const located = route.path?.startsWith('column_flow.') && listed > 0 ? { ...route, listed } : route;
+        if (route.kind === 'exec_write_target') {
+          acceptedWrites ??= [...(this.hopSubmitColumns.writesToNodeIds ?? [])];
+          return { ...located, accepts: acceptedWrites };
+        }
         return needsEmptyList && route.variant === 'unbound_procedure_output'
           ? { ...located, variant: 'no_procedure_outputs' }
           : located;

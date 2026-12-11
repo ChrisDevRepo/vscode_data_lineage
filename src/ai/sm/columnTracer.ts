@@ -366,8 +366,13 @@ export class ColumnTracer {
             verbs.add(edgeApiType(e, focusNode.type));
           }
         }
-        if (verbs.size === 0 || [...verbs].every((v) => v === 'read')) {
-          invalidRoutes.push(routeFault({ kind: 'bad_writes_to_target', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: verbs.size === 0 ? 'no_dependency' : 'reader', facts: { focus: focusId } }));
+        if (!verbs.has('write') && !verbs.has('delete')) {
+          const target = { id: toNodeObj.id,
+            path: `column_flow.${callIndex(entryIndex)}.writes_to.node` };
+          invalidRoutes.push(verbs.has('exec')
+            ? routeFault({ ...target, kind: 'exec_write_target', variant: 'write_target' })
+            : routeFault({ ...target, kind: 'bad_writes_to_target',
+              variant: verbs.size === 0 ? 'no_dependency' : 'reader', facts: { focus: focusId } }));
           continue;
         }
       }
@@ -478,7 +483,7 @@ export class ColumnTracer {
       if (invalidProcedureOutput) continue;
 
       // A delete-only write supplies no value: its target gets no writer edge.
-      const deleteOnlyTarget = verbs.size > 0 && [...verbs].every(verb => verb === 'delete');
+      const deleteOnlyTarget = verbs.has('delete') && !verbs.has('write');
       const writerEdge = resolvedTarget?.writerEdge ?? null;
       const writerTargetObj = writerEdge ? nodeMap.get(writerEdge.toNode) : null;
       if (writerEdge && writerTargetObj && !SCRIPT_TYPES.has(writerTargetObj.type) && !deleteOnlyTarget
