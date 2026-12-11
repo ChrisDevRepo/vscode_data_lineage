@@ -2297,13 +2297,15 @@ export class NavigationEngine {
         }
       }
       if (this.tracer) {
-        // Owner 2026-12-07: a CT hop maps a column to each open prunable neighbor or prunes it.
+        // A CT hop maps a column to each open prunable neighbor or prunes it; an EXEC-only neighbor
+        // is object lineage and owes no column pair over that relation.
         for (const nid of this.requiredNeighborIds(focusId)) {
           const carry = this.neighborCarryFor(nid, carryByNode, routeRequests.find(request => request.nodeId === nid)?.callerContext);
           const node = this.nodeMap.get(nid)!;
           // A table or view with no column list takes no mapped column.
           const unmappable = !getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.length && !allowsMissingColumnMetadata(node);
           if (columnEndpoints.has(nid) || prunePaths.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
+            || this.isExecOnlyRelation(focusId, nid)
             || !this.neighborCapabilities(focusId, nid).can_prune) continue;
           invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid } }));
         }
@@ -3154,6 +3156,26 @@ export class NavigationEngine {
   private isDeleteOnlyWrite(writerId: string, targetId: string): boolean {
     this.deleteOnlyWrites ??= new Set(this.model.edges.filter(edge => edge.deleteOnly).map(edge => `${edge.source}→${edge.target}`));
     return this.deleteOnlyWrites.has(`${writerId}→${targetId}`);
+  }
+
+  /**
+   * Whether every recorded relation between the focus and a neighbor is EXEC orchestration, which
+   * is object lineage and carries no column pair; a kept such neighbor owes no column mapping.
+   */
+  private isExecOnlyRelation(focusId: string, nodeId: string): boolean {
+    const focusKey = this.identifierKey(focusId);
+    const nodeKey = this.identifierKey(nodeId);
+    let linked = false;
+    for (const edge of this.model.edges) {
+      const source = this.identifierKey(edge.source);
+      const target = this.identifierKey(edge.target);
+      const touches = (source === focusKey && target === nodeKey)
+        || (source === nodeKey && target === focusKey);
+      if (!touches) continue;
+      if (edge.type !== 'exec') return false;
+      linked = true;
+    }
+    return linked;
   }
 
   /**
