@@ -359,13 +359,14 @@ const SECTION_FIELDS = {
 /**
  * Single source for the `prune_neighbors` field describe text, shared by the strict per-mode
  * schemas and the permissive provider union so the two cannot drift; `unnamed` is what happens to
- * a neighbor named nowhere here (BB keeps it, CT owes it a column).
+ * a neighbor named nowhere here (BB keeps it; CT owes a data-flow neighbor a column, an EXEC-only
+ * neighbor stays an object).
  */
 const pruneNeighborsDescription = (unnamed: string): string =>
   'Name each `can_prune: true` neighbor this node\'s SQL shows is off the path. A named neighbor is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
   + unnamed;
 const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An open neighbor named nowhere here is kept and visited.');
-const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('A `can_prune: true` neighbor named nowhere here must be an `upstream_columns` node or receive a column this `column_flow` maps.');
+const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('A `can_prune: true` neighbor named nowhere here is kept: over a read or write relation it must be an `upstream_columns` node or receive a column this `column_flow` maps; a neighbor the focus reaches only by EXEC is object lineage and is kept without a column.');
 
 /**
  * Single source for the neighbor id describe text of `prune_neighbors[].id` and
