@@ -33,7 +33,7 @@ export interface PendingExplorationProposal {
   readonly activeFilter: SerializedFilterState | null;
   /** Post-filter scope snapshot rendered at the approval gate. */
   readonly summary: ScopeSummary;
-  /** Current-catalog evidence for a user-designated start, captured when this revision was stored. */
+  /** Catalog evidence for a user-designated start, captured when this revision was stored. */
   readonly ctStartEvidence?: { readonly origin: string; readonly model: DatabaseModel };
   /** The discovery-to-hop handoff memo composed for this exact revision; absent until attached. */
   readonly discoverySummary?: string;
