@@ -5,7 +5,7 @@
 ## Import and connection
 
 - **`.dacpac` will not load.** The file must be a valid ZIP archive that contains `model.xml`. If the error mentions a file lock, close the program that holds the file.
-- **Database connection fails.** Add or fix the connection with **Data Lineage: Add Database Connection**. The error notification offers buttons that fit the cause, for example **Update Password**, **Choose Database**, **Trust Server Certificate** (self-signed certificate), **Retry** (Azure database busy or resuming) or **Copy GRANT Statement** (login cannot read metadata). A failed login can mean a wrong password, a wrong user or a database the login cannot open. Details are in the Output channel. Credentials are never shown. See [`SECURITY.md`](../SECURITY.md#connections).
+- **Database connection fails.** Add or fix the connection with **Add Database Connection**. The error notification offers buttons that fit the cause, for example **Update Password**, **Choose Database**, **Trust Server Certificate** (self-signed certificate), **Retry** (Azure database busy or resuming) or **Copy GRANT Statement** (login cannot read metadata). A failed login can mean a wrong password, a wrong user or a database the login cannot open. Details are in the Output channel. Credentials are never shown. See [`SECURITY.md`](../SECURITY.md#connections).
 - **Permissions.** Lineage needs `VIEW DEFINITION` on the database. Table statistics need `SELECT` on the tables. See [`DMV_QUERIES.md`](DMV_QUERIES.md).
 - **Project saved with the retired SQL Server (mssql) extension connection.** A warning appears and **Add Database Connection** opens with the saved server and database. The project keeps its schemas.
 - **Cross-database references are missing.** Three- and four-part names can appear as external nodes, but the other database is not imported. Unqualified names may not resolve.
@@ -24,8 +24,8 @@
 - **No model in the chat on a fresh install.** In `vscode-lm` mode the chat lists the models VS Code provides and says when there is none; in `api-key` mode with `ai.models` empty it shows **Add model**.
 - **A model is missing from the model picker.** VS Code's internal utility and dictation models and the Copilot CLI agent host's models are not offered. Pick a named chat model.
 - **Switching between Copilot (`vscode.lm`) and your own API key.** Set `dataLineageViz.ai.provider` to `"vscode-lm"` (default) to use VS Code language models, or to `"api-key"` to use only your own models in `dataLineageViz.ai.models` (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), signed in or with keys in VS Code secret storage. The footer at the bottom of the chat pane confirms the active mode.
-- **"No API key is stored".** Run **Data Lineage: Update AI Model Key** and pick the entry.
-- **"Your ChatGPT sign-in is no longer valid".** For an OpenAI entry using ChatGPT sign-in, run **Data Lineage: Update AI Model Key**, pick the entry and sign in again. When the ChatGPT plan refuses a request, the chat shows the provider's message.
+- **"No API key is stored".** Run **Update AI Model Key** and pick the entry.
+- **"Your ChatGPT sign-in is no longer valid".** For an OpenAI entry using ChatGPT sign-in, run **Update AI Model Key**, pick the entry and sign in again. When the ChatGPT plan refuses a request, the chat shows the provider's message.
 - **An endpoint rejects a forced tool call.** Set `forcedToolChoice` to `false` on that entry; the extension then sends `auto`.
 
 ## Table statistics

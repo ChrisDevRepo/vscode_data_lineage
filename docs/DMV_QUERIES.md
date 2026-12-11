@@ -199,7 +199,7 @@ Column metadata for tables, views, table-valued functions and external tables.
 ### `constraints` — table constraints (Phase 2, optional)
 
 Returns FK, UQ, and CK constraint metadata via `UNION ALL`, distinguished by
-`constraint_type`. The query is executed, but its result is not currently used,
+`constraint_type`. The query is executed, but its result is not used,
 so constraints are not shown for a live database.
 
 CK rows are column-level only (`parent_column_id != 0`); table-level CHECK constraints are not returned.
