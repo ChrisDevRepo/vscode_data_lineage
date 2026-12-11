@@ -614,8 +614,9 @@ export interface InvalidRoute {
     columns?: string[];
     /**
      * The values the check accepts: at `path`, the neighbours the focus may still question
-     * (`question_not_neighbor`, `question_closed`) or prune (`prune_absent`); at the entry's
-     * `out_col` (its row's `acceptsAt`), the hop's Active columns.
+     * (`question_not_neighbor`, `question_closed`) or prune (`prune_absent`); for
+     * `exec_write_target`, the hop's write-destination nodes at `writes_to.node`; at the
+     * entry's `out_col` (its row's `acceptsAt`), the hop's Active columns.
      */
     accepts?: string[];
     /**
