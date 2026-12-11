@@ -1,0 +1,102 @@
+diff --git a/node_modules/@langchain/openai/dist/chat_models/responses.cjs b/node_modules/@langchain/openai/dist/chat_models/responses.cjs
+index a4a614f..eb7223e 100644
+--- a/node_modules/@langchain/openai/dist/chat_models/responses.cjs
++++ b/node_modules/@langchain/openai/dist/chat_models/responses.cjs
+@@ -1,3 +1,4 @@
++let openai = require("openai");
+ let _langchain_core_language_models_base = require("@langchain/core/language_models/base");
+ const require_client = require("../utils/client.cjs");
+ const require_tools = require("../utils/tools.cjs");
+@@ -8,6 +9,25 @@ const require_misc = require("../utils/misc.cjs");
+ const require_profile = require("../utils/profile.cjs");
+ // src/chat_models/responses.ts
+ /**
++* Throws when a Responses stream reports that the response failed.
++*
++* The OpenAI SDK only throws for an SSE `event: error` line, so a
++* `response.failed` event (or an `error` data event) would otherwise end the
++* stream as if the model had answered, leaving the caller with a partial
++* message.
++*/
++function throwIfResponseStreamFailed(event) {
++	if (event.type === "response.failed") {
++		const { error, id } = event.response ?? {};
++		throw new openai.APIError(void 0, error ?? void 0,
++			id ? `The response ${id} failed.` : "The response failed.", void 0);
++	}
++	if (event.type === "error") {
++		const { code, message, param } = event;
++		throw new openai.APIError(void 0, { code, message, param }, message, void 0);
++	}
++}
++/**
+ * OpenAI Responses API implementation.
+ *
+ * Will be exported in a later version of @langchain/openai.
+@@ -155,6 +175,7 @@ var ChatOpenAIResponses = class extends require_base.BaseChatOpenAI {
+ 		const abortableStream = async function* (source, signal) {
+ 			for await (const data of source) {
+ 				if (signal?.aborted) return;
++				throwIfResponseStreamFailed(data);
+ 				yield data;
+ 			}
+ 		};
+@@ -180,6 +201,7 @@ var ChatOpenAIResponses = class extends require_base.BaseChatOpenAI {
+ 		try {
+ 			for await (const data of streamIterable) {
+ 				if (options.signal?.aborted) return;
++				throwIfResponseStreamFailed(data);
+ 				const chunk = require_responses.convertResponsesDeltaToChatGenerationChunk(data);
+ 				if (chunk == null) continue;
+ 				yield chunk;
+diff --git a/node_modules/@langchain/openai/dist/chat_models/responses.js b/node_modules/@langchain/openai/dist/chat_models/responses.js
+index 9763152..68e05c9 100644
+--- a/node_modules/@langchain/openai/dist/chat_models/responses.js
++++ b/node_modules/@langchain/openai/dist/chat_models/responses.js
+@@ -1,3 +1,4 @@
++import { APIError } from "openai";
+ import { isOpenAITool } from "@langchain/core/language_models/base";
+ import { wrapOpenAIClientError } from "../utils/client.js";
+ import { convertCompletionsCustomTool, formatToOpenAIToolChoice, isBuiltInTool, isBuiltInToolChoice, isCustomTool, isOpenAICustomTool } from "../utils/tools.js";
+@@ -8,6 +9,25 @@ import { normalizePromptCacheRetention } from "../utils/misc.js";
+ import { profileForApi } from "../utils/profile.js";
+ // src/chat_models/responses.ts
+ /**
++* Throws when a Responses stream reports that the response failed.
++*
++* The OpenAI SDK only throws for an SSE `event: error` line, so a
++* `response.failed` event (or an `error` data event) would otherwise end the
++* stream as if the model had answered, leaving the caller with a partial
++* message.
++*/
++function throwIfResponseStreamFailed(event) {
++	if (event.type === "response.failed") {
++		const { error, id } = event.response ?? {};
++		throw new APIError(void 0, error ?? void 0,
++			id ? `The response ${id} failed.` : "The response failed.", void 0);
++	}
++	if (event.type === "error") {
++		const { code, message, param } = event;
++		throw new APIError(void 0, { code, message, param }, message, void 0);
++	}
++}
++/**
+ * OpenAI Responses API implementation.
+ *
+ * Will be exported in a later version of @langchain/openai.
+@@ -155,6 +175,7 @@ var ChatOpenAIResponses = class extends BaseChatOpenAI {
+ 		const abortableStream = async function* (source, signal) {
+ 			for await (const data of source) {
+ 				if (signal?.aborted) return;
++				throwIfResponseStreamFailed(data);
+ 				yield data;
+ 			}
+ 		};
+@@ -180,6 +201,7 @@ var ChatOpenAIResponses = class extends BaseChatOpenAI {
+ 		try {
+ 			for await (const data of streamIterable) {
+ 				if (options.signal?.aborted) return;
++				throwIfResponseStreamFailed(data);
+ 				const chunk = convertResponsesDeltaToChatGenerationChunk(data);
+ 				if (chunk == null) continue;
+ 				yield chunk;
