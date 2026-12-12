@@ -82,6 +82,10 @@ const StartDepthSelectionSchema = explorationDepthSelectionSchema(
 const ANALYSIS_MODE_DESCRIPTION =
   '"bb" traces whole objects; "ct" traces named columns. Default to "bb" when unclear.';
 
+/** Refine only: null keeps the pending mode (stated on proposalRevision); no fresh default. */
+const REFINE_ANALYSIS_MODE_DESCRIPTION =
+  '"bb" traces whole objects; "ct" traces named columns.';
+
 /** `targetColumns` on every exploration phase: column trace names them; blackboard forbids it. */
 const TARGET_COLUMNS_PHASE_DESCRIPTION =
   'CT only: name each column to trace. When the user asked for every column, read them with lineage_get_object_detail and send each one. BB sends `[]`.';
@@ -134,7 +138,7 @@ const StartRefineProviderSchema = z.object({
     'Every object the current user change instruction designates as a trace start. Copy complete identifiers and count occurrences only in that verbatim instruction, never from the held proposal. Return [] when the user designates no new start.',
   ),
   analysisMode: z.enum(['bb', 'ct']).nullable().describe(
-    ANALYSIS_MODE_DESCRIPTION,
+    REFINE_ANALYSIS_MODE_DESCRIPTION,
   ),
   targetColumns: z.array(ColumnIdentifierSchema).nullable().describe(
     TARGET_COLUMNS_PHASE_DESCRIPTION,
