@@ -96,7 +96,8 @@ function DockedChat({ children }: { children: ReactNode }) {
   }
 
   function handlePaneKeyDown(e: KeyboardEvent<HTMLElement>): void {
-    if (e.key !== 'Escape') return;
+    // React bubbles keys from portals through the pane even when the popup lives outside it.
+    if (e.key !== 'Escape' || e.defaultPrevented || !(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     e.stopPropagation();
     toggle(false);
   }

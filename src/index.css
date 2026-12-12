@@ -300,7 +300,8 @@ body.vscode-reduce-motion *::after {
    popover, tooltip and dialog into `document.body`, outside the pane, so the shipped components'
    `data-slot` hooks carry the same remap. */
 .ln-chat-dock-pane,
-[data-slot="popover-content"], [data-slot="tooltip-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"] {
+[data-slot="popover-content"], [data-slot="model-selector-content"],
+[data-slot="tooltip-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"] {
   --font-sans: var(--ln-font-ui);
   --font-mono: var(--ln-font-editor);
   --text-xs: calc(var(--ln-chat-font-size) * 0.85);
@@ -322,7 +323,9 @@ body.vscode-reduce-motion *::after {
    `shadow-<color>` utility still wins. */
 @layer base {
   .ln-chat-dock-pane *,
-  [data-slot="popover-content"], [data-slot="popover-content"] *, [data-slot="tooltip-content"], [data-slot="tooltip-content"] *, [data-slot="dialog-overlay"], [data-slot="dialog-overlay"] *, [data-slot="dialog-content"], [data-slot="dialog-content"] * {
+  [data-slot="popover-content"], [data-slot="popover-content"] *,
+  [data-slot="model-selector-content"], [data-slot="model-selector-content"] *,
+  [data-slot="tooltip-content"], [data-slot="tooltip-content"] *, [data-slot="dialog-overlay"], [data-slot="dialog-overlay"] *, [data-slot="dialog-content"], [data-slot="dialog-content"] * {
     --tw-shadow-color: color-mix(in srgb, var(--ln-fg) 20%, transparent);
   }
 }
