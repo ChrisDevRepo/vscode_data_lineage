@@ -111,11 +111,6 @@ const PRUNE_CONFLICT_STEP = 'Trace the neighbor\'s role in the focus SQL. Put on
 
 const EMPTY_COLUMN_FLOW = 'This hop has no eligible column output. Resend /column_flow as [].';
 
-const UNBOUND_PROCEDURE_OUTPUT = {
-  reason: 'This procedure output has no write destination or qualified incoming binding.',
-  ...PROCEDURE_OUTPUT_REPAIR,
-} as const;
-
 /** The reason of an object id the loaded model lacks, shared by its table rows. */
 const NOT_IN_MODEL = 'not an object of the loaded model.';
 
@@ -508,10 +503,9 @@ export const ISSUES = {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
       disconnected: { reason: 'is disconnected from the tracked columns of this hop.', hint: ATTACH_LINKS },
-      unbound_procedure_output: UNBOUND_PROCEDURE_OUTPUT,
-      no_procedure_outputs: {
-        ...UNBOUND_PROCEDURE_OUTPUT,
-        hint: EMPTY_COLUMN_FLOW,
+      unbound_procedure_output: {
+        reason: 'This procedure output has no write destination or qualified incoming binding.',
+        ...PROCEDURE_OUTPUT_REPAIR,
       },
       delete_target: { reason: 'A DELETE never produces direct lineage.', hint: "A DELETE's sources are the columns its condition reads, each with transforms filter or combine.", step: 'Replace each source of this entry with a column the DELETE condition reads.' },
     },
@@ -2690,7 +2684,9 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
  */
 function routeDirectives(errors: readonly FatalRoute[]): string {
   const row = (e: FatalRoute) => FAULT_ROW[routeRow(e.kind)];
-  const own = (e: FatalRoute) => variantPart(routeRow(e.kind), e.variant, 'hint');
+  // Only this retry knows there are no eligible outputs. History keeps the conditional remedy.
+  const own = (e: FatalRoute) => e.emptyColumnFlow && e.variant === 'unbound_procedure_output'
+    ? EMPTY_COLUMN_FLOW : variantPart(routeRow(e.kind), e.variant, 'hint');
   const hints = new Set([...errors.filter(e => !own(e)).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) ?? [])]);
   const hint = [...hints].join(' ');
   return errors.some(e => e.emptyColumnFlow) && !hints.has(EMPTY_COLUMN_FLOW) ? `${hint}\n${EMPTY_COLUMN_FLOW}` : hint;

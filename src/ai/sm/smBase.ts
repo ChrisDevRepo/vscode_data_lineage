@@ -613,10 +613,8 @@ export class NavigationEngine {
           acceptedWrites ??= [...(this.hopSubmitColumns.writesToNodeIds ?? [])];
           return { ...located, accepts: acceptedWrites };
         }
-        if (!needsEmptyList || !refusedOutputs.has(route.path)) return located;
-        return route.variant === 'unbound_procedure_output'
-          ? { ...located, variant: 'no_procedure_outputs' }
-          : { ...located, emptyColumnFlow: true as const };
+        return needsEmptyList && refusedOutputs.has(route.path)
+          ? { ...located, emptyColumnFlow: true as const } : located;
       }));
       entrySides = validated.entrySides;
       for (const edge of validated.stagedEdges) edge.hop = this.hopCount;
