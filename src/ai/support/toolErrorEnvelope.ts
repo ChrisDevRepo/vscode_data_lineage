@@ -106,7 +106,7 @@ const PROCEDURE_OUTPUT_REPAIR = {
   step: 'For a write beyond scope, name the destination column and the boundary that ends the trace.',
 } as const;
 
-const TARGET_COLUMNS_STEP = 'For CT, match the requested columns to the origin and send one name per list entry.';
+const TARGET_COLUMNS_STEP = 'For CT, match the requested columns to the origin and send one name per /targetColumns entry.';
 
 const EMPTY_COLUMN_FLOW = 'This hop has no eligible column output. Resend /column_flow as [].';
 
