@@ -200,7 +200,7 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
   ],
   'names, functions and cross-database references': [
     ['2-part synonym is an ordinary reference', 'SELECT * FROM dbo.SynA', { s: ['dbo.SynA'] }],
-    ['3-part and 4-part names are cross-database', 'SELECT * FROM OtherDb.dbo.A JOIN LinkSrv.Db2.dbo.B ON 1=1; INSERT INTO OtherDb.dbo.T SELECT * FROM dbo.S', { s: ['dbo.S'], xs: ['otherdb.dbo.a', 'db2.dbo.b'], xt: ['otherdb.dbo.t'] }],
+    ['3-part and 4-part names are cross-database', 'SELECT * FROM OtherDb.dbo.A JOIN LinkSrv.Db2.dbo.B ON 1=1; INSERT INTO OtherDb.dbo.T SELECT * FROM dbo.S', { s: ['dbo.S'], xs: ['otherdb.dbo.a', 'linksrv.db2.dbo.b'], xt: ['otherdb.dbo.t'] }],
     ['a schema-qualified system type with a length is no function call', 'DECLARE @a sys.varchar(10), @b sys.decimal(10,2), @c [sys].[nvarchar](max); SELECT CAST(x AS sys.nvarchar(20)), CONVERT(sys.varchar(10), 1), TRY_CAST(1 AS SYS.DateTime2(3)) FROM dbo.A', { s: ['dbo.A'] }],
     ['a system type in parameters, RETURNS, a table variable and OPENJSON WITH is no function call', "CREATE PROCEDURE dbo.p @a sys.varchar(10), @b sys.varbinary(max) AS DECLARE @t TABLE (c sys.char(1)); SELECT * FROM dbo.A a CROSS APPLY OPENJSON(a.js) WITH (c sys.char(1) '$.x', d sys.decimal(5,2) '$.y') j; GO CREATE FUNCTION dbo.f (@a sys.nchar(3)) RETURNS sys.nvarchar(5) AS BEGIN RETURN 1 END", { s: ['dbo.A'] }],
     ['a function call in a JOIN condition after a GRANT without ON or a semicolon is still a read', 'GRANT CONNECT TO u SELECT 1 FROM t JOIN v ON dbo.fnKey(1)=1; GRANT EXECUTE TO u2\nSELECT 1\nFROM t2\nINNER JOIN v2 ON dbo.fnK2(v2.id)=1', { s: ['dbo.fnKey', 'dbo.fnK2'] }],

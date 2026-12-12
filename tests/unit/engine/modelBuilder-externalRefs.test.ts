@@ -1,6 +1,6 @@
 /**
  * Virtual external nodes built by `modelBuilder` from SQL bodies: OPENROWSET and
- * COPY INTO / BULK INSERT file references, three-part cross-database references, and
+ * COPY INTO / BULK INSERT file references, qualified cross-database references, and
  * the CETAS external-table target.
  *
  * @remarks
@@ -327,16 +327,21 @@ describe('CLR method suppression', () => {
   });
 });
 
-describe('three-part self-reference in the current database', () => {
+describe('qualified names matching a local object', () => {
   it.each([
-    ['procedure calling itself recursively', 'procedure', 'CREATE PROCEDURE [dbo].[pSelf] AS EXEC MyDb.dbo.pSelf', '[dbo].[pSelf]'],
-    ['view reading itself by three-part name', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM MyDb.dbo.vSelf', '[dbo].[vSelf]'],
-    ['view reading itself by four-part name', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM Srv.MyDb.dbo.vSelf', '[dbo].[vSelf]'],
-  ] as const)('creates no self-loop edge for a %s', (_label, type, bodyScript, fullName) => {
+    ['procedure calling itself recursively', 'procedure', 'CREATE PROCEDURE [dbo].[pSelf] AS EXEC MyDb.dbo.pSelf', '[dbo].[pSelf]', null],
+    ['view reading itself by three-part name', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM MyDb.dbo.vSelf', '[dbo].[vSelf]', null],
+    ['view reading its remote namesake', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM Srv.MyDb.dbo.vSelf', '[dbo].[vSelf]', '[Srv].[MyDb].[dbo].[vSelf]'],
+  ] as const)('creates no self-loop edge for a %s', (_label, type, bodyScript, fullName, remote) => {
     for (const caseSensitive of [false, true]) {
-      const model = buildModel([{ fullName, type, bodyScript } as BuildObject], [], undefined, 'MyDb', false, undefined, caseSensitive);
-      expect(model.edges.filter(edge => edge.source === edge.target)).toEqual([]);
-      expect(model.nodes.filter(node => node.externalType === 'db')).toEqual([]);
+      const objects = [{ fullName, type, bodyScript } as BuildObject];
+      const disabled = buildModel(objects, [], undefined, 'MyDb', false, undefined, caseSensitive);
+      expect(disabled.edges).toEqual([]);
+      expect(disabled.nodes.filter(node => node.externalType === 'db')).toEqual([]);
+      const enabled = buildModel(objects, [], undefined, 'MyDb', true, undefined, caseSensitive);
+      expect(enabled.edges.map(e => [e.source, e.target])).toEqual(remote ? [
+        caseSensitive ? [remote, fullName] : [remote.toLowerCase(), fullName.toLowerCase()],
+      ] : []);
     }
   });
 

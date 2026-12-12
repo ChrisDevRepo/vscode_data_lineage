@@ -299,7 +299,7 @@ interface GroupedDeps {
   unresolvableDepsForNode: Map<string, string[]>;
   /** Pairs where the neighbor depends on an in-scope node. */
   inboundNeighborPairs: Array<{ source: string; target: string }>;
-  /** Dependencies that appear to target another database (3-part names). */
+  /** Database- or server-qualified dependencies. */
   crossDbMetaDeps: Map<string, string[]>;
 }
 
@@ -724,8 +724,8 @@ function lastUrlSegment(url: string, maxLen = 40): string {
  * must honor `dataLineageViz.maxNodes` checks the assembled model afterward with
  * {@link checkObjectLimit} in `modelFilters.ts`.
  *
- * @param crossDbRegexRefs - 3-part references found by regex.
- * @param crossDbMetaDeps - 3-part references found in model metadata.
+ * @param crossDbRegexRefs - Database- or server-qualified references found by regex.
+ * @param crossDbMetaDeps - Database- or server-qualified references found in model metadata.
  * @param mutationsByNode - Parsed mutations per procedure, deciding the edge direction.
  * @param externalRefsEnabled - When false, only references to the current database become local
  *   edges.
@@ -768,84 +768,44 @@ function createVirtualNodes(
     }
   }
 
-  const isLocalRef = (db: string, localId: string): boolean =>
-    isCurrentDatabase(db, currentDatabase) || (!currentDatabase && nodeIds.has(normalizeName(localId, identifierCaseSensitive)));
-
-  const addLocalEdge = (sourceId: string, localId: string, isWrite: boolean): void => {
-    const resolved = normalizeName(localId, identifierCaseSensitive);
-    if (!nodeIds.has(resolved) || resolved === sourceId) return;
-    if (isWrite) addEdge(edges, edgeKeys, sourceId, resolved, 'body');
-    else addEdge(edges, edgeKeys, resolved, sourceId, 'body');
-  };
-
-  const ensureCrossDbNode = (db: string, schema: string, object: string, crossDbId: string): void => {
-    if (nodeIds.has(crossDbId)) return;
-    nodeIds.add(crossDbId);
-    nodes.push({
-      id: crossDbId, schema: '', name: `${schema}.${object}`,
-      fullName: crossDbId, type: 'external', externalType: 'db',
-      externalDatabase: db,
-    });
-  };
-
-  for (const [nodeId, { sources, targets }] of crossDbRegexRefs) {
-    for (const ref of sources) {
-      const parts = splitSqlName(ref).map(stripBrackets);
-      if (parts.length !== 3) continue;
-      const [db, schema, object] = parts;
-      const localId = `${quoteIdentifier(schema)}.${quoteIdentifier(object)}`;
-      const crossDbId = normalizeName([db, schema, object].map(quoteIdentifier).join('.'), identifierCaseSensitive);
-      if (isLocalRef(db, localId)) {
-        addLocalEdge(nodeId, localId, false);
-        continue;
+  const link = (sourceId: string, ref: string, direction: 'read' | 'write' | 'metadata'): void => {
+    const parts = splitSqlName(ref).map(stripBrackets);
+    if (parts.length !== 3 && parts.length !== 4) return;
+    const [schema, object] = parts.slice(-2);
+    if (CLR_TYPE_METHODS.has(object.toLowerCase())) return;
+    const current = parts.length === 3 && isCurrentDatabase(parts[0], currentDatabase);
+    const localId = normalizeName(`${quoteIdentifier(schema)}.${quoteIdentifier(object)}`, identifierCaseSensitive);
+    const local = current || (parts.length === 3 && !currentDatabase && nodeIds.has(localId));
+    const targetId = local ? localId : normalizeName(ref, identifierCaseSensitive);
+    if (local) {
+      if (!nodeIds.has(targetId) || targetId === sourceId) return;
+    } else {
+      if (!externalRefsEnabled) return;
+      if (!nodeIds.has(targetId)) {
+        nodeIds.add(targetId);
+        nodes.push({
+          id: targetId, schema: '', name: `${schema}.${object}`,
+          fullName: targetId, type: 'external', externalType: 'db',
+          externalDatabase: parts.slice(0, -2).join('.'),
+        });
       }
-      if (!externalRefsEnabled) continue;
-      ensureCrossDbNode(db, schema, object, crossDbId);
-      addEdge(edges, edgeKeys, crossDbId, nodeId, 'body');
     }
-    const node = nodeMap.get(nodeId);
-    const canWrite = node?.type === 'procedure';
-    if (canWrite) {
-      for (const ref of targets) {
-        const parts = splitSqlName(ref).map(stripBrackets);
-        if (parts.length !== 3) continue;
-        const [db, schema, object] = parts;
-        const localId = `${quoteIdentifier(schema)}.${quoteIdentifier(object)}`;
-        const crossDbId = normalizeName([db, schema, object].map(quoteIdentifier).join('.'), identifierCaseSensitive);
-        if (isLocalRef(db, localId)) {
-          addLocalEdge(nodeId, localId, true);
-          continue;
-        }
-        if (!externalRefsEnabled) continue;
-        ensureCrossDbNode(db, schema, object, crossDbId);
-        addEdge(edges, edgeKeys, nodeId, crossDbId, 'body');
-      }
+    const write = direction === 'write' || (direction === 'metadata' && nodeMap.get(sourceId)?.type === 'procedure'
+      && classifyMutation(mutationsByNode.get(sourceId) ?? [], current ? [schema, object] : parts,
+        currentDatabase, identifierCaseSensitive) !== 'read');
+    if (write) addEdge(edges, edgeKeys, sourceId, targetId, 'body');
+    else addEdge(edges, edgeKeys, targetId, sourceId, 'body');
+  };
+
+  for (const [sourceId, { sources, targets }] of crossDbRegexRefs) {
+    for (const ref of sources) link(sourceId, ref, 'read');
+    if (nodeMap.get(sourceId)?.type === 'procedure') {
+      for (const ref of targets) link(sourceId, ref, 'write');
     }
   }
-
-  const metaDepsNodeMap = new Map(nodes.map(n => [n.id, n]));
-  for (const [sourceId, rawTargets] of crossDbMetaDeps) {
-    const sourceNode = metaDepsNodeMap.get(sourceId);
+  for (const [sourceId, refs] of crossDbMetaDeps) {
     // Without a procedure body the catalog cannot tell a read from a write.
-    if (sourceNode?.definitionUnreadable) continue;
-    for (const rawTarget of rawTargets) {
-      const parts = splitSqlName(rawTarget).map(p => stripBrackets(p));
-      if (parts.length < 3) continue;
-      const pertinentParts = parts.length >= 4 ? parts.slice(-3) : parts;
-      const [db, schema, object] = pertinentParts;
-      if (CLR_TYPE_METHODS.has(object.toLowerCase())) continue;
-      const localId = `${quoteIdentifier(schema)}.${quoteIdentifier(object)}`;
-      const crossDbId = normalizeName([db, schema, object].map(quoteIdentifier).join('.'), identifierCaseSensitive);
-      const isWrite = sourceNode?.type === 'procedure'
-        && classifyMutation(mutationsByNode.get(sourceId) ?? [], isCurrentDatabase(db, currentDatabase) ? [schema, object] : parts, currentDatabase, identifierCaseSensitive) !== 'read';
-      if (isLocalRef(db, localId)) {
-        addLocalEdge(sourceId, localId, isWrite);
-        continue;
-      }
-      if (!externalRefsEnabled) continue;
-      ensureCrossDbNode(db, schema, object, crossDbId);
-      if (isWrite) addEdge(edges, edgeKeys, sourceId, crossDbId, 'body');
-      else         addEdge(edges, edgeKeys, crossDbId, sourceId, 'body');
-    }
+    if (nodeMap.get(sourceId)?.definitionUnreadable) continue;
+    for (const ref of refs) link(sourceId, ref, 'metadata');
   }
 }

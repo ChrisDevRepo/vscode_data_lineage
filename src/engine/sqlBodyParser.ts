@@ -39,9 +39,9 @@ interface ParsedDependencies {
   mutations: Array<{ parts: string[]; kind: 'write' | 'delete' }>;
   /** Schema-qualified names of procedures executed (e.g. `[dbo].[Proc]`), from EXEC/EXECUTE. */
   execCalls: string[];
-  /** Full 3-part names of cross-database sources (`db.schema.object`), apart from local reads. */
+  /** Database- or server-qualified sources, apart from local reads. */
   crossDbSources: string[];
-  /** Full 3-part names of cross-database targets (`db.schema.object`), for cross-DB lineage. */
+  /** Database- or server-qualified targets. */
   crossDbTargets: string[];
   /** Labels of {@link PARTIAL_SUPPORT} constructs in the body. */
   unsupported: string[];
@@ -927,16 +927,15 @@ function normalizeCaptured(raw: string, identifierCaseSensitive: boolean): strin
   return schemaKey(`${quoteIdentifier(schema)}.${quoteIdentifier(obj)}`, identifierCaseSensitive);
 }
 
-/** Normalizes a 3+ part name to `db.schema.object`, dropping CLR/XML calls; `null` if invalid. */
+/** Normalizes database- or server-qualified references, excluding CLR/XML calls. */
 function normalizeCrossDb(raw: string, identifierCaseSensitive: boolean): string | null {
   const parts = splitSqlName(raw).map(p => unmaskIdentifier(stripBrackets(p)));
   const first = parts[0] ?? '';
   if (first.startsWith('@') || first.startsWith('#') || isTempObject(parts)) return null;
-  if (parts.length < 3) return null;
-  const pertinent = parts.length >= 4 ? parts.slice(-3) : parts;
-  const object = pertinent[pertinent.length - 1];
+  if (parts.length < 3 || parts.length > 4) return null;
+  const object = parts[parts.length - 1];
   if (CLR_TYPE_METHODS.has(object.toLowerCase())) return null;
-  return pertinent.map(p => {
+  return parts.map(p => {
     const name = schemaKey(p, identifierCaseSensitive);
     return /[.\[\]"]/.test(name) ? quoteIdentifier(name) : name;
   }).join('.');

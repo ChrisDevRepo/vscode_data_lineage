@@ -52,9 +52,9 @@ export function normalizeColName(name: string, identifierCaseSensitive = false):
 }
 
 /**
- * Splits a qualified SQL name into parts (Database, Schema, Object). Dots inside bracketed `[]` or
- * quoted `""` identifiers are not separators, and a doubled `]` (T-SQL's escape) does not close the
- * name.
+ * Splits a qualified SQL name, retaining the omitted database in `server..schema.object`.
+ * Dots inside bracketed or quoted identifiers are not separators. A doubled `]` does not close
+ * the name.
  *
  * @example
  * ```typescript
@@ -79,12 +79,12 @@ export function splitSqlName(name: string): string[] {
       inQuote = !inQuote; current += ch;
     }
     else if (ch === '.' && !inBracket && !inQuote) {
-      if (current) { parts.push(current); current = ''; }
+      if (current || parts.length) { parts.push(current); current = ''; }
     }
     else { current += ch; }
   }
   if (current) parts.push(current);
-  return parts;
+  return parts.length === 4 || !name.includes('..') ? parts : parts.filter(Boolean);
 }
 
 /** Escapes special characters in a string for safe interpolation into HTML. */

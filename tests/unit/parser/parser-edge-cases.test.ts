@@ -575,9 +575,9 @@ describe('cross-database references', () => {
       crossDbTargets: ['mydb.staging.orders'], noTargets: ['orders'],
     },
     {
-      name: 'a four-part linked-server name drops the server and keeps the last three parts',
+      name: 'a four-part linked-server name keeps the server',
       sql: 'SELECT * FROM [Server].[DB].[dbo].[Orders]',
-      crossDbSources: ['db.dbo.orders'], noSources: ['orders'],
+      crossDbSources: ['server.db.dbo.orders'], noSources: ['orders'],
     },
     {
       name: 'two cross-database joins are both captured',
@@ -591,21 +591,21 @@ describe('cross-database references', () => {
       crossDbSources: ['salesdb.dbo.factsales', 'productdb.catalog.dimproduct'],
     },
     {
-      name: 'a four-part linked-server reference in a procedure strips the server name',
+      name: 'a four-part linked-server reference in a procedure keeps the server name',
       sql: `
         CREATE PROCEDURE [dbo].[spRemoteLoad] AS
         SELECT * FROM LinkedSrv.RemoteDB.dbo.Customers
       `,
-      crossDbSources: ['remotedb.dbo.customers'],
+      crossDbSources: ['linkedsrv.remotedb.dbo.customers'],
     },
   ]);
 
-  it('does not leave the linked-server name anywhere in the cross-database sources', () => {
+  it('does not invent a separate three-part source for a linked server', () => {
     const result = parseSqlBody(`
       CREATE PROCEDURE [dbo].[spRemoteLoad] AS
       SELECT * FROM LinkedSrv.RemoteDB.dbo.Customers
     `);
-    expect(mentions(result.crossDbSources, 'linkedsrv')).toBe(false);
+    expect(result.crossDbSources).toEqual(['linkedsrv.remotedb.dbo.customers']);
   });
 });
 

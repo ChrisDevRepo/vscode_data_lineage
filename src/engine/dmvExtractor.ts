@@ -315,11 +315,8 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
       cellValue(row, depColIdx, 'referencing_name'), referencingColumn,
     ));
     if (!column) continue;
-    const server = cellValue(row, depColIdx, 'referenced_server');
-    const database = cellValue(row, depColIdx, 'referenced_database');
     const referencedColumn = cellValue(row, depColIdx, 'referenced_column');
-    const externalParts = server ? [quoteIdentifier(server), database ? quoteIdentifier(database) : '']
-      : database ? [quoteIdentifier(database)] : [];
+    const externalParts = dependencyPrefix(row, depColIdx);
     const referenceParts = [...externalParts, ...[referencedSchema, referencedName, ...(referencedColumn ? [referencedColumn] : [])].map(quoteIdentifier)];
     const sourceElementType = externalParts.length === 0 ? cellValue(row, depColIdx, 'referenced_type') : '';
     (column.expressionDependencies ??= []).push({
@@ -371,6 +368,13 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
   return objects;
 }
 
+function dependencyPrefix(row: DbCellValue[], index: Map<string, number>): string[] {
+  const server = cellValue(row, index, 'referenced_server');
+  const database = cellValue(row, index, 'referenced_database');
+  if (server) return [quoteIdentifier(server), database ? quoteIdentifier(database) : ''];
+  return database ? [quoteIdentifier(database)] : [];
+}
+
 /** Extracts directional dependencies between objects based on sys.sql_expression_dependencies. */
 function extractDependencies(results: DmvResults): ExtractedDependency[] {
   const depColIdx = buildColumnIndex(results.dependencies);
@@ -381,13 +385,8 @@ function extractDependencies(results: DmvResults): ExtractedDependency[] {
     const refName = cellValue(row, depColIdx, 'referencing_name');
     const depSchema = cellValue(row, depColIdx, 'referenced_schema');
     const depName = cellValue(row, depColIdx, 'referenced_name');
-    const depDatabase = cellValue(row, depColIdx, 'referenced_database');
-
     if (!depSchema) continue;
-
-    const targetName = depDatabase
-      ? `${quoteIdentifier(depDatabase)}.${quoteIdentifier(depSchema)}.${quoteIdentifier(depName)}`
-      : `${quoteIdentifier(depSchema)}.${quoteIdentifier(depName)}`;
+    const targetName = [...dependencyPrefix(row, depColIdx), quoteIdentifier(depSchema), quoteIdentifier(depName)].join('.');
 
     deps.push({
       sourceName: `${quoteIdentifier(refSchema)}.${quoteIdentifier(refName)}`,
