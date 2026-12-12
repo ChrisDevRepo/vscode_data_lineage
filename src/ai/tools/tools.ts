@@ -334,7 +334,7 @@ export function searchObjects(
         ? [...new Set(crossHits.map(n => n.schema))]
         : [];
       const schemaHint = foundSchemas.length > 0
-        ? ` "${effectiveQuery}" exists in [${foundSchemas.join(', ')}] — retry without schema filter${offeredTools.has('lineage_search_ddl') ? ' or use search_ddl' : ''}.`
+        ? ` Matches in [${foundSchemas.join(', ')}] without the schema filter.${offeredTools.has('lineage_search_ddl') ? ' For DDL, use search_ddl.' : ''}`
         : '';
       return {
         ...base,
