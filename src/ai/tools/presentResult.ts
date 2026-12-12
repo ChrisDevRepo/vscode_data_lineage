@@ -73,7 +73,7 @@ const PRESENT_REAL_ID_ROUTE = `A real id outside the result graph can be brought
  * Unknown-node-id repair hint: the actions every calling stage accepts. The `add_node_ids` route
  * rides on {@link PRESENT_REAL_ID_ROUTE}.
  */
-const PRESENT_NODE_ID_HINT = 'Use the accepted canonical ids with their exact catalog casing. Remove the named ids from node_ids, or state the fact in sections[].text.';
+const PRESENT_NODE_ID_HINT = 'Use the accepted canonical ids with their exact catalog casing. Remove the flagged ids. State any unlinked fact in /sections/*/text.';
 
 /** At most this many accepted ids are served in one list; the count of the rest follows it. */
 const PRESENT_ACCEPTED_ID_CAP = 20;
