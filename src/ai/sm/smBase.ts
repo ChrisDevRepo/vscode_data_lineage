@@ -3126,7 +3126,7 @@ export class NavigationEngine {
       const needsReAnchor = continues && neighbor && SCRIPT_TYPES.has(neighbor.type);
       // A table origin forwards the user's question. A relevance check is only for a table passed
       // through later, or for a delete-only writer reached through one.
-      const forwardsReAnchor = needsReAnchor && !atOrigin;
+      const forwardsReAnchor = needsReAnchor && !atOrigin && !this.bbDeleteOnlyPassthrough(nid, targetId);
       const reAnchor = deleteOnly && !startTable
         ? buildDeleteOnlyRelevanceCheck(targetId, nid, carried ?? [])
         : forwardsReAnchor
@@ -3144,6 +3144,12 @@ export class NavigationEngine {
         forwardedWithoutQuestion: forwardsReAnchor && !question.trim() ? true : undefined,
       });
     }
+  }
+
+  /** A BB writer needs one relevance check per table, even with multiple questions. */
+  public bbDeleteOnlyPassthrough(writerId: string, tableId: string): boolean {
+    return !this.tracer && this.nodeMap.get(tableId)?.type === 'table' && this.isDeleteOnlyWrite(writerId, tableId)
+      && this.objectRouteDirection(tableId) !== 'downstream';
   }
 
   /**

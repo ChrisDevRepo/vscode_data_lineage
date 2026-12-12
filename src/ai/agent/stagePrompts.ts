@@ -22,7 +22,7 @@ import {
   buildOriginalQuestionBlock,
   buildRecentRejectionsBlock,
 } from '../prompting/prompts';
-import { buildSmProtocol, selfPruneTaskQuestion } from '../prompting/smPrompts';
+import { buildDeleteOnlyRelevanceCheck, buildSmProtocol, selfPruneTaskQuestion } from '../prompting/smPrompts';
 import { resolveDiscoveryPrompt, resolveStagePrompt, type StagePromptResult, type StageRenderScope } from '../prompting/templateRenderer';
 import { escapeDelimitedJson } from '../support/text';
 import { faultLineAppliesToSchema } from '../support/toolErrorEnvelope';
@@ -216,12 +216,22 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
     engine.heldFailed ?? null,
   );
   const tasks = engine.getCurrentTasks();
+  const canPrune = engine.canPruneCurrent;
+  const questions = canPrune ? tasks.map(task => ({ ...task, question: selfPruneTaskQuestion(task) })) : [...tasks];
+  if (!isCtMode) {
+    const carriers = new Map(tasks.map(task => [task.passthroughFromNodeId, task]));
+    for (const [id, task] of carriers) {
+      if (id && engine.bbDeleteOnlyPassthrough(focusId, id)) {
+        questions.push({ ...task, question: buildDeleteOnlyRelevanceCheck(id, focusId, []) });
+      }
+    }
+  }
   const currentTask = buildCurrentTaskBlock(
-    engine.canPruneCurrent ? tasks.map(task => ({ ...task, question: selfPruneTaskQuestion(task) })) : tasks,
+    questions,
     isCtMode ? engine.columnAspect?.active_columns : undefined,
     engine.pendingLineageQuestions,
     Boolean(engine.hopSubmitColumns?.outCols),
-    engine.canPruneCurrent
+    canPrune
       ? 'First decide whether this object\'s SQL is part of the lineage the question asks for (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.'
       : '',
   );
