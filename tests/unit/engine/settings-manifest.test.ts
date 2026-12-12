@@ -6,7 +6,7 @@ import { readFileSync } from 'fs';
 import { describe, it, expect } from 'vitest';
 import { rootPath } from '../helpers/testUtils';
 import { DEFAULT_CONFIG } from '../../../src/engine/types';
-import { settingGroups, settingsFromValues } from '../../../src/configCore';
+import { automaticContinuation, settingGroups, settingsFromValues } from '../../../src/configCore';
 
 type Setting = { default?: unknown; order?: number; markdownDescription?: string };
 
@@ -62,7 +62,6 @@ function manifestSettings(): Record<string, Setting> {
 describe('VS Code settings manifest consistency', () => {
   it('package.json defaults match every shared runtime default', () => {
     const settings = manifestSettings();
-
     for (const [key, expected] of Object.entries(runtimeDefaults)) {
       expect(settings[key]?.default, `${key} default matches runtime`).toEqual(expected);
     }
@@ -75,6 +74,7 @@ describe('VS Code settings manifest consistency', () => {
     const [group] = settingGroups(keys);
     expect(group.settings.slice(0, 2).map(d => d.key)).toEqual(['ai.enabled', 'ai.provider']);
     expect(settingsFromValues({}, keys).get('ai.enabled')).toBe(true);
+    expect(automaticContinuation(settingsFromValues({ 'ai.automaticContinuationInterval': 150 }, keys))).toBeUndefined();
     expect(ordered.slice(0, 2)).toEqual(['dataLineageViz.ai.enabled', 'dataLineageViz.ai.provider']);
     expect(ai.map(([, setting]) => setting.order).sort((a, b) => a! - b!)).toEqual(ai.map((_, index) => index + 1));
     for (const [key, setting] of ai) expect(setting.markdownDescription, `${key} says when it applies`).toMatch(/^Applies /);

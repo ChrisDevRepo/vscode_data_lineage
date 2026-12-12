@@ -113,6 +113,8 @@ export function parseParseRulesYaml(text: string): RawParseRulesYaml {
 interface SettingDeclaration {
   key: string;
   label: string;
+  section?: string;
+  advanced?: boolean;
   type: 'integer' | 'boolean' | 'string';
   default: number | boolean | string;
   enum?: readonly string[];
@@ -134,6 +136,13 @@ const groups = contributes.configuration.map(({ title, properties }) => ({
     return [{ ...declaration, key, label } as SettingDeclaration];
   }).sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity)),
 }));
+// Only hosts with segmented turns offer this control. Local turns have no time limit.
+const continuationInterval = 'ai.automaticContinuationInterval';
+groups.find(group => group.settings.some(setting => setting.key === 'ai.enabled'))!.settings.push({
+  key: continuationInterval, section: 'Analysis', advanced: true,
+  label: 'Automatic continuation interval', type: 'integer', minimum: 0, default: 0,
+  markdownDescription: 'Seconds before continuing the same analysis at the next safe boundary. Set to 0 for no limit.',
+});
 const declarations = new Map(groups.flatMap(group => group.settings.map(d => [d.key, d] as const)));
 
 /** Supported scalar controls in manifest order. Keys omit the dataLineageViz prefix. */
@@ -145,7 +154,7 @@ export function settingGroups(supportedKeys: ReadonlySet<string>) {
 }
 
 /**
- * Holds a numeric `dataLineageViz.*` setting to its manifest declaration: rounded for `integer`,
+ * Holds a numeric `dataLineageViz.*` setting to its declaration: rounded for `integer`,
  * then clamped to `minimum`/`maximum`. VS Code only flags a fractional or out-of-range value in the
  * Settings UI and still returns it from `get`, so it is enforced where settings are read.
  *
@@ -161,7 +170,7 @@ export function clampDeclaredNumericSetting(key: string, value: number | undefin
   return Math.min(maximum, Math.max(minimum, whole));
 }
 
-/** The manifest `default` of a numeric `dataLineageViz.*` setting; throws for an undeclared key. */
+/** The declared numeric default. Throws for an undeclared key. */
 export function declaredNumericDefault(key: string): number {
   const value = declarations.get(key)?.default;
   if (typeof value !== 'number') throw new Error(`dataLineageViz.${key} declares no numeric default.`);
@@ -183,7 +192,7 @@ export interface SettingReader {
  * through.
  *
  * @param key - Setting key without the prefix, e.g. `tableStatistics.sampleSize`.
- * @param fallback - Used when unset or not a finite number; defaults to the manifest default.
+ * @param fallback - Used when unset or not a finite number. Defaults to the declared value.
  */
 export function readDeclaredNumericSetting(
   cfg: SettingReader,
@@ -196,6 +205,18 @@ export function readDeclaredNumericSetting(
 function numericValue(key: string, value: unknown) {
   return typeof value === 'number' && Number.isFinite(value)
     ? clampDeclaredNumericSetting(key, value) : undefined;
+}
+
+/**
+ * Create the segment's shouldPause callback once per invocation. Hosts can seed their interval
+ * before applying saved values and pass the invocation's performance.now() start to include setup.
+ * Zero disables the policy. A running model call can outlast the interval.
+ */
+export function automaticContinuation(settings: SettingReader, invocationStartedAt?: number): (() => boolean) | undefined {
+  const seconds = readDeclaredNumericSetting(settings, continuationInterval);
+  if (!seconds) return undefined;
+  const start = invocationStartedAt ?? performance.now();
+  return () => performance.now() - start >= seconds * 1000;
 }
 
 /** The `dataLineageViz.ai.*` numeric settings sizing one AI turn, each held to its declaration. */

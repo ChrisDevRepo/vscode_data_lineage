@@ -3557,7 +3557,7 @@ export class NavigationEngine {
   /** Saves the dispatch counters only for resumption, keeping ordinary run records unchanged. */
   public toCheckpoint(): SmState {
     const snapshot = this.toJSON();
-    if (this._status !== 'awaiting_findings' || !this.hopStart || snapshot.engineInternals.heldFinding) {
+    if ((this._status !== 'awaiting_findings' && this._status !== 'complete') || !this.hopStart || snapshot.engineInternals.heldFinding) {
       throw new InvalidEngineCheckpointError(['status']);
     }
     snapshot.engineInternals.progress = {
@@ -3569,7 +3569,7 @@ export class NavigationEngine {
   }
 
   /**
-   * Restores a dispatched focus into a fresh engine. The caller must authorize the same model,
+   * Restores a dispatched focus or a finished walk. The caller must authorize the same model,
    * filter and scope before supplying a trusted checkpoint, then bind the session classification.
    */
   public restoreCheckpoint(input: unknown): void {
@@ -3577,13 +3577,20 @@ export class NavigationEngine {
     if (!parsed.success) throw new InvalidEngineCheckpointError(['snapshot']);
     const state = parsed.data;
     const saved = state.engineInternals;
-    if (this._status !== 'created' || state.status !== 'awaiting_findings' || !state.hopCount
+    const finished = state.status === 'complete';
+    // A final self-prune clears the live focus. Its committed disposition identifies that hop.
+    const selfPruned = finished && saved.lastHopVerdict === 'prune';
+    const focus = selfPruned
+      ? state.nodeStates.find(node => node.reason === 'submitted_prune' && node.atHop === state.hopCount)?.nodeId
+      : state.currentFocusNodeId;
+    if (this._status !== 'created' || (!finished && state.status !== 'awaiting_findings') || !state.hopCount
       || state.identifierCaseSensitive !== this.identifierCaseSensitive
       || saved.continuationVersion !== 1 || !saved.progress || !saved.depthLimits
       || !saved.pruneBallots || saved.heldFinding !== null || !saved.initSnapshot
       || saved.initSnapshot.origin !== saved.originNodeId
       || (saved.initSnapshot.analysisMode === 'ct') !== !!state.columnAspect
-      || !state.currentFocusNodeId || !state.visited.includes(state.currentFocusNodeId)
+      || !focus || !state.visited.includes(focus)
+      || (selfPruned && (state.currentFocusNodeId !== null || !state.removedSet.includes(focus)))
       || state.scopeNodeIds.some(id => !this.nodeMap.has(id))) {
       throw new InvalidEngineCheckpointError(['engineInternals']);
     }
@@ -3598,8 +3605,9 @@ export class NavigationEngine {
     }
     const scope = new Set(state.scopeNodeIds);
     if (state.scopeSize !== scope.size || state.agendaSize !== state.agenda.length
-      || !scope.has(state.currentFocusNodeId) || !saved.currentFocusTaskIds.length
-      || saved.currentFocusTaskIds.some(id => ledger.getTask(id)?.status !== 'active')
+      || !scope.has(focus) || !saved.currentFocusTaskIds.length
+      || (finished && state.agendaSize !== 0)
+      || saved.currentFocusTaskIds.some(id => ledger.getTask(id)?.status !== (finished ? 'resolved' : 'active'))
       || new Set(state.agenda.map(entry => entry.nodeId)).size !== state.agendaSize
       || state.agenda.some(entry => !scope.has(entry.nodeId)
         || entry.taskIds.some(id => !ledger.getTask(id)))) {

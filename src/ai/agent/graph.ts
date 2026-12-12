@@ -955,7 +955,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
 
   const advanceToSynthesis = (sess: AiSession, engine: NavigationEngine): AgentStateUpdate => {
     if (!sess.resultGraph) sess.storeSmResult(engine.getResult());
-    return { phase: 'synthesis' };
+    return deps.segment ? { phase: 'synthesis', handoff: null } : { phase: 'synthesis' };
   };
 
   const activeCoordinatorNode = (state: AgentStateType): AgentStateUpdate => {
@@ -1112,7 +1112,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     return {
       messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), anchor],
       activeHopCount: state.activeHopCount + 1,
-      handoff: engine.status === 'awaiting_findings' && deps.segment?.shouldPause?.(state.activeHopCount + 1)
+      handoff: deps.segment?.shouldPause && (engine.status === 'awaiting_findings' || engine.status === 'complete')
+        && deps.segment.shouldPause(state.activeHopCount + 1)
         ? sess.turnCheckpoint(deps.segment.binding) : null,
       toolAttempt: null,
       phase: 'active_coordinator',
