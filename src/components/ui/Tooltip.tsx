@@ -59,7 +59,8 @@ export const Tooltip = memo(function Tooltip({
 
   const hover = useHover(context, { delay: { open: delay, close: 0 }, move: false });
   const focus = useFocus(context);
-  const dismiss = useDismiss(context);
+  // The focused control's menu or dialog owns Escape even when its tooltip is visible.
+  const dismiss = useDismiss(context, { bubbles: { escapeKey: true } });
 
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss]);
 
