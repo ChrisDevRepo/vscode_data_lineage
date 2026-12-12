@@ -35,6 +35,8 @@ export interface AgentFailureDetail {
 export interface TurnSegment extends NonNullable<AgentGraphDeps['segment']> {
   /** Unique server turn. Bind viewer, source revision and scope before accessing storage. */
   readonly threadId: string;
+  /** Fires after admission or a successful claim, before restoration and model work. */
+  readonly onAccepted?: () => void;
   readonly resume?: {
     readonly checkpointId: string;
     readonly decision?: GateDecision;
@@ -145,9 +147,7 @@ export class AgentRuntime {
       || (handoff.kind === 'gate') !== (resume.decision !== undefined)) throw new Error('Stale turn checkpoint.');
     const decision = resume.decision === undefined ? true : GateDecisionSchema.parse(resume.decision);
     if (this.signal?.aborted || !await resume.claim()) throw new Error('Turn no longer authorized.');
-    const session = this.getSession();
-    session.restoreTurn(handoff, () => createNavigationEngine(session, this.logger));
-    return new Command({ resume: decision });
+    return { handoff, decision };
   }
 
   /** Runs one prompt, retaining approval callbacks only for the in-process host. */
@@ -160,10 +160,12 @@ export class AgentRuntime {
       ...(this.segment ? { durability: 'sync' as const } : {}),
     };
     const resume = this.segment && await this.prepareSegment(config, this.segment);
-    if (!resume) session.currentRoundId += 1;
-    session.currentTurnPrompt = executionTrigger === 'run_trace' || prompt.startsWith(PREVIEW_REQUEST_MARKER) ? null : prompt;
     try {
-      let input: AgentStateUpdate | Command = resume ?? (this.priorMessages.length > 0
+      this.segment?.onAccepted?.();
+      if (resume) session.restoreTurn(resume.handoff, () => createNavigationEngine(session, this.logger));
+      else session.currentRoundId += 1;
+      session.currentTurnPrompt = executionTrigger === 'run_trace' || prompt.startsWith(PREVIEW_REQUEST_MARKER) ? null : prompt;
+      let input: AgentStateUpdate | Command = resume ? new Command({ resume: resume.decision }) : (this.priorMessages.length > 0
         ? { prompt, executionTrigger, messages: [...this.priorMessages, modelUserMessage(prompt)] }
         : { prompt, executionTrigger });
 

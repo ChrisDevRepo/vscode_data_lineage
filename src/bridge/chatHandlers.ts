@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { ModelPickStore } from './modelPickStore';
-import { CHAT_MODEL_GROUPS, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
+import { CHAT_MODEL_GROUPS, ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
@@ -17,7 +17,7 @@ import {
   effortLevels, isChatGptSignIn, isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
-import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
+import type { LineageRuntime, LineageRuntimeRunInput, SegmentResult, TurnSegment } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink, type ChatDiagnostics } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
@@ -100,7 +100,7 @@ export interface LiveModel {
 
 /** What the controller needs from the host. */
 export interface ChatHostDeps {
-  readonly runtime: Pick<LineageRuntime, 'run' | 'resumeGate'>;
+  readonly runtime: Pick<LineageRuntime, 'run' | 'resumeGate'> & Partial<Pick<LineageRuntime, 'runSegment'>>;
   readonly getSession: () => AiSession;
   /** Defaults to true. Disable offers and shortcuts when session state cannot persist. */
   readonly sessionFollowups?: boolean;
@@ -135,6 +135,8 @@ export interface ChatHostDeps {
   ) => Promise<ModelPort>;
 }
 
+type ChatRequest = Omit<LineageRuntimeRunInput['request'], 'id'>;
+
 interface TurnOwner {
   revision?: number;
   ownsSession(): boolean;
@@ -156,8 +158,8 @@ interface ActiveTurn {
 /** Runs chat turns for the attached view. */
 export class ChatController {
   private view: ChatView | undefined;
-  /** Whether the view has sent `chat.ready`; a prompt from a view that has not is rejected. */
-  private ready = false;
+  /** A host segment owns one invocation. Only Stop may arrive from its attached view. */
+  private ready: boolean | 'segment' = false;
   private turn: ActiveTurn | undefined;
   private held?: TurnOwner;
   /** A catalog refresh can change the displayed default but cannot retarget an ID-less request. */
@@ -199,12 +201,31 @@ export class ChatController {
 
   /** Re-sends the composer state after `ai.models` changed. */
   public refresh(): void {
-    this.post(this.stateMsg());
+    if (this.ready !== 'segment') this.post(this.stateMsg());
+  }
+
+  /**
+   * Run one host-authorized invocation on a fresh controller with an attached view.
+   * Reuse the original session id, model pick, message and server thread id. Map the
+   * displayed gate id to the protected checkpoint and invalidate it on Stop.
+   * A pause leaves the composer busy. Rejected handoffs throw without ending the turn.
+   */
+  public async runSegment(
+    message: Extract<ChatToExtensionMsg, { type: 'chat.send' }>,
+    segment: TurnSegment,
+  ): Promise<SegmentResult> {
+    if (!this.view || this.ready || this.turn || !this.deps.runtime.runSegment) {
+      throw new Error('Expected a fresh chat view and a runtime supporting segments.');
+    }
+    if (isClearCommand(message.text)) throw new Error('Start a new chat outside a turn.');
+    this.ready = 'segment';
+    return this.runTurn({ prompt: message.text }, message.modelId, undefined, segment);
   }
 
   /** Handles one validated frame from the view. */
   public async receive(msg: ChatToExtensionMsg): Promise<void> {
     const { logger } = this.deps;
+    if (this.ready === 'segment' && msg.type !== 'chat.cancel') return;
     switch (msg.type) {
       case 'chat.ready': {
         const view = this.view;
@@ -346,9 +367,13 @@ export class ChatController {
     this.post(this.stateMsg());
   }
 
-  private async runTurn(request: Omit<LineageRuntimeRunInput['request'], 'id'>, modelId?: string, acceptedFollowup?: string): Promise<void> {
+  private runTurn(request: ChatRequest, modelId?: string, acceptedFollowup?: string): Promise<void>;
+  private runTurn(request: ChatRequest, modelId: string | undefined, acceptedFollowup: undefined, segment: TurnSegment): Promise<SegmentResult>;
+  private async runTurn(
+    request: ChatRequest, modelId?: string, acceptedFollowup?: string, segment?: TurnSegment,
+  ): Promise<SegmentResult | void> {
     const { logger, getSession } = this.deps;
-    const requestId = randomUUID();
+    const requestId = segment?.threadId ?? randomUUID();
     if (this.held && !this.held.ownsCatalog()) this.retireProposal();
     const session = getSession();
     const { id, model, graph } = session;
@@ -356,6 +381,7 @@ export class ChatController {
     const ownsCatalog = () => ownsSession() && session.model === model && session.graph === graph;
     const owner = { ownsSession, ownsCatalog, revision: session.pendingExploration?.revision };
     const turnId = `${id}:${requestId}`;
+    if (segment) ChatIdSchema.parse(turnId);
     const turnLogger = logger.forTurn(turnId, requestId);
     let finish!: () => void;
     const turn: ActiveTurn = {
@@ -372,9 +398,10 @@ export class ChatController {
     const state = this.stateMsg(acceptedFollowup, choices);
     const expected = modelId ?? this.implicitModelId;
     const entry = choices.find(choice => choice.id === state.selectedModelId);
-    this.post(state);
+    if (!segment) this.post(state);
     const sink = new TurnEventSink((event) => this.onEvent(turn, event), this.deps.diagnostics);
-    const followupSession = this.sessionFollowups ? session : undefined;
+    // Session-local shortcuts cannot replace a bound prompt on a fresh invocation.
+    const followupSession = this.sessionFollowups && !segment ? session : undefined;
     let failure: unknown;
     let stop: TurnStop | undefined;
     // The message the chat shows for the failed turn, for the error line.
@@ -403,22 +430,42 @@ export class ChatController {
         budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),
       });
       if (!this.ownsTurn(turn) || turn.abort.signal.aborted) {
+        if (segment) throw new Error('Turn no longer authorized.');
         sink.result('cancelled');
-        return;
+        return { outcome: 'cancelled', modelCalls: 0 };
       }
       const prompt = followupSession ? expandShowGraphPreviewPrompt(request.prompt, followupSession) : request.prompt;
-      const result = await this.deps.runtime.run({
+      const input = {
         model: port,
         request: { id: requestId, ...request, prompt },
         sink,
         signal: turn.abort.signal,
-      });
+      };
+      // A stale caller must never reset the composer or replace an accepted turn's preview.
+      const result = segment
+        ? await this.deps.runtime.runSegment!(input, {
+          ...segment,
+          binding: segment.binding && JSON.stringify([segment.binding, id]),
+          onAccepted: () => {
+            this.post(state);
+            segment.onAccepted?.();
+          },
+        })
+        : await this.deps.runtime.run(input);
+      if (result.outcome === 'paused') {
+        if (result.gate) {
+          sink.gate({ gateId: randomUUID(), gate: result.gate.gate, summary: result.gate.detail });
+        }
+        return result;
+      }
       turnLogger.info(`chat turn terminal status=${result.outcome} modelCalls=${result.modelCalls}`);
       // The runtime ends a failed turn by its result, not by a throw; the stop it reports is the
       // failure to log.
       stop = result.outcome === 'error' ? result.failure.turnStop : undefined;
       shown = result.outcome === 'error' ? result.failure.message : undefined;
+      return result;
     } catch (error) {
+      if (segment) throw error;
       if (turn.abort.signal.aborted) {
         sink.result('cancelled');
         return;
@@ -446,7 +493,7 @@ export class ChatController {
       this.held = session.pendingExploration ? owner : undefined;
       if (!this.ready || !ownsCatalog() || turn.abort.signal.aborted) this.retireProposal();
       this.turn = undefined;
-      this.post(this.stateMsg());
+      if (!segment || sink.terminalStatus) this.post(this.stateMsg());
       turn.finish();
     }
   }

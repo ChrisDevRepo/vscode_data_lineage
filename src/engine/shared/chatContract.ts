@@ -82,7 +82,8 @@ const ChatEventMsgSchema = z.object({
   replacesAnalysis: z.boolean().optional(),
 });
 
-const ChatIdSchema = z.string().min(1).max(256);
+/** An id the chat can send back to select, approve or stop. */
+export const ChatIdSchema = z.string().min(1).max(256);
 
 /** One suggested next prompt; a host-owned action carries the identity of its current offer. */
 const ChatFollowupSchema = z.object({ label: z.string(), prompt: z.string(), offerId: ChatIdSchema.optional() });
