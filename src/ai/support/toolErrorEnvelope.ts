@@ -107,6 +107,7 @@ const PROCEDURE_OUTPUT_REPAIR = {
 } as const;
 
 const TARGET_COLUMNS_STEP = 'For CT, match the requested columns to the origin and send one name per /targetColumns entry.';
+const PRUNE_CONFLICT_STEP = 'Trace the neighbor\'s role in the focus SQL. Put only off-path neighbors in /prune_neighbors.';
 
 const EMPTY_COLUMN_FLOW = 'This hop has no eligible column output. Resend /column_flow as [].';
 
@@ -232,7 +233,10 @@ export const ISSUES = {
         hint: 'An id holds no control characters: send it exactly as served.',
         step: 'Send the id with each control character named above removed and the rest unchanged.',
       },
-      ids_or_filter: 'ids names objects with target "recall_ids" and is [] with any other target.',
+      ids_or_filter: {
+        reason: 'ids names objects with target "recall_ids" and is [] with any other target.',
+        step: 'Set /target to pruned or stale for a group, recall_ids for specific objects, or screen for the card.',
+      },
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source.',
       index_once: (_p, f) => `${f.entry} index is duplicated. Send each index once.`,
@@ -412,6 +416,7 @@ export const ISSUES = {
     ...ROUTE_FAULT,
     label: 'also named in /prune_neighbors; the same submission cannot prune and investigate it',
     correction: 'A neighbor takes one action: name it in /questions or in /prune_neighbors.',
+    step: PRUNE_CONFLICT_STEP,
     text: 'The same submission cannot prune and investigate the same neighbor.',
   },
   question_closed: {
@@ -425,6 +430,7 @@ export const ISSUES = {
     ...ROUTE_FAULT,
     label: 'also named in /column_flow; the same submission cannot map and prune it',
     correction: 'A neighbor takes one action: map it in /column_flow or prune it in /prune_neighbors.',
+    step: PRUNE_CONFLICT_STEP,
     text: 'The same submission cannot map and prune the same neighbor, and a neighbor used only indirectly is kept with its indirect columns.',
   },
   neighbor_unaddressed: {
@@ -852,7 +858,8 @@ export type ToolError = z.infer<typeof ToolErrorShape>;
 /**
  * A fact a failed check states beside its faults (feedback 2 and 3), never a sent value: the
  * values it accepts at `path` (dotted; `omitted` more not listed; `graph`: the current result
- * graph's ids), the actual columns of `object`, or that `path` holds ids no node links.
+ * graph's ids), the actual columns of `object`, or that `path` holds unlinked ids or an
+ * unclosed SQL fence.
  */
 const CheckFactShape = z.object({
   path: z.string(),
@@ -862,6 +869,7 @@ const CheckFactShape = z.object({
   object: z.string().optional(),
   columns: z.array(z.string()).optional(),
   unlinkable: z.literal(true).optional(),
+  unclosedFence: z.literal(true).optional(),
 }).strict();
 export type CheckFact = z.infer<typeof CheckFactShape>;
 
@@ -1813,14 +1821,18 @@ function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[])
  * content moves to the enclosing field that defines it, else a sent string to the prose field;
  * any other value names the fields its object takes (the fault's `types`).
  */
-function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, example: FaultExample | undefined): string | { text: string; moveTo: string[] } | undefined {
+function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, example: FaultExample | undefined, checks: readonly CheckFact[]): string | { text: string; moveTo: string[] } | undefined {
   const segments = schemaPath(fault.path);
   const node = jsonSchemaNodeAt(served, segments);
   const pointer = jsonPointer(segments);
   const row = ROWS[fault.code];
   const step = variantPart(fault.code as IssueCode, fault.variant, 'step') ?? row?.step;
   if (step) return typeof step === 'string' ? step : step(pointer);
-  if (fault.code === REJECTION_CODES.evidenceIdUnknown) return EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined);
+  // A block can need both a closing line and a valid evidence id.
+  const close = checks.some(check => check.path === fault.path && check.unclosedFence)
+    ? 'For each SQL opener, put the closing line immediately after its SQL, before any prose or next opener.' : undefined;
+  const evidence = fault.code === REJECTION_CODES.evidenceIdUnknown ? EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined) : undefined;
+  if (close || evidence) return [close, evidence].filter(Boolean).join(' ');
   if (example?.link) return example.pointer ? `Set ${example.pointer} as in the example.` : 'Send the call as in the example.';
   const prose = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field)).map(field => jsonPointer([field]));
   // A question the check offers no id to resend: its content moves to the prose fields.
@@ -2001,9 +2013,10 @@ export function renderFeedbackSteps(
   const root = jsonSchemaNodeAt(served, []) ?? {};
   if (levelFaults(rejection).length === 0) return wayOut(context).map(text => ({ kind: 'exit', text }));
   // Two steps at one field are one step offering both.
+  const checks = checksOf(rejection);
   const byField = new Map<string, Map<string, StepRepair[]>>();
   for (const { fault, example } of faultExamples(rejection, schema)) {
-    const found = stepOf(fault, served, root, stated, example);
+    const found = stepOf(fault, served, root, stated, example, checks);
     const step = typeof found === 'string' ? found : found?.text;
     if (step === undefined || stated.includes(step)) continue;
     const field = jsonPointer(schemaPath(fault.path));

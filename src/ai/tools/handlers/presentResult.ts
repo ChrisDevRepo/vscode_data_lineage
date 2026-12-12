@@ -204,6 +204,7 @@ function expandChecked(text: string, fieldPath: string, blocks: Parameters<typeo
       messages: [`Unclosed SQL fence in ${jsonPointer(fieldPath.split('.'))}. Close each block with a bare triple-backtick marker; another language opener is not a closing marker. Retain every surrounding business paragraph.`],
       repairFields: [field],
       paths: [fieldPath],
+      checks: [{ path: fieldPath, unclosedFence: true }],
     });
   }
   return expanded.text;
