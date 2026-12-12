@@ -725,7 +725,6 @@ export class NavigationEngine {
     const effective = (field: 'column_flow' | 'prune_neighbors' | 'questions'): unknown =>
       input[field] != null ? input[field] : (held && !priorFailed.includes(field) ? held[field] : undefined);
 
-    // Only the entries that pass the served schema (surplus keys aside) are checked.
     const passing = <T>(raw: unknown, schema: ZodType<T>) =>
       Array.isArray(raw) ? raw.flatMap((item, index) => {
         const parsed = stripSurplusKeys(schema).safeParse(item);
@@ -735,7 +734,10 @@ export class NavigationEngine {
     const rawFlow = effective('column_flow');
     const columnFlowEntries = passing<ColumnFlowEntry>(rawFlow, hopColumnFlowSchema(hop).element)?.map(({ index, value }) => ({ index, entry: value }));
     const pruneNeighbors = (passing(effective('prune_neighbors'), PruneNeighborSchema) ?? []).map(({ index, value }) => ({ id: value.id, index }));
-    const questions = (passing(effective('questions'), hopQuestionSchema(this.currentAnalysisMode, hop)) ?? []).map(({ index, value }) => ({ ...value, index }));
+    // A complete question still has a route to check when its caller context is invalid.
+    const question = hopQuestionSchema(this.currentAnalysisMode, hop);
+    const route = question.strip().or(hopQuestionSchema('bb').strip());
+    const questions = (passing(effective('questions'), route) ?? []).map(({ index, value }) => ({ ...value, index }));
     return this.validateHopRoutes(focusId, columnFlowEntries, rawFlow, pruneNeighbors, questions)
       .invalidRoutes
       .filter(isFatalRoute);
