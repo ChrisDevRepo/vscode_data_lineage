@@ -826,6 +826,8 @@ function createVirtualNodes(
   const metaDepsNodeMap = new Map(nodes.map(n => [n.id, n]));
   for (const [sourceId, rawTargets] of crossDbMetaDeps) {
     const sourceNode = metaDepsNodeMap.get(sourceId);
+    // Without a procedure body the catalog cannot tell a read from a write.
+    if (sourceNode?.definitionUnreadable) continue;
     for (const rawTarget of rawTargets) {
       const parts = splitSqlName(rawTarget).map(p => stripBrackets(p));
       if (parts.length < 3) continue;
