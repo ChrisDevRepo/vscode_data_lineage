@@ -1,3 +1,4 @@
+import type { HostTransport } from '../ports';
 import type { DatabaseModel } from '../engine/types';
 import { checkObjectLimit, formatObjectLimitMessage } from '../engine/modelFilters';
 import { notifyUser } from './notify';
@@ -12,11 +13,11 @@ import { webLog } from './webLog';
  * @param model - Candidate model, already filtered to the selection under evaluation.
  * @returns The refusal message, or `null` when within the limit.
  */
-export function refuseOverObjectLimit(model: DatabaseModel, maxNodes: number, category: LogCategory): string | null {
+export function refuseOverObjectLimit(host: HostTransport, model: DatabaseModel, maxNodes: number, category: LogCategory): string | null {
   const check = checkObjectLimit(model, maxNodes);
   if (check.ok) return null;
   const text = formatObjectLimitMessage(check.count, check.limit);
-  notifyUser(text);
-  webLog(category, 'info', `Refused — ${text}`);
+  notifyUser(text, host);
+  webLog(category, 'info', `Refused — ${text}`, host);
   return text;
 }

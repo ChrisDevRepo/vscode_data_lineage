@@ -3,12 +3,11 @@ import { FloatingPortal, useFloating, offset, flip, shift, size, autoUpdate } fr
 import type { ObjectType } from '../engine/types';
 import { filterSuggestions, type AutocompleteNode } from '../utils/autocomplete';
 import { useAutocomplete } from '../hooks/useAutocomplete';
-import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
+import { useAppShortcut } from '../hooks/useKeyboardShortcut';
 import { SuggestionList } from './ui/SuggestionList';
 import { Tooltip } from './ui/Tooltip';
 import { CloseIcon } from './ui/CloseIcon';
 import { disabledControl } from './ui/disabledControl';
-import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
 
 interface SearchWithAutocompleteProps {
   /** Callback to execute a node search/jump; `schema` disambiguates results with the same name. */
@@ -87,7 +86,7 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
     refs.setFloating(node);
   }, [dropdownRef, refs]);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.quickJump, () => inputRef.current?.focus(), true);
+  useAppShortcut('quickJump', () => inputRef.current?.focus(), true);
 
   const closeSearch = useCallback(() => {
     setSearchTerm('');

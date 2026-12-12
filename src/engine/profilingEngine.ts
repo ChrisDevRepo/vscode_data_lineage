@@ -147,8 +147,8 @@ export function buildColumnAggregations(
   return result;
 }
 
-/** Result column that carries the number of rows a sampled query actually read. @internal */
-export const SAMPLE_ROWS_ALIAS = '__rows';
+/** Result column that carries the number of rows the query actually read. @internal */
+export const PROFILE_ROWS_ALIAS = '__rows';
 
 /**
  * How a profiling query reads the object, decided once from known facts so the SQL and the stats
@@ -197,8 +197,8 @@ export function planProfilingSample(
 
 /**
  * Assembles the full profiling SELECT. A `TOP` sample aggregates over a derived table of the first
- * rows, because `TOP` on the aggregate query would only limit the single result row. A sampled
- * query also returns the number of rows it read.
+ * rows, because `TOP` on the aggregate query would only limit the single result row. The count
+ * measures the same rows as the column aggregates, including an empty sample.
  *
  * @param sample - Sampling decision from {@link planProfilingSample}.
  * @internal
@@ -212,14 +212,13 @@ export function buildProfilingQuery(
   const allFragments = aggregations.flatMap(a => a.fragments);
   if (allFragments.length === 0) return '';
 
-  const columnsAgg = allFragments.join(',\n  ');
+  const columnsAgg = [`COUNT_BIG(*) AS ${qi(PROFILE_ROWS_ALIAS)}`, ...allFragments].join(',\n  ');
   const fullTable = `${qi(schema)}.${qi(tableName)}`;
-  const sampleRowsAgg = sample.kind === 'none' ? '' : `COUNT_BIG(*) AS ${qi(SAMPLE_ROWS_ALIAS)},\n  `;
   const source = sample.kind === 'top'
     ? `(SELECT TOP ${sample.rows} * FROM ${fullTable}) AS ${qi('sample')}`
     : `${fullTable}${sample.kind === 'tablesample' ? ` TABLESAMPLE(${sample.percent} PERCENT)` : ''}`;
 
-  return `SELECT ${sampleRowsAgg}${columnsAgg}\nFROM ${source}`;
+  return `SELECT ${columnsAgg}\nFROM ${source}`;
 }
 
 /** Bracket-quotes and escapes a string for use in dynamic SQL literals. */
@@ -228,7 +227,7 @@ function qiStr(name: string): string {
 }
 
 /**
- * Row-count query summing `sys.partitions` rows for the heap/clustered index; the second column is
+ * Estimates rows from `sys.partitions` for the heap or clustered index. The second column is
  * `TableIsMemoryOptimized` (1, 0, or NULL where the platform cannot tell).
  * @internal
  */
@@ -270,22 +269,28 @@ export function compactDate(raw: string): string {
   return `${datePart} ${hh}:${mm}`;
 }
 
+function requireRowCount(raw: string | undefined, source: string): number {
+  const count = Number(raw);
+  if (!raw || !/^\d+$/.test(raw) || !Number.isSafeInteger(count)) {
+    throw new Error(`${source} row count is unavailable. Profiling stopped.`);
+  }
+  return count;
+}
+
 /**
  * Parses the single-row result of a profiling query into structured TableStats. A column without
  * an aggregate in the row (skipped type or over the `maxColumns` budget) is marked `skipped`.
  *
  * @param row - The raw relational result row.
- * @param sampled - Whether sampling was used.
- * @param samplePercent - Percentage of rows sampled.
+ * @param sample - Catalog estimate and target percentage for a sampled query.
  * @internal
  */
 export function parseProfilingResult(
   row: Record<string, string>,
   cols: ColumnDef[],
-  rowCount: number,
-  sampled: boolean,
-  samplePercent?: number,
+  sample?: { estimatedRowCount: number; samplePercent: number },
 ): TableStats {
+  const rowCount = requireRowCount(row[PROFILE_ROWS_ALIAS], 'Aggregate');
   const columns: ColumnStats[] = [];
   const warnings: string[] = [];
 
@@ -298,9 +303,6 @@ export function parseProfilingResult(
     }
     return n;
   }
-
-  const sampleRows = sampled && row[SAMPLE_ROWS_ALIAS] !== undefined ? safeInt(row[SAMPLE_ROWS_ALIAS], 'sample rows') : 0;
-  const denominator = sampleRows > 0 ? sampleRows : rowCount;
 
   for (const [index, col] of cols.entries()) {
     const cat = classifyColumn(col);
@@ -322,9 +324,9 @@ export function parseProfilingResult(
 
     const distinctCount = safeInt(row[aggregateAlias(index, 'd')], `${col.name} distinct`);
     const nullCount = isNullable ? safeInt(row[aggregateAlias(index, 'n')], `${col.name} nulls`) : null;
-    const nullPercent = nullCount !== null && denominator > 0 ? (nullCount / denominator) * 100 : null;
-    const completeness = nullCount !== null && denominator > 0 ? 1 - (nullCount / denominator) : 1;
-    const uniqueness = denominator > 0 ? Math.min(distinctCount / denominator, 1) : 0;
+    const nullPercent = nullCount !== null && rowCount > 0 ? (nullCount / rowCount) * 100 : null;
+    const completeness = nullCount !== null && rowCount > 0 ? 1 - (nullCount / rowCount) : 1;
+    const uniqueness = rowCount > 0 ? Math.min(distinctCount / rowCount, 1) : 0;
 
     const entry: ColumnStats = {
       name: col.name,
@@ -361,7 +363,8 @@ export function parseProfilingResult(
     columns.push(entry);
   }
 
-  return { rowCount, columns, sampled, samplePercent, warnings: warnings.length > 0 ? warnings : undefined };
+  const stats = { rowCount, columns, warnings: warnings.length > 0 ? warnings : undefined };
+  return sample ? { ...stats, sampled: true, ...sample } : { ...stats, sampled: false };
 }
 
 /**
@@ -386,7 +389,7 @@ export function profilingRowFromResult(result: SimpleExecuteResult): Record<stri
  *
  * @returns The statistics, or `undefined` when no column can be profiled (type unsupported or
  *   excluded by `maxColumns`).
- * @throws When a query fails, times out after `timeoutMs`, or the profiling query returns no rows.
+ * @throws When a query fails, times out or returns no usable count.
  */
 export async function profileTable(
   session: DbSession,
@@ -410,22 +413,19 @@ export async function profileTable(
   const engineEdition = (await session.getServerInfo()).engineEditionId;
   const rowCountSql = buildRowCountQuery(schema, objectName);
   const counted = await executeSimpleQuery(session, rowCountSql, channel, budget('Row count'));
-  const rowCount = counted.rowCount > 0 ? parseInt(counted.rows[0][0].displayValue, 10) || 0 : 0;
-  const memoryOptimized = counted.rowCount > 0 && counted.rows[0][1]?.displayValue === '1';
+  const metadata = profilingRowFromResult(counted);
+  const estimatedRowCount = requireRowCount(metadata.row_count, 'Catalog');
+  const memoryOptimized = metadata.is_memory_optimized === '1';
 
   const { useApproxDistinct, maxColumns, sampleThreshold, sampleSize } = limits;
   const aggregations = buildColumnAggregations(columns, useApproxDistinct, mode, maxColumns);
   const target = { type: objectType, memoryOptimized };
-  const sample = planProfilingSample(engineEdition, target, rowCount, sampleThreshold, sampleSize);
+  const sample = planProfilingSample(engineEdition, target, estimatedRowCount, sampleThreshold, sampleSize);
   const profilingSql = buildProfilingQuery(schema, objectName, aggregations, sample);
   if (!profilingSql) return undefined;
 
   const profilingResult = await executeSimpleQuery(session, profilingSql, channel, budget('Profiling'));
-  if (!profilingResult.rows.length) {
-    throw new Error(`Profiling query returned no rows for ${schema}.${objectName}`);
-  }
   const row = profilingRowFromResult(profilingResult);
-  const sampled = sample.kind !== 'none';
-  const percent = sampled ? sample.percent : undefined;
-  return parseProfilingResult(row, columns, rowCount, sampled, percent);
+  return parseProfilingResult(row, columns, sample.kind === 'none'
+    ? undefined : { estimatedRowCount, samplePercent: sample.percent });
 }

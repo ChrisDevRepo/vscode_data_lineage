@@ -18,7 +18,7 @@ import { ModelSelector } from '@/components/assistant-ui/elements/model-selector
 import { useModelSelectorContext } from '@/components/assistant-ui/elements/model-selector';
 import { CommandItem } from '@/components/ui/command';
 import type { ModelOption } from '@/components/assistant-ui/utils/model-selection';
-import { CHAT_COMMANDS, CHAT_MODEL_GROUPS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE, type ChatModelGroup } from '../../engine/shared/chatContract';
+import { CHAT_COMMANDS, CHAT_MODEL_GROUPS, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE, type ChatModelGroup } from '../../engine/shared/chatContract';
 import { ChatContext, useChatContext } from './ChatContext';
 import { GateCard, type GateArgs } from './GateCard';
 import { StatusPart } from './StatusPart';
@@ -147,8 +147,8 @@ export function ComposerControls() {
     const isLm = state.provider === 'vscode-lm';
     return (
       <div className="flex flex-col items-start gap-1">
-        <p className="text-muted-foreground text-xs">{isLm ? NO_VSCODE_LM_MODEL_MESSAGE : NO_MODEL_MESSAGE}</p>
-        {!isLm && (
+        <p className="text-muted-foreground text-xs">{state.readOnlyCatalog ? NO_AVAILABLE_MODELS : isLm ? NO_VSCODE_LM_MODEL_MESSAGE : NO_MODEL_MESSAGE}</p>
+        {!state.readOnlyCatalog && !isLm && (
           <button type="button" className="ln-btn-ghost rounded-sm px-2 py-1 text-xs" onClick={() => actions.modelCommand('add')}>Add model</button>
         )}
       </div>
@@ -175,11 +175,11 @@ export function ComposerControls() {
               {index > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={heading} data-group={id}>
                 {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} title={model.name} />)}
-                {VSCODE_GROUPS.has(id) && <ManageRow value={`manage-in-vscode-${id}`} command="manage-vscode" label="Manage in VS Code" />}
+                {!state.readOnlyCatalog && VSCODE_GROUPS.has(id) && <ManageRow value={`manage-in-vscode-${id}`} command="manage-vscode" label="Manage in VS Code" />}
               </ModelSelector.Group>
             </Fragment>
           ))}
-          {groups.some(({ id }) => !VSCODE_GROUPS.has(id)) && (
+          {!state.readOnlyCatalog && groups.some(({ id }) => !VSCODE_GROUPS.has(id)) && (
             <>
               <ModelSelector.Separator />
               <ManageRow value="manage-models" command="manage" label="Manage models…" />

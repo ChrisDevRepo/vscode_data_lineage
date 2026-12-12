@@ -18,6 +18,8 @@ export interface ModeCapabilityInput {
  * re-deriving ad-hoc conditions.
  */
 export interface ModeCapabilities {
+  /** A trace, path or analysis owns the canvas until the user leaves that mode. */
+  canAcceptPreview: boolean;
   /** Whether any scoped mode is active and should lock conflicting controls. */
   isModeLocked: boolean;
   /** Whether the interactive-trace hook's traced subset (not the raw base graph) should render. */
@@ -56,6 +58,7 @@ export function deriveModeCapabilities(input: ModeCapabilityInput): ModeCapabili
   const hasScopedView = hasTraceMode || input.hasAnalysisMode || input.hasAdvancedView;
 
   return {
+    canAcceptPreview: input.traceMode === 'none' && !input.hasAnalysisMode,
     isModeLocked: hasScopedView,
     isTraceActive,
     canExcludeHighlightedNode: !hasScopedView && !input.hasAiPreview,

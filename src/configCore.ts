@@ -27,7 +27,7 @@ const OutputDefinitionSchema = z.object({
 }).passthrough();
 
 const AiOutputTemplatesConfigSchema = z.object({
-  schemaVersion: z.coerce.number().optional(),
+  schemaVersion: z.union([z.number().int(), z.string().regex(/^\d+$/).transform(Number)]).optional(),
   /** Meanings and which details belong. Report instruction keys stay beside this key. */
   definitions: z.record(z.string(), OutputDefinitionSchema).optional(),
 }).catchall(z.object({

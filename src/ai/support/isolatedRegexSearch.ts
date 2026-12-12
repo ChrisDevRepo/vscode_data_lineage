@@ -16,6 +16,19 @@ const SEARCH_EXECUTION_DEADLINE_MS = 1000;
 /** Startup watchdog: a worker that never reports `online` is terminated instead of hanging. */
 const SEARCH_WORKER_STARTUP_TIMEOUT_MS = 5000;
 
+function completeReply(reply: RegexSearchReply): boolean {
+  if (reply?.ok === false) return typeof reply.error === 'string';
+  if (reply?.ok !== true || !Array.isArray(reply.scan?.matches) || !Array.isArray(reply.scan.oversized)) return false;
+  const { matches, total, objects } = reply.scan;
+  if (matches.length !== total) return false;
+  const ids = new Set<string>();
+  for (const match of matches) {
+    if (!match?.node?.id) return false;
+    ids.add(match.node.id);
+  }
+  return ids.size === objects;
+}
+
 /**
  * Executes one complete native-regexp search outside the extension host thread. Cancellation,
  * deadline and worker failure terminate the isolated job and reject without partial results. The
@@ -57,12 +70,8 @@ export function executeIsolatedRegexSearch(job: RegexSearchJob, signal?: AbortSi
       timer = setTimeout(() => finish(new RegexSearchExecutionError('deadline', 'Regular expression search exceeded its execution deadline.')), SEARCH_EXECUTION_DEADLINE_MS);
     });
     worker.once('message', (reply: RegexSearchReply) => {
-      if (reply?.ok === false || (reply?.ok === true && Array.isArray(reply.scan?.matches)
-        && reply.scan.matches.length === reply.scan.total && Array.isArray(reply.scan.oversized))) {
-        finish(undefined, reply);
-      } else {
-        finish(new RegexSearchExecutionError('worker', 'Incomplete search worker result.'));
-      }
+      if (completeReply(reply)) finish(undefined, reply);
+      else finish(new RegexSearchExecutionError('worker', 'Incomplete search worker result.'));
     });
     worker.once('error', error => finish(new RegexSearchExecutionError('worker', error.message)));
     worker.once('exit', code => finish(new RegexSearchExecutionError('worker', `Search worker exited before producing a result (code ${code}).`)));

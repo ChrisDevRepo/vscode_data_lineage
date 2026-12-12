@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { PreviewChannel } from '../bridge/previewChannel';
 import { Logger } from '../utils/log';
 import { notifyErrorOnce } from './notices';
 import { postValidated, type BridgeHost, type DropNotice, type WebviewPostTarget } from '../bridge/host';
@@ -33,10 +34,10 @@ export function postToWebview(
  * only a log line, so the AI host's failed-render notice is the one user-visible notice.
  */
 export function toResultPanel(panel: (WebviewPostTarget & { reveal(): void }) | undefined) {
-  return panel && {
-    reveal: () => panel.reveal(),
-    send: (message: ExtensionToWebviewMsg, logger: Logger) => postToWebview(panel, message, logger, false),
-  };
+  return panel && new PreviewChannel(
+    (message, logger) => postToWebview(panel, message, logger, false),
+    () => panel.reveal(),
+  );
 }
 
 /** Validated send to the **detail-panel** webview; same contract as {@link postToWebview}. */

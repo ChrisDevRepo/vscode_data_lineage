@@ -8,20 +8,14 @@
  * document. No VS Code imports; unit-testable in the `ai` project.
  */
 import { z } from 'zod';
-import { outputDefinitionEpoch } from '../prompting/outputDefinitions';
+import { currentOutputDefinitions, schemaDefinitionKey, type OutputDefinitions } from '../prompting/outputDefinitions';
 
 type JsonSchemaNode = Record<string, unknown>;
 
-/**
- * Per-schema-object memos for {@link toModelJsonSchema} and {@link toParseJsonSchema}. Tool input
- * schemas are module-level `z.object(...)` constants (`toolSchemas.ts`), passed on every provider
- * attempt of a self-looping phase (up to `MAX_TOOL_PROVIDER_CALLS` per hop). Keying on schema
- * identity (never a derived string) lets an unrelated schema be collected normally, and each pure,
- * options-invariant conversion runs at most once per distinct schema until output definitions
- * change.
- */
-const modelJsonSchemaCache = new WeakMap<z.ZodType, { epoch: number; node: JsonSchemaNode }>();
-const parseJsonSchemaCache = new WeakMap<z.ZodType, { epoch: number; node: JsonSchemaNode }>();
+/** Both keys are weak so an overlay or temporary tool schema can be collected after use. */
+type SchemaCache = WeakMap<OutputDefinitions, WeakMap<z.ZodType, JsonSchemaNode>>;
+const modelJsonSchemaCache: SchemaCache = new WeakMap();
+const parseJsonSchemaCache: SchemaCache = new WeakMap();
 
 /** Value bounds outside the strict subsets. */
 const STRICT_UNSUPPORTED_BOUNDS = ['minLength', 'maxLength', 'pattern', 'format', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minItems', 'maxItems'] as const;
@@ -31,12 +25,26 @@ function dropStrictUnsupportedBounds({ jsonSchema }: { jsonSchema: JsonSchemaNod
 }
 
 function convert(schema: z.ZodType, cache: typeof modelJsonSchemaCache, override?: typeof dropStrictUnsupportedBounds): JsonSchemaNode {
-  const cached = cache.get(schema);
-  if (cached && cached.epoch === outputDefinitionEpoch) return cached.node;
-  const raw = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'throw', override }) as JsonSchemaNode;
+  const definitions = currentOutputDefinitions();
+  let schemas = cache.get(definitions);
+  if (!schemas) {
+    schemas = new WeakMap();
+    cache.set(definitions, schemas);
+  }
+  const cached = schemas.get(schema);
+  if (cached) return cached;
+  const raw = z.toJSONSchema(schema, {
+    io: 'input',
+    unrepresentable: 'throw',
+    override(ctx) {
+      const key = schemaDefinitionKey(ctx.zodSchema);
+      if (key) ctx.jsonSchema.description = definitions[key];
+      override?.(ctx);
+    },
+  }) as JsonSchemaNode;
   const fragment = { ...raw };
   delete fragment.$schema;
-  cache.set(schema, { epoch: outputDefinitionEpoch, node: fragment });
+  schemas.set(schema, fragment);
   return fragment;
 }
 

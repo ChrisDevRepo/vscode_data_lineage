@@ -7,6 +7,7 @@ import { useHost } from '../contexts/HostContext';
 import { AI_SECTION_ID_PREFIX, renderAiMarkdown } from './markdown/renderAiMarkdown';
 import { useMarkdownLinks } from './markdown/useMarkdownLinks';
 import { useSqlColorizing } from './markdown/useSqlColorizing';
+import { ShortcutContext } from '../hooks/useKeyboardShortcut';
 import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
 
 /** Which edge of the canvas the report column is docked against. */
@@ -151,6 +152,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [activeSection]);
 
+  const shortcuts = React.useContext(ShortcutContext);
   function handlePaneKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -158,9 +160,11 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
       return;
     }
     if ((e.key !== SHORTCUT_KEYS.aiSectionPrevious && e.key !== SHORTCUT_KEYS.aiSectionNext) || !sections?.length) return;
+    const forward = e.key === SHORTCUT_KEYS.aiSectionNext;
+    if (!shortcuts.has(forward ? 'aiSectionNext' : 'aiSectionPrevious')) return;
     e.preventDefault();
     const idx = activeSection == null ? -1 : sections.findIndex(s => s.n === activeSection);
-    const nextIdx = e.key === SHORTCUT_KEYS.aiSectionNext ? Math.min(idx + 1, sections.length - 1) : Math.max(idx - 1, 0);
+    const nextIdx = forward ? Math.min(idx + 1, sections.length - 1) : Math.max(idx - 1, 0);
     onFocusSection?.(sections[nextIdx].n);
   }
 

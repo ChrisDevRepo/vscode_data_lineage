@@ -4,11 +4,10 @@ import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { TraceState, ExtensionConfig, DEFAULT_CONFIG, AnalysisType, DatabaseModel, type CustomNodeData } from '../engine/types';
 import { applyTraceToFlow, buildGraphologyGraph } from '../engine/graphBuilder';
 import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths, type TracePruneIntent } from '../engine/traceScope';
-import { notifyUser } from '../utils/notify';
+import { useWebviewDiagnostics } from './useWebviewDiagnostics';
 import { directNeighborIds } from '../engine/graphGuards';
 import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../engine/shared/lineageTrace';
 import { traceSizeByDepth } from '../engine/graphDisplayMode';
-import { webLog } from '../utils/webLog';
 
 /** State and control actions returned by `useInteractiveTrace`. */
 interface UseInteractiveTraceReturn {
@@ -119,11 +118,12 @@ export function useInteractiveTrace(
   model: DatabaseModel | null = null,
   baseRenderLimited = false,
 ): UseInteractiveTraceReturn {
+  const { webLog, notifyUser, graphDiagnostics } = useWebviewDiagnostics();
   const [trace, setTrace] = useState<TraceState>(() => createInitialTrace(config));
   const [useFullModel, setUseFullModel] = useState(false);
   const [focus, setFocus] = useState<{ previous: TraceState; targetIds: readonly string[] } | null>(null);
 
-  const fullGraph = useMemo(() => model ? buildGraphologyGraph(model) : null, [model]);
+  const fullGraph = useMemo(() => model ? buildGraphologyGraph(model, graphDiagnostics) : null, [model, graphDiagnostics]);
   const growableTraceNodeIds = useMemo(() => new Set((useFullModel ? fullGraph : graph)?.nodes()), [useFullModel, fullGraph, graph]);
 
   const useFullModelRef = useRef(useFullModel);
@@ -173,7 +173,7 @@ export function useInteractiveTrace(
         autoPromoted,
       }));
     });
-  }, [graph, fullGraph, config]);
+  }, [graph, fullGraph, config, webLog]);
 
   const startTraceImmediate = useCallback((nodeId: string) => {
     runTrace('Immediate', 'filtered', nodeId, config.trace.defaultUpstreamLevels, config.trace.defaultDownstreamLevels);
@@ -224,7 +224,7 @@ export function useInteractiveTrace(
       tracedEdgeIds: result.edgeIds,
     }));
     return true;
-  }, [config, fullGraph, graph, trace.selectedNodeId]);
+  }, [config, fullGraph, graph, trace.selectedNodeId, webLog]);
 
   const applyAnalysisSubset = useCallback((
     nodeIds: Set<string>,
@@ -245,7 +245,7 @@ export function useInteractiveTrace(
       tracedNodeIds: nodeIds,
       tracedEdgeIds: edgeIds,
     }));
-  }, [config, flowNodes.length]);
+  }, [config, flowNodes.length, webLog]);
 
   const toggleUseFullModel = useCallback(() => {
     const next = !useFullModelRef.current;
@@ -283,7 +283,7 @@ export function useInteractiveTrace(
         autoPromoted,
       };
     });
-  }, [graph, fullGraph, model, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels]);
+  }, [graph, fullGraph, model, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, webLog]);
 
   const pruneTraceNodes = useCallback((nodeIds: string[], intent?: TracePruneIntent) => {
     const [nodeId] = nodeIds;
@@ -347,17 +347,17 @@ export function useInteractiveTrace(
       }
 
       const synthesize = baseRenderLimited || useFullModel || !!trace.autoPromoted || trace.manualAddedNodeIds.size > 0;
-      const { nodes, edges, graph: tGraph, notice } = applyTraceToFlow(flowNodes, flowEdges, trace, config, model, synthesize);
+      const { nodes, edges, graph: tGraph, notice } = applyTraceToFlow(flowNodes, flowEdges, trace, config, model, synthesize, graphDiagnostics);
       return { tracedNodes: nodes as FlowNode<CustomNodeData>[], tracedEdges: edges, traceGraph: tGraph ?? null, notice };
     },
-    [flowNodes, flowEdges, trace, config, model, useFullModel, baseRenderLimited]
+    [flowNodes, flowEdges, trace, config, model, useFullModel, baseRenderLimited, graphDiagnostics]
   );
   const { tracedNodes, tracedEdges, traceGraph } = traced;
 
-  /** Shows the empty/invisible-trace warning once per computed view; the memo stays pure. */
+  /** Shows the empty/invisible-trace warning once per computed view. */
   useEffect(() => {
     if (traced.notice) notifyUser(traced.notice);
-  }, [traced]);
+  }, [traced, notifyUser]);
 
   /**
    * Node count a trace from the current origin at these depths would render; the same BFS graph
@@ -426,7 +426,7 @@ export function useInteractiveTrace(
       tracedEdgeIds: union.edgeIds,
     }));
     return true;
-  }, [config, trace, focus, focusBaseGraph, exitFocusPaths]);
+  }, [config, trace, focus, focusBaseGraph, exitFocusPaths, webLog]);
 
   const resetTraceToStart = useCallback(() => {
     if (!model) return;

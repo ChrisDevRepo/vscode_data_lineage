@@ -44,7 +44,6 @@ function reportBootstrapFailure(surface: 'detail' | 'panel', mount: HTMLElement,
 }
 
 if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
-  // Global error handlers are set up in DetailApp.tsx module scope.
   Promise.all([
     import('./detail/DetailApp'),
     import('./components/ErrorBoundary'),
@@ -63,7 +62,7 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
           </div>
         }
       >
-        <DetailApp />
+        <DetailApp captureWindowErrors />
       </ErrorBoundary>
     );
   }).catch(err => reportBootstrapFailure('detail', root, err));
@@ -101,12 +100,8 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
     Promise.all([
     import('./components/App'),
     import('./components/ErrorBoundary'),
-    import('./engine/graphBuilder'),
-  ]).then(([{ App }, { ErrorBoundary }, { setGraphLogSink }]) => {
-    // The engine has no bridge of its own: this is the one place the sink is installed, before the
-    // first render can build one.
-    setGraphLogSink(webLog);
-
+    import('./host-vscode/webview/help'),
+  ]).then(([{ App }, { ErrorBoundary }, { createHelpContent }]) => {
     createRoot(root).render(
       <ErrorBoundary
         onError={() => {
@@ -120,7 +115,7 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
           </div>
         }
       >
-        <App />
+        <App chatEnabled={window.AI_CHAT_ENABLED} helpContent={createHelpContent(getHost())} />
       </ErrorBoundary>
     );
   }).catch(err => reportBootstrapFailure('panel', root, err));

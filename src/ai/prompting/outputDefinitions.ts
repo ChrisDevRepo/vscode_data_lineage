@@ -3,11 +3,11 @@
  * instruction keys stay separate. Routing, tool choice, the JSON message, rejection and repair
  * stay in code. Each key is marked `shared`, `bb` or `ct` in the file.
  *
- * The fallback text is the built-in wording. Activation and an overlay call
- * {@link applyOutputDefinitions}; a prompt or schema slot reads {@link definitionText} when it
- * serves, so the overlay replaces the built-in sentence.
+ * Each turn reads its own immutable definitions. Shared schema nodes store only definition keys.
  */
-import { globalRegistry, type ZodType } from 'zod';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ZodType } from 'zod';
+import type { AiOutputTemplateSet } from '../session/types';
 
 export const OUTPUT_DEFINITION_KEYS = [
   'evidence_grounding',
@@ -19,11 +19,11 @@ export const OUTPUT_DEFINITION_KEYS = [
 
 export type OutputDefinitionKey = typeof OUTPUT_DEFINITION_KEYS[number];
 
-export interface OutputDefinitionPatch {
-  readonly text?: string;
-}
+/** Complete wording for one resolved template set. */
+export type OutputDefinitions = Readonly<Record<OutputDefinitionKey, string>>;
 
-const FALLBACK_TEXT: Readonly<Record<OutputDefinitionKey, string>> = {
+/** Defaults for hosts starting without a template file. */
+export const DEFAULT_OUTPUT_DEFINITIONS: OutputDefinitions = Object.freeze({
   evidence_grounding: 'Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence.',
   calculation_grounding: 'Ground claims in supplied evidence; explain a calculation only from its supplied defining expression.',
   column_trace_details: 'explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead.',
@@ -38,51 +38,42 @@ const FALLBACK_TEXT: Readonly<Record<OutputDefinitionKey, string>> = {
     + 'Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. '
     + 'Exclude unused expressions. The entry\u2019s own writes_to column is never a source, even when a predicate compares incoming rows with its existing values; state that comparison in the section fields. Every other join or filter column stays listed. Resolve parameters and computed aliases to their source columns. '
     + '[] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope.',
-};
+});
 
-const text: Record<OutputDefinitionKey, string> = { ...FALLBACK_TEXT };
-const described = new Map<OutputDefinitionKey, ZodType>();
-
-/** Bumped when served definition text changes, so a cached JSON Schema is rebuilt. */
-export let outputDefinitionEpoch = 0;
-
-function isKey(key: string): key is OutputDefinitionKey {
-  return (OUTPUT_DEFINITION_KEYS as readonly string[]).includes(key);
+interface TemplateOwner {
+  readonly templateSet: AiOutputTemplateSet;
 }
 
-function publish(): void {
-  for (const [key, schema] of described) globalRegistry.add(schema, { description: text[key] });
-  outputDefinitionEpoch += 1;
+const active = new AsyncLocalStorage<{ owner: TemplateOwner; snapshot: AiOutputTemplateSet }>();
+const described = new WeakMap<object, OutputDefinitionKey>();
+
+/** Snapshot the session's templates for one turn, including asynchronous continuations. */
+export function withOutputTemplates<T>(owner: TemplateOwner, run: () => T): T {
+  return active.run({ owner, snapshot: owner.templateSet }, run);
 }
 
-/** The sentence a prompt or `.describe()` slot serves for `definitions.<key>`. */
+/** Read the turn's revision only for its owner. A reload applies to subsequent turns. */
+export function currentOutputTemplates(owner: TemplateOwner): AiOutputTemplateSet {
+  const turn = active.getStore();
+  return turn?.owner === owner ? turn.snapshot : owner.templateSet;
+}
+
+/** The immutable key for the current turn's schema caches. */
+export function currentOutputDefinitions(): OutputDefinitions {
+  return active.getStore()?.snapshot.definitions ?? DEFAULT_OUTPUT_DEFINITIONS;
+}
+
+/** The sentence a prompt or description slot serves for `definitions.<key>`. */
 export function definitionText(key: OutputDefinitionKey): string {
-  return text[key];
+  return currentOutputDefinitions()[key];
 }
 
-/**
- * Remembers the schema node whose description is `definitions.<key>`, so a later overlay updates
- * the sentence `toJSONSchema` serves without rebuilding the tool schema.
- */
+/** Associates a shared Zod node with its YAML key without storing viewer text on the node. */
 export function registerDefinitionSchema(key: OutputDefinitionKey, schema: ZodType): void {
-  described.set(key, schema);
-  globalRegistry.add(schema, { description: text[key] });
+  described.set(schema, key);
 }
 
-/**
- * Applies definition `text` from a parsed template file and returns unknown keys. A missing patch
- * leaves the current sentence.
- */
-export function applyOutputDefinitions(defs: Readonly<Record<string, OutputDefinitionPatch>> | undefined): string[] {
-  if (!defs) return [];
-  const unknown: string[] = [];
-  for (const [key, patch] of Object.entries(defs)) {
-    if (!isKey(key)) {
-      unknown.push(key);
-      continue;
-    }
-    if (typeof patch.text === 'string') text[key] = patch.text.trim();
-  }
-  publish();
-  return unknown;
+/** The YAML key supplying this node's description, if any. */
+export function schemaDefinitionKey(schema: object): OutputDefinitionKey | undefined {
+  return described.get(schema);
 }

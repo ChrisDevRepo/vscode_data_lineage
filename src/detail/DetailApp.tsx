@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getHost, useHost } from '../contexts/HostContext';
+import { useHost } from '../contexts/HostContext';
 import type { LineageNode } from '../engine/types';
 import type { TableStatsState } from '../components/TableDetailPanel';
 import type { StatsMode } from '../engine/profilingEngine';
@@ -17,17 +17,24 @@ interface DetailState {
   config: DetailConfig;
 }
 
-window.addEventListener('unhandledrejection', (event) => {
-  const msg = event.reason instanceof Error ? event.reason.message : String(event.reason);
-  getHost().post({ type: 'error', error: `[Detail] Unhandled rejection: ${msg}` });
-});
-window.addEventListener('error', (event) => {
-  getHost().post({ type: 'error', error: `[Detail] Uncaught error: ${event.message}` });
-});
-
-/** Coordinates detail-webview messages, DDL/column views, and profiling state. */
-export function DetailApp() {
+/**
+ * Coordinates detail messages, DDL, columns and profiling. Enable window error reporting only
+ * when this panel owns the window. An embedded panel shares its host's error handling.
+ */
+export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors?: boolean }) {
   const host = useHost();
+  useEffect(() => {
+    if (!captureWindowErrors) return;
+    const onError = () => host.post({ type: 'error', source: 'window-error', error: '[Detail] Uncaught error' });
+    const onRejection = () => host.post({ type: 'error', source: 'unhandled-rejection', error: '[Detail] Unhandled rejection' });
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, [captureWindowErrors, host]);
+
   const nodeRef    = useRef<DetailState['node'] | undefined>(undefined);
   const [detail, setDetail] = useState<DetailState | null>(null);
   const [statsState, setStatsState] = useState<TableStatsState>({ phase: 'idle' });

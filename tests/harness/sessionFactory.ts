@@ -1,13 +1,13 @@
 /** Loads public DACPAC data and production parse rules/templates into a headless session. */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseAiOutputTemplatesYaml, parseParseRulesYaml, readAiOutputSections, REQUIRED_AI_TEMPLATE_KEYS } from '../../src/configCore';
+import { parseParseRulesYaml } from '../../src/configCore';
 import { extractDacpac } from '../../src/engine/dacpacExtractor';
 import { populateColumnStore } from '../../src/engine/modelBuilder';
 import { loadRules } from '../../src/engine/sqlBodyParser';
 import { buildBareGraph } from '../../src/ai/support/graphUtils';
 import { AiSession } from '../../src/ai/session/session';
-import { EMPTY_AI_TEMPLATES, type AiOutputTemplates, type AiOutputTemplateSet } from '../../src/ai/session/types';
+import { resolveAiOutputTemplates } from '../../src/ai/prompting/outputTemplates';
 import { type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
 import { shippedTurnBudget } from './turnBudget';
 
@@ -41,24 +41,6 @@ export interface HarnessSessionOptions {
   readonly ddlOverrides?: ReadonlyArray<{ readonly nodeId: string; readonly appendComment: string }>;
 }
 
-/**
- * Loads the tracked output templates exactly as activation does.
- *
- * @remarks
- * Same parser, same required-key projection, same "skip a key whose `instruction` is missing"
- * behaviour — only the VS Code file API and the user-overlay setting are left out, because a
- * headless lane has neither.
- */
-async function loadOutputTemplates(path: string): Promise<AiOutputTemplateSet> {
-  const templates: AiOutputTemplates = { ...EMPTY_AI_TEMPLATES };
-  const parsed = parseAiOutputTemplatesYaml(await readFile(path, 'utf8'));
-  for (const key of REQUIRED_AI_TEMPLATE_KEYS) {
-    const instruction = parsed?.[key]?.instruction;
-    if (typeof instruction === 'string' && instruction) templates[key] = instruction.trim();
-  }
-  return { templates, sections: readAiOutputSections(parsed).sections };
-}
-
 /** A fully loaded harness session plus the token budget calibrated for its lane. */
 export interface HarnessSession {
   /** A session in the state a completed model load leaves behind. */
@@ -84,8 +66,8 @@ export async function createHarnessSession(options: HarnessSessionOptions): Prom
   const buffer = await readFile(dacpacPath);
   const model = await extractDacpac(buffer);
 
-  const loaded = await loadOutputTemplates(templatesPath);
-  const session = new AiSession(loaded.templates, loaded.sections);
+  const session = new AiSession();
+  session.templateSet = resolveAiOutputTemplates(await readFile(templatesPath, 'utf8')).value;
   populateColumnStore(model, session.columnStore);
   for (const override of options.ddlOverrides ?? []) {
     const existing = session.columnStore.getDdl(override.nodeId)

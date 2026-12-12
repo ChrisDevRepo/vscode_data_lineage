@@ -2,7 +2,7 @@ import type { KeyboardEvent, MouseEvent, SyntheticEvent } from 'react';
 import { useHost } from '../../contexts/HostContext';
 import { FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { errorMessage } from '../../utils/errorMessage';
-import { webLog } from '../../utils/webLog';
+import { useWebviewDiagnostics } from '../../hooks/useWebviewDiagnostics';
 
 /** Click and Space handlers for the links inside a `renderAiMarkdown` container. */
 export interface MarkdownLinkHandlers {
@@ -18,6 +18,7 @@ export interface MarkdownLinkHandlers {
  */
 export function useMarkdownLinks(onFocusNode?: (nodeId: string) => void): MarkdownLinkHandlers {
   const host = useHost();
+  const { webLog } = useWebviewDiagnostics();
 
   function focusNodeFromHref(href: string): (() => void) | null {
     if (!href.startsWith(FOCUS_NODE_HREF_PREFIX) || !onFocusNode) return null;

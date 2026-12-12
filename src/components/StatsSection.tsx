@@ -223,14 +223,14 @@ function StatsResults({ stats, mode }: {
     <div className="text-xs" style={{ color: 'var(--ln-fg)' }}>
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mb-2" style={{ color: 'var(--ln-fg-muted)' }}>
         <span className="font-mono" style={{ color: 'var(--ln-fg)', fontWeight: 600, fontSize: '0.8rem' }}>
-          {stats.rowCount.toLocaleString()} rows
+          {stats.rowCount.toLocaleString()} rows read
         </span>
         <span>·</span>
         <span>{profiled.length} of {stats.columns.length} profiled</span>
         <span>·</span>
-        {stats.sampled && stats.samplePercent !== undefined ? (
+        {stats.sampled ? (
           <span style={{ color: 'var(--ln-warning-fg)', fontWeight: 500 }}>
-            Sampled {stats.samplePercent}%
+            Sample target {stats.samplePercent}% · Estimated total: {stats.estimatedRowCount.toLocaleString()} rows
           </span>
         ) : (
           <span>Full scan</span>

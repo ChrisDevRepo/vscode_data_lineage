@@ -28,13 +28,13 @@ const ChatPane = lazy(() => import('./chat/ChatPane'));
  * The graph with the chat pane docked on its right edge. A handle on the pane's left edge widens
  * and narrows it (pointer drag or arrow keys; the pane sits on the window's right edge, so the
  * native `resize` grip could only shrink it), and its width and open state persist in the webview
- * state, which VS Code keeps per workspace panel. The width is one CSS variable; the stylesheet
+ * state for this panel. The width is one CSS variable; the stylesheet
  * turns it into the rail the graph column leaves free and the pane fills (`--ln-chat-rail`). Once
  * opened the pane stays mounted while collapsed, so a running turn keeps streaming into it. When
- * the host says the chat is off (`dataLineageViz.ai.enabled`), only the graph renders.
+ * the host omits `enabled` or sets it to false, only the graph renders.
  */
-export function ChatDock({ children }: { children: ReactNode }) {
-  return window.AI_CHAT_ENABLED === true ? <DockedChat>{children}</DockedChat> : <>{children}</>;
+export function ChatDock({ enabled, children }: { enabled?: boolean; children: ReactNode }) {
+  return enabled ? <DockedChat>{children}</DockedChat> : <>{children}</>;
 }
 
 function DockedChat({ children }: { children: ReactNode }) {

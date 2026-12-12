@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { ModelPickStore } from './modelPickStore';
-import { CHAT_MODEL_GROUPS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
+import { CHAT_MODEL_GROUPS, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
@@ -18,12 +18,12 @@ import {
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LineageRuntime, LineageRuntimeRunInput } from '../ai/runtime/lineageRuntime';
-import { TurnEventSink } from '../ai/runtime/turnEventSink';
+import { TurnEventSink, type ChatDiagnostics } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
 import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
 import type { TurnSettings } from '../configCore';
 import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
-import { Logger, OUTPUT_POINTER, sanitizeForLog } from '../utils/log';
+import { Logger, sanitizeForLog } from '../utils/log';
 import { createNotices } from '../utils/notifications';
 import type { Notifier } from '../ports';
 import { followupButtons, runTraceRequest } from './followupButtons';
@@ -102,24 +102,28 @@ export interface LiveModel {
 export interface ChatHostDeps {
   readonly runtime: Pick<LineageRuntime, 'run' | 'resumeGate'>;
   readonly getSession: () => AiSession;
+  /** Defaults to true. Disable offers and shortcuts when session state cannot persist. */
+  readonly sessionFollowups?: boolean;
   /** Current `ai.models`, the key store and the sign-in token source; read afresh per use. */
   readonly modelSources: () => ModelPortSources;
   /**
    * The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until
    * first loaded.
    */
-  readonly lmCatalog: () => readonly LiveModel[] | undefined;
+  readonly lmCatalog?: () => readonly LiveModel[] | undefined;
   /** The model the user picked, kept across sessions. */
   readonly picks: ModelPickStore;
   /** The `ai.*` numeric settings that size a turn. */
   readonly turnSettings: () => TurnSettings;
   /**
    * Runs the host's guided model command the view asked for: Add AI Model, or the Manage AI Models
-   * menu.
+   * menu. Omit for a read-only catalog. Model and effort selection remain available.
    */
-  readonly runModelCommand: (command: Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command']) => PromiseLike<unknown>;
+  readonly runModelCommand?: (command: Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command']) => PromiseLike<unknown>;
   readonly logger: Logger;
   readonly notifier: Notifier;
+  /** Viewer-facing guidance for chat errors and notices. */
+  readonly diagnostics?: ChatDiagnostics;
   readonly traceWriter?: AiTraceWriter;
   /**
    * The port factory; replaced only by tests.
@@ -147,10 +151,16 @@ export class ChatController {
   /** Whether the view has sent `chat.ready`; a prompt from a view that has not is rejected. */
   private ready = false;
   private turn: ActiveTurn | undefined;
+  /** A catalog refresh can change the displayed default but cannot retarget an ID-less request. */
+  private implicitModelId?: string;
   /** Each model entry's token margin, calibrated from its usage and kept for the session. */
   private readonly tokenMargins = new Map<string, TokenMargin>();
 
-  public constructor(private readonly deps: ChatHostDeps) {}
+  private readonly sessionFollowups: boolean;
+
+  public constructor(private readonly deps: ChatHostDeps) {
+    this.sessionFollowups = deps.sessionFollowups ?? true;
+  }
 
   /**
    * Attaches the view; disposing the handle detaches it and ends the chat it showed: the turn is
@@ -159,6 +169,7 @@ export class ChatController {
   public attachView(view: ChatView): { dispose(): void } {
     this.view = view;
     this.ready = false;
+    this.implicitModelId = undefined;
     return {
       dispose: () => {
         if (this.view !== view) return;
@@ -209,12 +220,12 @@ export class ChatController {
         } else if (this.turn) {
           logger.debug('[Chat] send rejected — a turn is already running');
         } else {
-          void this.runTurn({ prompt: msg.text });
+          void this.runTurn({ prompt: msg.text }, msg.modelId);
         }
         return;
       case 'chat.followup': {
-        const offer = this.ready && !this.turn && runTraceRequest(this.deps.getSession(), msg.offerId);
-        if (offer) void this.runTurn(offer.request, offer.text);
+        const offer = this.sessionFollowups && this.ready && !this.turn && runTraceRequest(this.deps.getSession(), msg.offerId);
+        if (offer) void this.runTurn(offer.request, msg.modelId, offer.text);
         else logger.debug('[Chat] deeper analysis rejected — no matching idle discovery offer');
         return;
       }
@@ -232,6 +243,7 @@ export class ChatController {
         await this.newChat();
         return;
       case 'chat.modelCommand':
+        if (!this.deps.runModelCommand) return;
         Promise.resolve(this.deps.runModelCommand(msg.command)).catch((error: unknown) => logger.error('Chat model command', error));
         return;
       case 'chat.selectEffort':
@@ -294,7 +306,7 @@ export class ChatController {
     this.post(this.stateMsg());
   }
 
-  private async runTurn(request: Omit<LineageRuntimeRunInput['request'], 'id'>, acceptedFollowup?: string): Promise<void> {
+  private async runTurn(request: Omit<LineageRuntimeRunInput['request'], 'id'>, modelId?: string, acceptedFollowup?: string): Promise<void> {
     const { logger, getSession } = this.deps;
     const requestId = randomUUID();
     const turnId = `${getSession().id}:${requestId}`;
@@ -308,24 +320,30 @@ export class ChatController {
       done: new Promise<void>((resolve) => { finish = resolve; }),
     };
     this.turn = turn;
-    this.post(this.stateMsg(acceptedFollowup));
-    const sink = new TurnEventSink((event) => this.onEvent(turn, event));
-    const entry = this.selectedChoice();
-    const session = getSession();
-    const trigger = normalizeTrigger(request.prompt);
+    const choices = this.choices();
+    const state = this.stateMsg(acceptedFollowup, choices);
+    const expected = modelId ?? this.implicitModelId;
+    const entry = choices.find(choice => choice.id === state.selectedModelId);
+    this.post(state);
+    const sink = new TurnEventSink((event) => this.onEvent(turn, event), this.deps.diagnostics);
+    const followupSession = this.sessionFollowups ? getSession() : undefined;
     let failure: unknown;
     let stop: TurnStop | undefined;
     // The message the chat shows for the failed turn, for the error line.
     let shown: string | undefined;
     try {
-      if (trigger === normalizeTrigger(SHOW_FULL_DESCRIPTION_TRIGGER)) {
-        sink.stream(session.lastPresentResultDescription
-          ? sanitizeDescriptionForChat(session.lastPresentResultDescription)
+      if (followupSession && normalizeTrigger(request.prompt) === normalizeTrigger(SHOW_FULL_DESCRIPTION_TRIGGER)) {
+        const description = followupSession.lastPresentResultDescription;
+        sink.stream(description
+          ? sanitizeDescriptionForChat(description)
           : '_No AI preview description is currently cached for this session._');
         sink.result('ok');
         return;
       }
-      if (!entry) throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);
+      if (!entry) throw new ModelPortError('invalid_request', this.deps.runModelCommand ? NO_MODEL_MESSAGE : NO_AVAILABLE_MODELS);
+      if (entry.id !== expected) {
+        throw new ModelPortError('invalid_request', 'The selected model changed. Check the model picker and send again.');
+      }
       turnLogger.debug(`[Chat] turn model=${entry.id}${entry.effort !== undefined ? ` effort=${entry.effort}` : ''}`);
       const trace = this.deps.traceWriter?.isEnabled() ? this.deps.traceWriter : undefined;
       const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.portSources(entry), {
@@ -336,9 +354,10 @@ export class ChatController {
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),
       });
+      const prompt = followupSession ? expandShowGraphPreviewPrompt(request.prompt, followupSession) : request.prompt;
       const result = await this.deps.runtime.run({
         model: port,
-        request: { id: requestId, ...request, prompt: expandShowGraphPreviewPrompt(request.prompt, session) },
+        request: { id: requestId, ...request, prompt },
         sink,
         signal: turn.abort.signal,
       });
@@ -361,7 +380,7 @@ export class ChatController {
         createNotices(this.deps.notifier).notifyError(
           turnLogger,
           `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,
-          `Data Lineage: the assistant could not finish — ${OUTPUT_POINTER}.`,
+          `Data Lineage: the assistant could not finish${sink.diagnostics ? ` — ${sink.diagnostics.pointer}` : ''}.`,
           failure,
         );
         if (shown) turnLogger.debug(`Chat turn failed — userMessage="${sanitizeForLog(shown)}"`);
@@ -429,7 +448,7 @@ export class ChatController {
     const sources = this.deps.modelSources();
     const mode = sources.provider;
     const { entries, invalid } = parseModelEntries(sources.models);
-    const catalog = mode === 'api-key' ? undefined : this.deps.lmCatalog();
+    const catalog = mode === 'api-key' ? undefined : this.deps.lmCatalog?.();
     if (invalid.length > 0) {
       createNotices(this.deps.notifier).notifyWarningOnce(
         this.deps.logger,
@@ -473,20 +492,9 @@ export class ChatController {
     }).sort((a, b) => CHAT_MODEL_GROUPS.indexOf(a.group) - CHAT_MODEL_GROUPS.indexOf(b.group) || a.name.localeCompare(b.name, 'en'));
   }
 
-  /**
-   * The model the next turn runs on: the saved pick while it is offered, else the first entry of
-   * the displayed list. A saved pick that is no longer offered is deleted first; a saved live
-   * model stays while the catalog has not loaded.
-   */
-  private selectedChoice(choices: readonly ModelChoice[] = this.choices()): ModelChoice | undefined {
-    const { picks, lmCatalog, modelSources } = this.deps;
-    picks.prune(choices, lmCatalog() === undefined && modelSources().provider === 'vscode-lm');
-    return choices.find((choice) => choice.id === picks.get().model) ?? choices[0];
-  }
-
   /** The sources of a turn on `choice`: entries and keys, the sign-in token and the level. */
   private portSources(choice: ModelChoice): ModelPortSources {
-    return { ...this.deps.modelSources(), effort: () => choice.effort };
+    return { ...this.deps.modelSources(), readOnlyCatalog: !this.deps.runModelCommand, effort: () => choice.effort };
   }
 
   /** The token margin of model entry `id`, created at the start value on its first turn. */
@@ -498,15 +506,20 @@ export class ChatController {
 
   /** The follow-up buttons for the session as it stands; none while a turn runs. */
   private followups(): ChatFollowup[] {
-    return this.turn ? [] : followupButtons(this.deps.getSession());
+    return this.turn || !this.sessionFollowups ? [] : followupButtons(this.deps.getSession());
   }
 
-  private stateMsg(acceptedFollowup?: string): ChatToWebviewMsg {
-    const choices = this.choices();
-    const selected = this.selectedChoice(choices);
+  private stateMsg(acceptedFollowup?: string, choices = this.choices()): Extract<ChatToWebviewMsg, { type: 'chat.state' }> {
+    const { picks, lmCatalog, modelSources } = this.deps;
+    const { provider } = modelSources();
+    const saved = picks.get().model;
+    this.implicitModelId = saved ?? this.implicitModelId ?? choices[0]?.id;
+    picks.prune(choices, provider === 'vscode-lm' && lmCatalog?.() === undefined);
+    const selected = choices.find(choice => choice.id === saved) ?? choices[0];
     return {
       type: 'chat.state',
-      provider: this.deps.modelSources().provider,
+      provider,
+      ...(!this.deps.runModelCommand && { readOnlyCatalog: true }),
       models: choices.map(({ id, label, group, efforts, effort }) => ({ id, name: label, group, ...(efforts ? { efforts: [...efforts], ...(effort !== undefined ? { effort } : {}) } : {}) })),
       selectedModelId: selected?.id ?? '',
       busy: this.turn !== undefined,

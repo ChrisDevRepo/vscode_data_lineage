@@ -11,6 +11,14 @@ export type TurnResultStatus = Extract<TurnEvent, { type: 'terminal' }>['status'
 /** Provider-neutral payload for a consent gate; `gateId` is what a user's decision carries. */
 export type GateEvent = Omit<Extract<TurnEvent, { type: 'gate' }>, 'type'>;
 
+/** Host-owned directions for finding diagnostics, omitted when no viewer is available. */
+export interface ChatDiagnostics {
+  /** Plain text destination after “Details”. */
+  readonly location: string;
+  /** A short clause directing the user to the destination, without trailing punctuation. */
+  readonly pointer: string;
+}
+
 /** Callback that receives each accepted turn event. */
 export type TurnEventConsumer = (event: TurnEvent) => void;
 
@@ -27,7 +35,10 @@ export class TurnEventSink {
   private terminal: TurnResultStatus | null = null;
   private readonly observers = new Set<TurnEventObserver>();
 
-  public constructor(private readonly consumer: TurnEventConsumer) {}
+  public constructor(
+    private readonly consumer: TurnEventConsumer,
+    public readonly diagnostics?: ChatDiagnostics,
+  ) {}
 
   /** Claimed terminal status, or `null` while the turn remains open. */
   public get terminalStatus(): TurnResultStatus | null {

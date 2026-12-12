@@ -7,6 +7,8 @@ import { z } from 'zod';
 
 /** What the host's turn error and the composer notice both say when no `ai.models` entry exists. */
 export const NO_MODEL_MESSAGE = 'No model is configured. Run Data Lineage: Add AI Model, or use Add model in the chat.';
+/** Empty catalog guidance when the viewer cannot configure models. */
+export const NO_AVAILABLE_MODELS = 'No models are available.';
 
 /** Composer notice when `vscode-lm` mode is active and VS Code lists no language model. */
 export const NO_VSCODE_LM_MODEL_MESSAGE = 'No VS Code language model is available. Sign in to a provider in VS Code, or switch dataLineageViz.ai.provider to "api-key".';
@@ -88,6 +90,7 @@ export type ChatFollowup = z.infer<typeof ChatFollowupSchema>;
 
 /** Composer state: the picker lists, the selection, whether a turn runs, and the follow-ups. */
 const ChatStateMsgSchema = z.object({
+  readOnlyCatalog: z.boolean().optional(),
   type: z.literal('chat.state'),
   provider: z.enum(['vscode-lm', 'api-key']),
   models: z.array(ChatModelSchema),
@@ -112,8 +115,9 @@ export const ChatToWebviewMsgSchemas = [ChatEventMsgSchema, ChatStateMsgSchema, 
 /** Webview→host chat frames, joined into `MainPanelToExtensionMsgSchema`; a refine decision
  * carries the change as `text`. */
 export const ChatToExtensionMsgSchemas = [
-  z.object({ type: z.literal('chat.send'), text: z.string().min(1) }),
-  z.object({ type: z.literal('chat.followup'), offerId: ChatIdSchema }),
+  // The model shown when the user sent the request. Older clients omit it.
+  z.object({ type: z.literal('chat.send'), text: z.string().min(1), modelId: ChatIdSchema.optional() }),
+  z.object({ type: z.literal('chat.followup'), offerId: ChatIdSchema, modelId: ChatIdSchema.optional() }),
   z.object({ type: z.literal('chat.cancel'), turnId: ChatIdSchema }),
   z.object({
     type: z.literal('chat.gate'),

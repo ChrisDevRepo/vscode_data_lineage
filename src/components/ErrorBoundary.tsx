@@ -1,5 +1,5 @@
-import { Component, type ReactNode, type ErrorInfo } from 'react';
-import { getHost } from '../contexts/HostContext';
+import { Component, type ReactNode, type ContextType, type ErrorInfo } from 'react';
+import { getHost, HostContext } from '../contexts/HostContext';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -23,6 +23,9 @@ interface ErrorBoundaryState {
  * and calls the optional `onError` (`componentDidCatch`).
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  static contextType = HostContext;
+  declare context: ContextType<typeof HostContext>;
+
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, error: null, resetKey: props.resetKey };
@@ -45,7 +48,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    getHost().post({
+    (this.context ?? getHost()).post({
       type: 'error',
       source: 'error-boundary',
       error: error.message,

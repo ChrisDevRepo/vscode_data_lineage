@@ -772,8 +772,8 @@ export const ExtensionToWebviewMsgSchema = z.discriminatedUnion('type', [
    * bar.
    */
   z.object({ type: z.literal('request-back') }),
-  z.object({ type: z.literal('ai-view-preview'), name: z.string(), nodeIds: z.array(z.string()), aiMetadata: AIViewMetadataSchema }),
-  z.object({ type: z.literal('ai-view-clear') }),
+  z.object({ type: z.literal('ai-view-preview'), previewId: z.string().min(1).optional(), name: z.string(), nodeIds: z.array(z.string()), aiMetadata: AIViewMetadataSchema }),
+  z.object({ type: z.literal('ai-view-clear'), previewId: z.string().min(1).optional() }),
   ...ChatToWebviewMsgSchemas,
 ]);
 
@@ -841,7 +841,7 @@ export const MainPanelToExtensionMsgSchema = z.discriminatedUnion('type', [
   WebviewLogMessageSchema,
   WebviewErrorMessageSchema,
   WebviewWarningMessageSchema,
-  z.object({ type: z.literal('view-render-result'), rendered: z.number(), of: z.number(), unresolved: z.array(z.string()) }),
+  z.object({ type: z.literal('view-render-result'), previewId: z.string().min(1).optional(), status: z.enum(['rendered', 'refused']).optional(), rendered: z.number().int().nonnegative(), of: z.number().int().nonnegative(), unresolved: z.array(z.string()) }),
   ...ChatToExtensionMsgSchemas,
 ]);
 
@@ -918,15 +918,20 @@ export type ColumnStats = z.infer<typeof ColumnStatsSchema>;
 
 /** Comprehensive statistical profile for a database table. */
 const TableStatsSchema = z.object({
-  /** Total rows evaluated (or sampled). */
-  rowCount: z.number(),
+  /** Exact rows read by the aggregate query, including when it reads a sample. */
+  rowCount: z.int().nonnegative(),
   columns: z.array(ColumnStatsSchema),
-  /** Whether the data was sampled or fully scanned. */
-  sampled: z.boolean(),
-  /** The percentage of the table that was sampled. */
-  samplePercent: z.number().optional(),
   warnings: z.array(z.string()).optional(),
-});
+}).and(z.discriminatedUnion('sampled', [
+  z.object({ sampled: z.literal(false) }),
+  z.object({
+    sampled: z.literal(true),
+    /** Estimated table size from partition metadata. */
+    estimatedRowCount: z.int().nonnegative(),
+    /** Target percentage used by the sampling plan. */
+    samplePercent: z.int().min(1).max(100),
+  }),
+]));
 
 export type TableStats = z.infer<typeof TableStatsSchema>;
 

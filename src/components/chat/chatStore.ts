@@ -30,6 +30,7 @@ export interface ChatState {
    * empty.
    */
   ready: boolean;
+  readOnlyCatalog?: boolean;
   /** Active AI transport (`vscode-lm` vs `api-key`). */
   provider: 'vscode-lm' | 'api-key';
   models: ChatModelOption[];
@@ -44,7 +45,7 @@ export type ChatAction =
   | { type: 'send'; text: string }
   | { type: 'clear-followups' }
   | { type: 'host-event'; turnId: string; event: TurnEvent; replacesAnalysis?: boolean }
-  | { type: 'host-state'; provider: 'vscode-lm' | 'api-key'; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
+  | { type: 'host-state'; readOnlyCatalog?: boolean; provider: 'vscode-lm' | 'api-key'; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
   | { type: 'host-history'; messages: ChatHistoryMessage[] }
   | { type: 'gate-decided'; turnId: string; gateId: string; decision: GateDecision };
 
@@ -120,6 +121,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...(action.acceptedFollowup === undefined ? state : appendUserMessage(state, action.acceptedFollowup)),
         provider: action.provider,
+        readOnlyCatalog: action.readOnlyCatalog,
         models: action.models,
         selectedModelId: action.selectedModelId,
         turnId: action.turnId,

@@ -1,7 +1,7 @@
 /**
- * Outcome of handing a preview to the result panel: `delivered` (the webview accepted it; the user
+ * Outcome of handing a preview to the result panel: `delivered` (the webview rendered it; the user
  * sees the graph and description), `no_panel` (no panel open; the preview was not shown),
- * `post_failed` (a panel exists but the send was refused by schema or transport; a failure).
+ * `post_failed` (the panel did not confirm a complete render).
  */
 export type PreviewDelivery = 'delivered' | 'no_panel' | 'post_failed';
 
@@ -9,7 +9,7 @@ export type PreviewDelivery = 'delivered' | 'no_panel' | 'post_failed';
  * Assembles the chat-channel answer from a presented result's authored parts and the preview's
  * delivery outcome. What chat receives depends on whether the user can read the preview:
  * - `delivered`: graph and description are on screen; chat carries the summary only.
- * - `post_failed` and `no_panel`: the preview never reached the user and the chat has no deferred
+ * - `post_failed` and `no_panel`: the render is unconfirmed and the chat has no deferred
  *   "Show in Graph" button; chat carries the summary followed by the whole assembled description,
  *   unaltered (without a description, the summary, intro and closing).
  *

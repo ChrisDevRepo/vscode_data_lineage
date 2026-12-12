@@ -216,8 +216,7 @@ function validateQuery(query: string): ToolRejection | null {
  * list-all and substring-only hits. `filter_context` is served only when the user filter hides
  * an object.
  *
- * @param offeredTools - The tools the caller serves (the chat stage's set); a
- *   hint names only these.
+ * @param offeredTools - Hints may name only the tools available in this host and chat stage.
  * @param activeFilter - Current UI filter state to tag results.
  * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `normalizeSearchQueryInput`
  *   rewrites the query (e.g. `[dbo].[FactSales]` into schema `dbo` and name `FactSales`).
@@ -225,7 +224,7 @@ function validateQuery(query: string): ToolRejection | null {
  */
 export function searchObjects(
   model: DatabaseModel,
-  offeredTools: ReadonlySet<string>,
+  offeredTools: Pick<ReadonlySet<string>, 'has'>,
   query: string,
   schemas?: string[],
   activeFilter?: SerializedFilterState | null,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer } from 'react';
 import { useHost } from '../../contexts/HostContext';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../../engine/shared/bridgeContract';
 import type { ChatToExtensionMsg } from '../../engine/shared/chatContract';
-import { webLog } from '../../utils/webLog';
+import { useWebviewDiagnostics } from '../../hooks/useWebviewDiagnostics';
 import { chatReducer, initialChatState, type ChatState, type GateDecision } from './chatStore';
 
 /** A guided model command the view can ask the host to run. */
@@ -30,6 +30,7 @@ export interface ChatActions {
  */
 export function useChat(): { state: ChatState; actions: ChatActions } {
   const host = useHost();
+  const { webLog } = useWebviewDiagnostics();
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
 
   useEffect(() => {
@@ -59,15 +60,15 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
     const unsubscribe = host.subscribe(handler);
     host.post({ type: 'chat.ready' });
     return unsubscribe;
-  }, [host]);
+  }, [host, webLog]);
 
-  const turnId = state.turnId;
+  const { turnId, selectedModelId } = state;
   const actions: ChatActions = {
     send: useCallback((text: string) => {
       dispatch({ type: 'send', text });
-      host.post({ type: 'chat.send', text });
-    }, [host]),
-    followup: useCallback((offerId: string) => host.post({ type: 'chat.followup', offerId }), [host]),
+      host.post({ type: 'chat.send', text, modelId: selectedModelId });
+    }, [host, selectedModelId]),
+    followup: useCallback((offerId: string) => host.post({ type: 'chat.followup', offerId, modelId: selectedModelId }), [host, selectedModelId]),
     cancel: useCallback(() => {
       // Stop is offered only while the host reports a turn, so `turnId` is set here.
       if (turnId !== undefined) host.post({ type: 'chat.cancel', turnId });

@@ -2,12 +2,11 @@
  * Covers the four defensive guards in `buildGraphologyGraph` (src/engine/graphBuilder.ts):
  * an empty-id node is skipped and warned, a duplicate node id is skipped and warned, an edge
  * whose source or target is not a graph node is dropped without a warning, and a duplicate
- * source→target edge is added only once. The two warn branches are read through the module's log
- * sink, which is the engine's only diagnostic route.
+ * source→target edge is added only once. The caller receives the warnings for its own build.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildGraphologyGraph, setGraphLogSink } from '../../../src/engine/graphBuilder';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { buildGraphologyGraph, type GraphDiagnostics } from '../../../src/engine/graphBuilder';
 import type { DatabaseModel, LineageEdge, LineageNode } from '../../../src/engine/types';
 
 function node(overrides: Partial<LineageNode> = {}): LineageNode {
@@ -30,19 +29,16 @@ type LoggedLine = { category: string; level: string; text: string };
 describe('buildGraphologyGraph — defensive guards', () => {
   let logged: LoggedLine[];
 
-  beforeEach(() => {
-    logged = [];
-    setGraphLogSink((category, level, text) => { logged.push({ category, level, text }); });
-  });
+  const diagnostics: GraphDiagnostics = {
+    log: (category, level, text) => { logged.push({ category, level, text }); },
+  };
 
-  afterEach(() => {
-    setGraphLogSink(() => {});
-  });
+  beforeEach(() => { logged = []; });
 
   it('skips a node with an empty id and warns with a count, its schema.name at debug', () => {
     const model = modelOf([node({ id: '', schema: 'dbo', name: 'Ghost' })], []);
 
-    const graph = buildGraphologyGraph(model);
+    const graph = buildGraphologyGraph(model, diagnostics);
 
     expect(graph.order).toBe(0);
     expect(logged).toEqual([
@@ -60,7 +56,7 @@ describe('buildGraphologyGraph — defensive guards', () => {
       [],
     );
 
-    const graph = buildGraphologyGraph(model);
+    const graph = buildGraphologyGraph(model, diagnostics);
 
     expect(graph.order).toBe(1);
     expect(graph.getNodeAttribute('[dbo].[table1]', 'name')).toBe('Table1');
@@ -76,7 +72,7 @@ describe('buildGraphologyGraph — defensive guards', () => {
       [{ source: '[dbo].[missing]', target: '[dbo].[table1]', type: 'body' }],
     );
 
-    const graph = buildGraphologyGraph(model);
+    const graph = buildGraphologyGraph(model, diagnostics);
 
     expect(graph.size).toBe(0);
     expect(logged).toEqual([]);
@@ -88,7 +84,7 @@ describe('buildGraphologyGraph — defensive guards', () => {
       [{ source: '[dbo].[table1]', target: '[dbo].[missing]', type: 'body' }],
     );
 
-    const graph = buildGraphologyGraph(model);
+    const graph = buildGraphologyGraph(model, diagnostics);
 
     expect(graph.size).toBe(0);
     expect(logged).toEqual([]);
@@ -106,7 +102,7 @@ describe('buildGraphologyGraph — defensive guards', () => {
       ],
     );
 
-    const graph = buildGraphologyGraph(model);
+    const graph = buildGraphologyGraph(model, diagnostics);
 
     expect(graph.size).toBe(1);
     expect(graph.getEdgeAttribute('[dbo].[table1]→[dbo].[table2]', 'type')).toBe('body');

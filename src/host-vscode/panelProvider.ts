@@ -4,7 +4,7 @@ import { Logger, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce } from './notices';
 import { getUri } from './getUri';
 import { getNonce } from '../utils/getNonce';
-import { createBridgeHost, postToWebview } from './bridgeHost';
+import { createBridgeHost, postToWebview, toResultPanel } from './bridgeHost';
 import { createMessageHandlers, type ReportDocumentRef } from './handlers';
 import { dispatch } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
@@ -14,6 +14,7 @@ import {
   type MainPanelToExtensionMsg,
 } from '../engine/shared/bridgeContract';
 
+let activePreview: ReturnType<typeof toResultPanel>;
 let activePanel: vscode.WebviewPanel | undefined;
 let activeTriggerDemo: (() => Promise<void>) | undefined;
 /**
@@ -24,6 +25,9 @@ const reportDocumentRef: ReportDocumentRef = {};
 
 /** Retrieves the currently active lineage webview panel, if one exists. */
 export function getActivePanel() { return activePanel; }
+
+/** Capture the channel at turn start so panel replacement cannot redirect a pending preview. */
+export function getActivePreview() { return activePreview; }
 
 /**
  * Creates, restores and manages the lifecycle of the primary Data Lineage Webview: reveals the
@@ -83,6 +87,8 @@ export function openPanel(
   );
 
   activePanel = panel;
+  const preview = toResultPanel(panel)!;
+  activePreview = preview;
   panel.webview.html = getWebviewHtml(panel.webview, context.extensionUri, loadDemo, chat !== undefined);
 
   const host = createBridgeHost(panel, context, outputChannel);
@@ -94,6 +100,8 @@ export function openPanel(
 
   panel.onDidDispose(() => {
     bridgeLogger.info('Panel disposed');
+    preview.dispose();
+    activePreview = undefined;
     chatView?.dispose();
     activePanel = undefined;
     activeTriggerDemo = undefined;
@@ -130,7 +138,10 @@ export function openPanel(
     'webview',
     rawMsg,
     bridgeLogger,
-    (msg) => (handlers[msg.type] as (m: MainPanelToExtensionMsg) => Promise<void> | void)(msg),
+    (msg) => {
+      if (msg.type === 'view-render-result' && msg.previewId && !preview.receive(msg)) return;
+      return (handlers[msg.type] as (m: MainPanelToExtensionMsg) => Promise<void> | void)(msg);
+    },
     (err, msg) => notifyErrorOnce(
       bridgeLogger,
       `Handler '${msg.type}' threw unexpectedly`,

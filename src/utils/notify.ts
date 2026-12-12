@@ -1,14 +1,6 @@
-/**
- * Routes notifications from the sandboxed Webview, which cannot use `vscode.window`, to the
- * extension host over the IPC layer so UI components can trigger native VS Code toasts.
- */
+import type { HostTransport } from '../ports';
 
-import { getHost } from '../contexts/HostContext';
-
-/**
- * Dispatches a warning notification to the host. The host adds the `Data Lineage:` prefix; callers
- * pass only the message body.
- */
-export function notifyUser(text: string): void {
-  getHost().post({ type: 'show-warning', text });
+/** Sends a warning body to the host, which owns the presentation and any prefix. */
+export function notifyUser(text: string, host: HostTransport): void {
+  host.post({ type: 'show-warning', text });
 }

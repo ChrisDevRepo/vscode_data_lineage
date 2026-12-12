@@ -289,7 +289,7 @@ export function createSettingsHandlers(
 
       bridgeLogger.error(`Webview ${sanitizeForLog(source)} — messageType=error; source=${sanitizeForLog(source)}; component=${componentLine}`, err);
       bridgeLogger.debug(`Webview ${sanitizeForLog(source)} error notification="${userMessage}" context=${contextLine}`);
-      if (isFirstToast('Webview error', userMessage)) ports.notifier.error(userMessage);
+      if (isFirstToast(ports.notifier, 'Webview error', userMessage)) ports.notifier.error(userMessage);
     },
     'show-warning': (msg) => {
       const text = typeof msg.text === 'string' ? msg.text : '';
@@ -301,6 +301,10 @@ export function createSettingsHandlers(
       );
     },
     'view-render-result': (msg) => {
+      if (msg.status === 'refused') {
+        bridgeLogger.warn(`AI view refused — ${msg.rendered}/${msg.of} rendered, ${msg.unresolved.length} unresolved`);
+        return;
+      }
       if (msg.of === 0) return;
       if (msg.rendered === msg.of) {
         bridgeLogger.debug(`AI view rendered — ${msg.rendered}/${msg.of} nodes resolved`);

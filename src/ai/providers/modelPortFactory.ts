@@ -9,12 +9,14 @@ import { ProviderModelPort, type ProviderChat, type ProviderModelPortOptions } f
 import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
 import { createNamedModelPort, type Credential } from './namedProviders';
 import { createProviderModelPort } from './openAiTransport';
-import { NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
+import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 
 /** Where the entry list and the keys live; the VS Code API fits it. */
 export interface ModelPortSources {
   /** Active transport lane, read once from the `ai.provider` setting. */
   readonly provider: AiProviderMode;
+  /** Suppress local setup instructions when the viewer cannot edit the catalog. */
+  readonly readOnlyCatalog?: boolean;
   /** The raw `dataLineageViz.ai.models` value. */
   readonly models: unknown;
   readonly secrets: { get(key: string): PromiseLike<string | undefined> };
@@ -49,9 +51,10 @@ export async function createConfiguredModelPort(
   options: ProviderModelPortOptions & { readonly entryId: string },
 ): Promise<ProviderModelPort> {
   const mode = sources.provider;
+  const missingModel = sources.readOnlyCatalog ? NO_AVAILABLE_MODELS : NO_MODEL_MESSAGE;
   const { entryId, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
-    if (mode === 'api-key') throw new ModelPortError('invalid_request', NO_MODEL_MESSAGE);
+    if (mode === 'api-key') throw new ModelPortError('invalid_request', missingModel);
     const chat = sources.lmChat?.(entryId);
     if (!chat) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entryId}".`);
     return new ProviderModelPort(chat, portOptions);
@@ -62,7 +65,7 @@ export async function createConfiguredModelPort(
     const named = invalid.find((candidate) => candidate.name === entryId);
     throw new ModelPortError('invalid_request', named
       ? `Model entry "${named.name}" is invalid in ai.models.`
-      : NO_MODEL_MESSAGE);
+      : missingModel);
   }
   if (isNamedEntry(entry) && entry.auth === 'sign-in') {
     const { token } = sources;
@@ -74,7 +77,9 @@ export async function createConfiguredModelPort(
   if (!apiKey) {
     throw new ModelPortError(
       'no_permission',
-      `No API key is stored for model entry "${entry.id}"; run Data Lineage: Update AI Model Key.`,
+      sources.readOnlyCatalog
+        ? `No API key is stored for model entry "${entry.id}".`
+        : `No API key is stored for model entry "${entry.id}"; run Data Lineage: Update AI Model Key.`,
     );
   }
   return isNamedEntry(entry)

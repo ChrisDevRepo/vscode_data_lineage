@@ -1,3 +1,4 @@
+import type { OutputDefinitions } from '../prompting/outputDefinitions';
 import type { ColumnEdge } from '../sm/smTypes';
 import type { SmNodeState, SmState } from '../sm/navigationSnapshotSchema';
 import type { AIViewMetadata } from '../../engine/projectStore';
@@ -177,7 +178,8 @@ export const SECTIONS_PLACEHOLDER = '{{sections}}';
 
 /** Loader result: the instruction strings plus the section labels declared beside them. */
 export interface AiOutputTemplateSet {
-  readonly templates: AiOutputTemplates;
+  readonly templates: Readonly<AiOutputTemplates>;
+  readonly definitions: OutputDefinitions;
   /** Section labels per capture angle. */
   readonly sections: AiOutputSections;
 }

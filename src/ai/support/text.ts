@@ -5,7 +5,6 @@
  */
 
 import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
-import { OUTPUT_CHANNEL_NAME } from '../../utils/log';
 import { redactSecrets } from '../../utils/redact';
 import { safeIdentifier } from './logIdentifier';
 
@@ -234,9 +233,6 @@ const STOP_LINE: Readonly<Record<StopSource, { readonly verb: 'failed' | 'stoppe
   model_replies: { verb: 'stopped', label: 'model replies rejected' },
 };
 
-/** Closing sentence of every {@link describeTurnStop} line. */
-const TURN_STOP_LINE_END = `Details: Output › ${OUTPUT_CHANNEL_NAME}.`;
-
 /**
  * The chat block of one committed hop: a bold `Hop n/m` header and the finding summary in italics
  * (`summary` already Markdown-escaped). UI progress, not a model reply.
@@ -287,7 +283,7 @@ export function turnStopLogFields(stop: TurnStop): string {
  *
  * @param modelName - Display name of the request's model, naming a provider error's sender.
  */
-export function describeTurnStop(stop: TurnStop, modelName: string): string {
+export function describeTurnStop(stop: TurnStop, modelName: string, diagnosticsLocation?: string): string {
   const { verb, label } = STOP_LINE[stop.source];
   const quoted = quotedExternalMessage(stop);
   const codes = quoted && stop.diagnostic ? causeCodes(stop.diagnostic) : [stop.code];
@@ -296,7 +292,8 @@ export function describeTurnStop(stop: TurnStop, modelName: string): string {
   const text = quoted ?? (stop.detail && escapeMarkdownText(stop.detail));
   const body = `**Request ${verb}:** ${label}${sender.length ? ` (${sender.join(', ')})` : ''}`
     + (text ? `${sender.length ? ': ' : ' '}${text}` : '');
-  return `${/[.!?]"?$/.test(body) ? body : `${body}.`} ${TURN_STOP_LINE_END}`;
+  const sentence = /[.!?]"?$/.test(body) ? body : `${body}.`;
+  return diagnosticsLocation ? `${sentence} Details: ${escapeMarkdownText(diagnosticsLocation)}.` : sentence;
 }
 
 function safeDiagnosticToken(value: string, fallback: string): string {

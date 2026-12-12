@@ -1,5 +1,23 @@
-import { useEffect, useRef } from 'react';
-import { isTextEntryTarget, isTextEntryTargetWithContent } from '../ui/keyboardShortcuts';
+import { type RefObject, createContext, useContext, useEffect, useRef } from 'react';
+import { SHORTCUT_KEYS, type AppShortcutId, isTextEntryTarget, isTextEntryTargetWithContent } from '../ui/keyboardShortcuts';
+
+/** Hosts may restrict graph actions for both shortcut registration and Help. */
+export const ShortcutContext = createContext<ReadonlySet<AppShortcutId>>(
+  new Set(Object.keys(SHORTCUT_KEYS) as AppShortcutId[]),
+);
+
+/** Registers a documented shortcut only when supported by this host. */
+export function useAppShortcut(
+  id: AppShortcutId,
+  callback: () => void,
+  preventDefault = false,
+  options: KeyboardShortcutOptions = {},
+): void {
+  const supported = useContext(ShortcutContext);
+  useKeyboardShortcut(SHORTCUT_KEYS[id], callback, preventDefault, {
+    ...options, active: supported.has(id) && options.active !== false,
+  });
+}
 
 /** Tuning knobs for one {@link useKeyboardShortcut} registration. */
 interface KeyboardShortcutOptions {
@@ -18,7 +36,11 @@ interface KeyboardShortcutOptions {
   active?: boolean;
 }
 
+/** Restricts document shortcuts to events originating in this embedded graph. */
+export const ShortcutRoot = createContext<RefObject<HTMLElement | null> | null>(null);
+
 interface RegisteredShortcut {
+  root: RefObject<HTMLElement | null> | null;
   keys: string[];
   priority: number;
   preventDefault: boolean;
@@ -40,6 +62,7 @@ function dispatch(e: KeyboardEvent): void {
   let winner: RegisteredShortcut | null = null;
   for (const entry of registry) {
     if (!entry.keys.includes(key)) continue;
+    if (entry.root && (!(e.target instanceof Node) || !entry.root.current?.contains(e.target))) continue;
     if (entry.isBlocked(e.target)) continue;
     if (!winner || entry.priority > winner.priority) winner = entry;
   }
@@ -64,7 +87,7 @@ function acquireListener(): () => void {
 }
 
 /**
- * Registers global keyboard shortcuts in the VS Code webview.
+ * Registers global keyboard shortcuts in the document.
  *
  * All registrations share one `document` `keydown` listener. Matching is case-insensitive and
  * ignores events with a Ctrl/Cmd/Alt modifier, so bare letters never collide with chords like
@@ -92,6 +115,7 @@ export function useKeyboardShortcut(
   preventDefault = false,
   options: KeyboardShortcutOptions = {},
 ): void {
+  const root = useContext(ShortcutRoot);
   const callbackRef = useRef(callback);
   callbackRef.current = callback;
   const { priority = 0, allowEmptyTextEntry = false, active = true } = options;
@@ -101,6 +125,7 @@ export function useKeyboardShortcut(
     if (!active) return;
     const keys = (Array.isArray(key) ? key : [key]).map(k => k.toLowerCase());
     const entry: RegisteredShortcut = {
+      root,
       keys,
       priority,
       preventDefault,
@@ -113,5 +138,5 @@ export function useKeyboardShortcut(
       registry.delete(entry);
       release();
     };
-  }, [keysDep, preventDefault, priority, allowEmptyTextEntry, active]);
+  }, [root, keysDep, preventDefault, priority, allowEmptyTextEntry, active]);
 }

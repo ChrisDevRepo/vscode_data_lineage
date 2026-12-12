@@ -3,7 +3,7 @@ import Graph from 'graphology';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { DatabaseModel, FilterState, ExtensionConfig, DEFAULT_CONFIG, type CustomNodeData } from '../engine/types';
 import { buildGraph, buildGraphNoLayout, getGraphMetrics, hasCachedLayout, layoutCacheKey, objectLayoutInputForGraph, seedLayoutCache } from '../engine/graphBuilder';
-import { refuseOverObjectLimit } from '../utils/objectLimitGuard';
+import { useWebviewDiagnostics } from './useWebviewDiagnostics';
 import { filterBySchemas } from '../engine/modelFilters';
 import { visibleModel } from '../engine/shared/modelFilters';
 import { serializeFilter } from '../engine/projectStore';
@@ -11,25 +11,29 @@ import { createSchemaColorMap, getSchemaColorFromMap } from '../utils/schemaColo
 import { createLayoutWorkerClient } from '../utils/layoutWorkerClient';
 import LayoutWorker from '../utils/layout.worker?worker&inline';
 import { errorMessage } from '../utils/errorMessage';
-import { webLog } from '../utils/webLog';
 
-const logPrewarmSkipped = (reason: string): void => {
-  webLog('Filter', 'debug', `Layout prewarm skipped (${reason})`);
-};
-
-const layoutWorker = createLayoutWorkerClient(() => new LayoutWorker(), logPrewarmSkipped);
+const layoutWorker = createLayoutWorkerClient(() => new LayoutWorker());
 
 /**
  * Lays out the Object View graph in a worker and seeds the layout cache, so the later Schema View →
  * Object View switch finds its positions without running Dagre on the UI thread. Without a usable
  * worker the switch lays out on the main thread.
  */
-function prewarmObjectLayout(graph: Graph, config: ExtensionConfig): void {
+function prewarmObjectLayout(
+  graph: Graph,
+  config: ExtensionConfig,
+  webLog: ReturnType<typeof useWebviewDiagnostics>['webLog'],
+): void {
   if (typeof Worker === 'undefined') return;
   const input = objectLayoutInputForGraph(graph, config);
   const key = layoutCacheKey(input);
   if (hasCachedLayout(input, key)) return;
-  layoutWorker.runDagre(input)?.then(
+  const logPrewarmSkipped = (reason: string): void => {
+    webLog('Filter', 'debug', `Layout prewarm skipped (${reason})`);
+  };
+  const pending = layoutWorker.runDagre(input);
+  if (!pending) return logPrewarmSkipped('worker unavailable');
+  pending.then(
     (positions) => {
       if (!seedLayoutCache(input, positions, key)) logPrewarmSkipped('incomplete layout');
     },
@@ -78,6 +82,7 @@ interface UseGraphologyReturn {
  * for Schema View and withheld when the render limit is exceeded.
  */
 export function useGraphology(): UseGraphologyReturn {
+  const { webLog, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
   const [flowNodes, setFlowNodes] = useState<FlowNode<CustomNodeData>[]>([]);
   const [flowEdges, setFlowEdges] = useState<FlowEdge[]>([]);
   const [graph, setGraph] = useState<Graph | null>(null);
@@ -87,7 +92,7 @@ export function useGraphology(): UseGraphologyReturn {
   const [renderedSchemas, setRenderedSchemas] = useState<string[]>([]);
 
   const refusesBuild = useCallback((model: DatabaseModel, filter: Pick<FilterState, 'schemas'>, config: ExtensionConfig = DEFAULT_CONFIG): boolean =>
-    refuseOverObjectLimit(filterBySchemas(model, filter.schemas), config.maxNodes, 'Filter') !== null, []);
+    refuseOverObjectLimit(filterBySchemas(model, filter.schemas), config.maxNodes, 'Filter') !== null, [refuseOverObjectLimit]);
 
   const buildFromModel = useCallback((model: DatabaseModel, filter: FilterState, config: ExtensionConfig = DEFAULT_CONFIG, skipLayout = false, annotatedNodeIds?: readonly string[]): number => {
     const filtered = filterBySchemas(model, filter.schemas);
@@ -118,7 +123,7 @@ export function useGraphology(): UseGraphologyReturn {
 
     if (count > config.renderLimit) {
       webLog('Filter', 'warn', `Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`);
-      const result = buildGraphNoLayout(visible, config);
+      const result = buildGraphNoLayout(visible, config, graphDiagnostics);
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);
       setGraph(result.graph);
@@ -130,20 +135,20 @@ export function useGraphology(): UseGraphologyReturn {
     setRenderLimitHit(0);
 
     if (skipLayout) {
-      const result = buildGraphNoLayout(visible, config);
+      const result = buildGraphNoLayout(visible, config, graphDiagnostics);
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);
       setGraph(result.graph);
       setMetrics(getGraphMetrics(result.graph));
       webLog('Filter', 'info', `Schema View - ${count} nodes (layout skipped)`);
-      prewarmObjectLayout(result.graph, config);
+      prewarmObjectLayout(result.graph, config, webLog);
       return count;
     }
 
     const t0 = performance.now();
     let result: ReturnType<typeof buildGraph>;
     try {
-      result = buildGraph(visible, config, annotatedNodeIds);
+      result = buildGraph(visible, config, annotatedNodeIds, graphDiagnostics);
     } catch (e) {
       // The layout already told the user; render nothing rather than nodes at invented positions.
       webLog('Filter', 'error', 'Graph build failed');
@@ -160,7 +165,7 @@ export function useGraphology(): UseGraphologyReturn {
     setMetrics(getGraphMetrics(result.graph));
     webLog('Filter', 'info', `Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`);
     return count;
-  }, []);
+  }, [refuseOverObjectLimit, webLog, graphDiagnostics]);
 
   return { flowNodes, flowEdges, graph, metrics, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild };
 }

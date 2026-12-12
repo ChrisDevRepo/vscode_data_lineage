@@ -69,7 +69,7 @@ export interface DacpacLoaderState {
  * two-phase for DACPACs and live databases: a schema selector, then the full DDL parse and graph
  * build.
  */
-export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => void): DacpacLoaderState {
+export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => void, enabled = true): DacpacLoaderState {
   const host = useHost();
   const [model, setModel] = useState<DatabaseModel | null>(null);
   const [schemaPreview, setSchemaPreview] = useState<SchemaPreview | null>(null);
@@ -142,6 +142,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     const handler = (data: unknown) => {
       const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
       // `App` listens to the same frames and reports an invalid one; reporting it here too would
@@ -250,7 +251,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
     const unsubscribe = host.subscribe(handler);
     host.post({ type: 'ready' });
     return unsubscribe;
-  }, [onConfigReceived, applyModel, applySchemaPreview, host]);
+  }, [enabled, onConfigReceived, applyModel, applySchemaPreview, host]);
 
   const visualize = useCallback((schemas: Set<string>, projectName?: string, projectId?: string) => {
     setSelectedSchemas(schemas);

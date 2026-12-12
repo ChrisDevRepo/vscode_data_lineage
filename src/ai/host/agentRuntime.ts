@@ -247,7 +247,7 @@ export class AgentRuntime {
   ): TurnResultStatus {
     let claimed: boolean;
     let sinkFailure: { readonly cause: unknown } | undefined;
-    const message = error && describeTurnStop(error, this.model.identity.name);
+    const message = error && describeTurnStop(error, this.model.identity.name, this.sink.diagnostics?.location);
     try {
       claimed = message ? this.sink.fail(message) : this.sink.result(status);
     } catch (cause) {

@@ -33,7 +33,7 @@ import { type SerializedFilterState } from '../../engine/projectStore';
 import { countShownNodes } from '../../engine/shared/modelFilters';
 import { getAllowedLmToolNames, activeModeOf, type LmStage } from '../tools/toolPolicy';
 import type { z } from 'zod';
-import { ToolRegistry, toolResult, type ToolCallContext, type ToolResult } from '../tools/registry';
+import { filterRegistry, ToolRegistry, toolResult, type IToolRegistry, type ToolCallContext, type ToolResult } from '../tools/registry';
 import { TOOL_DEFS, type ToolName } from '../tools/toolDefs';
 import { isConsentGateRejection, makeRejection, NoProjectLoadedError } from '../support/toolErrorEnvelope';
 import { type TurnTokenBudget } from '../support/tokenBudget';
@@ -52,8 +52,8 @@ import { REJECTION_CODES } from '../support/rejectionCodes';
 /** The active result panel as the host hands it over: reveal it, send it one validated preview. */
 interface ResultPanel {
   reveal(): void;
-  /** Resolves `false` when the send was dropped or refused; the caller names the outcome. */
-  send(message: AiViewPreviewMessage, logger: Logger): PromiseLike<boolean>;
+  /** Resolves true only after a confirmed render. */
+  send(message: AiViewPreviewMessage, logger: Logger, signal?: AbortSignal): PromiseLike<boolean>;
 }
 /**
  * The analysis config the sidebar runs with: thresholds and the `dataLineageViz.maxNodes` island
@@ -138,7 +138,7 @@ class ToolHandler implements ToolServices {
 
   /**
    * Reveals the result panel and posts one preview, naming the outcome: `no_panel`, `delivered`, or
-   * `post_failed` (the validated send was dropped or refused). A transport throw propagates. A
+   * `post_failed` (no confirmed render). A transport throw propagates. A
    * schema drop is only a log line here; the AI host's failed-render notice is the one
    * user-visible notice.
    */
@@ -146,7 +146,7 @@ class ToolHandler implements ToolServices {
     const panel = this.getPanel();
     if (!panel) return 'no_panel';
     panel.reveal();
-    return (await panel.send(message, this.logger)) ? 'delivered' : 'post_failed';
+    return (await panel.send(message, this.logger, this.signal)) ? 'delivered' : 'post_failed';
   }
 
   public requireModel(): DatabaseModel {
@@ -257,12 +257,12 @@ class ToolHandler implements ToolServices {
     return this.logAndReturn('lineage_get_screen_state', screen, input);
   }
 
-  public searchObjects(input: unknown, registry: ToolRegistry) {
+  public searchObjects(input: unknown, registry: IToolRegistry) {
     const parsed = parseToolInput(SearchObjectsInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_search_objects', parsed.error, input);
     const { query, schemas } = parsed.data;
     const allowed = getAllowedLmToolNames(this.deriveLmStage(this.getSession()));
-    const offered = new Set([...allowed].filter(name => registry.has(name)));
+    const offered = filterRegistry(registry, allowed);
     return this.logAndReturn('lineage_search_objects', searchObjects(this.requireModel(), offered, query, schemas, this.getSession().filter, msg => this.logger.debug(msg)), input);
   }
 

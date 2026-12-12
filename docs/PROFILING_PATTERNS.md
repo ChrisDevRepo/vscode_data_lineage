@@ -53,6 +53,12 @@ WHERE p.object_id = OBJECT_ID(N'[schema].[table]')
   AND p.index_id IN (0, 1)
 ```
 
+Profiling stops before reading the table if the catalog count is missing,
+NULL, invalid or outside the safe integer range. A catalog count of zero is
+valid. The aggregate measures rows read with `COUNT_BIG(*)`. For a full scan
+this is the reported total. For a sample, the table total is a catalog
+estimate and the sample size is the number of rows actually read.
+
 Aggregates, one row from a single `SELECT` over the table. Each profiled column
 adds the fragments for its type:
 
@@ -64,7 +70,7 @@ adds the fragments for its type:
 | Standard, string | Quick, plus `MIN` and `MAX` of `LEN`; empty-string count |
 
 ```sql
-SELECT [COUNT_BIG(*) AS __rows,]
+SELECT COUNT_BIG(*) AS __rows,
   APPROX_COUNT_DISTINCT([col]) AS c0_d,
   SUM(CASE WHEN [col] IS NULL THEN 1 ELSE 0 END) AS c0_n
   -- more fragments per column
@@ -91,7 +97,7 @@ With `TABLESAMPLE`, the target sample size is converted to a whole percent of
 the table: `ceil(sampleSize / rowCount * 100)`, at least 1 and at most 100. The
 sample is therefore approximate and can read more rows than `sampleSize`.
 NULL %, completeness and uniqueness are computed against the rows read. The
-"Sampled n%" label uses the same percent as the query.
+"Sample target" label shows the requested percentage.
 
 ## Settings
 

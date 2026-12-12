@@ -47,7 +47,7 @@ import { captureDiscoveryWalkFromObservations, queueDiscoveryBudgetNotice } from
 import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
 import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
 import { getModelNodeMap } from '../tools/handlers/toolServices';
-import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, OUTPUT_POINTER, type Logger } from '../../utils/log';
+import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, type Logger } from '../../utils/log';
 import { escapeDelimitedJson, escapeMarkdownText, escapePromptText, truncAtWordBoundary, describeTurnStop, hopProgressBlock, sanitizeDescriptionForChat, sanitizeProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../support/text';
 import {
   buildActiveHopInstruction,
@@ -129,7 +129,10 @@ const PHASE_PROGRESS_LABELS: Readonly<Record<InstructionPhase, string>> = {
  * text — one wording, read wherever the notice is shown so it can never drift between the
  * synthesis-breaker path and the preview-dispatch path.
  */
-const SYNTHESIS_RENDER_FAILED_NOTICE = `_The AI preview could not be rendered; ${OUTPUT_POINTER}._`;
+function notifyRenderFailure(sink: TurnEventSink): void {
+  const hint = sink.diagnostics ? `; ${escapeMarkdownText(sink.diagnostics.pointer)}` : '';
+  sink.stream(`\n\n_The AI preview could not be rendered${hint}._`);
+}
 
 /**
  * Chat-facing text per {@link RejectionChatGroup}, derived once from
@@ -801,7 +804,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const keepPendingGate = (reason: string | TurnStop): AgentStateUpdate => {
       deps.sink.error(typeof reason === 'string'
         ? `Scope change was not applied: ${reason} The existing proposal is still pending.`
-        : `Scope change was not applied; the existing proposal is still pending.\n\n${describeTurnStop(reason, deps.model.identity.name)}`, true);
+        : `Scope change was not applied; the existing proposal is still pending.\n\n${describeTurnStop(reason, deps.model.identity.name, deps.sink.diagnostics?.location)}`, true);
       return {
         gate: state.gate,
         gateDecision: null,
@@ -1184,7 +1187,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       deps.sink.stream(closing);
     }
     if (sess.synthesisRenderDegradedReason) {
-      deps.sink.stream(`\n\n${SYNTHESIS_RENDER_FAILED_NOTICE}`);
+      notifyRenderFailure(deps.sink);
     }
     sess.enterCompleted();
     return { outcome: 'ok', toolAttempt: null, phase: 'done' };
@@ -1231,7 +1234,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (followUpAnswer) {
       assistantText = followUpAnswer;
       deps.sink.stream(closingNotices + '\n\n' + assistantText);
-      if (sess.synthesisRenderDegradedReason) deps.sink.stream(`\n\n${SYNTHESIS_RENDER_FAILED_NOTICE}`);
+      if (sess.synthesisRenderDegradedReason) notifyRenderFailure(deps.sink);
     } else if (closingNotices) {
       deps.sink.stream(closingNotices);
     }
@@ -1528,7 +1531,7 @@ function renderFailedSynthesisAnswer(
         .find((text) => text.trim());
   const closing = sess.takeClosingNotices() + (answer ? '\n\n' + answer : '');
   if (closing) deps.sink.stream(closing);
-  deps.sink.stream(`\n\n${SYNTHESIS_RENDER_FAILED_NOTICE}`);
+  notifyRenderFailure(deps.sink);
   deps.logger?.debug(
     `[Repair] synthesis breaker tripped — authoredText=${Boolean(answer)} heldDraft=${Boolean(draft)}.`,
   );

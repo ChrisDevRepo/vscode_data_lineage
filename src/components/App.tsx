@@ -5,6 +5,7 @@ import { CreateFlow } from './CreateFlow';
 import { VisualizingScreen, type LoadingPhase } from './VisualizingScreen';
 import { GraphCanvas } from './GraphCanvas';
 import type { SearchSqlBodies } from './DetailSearchSidebar';
+import { HelpModal, type HelpContent } from './HelpModal';
 import { ChatDock } from './ChatDock';
 import { NodeContextMenu, SchemaContextMenu } from './NodeContextMenu';
 import { useExpandedSchemaView, type ExpandedSchemaViewState } from '../hooks/useExpandedSchemaView';
@@ -28,22 +29,19 @@ import { summarizeRenderedConnectivity } from '../engine/renderConnectivity';
 import { deriveModeCapabilities, resolveRemoveAction } from '../engine/modeCapabilities';
 import { useInteractiveTrace } from '../hooks/useInteractiveTrace';
 import { useDacpacLoader } from '../hooks/useDacpacLoader';
-import { useHost } from '../contexts/HostContext';
+import { HostContext, useHost } from '../contexts/HostContext';
 import type { HostTransport } from '../ports';
 import type { ColumnTraceNodeData, DatabaseModel, ObjectType, FilterState, ExtensionConfig, AnalysisMode, AnalysisType, GraphMode } from '../engine/types';
 import { DEFAULT_CONFIG } from '../engine/types';
 import { runAnalysis } from '../engine/graphAnalysis';
 import { scopeModelForVisualize } from '../engine/modelFilters';
-import { refuseOverObjectLimit } from '../utils/objectLimitGuard';
-import { webLog } from '../utils/webLog';
+import { useWebviewDiagnostics } from '../hooks/useWebviewDiagnostics';
 import { reconcileAiView, reconcileSavedView, migrateSavedView, annotatedNodeIdsFromAiMetadata } from './aiViewReconcile';
 import { BRIDGE_PROTOCOL_VERSION, ExtensionToWebviewMsgSchema, parseRejectionLogs, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { escapeRegexLiteral } from '../utils/sql';
-import { notifyUser } from '../utils/notify';
 import type { Project, FilterProfile, DacpacConnection, AIViewMetadata } from '../engine/projectStore';
 import { createProject, addFilterProfile, deleteFilterProfile, serializeFilter, deserializeFilter } from '../engine/projectStore';
-import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
-import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
+import { ShortcutRoot, useAppShortcut } from '../hooks/useKeyboardShortcut';
 
 /**
  * Elevated-surface chrome (background + shadow) of the render-limit overlays; each adds `color`.
@@ -55,6 +53,8 @@ const RENDER_LIMIT_SURFACE_STYLE: CSSProperties = {
 
 /** Transient AI-curated view shown before it is saved as a bookmark. */
 interface AiPreview {
+  previewId?: string;
+  onRendered: (count: number, exact: boolean) => void;
   name: string;
   nodeIds: Set<string>;
   /** Metadata provided by the AI regarding the purpose and logic of this view. */
@@ -149,21 +149,66 @@ function reconcileWithWarning(profile: FilterProfile, model: DatabaseModel | nul
 
 /** Optional host capabilities for the lineage application. */
 export interface AppProps {
+  /** Mount a chat dock when the host supplies chat. */
+  chatEnabled?: boolean;
+  helpContent?: HelpContent;
   /** Searches bodies for the active source. Column search always uses the model. */
   searchSqlBodies?: SearchSqlBodies;
 }
 
-/** Coordinates navigation, model lifecycle, graph filters and interaction modes. */
-export function App({ searchSqlBodies }: AppProps) {
+/** A validated model and settings snapshot. Change revision when replacing the snapshot. */
+export interface LoadedWorkbenchProps extends AppProps {
+  host: HostTransport;
+  /** Opaque viewer/session key. Change it on authorization or account changes. */
+  sessionKey: string;
+  sourceId: string;
+  revision: string;
+  sourceName: string;
+  model: DatabaseModel;
+  config: ExtensionConfig;
+  /** Supply controlled profiles to enable save-view and delete-view on the scoped transport. */
+  profiles?: FilterProfile[];
+  /** The host keeps this revision mounted until a successful source refresh. */
+  onReload?: () => void;
+  reloading?: boolean;
+}
+
+/** Mounts one graph revision without starting project discovery or the source wizard. */
+export function LoadedWorkbench(props: LoadedWorkbenchProps) {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <HostContext.Provider value={props.host}>
+      <ShortcutRoot.Provider value={root}>
+        <div ref={root} tabIndex={-1} className="h-full min-h-0">
+          <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
+            loaded={props} chatEnabled={props.chatEnabled} searchSqlBodies={props.searchSqlBodies}
+            helpContent={props.helpContent} />
+        </div>
+      </ShortcutRoot.Provider>
+    </HostContext.Provider>
+  );
+}
+
+/** Coordinates project navigation and the shared graph. */
+export function App(props: AppProps) {
+  return <Application {...props} />;
+}
+
+function Application({ loaded, chatEnabled, helpContent, searchSqlBodies }:
+  AppProps & { loaded?: LoadedWorkbenchProps }) {
   const host = useHost();
-  const isAutoVisualize = document.body.dataset.autoVisualize === 'true';
-  const [view, setView] = useState<AppView>(isAutoVisualize ? 'visualizing' : 'start');
+  const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
+  const embedded = !!loaded;
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const isAutoVisualize = !loaded && document.body.dataset.autoVisualize === 'true';
+  const [view, setView] = useState<AppView>(loaded ? 'graph' : isAutoVisualize ? 'visualizing' : 'start');
   const [model, setModel] = useState<DatabaseModel | null>(null);
-  const [config, setConfig] = useState<ExtensionConfig>(DEFAULT_CONFIG);
+  const [config, setConfig] = useState<ExtensionConfig>(loaded?.config ?? DEFAULT_CONFIG);
   const [projects, setProjects] = useState<Project[]>([]);
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   const [lastWizardView, setLastWizardView] = useState<'main' | 'projects'>('main');
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projectId, setActiveProjectId] = useState<string | null>(null);
+  const activeProjectId = loaded?.profiles ? loaded.sourceId : projectId;
   /** The active saved view as applied (reconciled), the baseline of the modified check. */
   const [activeView, setActiveView] = useState<FilterProfile | null>(null);
   const activeViewId = activeView?.id ?? null;
@@ -181,7 +226,7 @@ export function App({ searchSqlBodies }: AppProps) {
   const [createNotice, setCreateNotice] = useState<string | null>(null);
   const [startScreenMessage, setStartScreenMessage] = useState<string | null>(null);
 
-  const [sourceName, setSourceName] = useState<string | null>(isAutoVisualize ? 'AdventureWorks (demo)' : null);
+  const [sourceName, setSourceName] = useState<string | null>(loaded?.sourceName ?? (isAutoVisualize ? 'AdventureWorks (demo)' : null));
 
   const [filter, setFilter] = useState<FilterState>(() => getResetFilter([]));
   const [graphMode, setGraphMode] = useState<GraphMode>('full');
@@ -200,7 +245,7 @@ export function App({ searchSqlBodies }: AppProps) {
     setConfig(prev => (JSON.stringify(prev) === JSON.stringify(cfg) ? prev : cfg));
   }, []);
 
-  const dacpacLoader = useDacpacLoader(applyConfig);
+  const dacpacLoader = useDacpacLoader(applyConfig, !loaded);
 
   /**
    * Rebuilds the graph from `m` and `f`. Returns the node count (0 for deferred builds), or -1 when
@@ -230,32 +275,39 @@ export function App({ searchSqlBodies }: AppProps) {
     [buildFromModel, refusesBuild, config, graphMode]
   );
 
+  const installModel = useCallback((trimmed: DatabaseModel) => {
+    const f = getResetFilter(trimmed.schemas);
+    const initialGraphMode = deriveInitialGraphMode({ filteredCount: trimmed.nodes.length, config });
+    modelRef.current = trimmed;
+    filterRef.current = f;
+    graphModeRef.current = initialGraphMode;
+    expandedSchemaViewRef.current = null;
+    setModel(trimmed);
+    setFilter(f);
+    setGraphMode(initialGraphMode);
+    setSchemaViewSoftDisabled(trimmed.nodes.length <= effectiveOverviewThreshold(config));
+    setExpandedSchemaView(null);
+    setActiveView(null);
+    rebuild(trimmed, f, config, initialGraphMode === 'full', initialGraphMode);
+  }, [config, rebuild]);
+
+  const initialModel = loaded?.model;
+  useEffect(() => {
+    if (initialModel && initialModel !== model) installModel(initialModel);
+  }, [initialModel, model, installModel]);
+
   const handleVisualize = useCallback(
     (dacpacModel: DatabaseModel, selectedSchemas: Set<string>) => {
       const trimmed = scopeModelForVisualize(dacpacModel, selectedSchemas, config.excludePatterns, notifyUser);
-
       const refusal = refuseOverObjectLimit(trimmed, config.maxNodes, 'Bridge');
       if (refusal !== null) {
         setLoadingError(refusal);
         return;
       }
-
-      const f = getResetFilter(trimmed.schemas);
-      const initialGraphMode = deriveInitialGraphMode({ filteredCount: trimmed.nodes.length, config });
-      modelRef.current = trimmed;
-      filterRef.current = f;
-      graphModeRef.current = initialGraphMode;
-      expandedSchemaViewRef.current = null;
-      setModel(trimmed);
-      setFilter(f);
-      setGraphMode(initialGraphMode);
-      setSchemaViewSoftDisabled(trimmed.nodes.length <= effectiveOverviewThreshold(config));
-      setExpandedSchemaView(null);
-      setActiveView(null);
-      rebuild(trimmed, f, config, initialGraphMode === 'full', initialGraphMode);
+      installModel(trimmed);
       setLoadingPhase('generate');
     },
-    [rebuild, config]
+    [installModel, config, notifyUser, refuseOverObjectLimit]
   );
 
   useEffect(() => {
@@ -411,6 +463,10 @@ export function App({ searchSqlBodies }: AppProps) {
   const [backRequest, setBackRequest] = useState(0);
   reloadSourceRef.current = () => {
     if (view !== 'graph') return;
+    if (loaded) {
+      if (!loaded.reloading) loaded.onReload?.();
+      return;
+    }
     if (!activeProjectId && !dacpacLoader.isDemo) {
       host.post({ type: 'show-warning', text: 'Reopen the .dacpac file to apply the changed setting.' });
       return;
@@ -644,19 +700,34 @@ export function App({ searchSqlBodies }: AppProps) {
     }
   }, [isModeLocked, captureViewSnapshot, restoreViewSnapshot]);
 
-  /**
-   * Resets filters and pulls fresh settings from the host. Does not exit trace, analysis or AI
-   * preview modes; expanded schemas are kept.
-   *
-   * Posts `rebuild` and sets {@link pendingRefreshReset} so the `rebuild-config` reply does a full
-   * filter reset. Also remounts the canvas ({@link canvasResetKey}), so it repairs a stuck render
-   * even if the host never replies.
-   */
+  const refreshView = useCallback((source: DatabaseModel, settings: ExtensionConfig) => {
+    if (filterRef.current.allowlistNodeIds) {
+      rebuildRef.current(source, filterRef.current, settings, true, 'full');
+      return;
+    }
+    const f: FilterState = {
+      ...getResetFilter(source.schemas),
+      hideIsolated: filterRef.current.hideIsolated,
+      exclusionPatterns: filterRef.current.exclusionPatterns,
+    };
+    setFilter(f);
+    const mode = deriveInitialGraphMode({ filteredCount: source.nodes.length, config: settings });
+    setGraphMode(mode);
+    setSchemaViewSoftDisabled(source.nodes.length <= effectiveOverviewThreshold(settings));
+    reconcileExpandedSchemaView(source);
+    rebuildRef.current(source, f, settings, mode === 'full', mode);
+  }, [reconcileExpandedSchemaView]);
+
+  /** An embedded view already has its settings. The project shell requests the latest ones. */
   const handleRefresh = useCallback(() => {
-    pendingRefreshReset.current = true;
     setCanvasResetKey((k) => k + 1);
+    if (embedded) {
+      if (model) refreshView(model, config);
+      return;
+    }
+    pendingRefreshReset.current = true;
     host.post({ type: 'rebuild' });
-  }, [host]);
+  }, [embedded, model, config, refreshView, host]);
 
   const handleResetAll = useCallback(() => {
     if (model) {
@@ -705,7 +776,7 @@ export function App({ searchSqlBodies }: AppProps) {
     }
     setCanvasResetKey((k) => k + 1);
     host.post({ type: 'rebuild' });
-  }, [host, model, clearRebuildTimeout]);
+  }, [host, model, clearRebuildTimeout, notifyUser]);
 
   const isTraceActive = modeCapabilities.isTraceActive;
 
@@ -745,7 +816,7 @@ export function App({ searchSqlBodies }: AppProps) {
         setIsDetailOpen(true);
       }
     },
-    [model, host, isDetailOpen, highlightedNodeId]
+    [model, host, isDetailOpen, highlightedNodeId, webLog]
   );
 
   /** Drops the node selection without selecting another — the canvas's click-away reset. */
@@ -893,7 +964,7 @@ export function App({ searchSqlBodies }: AppProps) {
     const count = rebuild(model, next, config, forceLayout);
     setFilter(next);
     return count;
-  }, [host, model, config, rebuild, filter, guardSchemaSelection]);
+  }, [host, model, config, rebuild, filter, guardSchemaSelection, webLog]);
 
   const handleToggleFocusSchema = useCallback(
     (schema: string) => { applyStarSchema(schema, { toggle: true }); },
@@ -917,9 +988,9 @@ export function App({ searchSqlBodies }: AppProps) {
 
   const { schemaNodes, schemaEdges } = useMemo(() => {
     if (!graph) return { schemaNodes: [], schemaEdges: [] };
-    const { nodes, edges } = buildSchemaGraph(graph, config);
+    const { nodes, edges } = buildSchemaGraph(graph, config, graphDiagnostics);
     return { schemaNodes: nodes, schemaEdges: edges };
-  }, [config, graph]);
+  }, [config, graph, graphDiagnostics]);
   const {
     clearExpandedSchemaView,
     collapsedSchemaNodeIds,
@@ -1035,7 +1106,7 @@ export function App({ searchSqlBodies }: AppProps) {
       webLog('Filter', 'debug', `Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes`);
       setAnalysisMode({ type, result, activeGroupId: null });
     }
-  }, [host, endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot]);
+  }, [host, endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot, webLog]);
 
   useEffect(() => {
     if (pendingAnalysisRef.current && graph) {
@@ -1046,9 +1117,9 @@ export function App({ searchSqlBodies }: AppProps) {
       webLog('Filter', 'debug', `Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes`);
       setAnalysisMode({ type, result, activeGroupId: null });
     }
-  }, [host, graph, config.analysis, config.maxNodes]);
+  }, [host, graph, config.analysis, config.maxNodes, webLog]);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.excludeHighlightedNode, () => {
+  useAppShortcut('excludeHighlightedNode', () => {
     if (!modeCapabilities.canExcludeHighlightedNode) return;
     if (!highlightedNodeId) return;
     const node = effectiveNodes.find((n) => n.id === highlightedNodeId);
@@ -1099,7 +1170,7 @@ export function App({ searchSqlBodies }: AppProps) {
       : undefined;
 
     applyAnalysisSubset(nodeIdSet, edgeIds, originId, analysisMode.type);
-  }, [host, analysisMode, graph, flowNodes.length, applyAnalysisSubset]);
+  }, [host, analysisMode, graph, flowNodes.length, applyAnalysisSubset, webLog]);
 
   const clearAnalysisGroup = useCallback(() => {
     if (!analysisMode) return;
@@ -1140,7 +1211,7 @@ export function App({ searchSqlBodies }: AppProps) {
     setActiveAdvancedProfile(null);
   }, []);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.exitMode, () => {
+  useAppShortcut('exitMode', () => {
     if (aiPreview) {
       handleDiscardAiPreview();
     } else if (activeAdvancedProfile) {
@@ -1211,7 +1282,7 @@ export function App({ searchSqlBodies }: AppProps) {
       const msg = frame.data;
       if (msg.type === 'detail-closed') {
         setIsDetailOpen(false);
-      } else if (msg.type === 'projects-list') {
+      } else if (msg.type === 'projects-list' && !embedded) {
         const updatedProjects: Project[] = msg.projects ?? [];
         setProjects(updatedProjects);
         setLastOpenedId(msg.lastOpenedId ?? null);
@@ -1235,17 +1306,7 @@ export function App({ searchSqlBodies }: AppProps) {
 
           if (pendingRefreshReset.current && modelRef.current) {
             pendingRefreshReset.current = false;
-            const f: FilterState = {
-              ...getResetFilter(modelRef.current.schemas),
-              hideIsolated: filterRef.current.hideIsolated,
-              exclusionPatterns: filterRef.current.exclusionPatterns,
-            };
-            setFilter(f);
-            const mode = deriveInitialGraphMode({ filteredCount: modelRef.current.nodes.length, config: merged });
-            setGraphMode(mode);
-            setSchemaViewSoftDisabled(modelRef.current.nodes.length <= effectiveOverviewThreshold(merged));
-            reconcileExpandedSchemaView(modelRef.current);
-            rebuildRef.current(modelRef.current, f, merged, mode === 'full', mode);
+            refreshView(modelRef.current, merged);
           } else if (modelRef.current && rebuildRef.current) {
             reconcileExpandedSchemaView(modelRef.current);
             rebuildRef.current(modelRef.current, filterRef.current, merged, false, graphModeRef.current);
@@ -1267,24 +1328,40 @@ export function App({ searchSqlBodies }: AppProps) {
       } else if (msg.type === 'request-back') {
         setBackRequest((n) => n + 1);
       } else if (msg.type === 'ai-view-clear') {
-        if (aiPreviewRef.current) discardAiPreviewRef.current();
+        const active = aiPreviewRef.current;
+        if (active && active.previewId === msg.previewId) discardAiPreviewRef.current();
       } else if (msg.type === 'ai-view-preview') {
         const renderModel = modelRef.current;
-        let resolvedIds = msg.nodeIds;
-        let unresolved: string[] = [];
-        let metadata = msg.aiMetadata;
-        if (renderModel) {
-          const reconciled = reconcileAiView(msg.nodeIds, metadata, renderModel);
-          resolvedIds = reconciled.nodeIds;
-          unresolved = reconciled.unresolved;
-          metadata = reconciled.metadata;
-        }
-        host.post({ type: 'view-render-result', rendered: resolvedIds.length, of: msg.nodeIds.length, unresolved });
-        const preview: AiPreview = {
-          name: msg.name,
-          nodeIds: new Set<string>(resolvedIds),
-          aiMetadata: metadata,
+        const { previewId, nodeIds } = msg;
+        const receipt = (rendered: number, unresolved: string[], status: 'rendered' | 'refused') => {
+          host.post({ type: 'view-render-result', previewId, status, rendered, of: nodeIds.length, unresolved });
         };
+        if (!renderModel || view !== 'graph' || !modeCapabilities.canAcceptPreview || loaded?.reloading) {
+          receipt(0, [], 'refused');
+          return;
+        }
+        const { nodeIds: resolvedIds, unresolved, metadata } = reconcileAiView(nodeIds, msg.aiMetadata, renderModel);
+        if (resolvedIds.length !== nodeIds.length || resolvedIds.length > configRef.current.renderLimit) {
+          receipt(0, unresolved, 'refused');
+          return;
+        }
+        // Refresh View remounts the canvas while this publication remains active.
+        let reported = false;
+        const preview: AiPreview = {
+          previewId,
+          name: msg.name,
+          nodeIds: new Set(resolvedIds),
+          aiMetadata: metadata,
+          onRendered: (count, exact) => {
+            if (reported || aiPreviewRef.current !== preview || modelRef.current !== renderModel) return;
+            reported = true;
+            receipt(count, unresolved, exact ? 'rendered' : 'refused');
+          },
+        };
+        if (refuseOverObjectLimit(renderModel, configRef.current.maxNodes, 'Filter') !== null) {
+          receipt(0, unresolved, 'refused');
+          return;
+        }
         if (!viewSnapshotRef.current) viewSnapshotRef.current = captureViewSnapshot();
         const bookmarkExitSelection = activeAdvancedProfileRef.current ? viewSnapshotRef.current.filter : null;
         setActiveAdvancedProfile(null);
@@ -1293,21 +1370,20 @@ export function App({ searchSqlBodies }: AppProps) {
         const next: FilterState = { ...(bookmarkExitSelection ?? filterRef.current), allowlistNodeIds: allowlist };
         filterRef.current = next;
         setFilter(next);
-        if (renderModel) {
-          graphModeRef.current = 'full';
-          setGraphMode('full');
-          rebuildRef.current(renderModel, next, configRef.current, false, 'full', annotatedNodeIdsFromAiMetadata(metadata));
-        }
+        graphModeRef.current = 'full';
+        setGraphMode('full');
         setExpandedSchemaView(null);
+        // Commit the preview with its graph so the previous layout cannot acknowledge it.
+        rebuildRef.current(renderModel, next, configRef.current, true, 'full', annotatedNodeIdsFromAiMetadata(metadata));
         setAiPreview(preview);
       }
     };
     return host.subscribe(handler);
-  }, [host, view, handleApplyView, clearRebuildTimeout, captureViewSnapshot, reconcileExpandedSchemaView]);
+  }, [host, embedded, modeCapabilities.canAcceptPreview, loaded?.reloading, refreshView, refuseOverObjectLimit, view, handleApplyView, clearRebuildTimeout, captureViewSnapshot, reconcileExpandedSchemaView]);
 
 
   const activeProject = projects.find(p => p.id === activeProjectId);
-  const filterProfiles = activeProject?.filterProfiles ?? [];
+  const filterProfiles = loaded?.profiles ?? activeProject?.filterProfiles ?? [];
 
   const scopedViewShown = !!aiPreview || !!activeAdvancedProfile;
   const filterKeyForHost = useMemo(() => {
@@ -1366,14 +1442,14 @@ export function App({ searchSqlBodies }: AppProps) {
     if (!model || !activeProjectId) return;
     const migrated = filterProfiles.flatMap(profile => migrateSavedView(profile, model) ?? []);
     if (!migrated.length) return;
-    setProjects(prev => migrated.reduce(
+    if (!embedded) setProjects(prev => migrated.reduce(
       (store, profile) => addFilterProfile(store, activeProjectId, profile),
       { schemaVersion: 1 as const, projects: prev, lastOpenedId },
     ).projects);
     for (const profile of migrated) {
       host.post({ type: 'save-view', projectId: activeProjectId, profile });
     }
-  }, [model, activeProjectId, filterProfiles, lastOpenedId, host]);
+  }, [embedded, model, activeProjectId, filterProfiles, lastOpenedId, host]);
 
   const isFilterDirty = useMemo(() => {
     if (!model) return false;
@@ -1405,7 +1481,7 @@ export function App({ searchSqlBodies }: AppProps) {
         : undefined,
     };
 
-    setProjects(prev => {
+    if (!embedded) setProjects(prev => {
       const store = { schemaVersion: 1 as const, projects: prev, lastOpenedId };
       return addFilterProfile(store, activeProjectId, stamped).projects;
     });
@@ -1417,7 +1493,7 @@ export function App({ searchSqlBodies }: AppProps) {
       setActiveAdvancedProfile(stamped);
     }
     setActiveView(prev => (options?.activateProfile || prev?.id === stamped.id ? stamped : prev));
-  }, [activeProjectId, lastOpenedId, host, graphMode, showExpandedSchemaClusters, expandedSchemaView]);
+  }, [embedded, activeProjectId, lastOpenedId, host, graphMode, showExpandedSchemaClusters, expandedSchemaView]);
 
   const handleSaveView = useCallback((name: string) => {
     if (!activeProjectId) {
@@ -1431,7 +1507,7 @@ export function App({ searchSqlBodies }: AppProps) {
       filter: serializeFilter(filter),
     };
     persistFilterProfile(profile, { activateProfile: true });
-  }, [activeProjectId, filter, persistFilterProfile, host]);
+  }, [activeProjectId, filter, persistFilterProfile, host, webLog]);
 
   const handleUpdateView = useCallback((profileId: string) => {
     if (!activeProjectId) return;
@@ -1484,12 +1560,12 @@ export function App({ searchSqlBodies }: AppProps) {
   const handleDeleteView = useCallback((profileId: string) => {
     if (!activeProjectId) return;
     if (activeViewId === profileId) setActiveView(null);
-    setProjects(prev => {
+    if (!embedded) setProjects(prev => {
       const store = { schemaVersion: 1 as const, projects: prev, lastOpenedId };
       return deleteFilterProfile(store, activeProjectId, profileId).projects;
     });
     host.post({ type: 'delete-view', projectId: activeProjectId, profileId });
-  }, [activeProjectId, activeViewId, lastOpenedId, host]);
+  }, [embedded, activeProjectId, activeViewId, lastOpenedId, host]);
 
   const filteredObjectIds = useMemo(() => new Set(flowNodes.map(n => n.id)), [flowNodes]);
 
@@ -1691,11 +1767,13 @@ export function App({ searchSqlBodies }: AppProps) {
         onSelectAnalysisGroup={selectAnalysisGroup}
         onClearAnalysisGroup={clearAnalysisGroup}
         onApplyPath={applyPath}
-        isRebuilding={isRebuilding}
+        isRebuilding={isRebuilding || !!loaded?.reloading}
         estimateTraceSize={estimateTraceSize}
         onRefresh={handleRefresh}
-        onRebuild={handleRebuild}
-        onBack={handleBack}
+        onRebuild={loaded ? loaded.onReload : handleRebuild}
+        rebuildLabel={loaded ? 'Refresh source' : undefined}
+        onBack={loaded ? undefined : handleBack}
+        onHelp={() => setIsHelpOpen(true)}
         sourceName={sourceName ?? dacpacLoader.fileName ?? undefined}
         filterProfiles={filterProfiles}
         activeProjectId={activeProjectId}
@@ -1744,7 +1822,8 @@ export function App({ searchSqlBodies }: AppProps) {
 
   return (
     <>
-      <ChatDock>{graphCanvas}</ChatDock>
+      <ChatDock enabled={chatEnabled}>{graphCanvas}</ChatDock>
+      <HelpModal content={helpContent} isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
       {contextMenu?.kind === 'object' && (
         <NodeContextMenu

@@ -2,18 +2,18 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { getSession } from '../ai/session/session';
 import { registerCommands } from './commands';
-import { openPanel, getActivePanel } from './panelProvider';
+import { openPanel, getActivePanel, getActivePreview } from './panelProvider';
 import { buildDebugDump } from './handlers';
 import { ChatController } from '../bridge/chatHandlers';
 import { chatgptSignIn } from './chatgptSignIn';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './aiModelCommands';
-import { postToWebview, toResultPanel } from './bridgeHost';
+import { postToWebview } from './bridgeHost';
 import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce, notifyWarning, notifyWarningOnce, vscodeNotifier } from './notices';
 import { clearOnceToasts } from '../utils/notifications';
 import { migrateProjectStore, type ProjectStoreDropReport } from '../engine/projectStore';
-import { type AiOutputSections, type AiOutputTemplates, type AiOutputTemplateSet, EMPTY_AI_TEMPLATES, EMPTY_AI_SECTIONS, AI_TEMPLATE_SCHEMA_VERSION } from '../ai/session/types';
+import { type AiOutputTemplateSet, AI_TEMPLATE_SCHEMA_VERSION } from '../ai/session/types';
 import { buildAiToolRegistry } from '../ai/tools/toolProvider';
 import { readStoredRun } from '../ai/session/runStore';
 import { LineageRuntime } from '../ai/runtime/lineageRuntime';
@@ -21,8 +21,8 @@ import { lmChatFor, loadLmCatalog, onLmModelsChanged, type LmModelInfo } from '.
 import { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './migration';
 import { loadRules } from '../engine/sqlBodyParser';
-import { DEFAULT_AI_ENABLED, parseAiOutputTemplatesYaml, parseParseRulesYaml, readAiOutputSections, readTurnSettings, REQUIRED_AI_TEMPLATE_KEYS } from '../configCore';
-import { applyOutputDefinitions, OUTPUT_DEFINITION_KEYS } from '../ai/prompting/outputDefinitions';
+import { DEFAULT_AI_ENABLED, parseParseRulesYaml, readTurnSettings } from '../configCore';
+import { EMPTY_TEMPLATE_SET, resolveAiOutputTemplates } from '../ai/prompting/outputTemplates';
 import { resolveWorkspacePath, persistAbsolutePath } from './paths';
 import { ModelPickStore } from '../bridge/modelPickStore';
 import { buildExtensionConfig } from '../bridge/handlers/load';
@@ -145,13 +145,17 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       const aiLogger = Logger.create(outputChannel, 'AI');
       lineageRuntime = new LineageRuntime({
         getSession,
-        createRegistry: (model, signal, turn) =>
-          buildAiToolRegistry(getSession, outputChannel, () => toResultPanel(getActivePanel()), { ...aiToolHost, model, signal, turn, budget: model.budget, authorName: model.identity.name }),
+        createRegistry: (model, signal, turn) => {
+          const preview = getActivePreview();
+          return buildAiToolRegistry(getSession, outputChannel, () => preview, {
+            ...aiToolHost, model, signal, turn, budget: model.budget, authorName: model.identity.name,
+          });
+        },
         logger: aiLogger,
         traceWriter,
-        clearPreview: () => {
-          const panel = getActivePanel();
-          if (panel) void postToWebview(panel, { type: 'ai-view-clear' }, aiLogger);
+        capturePreviewClear: () => {
+          const preview = getActivePreview();
+          return preview && (() => preview.clear(aiLogger));
         },
       });
       const controller = new ChatController({
@@ -173,6 +177,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]),
         logger: aiLogger,
         notifier: vscodeNotifier,
+        diagnostics: { location: `Output › ${OUTPUT_CHANNEL_NAME}`, pointer: OUTPUT_POINTER },
         traceWriter,
       });
       chat = controller;
@@ -216,10 +221,9 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   const templateSet = await loadAiOutputTemplates(outputChannel, context.extensionUri).catch(err => {
     logger.warn('AI output templates failed to load — using empty defaults');
     logger.debug(`AI output templates failed to load — ${err instanceof Error ? err.message : String(err)}`);
-    return { templates: { ...EMPTY_AI_TEMPLATES }, sections: EMPTY_AI_SECTIONS };
+    return EMPTY_TEMPLATE_SET;
   });
-  getSession().outputTemplates = templateSet.templates;
-  getSession().outputSections = templateSet.sections;
+  getSession().templateSet = templateSet;
 
   const configLogger = Logger.create(outputChannel, 'Config');
   const RELOAD_KEYS: Array<{ key: string; label: string }> = [
@@ -245,7 +249,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (e) => {
       if (!e.affectsConfiguration('dataLineageViz')) return;
-      clearOnceToasts();
+      clearOnceToasts(vscodeNotifier);
 
       if (e.affectsConfiguration('dataLineageViz.ai.enabled')) {
         const nowEnabled = vscode.workspace
@@ -272,10 +276,9 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         const t = await loadAiOutputTemplates(outputChannel, context.extensionUri).catch(err => {
           configLogger.warn('AI output templates failed to load — using empty defaults');
           configLogger.debug(`AI output templates failed to load — ${err instanceof Error ? err.message : String(err)}`);
-          return { templates: { ...EMPTY_AI_TEMPLATES }, sections: EMPTY_AI_SECTIONS };
+          return EMPTY_TEMPLATE_SET;
         });
-        getSession().outputTemplates = t.templates;
-        getSession().outputSections = t.sections;
+        getSession().templateSet = t;
       }
 
       if (e.affectsConfiguration('dataLineageViz.parseRulesFile')) {
@@ -352,29 +355,21 @@ async function loadAiOutputTemplates(
   extensionUri: vscode.Uri,
 ): Promise<AiOutputTemplateSet> {
   const logger = Logger.create(outputChannel, 'Config');
-  const builtIn: AiOutputTemplates = { ...EMPTY_AI_TEMPLATES };
-  const builtInKeys: string[] = [];
-  let sections: AiOutputSections = EMPTY_AI_SECTIONS;
-  const result = (): AiOutputTemplateSet => ({ templates: builtIn, sections });
+  let builtIn = EMPTY_TEMPLATE_SET;
+  let loaded = 0;
+  const read = async (uri: vscode.Uri, base?: AiOutputTemplateSet) => {
+    const data = await vscode.workspace.fs.readFile(uri);
+    const resolved = resolveAiOutputTemplates(new TextDecoder().decode(data), base);
+    for (const { what, key, reason } of resolved.skipped) skippedItem(logger, what, key, reason);
+    return resolved;
+  };
 
   const builtInUri = vscode.Uri.joinPath(extensionUri, 'assets', 'aiOutputTemplates.yaml');
   logger.debug(`Reading AI templates built-in: ${builtInUri.fsPath}`);
   try {
-    const data = await vscode.workspace.fs.readFile(builtInUri);
-    const parsed = parseAiOutputTemplatesYaml(new TextDecoder().decode(data));
-    for (const key of REQUIRED_AI_TEMPLATE_KEYS) {
-      const entry = parsed?.[key];
-      if (entry?.instruction && typeof entry.instruction === 'string') {
-        builtIn[key] = entry.instruction.trim();
-        builtInKeys.push(key);
-      } else {
-        skippedItem(logger, 'AI template', key, "built-in missing or non-string 'instruction' field");
-      }
-    }
-    sections = readAiOutputSections(parsed).sections;
-    for (const key of applyOutputDefinitions(parsed.definitions)) {
-      skippedItem(logger, 'AI definition', key, `built-in key is not one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
-    }
+    const resolved = await read(builtInUri);
+    builtIn = resolved.value;
+    loaded = resolved.loadedKeys.length;
   } catch (err) {
     notifyErrorOnce(
       logger,
@@ -388,8 +383,8 @@ async function loadAiOutputTemplates(
   const cfg = vscode.workspace.getConfiguration('dataLineageViz.ai');
   const customPath = cfg.get<string>('outputTemplateFile', '');
   if (!customPath) {
-    logger.info(`Applied AI templates: ${builtInKeys.length} loaded from built-in, 0 overlaid`);
-    return result();
+    logger.info(`Applied AI templates: ${loaded} loaded from built-in, 0 overlaid`);
+    return builtIn;
   }
 
   const resolved = resolveWorkspacePath(customPath);
@@ -400,16 +395,14 @@ async function loadAiOutputTemplates(
       `Data Lineage: Failed to load custom AI output templates from "${customPath}" — using built-in defaults.`,
       { reason: 'cannot resolve path', path: customPath, setting: 'ai.outputTemplateFile', fallback: 'built-in defaults' },
     );
-    return result();
+    return builtIn;
   }
 
   logger.debug(`Reading AI templates custom: ${resolved}`);
-  const overlaid: string[] = [];
   try {
-    const data = await vscode.workspace.fs.readFile(vscode.Uri.file(resolved));
-    const parsed = parseAiOutputTemplatesYaml(new TextDecoder().decode(data));
-    const customVersion = parsed.schemaVersion;
-    if (customVersion !== AI_TEMPLATE_SCHEMA_VERSION) {
+    const custom = await read(vscode.Uri.file(resolved), builtIn);
+    const customVersion = custom.incompatibleVersion;
+    if (customVersion !== undefined) {
       notifyWarningOnce(
         logger,
         'Load custom AI output templates',
@@ -424,37 +417,12 @@ async function loadAiOutputTemplates(
           fallback: 'built-in defaults',
         },
       );
-      return result();
+      return builtIn;
     }
-    if (parsed && typeof parsed === 'object') {
-      const required = new Set<string>(REQUIRED_AI_TEMPLATE_KEYS);
-      for (const key of Object.keys(parsed)) {
-        // Structural metadata, not a template key.
-        if (key === 'schemaVersion' || key === 'definitions') continue;
-        if (!required.has(key)) {
-          skippedItem(logger, 'AI template', key, `unknown key — must be one of ${REQUIRED_AI_TEMPLATE_KEYS.join(', ')}`);
-        }
-      }
-    }
-    for (const key of REQUIRED_AI_TEMPLATE_KEYS) {
-      const entry = parsed?.[key];
-      if (entry?.instruction && typeof entry.instruction === 'string') {
-        builtIn[key] = entry.instruction.trim();
-        overlaid.push(key);
-      } else if (entry !== undefined) {
-        skippedItem(logger, 'AI template', key, "missing or non-string 'instruction' field in custom YAML");
-      }
-    }
-    const custom = readAiOutputSections(parsed);
-    for (const key of custom.rejected) {
-      skippedItem(logger, 'AI template sections', key, 'must be a non-empty list of section labels — keeping the built-in labels');
-    }
-    sections = { ...sections, ...custom.sections };
-    for (const key of applyOutputDefinitions(parsed.definitions)) {
-      skippedItem(logger, 'AI definition', key, `unknown key — must be one of ${OUTPUT_DEFINITION_KEYS.join(', ')}`);
-    }
+    const overlaid = custom.loadedKeys;
     await persistAbsolutePath('ai.outputTemplateFile', customPath, resolved);
-    logger.info(`Applied AI templates: ${builtInKeys.length} loaded from built-in, ${overlaid.length} overlaid from custom (${overlaid.join(', ') || 'none'})`);
+    logger.info(`Applied AI templates: ${loaded} loaded from built-in, ${overlaid.length} overlaid from custom (${overlaid.join(', ') || 'none'})`);
+    return custom.value;
   } catch (err) {
     notifyWarningOnce(
       logger,
@@ -464,7 +432,7 @@ async function loadAiOutputTemplates(
     );
   }
 
-  return result();
+  return builtIn;
 }
 
 /**

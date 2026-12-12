@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { resolveWorkspacePath, persistAbsolutePath } from './paths';
 import { Logger, type LogChannel } from '../utils/log';
 import { clearOnceToasts } from '../utils/notifications';
-import { notifyWarningOnce } from './notices';
+import { notifyWarningOnce, vscodeNotifier } from './notices';
 import { isDmvQuery, parseBuiltInDmvConfig, parseDmvQueriesYaml, type DmvQuery, type DmvQueriesConfig } from '../engine/connectionManager';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { DbConnectionError, type DbSession } from '../engine/db/dbSession';
@@ -143,7 +143,7 @@ export function createDmvQueryCache(load: () => Promise<DmvQuery[]>): DmvQueryCa
     subscription ??= vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(DMV_QUERIES_FILE_SETTING) && configuredDmvQueriesFile() !== loadedFile) {
         cached = undefined;
-        clearOnceToasts();
+        clearOnceToasts(vscodeNotifier);
       }
     });
     loadedFile = configuredDmvQueriesFile();

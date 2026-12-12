@@ -15,13 +15,13 @@ export function WizardPanel({
   title, navigation, children, footer, logoUri, logoAlt = 'Data Lineage Viz',
 }: WizardPanelProps) {
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 ln-start-screen">
-      <div className="w-full max-w-md ln-panel flex flex-col" style={{ borderRadius: 6, minHeight: 360 }}>
+    <div className="h-full overflow-y-auto flex items-center justify-center p-4 ln-start-screen">
+      <div className="w-full max-w-md max-h-full my-auto ln-panel flex flex-col" style={{ borderRadius: 6, minHeight: 'min(360px, 100%)' }}>
         {logoUri && <div className="flex items-center justify-center px-4 py-4 ln-border-bottom shrink-0">
           <img
             src={logoUri}
             alt={logoAlt}
-            className="h-10 w-auto"
+            className="max-h-10 max-w-full h-auto w-auto object-contain"
             onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
           />
         </div>}

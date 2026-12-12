@@ -18,8 +18,7 @@ export const setHost = (transport: HostTransport): void => {
 };
 
 /**
- * Context over the same transport: a provider gives its subtree its own.
- * @internal Test seam: the app itself reads the transport `setHost` installed.
+ * A provider scopes a graph or detail subtree to its own host transport.
  */
 export const HostContext = createContext<HostTransport | null>(null);
 

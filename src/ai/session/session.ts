@@ -1,3 +1,4 @@
+import { currentOutputTemplates, DEFAULT_OUTPUT_DEFINITIONS } from '../prompting/outputDefinitions';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type Graph from 'graphology';
 import {
@@ -10,7 +11,7 @@ import { getGlobalSingleton } from '../../utils/globalSingleton';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import { ColumnStore } from '../../engine/columnStore';
 import { AiMemoryManager } from '../session/memoryManager';
-import { type ResultGraph, type AiOutputTemplates, type AiOutputSections, type PresentationArtifact, type DiscoveryScopeArtifact, EMPTY_AI_TEMPLATES, EMPTY_AI_SECTIONS } from '../session/types';
+import { type ResultGraph, type AiOutputTemplates, type AiOutputSections, type AiOutputTemplateSet, type PresentationArtifact, type DiscoveryScopeArtifact, EMPTY_AI_TEMPLATES, EMPTY_AI_SECTIONS } from '../session/types';
 import type { NavigationEngine } from '../sm/smBase';
 import type { HopLogEntry, NavigationInitParams, ScopeSummary, SmResult } from '../sm/smTypes';
 import type { SessionPhase, PendingGate } from '../session/sessionPhase';
@@ -294,10 +295,12 @@ export class AiSession {
    * `undefined` until resolved.
    */
   public classification?: ClassificationValue;
+  /** Replace the entire resolved set on reload so labels and definitions track the same file. */
+  public templateSet: AiOutputTemplateSet;
   /** YAML-loaded instructions for report generation. */
-  public outputTemplates: AiOutputTemplates;
+  public get outputTemplates(): AiOutputTemplates { return currentOutputTemplates(this).templates; }
   /** Section labels declared by the capture recipes; synthesis serves the active angle's list. */
-  public outputSections: AiOutputSections;
+  public get outputSections(): AiOutputSections { return currentOutputTemplates(this).sections; }
 
   /** Sequential log of tool calls and results for the current exploration. */
   public hopLog: HopLogEntry[] = [];
@@ -330,8 +333,11 @@ export class AiSession {
     this.id = this.generateId();
     this.memory = new AiMemoryManager();
     this.columnStore = new ColumnStore();
-    this.outputTemplates = templates ?? { ...EMPTY_AI_TEMPLATES };
-    this.outputSections = sections ?? EMPTY_AI_SECTIONS;
+    this.templateSet = {
+      templates: templates ?? { ...EMPTY_AI_TEMPLATES },
+      sections: sections ?? EMPTY_AI_SECTIONS,
+      definitions: DEFAULT_OUTPUT_DEFINITIONS,
+    };
     this.startTime = Date.now();
   }
 

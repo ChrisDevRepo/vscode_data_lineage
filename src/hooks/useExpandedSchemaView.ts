@@ -3,7 +3,7 @@ import type Graph from 'graphology';
 import { buildExpandedSchemaViewGraph } from '../engine/graphBuilder';
 import { countExpandedSchemaViewRenderedNodes, partitionBySchema } from '../engine/schemaProjection';
 import type { DatabaseModel, ExtensionConfig, GraphMode } from '../engine/types';
-import { notifyUser } from '../utils/notify';
+import { useWebviewDiagnostics } from './useWebviewDiagnostics';
 
 /** Which schemas are expanded in Expanded Schema View. */
 export interface ExpandedSchemaViewState {
@@ -45,6 +45,7 @@ export function useExpandedSchemaView({
   setShowExpandedSchemaClusters,
   showExpandedSchemaClusters,
 }: UseExpandedSchemaViewArgs) {
+  const { notifyUser, graphDiagnostics } = useWebviewDiagnostics();
   const expandedSchemaNames = useMemo(
     () => expandedSchemaView ? Array.from(expandedSchemaView.expandedSchemas).sort((a, b) => a.localeCompare(b)) : [],
     [expandedSchemaView],
@@ -76,8 +77,9 @@ export function useExpandedSchemaView({
       expandedSchemaView.focusNodeId,
       config,
       { hideClusters: !showExpandedSchemaClusters },
+      graphDiagnostics,
     );
-  }, [config, expandedSchemaView, expandedSchemaViewRenderedCount, graph, showExpandedSchemaClusters]);
+  }, [config, expandedSchemaView, expandedSchemaViewRenderedCount, graph, showExpandedSchemaClusters, graphDiagnostics]);
 
   /** Node IDs in the working set that are currently collapsed inside a schema cluster. */
   const collapsedSchemaNodeIds = useMemo(() => {
@@ -112,7 +114,7 @@ export function useExpandedSchemaView({
       return;
     }
     setExpandedSchemaView({ focusNodeId, expandedSchemas });
-  }, [config.renderLimit, graph, setExpandedSchemaView, showExpandedSchemaClusters]);
+  }, [config.renderLimit, graph, notifyUser, setExpandedSchemaView, showExpandedSchemaClusters]);
 
   /** Open a node's schema in expanded schema view without changing filters. */
   const openExpandedSchemaViewForNode = useCallback((nodeId: string) => {

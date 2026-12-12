@@ -1,12 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingFocusManager, FloatingPortal, useInteractions, useListNavigation } from '@floating-ui/react';
-import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
+import { useAppShortcut } from '../hooks/useKeyboardShortcut';
 import { useDropdown } from '../hooks/useDropdown';
 import type { ObjectType, AnalysisType, GraphMode } from '../engine/types';
 import { Button } from './ui/Button';
 import { Tooltip } from './ui/Tooltip';
 import { ANALYSIS_TYPE_INFO, ALL_ANALYSIS_TYPES } from '../utils/analysisInfo';
-import { HelpModal } from './HelpModal';
 import { SchemaFilterDropdown } from './SchemaFilterDropdown';
 import { TypeFilterDropdown } from './TypeFilterDropdown';
 import { ExternalRefsDropdown } from './ExternalRefsDropdown';
@@ -14,7 +13,7 @@ import { ExclusionDropdown } from './ExclusionDropdown';
 import { SavedViewsDropdown } from './SavedViewsDropdown';
 import { SearchWithAutocomplete } from './SearchWithAutocomplete';
 import type { FilterProfile } from '../engine/projectStore';
-import { SHORTCUT_KEYS, ESC_PRIORITY } from '../ui/keyboardShortcuts';
+import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
 import { ToolbarOverflowMenu, useToolbarOverflow, type ToolbarItem } from './toolbarOverflow';
 
 interface ToolbarProps {
@@ -37,9 +36,13 @@ interface ToolbarProps {
   onRefresh: () => void;
   /** Callback to re-extract metadata and completely rebuild the graph. */
   onRebuild?: () => void;
+  rebuildLabel?: string;
   /** Whether a rebuild (re-extract or config-triggered) is currently in flight. */
   isRebuilding?: boolean;
-  onBack: () => void;
+  /** Omit when the host handles source navigation. */
+  onBack?: () => void;
+  /** Supply the help action to enable its button and keyboard shortcut. */
+  onHelp?: () => void;
   onOpenDdlViewer?: () => void;
   onExportDrawio?: () => void;
   /** Whether a node is currently selected/highlighted in the canvas. */
@@ -183,8 +186,10 @@ export const Toolbar = memo(function Toolbar({
   availableSchemas,
   onRefresh,
   onRebuild,
+  rebuildLabel = 'Refresh (re-read settings and rebuild graph)',
   isRebuilding = false,
   onBack,
+  onHelp,
   onOpenDdlViewer,
   onExportDrawio,
   hasHighlightedNode = false,
@@ -233,11 +238,10 @@ export const Toolbar = memo(function Toolbar({
   renderLimit,
   schemaViewSoftDisabled = false,
 }: ToolbarProps) {
-  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [confirmingBack, setConfirmingBack] = useState(false);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
-  const requestBack = () => (isFilterDirty ? setConfirmingBack(true) : onBack());
+  const requestBack = () => onBack && (isFilterDirty ? setConfirmingBack(true) : onBack());
   const handledBackRequest = useRef(backRequest);
   useEffect(() => {
     if (backRequest === handledBackRequest.current) return;
@@ -254,14 +258,14 @@ export const Toolbar = memo(function Toolbar({
     loop: true,
   });
   const analysisNav = useInteractions([analysisListNav]);
-  useKeyboardShortcut(SHORTCUT_KEYS.exitMode, analysis.close, false, { priority: ESC_PRIORITY.overlay, active: analysis.isOpen });
+  useAppShortcut('exitMode', analysis.close, false, { priority: ESC_PRIORITY.overlay, active: analysis.isOpen });
 
-  useKeyboardShortcut(SHORTCUT_KEYS.openHelp, () => setIsHelpOpen(true));
-  useKeyboardShortcut(SHORTCUT_KEYS.toggleSchemaView, () => {
+  useAppShortcut('openHelp', () => onHelp?.(), false, { active: !!onHelp });
+  useAppShortcut('toggleSchemaView', () => {
     if (!onGraphModeChange || !canSwitchGraphMode || schemaViewSoftDisabled) return;
     onGraphModeChange(currentGraphMode === 'overview' ? 'full' : 'overview');
   });
-  useKeyboardShortcut(SHORTCUT_KEYS.hideExpandedSchemaClusters, () => {
+  useAppShortcut('hideExpandedSchemaClusters', () => {
     if (isExpandedSchemaViewActive && onToggleExpandedSchemaClusters) onToggleExpandedSchemaClusters();
   });
 
@@ -458,8 +462,8 @@ export const Toolbar = memo(function Toolbar({
         </Tooltip>
       ) },
     { key: 'rebuild', node: onRebuild ? (
-        <Tooltip content="Refresh (re-read settings &amp; rebuild graph)">
-          <Button onClick={onRebuild} variant="icon" aria-label="Refresh (re-read settings and rebuild graph)" disabled={isRebuilding}>
+        <Tooltip content={rebuildLabel}>
+          <Button onClick={onRebuild} variant="icon" aria-label={rebuildLabel} disabled={isRebuilding}>
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
             </svg>
@@ -475,15 +479,15 @@ export const Toolbar = memo(function Toolbar({
           </Button>
         </Tooltip>
       ) },
-    { key: 'help', node: (
+    { key: 'help', node: onHelp ? (
         <Tooltip content="Help">
-          <Button onClick={() => setIsHelpOpen(true)} variant="icon" aria-label="Help">
+          <Button onClick={onHelp} variant="icon" aria-label="Help">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.179-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 5.25h.008v.008H12v-.008Z" />
             </svg>
           </Button>
         </Tooltip>
-      ) },
+      ) : null },
     { key: 'expanded', divider: true, node: currentGraphMode === 'overview' && (onExpandAllSchemas || onResetExpandedSchemaView) ? (
         <>
                     {isExpandedSchemaViewActive && onToggleExpandedSchemaClusters && (
@@ -569,7 +573,7 @@ export const Toolbar = memo(function Toolbar({
   return (
     <>
       <div ref={barRef} className="ln-toolbar flex flex-nowrap items-center gap-2 px-4 py-2.5">
-        <div className="flex shrink-0 items-center gap-2" data-bar-fixed="">
+        {onBack && <div className="flex shrink-0 items-center gap-2" data-bar-fixed="">
           <Tooltip content="Load New Project">
             <Button ref={backButtonRef} onClick={requestBack} variant="icon" aria-label="Load New Project">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
@@ -578,7 +582,7 @@ export const Toolbar = memo(function Toolbar({
             </Button>
           </Tooltip>
           <div className="w-px h-6 ln-divider" />
-        </div>
+        </div>}
         <div className="flex-1 min-w-[160px] max-w-[340px]" data-bar-fixed="" data-bar-min="160">
             <SearchWithAutocomplete
               onExecuteSearch={onExecuteSearch}
@@ -598,7 +602,7 @@ export const Toolbar = memo(function Toolbar({
         {overflowed.length > 0 && <ToolbarOverflowMenu items={overflowed} />}
       </div>
 
-      {confirmingBack && (
+      {onBack && confirmingBack && (
         <div className="px-4 py-1.5 flex items-center gap-2 text-xs" style={{ background: 'var(--ln-bg-secondary)', borderBottom: '1px solid var(--ln-border)' }}>
           <span className="ln-text-muted">Leave current view? Unsaved changes will be lost.</span>
           <Button variant="ghost" className="h-6 px-2 text-xs" style={{ color: 'var(--ln-warning-fg)' }} onClick={() => { setConfirmingBack(false); onBack(); }}>Leave</Button>
@@ -606,7 +610,6 @@ export const Toolbar = memo(function Toolbar({
         </div>
       )}
 
-      <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
     </>
   );
 });

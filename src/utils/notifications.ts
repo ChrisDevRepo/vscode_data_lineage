@@ -67,19 +67,24 @@ function noticeDetailAndToast(logger: Logger, operation: string, userMessage: st
   return redactSecrets(userMessage);
 }
 
-/** Toasts already shown this session, keyed on operation and text; the logger records every one. */
-const shownToasts = new Set<string>();
+/** One notifier per viewer session. No message outlives its host adapter. */
+const shownToasts = new WeakMap<Notifier, Set<string>>();
 
-/** Forgets the shown toasts, so a setting change that fixes then re-breaks a config shows again. */
-export function clearOnceToasts(): void {
-  shownToasts.clear();
+/** Reset one viewer's notices when a setting changes or the viewer signs out. */
+export function clearOnceToasts(notifier: Notifier): void {
+  shownToasts.delete(notifier);
 }
 
-/** True the first time this operation and toast text is seen this session. */
-export function isFirstToast(operation: string, userMessage: string): boolean {
+/** True for the first occurrence of this operation and visible message on this notifier. */
+export function isFirstToast(notifier: Notifier, operation: string, userMessage: string): boolean {
+  let shown = shownToasts.get(notifier);
+  if (!shown) {
+    shown = new Set();
+    shownToasts.set(notifier, shown);
+  }
   const key = `${operation}\n${userMessage}`;
-  if (shownToasts.has(key)) return false;
-  shownToasts.add(key);
+  if (shown.has(key)) return false;
+  shown.add(key);
   return true;
 }
 
@@ -102,7 +107,7 @@ export function createNotices(notifier: Notifier) {
     else if (level === 'info') logger.info(operation);
     else logger.warn(operation);
     const toast = noticeDetailAndToast(logger, operation, userMessage, context);
-    if (onceKey === undefined || isFirstToast(onceKey, userMessage)) notifier[level](toast);
+    if (onceKey === undefined || isFirstToast(notifier, onceKey, toast)) notifier[level](toast);
   }
 
   return {

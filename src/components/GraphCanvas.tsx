@@ -1,10 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
+import { useAppShortcut } from '../hooks/useKeyboardShortcut';
 import {
   ReactFlow,
   Background,
   Controls,
   MiniMap,
+  useInternalNode,
+  type MiniMapProps,
   useReactFlow,
   useNodesInitialized,
   MarkerType,
@@ -78,13 +80,12 @@ import { createEdgeDecorationCache, decorateFlowEdges, edgeDensity } from '../en
 import { ColumnHoverProvider, type ColumnHoverState } from '../contexts/ColumnHoverContext';
 import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths, type TracePruneIntent } from '../engine/traceScope';
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
-import { notifyUser } from '../utils/notify';
 import { normalizeColName, schemaKey } from '../utils/sql';
-import { SHORTCUT_KEYS, ESC_PRIORITY } from '../ui/keyboardShortcuts';
+import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
 import type { AiReportSection, AiDockPosition } from './AiDescriptionOverlay';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { errorMessage } from '../utils/errorMessage';
-import { webLog } from '../utils/webLog';
+import { useWebviewDiagnostics } from '../hooks/useWebviewDiagnostics';
 
 /**
  * Custom node types for React Flow. Must stay at module level: defined inside the component, React
@@ -158,7 +159,7 @@ const AI_PANEL_REFIT_DELAY = 80;
  * @returns A cancel that clears the latest scheduled callback (effect cleanup / unmount).
  * @internal
  */
-export function scheduleFit(
+export function scheduleGraphFrame(
   generationRef: { current: number },
   fire: () => void,
   schedule: (run: () => void) => number = (run) => requestAnimationFrame(run),
@@ -270,6 +271,17 @@ export function skipFitForPendingViewport(
 
 /** Largest zoom the canvas allows. */
 const MAX_CANVAS_ZOOM = 2;
+
+/** Keep the map on the edge opposite the selection, within a quarter of the visible pane. */
+function CanvasMinimap({ selectedId, ...props }: MiniMapProps & { selectedId?: string | null }) {
+  const node = useInternalNode(selectedId ?? '');
+  const width = useViewportStore(s => Math.min(200, s.width / 4, s.height / 3));
+  const belowCenter = useViewportStore(({ transform: [, y, zoom], height }) =>
+    node && y + (node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2) * zoom > height / 2
+  );
+  return <MiniMap {...props} position={belowCenter ? 'top-right' : 'bottom-right'}
+    style={{ width, height: width * 0.75 }} />;
+}
 
 /**
  * The canvas `minZoom`: {@link MIN_CANVAS_ZOOM}, lowered to the zoom a fit of every visible node
@@ -526,7 +538,11 @@ interface GraphCanvasProps {
   onRefresh: () => void;
   /** Callback to trigger a full graph rebuild (e.g. after filter change). */
   onRebuild?: () => void;
-  onBack: () => void;
+  rebuildLabel?: string;
+  /** Omit when the host handles source navigation. */
+  onBack?: () => void;
+  /** Supply the help action to enable its button and keyboard shortcut. */
+  onHelp?: () => void;
   onOpenDdlViewer?: () => void;
   isDetailSearchOpen?: boolean;
   onToggleDetailSearch?: () => void;
@@ -613,7 +629,13 @@ interface GraphCanvasProps {
     nodeIds: string[],
   ) => void;
   /** Transient AI preview — shown before user decides to save. */
-  aiPreview?: { name: string; nodeIds: Set<string>; aiMetadata: AIViewMetadata } | null;
+  aiPreview?: {
+    name: string;
+    nodeIds: Set<string>;
+    aiMetadata: AIViewMetadata;
+    /** Reports the scoped nodes committed to React Flow, once per preview. */
+    onRendered?: (count: number, exact: boolean) => void;
+  } | null;
   onSaveAiBookmark?: (name: string) => void;
   onDiscardAiPreview?: () => void;
   /** The active advanced bookmark profile (when allowlist mode is on). */
@@ -704,7 +726,9 @@ export function GraphCanvas({
   graphErrorResetKey,
   onRefresh,
   onRebuild,
+  rebuildLabel,
   onBack,
+  onHelp,
   onOpenDdlViewer,
   isDetailSearchOpen,
   onToggleDetailSearch,
@@ -790,6 +814,7 @@ export function GraphCanvas({
   nodesInitializedRef.current = nodesInitialized;
   const displayedGraphRef = useRef({ nodes: flowNodes, edges: flowEdges, sourceNodes: flowNodes, sourceEdges: flowEdges });
   const host = useHost();
+  const { webLog, notifyUser, graphDiagnostics } = useWebviewDiagnostics();
 
   /** Schema colours of the current graph, collision-resolved across its schemas. */
   const graphSchemaColors = useMemo(
@@ -856,7 +881,7 @@ export function GraphCanvas({
     const nodeIds = aiSectionsRef.current.find(section => section.n === n)?.nodeIds;
     if (!nodeIds?.length) return;
     const nodes = nodeIds.map(id => ({ id }));
-    scheduleFit(
+    scheduleGraphFrame(
       fitGenerationRef,
       () => { void fitView({ nodes, padding: FIT_VIEW_PADDING, duration: FIT_VIEW_DURATION }); },
     );
@@ -886,7 +911,7 @@ export function GraphCanvas({
         : { top: 0, bottom: 0, left: 0, right: panelSizePx ? panelSizePx.width : AI_PANEL_DEFAULT_WIDTH };
   useEffect(() => {
     if (!aiDescription) return;
-    return scheduleFit(
+    return scheduleGraphFrame(
       fitGenerationRef,
       () => { void fitView({ padding: FIT_VIEW_PADDING, duration: FIT_VIEW_DURATION }); },
       (run) => window.setTimeout(run, AI_PANEL_REFIT_DELAY),
@@ -936,12 +961,12 @@ export function GraphCanvas({
         verdicts,
         config,
         layoutDirection: activeAiMetadata?.layoutDirection,
-      });
+      }, graphDiagnostics);
     } catch (err) {
       webLog('Bridge', 'warn', `Column view unavailable: ${errorMessage(err)}`);
       return null;
     }
-  }, [activeAiMetadata, config, flowNodes, flowEdges, model, host]);
+  }, [activeAiMetadata, config, flowNodes, flowEdges, model, webLog, graphDiagnostics]);
 
   /** Whether the column view — not the object view — is the rendering currently on stage. */
   const columnViewActive = columnView && !!columnTraceView;
@@ -964,7 +989,7 @@ export function GraphCanvas({
     clearTimeout(pendingZoomTimerRef.current);
     pendingZoomTimerRef.current = null;
   }, []);
-  useEffect(() => clearPendingZoomTimer, [clearPendingZoomTimer]);
+  useEffect(() => clearPendingZoomTimer, [notifyUser, clearPendingZoomTimer]);
 
   /**
    * Arms a zoom for a node the expanded schema view has yet to reveal; `searchTerm` is highlighted
@@ -984,7 +1009,7 @@ export function GraphCanvas({
       pendingZoomRef.current = null;
       pendingClickRef.current = null;
     }, PENDING_ZOOM_TIMEOUT_MS);
-  }, [clearPendingZoomTimer]);
+  }, [notifyUser, clearPendingZoomTimer]);
   const onNodeClickRef = useRef(onNodeClick);
   onNodeClickRef.current = onNodeClick;
   const currentTraceRef = useRef(trace);
@@ -1075,7 +1100,7 @@ export function GraphCanvas({
     onSaveAiBookmark?.(name);
   }, [onSaveAiBookmark]);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.fitView, handleFitView);
+  useAppShortcut('fitView', handleFitView);
 
   const minimapNodeColor = useCallback(
     (node: FlowNode) => {
@@ -1128,7 +1153,7 @@ export function GraphCanvas({
         notifyUser(`Could not focus "${nodeId}". The node may have been filtered out during a view transition.`);
       }
     });
-  }, [getNode, setCenter]);
+  }, [notifyUser, getNode, setCenter]);
 
   const handleAiFocusNode = useCallback((nodeId: string) => {
     zoomToNode(nodeId);
@@ -1240,7 +1265,7 @@ export function GraphCanvas({
     } else {
       notifyUser(`"${label}" is not visible in the current view. Adjust your schema or type filters to include it.`);
     }
-  }, [armPendingZoom, flowNodeLookup, zoomToNode, onNodeClick, graphMode, model, modelNodeNameLookup, onOpenExpandedSchemaViewForNode]);
+  }, [notifyUser, armPendingZoom, flowNodeLookup, zoomToNode, onNodeClick, graphMode, model, modelNodeNameLookup, onOpenExpandedSchemaViewForNode]);
 
   /** Host `focus-object` requests (the Search Objects quick pick) take the Quick Jump path. */
   useEffect(() => host.subscribe((data) => {
@@ -1280,7 +1305,7 @@ export function GraphCanvas({
    *
    * @returns A cancel to return directly as an effect's cleanup.
    */
-  const armGraphFit = useCallback((): (() => void) => scheduleFit(
+  const armGraphFit = useCallback((): (() => void) => scheduleGraphFrame(
     fitGenerationRef,
     () => { void fitView({ padding: fitPaddingRef.current, duration: FIT_VIEW_DURATION }); },
     undefined, undefined,
@@ -1337,7 +1362,7 @@ export function GraphCanvas({
     if (skipFitForPendingViewport(viewportPreserveVersionRef.current, consumedViewportPreserveVersionRef, nodeDataChanged)) return;
     if (isManualTraceScopeEdit(previousTrace, currentTrace)) return;
     return fitGraph();
-  }, [clearPendingZoomTimer, flowNodes, fitGraph, zoomToNode, aiPreview, analysisMode,
+  }, [notifyUser, clearPendingZoomTimer, flowNodes, fitGraph, zoomToNode, aiPreview, analysisMode,
     shownTraceMode, trace.tracedNodeIds]);
   // onNodeClickRef is intentionally excluded from the deps: the effect reads it at run time.
 
@@ -1577,7 +1602,7 @@ export function GraphCanvas({
     setPinnedColumn(current => (current?.nodeId === nodeId && current.column === column ? null : { nodeId, column }));
   }, [onClearSelection]);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.exitMode, () => setPinnedColumn(null), false, {
+  useAppShortcut('exitMode', () => setPinnedColumn(null), false, {
     priority: ESC_PRIORITY.overlay,
     active: !!pinnedColumn,
   });
@@ -1806,6 +1831,23 @@ export function GraphCanvas({
   const paneWidth = useViewportStore((s) => s.width);
   const paneHeight = useViewportStore((s) => s.height);
   useCanvasResizeFit(paneWidth, paneHeight, fitGraph, !!pendingViewport);
+
+  const receiptGeneration = useRef(0);
+  const reportedPreview = useRef<typeof aiPreview>(null);
+  useEffect(() => {
+    if (!aiPreview?.onRendered || aiPreview === reportedPreview.current || isRebuilding) return;
+    if (syncedGraph.nodes !== flowNodes || syncedGraph.edges !== flowEdges) return;
+    if (flowNodes.length && (!nodesInitialized || !paneWidth || !paneHeight)) return;
+    return scheduleGraphFrame(receiptGeneration, () => {
+      const nodes = getNodes();
+      reportedPreview.current = aiPreview;
+      const visible = flowNodes.length ? nodes.filter(n => !n.hidden) : [];
+      const matched = visible.filter(node => aiPreview.nodeIds.has(node.id)).length;
+      aiPreview.onRendered?.(matched, matched === visible.length && matched === aiPreview.nodeIds.size);
+    }, undefined, undefined, () => !flowNodes.length
+      || graphReadyForFit(displayNodes, displayEdges, getNodes(), getEdges()));
+  }, [aiPreview, isRebuilding, syncedGraph, flowNodes, flowEdges, displayNodes, displayEdges,
+    nodesInitialized, paneWidth, paneHeight, getNodes, getEdges]);
   const minZoom = useMemo(
     () => canvasMinZoom(displayNodes, paneWidth, paneHeight, fitPadding),
     [displayNodes, paneWidth, paneHeight, fitPadding],
@@ -1907,7 +1949,7 @@ export function GraphCanvas({
   }, [renderStateMessage, host]);
 
   return (
-    <div className="flex flex-col h-screen">
+    <div className="flex flex-col h-full">
       <Toolbar
         types={filter.types}
         onToggleType={onToggleType}
@@ -1922,8 +1964,10 @@ export function GraphCanvas({
         availableSchemas={availableSchemas}
         onRefresh={onRefresh}
         onRebuild={onRebuild}
+        rebuildLabel={rebuildLabel}
         isRebuilding={isRebuilding}
         onBack={onBack}
+        onHelp={onHelp}
         onOpenDdlViewer={onOpenDdlViewer}
         onExportDrawio={handleExportDrawio}
         hasHighlightedNode={!!highlightedNodeId}
@@ -2162,10 +2206,10 @@ export function GraphCanvas({
                 <Background gap={16} />
                 <Controls showInteractive={true} position="bottom-left" />
                 {config.layout.minimapEnabled && (
-                  <MiniMap
+                  <CanvasMinimap
+                    selectedId={highlightedNodeId}
                     pannable
                     zoomable
-                    position="bottom-right"
                     nodeColor={minimapNodeColor}
                     nodeStrokeColor={minimapNodeStrokeColor}
                     nodeStrokeWidth={2}

@@ -77,22 +77,20 @@
   --ln-lit-edge-width-boost: 0.6px;
   --ln-lit-edge-min-width: 2px;
 
-  /* Wizard (start screen) — always dark/black palette regardless of VS Code theme.
-     Use --ln-wizard-* for ALL start screen + modal colors. Never use host theme variables
-     or --ln-* theme vars here — the wizard background is always #000000. */
-  --ln-wizard-bg: #000000;
+  /* The wizard and its modals use the logo's dark palette across host themes. */
+  --ln-wizard-bg: #010302;
   --ln-wizard-fg: #ffffff;
   --ln-wizard-border: #2a2a3a;
   --ln-wizard-input-bg: #1a1a24;
   --ln-wizard-btn-bg: #2a2a3a;
   --ln-wizard-btn-border: #3a3a4a;
   --ln-wizard-btn-hover-bg: #3a3a4e;
-  --ln-wizard-input-border: #6a6a80;  /* 4.0:1 on the black panel (WCAG 1.4.11) */
+  --ln-wizard-input-border: #6a6a80;  /* 3.9:1 on the dark panel (WCAG 1.4.11) */
   --ln-wizard-hover-bg: rgba(255, 255, 255, 0.06);
   --ln-wizard-link: #60a5fa;
   --ln-wizard-fg-dim: rgba(255, 255, 255, 0.55);
-  --ln-wizard-fg-muted: rgba(255, 255, 255, 0.7); /* muted text that must meet AA on black */
-  --ln-wizard-error: #f87171;   /* red-400 — legible on black, no theme fallback needed */
+  --ln-wizard-fg-muted: rgba(255, 255, 255, 0.7); /* muted text that must meet AA on the panel */
+  --ln-wizard-error: #f87171;   /* red-400 — legible on the panel, no theme fallback needed */
   --ln-wizard-warning: #fbbf24; /* amber-400 */
   --ln-wizard-success: #34d399; /* emerald-400 */
   --ln-wizard-info: #94a3b8;    /* slate-400 */
@@ -341,7 +339,7 @@ body.vscode-reduce-motion *::after {
   --ln-chat-tab: 2.25rem;
   --ln-chat-cover: var(--ln-chat-tab);
   position: relative;
-  height: 100vh;
+  height: 100%;
   box-sizing: border-box;
 }
 .ln-chat-dock-host[data-open] {
@@ -1318,7 +1316,7 @@ body.vscode-reduce-motion *::after {
 }
 
 /* Focus ring colour on surfaces where the theme's focusBorder falls below 3:1: the mode banners (a tinted
-   warning/info/AI fill) take the text colour, the always-black wizard and help modal take the wizard link blue. */
+   warning/info/AI fill) take the text colour, the dark wizard and help modal take the wizard link blue. */
 .ln-mode-banner :focus-visible {
   outline-color: var(--ln-fg);
 }
@@ -1594,7 +1592,7 @@ body.vscode-reduce-motion *::after {
   background: var(--ln-bg);
 }
 
-/* Wizard panel — always black to match the logo banner */
+/* Wizard panel */
 .ln-start-screen .ln-panel {
   background: var(--ln-wizard-bg);
   border-color: var(--ln-wizard-border);

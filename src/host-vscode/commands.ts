@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { type AiSession } from '../ai/session/session';
-import { getActivePanel } from './panelProvider';
+import { getActivePanel, getActivePreview } from './panelProvider';
 import { postToWebview } from './bridgeHost';
 import { Logger } from '../utils/log';
 import { notifyError, notifyWarning, notifyInfo } from './notices';
@@ -129,18 +129,21 @@ export function registerCommands(
       createYamlScaffold(context, configLogger, 'aiOutputTemplates.yaml', 'aiOutputTemplates.yaml', 'ai.outputTemplateFile')
     ),
 
-    vscode.commands.registerCommand('dataLineageViz.aiCreateView', () => {
+    vscode.commands.registerCommand('dataLineageViz.aiCreateView', async () => {
       const sess = getSession();
-      const panel = getActivePanel();
+      const panel = getActivePreview();
       if (sess.presentationArtifact && panel) {
         const preview = sess.presentationArtifact;
-        panel.reveal(vscode.ViewColumn.One);
-        void postToWebview(panel, {
+        panel.reveal();
+        const rendered = await panel.send({
           type: 'ai-view-preview',
           name: preview.name,
           nodeIds: [...preview.nodeIds],
           aiMetadata: preview.aiMetadata,
-        }, aiLogger);
+        }, aiLogger).catch(() => false);
+        if (!rendered) notifyWarning(aiLogger, 'AI create view', 'Could not render the AI preview.', {
+          command: 'dataLineageViz.aiCreateView',
+        });
         return;
       }
       notifyInfo(aiLogger, 'AI create view', 'No validated AI lineage preview is available for this session.', {

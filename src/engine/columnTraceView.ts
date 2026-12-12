@@ -6,7 +6,7 @@
  * and never mutates the object-view model.
  */
 
-import { AI_BADGE_BAND, AI_NOTE_BAND, dagreLayout } from './graphBuilder';
+import { AI_BADGE_BAND, AI_NOTE_BAND, dagreLayout, type GraphDiagnostics } from './graphBuilder';
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { COLUMN_TRANSFORM_CLASSES, COLUMN_TRANSFORM_DIRECTION, isIndirectEdge, type ColumnAspectEdge, type ColumnTransformClass, type NodeVerdict } from './shared/bridgeContract';
 import type { ExtensionConfig } from './types';
@@ -501,7 +501,7 @@ function isColumnTraceTransformNode(object: ColumnTraceViewObject): boolean {
  * node with no rows, joined by `input.objectEdges`; a column trace is the object trace plus
  * columns, so it never loses an object.
  */
-export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceView {
+export function buildColumnTraceView(input: ColumnTraceViewInput, diagnostics?: GraphDiagnostics): ColumnTraceView {
   const nodeAccs = new Map<string, NodeAccumulator>();
 
   function getAcc(object: ColumnTraceViewObject): NodeAccumulator {
@@ -766,7 +766,7 @@ export function buildColumnTraceView(input: ColumnTraceViewInput): ColumnTraceVi
     config: withAnnotationBand(input.config, direction),
     direction,
     sizeOf: id => boxes.get(id) ?? { width: COLUMN_NODE_WIDTH, height: 0 },
-  });
+  }, diagnostics);
   for (const node of nodes) {
     const positioned = positions.get(node.id);
     if (positioned) node.position = positioned;

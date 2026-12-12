@@ -1,3 +1,4 @@
+import { withOutputTemplates } from '../prompting/outputDefinitions';
 import { createHash } from 'node:crypto';
 import type { Logger } from '../../utils/log';
 import type { AgentFailureDetail } from '../host/agentRuntime';
@@ -60,7 +61,8 @@ export interface LineageRuntimeDeps {
   readonly maxRounds?: number;
   /** Optional trace writer receiving this runtime's lifecycle and tool records. */
   readonly traceWriter?: AiTraceWriter;
-  readonly clearPreview?: () => void;
+  /** Capture the current mount at turn start, before a later approval can clear its preview. */
+  readonly capturePreviewClear?: () => (() => void) | undefined;
 }
 
 /**
@@ -77,6 +79,10 @@ export class LineageRuntime {
   /** Executes one request with its request-selected model. */
   public async run(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
     const session = this.deps.getSession();
+    return withOutputTemplates(session, () => this.runTurn(session, input));
+  }
+
+  private async runTurn(session: AiSession, input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
     const requestKey = `${session.id}:${input.request.id}`;
 
     session.beginTurnState();
@@ -125,7 +131,7 @@ export class LineageRuntime {
       : undefined;
     const runtime = new AgentRuntime({
       threadId: requestKey,
-      getSession: this.deps.getSession,
+      getSession: () => session,
       model: input.model,
       registry: instrumentedRegistry,
       sink: input.sink,
@@ -134,7 +140,7 @@ export class LineageRuntime {
       priorMessages: session.getDiscoveryHistory(),
       logger: this.deps.logger?.forTurn(requestKey, input.request.id),
       traceSyntheticRejection,
-      clearPreview: this.deps.clearPreview,
+      clearPreview: this.deps.capturePreviewClear?.(),
     });
     let completeRun!: () => void;
     const completed = new Promise<void>((resolve) => { completeRun = resolve; });
