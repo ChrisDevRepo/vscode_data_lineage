@@ -549,7 +549,8 @@ export class ProviderModelPort implements ModelPort {
       const providerCode = providerCodeOf(failure);
       const refused = !cancelled && !received && strict && carriedStrict && isRecord(cause)
         && cause.status === 400
-        && (providerCode === 'invalid_json_schema' || providerCode === 'invalid_function_parameters');
+        && (providerCode === 'invalid_json_schema' || providerCode === 'invalid_function_parameters'
+          || isStrictGrammarRefusal(failure.message));
       if (!cancelled && !refused) {
         this.options.logger?.error(providerErrorLine(this.identity.vendor, failure, this.identity.id), undefined);
         const finish = message.response_metadata.finish_reason;
@@ -799,6 +800,17 @@ export function toPortError(error: unknown, signal: AbortSignal | undefined, cod
 function providerCodeOf(failure: ModelPortError): string | undefined {
   const cause = isRecord(failure.cause) ? failure.cause : {};
   return [cause.code, cause.errorCode, cause.type].find((value): value is string => typeof value === 'string' && value !== '');
+}
+
+/**
+ * A provider refuses the compiled grammar of an over-large set of strict tools (Anthropic: "The
+ * compiled grammar is too large … reduce the number of strict tools", a 400 with no
+ * schema-specific code). It is a strict refusal like a schema rejection: the one lenient resend
+ * drops `strict`, so the tools are no longer grammar-bound and the request fits; the boundary Zod
+ * schemas still validate every tool argument, so correctness is unchanged.
+ */
+function isStrictGrammarRefusal(message: string): boolean {
+  return /compiled grammar is too large|reduce the number of strict tools/i.test(message);
 }
 
 function providerCodeForLog(failure: ModelPortError): string {

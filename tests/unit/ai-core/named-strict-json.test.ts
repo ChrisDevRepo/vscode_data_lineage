@@ -230,3 +230,28 @@ describe('named Anthropic tool bodies per stage', () => {
     expect(body.tool_choice).toEqual({ type: 'auto' });
   });
 });
+
+describe('strict-tool grammar refusal fallback', () => {
+  it('answers an over-large strict-tool grammar 400 with one lenient resend that drops strict and completes', async () => {
+    const bodies: Body[] = [];
+    let call = 0;
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(init?.body ?? '{}'));
+      call += 1;
+      if (call === 1) {
+        return Response.json(
+          { type: 'error', error: { type: 'invalid_request_error', message: 'The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas or reduce the number of strict tools.' } },
+          { status: 400 },
+        );
+      }
+      return anthropicReply({ call: '{}' }, asksStream(init));
+    }));
+    const port = createNamedModelPort(ENTRIES.anthropic, { kind: 'api-key', apiKey: 'test-key' }, undefined, { budget: shippedTurnBudget(0) });
+    const result = await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
+    expect(result.status).toBe('completed');
+    expect(bodies).toHaveLength(2);
+    expect((bodies[0]!.tools as Body[]).map((tool) => tool.strict)).toEqual([true, true]);
+    expect((bodies[1]!.tools as Body[]).map((tool) => tool.strict)).toEqual([undefined, undefined]);
+    expect(result.toolCalls).toHaveLength(1);
+  });
+});
