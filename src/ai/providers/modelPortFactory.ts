@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderChat, type ProviderModelPortOptions } from '../model/providerModelPort';
 import { apiKeySecretName, isFoundrySignIn, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
-import { createNamedModelPort, type AzureCredential, type Credential } from './namedProviders';
+import { createNamedModelPort, type AnthropicMessages, type AzureCredential, type Credential } from './namedProviders';
 import type { BackgroundAccess } from './backgroundSynthesis';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
@@ -38,6 +38,8 @@ export interface ModelPortSources {
   readonly models: unknown;
   /** When set, only the authorized Azure deployment can run. Stored keys are never read. */
   readonly azureCredential?: AzureCredential;
+  /** Submit one authorized Messages request through the host without exposing a provider key. */
+  readonly anthropicMessages?: AnthropicMessages;
   /** Resolve the Microsoft account binding only for an Azure sign-in entry. */
   readonly foundryCredential?: (entry: NamedModelEntry) => Promise<AzureCredential>;
   readonly secrets?: { get(key: string): PromiseLike<string | undefined> };
@@ -113,9 +115,12 @@ export async function createConfiguredModelPort(
     if (!binding) throw new ModelPortError('no_permission', 'Azure sign-in is unavailable.');
     return named(entry, { kind: 'azure-token', binding });
   }
+  if (entry.provider === 'anthropic' && sources.anthropicMessages) {
+    return named(entry, { kind: 'anthropic-messages', send: sources.anthropicMessages });
+  }
   // Browser pages and workers must never request stored API keys or subscription tokens.
   if (typeof self !== 'undefined') {
-    throw new ModelPortError('no_permission', 'Browser inference requires a delegated Azure credential.');
+    throw new ModelPortError('no_permission', 'Browser inference requires a host-authorized transport.');
   }
   if (isNamedEntry(entry) && entry.auth === 'sign-in') {
     const { token } = sources;

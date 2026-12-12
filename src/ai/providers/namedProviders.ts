@@ -23,6 +23,8 @@ import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { ChatMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { z } from 'zod';
+import { isRecord } from '../../utils/isRecord';
+import { parseJson } from '../support/inputNormalization';
 import { ModelPortError } from '../model/modelPort';
 import {
   ProviderModelPort,
@@ -41,12 +43,18 @@ import {
 export type { AzureCredential } from './foundryAuth';
 
 /**
- * What an entry authenticates with: a key, or a token the host obtains and renews (asked per
- * request).
+ * The host authorizes the viewer and model, authenticates one Messages POST and returns the
+ * response unchanged. It must supply version and beta headers and disable redirects and retries.
  */
+export type AnthropicMessages = (
+  entry: NamedModelEntry, body: unknown, signal?: AbortSignal,
+) => Promise<Response>;
+
+/** Credentials or a host-owned submission capability for a named model. */
 export type Credential =
   | { readonly kind: 'api-key'; readonly apiKey: string }
   | { readonly kind: 'token'; readonly getToken: () => Promise<string> }
+  | { readonly kind: 'anthropic-messages'; readonly send: AnthropicMessages }
   | { readonly kind: 'azure-token'; readonly binding: AzureCredential };
 
 /** One model a provider's listing offers. */
@@ -237,15 +245,41 @@ function createAzure(
   }, policy);
 }
 
+function hostedMessages(
+  { url, ...entry }: NamedModelEntry, send: AnthropicMessages,
+): Pick<ChatAnthropicInput, 'apiKey' | 'createClient'> {
+  if (url !== undefined && url !== ANTHROPIC_BASE_URL && url !== `${ANTHROPIC_BASE_URL}/`) {
+    throw new ModelPortError('no_permission', 'A custom Messages endpoint is not authorized.');
+  }
+  // Explicit empty keys prevent ambient credential lookup in both LangChain and the SDK.
+  return {
+    apiKey: '',
+    createClient: () => new Anthropic({
+      baseURL: ANTHROPIC_BASE_URL, apiKey: '', webhookKey: null,
+      defaultHeaders: { authorization: null }, dangerouslyAllowBrowser: true,
+      timeout: NO_REQUEST_TIMEOUT, ...SINGLE_SUBMISSION,
+      fetch: async (target, init) => {
+        if (String(target) !== `${ANTHROPIC_BASE_URL}/v1/messages` || init?.method !== 'POST'
+          || typeof init.body !== 'string') throw new Error('Unexpected Messages request.');
+        const body = parseJson(init.body);
+        if (!isRecord(body)) throw new Error('Invalid Messages body.');
+        return send(entry, body, init.signal ?? undefined);
+      },
+    }),
+  };
+}
+
 function createAnthropic(
   entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean,
   policy?: InferencePolicy,
 ): NamedChatModel {
-  const retries = policy?.submissionRetries;
+  const hosted = credential.kind === 'anthropic-messages';
+  const retries = hosted ? 0 : policy?.submissionRetries;
   const picked = effort ? NAMED_PROVIDERS.anthropic.effort(effort) : {};
   return new ChatAnthropic({
     model: entry.model,
-    apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
+    ...(hosted ? hostedMessages(entry, credential.send)
+      : { apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`) }),
     anthropicApiUrl: withoutTrailingSlash(entry.url ?? ANTHROPIC_BASE_URL),
     maxTokens: entry.maxOutputTokens,
     streaming,
