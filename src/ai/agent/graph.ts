@@ -1,3 +1,4 @@
+import { reportLifecycle } from '../observability/lineageLifecycle';
 import { AIMessage, RemoveMessage } from '@langchain/core/messages';
 import { END, REMOVE_ALL_MESSAGES, START, MemorySaver, StateGraph, interrupt } from '@langchain/langgraph';
 import {
@@ -69,6 +70,7 @@ import {
 import {
   executeToolAttempt,
   initialToolPhaseAttemptState,
+  isTerminalReply,
   MAX_TOOL_PROVIDER_CALLS,
   recordToolAttempt,
   rejectionLevel,
@@ -390,6 +392,20 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     );
     // Escalation from the last feedback (level 3) on; levels 1 and 2 stay at debug.
     const level = rejectionLevel(priorAttempt);
+    // The full rejection history survives accepted reads. Only pending corrections can recover.
+    const pending = priorAttempt.lastReplyRejections || priorAttempt.rejectedTerminalCalls;
+    const terminal = isTerminalReply(res.stop);
+    const recovered = pending && res.stop !== 'refused' && (terminal ||
+      (res.stop === 'continue' && res.observations.length > 0 && !nextAttempt.rejectedTerminalCalls && !res.rejections.length));
+    const failed = res.stop === 'error' || nextAttempt.stopReason === 'backend_fault';
+    if (res.rejections.length || recovered || (pending && (failed || nextAttempt.stopReason))) {
+      const outcome = failed ? 'failed' : nextAttempt.stopReason === 'no_progress' ? 'exhausted'
+        : recovered ? 'recovered' : terminal ? 'accepted' : 'retry';
+      reportLifecycle({
+        type: 'correction', phase: nextAttempt.phase, level, outcome,
+        categories: res.rejections.map(rejection => classifyRejectionCode(rejection.code)),
+      });
+    }
     if (last && res.rejections.length > 0 && level >= MAX_TOOL_PROVIDER_CALLS - 1) {
       deps.logger?.warn(`[Escalation] phase=${nextAttempt.phase} tool=${last.toolName} code=${last.code} level=${level}`);
     }
@@ -606,6 +622,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         action = classified.action;
       } catch (error) {
         if (!(error instanceof StructuredOutputError)) throw error;
+        reportLifecycle({ type: 'classification-rejected', category: 'answer_format' });
         deps.logger?.debug(
           `[Gate] typed-reply classification failed, proposal stays pending — revision=${held.revision} code=${error.code} reason=${sanitizeForLog(error.reason)}`,
         );
@@ -656,6 +673,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       }));
     } catch (error) {
       if (!(error instanceof StructuredOutputError)) throw error;
+      reportLifecycle({ type: 'classification-rejected', category: 'answer_format' });
       ctStartBinding = turnBinding;
       // A missing classification never ends the turn: the question is read as discovery.
       deps.logger?.debug(`[Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
@@ -1087,6 +1105,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       // The hop's own prunes and adds have settled: the block shows the total as of its commit.
       deps.sink.stream(hopProgressBlock(progress.current, engine.hopProgress.total, focusLabel, summary));
     }
+    reportLifecycle({ type: 'hop', completed: state.activeHopCount + 1 });
     const anchor = modelUserMessage(buildActiveContinuationAnchor());
     return {
       messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), anchor],

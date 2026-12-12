@@ -1,3 +1,4 @@
+import { reportLifecycle } from '../observability/lineageLifecycle';
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { AIMessage, AIMessageChunk, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
@@ -478,6 +479,10 @@ export class ProviderModelPort implements ModelPort {
       // Only text the user reads as it arrives is streamed: `request` returns the chat's streaming
       // model for it (`streamed`), its plain one otherwise. A plain request lets the SDK's retry
       // cover a connection reset or provider 5xx; a stream that has started is never retried.
+      reportLifecycle({
+        type: 'dispatch', kind: structured ? 'structured' : offersTool ? 'tools' : 'text',
+        strict: carriedStrict,
+      });
       const reply = onTextDelta
         ? await model.stream(request.messages, callOptions)
         : [await model.invoke(request.messages, callOptions)];
@@ -567,6 +572,7 @@ export class ProviderModelPort implements ModelPort {
         });
       }
       if (refused) {
+        reportLifecycle({ type: 'strict-refusal' });
         this.options.logger?.debug(
           `strict-fallback lane=${this.chat.wire?.lane ?? 'n/a'} vendor=${this.identity.vendor} phase=${phase ?? 'unknown'}`
           + ` schema=${structured?.schemaId ?? 'tools'} status=400 provider_code=${providerCodeForLog(failure)}`,

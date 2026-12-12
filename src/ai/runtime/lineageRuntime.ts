@@ -1,3 +1,4 @@
+import { observeTurn, type LineageLifecycleEvent } from '../observability/lineageLifecycle';
 import { withOutputTemplates } from '../prompting/outputDefinitions';
 import { createHash } from 'node:crypto';
 import type { Logger } from '../../utils/log';
@@ -59,6 +60,8 @@ export interface LineageRuntimeDeps {
   readonly logger?: Logger;
   /** Optional per-turn model-step cap forwarded to the agent runtime. */
   readonly maxRounds?: number;
+  /** Receives content-free events per turn independently of file tracing. */
+  readonly observer?: (event: LineageLifecycleEvent) => void;
   /** Optional trace writer receiving this runtime's lifecycle and tool records. */
   readonly traceWriter?: AiTraceWriter;
   /** Capture the current mount at turn start, before a later approval can clear its preview. */
@@ -78,8 +81,10 @@ export class LineageRuntime {
 
   /** Executes one request with its request-selected model. */
   public async run(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
-    const session = this.deps.getSession();
-    return withOutputTemplates(session, () => this.runTurn(session, input));
+    return observeTurn(this.deps.observer, () => {
+      const session = this.deps.getSession();
+      return withOutputTemplates(session, () => this.runTurn(session, input));
+    });
   }
 
   private async runTurn(session: AiSession, input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {

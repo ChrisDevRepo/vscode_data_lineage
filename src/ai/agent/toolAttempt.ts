@@ -421,6 +421,15 @@ function acceptedCallKey(toolName: string, input: unknown): string {
   return createHash('sha256').update(toolName).update('\0').update(JSON.stringify(sort(input)) ?? 'undefined').digest('hex');
 }
 
+/** Whether the reply reached a disposition that clears the rejected terminal call budget. */
+export function isTerminalReply(stop: ToolAttemptResult['stop']): boolean {
+  return stop === 'final'
+    || stop === 'gate'
+    || stop === 'reroute'
+    || stop === 'refused'
+    || stop === 'phase_complete';
+}
+
 /**
  * Appends one attempt's counters and transcript delta, never retiring an earlier rejection: the
  * transcript is append-only, so a repaired tool's earlier failed attempt stays where it happened.
@@ -446,11 +455,7 @@ export function recordToolAttempt(
   const observations = [...state.observations, ...attempt.observations];
   const rejections = [...state.rejections, ...attempt.rejections];
   const messages = [...state.messages, ...attempt.messages];
-  const acceptedTerminal = attempt.stop === 'final'
-    || attempt.stop === 'gate'
-    || attempt.stop === 'reroute'
-    || attempt.stop === 'refused'
-    || attempt.stop === 'phase_complete';
+  const acceptedTerminal = isTerminalReply(attempt.stop);
   const terminalRejected = attempt.rejections.some(({ toolName }) => typeof terminalTools === 'string'
     ? toolName === terminalTools : terminalTools?.has(toolName));
   const rejectedTerminalCalls = acceptedTerminal ? 0 : state.rejectedTerminalCalls + (terminalRejected ? counted : 0);
