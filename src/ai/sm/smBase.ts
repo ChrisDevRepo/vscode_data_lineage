@@ -3563,12 +3563,12 @@ export class NavigationEngine {
   /** Saves the dispatch counters only for resumption, keeping ordinary run records unchanged. */
   public toCheckpoint(): SmState {
     const snapshot = this.toJSON();
-    if ((this._status !== 'awaiting_findings' && this._status !== 'complete') || !this.hopStart || snapshot.engineInternals.heldFinding) {
+    if ((this._status !== 'awaiting_findings' && this._status !== 'complete') || snapshot.engineInternals.heldFinding) {
       throw new InvalidEngineCheckpointError(['status']);
     }
     snapshot.engineInternals.progress = {
       planHopsPruned: this.planHopsPruned,
-      hopStart: { ...this.hopStart },
+      hopStart: this.hopStart && { ...this.hopStart },
       lastHopDelta: { ...this.lastHopDelta },
     };
     return snapshot;
@@ -3584,14 +3584,19 @@ export class NavigationEngine {
     const state = parsed.data;
     const saved = state.engineInternals;
     const finished = state.status === 'complete';
+    const noHops = finished && state.hopCount === 0;
     // A final self-prune clears the live focus. Its committed disposition identifies that hop.
     const selfPruned = finished && saved.lastHopVerdict === 'prune';
-    const focus = selfPruned
+    const focus = noHops ? saved.originNodeId : selfPruned
       ? state.nodeStates.find(node => node.reason === 'submitted_prune' && node.atHop === state.hopCount)?.nodeId
       : state.currentFocusNodeId;
-    if (this._status !== 'created' || (!finished && state.status !== 'awaiting_findings') || !state.hopCount
+    if (this._status !== 'created' || (!finished && (state.status !== 'awaiting_findings' || !state.hopCount))
       || state.identifierCaseSensitive !== this.identifierCaseSensitive
       || saved.continuationVersion !== 1 || !saved.progress || !saved.depthLimits
+      || (saved.progress.hopStart === null) !== noHops
+      || (noHops && (state.currentFocusNodeId !== null || saved.lastHopVerdict !== null
+        || !saved.investigationTasks.length
+        || saved.investigationTasks.some(task => task.status !== 'resolved' || task.resolvedHop !== 0)))
       || !saved.pruneBallots || saved.heldFinding !== null || !saved.initSnapshot
       || saved.initSnapshot.origin !== saved.originNodeId
       || (saved.initSnapshot.analysisMode === 'ct') !== !!state.columnAspect
@@ -3611,7 +3616,7 @@ export class NavigationEngine {
     }
     const scope = new Set(state.scopeNodeIds);
     if (state.scopeSize !== scope.size || state.agendaSize !== state.agenda.length
-      || !scope.has(focus) || !saved.currentFocusTaskIds.length
+      || !scope.has(focus) || (saved.currentFocusTaskIds.length === 0) !== noHops
       || (finished && state.agendaSize !== 0)
       || saved.currentFocusTaskIds.some(id => ledger.getTask(id)?.status !== (finished ? 'resolved' : 'active'))
       || new Set(state.agenda.map(entry => entry.nodeId)).size !== state.agendaSize
