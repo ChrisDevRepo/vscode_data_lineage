@@ -95,6 +95,7 @@ function assertExternalTracingDisabled(): void {
 /** Production LangGraph runtime facade used by the host. */
 export class AgentRuntime {
   private readonly segment?: TurnSegment;
+  private readonly waitInGraph: boolean;
   private readonly threadId: string;
   private readonly getSession: () => AiSession;
   private readonly sink: TurnEventSink;
@@ -126,7 +127,11 @@ export class AgentRuntime {
     this.priorMessages = deps.priorMessages ?? [];
     this.logger = deps.logger;
     this.model = deps.model;
-    const { graph, settleRunningNodes } = buildAgentGraph(deps);
+    // Browser pages and workers lack the async context used by native interrupt().
+    this.waitInGraph = !deps.segment && typeof self !== 'undefined';
+    const { graph, settleRunningNodes } = buildAgentGraph(
+      deps, this.waitInGraph ? gate => this.waitForGateDecision(gate) : undefined,
+    );
     this.graph = graph;
     this.settleRunningNodes = settleRunningNodes;
   }
@@ -170,12 +175,10 @@ export class AgentRuntime {
 
       for (;;) {
         assertExternalTracingDisabled();
-        // An approval turn builds the pending proposal's engine inside the graph; size by its
-        // scope.
-        const recursionLimit = turnRecursionLimit(
-          this.maxRounds,
-          session.pendingExploration?.summary.scopeCount ?? session.stateMachine?.scopeSize ?? 0,
-        );
+        // An in-place approval cannot resize this invocation after scoping or refinement.
+        const scope = this.waitInGraph ? session.model?.nodes.length
+          : session.pendingExploration?.summary.scopeCount ?? session.stateMachine?.scopeSize;
+        const recursionLimit = turnRecursionLimit(this.maxRounds, scope ?? 0);
         const result = await this.graph.invoke(input as never, { ...config, recursionLimit });
         if (this.signal?.aborted) {
           await this.settleRunningNodes();
@@ -192,8 +195,7 @@ export class AgentRuntime {
             return { outcome: 'paused', checkpointId,
               ...(state.handoff.kind === 'gate' ? { gate: PendingGateSchema.parse(interruptPayload) } : {}) };
           }
-          const gate = PendingGateSchema.parse(interruptPayload);
-          const decision = await this.waitForGateDecision(gate);
+          const decision = await this.waitForGateDecision(interruptPayload);
           input = new Command({ resume: decision });
           continue;
         }
@@ -225,31 +227,29 @@ export class AgentRuntime {
   public resumeGate(gateId: string, decision: GateDecision): boolean {
     const resume = this.pendingGates.get(gateId);
     if (!resume) return false;
+    this.pendingGates.delete(gateId);
     resume(decision);
     return true;
   }
 
-  private async waitForGateDecision(gate: PendingGate): Promise<GateDecision> {
+  private async waitForGateDecision(payload: unknown): Promise<GateDecision> {
+    const gate = PendingGateSchema.parse(payload);
     const gateId = crypto.randomUUID();
-    return await new Promise<GateDecision>((resolve) => {
-      const finish = (decision: GateDecision) => {
-        this.pendingGates.delete(gateId);
-        this.signal?.removeEventListener('abort', abort);
-        resolve(decision);
-      };
-      const abort = () => finish({ kind: 'cancel' });
-      this.pendingGates.set(gateId, finish);
-      if (this.signal?.aborted) {
-        abort();
-        return;
-      }
-      this.signal?.addEventListener('abort', abort, { once: true });
-      this.sink.gate({
-        gateId,
-        gate: gate.gate,
-        summary: gate.detail,
+    const abort = () => this.resumeGate(gateId, { kind: 'cancel' });
+    try {
+      return await new Promise<GateDecision>((resolve) => {
+        this.pendingGates.set(gateId, resolve);
+        if (this.signal?.aborted) {
+          abort();
+          return;
+        }
+        this.signal?.addEventListener('abort', abort, { once: true });
+        if (!this.sink.gate({ gateId, gate: gate.gate, summary: gate.detail })) abort();
       });
-    });
+    } finally {
+      this.pendingGates.delete(gateId);
+      this.signal?.removeEventListener('abort', abort);
+    }
   }
 
   /**

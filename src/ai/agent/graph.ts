@@ -14,6 +14,7 @@ import type { IToolRegistry } from '../tools/registry';
 import type { TurnEventSink, TurnStatusPhase } from '../runtime/turnEventSink';
 import { CommittedHopSchema, type SaveCommittedHop } from '../runtime/turnCheckpoint';
 import type { AiSession } from '../session/session';
+import type { PendingGate } from '../session/sessionPhase';
 import type { ClassificationValue } from '../session/classification';
 import { NavigationEngine } from '../sm/smBase';
 import { activeModeOf, type LmStage } from '../tools/toolPolicy';
@@ -86,6 +87,7 @@ import {
   GateReplySchema,
   type AgentStateType,
   type AgentStateUpdate,
+  type GateDecision,
 } from './state';
 
 /**
@@ -168,9 +170,8 @@ function rejectionCauseLabel(attempt: Pick<ToolPhaseAttemptState, 'rejections'>)
  * with an opaque recursion error.
  *
  * @param maxRounds - Hop limit for the turn (`ai.maxRounds`).
- * @param scopeSize - Admitted exploration scope size, `0` while none. Each accepted read answers a
- *   distinct scope object, so it bounds a round's reads. Steps count per `invoke` from the resumed
- *   checkpoint, so the invoke after consent approval carries the limit of the scope it admitted.
+ * @param scopeSize - Upper bound on distinct scope objects read per round. An invocation that
+ *   waits for consent in place uses the loaded catalog until the approved scope is known.
  */
 export function turnRecursionLimit(maxRounds: number, scopeSize: number): number {
   const oneTimePhaseSteps = SELF_LOOPING_ONE_TIME_PHASES * MAX_TOOL_PROVIDER_CALLS;
@@ -276,7 +277,10 @@ export interface AgentGraph {
  * node closures; checkpointed channels stay serializable so the host can pause at the consent
  * interrupt and resume through `Command({ resume })`.
  */
-export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
+export function buildAgentGraph(
+  deps: AgentGraphDeps,
+  waitForGateDecision?: (gate: PendingGate) => Promise<GateDecision>,
+): AgentGraph {
   const getCtx = (state: AgentStateType): StagePromptContext =>
     state.ctx ?? deriveStagePromptContext(deps.getSession().model, deps.getSession().filter, deps.getSession().uiState);
 
@@ -816,10 +820,10 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     return { outcome: 'ok', messages: [modelAssistantMessage(refusal)], toolAttempt: null, phase: 'done' };
   };
 
-  const gateNode = (state: AgentStateType): AgentStateUpdate => {
+  const gateNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
     if (!state.gate) return fail('Consent gate missing from graph state.');
     deps.getSession().enterGate(state.gate);
-    const raw = interrupt(state.gate);
+    const raw = waitForGateDecision ? await waitForGateDecision(state.gate) : interrupt(state.gate);
     const parsed = GateDecisionSchema.safeParse(raw);
     if (!parsed.success) {
       deps.sink.error('The approval action was invalid. The existing proposal is still pending.', true);
