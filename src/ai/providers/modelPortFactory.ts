@@ -6,7 +6,7 @@
  */
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderChat, type ProviderModelPortOptions } from '../model/providerModelPort';
-import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
+import { apiKeySecretName, isFoundrySignIn, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
 import { createNamedModelPort, type AzureCredential, type Credential } from './namedProviders';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
@@ -21,9 +21,11 @@ export interface ModelPortSources {
   readonly models: unknown;
   /** When set, only the authorized Azure deployment can run. Stored keys are never read. */
   readonly azureCredential?: AzureCredential;
+  /** Resolve the Microsoft account binding only for an Azure sign-in entry. */
+  readonly foundryCredential?: (entry: NamedModelEntry) => Promise<AzureCredential>;
   readonly secrets?: { get(key: string): PromiseLike<string | undefined> };
   /**
-   * The sign-in token of an entry with `auth: sign-in`, renewed as the host sees fit; asked for on
+   * The ChatGPT sign-in token, renewed as the host sees fit; asked for on
    * every request.
    */
   readonly token?: (entry: NamedModelEntry) => Promise<string>;
@@ -69,9 +71,18 @@ export async function createConfiguredModelPort(
       ? `Model entry "${named.name}" is invalid in ai.models.`
       : missingModel);
   }
-  if (azureCredential) {
+  if (azureCredential || isFoundrySignIn(entry)) {
     if (entry.provider !== 'azure') throw new ModelPortError('no_permission', 'An Azure deployment is required.');
-    return createNamedModelPort(entry, { kind: 'azure-token', binding: azureCredential }, sources.effort?.(entry.id), portOptions);
+    let binding = azureCredential;
+    if (!binding) {
+      try {
+        binding = await sources.foundryCredential?.(entry);
+      } catch {
+        throw new ModelPortError('no_permission', 'Azure sign-in was denied.');
+      }
+    }
+    if (!binding) throw new ModelPortError('no_permission', 'Azure sign-in is unavailable.');
+    return createNamedModelPort(entry, { kind: 'azure-token', binding }, sources.effort?.(entry.id), portOptions);
   }
   if (isNamedEntry(entry) && entry.auth === 'sign-in') {
     const { token } = sources;

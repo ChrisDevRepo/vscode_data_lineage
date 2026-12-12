@@ -797,6 +797,8 @@ function failureCode(error: unknown): ModelPortErrorCode {
 export function toPortError(error: unknown, signal: AbortSignal | undefined, code?: ModelPortErrorCode): ModelPortError {
   if (error instanceof ModelPortError) return error;
   if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) return cancelledError();
+  // The SDK wraps errors from credential callbacks in its own error type.
+  if (error instanceof Error && error.cause instanceof ModelPortError) return error.cause;
   const named = code ?? failureCode(error);
   const text = error instanceof Error ? error.message : '';
   return new ModelPortError(named, sanitizeProviderError(text) || `Language model request failed (${named}).`, error);

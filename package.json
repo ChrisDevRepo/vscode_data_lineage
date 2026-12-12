@@ -612,7 +612,7 @@
             "default": [],
             "scope": "application",
             "order": 3,
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. Keys never belong here; they stay in VS Code secret storage. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.ai.addModel) · [Edit](command:dataLineageViz.ai.editModel) · [Update Key](command:dataLineageViz.ai.updateModelKey) · [Remove](command:dataLineageViz.ai.removeModel)",
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. API keys stay in VS Code secret storage. Use Add to sign in with Microsoft for Azure AI Foundry or with ChatGPT for OpenAI. Keep account IDs and tokens out of settings. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.ai.addModel) · [Edit](command:dataLineageViz.ai.editModel) · [Update Key or Sign In](command:dataLineageViz.ai.updateModelKey) · [Remove](command:dataLineageViz.ai.removeModel)",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -620,20 +620,28 @@
               "allOf": [
                 {
                   "if": { "anyOf": [{ "not": { "required": ["provider"] } }, { "properties": { "provider": { "const": "openai-compatible" } } }] },
-                  "then": { "required": ["url", "apiType"] }
+                  "then": { "required": ["url", "apiType"], "not": { "required": ["auth"] } }
                 },
                 {
                   "if": { "properties": { "provider": { "const": "azure" } }, "required": ["provider"] },
                   "then": { "required": ["url"] }
+                },
+                {
+                  "if": { "properties": { "auth": { "const": "sign-in" } }, "required": ["auth"] },
+                  "then": {
+                    "properties": { "provider": { "enum": ["azure", "openai"] } },
+                    "if": { "properties": { "provider": { "const": "openai" } } },
+                    "then": { "not": { "required": ["url"] } }
+                  }
                 }
               ],
               "properties": {
                 "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^(?!lm:)", "markdownDescription": "Stable identifier; also names the secret-store entry of the key. Must not start with `lm:`." },
                 "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Display name." },
                 "provider": { "type": "string", "enum": ["openai-compatible", "azure", "openai", "anthropic"], "default": "openai-compatible", "description": "The provider of the model; absent means an OpenAI-compatible endpoint." },
-                "url": { "type": "string", "markdownDescription": "Generic: base URL of the API, e.g. `https://host/openai/v1/`. Azure: the resource endpoint, e.g. `https://<resource>.openai.azure.com`. OpenAI and Anthropic API-key entries can override the provider address. https, or http on 127.0.0.1, localhost or [::1]. No query string." },
+                "url": { "type": "string", "markdownDescription": "Azure sign-in requires `https://<resource>.openai.azure.com` or `https://<resource>.services.ai.azure.com` without an API path. Omit for ChatGPT sign-in. For API keys use the Azure resource endpoint, an optional OpenAI or Anthropic override, or the generic API base URL. Use HTTPS (HTTP only on loopback) without a query or fragment." },
                 "model": { "type": "string", "minLength": 1, "markdownDescription": "Model name sent in the request; on Azure, the deployment name." },
-                "auth": { "type": "string", "enum": ["api-key", "sign-in"], "default": "api-key", "markdownDescription": "`sign-in` is available for `openai` and uses Sign in with ChatGPT. Azure AI Foundry and Anthropic use API keys." },
+                "auth": { "type": "string", "enum": ["api-key", "sign-in"], "default": "api-key", "markdownDescription": "Named providers default to `api-key`. Use `sign-in` for Microsoft Entra ID through VS Code (`azure`) or Sign in with ChatGPT (`openai`). Anthropic requires a key. Omit `auth` for other OpenAI-compatible endpoints." },
                 "efforts": { "type": "array", "items": { "type": "string" }, "markdownDescription": "Named providers: the thinking levels the chat picker offers; absent means the provider's documented levels." },
                 "effort": { "type": "string", "markdownDescription": "Named providers: the thinking level used until you pick another in the chat." },
                 "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },

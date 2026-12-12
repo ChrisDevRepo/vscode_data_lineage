@@ -9,6 +9,7 @@
  */
 import { z } from 'zod';
 import { isRecord } from '../../utils/isRecord';
+import { isFoundryEndpoint } from './foundryAuth';
 
 /** Wire formats of one endpoint: the OpenAI Chat Completions and Responses APIs. */
 const MODEL_API_TYPES = ['chat-completions', 'responses'] as const;
@@ -25,8 +26,8 @@ export type NamedProviderId = (typeof NAMED_PROVIDER_IDS)[number];
  * What the user sees and what signing in means, per named provider; `signIn` is absent where the
  * provider takes a key only. The provider table (`namedProviders.ts`) and the entry schema read it.
  */
-const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: 'chatgpt' }>> = {
-  azure: { label: 'Azure AI Foundry' },
+const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: 'chatgpt' | 'microsoft' }>> = {
+  azure: { label: 'Azure AI Foundry', signIn: 'microsoft' },
   openai: { label: 'OpenAI', signIn: 'chatgpt' },
   anthropic: { label: 'Anthropic' },
 };
@@ -37,11 +38,11 @@ export const providerLabel = (provider: NamedProviderId): string => NAMED_PROVID
 /**
  * The account the provider's `auth: sign-in` uses; `undefined` where the provider takes a key only.
  */
-export const signInAccountOf = (provider: NamedProviderId): 'chatgpt' | undefined => NAMED_PROVIDER_FACTS[provider].signIn;
+export const signInAccountOf = (provider: NamedProviderId) => NAMED_PROVIDER_FACTS[provider].signIn;
 
 /**
  * How a named entry signs in: with a key from SecretStorage, or with a token the host obtains
- * for a ChatGPT plan.
+ * for the provider's account.
  */
 const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
 
@@ -174,6 +175,10 @@ const NamedEntrySchema = EntryBase.extend({
   if (entry.auth === 'sign-in') {
     if (!signInAccountOf(entry.provider)) {
       ctx.addIssue({ code: 'custom', path: ['auth'], message: `${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.` });
+    } else if (entry.provider === 'azure') {
+      if (entry.url && !isFoundryEndpoint(entry.url)) {
+        ctx.addIssue({ code: 'custom', path: ['url'], message: 'Microsoft sign-in requires a public Azure OpenAI or Foundry resource endpoint.' });
+      }
     } else if (entry.url !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['url'], message: 'Sign in requires the provider endpoint. Remove url.' });
     }
@@ -192,6 +197,11 @@ export type ModelEntry = OpenAiModelEntry | NamedModelEntry;
 /** Whether the entry is spoken to through a named provider's LangChain class. */
 export function isNamedEntry(entry: ModelEntry): entry is NamedModelEntry {
   return entry.provider !== undefined && entry.provider !== 'openai-compatible';
+}
+
+/** Whether the host must authorize the configured Azure resource and deployment. */
+export function isFoundrySignIn(entry: ModelEntry): entry is NamedModelEntry & { provider: 'azure'; auth: 'sign-in' } {
+  return entry.provider === 'azure' && entry.auth === 'sign-in';
 }
 
 /** Whether the entry signs in under a ChatGPT plan, whose requests follow the plan-usage rules. */

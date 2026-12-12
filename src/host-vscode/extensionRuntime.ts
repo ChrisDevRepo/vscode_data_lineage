@@ -6,6 +6,7 @@ import { openPanel, getActivePanel, getActivePreview } from './panelProvider';
 import { buildDebugDump } from './handlers';
 import { ChatController } from '../bridge/chatHandlers';
 import { chatgptSignIn } from './chatgptSignIn';
+import { foundrySignIn } from './foundrySignIn';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './aiModelCommands';
 import { postToWebview } from './bridgeHost';
 import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
@@ -143,6 +144,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   try {
     if (aiEnabled) {
       const aiLogger = Logger.create(outputChannel, 'AI');
+      const foundry = foundrySignIn(context.secrets, aiLogger);
       lineageRuntime = new LineageRuntime({
         getSession,
         createRegistry: (model, signal, turn) => {
@@ -167,6 +169,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
             provider: readAiProviderMode(),
             models: cfg.get('models'),
             secrets: context.secrets,
+            foundryCredential: foundry.credential,
             token: (entry) => chatgptSignIn(context.secrets, aiLogger).token(entry),
             lmChat: lmChatFor(lmCatalog),
           };

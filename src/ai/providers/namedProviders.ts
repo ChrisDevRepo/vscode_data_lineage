@@ -31,18 +31,13 @@ import {
   type ProviderChat,
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
-import { effortLevels, isChatGptSignIn, type NamedModelEntry, type NamedProviderId } from './modelEntries';
+import { effortLevels, isChatGptSignIn, isFoundrySignIn, type NamedModelEntry, type NamedProviderId } from './modelEntries';
+import { foundryEvent, foundryTokenProvider, isFoundryEndpoint, type AzureCredential } from './foundryAuth';
 import {
   checkFinish, checkResponsesStream, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState,
 } from './openAiTransport';
 
-/** An independently authorized Azure resource origin and deployment for this viewer. */
-export interface AzureCredential {
-  readonly resource: string;
-  readonly deployment: string;
-  /** Resolve a current inference token on each request. Reject if access has ended. */
-  readonly getToken: () => Promise<string>;
-}
+export type { AzureCredential } from './foundryAuth';
 
 /**
  * What an entry authenticates with: a key, or a token the host obtains and renews (asked per
@@ -186,25 +181,40 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
   });
 }
 
+/** Discard Azure denial bodies and headers before the SDK turns them into provider diagnostics. */
+function azureFetch(binding?: AzureCredential): typeof fetch {
+  return async (input, init) => {
+    const started = performance.now();
+    const response = await globalThis.fetch(input, init);
+    const { status } = response;
+    if (status !== 401 && status !== 403) return response;
+    foundryEvent(binding?.observe, 'inference', 'denied', started, status);
+    await response.body?.cancel().catch(() => undefined);
+    return Response.json({ error: { message: 'Azure inference access denied.' } }, { status });
+  };
+}
+
 function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatOpenAI {
-  const endpoint = withoutTrailingSlash(entry.url ?? '');
   const delegated = credential.kind === 'azure-token' ? credential.binding : undefined;
+  const interactive = isFoundrySignIn(entry);
+  if (interactive && (!delegated || !isFoundryEndpoint(entry.url ?? '') || !isFoundryEndpoint(delegated.resource))) {
+    throw new ModelPortError('no_permission', 'Azure sign-in requires an authorized resource.');
+  }
+  const origin = (url: string) => interactive ? new URL(url).origin : withoutTrailingSlash(url);
+  const endpoint = origin(entry.url ?? '');
   if (delegated && (!endpoint.startsWith('https://') || new URL(endpoint).origin !== endpoint
-    || endpoint !== withoutTrailingSlash(delegated.resource) || entry.model !== delegated.deployment)) {
+    || endpoint !== origin(delegated.resource) || entry.model !== delegated.deployment)) {
     throw new ModelPortError('no_permission', 'Azure deployment is not authorized.');
   }
+  const token = delegated && foundryTokenProvider(delegated);
   return createChatOpenAi({
     model: entry.model,
-    apiKey: delegated ? async () => {
-      // The SDK copies callback errors into provider diagnostics.
-      try {
-        const token = await delegated.getToken();
-        if (typeof token === 'string' && /^[!-~]+$/.test(token)) return token;
-      } catch { /* Do not forward identity provider details. */ }
+    apiKey: token ? () => token().catch(() => {
       throw new ModelPortError('no_permission', 'Azure credential unavailable.');
-    } : apiKeyOf(credential, `Model entry "${entry.id}"`),
+    }) : apiKeyOf(credential, `Model entry "${entry.id}"`),
     configuration: {
       baseURL: `${endpoint}${AZURE_V1_PATH}`,
+      fetch: azureFetch(delegated),
       ...(delegated ? { fetchOptions: { redirect: 'error' as const } } : {}),
     },
     useResponsesApi: true,

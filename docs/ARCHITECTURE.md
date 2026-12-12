@@ -16,9 +16,11 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   its own LangChain class (`ChatOpenAI` on the Responses API, for Azure on its v1 route, and `ChatAnthropic`) with
   a thinking level selected beside the model picker; and any other OpenAI-compatible endpoint (Chat Completions or
   Responses) whose entry settings go to the endpoint as written. A key is kept in VS Code secret
-  storage under the entry id, never in settings, logs or the webview. Azure AI Foundry and
-  Anthropic use keys. OpenAI also supports Sign in with ChatGPT and keeps its tokens in secret
-  storage. VS Code owns Copilot sign-in.
+  storage under the entry id, never in settings, logs or the webview. Azure AI Foundry also
+  accepts a Microsoft Entra credential. The VS Code host binds the account to the entry’s
+  resource endpoint and deployment. The shared provider requests a token for each call.
+  OpenAI also supports Sign in with ChatGPT and keeps its tokens in secret storage.
+  Anthropic requires a key. VS Code owns Copilot sign-in.
   Structured output goes through LangChain's `withStructuredOutput`. Named Azure, OpenAI and
   Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use
   function calling. A generic entry can send a forced tool choice (for structured output and
@@ -94,12 +96,14 @@ Sign-in methods, credential storage and connection settings are in
 
 - Conversation history is ordered user and assistant text, bounded by turn
   count, plus the latest accepted discovery tool results, bounded by count.
-- The extension sends data only to the databases the user connects to and, for
-  AI, to the model in use: a VS Code language model or the endpoint of the model
-  entry. A hosted model receives the
-  prompt, the conversation history, and the object metadata and SQL the tools return.
-  Entra sign-in contacts Microsoft through VS Code and also calls Azure Resource
-  Manager to list directories ([`SECURITY.md`](../SECURITY.md#connections)).
+- Database operations use the connections the user selects. Chat sends the prompt,
+  conversation history, object metadata and SQL returned by tools to the selected
+  VS Code language model or configured endpoint.
+- During [model setup](FEATURES.md), the wizard can request model lists from
+  OpenAI or Anthropic. It sends a short, fixed test prompt to the candidate
+  endpoint before saving the entry.
+- Microsoft Entra sign-in for Azure AI Foundry and database connections goes through VS Code.
+  Listing directories for database connections also calls Azure Resource Manager ([`SECURITY.md`](../SECURITY.md#connections)).
   Sign in with ChatGPT contacts `auth.openai.com`.
 - The extension has no telemetry and makes no other network calls. LangChain's
   `langsmith` dependency is replaced by an inert local stub and tracing flags
