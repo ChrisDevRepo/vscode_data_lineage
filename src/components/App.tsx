@@ -208,6 +208,7 @@ function Application({ loaded, chatEnabled, helpContent, searchSqlBodies }:
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   const [lastWizardView, setLastWizardView] = useState<'main' | 'projects'>('main');
   const [projectId, setActiveProjectId] = useState<string | null>(null);
+  const bookmarksEnabled = !loaded || !!loaded.profiles;
   const activeProjectId = loaded?.profiles ? loaded.sourceId : projectId;
   /** The active saved view as applied (reconciled), the baseline of the modified check. */
   const [activeView, setActiveView] = useState<FilterProfile | null>(null);
@@ -1779,7 +1780,7 @@ function Application({ loaded, chatEnabled, helpContent, searchSqlBodies }:
         activeProjectId={activeProjectId}
         activeViewId={activeViewId}
         isViewModified={isViewModified}
-        onSaveView={handleSaveView}
+        onSaveView={bookmarksEnabled ? handleSaveView : undefined}
         onApplyView={handleApplyView}
         onDeleteView={handleDeleteView}
         onUpdateView={handleUpdateView}
@@ -1823,7 +1824,8 @@ function Application({ loaded, chatEnabled, helpContent, searchSqlBodies }:
   return (
     <>
       <ChatDock enabled={chatEnabled}>{graphCanvas}</ChatDock>
-      <HelpModal content={helpContent} isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+      <HelpModal content={helpContent} bookmarksEnabled={bookmarksEnabled}
+        isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
       {contextMenu?.kind === 'object' && (
         <NodeContextMenu

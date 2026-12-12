@@ -19,6 +19,7 @@ export interface HelpContent {
 
 interface HelpModalProps {
   content?: HelpContent;
+  bookmarksEnabled?: boolean;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -77,7 +78,7 @@ const KEY_CAPTIONS: Partial<Record<AppShortcutId, string>> = { exitMode: 'Esc' }
 
 const shortcutIds = Object.keys(SHORTCUT_DESCRIPTIONS) as AppShortcutId[];
 
-function TabOverview({ content }: { content: HelpContent }) {
+function TabOverview({ content, bookmarksEnabled }: { content: HelpContent; bookmarksEnabled: boolean }) {
   const supported = useContext(ShortcutContext);
   return (
     <div className="space-y-5">
@@ -116,8 +117,9 @@ function TabOverview({ content }: { content: HelpContent }) {
           />
           <FeatureCard
             icon="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z"
-            title="Filters & Bookmarks"
-            desc="Filter by schema, object type, or exclusion patterns. Save filter states as named bookmarks."
+            title={bookmarksEnabled ? 'Filters & Bookmarks' : 'Filters'}
+            desc={'Filter by schema, object type, or exclusion patterns.' +
+              (bookmarksEnabled ? ' Save filter states as named bookmarks.' : '')}
           />
           <FeatureCard
             icon="M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672Zm-7.518-.267A8.25 8.25 0 1 1 20.25 10.5M8.288 14.212A5.25 5.25 0 1 1 17.25 10.5"
@@ -214,7 +216,9 @@ function TabAnalysis({ settings }: { settings: ReactNode }) {
 
 
 /** Combines shared graph help and shortcuts with host-supplied content. */
-export const HelpModal = memo(function HelpModal({ isOpen, onClose, content = {} }: HelpModalProps) {
+export const HelpModal = memo(function HelpModal({
+  isOpen, onClose, content = {}, bookmarksEnabled = true,
+}: HelpModalProps) {
   const [tab, setTab] = useState<HelpTab>('overview');
 
   const { refs, context } = useFloating({ open: isOpen, onOpenChange: (open) => { if (!open) onClose(); } });
@@ -224,7 +228,7 @@ export const HelpModal = memo(function HelpModal({ isOpen, onClose, content = {}
   if (!isOpen) return null;
 
   const tabs = new Map<HelpTab, { label: string; body: ReactNode }>([
-    ['overview', { label: 'Overview', body: <TabOverview content={content} /> }],
+    ['overview', { label: 'Overview', body: <TabOverview content={content} bookmarksEnabled={bookmarksEnabled} /> }],
     ['analysis', { label: 'Analysis', body: <TabAnalysis settings={content.analysisSettings} /> }],
   ]);
   if (content.sources) tabs.set('database', content.sources);
