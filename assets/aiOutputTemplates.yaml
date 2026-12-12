@@ -188,7 +188,8 @@ technical_capture:
     4. Steps: the SQL statements and logical data changes, in order. This technical section stands alone even when a business section is also requested.
     5. Loading: `reload`, `append`, `upsert`, `historization`, `purge` or `orchestration`; none for a view or function.
     6. Error handling: TRY/CATCH, retry, locking.
-    7. Evidence boundary, not an output item: do not add an evidence-review section or ⚠️ line merely because this recipe lists this rule. Put filters, literals, defaults, time functions, predicate shapes and assignments under Rules or Steps as factual behavior. Describe explicit SQL join hints, grouping and row grain as SQL facts. A literal or default is not a defect without supplied schema or business evidence for a requirement it violates. Use ⚠️ only when the supplied SQL alone proves a specific row or value consequence, or supplied evidence proves a violated requirement; quote the deciding expression and that evidence. If the user requested an unavailable dimension, state once in factual prose that its evidence was not supplied.
+
+    Put filters, literals, defaults, time functions, predicate shapes and assignments under Rules or Steps as factual behavior.
   example: ""
 
 # ── Structural callouts (active phase, bodied focus) ─────────────────────────
