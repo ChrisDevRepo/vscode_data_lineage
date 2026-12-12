@@ -277,11 +277,11 @@ const THREAD_COMPONENTS = { ComposerExtra, Welcome: ChatWelcome, Indicator: Work
 export default function ChatPane() {
   const chat = useChat();
   const { state, actions } = chat;
+  const isRunning = state.turnId !== undefined;
   const runtime = useExternalStoreRuntime<ChatMessage>({
     messages: state.messages,
-    isRunning: state.turnId !== undefined,
-    // A send needs the host's ready state and a model.
-    isDisabled: !state.ready || modelsMissing(state),
+    isRunning,
+    isDisabled: isRunning || !state.ready || modelsMissing(state),
     convertMessage: toThreadMessage,
     onNew: async (message) => { actions.send(textOf(message)); },
     onCancel: async () => { actions.cancel(); },
