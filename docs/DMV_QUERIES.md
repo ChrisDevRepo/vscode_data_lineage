@@ -133,6 +133,13 @@ Used to identify dependencies into unselected schemas and preserve schema casing
 
 ### `nodes` — objects and DDL (Phase 2)
 
+The bundled query runs `SET TEXTSIZE 2147483647;` in the same batch as the
+`SELECT` from `sys.sql_modules`. A 4,096-byte session limit can otherwise
+truncate a definition after 2,048 UTF-16 code units and hide dependencies
+later in the body. If you use an older custom query, add the same statement
+immediately before its `SELECT`. A separate request may lose the setting.
+This does not grant access to encrypted or restricted definitions.
+
 | Column | Type | Description |
 |--------|------|-------------|
 | `schema_name` | string | Schema name (`dbo`, `Sales`, etc.) |

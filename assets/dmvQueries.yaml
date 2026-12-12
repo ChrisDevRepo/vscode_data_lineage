@@ -79,6 +79,7 @@ queries:
     phase: 2
     description: "Phase 2: DDL definitions for selected schemas (combined via LEFT JOIN)"
     sql: |
+      SET TEXTSIZE 2147483647;
       SELECT
         s.name AS schema_name,
         o.name AS object_name,

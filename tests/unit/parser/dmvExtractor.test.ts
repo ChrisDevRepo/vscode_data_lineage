@@ -900,6 +900,28 @@ function testPkOrdinalFromDmv() {
     expect(model.edges.map(e => `${e.source} -> ${e.target}`)).toContain('[we]]ird].[t]]x] -> [dbo].[vsrc]');
   });
 
+  it('requests complete module text in the same batch as the filtered nodes query', () => {
+    const config = yaml.load(readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8')) as { queries: DmvQuery[] };
+    const sql = expandSchemaPlaceholder(config.queries.find(q => q.name === 'nodes')!.sql, ['dbo']);
+    expect(sql).toMatch(/^\s*SET TEXTSIZE 2147483647;\s*SELECT\b/i);
+    expect(sql).toContain('m.definition AS body_script');
+    expect(sql).not.toMatch(/^\s*GO\s*$/im);
+  });
+
+  it('preserves a dependency beyond a 4096-byte module text boundary', () => {
+    const body = `CREATE PROCEDURE dbo.Reader AS /*${'x'.repeat(4096)}*/ SELECT * FROM dbo.Orders;`;
+    const model = buildModelFromDmv({
+      nodes: makeResult(cols('schema_name', 'object_name', 'type_code', 'body_script'), [
+        [cell('dbo'), cell('Reader'), cell('P'), cell(body)],
+        [cell('dbo'), cell('Orders'), cell('U'), nullCell()],
+      ]),
+      columns: makeResult([], []),
+      dependencies: makeResult([], []),
+    });
+    expect(model.nodes.find(n => n.type === 'procedure')?.bodyScript).toBe(body);
+    expect(model.edges).toMatchObject([{ source: '[dbo].[orders]', target: '[dbo].[reader]' }]);
+  });
+
   it('the columns query names a CLR type through its user type', () => {
     const config = yaml.load(readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8')) as { queries: Array<{ name: string; sql: string }> };
     const sql = config.queries.find(q => q.name === 'columns')!.sql;
