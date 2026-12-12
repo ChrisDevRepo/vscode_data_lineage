@@ -135,7 +135,15 @@ export interface ChatHostDeps {
   ) => Promise<ModelPort>;
 }
 
+interface TurnOwner {
+  revision?: number;
+  ownsSession(): boolean;
+  ownsCatalog(): boolean;
+}
+
 interface ActiveTurn {
+  readonly owner: TurnOwner;
+  readonly view: ChatView | undefined;
   readonly turnId: string;
   readonly abort: AbortController;
   pendingGateId?: string;
@@ -151,6 +159,7 @@ export class ChatController {
   /** Whether the view has sent `chat.ready`; a prompt from a view that has not is rejected. */
   private ready = false;
   private turn: ActiveTurn | undefined;
+  private held?: TurnOwner;
   /** A catalog refresh can change the displayed default but cannot retarget an ID-less request. */
   private implicitModelId?: string;
   /** Each model entry's token margin, calibrated from its usage and kept for the session. */
@@ -167,8 +176,10 @@ export class ChatController {
    * aborted and the session reset, so a held approval proposal never outlives its card.
    */
   public attachView(view: ChatView): { dispose(): void } {
-    this.view = view;
+    if (this.view && !this.turn) this.retireProposal();
     this.ready = false;
+    this.stopTurn();
+    this.view = view;
     this.implicitModelId = undefined;
     return {
       dispose: () => {
@@ -197,14 +208,14 @@ export class ChatController {
     switch (msg.type) {
       case 'chat.ready': {
         const view = this.view;
+        if (this.ready && !this.turn) this.retireProposal();
         this.ready = false;
         // A recreated view has no active transcript or approval card. Settle that turn before
         // exposing the composer again, while keeping the completed discovery exchanges.
         const stopping = this.stopTurn();
         if (stopping) {
-          await stopping;
+          await stopping.done;
           if (this.view !== view) return;
-          this.deps.getSession().cancelPendingExploration();
         }
         this.ready = true;
         this.post({ type: 'chat.history', messages: this.deps.getSession().getDiscoveryTranscript() });
@@ -267,9 +278,26 @@ export class ChatController {
     }
   }
 
+  /** A completed turn can leave a proposal for a typed reply in the same view. */
+  private retireProposal(): void {
+    const held = this.held;
+    this.held = undefined;
+    if (!held?.ownsSession()) return;
+    const session = this.deps.getSession();
+    if (session.pendingExploration && session.pendingExploration.revision === held.revision) session.cancelPendingExploration();
+  }
+
+  /** A catalog can be replaced in place on the same session, including during port creation. */
+  private ownsTurn(turn: ActiveTurn): boolean {
+    if (this.turn === turn && turn.view === this.view && turn.owner.ownsCatalog()) return true;
+    turn.abort.abort();
+    return false;
+  }
+
   private decideGate(msg: Extract<ChatToExtensionMsg, { type: 'chat.gate' }>): void {
     const turn = this.turn;
-    if (turn?.turnId !== msg.turnId || turn.pendingGateId !== msg.gateId) {
+    if (turn?.turnId !== msg.turnId || turn.pendingGateId !== msg.gateId
+      || !this.ownsTurn(turn) || turn.abort.signal.aborted) {
       this.deps.logger.debug(`[Chat] gate decision rejected — turn=${msg.turnId} gate=${msg.gateId} is not pending`);
       return;
     }
@@ -287,21 +315,33 @@ export class ChatController {
       .catch((error: unknown) => this.deps.logger.error('Chat gate decision', error));
   }
 
-  private stopTurn(): Promise<void> | undefined {
+  private stopTurn(): ActiveTurn | undefined {
     const turn = this.turn;
+    if (turn && !turn.abort.signal.aborted && turn.owner.ownsCatalog()) {
+      turn.owner.revision ??= this.deps.getSession().pendingExploration?.revision;
+    }
     turn?.abort.abort();
-    return turn?.done;
+    return turn;
   }
 
   /** Ends the turn before starting a fresh chat session. */
-  private async resetSession(): Promise<void> {
-    const stopping = this.stopTurn();
-    if (stopping) await stopping;
+  private async resetSession(): Promise<boolean> {
+    const turn = this.stopTurn();
+    if (turn) {
+      await turn.done;
+      const session = this.deps.getSession();
+      // Closing the panel clears both catalog references before the old turn drains.
+      if (!turn.owner.ownsSession() || session.pendingExploration) return false;
+      if (!turn.owner.ownsCatalog() && (session.model || session.graph)) return false;
+    }
+    this.held = undefined;
     this.deps.getSession().beginChatSession();
+    return true;
   }
 
   private async newChat(): Promise<void> {
-    await this.resetSession();
+    const view = this.view;
+    if (!await this.resetSession() || view !== this.view) return;
     this.post({ type: 'chat.history', messages: [] });
     this.post(this.stateMsg());
   }
@@ -309,11 +349,19 @@ export class ChatController {
   private async runTurn(request: Omit<LineageRuntimeRunInput['request'], 'id'>, modelId?: string, acceptedFollowup?: string): Promise<void> {
     const { logger, getSession } = this.deps;
     const requestId = randomUUID();
-    const turnId = `${getSession().id}:${requestId}`;
+    if (this.held && !this.held.ownsCatalog()) this.retireProposal();
+    const session = getSession();
+    const { id, model, graph } = session;
+    const ownsSession = () => getSession() === session && session.id === id;
+    const ownsCatalog = () => ownsSession() && session.model === model && session.graph === graph;
+    const owner = { ownsSession, ownsCatalog, revision: session.pendingExploration?.revision };
+    const turnId = `${id}:${requestId}`;
     const turnLogger = logger.forTurn(turnId, requestId);
     let finish!: () => void;
     const turn: ActiveTurn = {
       turnId,
+      view: this.view,
+      owner,
       abort: new AbortController(),
       pendingText: '',
       finish: () => finish(),
@@ -326,7 +374,7 @@ export class ChatController {
     const entry = choices.find(choice => choice.id === state.selectedModelId);
     this.post(state);
     const sink = new TurnEventSink((event) => this.onEvent(turn, event), this.deps.diagnostics);
-    const followupSession = this.sessionFollowups ? getSession() : undefined;
+    const followupSession = this.sessionFollowups ? session : undefined;
     let failure: unknown;
     let stop: TurnStop | undefined;
     // The message the chat shows for the failed turn, for the error line.
@@ -354,6 +402,10 @@ export class ChatController {
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),
       });
+      if (!this.ownsTurn(turn) || turn.abort.signal.aborted) {
+        sink.result('cancelled');
+        return;
+      }
       const prompt = followupSession ? expandShowGraphPreviewPrompt(request.prompt, followupSession) : request.prompt;
       const result = await this.deps.runtime.run({
         model: port,
@@ -367,12 +419,16 @@ export class ChatController {
       stop = result.outcome === 'error' ? result.failure.turnStop : undefined;
       shown = result.outcome === 'error' ? result.failure.message : undefined;
     } catch (error) {
+      if (turn.abort.signal.aborted) {
+        sink.result('cancelled');
+        return;
+      }
       failure = error;
       shown = error instanceof ModelPortError ? error.message : 'The assistant could not complete the request.';
       sink.fail(shown);
     } finally {
       this.flushText(turn);
-      if (sink.terminalStatus === 'error') {
+      if (sink.terminalStatus === 'error' && this.ownsTurn(turn)) {
         // The error line stands alone in the Output channel: the stop's fields (source, code,
         // phase, tool, field paths, the redacted external message of a provider or network stop)
         // and the model entry. The message the chat shows can name catalog objects, so it and the
@@ -386,6 +442,9 @@ export class ChatController {
         if (shown) turnLogger.debug(`Chat turn failed — userMessage="${sanitizeForLog(shown)}"`);
         if (stop?.diagnostic) turnLogger.debug(`Chat turn failed — ${formatProviderErrorDiagnostic(stop.diagnostic)}`);
       }
+      if (ownsCatalog() && !turn.abort.signal.aborted) owner.revision = session.pendingExploration?.revision;
+      this.held = session.pendingExploration ? owner : undefined;
+      if (!this.ready || !ownsCatalog() || turn.abort.signal.aborted) this.retireProposal();
       this.turn = undefined;
       this.post(this.stateMsg());
       turn.finish();
@@ -393,6 +452,7 @@ export class ChatController {
   }
 
   private onEvent(turn: ActiveTurn, event: TurnEvent): void {
+    if (!this.ownsTurn(turn) || (turn.abort.signal.aborted && event.type !== 'terminal')) return;
     if (event.type === 'text') {
       turn.pendingText += event.delta;
       turn.flushTimer ??= setTimeout(() => this.flushText(turn), TEXT_BATCH_MS);
@@ -406,6 +466,7 @@ export class ChatController {
       const replacesAnalysis = session.resultGraph != null;
       // The card and full plan come from the held proposal, not the model-facing `summary`.
       const proposal = session.pendingExploration;
+      turn.owner.revision = proposal?.revision;
       const shown: TurnEvent = proposal
         ? {
           ...event,
@@ -428,7 +489,7 @@ export class ChatController {
   private flushText(turn: ActiveTurn): void {
     clearTimeout(turn.flushTimer);
     turn.flushTimer = undefined;
-    if (turn.pendingText === '') return;
+    if (turn.pendingText === '' || !this.ownsTurn(turn) || turn.abort.signal.aborted) return;
     const delta = turn.pendingText;
     turn.pendingText = '';
     this.post({ type: 'chat.event', turnId: turn.turnId, event: { type: 'text', delta } });
