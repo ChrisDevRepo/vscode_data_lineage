@@ -106,6 +106,8 @@ const PROCEDURE_OUTPUT_REPAIR = {
   step: 'For a write beyond scope, name the destination column and the boundary that ends the trace.',
 } as const;
 
+const TARGET_COLUMNS_STEP = 'For CT, match the requested columns to the origin and send one name per list entry.';
+
 const EMPTY_COLUMN_FLOW = 'This hop has no eligible column output. Resend /column_flow as [].';
 
 const UNBOUND_PROCEDURE_OUTPUT = {
@@ -215,6 +217,7 @@ export const ISSUES = {
     label: 'breaks the rule of this field',
     correction: 'Send a value that meets that rule.',
     texts: {
+      wildcard_column: { step: TARGET_COLUMNS_STEP },
       refine_bb: 'BB refinement cannot name target columns.',
       refine_ct: 'A BB-to-CT refinement requires named target columns.',
       entry_ct_columns: { reason: 'column_trace requires at least one explicitly named column.', step: 'Name columns in /targetColumns, or set /entry to another route.' },
@@ -363,7 +366,7 @@ export const ISSUES = {
     label: 'required field',
     texts: {
       ct_columns: { reason: '/analysisMode "ct" has no /targetColumns value.', hint: 'Name at least one /targetColumns value, or set /analysisMode to "bb".' },
-      ct_recovery: 'Name the columns to trace; for all columns, read them with lineage_get_object_detail and send each one. Then resubmit CT.',
+      ct_recovery: { reason: 'Name the columns to trace; for all columns, read them with lineage_get_object_detail and send each one. Then resubmit CT.', step: TARGET_COLUMNS_STEP },
     },
   },
   [REJECTION_CODES.ctFieldForbiddenInBb]: {
@@ -742,6 +745,7 @@ export const ISSUES = {
     category: 'value',
     label: 'names objects in the loaded model, not columns',
     correction: 'To trace an object, send it as /origin with /analysisMode "bb". To trace columns, name the user-named columns of the origin instead.',
+    step: TARGET_COLUMNS_STEP,
     text: '/targetColumns names objects in the loaded model, not columns.',
   },
   [REJECTION_CODES.unknownNodeIds]: {
@@ -2746,6 +2750,10 @@ function issueErrors(issue: z.core.$ZodIssue, input: unknown): ToolError[] {
       const limit = Number(issue.code === 'too_big' ? issue.maximum : issue.minimum);
       return [{ path, code: 'size', bound: { keyword: sizeKeyword(issue), limit, ...(size !== undefined ? { sent: size } : {}) } }];
     }
+    case 'invalid_format':
+      return issue.format === 'regex' && issue.path.at(-2) === 'targetColumns'
+        ? [{ path, code: 'invalid', variant: 'wildcard_column' }]
+        : [{ path, code: 'invalid' }];
     case 'custom': {
       const params = issue.params as { code?: unknown; variant?: string; accepts?: unknown } | undefined;
       const code = params?.code;
