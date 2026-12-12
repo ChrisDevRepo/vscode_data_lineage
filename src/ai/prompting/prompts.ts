@@ -269,7 +269,7 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
     '',
     evidence,
     '',
-    '- `sections[]`: the answer, grouped by what best answers the question (`suggested_sections` is a starting point) — regroup freely, but carry every id from every starting-point section along; none may go missing in the reshaping. Link the nodes each section documents, raw source and target tables included.',
+    '- `sections[]`: the answer, grouped by what best answers the question (`suggested_sections` is a starting point) — regroup freely. Link the nodes each section documents, raw source and target tables included.',
     '- `highlight_groups[]`, `notes[]`, `summary`, `title`, `intro`, `closing`: follow their named output-template instructions.',
     '- Every node with a `detail_slots[]` entry appears in a section (`sections[].node_ids`); a highlight group or a note does not cover it.',
     ...(isCt
