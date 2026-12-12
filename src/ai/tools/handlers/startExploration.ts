@@ -61,8 +61,9 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const identifierKey = (value: string): string => schemaKey(value, m.identifierCaseSensitive);
   const g = s.requireGraph();
 
-  const preCheckPrior = sess.stateMachine as NavigationEngine | null;
-  const preCheckLive  = !!preCheckPrior && preCheckPrior.status !== 'complete';
+  // Stop retains accepted findings on the engine, but idle sessions can begin a new walk.
+  const prior = sess.stateMachine;
+  const preCheckLive = sess.phase.kind !== 'idle' && !!prior && prior.status !== 'complete';
   const isRefining = sess.pendingExploration !== null
     && sess.phase.kind === 'awaiting_gate';
   {
@@ -78,8 +79,6 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   if (data.mission_brief) {
     s.logger.debug(`[Mission] provenance=tool_payload len=${data.mission_brief.length}`);
   }
-
-  const prior = sess.stateMachine as NavigationEngine | null;
 
   const revision = sess.pendingExploration?.revision;
   if (isRefining && data.proposalRevision !== revision) {

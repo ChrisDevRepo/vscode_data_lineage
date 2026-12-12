@@ -1,16 +1,4 @@
-/**
- * Host wrapper for the production LangGraph runtime. LangGraph owns workflow state,
- * conditional routing and consent interrupts. Its checkpointing is in-process only
- * (`buildAgentGraph` compiles against a fresh in-memory saver per graph): enough to pause at a
- * consent interrupt and resume through `Command({ resume })` **within a single turn**, nothing
- * more; no state survives a host restart or outlives the turn. Cross-turn state is `AiSession` by
- * design.
- *
- * This wrapper owns only platform-facing turn lifecycle: `thread_id`, gate event emission,
- * user resume delivery, cancellation, and the single terminal result the {@link TurnEventSink}
- * claims exactly once (`sink.result` / `sink.fail`).
- */
-
+/** Runs one graph locally or returns a native interrupt to a trusted host for later resumption. */
 import { randomUUID } from 'node:crypto';
 import { Command, GraphRecursionError, INTERRUPT, isInterrupted } from '@langchain/langgraph';
 import {
@@ -23,15 +11,13 @@ import {
 } from '../model/modelPort';
 import { isCancellationOutcome } from '../support/cancellation';
 import { describeTurnStop, sanitizeProviderErrorDiagnostic, type TurnStop } from '../support/text';
-import type { IToolRegistry } from '../tools/registry';
 import type { Logger } from '../../utils/log';
 import type { TurnEventSink, TurnResultStatus } from '../runtime/turnEventSink';
 import type { AiSession } from '../session/session';
 import { PendingGateSchema, type PendingGate } from '../session/sessionPhase';
-import { buildAgentGraph, turnRecursionLimit } from '../agent/graph';
+import { buildAgentGraph, createNavigationEngine, turnRecursionLimit, type AgentGraphDeps } from '../agent/graph';
 import { PREVIEW_REQUEST_MARKER } from '../prompting/prompts';
-import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
-import type { AgentStateUpdate, GateDecision } from '../agent/state';
+import { GateDecisionSchema, type AgentStateType, type AgentStateUpdate, type GateDecision } from '../agent/state';
 
 export { type GateDecision } from '../agent/state';
 
@@ -45,19 +31,30 @@ export interface AgentFailureDetail {
   readonly stop?: string;
 }
 
+/** Only a trusted host can issue a turn, authorize its revision and supply protected storage. */
+export interface TurnSegment extends NonNullable<AgentGraphDeps['segment']> {
+  /** Unique server turn. Bind viewer, source revision and scope before accessing storage. */
+  readonly threadId: string;
+  readonly resume?: {
+    readonly checkpointId: string;
+    readonly decision?: GateDecision;
+    /** Atomically consume this revision, rejecting stale, unauthorized or cancelled work. */
+    readonly claim: () => Promise<boolean>;
+  };
+}
+
+/** A checkpoint handle, never the saved prompt, engine or session. */
+export interface PausedTurn {
+  readonly outcome: 'paused';
+  readonly checkpointId: string;
+  readonly gate?: PendingGate;
+}
+
 /** Construction dependencies for {@link AgentRuntime}. */
-export interface AgentRuntimeDeps {
+export interface AgentRuntimeDeps extends AgentGraphDeps {
+  readonly segment?: TurnSegment;
   /** LangGraph thread id for this request; a fresh value per turn, never reused across turns. */
   readonly threadId: string;
-  /** Session accessor — same singleton the toolProvider reads. */
-  readonly getSession: () => AiSession;
-  /** Provider-neutral model port for structured output, streaming, and tool calls. */
-  readonly model: ModelPort;
-  /** Text-adapted full registry; graph nodes filter it by phase. */
-  readonly registry: IToolRegistry;
-  readonly sink: TurnEventSink;
-  /** Abort signal cancelling this turn; re-checked before every graph invoke. */
-  readonly signal?: AbortSignal;
   /** Hop limit for the turn; defaults to the turn budget's `ai.maxRounds` value. */
   readonly maxRounds?: number;
   /**
@@ -66,14 +63,6 @@ export interface AgentRuntimeDeps {
    * caching holds. Empty/omitted on the first turn.
    */
   readonly priorMessages?: readonly ModelMessage[];
-  /** Optional logger for graph-attempt diagnostics; forwarded to the graph. Off when undefined. */
-  readonly logger?: Logger;
-  /**
-   * Optional trace sink for rejections raised without a tool dispatch, forwarded to the graph;
-   * undefined unless the host enabled the diagnostic trace.
-   */
-  readonly traceSyntheticRejection?: SyntheticRejectionTrace;
-  readonly clearPreview?: () => void;
 }
 
 /**
@@ -104,6 +93,7 @@ function assertExternalTracingDisabled(): void {
 
 /** Production LangGraph runtime facade used by the host. */
 export class AgentRuntime {
+  private readonly segment?: TurnSegment;
   private readonly threadId: string;
   private readonly getSession: () => AiSession;
   private readonly sink: TurnEventSink;
@@ -126,6 +116,7 @@ export class AgentRuntime {
   private readonly pendingGates = new Map<string, (d: GateDecision) => void>();
 
   constructor(deps: AgentRuntimeDeps) {
+    this.segment = deps.segment;
     this.threadId = deps.threadId;
     this.getSession = deps.getSession;
     this.sink = deps.sink;
@@ -134,34 +125,47 @@ export class AgentRuntime {
     this.priorMessages = deps.priorMessages ?? [];
     this.logger = deps.logger;
     this.model = deps.model;
-    const { graph, settleRunningNodes } = buildAgentGraph({
-      getSession: deps.getSession,
-      model: deps.model,
-      registry: deps.registry,
-      sink: deps.sink,
-      signal: deps.signal,
-      logger: deps.logger,
-      traceSyntheticRejection: deps.traceSyntheticRejection,
-      clearPreview: deps.clearPreview,
-    });
+    const { graph, settleRunningNodes } = buildAgentGraph(deps);
     this.graph = graph;
     this.settleRunningNodes = settleRunningNodes;
   }
 
-  /** Runs one user prompt through the graph, handling each LangGraph consent interrupt. */
-  public async run(prompt: string, executionTrigger: 'free_text' | 'run_trace' = 'free_text'): Promise<TurnResultStatus> {
+  /** Only the latest pending native interrupt may advance. Never replay a failed model call. */
+  private async prepareSegment(config: { configurable: { thread_id: string } }, segment: TurnSegment) {
+    const saved = await this.graph.getState(config);
+    const { resume } = segment;
+    if (!resume) {
+      if (saved.createdAt) throw new Error('Turn already exists.');
+      return;
+    }
+    const state: AgentStateType = saved.values;
+    const handoff = state.handoff;
+    if (!handoff || handoff.binding !== segment.binding || saved.config.configurable?.checkpoint_id !== resume.checkpointId
+      || saved.tasks.length !== 1 || saved.tasks[0].interrupts.length !== 1
+      || (handoff.kind === 'gate') !== (resume.decision !== undefined)) throw new Error('Stale turn checkpoint.');
+    const decision = resume.decision === undefined ? true : GateDecisionSchema.parse(resume.decision);
+    if (this.signal?.aborted || !await resume.claim()) throw new Error('Turn no longer authorized.');
     const session = this.getSession();
-    session.currentRoundId += 1;
+    session.restoreTurn(handoff, () => createNavigationEngine(session, this.logger));
+    return new Command({ resume: decision });
+  }
+
+  /** Runs one prompt, retaining approval callbacks only for the in-process host. */
+  public async run(prompt: string, executionTrigger: 'free_text' | 'run_trace' = 'free_text'): Promise<TurnResultStatus | PausedTurn> {
+    const session = this.getSession();
+    const config = {
+      configurable: { thread_id: this.threadId },
+      callbacks: [],
+      signal: this.signal,
+      ...(this.segment ? { durability: 'sync' as const } : {}),
+    };
+    const resume = this.segment && await this.prepareSegment(config, this.segment);
+    if (!resume) session.currentRoundId += 1;
     session.currentTurnPrompt = executionTrigger === 'run_trace' || prompt.startsWith(PREVIEW_REQUEST_MARKER) ? null : prompt;
     try {
-      let input: AgentStateUpdate | Command = this.priorMessages.length > 0
+      let input: AgentStateUpdate | Command = resume ?? (this.priorMessages.length > 0
         ? { prompt, executionTrigger, messages: [...this.priorMessages, modelUserMessage(prompt)] }
-        : { prompt, executionTrigger };
-      const config = {
-        configurable: { thread_id: this.threadId },
-        callbacks: [],
-        signal: this.signal,
-      };
+        : { prompt, executionTrigger });
 
       for (;;) {
         assertExternalTracingDisabled();
@@ -172,16 +176,25 @@ export class AgentRuntime {
           session.pendingExploration?.summary.scopeCount ?? session.stateMachine?.scopeSize ?? 0,
         );
         const result = await this.graph.invoke(input as never, { ...config, recursionLimit });
+        if (this.signal?.aborted) {
+          await this.settleRunningNodes();
+          return this.close('cancelled');
+        }
         const interruptPayload = extractInterruptPayload(result);
         if (interruptPayload !== null) {
+          if (this.segment) {
+            const saved = await this.graph.getState(config);
+            if (this.signal?.aborted) return this.close('cancelled');
+            const checkpointId = saved.config.configurable?.checkpoint_id;
+            const state: AgentStateType = saved.values;
+            if (!state.handoff || typeof checkpointId !== 'string') throw new Error('Missing turn checkpoint.');
+            return { outcome: 'paused', checkpointId,
+              ...(state.handoff.kind === 'gate' ? { gate: PendingGateSchema.parse(interruptPayload) } : {}) };
+          }
           const gate = PendingGateSchema.parse(interruptPayload);
           const decision = await this.waitForGateDecision(gate);
           input = new Command({ resume: decision });
           continue;
-        }
-        if (this.signal?.aborted) {
-          await this.settleRunningNodes();
-          return this.close('cancelled');
         }
 
         const state = result as {

@@ -1,4 +1,4 @@
-import { EngineAspectMode, InvalidRoute, type DepthIntent, type HeldSubmissionParts } from './smTypes';
+import { InvalidRoute, type DepthIntent, type HeldSubmissionParts } from './smTypes';
 import { buildRouteValidationRejection, isFatalRoute, routeFault, type FatalRoute } from './smRouteValidation';
 import { extractRawSectionAngles, validateSectionsAgainstClassification } from '../interaction/rules/submitFindingsRules';
 import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeighborSchema, validateHopSubmissionShape, type SubmitFindingsHopColumns } from '../tools/toolSchemas';
@@ -31,7 +31,7 @@ import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaMana
 import type { ColumnCarry, EngineInitSnapshot, EngineInternalsSnapshot, InvestigationTask, SmNodeAction, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmState, SmStatus } from './navigationSnapshotSchema';
 import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
-import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
+import { parseNavigationSnapshot, InvalidEngineCheckpointError, NavigationSnapshotSchema } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { combineToolRejections, makeRejection, routeText, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
 
@@ -195,12 +195,6 @@ export class NavigationEngine {
   public classification?: ClassificationValue;
   /** The operational status of the state machine. */
   protected _status: SmStatus = 'created';
-  /**
-   * Name of the active mode, read only by label/prompt-argument sites. No behaviour is gated on it
-   * — {@link tracer} is the predicate every branch reads, and both are written together at every
-   * assignment site so they always agree.
-   */
-  protected mode: EngineAspectMode = { kind: 'bb' };
   /** The column aspect CT adds to the BB spine, `null` in BB. Its presence *is* CT mode. */
   protected tracer: ColumnTracer | null = null;
   /** ID of the initial or root node for navigation. */
@@ -229,7 +223,7 @@ export class NavigationEngine {
   /** List representing the current navigation agenda. */
   protected _agenda: AgendaManager;
   /** Structured source of truth for questions. */
-  private readonly taskLedger: TaskLedger;
+  private taskLedger: TaskLedger;
   protected currentFocusNodeId: string | null = null;
   /** Active task-ledger question captured at dequeue so it can label the detail slot. */
   protected currentFocusQuestion: string | null = null;
@@ -1508,7 +1502,7 @@ export class NavigationEngine {
 
   /** Explicit analysis mode captured at {@link init}. */
   public get currentAnalysisMode(): 'bb' | 'ct' {
-    return this.initSnapshot?.analysisMode ?? this.mode.kind;
+    return this.tracer ? 'ct' : 'bb';
   }
 
   /**
@@ -1875,13 +1869,9 @@ export class NavigationEngine {
     this.budgetExpansions = [];
     this.scopeNodeIds = this.computeBfsScope(originNode.id, direction);
 
-    if (targetColumns.length > 0) {
-      this.tracer = new ColumnTracer(targetColumns, undefined, this.model.identifierCaseSensitive);
-      this.mode = { kind: 'ct' };
-    } else {
-      this.tracer = null;
-      this.mode = { kind: 'bb' };
-    }
+    this.tracer = targetColumns.length > 0
+      ? new ColumnTracer(targetColumns, undefined, this.identifierCaseSensitive)
+      : null;
 
     const breakdown = { table: 0, view: 0, procedure: 0, function: 0, external: 0 } as Record<string, number>;
     const scopeSchemas = new Set<string>();
@@ -3561,6 +3551,108 @@ export class NavigationEngine {
       columnAspect: this.tracer?.deliveredState(borderSinks, this.columnRoots(), this.columnClosureDirection(), this.log, finalNodeIds) ?? null,
       
     };
+  }
+
+  /** Saves the dispatch counters only for resumption, keeping ordinary run records unchanged. */
+  public toCheckpoint(): SmState {
+    const snapshot = this.toJSON();
+    if (this._status !== 'awaiting_findings' || !this.hopStart || snapshot.engineInternals.heldFinding) {
+      throw new InvalidEngineCheckpointError(['status']);
+    }
+    snapshot.engineInternals.progress = {
+      planHopsPruned: this.planHopsPruned,
+      hopStart: { ...this.hopStart },
+      lastHopDelta: { ...this.lastHopDelta },
+    };
+    return snapshot;
+  }
+
+  /**
+   * Restores a dispatched focus into a fresh engine. The caller must authorize the same model,
+   * filter and scope before supplying a trusted checkpoint, then bind the session classification.
+   */
+  public restoreCheckpoint(input: unknown): void {
+    const parsed = NavigationSnapshotSchema.safeParse(input);
+    if (!parsed.success) throw new InvalidEngineCheckpointError(['snapshot']);
+    const state = parsed.data;
+    const saved = state.engineInternals;
+    if (this._status !== 'created' || state.status !== 'awaiting_findings' || !state.hopCount
+      || state.identifierCaseSensitive !== this.identifierCaseSensitive
+      || saved.continuationVersion !== 1 || !saved.progress || !saved.depthLimits
+      || !saved.pruneBallots || saved.heldFinding !== null || !saved.initSnapshot
+      || saved.initSnapshot.origin !== saved.originNodeId
+      || (saved.initSnapshot.analysisMode === 'ct') !== !!state.columnAspect
+      || !state.currentFocusNodeId || !state.visited.includes(state.currentFocusNodeId)
+      || state.scopeNodeIds.some(id => !this.nodeMap.has(id))) {
+      throw new InvalidEngineCheckpointError(['engineInternals']);
+    }
+
+    // Rebuild both task indexes with the same identity rules as a live walk.
+    const ledger = new TaskLedger(this.identifierCaseSensitive);
+    for (const task of saved.investigationTasks) {
+      if (ledger.getTask(task.id) || ledger.ensureTask(task).id !== task.id) {
+        throw new InvalidEngineCheckpointError(['engineInternals.investigationTasks']);
+      }
+      ledger.setTaskStatus(task.id, task.status, task.resolvedHop);
+    }
+    const scope = new Set(state.scopeNodeIds);
+    if (state.scopeSize !== scope.size || state.agendaSize !== state.agenda.length
+      || !scope.has(state.currentFocusNodeId) || !saved.currentFocusTaskIds.length
+      || saved.currentFocusTaskIds.some(id => ledger.getTask(id)?.status !== 'active')
+      || new Set(state.agenda.map(entry => entry.nodeId)).size !== state.agendaSize
+      || state.agenda.some(entry => !scope.has(entry.nodeId)
+        || entry.taskIds.some(id => !ledger.getTask(id)))) {
+      throw new InvalidEngineCheckpointError(['agenda']);
+    }
+
+    this.taskLedger = ledger;
+    for (const entry of state.agenda) this._agenda.push(entry);
+    this.memory.restoreFromJSON(state.memory);
+    this.initSnapshot = saved.initSnapshot;
+    this.originNodeId = saved.originNodeId;
+    this._direction = saved.direction;
+    this.scopeNodeIds = scope;
+    this.visited = new Set(state.visited);
+    this.removedSet = new Set(state.removedSet);
+    this.nodeStates = new Map(state.nodeStates.map(node => [node.nodeId, node]));
+    this.pruneBallots = new Map(saved.pruneBallots.map(({ nodeId, votes }) =>
+      [nodeId, new Map(votes.map(({ senderId, vote }) => [senderId, vote]))]));
+    this.depthBudget = saved.depthBudget;
+    this.depthEnforcement = saved.depthEnforcement;
+    this.depthLimits = {
+      upstream: saved.depthLimits.upstream ?? Infinity,
+      downstream: saved.depthLimits.downstream ?? Infinity,
+    };
+    this.depthFromOrigin = new Map(saved.depthFromOrigin);
+    this.budgetExpansions = saved.budgetExpansions;
+    this._bodiedScopeSize = saved.bodiedScopeSize;
+    this._totalNodes = saved.totalNodes;
+    this.sessionAllowedSchemas = new Set(saved.sessionAllowedSchemas);
+    this.excludedTypes = new Set(saved.excludedTypes);
+    this.excludedSchemas = new Set(saved.excludedSchemas);
+    this.excludedNodeIds = new Set(saved.excludedNodeIds);
+    this.passNodeIds = new Set(saved.passNodeIds);
+    this.currentFocusNodeId = state.currentFocusNodeId;
+    this.currentFocusQuestion = saved.currentFocusQuestion;
+    this._pendingLineageQuestions = state.lineageQuestionsLastHop ?? [];
+    this.currentFocusTaskIds = saved.currentFocusTaskIds;
+    this._discoverySummary = saved.discoverySummary;
+    this.hopCount = state.hopCount;
+    this.planHopsPruned = saved.progress.planHopsPruned;
+    this.hopStart = saved.progress.hopStart;
+    this.lastHopDelta = saved.progress.lastHopDelta;
+    this.archiveChars = saved.archiveChars;
+    this.lastHopDetailChars = saved.lastHopDetailChars;
+    this.lastHopSummaryChars = saved.lastHopSummaryChars;
+    this.lastHopVerdict = saved.lastHopVerdict;
+    this.lastHopColumnFlowEntries = saved.lastHopColumnFlowEntries;
+    this.lastRoutedNew = saved.lastRoutedNew;
+    this.lastRoutedRejected = saved.lastRoutedRejected;
+    if (state.columnAspect) {
+      this.tracer = new ColumnTracer(state.columnAspect.target_columns, state.columnAspect,
+        this.identifierCaseSensitive);
+    }
+    this._status = state.status;
   }
 
   /**

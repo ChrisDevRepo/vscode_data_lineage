@@ -211,6 +211,11 @@ const EngineInternalsSchema = z.object({
   investigationTasks: z.array(InvestigationTaskSchema),
   initSnapshot: InitSnapshotSchema.nullable(),
   continuationVersion: z.literal(1).optional(),
+  progress: z.object({
+    planHopsPruned: NonNegativeInt,
+    hopStart: z.object({ pruned: NonNegativeInt, total: NonNegativeInt }).strict(),
+    lastHopDelta: z.object({ pruned: NonNegativeInt, added: NonNegativeInt }).strict(),
+  }).strict().optional(),
   pruneBallots: z.array(z.object({ nodeId: NonEmptyString,
     votes: z.array(z.object({ senderId: NonEmptyString, vote: z.enum(['prune', 'keep']) }).strict()).min(1),
   }).strict()).optional(),

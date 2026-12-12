@@ -628,9 +628,6 @@ export interface InvalidRoute {
     listed?: number;
 }
 
-/** Discriminated union representing the engine's current aspect mode. */
-export type EngineAspectMode =  { kind: 'bb' } | { kind: 'ct' };
-
 /**
  * Parts of a rejected `lineage_submit_findings` call the session holds for its retry: section
  * angles, whether the summary, other field names, and the failed fields the retry sends.

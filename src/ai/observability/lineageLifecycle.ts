@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { InstructionPhase } from '../agent/instructionPlan';
-import type { LineageRuntimeResult } from '../runtime/lineageRuntime';
+import type { LineageRuntimeResult, SegmentResult } from '../runtime/lineageRuntime';
 import type { TurnStop } from '../support/text';
 import type { RejectionChatGroup } from '../tools/toolProvider';
 
@@ -17,7 +17,7 @@ type LifecycleFact =
       reason: TurnStop['source'] | 'completed' | 'cancelled' };
 
 /**
- * Content-free facts for one run. The random turn ID has no session or request identity.
+ * Content-free facts for one run. The opaque turn ID is shared across authorized segments.
  * Dispatch includes the single lenient resend. Correction levels use the graph's reply budget.
  * Categories describe rejected calls in this reply. A mixed reply may end the step (accepted)
  * or resolve a pending correction (recovered) even though a sibling read was rejected.
@@ -40,11 +40,11 @@ export function reportLifecycle(fact: LifecycleFact): void {
 }
 
 /** Scope notifications to the turn, including provider calls across gate suspension. */
-export function observeTurn(observer: Observer | undefined, run: () => Promise<LineageRuntimeResult>): Promise<LineageRuntimeResult> {
+export function observeTurn<T extends SegmentResult>(observer: Observer | undefined, run: () => Promise<T>, turnId?: string): Promise<T> {
   if (!observer) return active.run(undefined, run);
-  const turn: Turn = { turnId: randomUUID(), observer };
+  const turn: Turn = { turnId: turnId ?? randomUUID(), observer };
   return active.run(turn, async () => {
-    let result: LineageRuntimeResult | undefined;
+    let result: T | undefined;
     try {
       result = await run();
       return result;
@@ -52,7 +52,8 @@ export function observeTurn(observer: Observer | undefined, run: () => Promise<L
       const outcome = result?.outcome ?? 'error';
       const reason = result?.outcome === 'error' ? result.failure.turnStop.source
         : outcome === 'ok' ? 'completed' : outcome === 'cancelled' ? 'cancelled' : 'internal';
-      reportLifecycle({ type: 'terminal', outcome, reason });
+      // A rejected segment never acquired authority to terminate the turn.
+      if (outcome !== 'paused' && (result || !turnId)) reportLifecycle({ type: 'terminal', outcome, reason });
       turn.observer = undefined;
     }
   });

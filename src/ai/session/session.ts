@@ -83,7 +83,7 @@ export interface DiscoveryEvidenceObservation {
 }
 
 /** Bounded accepted discovery evidence kept for cross-turn grounding, the result value as-is. */
-interface RetainedDiscoveryEvidence {
+export interface RetainedDiscoveryEvidence {
   /** Name of the graph-owned tool that produced the result. */
   readonly toolName: string;
   /** The result value accepted as evidence. */
@@ -587,6 +587,47 @@ export class AiSession {
     this.phase = { kind: 'awaiting_gate', gate };
   }
 
+  /** Trusted saver projection for a consent interrupt or a clean dispatch between findings. */
+  public turnCheckpoint(binding: string) {
+    const common = {
+      binding, id: this.id, round: this.currentRoundId, explorationCounter: this.explorationCounter,
+      transcript: this.discoveryTranscript, evidence: this.discoveryEvidence, notices: [...this._closingNotices],
+    };
+    if (this.pendingExploration) {
+      const { ctStartEvidence, ...proposal } = this.pendingExploration;
+      if (ctStartEvidence && ctStartEvidence.model !== this.model) throw new Error('Stale proposal catalog.');
+      return { ...common, kind: 'gate' as const, proposal, ctOrigin: ctStartEvidence?.origin };
+    }
+    if (!this.stateMachine || !this.explorationRunId) throw new Error('Missing approved exploration.');
+    return { ...common, kind: 'hop' as const, engine: this.stateMachine.toCheckpoint(),
+      classification: this.requireLockedClassification(), runId: this.explorationRunId };
+  }
+
+  /** Rebuild from the authorized catalog. Credentials and tools stay host-owned. */
+  public restoreTurn(saved: ReturnType<AiSession['turnCheckpoint']>, createEngine: () => NavigationEngine): void {
+    if (!this.model || !this.graph || this.phase.kind !== 'idle') throw new Error('Resume requires a fresh loaded session.');
+    if (saved.kind === 'gate') {
+      this.pendingExploration = { ...saved.proposal,
+        ...(saved.ctOrigin ? { ctStartEvidence: { origin: saved.ctOrigin, model: this.model } } : {}) };
+      this.proposalRevisionCounter = saved.proposal.revision;
+    } else {
+      const engine = createEngine();
+      engine.restoreCheckpoint(saved.engine);
+      this.setClassification(saved.classification);
+      engine.classification = this.classification;
+      engine.publishMemoryTo(this.memory);
+      this.stateMachine = engine;
+      this.explorationRunId = saved.runId;
+      this.enterExploring();
+    }
+    this.id = saved.id;
+    this.currentRoundId = saved.round;
+    this.explorationCounter = saved.explorationCounter;
+    this.discoveryTranscript = saved.transcript;
+    this.discoveryEvidence = saved.evidence;
+    for (const [key, notice] of saved.notices) this._closingNotices.set(key, notice);
+  }
+
   /** Replaces the reviewable proposal without creating or publishing an exploration engine. */
   public storePendingExploration(
     proposal: Omit<PendingExplorationProposal, 'revision'>,
@@ -616,7 +657,11 @@ export class AiSession {
   public cancelPendingExploration(): void {
     this.pendingExploration = null;
     if (this.presentationArtifact) this.enterCompleted();
-    else this.enterIdle();
+    else {
+      // A stopped synthesis has no preview for the next approval to replace.
+      if (this.phase.kind === 'exploring') this.resultGraph = null;
+      this.enterIdle();
+    }
   }
 
   /**

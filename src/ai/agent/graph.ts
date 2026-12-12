@@ -1,6 +1,6 @@
 import { reportLifecycle } from '../observability/lineageLifecycle';
 import { AIMessage, RemoveMessage } from '@langchain/core/messages';
-import { END, REMOVE_ALL_MESSAGES, START, MemorySaver, StateGraph, interrupt } from '@langchain/langgraph';
+import { type BaseCheckpointSaver, END, REMOVE_ALL_MESSAGES, START, MemorySaver, StateGraph, interrupt } from '@langchain/langgraph';
 import {
   modelAssistantMessage,
   modelUserMessage,
@@ -199,6 +199,7 @@ const AGENT_NODES = {
 
 /** Dependencies required to build the agent graph. */
 export interface AgentGraphDeps {
+  readonly segment?: { checkpointer: BaseCheckpointSaver; binding: string; shouldPause?: (committedHops: number) => boolean };
   /** Session accessor — same singleton the toolProvider reads. */
   readonly getSession: () => AiSession;
   /** Provider-neutral model port for structured output, streaming, and tool calls. */
@@ -225,6 +226,12 @@ export interface AgentGraphDeps {
   readonly clearPreview?: () => void;
 }
 
+
+/** Construct a fresh engine against the current authorized catalog for approval or resumption. */
+export function createNavigationEngine(session: AiSession, logger?: Logger, activeFilter = session.filter) {
+  if (!session.model || !session.graph) throw new Error('Missing exploration catalog.');
+  return new NavigationEngine(session.model, session.graph, logger, { activeFilter }, session.columnStore);
+}
 
 /** Deduplicate qualified trace origins by catalog identity, including distinct unknown names. */
 function resolveTraceOrigins(origins: string[], model: ReturnType<AgentGraphDeps['getSession']>['model']): Map<string, string | null> {
@@ -809,7 +816,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       deps.sink.error('The approval action was invalid. The existing proposal is still pending.', true);
       return { gateDecision: null, phase: 'gate' };
     }
-    return { gateDecision: parsed.data, phase: 'gate' };
+    return { gateDecision: parsed.data, phase: 'gate', handoff: null };
   };
 
   const gateRefineNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
@@ -911,13 +918,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (!sess.model || !sess.graph) return fail('Approved exploration cannot start without a loaded model and graph.');
     const cachedDiscoverySummary = sess.pendingExploration?.discoverySummary;
     const activation = sess.activatePendingExploration(expectedRevision, (proposal) => {
-      const candidate = new NavigationEngine(
-        sess.model!,
-        sess.graph!,
-        deps.logger,
-        { activeFilter: proposal.activeFilter },
-        sess.columnStore,
-      );
+      const candidate = createNavigationEngine(sess, deps.logger, proposal.activeFilter);
       candidate.classification = proposal.classification;
       const initialized = candidate.init(proposal.init);
       if ('code' in initialized) return initialized;
@@ -962,6 +963,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const engine = sess.stateMachine as NavigationEngine | null;
     if (!engine) return fail('Active phase started without an exploration engine.');
 
+    if (state.handoff?.kind === 'hop') interrupt({ completed: state.activeHopCount });
     if (state.activeHopCount === 0) deps.sink.status('thinking', 'Analysing hop-by-hop...');
     sess.setHopCount(engine.currentHop);
 
@@ -977,7 +979,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       return advanceToSynthesis(sess, engine);
     }
 
-    return { phase: 'active_worker' };
+    return { phase: 'active_worker', handoff: null };
   };
 
   const activeWorkerNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
@@ -1110,6 +1112,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     return {
       messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), anchor],
       activeHopCount: state.activeHopCount + 1,
+      handoff: engine.status === 'awaiting_findings' && deps.segment?.shouldPause?.(state.activeHopCount + 1)
+        ? sess.turnCheckpoint(deps.segment.binding) : null,
       toolAttempt: null,
       phase: 'active_coordinator',
     };
@@ -1272,7 +1276,12 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
    */
   function trackNode(node: AgentGraphNode): AgentGraphNode {
     return (state) => {
-      const task = Promise.resolve(node(state));
+      const task = Promise.resolve(node(state)).then(update => {
+        if (deps.segment && update.phase === 'gate' && update.gate) {
+          return { ...update, handoff: deps.getSession().turnCheckpoint(deps.segment.binding) };
+        }
+        return update;
+      });
       runningNodes.add(task);
       void task.catch(() => undefined).finally(() => runningNodes.delete(task));
       return task;
@@ -1292,7 +1301,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     activeWorker: trackNode(activeWorkerNode),
     synthesis: trackNode(synthesisNode),
     followUp: trackNode(followUpNode),
-  });
+  }, deps.segment?.checkpointer);
 
   return {
     graph,
@@ -1300,11 +1309,8 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
   };
 }
 
-/**
- * Compiles the chat-turn nodes with an in-process checkpointer: enough to pause at the consent gate
- * and resume.
- */
-function compileAgentGraph(nodes: AgentGraphNodes) {
+/** Local turns isolate their checkpoints in a fresh saver. */
+function compileAgentGraph(nodes: AgentGraphNodes, checkpointer: BaseCheckpointSaver = new MemorySaver()) {
   return new StateGraph(AgentState)
     .addNode(AGENT_NODES.detectEntry, nodes.detectEntry)
     .addNode(AGENT_NODES.discovery, nodes.discovery)
@@ -1375,7 +1381,7 @@ function compileAgentGraph(nodes: AgentGraphNodes) {
       AGENT_NODES.synthesis,
       END,
     ])
-    .compile({ checkpointer: new MemorySaver() });
+    .compile({ checkpointer });
 }
 
 /**

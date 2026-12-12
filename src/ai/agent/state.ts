@@ -6,6 +6,7 @@ import { ColumnIdentifierSchema, StartObjectSpansSchema } from '../tools/toolSch
 import { rowIssue } from '../support/toolErrorEnvelope';
 import type { TurnResultStatus } from '../runtime/turnEventSink';
 import type { StagePromptContext } from '../prompting/hostPrompts';
+import type { AiSession } from '../session/session';
 import type { PendingGate } from '../session/sessionPhase';
 import type { EntryTask } from '../tools/registry';
 import type { ToolPhaseAttemptState } from './toolAttempt';
@@ -94,11 +95,10 @@ const lastValue = <T>(_current: T, next: T): T => next;
 
 /**
  * Production host-agent graph state. Runtime handles (model port, registry, event sink, session)
- * live in graph-node closures, not checkpointed channels; the in-process checkpoint carries only
- * the serializable turn projection for the consent interrupt and its resume within one turn, and
- * the live engine stays on the session.
+ * live in graph-node closures. Only segmented turns save a session at safe interrupts.
  */
 export const AgentState = Annotation.Root({
+  handoff: Annotation<ReturnType<AiSession['turnCheckpoint']> | null>({ reducer: lastValue, default: () => null }),
   prompt: Annotation<string>({ reducer: lastValue, default: () => '' }),
   ctx: Annotation<StagePromptContext | null>({ reducer: lastValue, default: () => null }),
   messages: Annotation<ModelMessage[]>({ reducer: messagesStateReducer, default: () => [] }),

@@ -2,7 +2,7 @@ import { observeTurn, type LineageLifecycleEvent } from '../observability/lineag
 import { withOutputTemplates } from '../prompting/outputDefinitions';
 import { createHash } from 'node:crypto';
 import type { Logger } from '../../utils/log';
-import type { AgentFailureDetail } from '../host/agentRuntime';
+import type { AgentFailureDetail, PausedTurn, TurnSegment } from '../host/agentRuntime';
 import { AgentRuntime } from '../host/agentRuntime';
 import type { ModelPort } from '../model/modelPort';
 import type { AiTraceWriter } from '../observability/aiTraceWriter';
@@ -43,6 +43,9 @@ export type LineageRuntimeResult = {
   /** An error outcome always carries its rendered stop. */
   | { readonly outcome: 'error'; readonly failure: AgentFailureDetail }
 );
+
+export type { TurnSegment };
+export type SegmentResult = LineageRuntimeResult | (PausedTurn & { readonly modelCalls: number });
 
 /** Long-lived dependencies used to construct request-scoped lineage turns. */
 export interface LineageRuntimeDeps {
@@ -87,8 +90,19 @@ export class LineageRuntime {
     });
   }
 
-  private async runTurn(session: AiSession, input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
-    const requestKey = `${session.id}:${input.request.id}`;
+  /** Run until completion, approval, or a host-selected boundary between committed findings. */
+  public async runSegment(input: LineageRuntimeRunInput, segment: TurnSegment): Promise<SegmentResult> {
+    if (!segment.binding || !segment.threadId) throw new Error('Missing turn authority.');
+    const session = this.deps.getSession();
+    const binding = fingerprint(JSON.stringify([segment.binding, input.request, input.model.identity, session.filter]));
+    return observeTurn(this.deps.observer, () =>
+      withOutputTemplates(session, () => this.runTurn(session, input, { ...segment, binding })), fingerprint(segment.threadId));
+  }
+
+  private runTurn(session: AiSession, input: LineageRuntimeRunInput): Promise<LineageRuntimeResult>;
+  private runTurn(session: AiSession, input: LineageRuntimeRunInput, segment: TurnSegment): Promise<SegmentResult>;
+  private async runTurn(session: AiSession, input: LineageRuntimeRunInput, segment?: TurnSegment): Promise<SegmentResult> {
+    const requestKey = segment?.threadId ?? `${session.id}:${input.request.id}`;
 
     session.beginTurnState();
     session.modelName = input.model.identity.name;
@@ -136,6 +150,7 @@ export class LineageRuntime {
       : undefined;
     const runtime = new AgentRuntime({
       threadId: requestKey,
+      segment,
       getSession: () => session,
       model: input.model,
       registry: instrumentedRegistry,
@@ -151,7 +166,7 @@ export class LineageRuntime {
     const completed = new Promise<void>((resolve) => { completeRun = resolve; });
     const activeRun = { runtime, completed };
     this.activeRun = activeRun;
-    void this.writeLifecycle({
+    if (!segment?.resume) void this.writeLifecycle({
       type: 'turn-start',
       requestId: input.request.id,
       runFingerprint,
@@ -162,6 +177,7 @@ export class LineageRuntime {
 
     try {
       const outcome = await runtime.run(input.request.prompt, input.request.executionTrigger);
+      if (typeof outcome === 'object') return { ...outcome, modelCalls: input.model.modelCalls };
       const failure = runtime.lastFailureDetail;
       // The append chain is serial: awaiting the terminal record makes every earlier record durable
       // before the turn settles, so a host that exits right after the turn keeps the trace tail.

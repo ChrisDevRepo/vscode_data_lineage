@@ -18,8 +18,7 @@ export class ColumnTracer {
   private aspect: ColumnAspect;
 
   /**
-   * @param initialAspect - Existing aspect to continue from instead of a fresh one; the engine
-   *   always starts fresh.
+   * @param initialAspect - Existing aspect when resuming a committed hop.
    *
    * `target_columns` and `active_columns` are copied, never aliased: the snapshot invariant is
    * `JSON.stringify(init.targetColumns) === JSON.stringify(columnAspect.target_columns)`, so a
