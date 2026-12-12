@@ -617,10 +617,15 @@ function usageFields(usage: TokenUsage | undefined): string {
 }
 
 /**
- * The o200k count of each message as the fit estimate counts it (its text and tool calls alone),
- * the one split the trace states.
+ * The fit estimate counts message text and tool calls. At capture, a structured result
+ * can have empty message text even though the wire carries its serialized content.
  */
-const messageTokens = (messages: readonly BaseMessage[]): number[] => messages.map((message) => rawTokens(countableText(message)));
+const messageTokens = (messages: readonly BaseMessage[], wire?: readonly WireMessage[]): number[] =>
+  messages.map((message, index) => {
+    const text = countableText(message);
+    if (text || !wire) return rawTokens(text);
+    return rawTokens(wire[index].parts.map(part => part.type === 'text' ? part.value : '').join(''));
+  });
 
 /**
  * Captures the request as the model sends it: `handleChatModelStart` runs before the HTTP request
@@ -641,10 +646,11 @@ function wireRequestCapture(emitWire: (event: WireEvent) => void, tools: readonl
               : [];
           })
         : tools.map(({ function: tool }) => tool);
+      const messages = sent.map(toWireMessage);
       emitWire({
         type: 'wire-request',
-        messages: sent.map(toWireMessage),
-        messageTokens: messageTokens(sent),
+        messages,
+        messageTokens: messageTokens(sent, messages),
         tools: definitions.map((tool) => ({
           name: tool.name,
           descriptionHash: systemPromptHash(tool.description),
