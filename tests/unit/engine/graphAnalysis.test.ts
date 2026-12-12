@@ -132,7 +132,7 @@ describe('analyzeHubs', () => {
       ],
       [['file1', 'sp1'], ['file1', 'sp2'], ['file1', 'sp3']],
     );
-    expect(analyzeHubs(graph, 3).groups.flatMap(group => group.nodeIds)).toContain('file1');
+    expect(analyzeHubs(graph, 3).groups.map(group => group.nodeIds)).toEqual([['file1']]);
   });
 });
 
@@ -237,9 +237,8 @@ describe('analyzeLongestPath', () => {
   });
 
   it('reports the same chain whichever order the nodes were added in', () => {
-    const forward = analyzeLongestPath(throughCycle(CHAIN_ORDER), 2).groups[0];
     const reversed = analyzeLongestPath(throughCycle([...CHAIN_ORDER].reverse()), 2).groups[0];
-    expect(reversed.nodeIds).toEqual(forward.nodeIds);
+    expect(reversed.nodeIds).toEqual(CHAIN_ORDER);
   });
 
   it('returns nothing for an empty graph', () => {
@@ -364,7 +363,7 @@ describe('analyzeCycles', () => {
     );
     const groups = analyzeCycles(pair).groups;
     expect(groups).toHaveLength(1);
-    expect(groups[0].label).toContain('Bidirectional');
+    expect(groups[0].label).toMatch(/^Bidirectional: (TableA ↔ ProcB|ProcB ↔ TableA)$/);
   });
 
   it('keeps two disjoint cycles in separate groups', () => {

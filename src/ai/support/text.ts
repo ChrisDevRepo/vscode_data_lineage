@@ -80,8 +80,8 @@ export function truncAtWordBoundary(text: string, max: number): string {
  * delimited JSON block goes through here; a second escaping site is drift on a security-relevant
  * rule.
  */
-export function escapeDelimitedJson(value: unknown, space?: number): string {
-  return JSON.stringify(value, null, space).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+export function escapeDelimitedJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 }
 
 /**

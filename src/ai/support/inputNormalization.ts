@@ -2,6 +2,8 @@
  * Input normalization helpers for AI-controlled fields: deterministic boundary normalization
  * reusable across tool handlers, state-machine init and prompt rendering.
  */
+import { marked } from 'marked';
+import { SQL_CODE, sqlCommentMask } from '../../engine/shared/sqlSpans';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { isRecord } from '../../utils/isRecord';
@@ -95,17 +97,43 @@ export function logNormalizations(logger: { debug(message: string): void }, tool
   }
 }
 
-/** A run of backticks that opens or closes a code fence. */
-const FENCE_MARKER = /`{3,}/g;
-
 /**
- * `text` with a closing marker line appended when it holds an odd number of fence markers: the last
- * marker is then the unclosed opener, and the closing line repeats its run length (a longer opener
- * is closed only by a marker at least as long).
+ * The \`\`\`sql fence opening at `openIndex`, tolerant of a one-line fence and of a closing
+ * marker sharing a line with the last line of code. `undefined` when no marker opens there or it
+ * never closes.
  */
+export function sqlFenceAt(text: string, openIndex: number): string | undefined {
+  const rest = text.slice(openIndex);
+  if (!/^```sql/i.test(rest)) return undefined;
+  let close = rest.indexOf('```', '```sql'.length);
+  // An inline marker in a quoted SQL value or comment belongs to the code.
+  let mask: Uint8Array | undefined;
+  while (close >= 0 && rest[close - 1] !== '\n') {
+    mask ??= sqlCommentMask(rest, { markLiterals: true });
+    if (mask[close] === SQL_CODE) break;
+    close = rest.indexOf('```', close + 3);
+  }
+  // A following language opener cannot close this SQL block or turn intervening prose into SQL.
+  if (close === -1) return undefined;
+  // A marker on the opening line closes it: a language opener starts a line of its own.
+  if (!rest.slice(0, close).includes('\n')) return rest.slice(0, close + 3);
+  const suffix = rest.slice(close + 3);
+  const spacedOpener = /^[ \t]+[a-z][\w.+-]*(?:[ \t]+S\d+)?[ \t]*(?:\r?\n|$)/i.test(suffix);
+  if (/^[a-z]/i.test(suffix) || spacedOpener) return undefined;
+  return rest.slice(0, close + 3);
+}
+
+/** The report also permits SQL fences that start or end mid-line, including in lists and quotes. */
 function closedFence(text: string): string {
-  const markers = text.match(FENCE_MARKER) ?? [];
-  return markers.length % 2 === 1 ? `${text}${text.endsWith('\n') ? '' : '\n'}${markers[markers.length - 1]}` : text;
+  const sql = [...text.matchAll(/(?<!`)```sql/gi)].at(-1);
+  // Start at the SQL marker even inside prose. Let Markdown consume the whole block first,
+  // since backticks in a SQL literal can also look like the report's inline closing marker.
+  const block = marked.lexer(sql ? text.slice(sql.index) : text).at(-1);
+  if (block?.type !== 'code' || sqlFenceAt(block.raw, 0)) return text;
+  const opener = /^ {0,3}(`{3,})/.exec(block.raw)?.[1];
+  const closer = /\n {0,3}(`{3,})[ \t]*\n?$/.exec(block.raw)?.[1];
+  return opener && !closer?.startsWith(opener)
+    ? `${text}${text.endsWith('\n') ? '' : '\n'}${opener}` : text;
 }
 
 /**

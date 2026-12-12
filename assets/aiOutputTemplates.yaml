@@ -145,7 +145,6 @@ shared_capture:
     a whole statement or column list, and the deciding lines end in a short
     `-- ` recap comment.
     Distinguish input rows from surviving rows at each cardinality-changing step.
-    For a step whose supplied SQL defines a calculation, explain that definition under Steps with its formula, input rows and meaning; naming the computation without explaining it leaves Steps incomplete.
 
     Where it eases scanning, use bullets for parallel facts, `name` — effect for switches and parameters, tables for shared attributes; Steps is a numbered list, and identifiers and literals go in backticks.
   example: ""

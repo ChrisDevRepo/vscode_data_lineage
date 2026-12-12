@@ -1,3 +1,4 @@
+import { canonicalJson } from '../support/canonicalJson';
 import { observeTurn, type LineageLifecycleEvent } from '../observability/lineageLifecycle';
 import { withOutputTemplates } from '../prompting/outputDefinitions';
 import { createHash } from 'node:crypto';
@@ -94,7 +95,7 @@ export class LineageRuntime {
   public async runSegment(input: LineageRuntimeRunInput, segment: TurnSegment): Promise<SegmentResult> {
     if (!segment.binding || !segment.threadId) throw new Error('Missing turn authority.');
     const session = this.deps.getSession();
-    const binding = fingerprint(JSON.stringify([segment.binding, input.request, input.model.identity, session.filter]));
+    const binding = fingerprint(canonicalJson([segment.binding, input.request, input.model.identity, session.filter]));
     return observeTurn(this.deps.observer, () =>
       withOutputTemplates(session, () => this.runTurn(session, input, { ...segment, binding })), fingerprint(segment.threadId));
   }
@@ -104,8 +105,12 @@ export class LineageRuntime {
   private async runTurn(session: AiSession, input: LineageRuntimeRunInput, segment?: TurnSegment): Promise<SegmentResult> {
     const requestKey = segment?.threadId ?? `${session.id}:${input.request.id}`;
 
-    session.beginTurnState();
-    session.modelName = input.model.identity.name;
+    const beginTurn = () => {
+      session.beginTurnState();
+      session.modelName = input.model.identity.name;
+      segment?.onAccepted?.();
+    };
+    if (!segment) beginTurn();
     const startedAt = performance.now();
     const runFingerprint = fingerprint(requestKey);
     let phase = 'turn';
@@ -150,7 +155,7 @@ export class LineageRuntime {
       : undefined;
     const runtime = new AgentRuntime({
       threadId: requestKey,
-      segment,
+      segment: segment && { ...segment, onAccepted: beginTurn },
       getSession: () => session,
       model: input.model,
       registry: instrumentedRegistry,

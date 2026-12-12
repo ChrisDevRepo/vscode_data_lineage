@@ -20,6 +20,7 @@
  * the model.
  */
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../support/canonicalJson';
 import { z } from 'zod';
 import { AIMessage } from '@langchain/core/messages';
 import {
@@ -412,13 +413,7 @@ export function initialToolPhaseAttemptState(phase: InstructionPhase): ToolPhase
 
 /** Identity of one call: the tool plus its input with object keys in a stable order. */
 function acceptedCallKey(toolName: string, input: unknown): string {
-  const sort = (value: unknown): unknown => Array.isArray(value)
-    ? value.map(sort)
-    : value && typeof value === 'object'
-      ? Object.fromEntries(Object.entries(value as Record<string, unknown>)
-          .sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, sort(child)]))
-      : value;
-  return createHash('sha256').update(toolName).update('\0').update(JSON.stringify(sort(input)) ?? 'undefined').digest('hex');
+  return createHash('sha256').update(toolName).update('\0').update(canonicalJson(input) ?? 'undefined').digest('hex');
 }
 
 /** Whether the reply reached a disposition that clears the rejected terminal call budget. */

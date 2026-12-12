@@ -87,6 +87,9 @@ for (const step of STEPS) {
   });
 }
 
+writeFileSync(process.env.TEST_SUMMARY_PATH ?? join(LOG_DIR, 'summary.json'),
+  JSON.stringify({ steps: results.map(({ name, outcome }) => ({ name, outcome })) }));
+
 const width = Math.max(...results.map((r) => r.name.length));
 process.stdout.write(`\n${'='.repeat(width + 18)}\nGATE SUMMARY\n${'='.repeat(width + 18)}\n`);
 for (const r of results) {

@@ -1,8 +1,59 @@
 import { INTERRUPT, MemorySaver } from '@langchain/langgraph';
 import { z } from 'zod';
+import { SerializedFilterStateSchema } from '../../engine/shared/bridgeContract';
+import { ClassificationSchema } from '../session/classification';
+import { InitSnapshotSchema, NavigationCheckpointSchema } from '../sm/navigationSnapshotSchema';
+import type { ScopeSummary } from '../sm/smTypes';
 import { PendingGateSchema } from '../session/sessionPhase';
 
 const id = z.string().min(1);
+const count = z.int().nonnegative();
+const strings = z.array(z.string());
+const filters = {
+  excludeTypes: strings, excludeSchemas: strings, excludeNodeIds: strings, passNodeIds: strings, scopeNotes: strings,
+};
+const [bb, ct] = InitSnapshotSchema.options;
+const totals = { hops: count, scope: count };
+const leaf = z.strictObject({ ...totals, nodeNames: strings, omitted: count });
+const exclusion = z.strictObject({
+  count, byType: z.record(z.string(), z.array(z.strictObject({ schema: z.string(), name: z.string() }))),
+});
+const summary = z.strictObject({
+  origin: id, scopeCount: count, hopCount: count, identifierCaseSensitive: z.boolean().optional(),
+  originLabel: z.string().optional(), missionBrief: z.string().optional(), depth: count.nullable(),
+  depthIntent: bb.shape.depthIntent, direction: bb.shape.direction, analysisMode: z.enum(['bb', 'ct']),
+  columnAspectActive: z.boolean(), targetColumns: strings.optional(), estimatedDdlChars: count,
+  bySchema: z.record(z.string(), z.strictObject({ ...totals, byType: z.record(z.string(), leaf) })),
+  ambiguousObjectNames: z.record(z.string(), strings).optional(),
+  activeFilters: z.strictObject({ schemas: strings, types: strings, nodeIds: strings, passNodeIds: strings }),
+  selectedSchemas: strings.optional(),
+  exclusions: z.strictObject({
+    rules: z.array(exclusion.extend({ pattern: z.string() })), named: exclusion,
+  }).optional(),
+  scopeNotes: strings, classification: ClassificationSchema.optional(),
+}) satisfies z.ZodType<ScopeSummary>;
+const proposal = z.strictObject({
+  revision: z.int().positive(), classification: ClassificationSchema,
+  init: z.discriminatedUnion('analysisMode', [
+    bb.extend({ ...filters, targetColumns: z.undefined().optional() }), ct.extend(filters),
+  ]),
+  activeFilter: SerializedFilterStateSchema.nullable(), discoverySummary: z.string().optional(),
+  summary,
+});
+const common = {
+  binding: id, id, round: count, explorationCounter: count,
+  transcript: z.array(z.tuple([
+    z.strictObject({ role: z.literal('user'), content: z.string() }),
+    z.strictObject({ role: z.literal('assistant'), content: z.string() }),
+  ])),
+  evidence: z.array(z.strictObject({ toolName: id, result: z.union([z.looseObject({}), z.array(z.unknown())]) })),
+  notices: z.array(z.tuple([z.string(), z.string()])),
+};
+const handoff = z.discriminatedUnion('kind', [
+  z.strictObject({ ...common, kind: z.literal('gate'), proposal, ctOrigin: id.optional() }),
+  z.strictObject({ ...common, kind: z.literal('hop'), engine: NavigationCheckpointSchema,
+    classification: ClassificationSchema, runId: id }),
+]);
 const versions = z.record(z.string(), z.union([z.number(), z.string()]));
 const pausedTuple = z.object({
   config: z.object({ configurable: z.object({
@@ -11,17 +62,15 @@ const pausedTuple = z.object({
   checkpoint: z.object({
     v: z.literal(4), id, ts: z.iso.datetime(), channel_versions: versions,
     versions_seen: z.record(z.string(), versions),
-    channel_values: z.looseObject({
-      handoff: z.looseObject({ kind: z.enum(['gate', 'hop']), binding: id }),
-    }),
+    channel_values: z.looseObject({ handoff }),
   }),
   metadata: z.looseObject({
-    source: z.literal('loop'), step: z.int().nonnegative(), parents: z.record(z.string(), id),
+    source: z.literal('loop'), step: count, parents: z.record(z.string(), id),
   }),
   pendingWrites: z.array(z.tuple([id, id, z.unknown()])),
 });
 const envelope = z.object({ version: z.literal(1), tuple: pausedTuple });
-const hopPause = z.object({ completed: z.int().nonnegative() });
+const hopPause = z.object({ completed: count });
 
 function readPause(value: unknown, threadId: string) {
   const parsed = envelope.safeParse(value);

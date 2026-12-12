@@ -226,7 +226,7 @@ describe('dagreLayout', () => {
   });
 
   it('returns an empty map for no nodes instead of throwing', () => {
-    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG }).size).toBe(0);
+    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG })).toEqual(new Map());
   });
 
   it('serves the same cached layout regardless of node/edge array order', () => {
@@ -252,12 +252,13 @@ describe('dagreLayout', () => {
 
 
 describe('buildGraphNoLayout', () => {
-  it('builds the full node and edge set with positions left at the origin', async () => {
+  it('builds all AdventureWorks nodes with positions left at the origin', async () => {
     const model = await loadAdventureWorksModel();
     const result = buildGraphNoLayout(model);
 
-    expect(result.flowNodes.length).toBeGreaterThan(0);
-    expect(result.graph.order).toBe(result.flowNodes.length);
+    // 90 tables, 26 views, 19 procedures, 12 functions and one external table.
+    expect(result.flowNodes).toHaveLength(148);
+    expect(result.graph.order).toBe(148);
     for (const flowNode of result.flowNodes) {
       expect(flowNode.position).toEqual({ x: 0, y: 0 });
     }

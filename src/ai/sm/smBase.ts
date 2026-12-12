@@ -31,7 +31,7 @@ import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaMana
 import type { ColumnCarry, EngineInitSnapshot, EngineInternalsSnapshot, InvestigationTask, SmNodeAction, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmState, SmStatus } from './navigationSnapshotSchema';
 import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
-import { parseNavigationSnapshot, InvalidEngineCheckpointError, NavigationSnapshotSchema } from './navigationSnapshotSchema';
+import { parseNavigationSnapshot, InvalidEngineCheckpointError, NavigationCheckpointSchema } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { combineToolRejections, makeRejection, routeText, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
 
@@ -708,6 +708,28 @@ export class NavigationEngine {
     return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, routeRequests, requested };
   }
 
+  /** Before the flow parses, a downstream continuation can still supply an implicit carry. */
+  private checkNeighborCoverage(
+    focusId: string,
+    { invalidRoutes, columnEndpoints, prunePaths, routeRequests }: ReturnType<NavigationEngine['validateHopRoutes']>,
+    carryByNode?: ReadonlyMap<string, ReadonlySet<string>>,
+  ): void {
+    if (!this.tracer || (!carryByNode && this.onDownstreamSide(focusId))) return;
+    const carries = carryByNode ?? new Map<string, Set<string>>();
+    // A CT hop maps a column to each open prunable neighbor or prunes it; an EXEC-only neighbor
+    // is object lineage and owes no column pair over that relation.
+    for (const nid of this.requiredNeighborIds(focusId)) {
+      const carry = this.neighborCarryFor(nid, carries, routeRequests.find(request => request.nodeId === nid)?.callerContext);
+      const node = this.nodeMap.get(nid)!;
+      // A table or view with no column list takes no mapped column.
+      const unmappable = !getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.length && !allowsMissingColumnMetadata(node);
+      if (columnEndpoints.has(nid) || prunePaths.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
+        || this.isExecOnlyRelation(focusId, nid)
+        || !this.neighborCapabilities(focusId, nid).can_prune) continue;
+      invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid } }));
+    }
+  }
+
   /**
    * Fatal column, prune and question route faults of a schema-rejected submission against the
    * current focus, resolving omitted held fields on a retry as {@link holdRejectedSubmission} does.
@@ -728,14 +750,19 @@ export class NavigationEngine {
     const hop = this.hopSubmitColumns;
     const rawFlow = effective('column_flow');
     const columnFlowEntries = passing<ColumnFlowEntry>(rawFlow, hopColumnFlowSchema(hop).element)?.map(({ index, value }) => ({ index, entry: value }));
-    const pruneNeighbors = (passing(effective('prune_neighbors'), PruneNeighborSchema) ?? []).map(({ index, value }) => ({ id: value.id, index }));
+    const rawPrunes = effective('prune_neighbors');
+    const pruneNeighbors = (passing(rawPrunes, PruneNeighborSchema) ?? []).map(({ index, value }) => ({ id: value.id, index }));
     // A complete question still has a route to check when its caller context is invalid.
     const question = hopQuestionSchema(this.currentAnalysisMode, hop);
     const route = question.strip().or(hopQuestionSchema('bb').strip());
     const questions = (passing(effective('questions'), route) ?? []).map(({ index, value }) => ({ ...value, index }));
-    return this.validateHopRoutes(focusId, columnFlowEntries, rawFlow, pruneNeighbors, questions)
-      .invalidRoutes
-      .filter(isFatalRoute);
+    const routes = this.validateHopRoutes(focusId, columnFlowEntries, rawFlow, pruneNeighbors, questions);
+    // An unreadable list can still contain the missing action.
+    if (Array.isArray(rawFlow) && rawFlow.length === columnFlowEntries?.length
+      && (rawPrunes == null || (Array.isArray(rawPrunes) && rawPrunes.length === pruneNeighbors.length))) {
+      this.checkNeighborCoverage(focusId, routes);
+    }
+    return routes.invalidRoutes.filter(isFatalRoute);
   }
 
   /**
@@ -2212,6 +2239,13 @@ export class NavigationEngine {
         routeContexts.set(nid, legs);
       };
       const downstreamRefs = this.mixedColumnSides() ? this.incomingColumnRefs('downstream') : this.incomingColumnRefs();
+      const routes = this.validateHopRoutes(
+        focusId,
+        finding.column_flow?.map((entry, index) => ({ index, entry })),
+        finding.column_flow,
+        (finding.prune_neighbors ?? []).map((prune, index) => ({ id: prune.id, index })),
+        (finding.questions ?? []).map((q, index) => ({ ...q, index })),
+      );
       const {
         invalidRoutes,
         stagedColumnEdges,
@@ -2219,16 +2253,9 @@ export class NavigationEngine {
         pruneTargets,
         prunePaths,
         focusNeighborIds,
-        columnEndpoints,
         routeRequests,
         requested,
-      } = this.validateHopRoutes(
-        focusId,
-        finding.column_flow?.map((entry, index) => ({ index, entry })),
-        finding.column_flow,
-        (finding.prune_neighbors ?? []).map((prune, index) => ({ id: prune.id, index })),
-        (finding.questions ?? []).map((q, index) => ({ ...q, index })),
-      );
+      } = routes;
       if (this.tracer && finding.column_flow) {
         // A column is carried only when the one closure of the requested outputs holds it.
         const key = columnEndpointKeyFactory(this.nodeMap, this.model.identifierCaseSensitive);
@@ -2294,20 +2321,7 @@ export class NavigationEngine {
           }
         }
       }
-      if (this.tracer) {
-        // A CT hop maps a column to each open prunable neighbor or prunes it; an EXEC-only neighbor
-        // is object lineage and owes no column pair over that relation.
-        for (const nid of this.requiredNeighborIds(focusId)) {
-          const carry = this.neighborCarryFor(nid, carryByNode, routeRequests.find(request => request.nodeId === nid)?.callerContext);
-          const node = this.nodeMap.get(nid)!;
-          // A table or view with no column list takes no mapped column.
-          const unmappable = !getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.length && !allowsMissingColumnMetadata(node);
-          if (columnEndpoints.has(nid) || prunePaths.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
-            || this.isExecOnlyRelation(focusId, nid)
-            || !this.neighborCapabilities(focusId, nid).can_prune) continue;
-          invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid } }));
-        }
-      }
+      this.checkNeighborCoverage(focusId, routes, carryByNode);
       for (const [nid, question] of flowQuestionByNode) {
         if (requested.has(nid) || prunePaths.has(nid) || !this.nodeMap.has(nid) || this.visited.has(nid) || this.removedSet.has(nid)) continue;
         requested.add(nid);
@@ -3579,7 +3593,7 @@ export class NavigationEngine {
    * filter and scope before supplying a trusted checkpoint, then bind the session classification.
    */
   public restoreCheckpoint(input: unknown): void {
-    const parsed = NavigationSnapshotSchema.safeParse(input);
+    const parsed = NavigationCheckpointSchema.safeParse(input);
     if (!parsed.success) throw new InvalidEngineCheckpointError(['snapshot']);
     const state = parsed.data;
     const saved = state.engineInternals;
@@ -3590,14 +3604,12 @@ export class NavigationEngine {
     const focus = noHops ? saved.originNodeId : selfPruned
       ? state.nodeStates.find(node => node.reason === 'submitted_prune' && node.atHop === state.hopCount)?.nodeId
       : state.currentFocusNodeId;
-    if (this._status !== 'created' || (!finished && (state.status !== 'awaiting_findings' || !state.hopCount))
+    if (this._status !== 'created' || (!finished && !state.hopCount)
       || state.identifierCaseSensitive !== this.identifierCaseSensitive
-      || saved.continuationVersion !== 1 || !saved.progress || !saved.depthLimits
       || (saved.progress.hopStart === null) !== noHops
       || (noHops && (state.currentFocusNodeId !== null || saved.lastHopVerdict !== null
         || !saved.investigationTasks.length
         || saved.investigationTasks.some(task => task.status !== 'resolved' || task.resolvedHop !== 0)))
-      || !saved.pruneBallots || saved.heldFinding !== null || !saved.initSnapshot
       || saved.initSnapshot.origin !== saved.originNodeId
       || (saved.initSnapshot.analysisMode === 'ct') !== !!state.columnAspect
       || !focus || !state.visited.includes(focus)

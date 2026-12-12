@@ -85,39 +85,6 @@ function buildSynthesisReminder(question: string): string {
 }
 
 
-/** Source/transform/target highlight buckets derived from graph position. */
-interface FlowRoleGroups {
-  /** Terminal data origins: reached nodes data only flows out of. */
-  source: string[];
-  /** The queried origin node — the answer anchor. */
-  target: string[];
-  /** Every other reached node on the path. */
-  transform: string[];
-}
-
-/**
- * Derives source/transform/target highlight buckets from graph position; BB and CT synthesis share
- * it so both bucket identically.
- *
- * `source` = a reached node data only flows OUT of (never a flow target in the trace and, CT only
- * via `hopNodes`, never a focus, since `writes_to` makes writer procs appear as `from` only).
- * `target` = the queried origin. `transform` = every other reached node.
- */
-function computeFlowRoleGroups(
-  originNodeId: string,
-  edges: ReadonlyArray<{ from: string; to: string }>,
-  hopNodes?: ReadonlySet<string>,
-): FlowRoleGroups {
-  const toNodes = new Set(edges.map(e => e.to));
-  const reached = new Set<string>([originNodeId]);
-  for (const e of edges) { reached.add(e.from); reached.add(e.to); }
-  const source = [...new Set(edges.map(e => e.from))]
-    .filter(n => n !== originNodeId && !toNodes.has(n) && !hopNodes?.has(n));
-  const sourceSet = new Set(source);
-  const transform = [...reached].filter(n => n !== originNodeId && !sourceSet.has(n));
-  return { source, target: [originNodeId], transform };
-}
-
 /**
  * Buckets every traced node by its DIRECTED relation to the origin. The Column Trace Chain renders
  * in hop order, not direction order, so these buckets state direction explicitly. `sideBranch`
@@ -184,44 +151,28 @@ function buildDirectionLines(
 }
 
 /**
- * Renders the shared `highlight_groups` guidance lines from computed {@link FlowRoleGroups}.
- *
- * Enumerates only mechanical facts (target, terminal-source candidates); transform is deliberately
- * NOT enumerated because models transcribe enumerated lists verbatim, defeating the
- * question-relative judgment the template assigns. Candidates are bounded by `presented` (`null`:
- * no render set, bounds nothing), since `highlight_groups[].node_ids` rejects ids the render does
- * not carry.
+ * Only visible terminal feeds qualify as sources. Without node edges, CT writer procedures
+ * can appear only on the outgoing side, so exclude traced hops too. The template owns transforms.
  */
-function buildFlowRoleHighlightLines(groups: FlowRoleGroups, presented: ReadonlySet<string> | null): string[] {
-  const linkable = (ids: readonly string[]): string[] => presented ? ids.filter(id => presented.has(id)) : [...ids];
+function buildFlowRoleHighlightLines(
+  origin: string,
+  edges: ReadonlyArray<{ from: string; to: string }>,
+  presented: ReadonlySet<string> | null,
+  hopNodes?: ReadonlySet<string>,
+): string[] {
+  const destinations = new Set(edges.map(edge => edge.to));
+  const visible = (id: string) => !presented || presented.has(id);
+  const sources = [...new Set(edges.map(edge => edge.from))]
+    .filter(id => id !== origin && !destinations.has(id) && !hopNodes?.has(id) && visible(id));
   return [
-    `- highlight_groups.target (the queried origin): ${linkable(groups.target).join(', ')}`,
-    `- highlight_groups.source candidates (the only nodes to color source): ${linkable(groups.source).join(', ') || '(none)'}`,
+    `- highlight_groups.target (the queried origin): ${visible(origin) ? origin : ''}`,
+    `- highlight_groups.source candidates (the only nodes to color source): ${sources.join(', ') || '(none)'}`,
   ];
 }
 
 /** Projects node-level `[from, to, kind]` edges to the flow edges the shared buckets read. */
 function asFlowEdges(edges: ReadonlyArray<[string, string, string]>): Array<{ from: string; to: string; kind: string }> {
   return edges.map(([from, to, kind]) => ({ from, to, kind }));
-}
-
-/**
- * Renders the flow-role heading plus direction lines. BB synthesis is exactly this block; CT reuses
- * the same helpers and assembles them around the column-chain rider.
- */
-function renderFlowRoleAndDirection(
-  originNodeId: string,
-  flowEdges: ReadonlyArray<{ from: string; to: string; kind?: string }>,
-  presentedNodeIds: ReadonlySet<string> | null,
-  hopNodes?: ReadonlySet<string>,
-): string {
-  const groups = computeFlowRoleGroups(originNodeId, flowEdges, hopNodes);
-  return [
-    '## Flow roles',
-    ...buildFlowRoleHighlightLines(groups, presentedNodeIds),
-    '',
-    ...buildDirectionLines(originNodeId, computeDirectionGroups(originNodeId, flowEdges)),
-  ].join('\n');
 }
 
 /**
@@ -238,7 +189,13 @@ export function buildBbSynthesisBlock(
   edges: ReadonlyArray<[string, string, string]>,
   presentedNodeIds: ReadonlySet<string> | null = null,
 ): string {
-  return renderFlowRoleAndDirection(originNodeId, asFlowEdges(edges), presentedNodeIds);
+  const flow = asFlowEdges(edges);
+  return [
+    '## Flow roles',
+    ...buildFlowRoleHighlightLines(originNodeId, flow, presentedNodeIds),
+    '',
+    ...buildDirectionLines(originNodeId, computeDirectionGroups(originNodeId, flow)),
+  ].join('\n');
 }
 
 /**
@@ -281,13 +238,12 @@ export function buildCtSynthesisBlock(
     : edges.map(e => ({ from: e.from_node, to: e.to_node }));
   const direction = computeDirectionGroups(originNodeId, directionEdges);
   lines.push(...buildDirectionLines(originNodeId, direction));
-  const groups = computeFlowRoleGroups(originNodeId, directionEdges,
-    nodeEdges.length > 0 ? undefined : new Set(edges.map(e => e.hop_node)));
   lines.push('');
   lines.push('A chain node that does not carry, persist or terminate the traced column gets one line on what it does to the rows: join, filter, predicate or set operation.');
   lines.push('');
   lines.push('## Flow roles');
-  lines.push(...buildFlowRoleHighlightLines(groups, presentedNodeIds));
+  lines.push(...buildFlowRoleHighlightLines(originNodeId, directionEdges, presentedNodeIds,
+    nodeEdges.length > 0 ? undefined : new Set(edges.map(e => e.hop_node))));
   return lines.join('\n');
 }
 

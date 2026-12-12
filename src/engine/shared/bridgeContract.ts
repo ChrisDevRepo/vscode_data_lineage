@@ -274,9 +274,9 @@ void extensionConfigSchemaMatchesInterface;
 
 /**
  * Zod schema of the serialized visual filter configuration (inclusion/exclusion parameters for
- * graph nodes), used to persist and restore view states.
+ * graph nodes), used to restore saved views and paused turns.
  */
-const SerializedFilterStateSchema = z.object({
+export const SerializedFilterStateSchema = z.object({
   schemas: z.array(z.string()),
   types: z.array(z.string()),
   searchTerm: z.string().optional(),

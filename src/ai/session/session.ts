@@ -1,3 +1,4 @@
+import { canonicalJson } from '../support/canonicalJson';
 import { currentOutputTemplates, DEFAULT_OUTPUT_DEFINITIONS } from '../prompting/outputDefinitions';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type Graph from 'graphology';
@@ -38,14 +39,6 @@ export interface PendingExplorationProposal {
   readonly ctStartEvidence?: { readonly origin: string; readonly model: DatabaseModel };
   /** The discovery-to-hop handoff memo composed for this exact revision; absent until attached. */
   readonly discoverySummary?: string;
-}
-
-/** Serializes a JSON value with keys sorted at every level, so key order cannot affect equality. */
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, val: unknown) =>
-    val !== null && typeof val === 'object' && !Array.isArray(val)
-      ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : val);
 }
 
 /** Structural equality for two fully merged, validated exploration proposals. */

@@ -25,6 +25,7 @@ Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Build: [`docs/DEVE
 
 ## Rules
 
+- Keep the lineage core independent of VS Code. Put VS Code APIs in `src/host-vscode/` and expose shared capabilities through typed interfaces. Other applications supply their own GUI, adapter and services in their own repositories.
 - Change behavior in the layer that owns the contract. `src/engine/` never imports `src/components/` or `src/hooks/`; `src/engine/shared/bridgeContract.ts` is the Zod-validated webview message contract, so update it and both ends together.
 - Validate untrusted input (workspace files, database metadata, model output, tool arguments, webview messages) at the receiving boundary with the existing schema. A boundary check accepts or rejects; it never repairs a model-supplied value.
 - Keep credentials in VS Code SecretStorage. Log through `src/utils/log.ts`, single-line, with no database identifiers or SQL at info level and above. Add no telemetry SDK, and keep external tracing off. Keep the LangSmith stub (`stubs/langsmith`, the `overrides` entry and the `assert-no-langsmith` gate step).

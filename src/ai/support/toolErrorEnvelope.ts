@@ -427,6 +427,7 @@ export const ISSUES = {
   neighbor_unaddressed: {
     ...ROUTE_FAULT,
     label: 'neither mapped in /column_flow nor named in /prune_neighbors',
+    text: (_p, f) => `Open neighbor ${JSON.stringify(f.id)} still needs a decision.`,
     correction: 'A neighbor takes one action: map a direct or indirect column to or from it in /column_flow, or prune it in /prune_neighbors.',
   },
   bad_return_target: {
@@ -1760,9 +1761,9 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   if (at && fault.accepts?.length) return exampleLine([...segments.slice(0, -1), at], fault.accepts[0], true);
   const own = free(fault.accepts) ?? free(checks.find(check => check.path === path)?.accepts);
   if (own !== undefined) return exampleLine(segments, own, true);
-  // A list field whose entries a check accepts: one accepted entry.
+  // An accepted ID can illustrate a list of strings. An object entry needs its own shape.
   const entry = checks.find(check => check.path === `${path}.0`)?.accepts?.[0];
-  if (entry !== undefined && servedType(jsonSchemaNodeAt(served, segments)) === 'array') return exampleLine(segments, [entry], true);
+  if (entry !== undefined && servedType(listBranch(jsonSchemaNodeAt(served, segments) ?? {})?.items) === 'string') return exampleLine(segments, [entry], true);
   const rule = ROWS[code]?.example;
   return rule ? exampleLine([...segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1), ...schemaPath(rule.field)], rule.value, true) : undefined;
 }

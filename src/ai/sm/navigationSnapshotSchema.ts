@@ -143,7 +143,8 @@ const CtTaskSchema = z.object({
 
 const InvestigationTaskSchema = z.discriminatedUnion('kind', [BbTaskSchema, CtTaskSchema]);
 
-const InitSnapshotSchema = z.discriminatedUnion('analysisMode', [
+/** Resolved scope and depth shared by approval proposals and engine snapshots. */
+export const InitSnapshotSchema = z.discriminatedUnion('analysisMode', [
   z.object({
     question: z.string(),
     origin: NonEmptyString,
@@ -247,6 +248,14 @@ export const NavigationSnapshotSchema = z.object({
   ctDeclaredRouteIds: z.array(NonEmptyString).optional(),
   renderDroppedNodeIds: z.array(NonEmptyString).optional(),
 }).strict();
+
+/** A resumable walk requires the continuation fields omitted from historical run records. */
+export const NavigationCheckpointSchema = NavigationSnapshotSchema.required({ identifierCaseSensitive: true }).extend({
+  status: z.enum(['awaiting_findings', 'complete']),
+  engineInternals: EngineInternalsSchema.required({
+    continuationVersion: true, depthLimits: true, progress: true, pruneBallots: true,
+  }).extend({ heldFinding: z.null(), initSnapshot: InitSnapshotSchema }),
+});
 
 /** Serialized state-machine projection: the state dump and the saved run's snapshot. */
 export type SmState = z.infer<typeof NavigationSnapshotSchema>;

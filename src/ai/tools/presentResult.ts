@@ -8,6 +8,7 @@ import {
   type PresentResultCall,
   type PresentResultRepairField,
 } from './toolSchemas';
+import { sqlFenceAt } from '../support/inputNormalization';
 import { RepairDraftStore } from '../support/repairDraftStore';
 import { jsonPointer, makeRejection, repairHint, rowIssue, type CheckFact, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
@@ -650,25 +651,6 @@ export function mergePresentResultRepairPatch(
  */
 function encodeFocusNodeId(id: string): string {
   return encodeURIComponent(id).replace(/\(/g, '%28').replace(/\)/g, '%29');
-}
-
-/**
- * The \`\`\`sql fence opening at `openIndex`, tolerant of a one-line fence and of a closing
- * marker sharing a line with the last line of code. `undefined` when no marker opens there or it
- * never closes.
- */
-function sqlFenceAt(text: string, openIndex: number): string | undefined {
-  const rest = text.slice(openIndex);
-  if (!/^```sql/i.test(rest)) return undefined;
-  const close = rest.indexOf('```', '```sql'.length);
-  // A following language opener cannot close this SQL block or turn intervening prose into SQL.
-  if (close === -1) return undefined;
-  // A marker on the opening line closes it: a language opener starts a line of its own.
-  if (!rest.slice(0, close).includes('\n')) return rest.slice(0, close + 3);
-  const suffix = rest.slice(close + 3);
-  const spacedOpener = /^[ \t]+[a-z][\w.+-]*(?:[ \t]+S\d+)?[ \t]*(?:\r?\n|$)/i.test(suffix);
-  if (/^[a-z]/i.test(suffix) || spacedOpener) return undefined;
-  return rest.slice(0, close + 3);
 }
 
 /** One fenced code block captured in a detail slot, addressable by a deterministic citation id. */
