@@ -49,9 +49,11 @@ Keys by step:
 
 Each key is used only at its own step:
 
-- `business_capture` and `technical_capture` apply to an object that has a SQL
-  body, according to whether the question is business, technical or both.
-  An object without a SQL body, such as a table, is never visited by the AI.
+- `business_capture` and `technical_capture` apply to each visited view,
+  procedure or function, according to whether the question is business,
+  technical or both. Tables and external tables are never visited as hops in
+  exploration; views, procedures and functions are visited even if their SQL
+  body is unreadable.
 - `column_trace_capture` applies only to a column trace.
 - `loading_pattern` applies only to technical or combined answers.
 - `closing` is omitted for small results.
@@ -72,8 +74,9 @@ does not change them.
 | definitions | Meanings and which details belong. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` is accepted as legacy metadata. The extension fixes each class's direction. |
 | protocol | Routing, tool choice, the JSON message, rejection and repair. Those stay in code and are not in this file. |
 
-Empty values are skipped. Keep each instruction self-contained: it should not
-refer to another template by position ("above", "below").
+If a report `instruction` or definition `text` is empty or contains only
+whitespace, the loader warns and keeps the built-in value. Make each
+instruction self-contained so it can be used without neighboring templates.
 
 ### Example
 

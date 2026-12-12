@@ -21,7 +21,8 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   storage. VS Code owns Copilot sign-in.
   Structured output goes through LangChain's `withStructuredOutput`. Named Azure, OpenAI and
   Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use
-  function calling. A generic entry can require the structured-output tool with `forcedToolChoice`.
+  function calling. A generic entry can send a forced tool choice (for structured output and
+  required tool calls) with `forcedToolChoice`.
 - AI code works on the loaded lineage model. It can read object and SQL
   definitions. It cannot connect to a database, run SQL, start an import, or
   start table statistics.
@@ -73,8 +74,8 @@ flowchart LR
   The model records findings and the extension decides which objects come
   next. Column mappings are the model's reading of the SQL, best-effort and not
   complete. What the plan shows: [`FEATURES.md`](FEATURES.md#ai-chat-panel).
-- **Memory.** Findings are kept per chat session; a bookmark saved from an AI
-  view keeps them for later questions.
+- **Memory.** Findings are kept per chat session; a bookmark saved from a
+  completed AI exploration keeps them for later questions.
 
 ## Database connection and data access
 

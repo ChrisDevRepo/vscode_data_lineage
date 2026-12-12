@@ -38,7 +38,7 @@ Queries run during an import and when table statistics are requested:
 | Table statistics, on request | `platform-info`, a row-count query, one aggregate `SELECT` on the table | The last two are built into the extension and are not in the YAML. |
 
 - `platform-info` identifies the platform. During import it is limited to 10 seconds (or `dmvQueryTimeout` if lower). If it is missing, fails or returns no row, the import continues and the platform is recorded as `Unknown database platform`.
-- Every table statistics request runs `platform-info` first, with a custom file too, under `dmvQueryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` selects the sampling clause ([profiling patterns](PROFILING_PATTERNS.md)). If the query is missing or fails, table statistics fail with an error.
+- Every table statistics request runs `platform-info` first (from the cached DMV YAML, including a custom file), under `dmvQueryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` selects the sampling clause ([profiling patterns](PROFILING_PATTERNS.md)). If the query is missing or fails, table statistics fail with an error.
 - `all-objects` lists every object in all schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it is missing or fails, those references stay unresolved and the import continues.
 - A query with `phase: 2`, or without a `phase`, runs in Phase 2 with `{{SCHEMAS}}` expanded. This includes queries the extension does not use; their results are ignored. `phase: 1` marks a query that is not schema-filtered.
 - The row-count query reads `sys.partitions`. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
@@ -111,7 +111,7 @@ ignores the wizard's schema selection (a warning is logged).
 
 ## Expected columns — the contract
 
-A query is expected to return the columns below. During import, column names are matched case-insensitively; table statistics read the `platform-info` column names exactly as listed below. Extra columns are ignored. Only `platform-info` is checked for its columns before use. For the other queries, a missing column can give empty or incomplete results, so test a custom query on a small database first.
+A query is expected to return the columns below. During import, column names are matched case-insensitively; table statistics read the `platform-info` column names exactly as listed below. Extra columns are ignored. Only `platform-info` during import is checked for its columns before use. For the other queries, a missing column can give empty or incomplete results, so test a custom query on a small database first.
 
 ### `schema-preview` — schema object counts (Phase 1)
 
@@ -199,8 +199,8 @@ Column metadata for tables, views, table-valued functions and external tables.
 ### `constraints` — table constraints (Phase 2, optional)
 
 Returns FK, UQ, and CK constraint metadata via `UNION ALL`, distinguished by
-`constraint_type`. The query is executed, but its result is not used,
-so constraints are not shown for a live database.
+`constraint_type`. Used to populate foreign keys and unique/check column
+indicators for tables and external tables.
 
 CK rows are column-level only (`parent_column_id != 0`); table-level CHECK constraints are not returned.
 
@@ -244,8 +244,9 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
 ## What must stay fixed
 
 - **`version`** — must match the shipped YAML. A missing or different version
-  triggers a warning and the built-in queries are used. After an upgrade, run **Data
-  Lineage: Create DMV Queries** and re-apply your edits to the new file.
+  triggers a warning and the built-in queries are used. After an upgrade, rename
+  or move any existing `dmvQueries.yaml` first, run **Data Lineage: Create DMV
+  Queries**, and re-apply your edits to the new file.
 - **Query names** — the import uses `schema-preview`, `nodes`, `columns` and
   `dependencies`; a file without them warns and the import can fail.
   `all-objects`, `constraints` and `platform-info` are optional for import;

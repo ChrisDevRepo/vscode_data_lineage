@@ -4,7 +4,7 @@ Bug reports are welcome. The project is MIT licensed, so you can also fork it an
 
 ## Bug reports
 
-Open an [issue](https://github.com/ChrisDevRepo/vscode_data_lineage/issues) with the output of **Data Lineage: Copy Debug Info**. It contains server, database and schema names; remove them if needed before pasting. Leave credentials, customer SQL, `.dacpac` files and database content out of it. Security issues go through [`SECURITY.md`](SECURITY.md), not a public issue.
+Open an [issue](https://github.com/ChrisDevRepo/vscode_data_lineage/issues) with the output of **Data Lineage: Copy Debug Info**. It contains server, database, schema, object and saved-connection details (no passwords); remove them if needed before pasting. Leave credentials, customer SQL, `.dacpac` files and database content out of it. Security issues go through [`SECURITY.md`](SECURITY.md), not a public issue.
 
 ## Fork, build and run
 

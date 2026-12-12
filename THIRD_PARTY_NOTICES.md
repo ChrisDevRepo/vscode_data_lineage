@@ -40,10 +40,10 @@ SOFTWARE.
 
 ## assistant-ui — MIT
 
-`src/components/chat/vendor/` is the source of the [assistant-ui](https://github.com/assistant-ui/assistant-ui)
-shadcn registry items the chat uses, fetched unchanged through the shadcn CLI (see
-`src/components/chat/vendor/SOURCE.md`); its `ui/` files are shadcn/ui components. The one file we own,
-`markdown-text.tsx`, replaces the registry's.
+`src/components/chat/vendor/` holds the [assistant-ui](https://github.com/assistant-ui/assistant-ui)
+shadcn registry items the chat uses, fetched through the shadcn CLI with local adaptations
+(`markdown-text.tsx` replaced, `follow-up-suggestions.aui.tsx` and `thread.aui.tsx` adapted; see
+`src/components/chat/vendor/SOURCE.md`); its `ui/` files are unmodified shadcn/ui components.
 
 ```
 MIT License

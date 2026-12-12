@@ -34,24 +34,25 @@ global keybindings.
 | <kbd>f</kbd> | Fit the graph to the viewport |
 | <kbd>?</kbd> | Open Help |
 | <kbd>s</kbd> | Toggle Schema View |
-| <kbd>h</kbd> | Hide schema clusters in Expanded Schema View |
+| <kbd>h</kbd> | Toggle schema clusters in Expanded Schema View |
 | <kbd>Delete</kbd> | Exclude the selected node from the view (plain graph only) |
 | <kbd>Esc</kbd> | Close active input, then exit the current mode |
 | <kbd>[</kbd> / <kbd>]</kbd> | Previous / next AI report section, while the report pane has focus |
 
 Bare-key shortcuts are ignored while typing in an input and with a Ctrl, Cmd or
 Alt modifier. <kbd>Esc</kbd> closes the active input, dropdown or help panel
-first, then exits one graph mode per press (AI preview, bookmark, analysis,
-trace).
+first, then steps back one level per press (AI preview, saved trace/analysis/AI
+bookmark, selected analysis group, analysis, trace, and expanded schemas one at
+a time).
 
 ---
 
 ## Schema View
 
-When a loaded graph has more objects than `dataLineageViz.overview.threshold` (capped at `renderLimit`), the extension starts in **Schema View**: one cluster node per schema, with object counts and type distribution. Otherwise it starts in Object View. After that, the toolbar **Schema View** toggle switches between the two views, except while a trace, analysis, bookmark or AI preview is active or when the model has no more objects than the threshold, where it is disabled; filters and exclusions do not re-check the threshold.
+When a loaded graph has more objects than `dataLineageViz.overview.threshold` (capped at `renderLimit`), the extension starts in **Schema View**: one cluster node per schema, with object counts and type distribution. Otherwise it starts in Object View. After that, the toolbar **Schema View** toggle switches between the two views, except while a trace, analysis, saved trace/analysis/AI bookmark or AI preview is active, when `overview.enabled` is off, or when the model has no more objects than the threshold, where it is disabled; filters and exclusions do not re-check the threshold.
 
 - Double-clicking a schema cluster expands that schema as object nodes. By default (`expandOnly`) the clicked schema becomes the only expanded one; set `dataLineageViz.overview.schemaDoubleClickBehavior` to `expand` to add it alongside schemas already expanded.
-- Selecting a schema cluster shows **Expand** (keeps other expanded schemas open) and **Expand Only** (collapses the others).
+- Right-clicking a schema cluster shows **Expand** (keeps other expanded schemas open) and **Expand Only** (collapses the others).
 - Quick Jump and Detail Search group results as **Visible**, **In Schema Cluster**, and **Not in Current Filter**. Selecting an object in a schema cluster expands that schema.
 - **Refresh View** resets the schema, type, external-reference, and focus schema filters, collapses expanded schemas, and re-applies the initial Object View / Schema View decision. Exclusion rules and the Hide Isolated toggle persist.
 - Settings: `dataLineageViz.overview.enabled`, `dataLineageViz.overview.threshold`, `dataLineageViz.overview.schemaDoubleClickBehavior`.
@@ -77,7 +78,7 @@ When a loaded graph has more objects than `dataLineageViz.overview.threshold` (c
 
 Save the current filter state as a named bookmark. Bookmarks keep schema, object-type, isolation, external-reference, focus, and exclusion choices; trace, analysis, and AI views can also be saved. Restore them from the toolbar dropdown. Bookmarks are saved per project.
 
-A bookmark saved from an AI view also keeps that run's findings. With that bookmark applied, the assistant can recall them instead of repeating the work. Findings on objects whose DDL changed since are flagged as stale. Older bookmarks may have no saved run. Deleting a bookmark or its project deletes its run record.
+A bookmark saved from a completed AI exploration also keeps that run's findings. With that bookmark applied, the assistant can recall them instead of repeating the work. Findings on objects whose DDL changed since are flagged as stale. Older bookmarks may have no saved run. Deleting a bookmark or its project deletes its run record.
 
 ---
 
@@ -90,7 +91,7 @@ To hide objects on every load, list the same patterns in `dataLineageViz.exclude
 ### Three ways to add a rule
 
 1. Open the exclusion dropdown (ban icon in toolbar) and type a pattern.
-2. Right-click any object node and select **Exclude from view**.
+2. Right-click any catalog object node (not a virtual external reference) and select **Exclude from view**.
 3. Select a node and press <kbd>Delete</kbd>.
 
 ### Pattern syntax
@@ -130,10 +131,10 @@ Editing applies to Trace Levels results, not to a computed shortest path.
 
 ### Trace navigator
 
-While a trace or path is shown, the navigator panel (top left) lists it as a tree of **Upstream** and **Downstream** hop levels, plus a **Connected** group for objects neither direction reaches. Its close button collapses it to a small button that reopens it. It is not shown while Detail Search or an analysis is open.
+While a trace or path is shown, the navigator panel (opened from its top-left button; its close button collapses it back) lists it as a tree of **Upstream** and **Downstream** hop levels, plus a **Connected** group for objects neither direction reaches. It is not shown while Detail Search or an analysis is open.
 
 - Click a row to light up the routes from the starting point to that node.
-- Check rows (or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+click) to show only the routes to the checked nodes. **Show all** restores the trace.
+- In a Trace Levels result, check rows (or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+click) to show only the routes to the checked nodes. **Show all** restores the trace.
 - **+** on a section loads one more level through the active filters. **−** removes that side's outermost level. **Expand all** and **Collapse all** control which levels are open in the tree.
 - <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd> in the panel finds objects.
 
@@ -145,7 +146,7 @@ Right-click a node and select **Find Path**, then type the name of a second node
 
 ## Detail search
 
-Case-insensitive search inside SQL bodies (views, procedures, functions) and column names (tables, external tables). Toolbar search icon. This is distinct from **Quick Jump** (<kbd>/</kbd>), which matches object names only, and from Command Palette **Data Lineage: Search Objects**, which opens a VS Code Quick Pick over loaded object names.
+Case-insensitive search inside SQL bodies (views, procedures, functions) and column names (tables, external tables, views, table-valued functions). Toolbar search icon. This is distinct from **Quick Jump** (<kbd>/</kbd>), which matches object names only, and from Command Palette **Data Lineage: Search Objects**, which opens a VS Code Quick Pick over loaded object names.
 
 ---
 
@@ -155,9 +156,9 @@ Right-click a node and select **Show Details** to open an info bar for it.
 
 - **In / Out** — count of connected input / output nodes (hover for the full list).
 - **Unresolved** — references the parser found that match no object in the loaded catalog.
-- **Excluded** — objects it references that your exclusion patterns removed.
+- **Excluded** — objects it references that load-time `dataLineageViz.excludePatterns` removed.
 
-**Show Table Details** (tables and external tables) and **Show DDL** (other objects) open a detail panel beside the graph. It shows column metadata (name, data type, nullability, primary key) and, for tables from a `.dacpac`, foreign keys. Views and functions that have both columns and a definition get **DDL** and **Columns** tabs.
+**Show Table Details** (tables and external tables) and **Show DDL** (other objects) open a detail panel beside the graph. It shows column metadata (name, data type, nullability, primary key, unique/check flags) and foreign keys. Views and functions that have both columns and a definition get **DDL** and **Columns** tabs.
 
 ---
 
@@ -202,13 +203,13 @@ Microsoft has deprecated chat participants, so the AI chat is the extension's ow
 - **Thinking level.** When a named Azure, OpenAI or Anthropic model offers thinking levels, use **Thinking** beside the model picker. The chat remembers your choice per model. For an Other OpenAI-compatible entry, set it in the entry's `requestBody` with the key the endpoint documents, for example `"reasoning_effort": "low"` (Chat Completions) or `"reasoning": {"effort": "low"}` (Responses). For VS Code models, thinking levels are set in **Chat: Manage Language Models**.
 - **Model picker text.** Each model in the picker ends with a bracketed note of what is known about it, for example `Sonnet (Medium · 200K input)`. The note holds the thinking level in use (for your own models: the level you picked or set) and the input capacity, the most text the model accepts in one request, which is not its total context. A value that is not known is left out, and a model with neither shows no brackets. VS Code models never show a thinking level, only the input capacity VS Code reports. A name too long for the picker is cut with an ellipsis; hover to read it in full. Models with the same display name are told apart by `[id]` after the name.
 - **Models: VS Code language models (`vscode-lm` mode).** The picker lists the user-facing chat models VS Code provides. The first request shows the provider's consent dialog, and its quota or billing applies. The chat starts on your last pick, else the first entry of the list. With no model, the chat shows a no-model message.
-- **Models: `dataLineageViz.ai.models`.** In `api-key` mode, `dataLineageViz.ai.models` holds Azure AI Foundry, OpenAI and Anthropic models (`provider`: `azure`, `openai`, `anthropic`) and OpenAI-compatible endpoints (no `provider`; Chat Completions or Responses), with keys in VS Code secret storage. VS Code language models are never `ai.models` entries; the picker lists them from VS Code. An invalid entry is named in a warning and not offered.
-- **Manage models.** In `api-key` mode with no model configured the chat shows **Add model**. With models, the picker groups them under **GitHub Copilot**, **VS Code BYOK**, **Azure AI Foundry**, **ChatGPT** (OpenAI models you signed in to with ChatGPT), **OpenAI** (OpenAI models with a key), **Anthropic** and **Other endpoints** (empty groups are left out), so models of several providers sit side by side and you switch between them in the picker; your own models share one **Manage models…** row at the end of the list, which opens the model menu; in a VS Code group **Manage in VS Code** opens VS Code's language models editor. In `api-key` mode, **Add AI Model** asks the provider, then what that provider still needs: Azure the resource endpoint, an API key and the deployment name; OpenAI a ChatGPT sign-in (an existing sign-in is reused) or key, then the model from the provider's list; Anthropic a key, then the model from the provider's list; Other the base URL, model name, key, display name, wire format and both token limits, with nothing filled in for you. Limits and thinking levels come from the provider's list or the model library, and are asked only when neither knows them. The wizard then sends one short request to test the connection before it saves the entry; a failed test saves nothing and offers **Edit**, or **Save and open settings.json** to keep the entry as it is and fix it there. In `vscode-lm` mode VS Code provides the models, so **Add AI Model** and **Update AI Model Key** only show a message and save nothing. **Edit AI Model** (endpoint where it has one, model name, display name), **Remove AI Model** (also deletes the key, and signs ChatGPT out when it was the last entry that signs in with it) and **Update AI Model Key** (for an entry that signs in: signs in again) work like the Database Connection commands.
+- **Models: `dataLineageViz.ai.models`.** In `api-key` mode, `dataLineageViz.ai.models` holds Azure AI Foundry, OpenAI and Anthropic models (`provider`: `azure`, `openai`, `anthropic`) and OpenAI-compatible endpoints (`provider` omitted or `openai-compatible`; Chat Completions or Responses), with keys in VS Code secret storage. VS Code language models are never `ai.models` entries; the picker lists them from VS Code when `dataLineageViz.ai.provider` is `vscode-lm`. An invalid entry is named in a warning and not offered.
+- **Manage models.** In `vscode-lm` mode, the picker groups VS Code's models under **GitHub Copilot** and **VS Code BYOK** (empty groups are left out), with **Manage in VS Code** to open VS Code's language models editor. In `api-key` mode with no model configured the chat shows **Add model**; with models configured, the picker groups them under **Azure AI Foundry**, **ChatGPT** (OpenAI models signed in with ChatGPT), **OpenAI** (OpenAI models with a key), **Anthropic** and **Other endpoints** (empty groups are left out), with one **Manage models…** row at the end of the list that opens the model menu. To switch between VS Code models and your own entries, change `dataLineageViz.ai.provider`. In `api-key` mode, **Add AI Model** asks the provider, then what that provider still needs (plus a display name): Azure the resource endpoint, an API key and the deployment name; OpenAI a ChatGPT sign-in (an existing sign-in is reused) or key, then the model from the provider's list; Anthropic a key, then the model from the provider's list; Other the base URL, model name, key, wire format and both token limits, with nothing filled in for you. Token limits come from the provider's list or the model library and are asked only when neither knows them; thinking levels come from the provider's list when exposed. The wizard then sends one short request to test the connection before it saves the entry; a failed test saves nothing and offers **Edit**, **Save and open settings.json** (to keep the entry as it is and fix it there) or **Cancel**. In `vscode-lm` mode VS Code provides the models, so **Add AI Model** and **Update AI Model Key** only show a message and save nothing. **Edit AI Model** (endpoint on Azure and OpenAI-compatible entries, model name, display name), **Remove AI Model** (also deletes the key, and signs ChatGPT out when it was the last entry that signs in with it) and **Update AI Model Key** (for an entry that signs in: signs in again) work like the Database Connection commands.
 - **API keys.** The key is stored in VS Code's secret storage under the entry id, by **Add AI Model** or **Update AI Model Key**. **Edit AI Model** has no key step: it keeps the saved key, and changing the base URL deletes it (run **Update AI Model Key** for the new URL). A key is never in settings, logs or the webview.
 - **Approval.** Before a hop-by-hop exploration reads any object, an approval card shows the plan, with **Show full plan (N objects)** for the full list: **Approve**, **Refine** (describe the change, then **Send change**) or **Cancel**. When the exploration replaces the analysis shown now, the card says so.
 - **Hop-by-hop switch.** A question whose discovery would pull more than `ai.discoveryNodeCap` objects or `ai.discoveryTokenBudget` tokens of DDL is not answered directly; it is offered as a hop-by-hop exploration for your approval.
 - **Follow-up buttons.** **Start deeper hop-by-hop analysis** (when an exploration is offered), **Show graph preview** (when such an answer drew none) and **Show full description** (when the answer has a longer description).
-- **Output templates.** **Data Lineage: Create AI Output Templates** scaffolds [`aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml), which controls the summary, badges and notes. See [`AI_PROMPTS.md`](AI_PROMPTS.md).
+- **Output templates.** **Data Lineage: Create AI Output Templates** scaffolds [`aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml), which controls the summary, report text, highlights and notes. See [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
 What a model reads (the SQL and metadata the tools return) is sent to the model used (a VS Code language model or the entry's endpoint), including for a local DACPAC. To turn the chat panel off, set `dataLineageViz.ai.enabled` to `false` and reload the window.
 
@@ -241,7 +242,7 @@ All keys start with `dataLineageViz.`.
 | `maxNodes` | 2000 (10–5000) | Objects, including virtual external-reference nodes, loaded. A selection over the limit is refused. See [Rendering limits](#rendering-limits). |
 | `renderLimit` | 750 (100–1500) | Nodes drawn at once. Above it, the graph shows a *Render limit reached* notice. |
 | `excludePatterns` | `[]` | Case-insensitive regular expressions, matched against `schema.name` and the full name; `%` is a wildcard. Applied when a source is opened. For filtering without a reload use the toolbar exclusion rules ([Exclusion rules](#exclusion-rules)). |
-| `externalRefs.enabled` | on | Draws `OPENROWSET` file paths and cross-database three-part names as virtual external nodes. Off creates none. External tables are unaffected. |
+| `externalRefs.enabled` | on | Draws `OPENROWSET`, `COPY INTO` and `BULK INSERT` file paths and cross-database three- and four-part names as virtual external nodes. Off creates none. External tables are unaffected. |
 | `overview.enabled` | on | Allows Schema View. Off keeps every load in Object View and disables the Schema View toggle. |
 | `overview.threshold` | 150 (10–1000) | Object count above which a new load starts in Schema View. Values above `renderLimit` count as `renderLimit`. |
 | `overview.schemaDoubleClickBehavior` | `expandOnly` | `expand` adds the double-clicked schema to the expanded schemas; `expandOnly` makes it the only expanded one. |
@@ -276,7 +277,7 @@ Database import only; see [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md).
 |---|---|---|
 | `layout.direction` | `LR` | `LR` left to right, `TB` top to bottom. |
 | `layout.edgeStyle` | `default` | `default` bezier curves, `smoothstep` rounded steps, `step` sharp steps, `straight` straight lines. |
-| `layout.edgeAnimation` | on | Animates edges while a trace runs. |
+| `layout.edgeAnimation` | on | Animates highlighted or focused route edges in an active trace or path (up to 200 edges). |
 | `layout.highlightAnimation` | off | Animates edges when a node is clicked. |
 | `layout.minimapEnabled` | on | Shows the minimap. |
 | `layout.rankSeparation` | 120 px (20–300) | Gap between dependency layers. |
@@ -287,7 +288,7 @@ Database import only; see [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md).
 | `analysis.islandMaxSize` | 500 (2–1000) | Largest connected group reported as an island; lower it to list only small isolated groups. |
 | `analysis.longestPathMinNodes` | 5 (2–50) | Objects a chain needs to appear in longest-path analysis. |
 
-The `analysis.*` settings apply to the sidebar's filtered graph, in the sidebar and in the AI's pattern detection.
+The `analysis.*` settings apply to the filtered graph in both the analysis panel and the AI's pattern detection.
 
 #### AI
 
@@ -300,4 +301,4 @@ The `analysis.*` settings apply to the sidebar's filtered graph, in the sidebar 
 | `ai.discoveryTokenBudget` | 10000 (1000–32000) | Estimated DDL tokens for one discovery request. Exceeding it or the node cap offers a deep analysis for approval. |
 | `ai.outputTemplateFile` | empty | Custom output templates YAML; empty uses the built-in templates. Scaffold with **Data Lineage: Create AI Output Templates**; keys in [`AI_PROMPTS.md`](AI_PROMPTS.md). |
 | `ai.provider` | `vscode-lm` (`vscode-lm` \| `api-key`) | Chooses where chat models come from: `vscode-lm` (VS Code language models / Copilot subscription) or `api-key` (your own models in `ai.models`, signed in or with keys in VS Code secret storage). |
-| `ai.models` | empty list | Models used when `ai.provider` is `api-key`. A named entry (`provider` `azure`, `openai` or `anthropic`) has `id`, `name`, `model` (Azure: the deployment name), `maxInputTokens`, `maxOutputTokens`, `url` (required on Azure: the resource endpoint; an optional override for other API-key entries), `auth` (`api-key` by default, with `sign-in` available for `openai`) and optionally `efforts` (the thinking levels the picker offers) and `effort` (the level used until you pick one). An OpenAI-compatible entry (no `provider`; Chat Completions or Responses) has: `id`, `name`, `url`, `model`, `apiType`, `maxInputTokens`, `maxOutputTokens` (sent as the output cap; `max_tokens`, `max_completion_tokens` or `max_output_tokens` in `requestBody` makes the entry invalid), optional `forcedToolChoice` (`true` sends a forced tool choice; absent or `false` sends `auto`), `requestBody` (extra parameters such as the thinking level, sent unchanged; `null` for `temperature` or `top_p` omits it) and `requestHeaders`. An invalid entry is named and not offered. Keys are never settings: they are stored by **Add AI Model** or **Update AI Model Key**. |
+| `ai.models` | empty list | Models used when `ai.provider` is `api-key`. A named entry (`provider` `azure`, `openai` or `anthropic`) has `id`, `name`, `model` (Azure: the deployment name), `maxInputTokens`, `maxOutputTokens`, `url` (required on Azure: the resource endpoint; an optional override for other API-key entries), `auth` (`api-key` by default, with `sign-in` available for `openai`) and optionally `efforts` (the thinking levels the picker offers) and `effort` (the level used until you pick one). An OpenAI-compatible entry (`provider` omitted or `openai-compatible`; Chat Completions or Responses) has: `id`, `name`, `url`, `model`, `apiType`, `maxInputTokens`, `maxOutputTokens` (sent as the output cap; extension-owned keys such as `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens` or `max_output_tokens` in `requestBody` make the entry invalid), optional `forcedToolChoice` (`true` sends a forced tool choice; absent or `false` sends `auto`), `requestBody` (extra parameters such as the thinking level, sent unchanged; `null` for `temperature` or `top_p` omits it) and `requestHeaders`. An invalid entry is named and not offered. Keys are never settings: they are stored by **Add AI Model** or **Update AI Model Key**. |

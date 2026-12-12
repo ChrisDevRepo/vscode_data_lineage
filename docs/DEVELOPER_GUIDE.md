@@ -78,7 +78,7 @@ Extension Development Host.
 | [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, regex SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
 | [`src/engine/graphBuilder.ts`](../src/engine/graphBuilder.ts) | Turns the database model into the directed graph the webview draws and analyses. |
 | [`src/engine/shared/`](../src/engine/shared/) | Code shared by the host, the webview and `src/ai/`: the Zod message contract (`bridgeContract.ts`), model schemas, SQL helpers. |
-| [`src/engine/db/`](../src/engine/db/) | Database sessions on the built-in `tedious` driver, sign-in and connection settings. |
+| [`src/engine/db/`](../src/engine/db/) | Database sessions on the built-in `tedious` driver and connection settings. |
 | [`src/components/`](../src/components/), [`src/hooks/`](../src/hooks/), [`src/contexts/`](../src/contexts/) | The React webview: graph canvas (React Flow), toolbar, filters, side panels. |
 | [`src/detail/`](../src/detail/) | The detail panel with the Monaco SQL viewer. |
 | [`src/ai/`](../src/ai/) | The AI agent graph, exploration state machine, tools, prompts and session memory. |
@@ -87,7 +87,7 @@ Extension Development Host.
 | [`src/index.tsx`](../src/index.tsx), [`src/index.html`](../src/index.html) | Webview entry points. |
 | [`assets/`](../assets/) | `defaultParseRules.yaml`, `dmvQueries.yaml`, `aiOutputTemplates.yaml` and the demo `.dacpac`. |
 | [`tests/`](../tests/) | `unit/`, `integration/`, `scale/`, plus `fixtures/`, `harness/`, `stubs/` and `tools/`. |
-| [`scripts/`](../scripts/) | Install and code-generation scripts. |
+| [`scripts/`](../scripts/) | Install repair, third-party notices and the isolated search worker build for single-file Node bundles. |
 
 ## How the parts fit together
 
@@ -105,7 +105,7 @@ flowchart LR
     subgraph LIVE[Live database: catalog queries]
         SRV[(Database*)] -->|Phase 1| CAT[Schema preview,<br/>platform-info]
         CAT --> SEL[Schema selection]
-        SEL --> DDL[Phase 2: object catalog, nodes,<br/>columns, constraints, dependencies]
+        SEL --> DDL[Phase 2: platform-info, object catalog,<br/>nodes, columns, constraints, dependencies]
     end
     DX --> PARSE[[Regex parser]]
     DDL --> PARSE
@@ -129,9 +129,10 @@ label.
 - **DACPAC:** [`src/engine/dacpacExtractor.ts`](../src/engine/dacpacExtractor.ts)
   reads `model.xml` from the ZIP archive, derives the platform label from its
   DSP, and keeps the lightweight catalog of all objects.
-- **Live database:** [`src/engine/dmvExtractor.ts`](../src/engine/dmvExtractor.ts)
+- **Live database:** [`src/engine/databaseImport.ts`](../src/engine/databaseImport.ts)
   runs the queries in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml)
-  through [`src/engine/connectionManager.ts`](../src/engine/connectionManager.ts).
+  through [`src/engine/connectionManager.ts`](../src/engine/connectionManager.ts)
+  and passes the results to [`src/engine/dmvExtractor.ts`](../src/engine/dmvExtractor.ts).
   Platform detection finishes before the model for the selected schemas is
   built.
 - **Connections:** [`src/engine/db/`](../src/engine/db/) and the VS Code side in
@@ -189,7 +190,7 @@ What the AI may and may not do:
 
 | File or folder | Role |
 |----------------|------|
-| [`src/ai/model/providerModelPort.ts`](../src/ai/model/providerModelPort.ts) | The model port over the LangChain chat models in `src/ai/providers/` (`ChatOpenAI` for Azure AI Foundry and OpenAI, `ChatAnthropic` for Anthropic, `ChatOpenAI` for other OpenAI-compatible endpoints, `VscodeLmChatModel`). |
+| [`src/ai/model/providerModelPort.ts`](../src/ai/model/providerModelPort.ts) | The model port over the LangChain chat models in `src/ai/providers/` (`ChatOpenAI` for Azure AI Foundry, OpenAI and other OpenAI-compatible endpoints; `ChatAnthropic` for Anthropic) and `VscodeLmChatModel` in `src/host-vscode/vscodeLmTransport.ts`. |
 | [`src/ai/agent/graph.ts`](../src/ai/agent/graph.ts) | Phases, retries and the final answer. |
 | [`src/ai/sm/smBase.ts`](../src/ai/sm/smBase.ts) | Hop-by-hop exploration: which object is read next, validation, stop conditions. |
 | [`src/ai/tools/`](../src/ai/tools/) | The tool registry and handlers. |
@@ -201,7 +202,7 @@ What the AI may and may not do:
 
 Prompts and templates: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
-The read tools' names, descriptions, Zod input schemas and handlers are defined once in `toolDefs.ts`, `toolSchemas.ts` and `toolProvider.ts`; the registry is `src/ai/tools/registry.ts` and the rejection text `src/ai/support/toolErrorEnvelope.ts`. The chat's stage policy (`toolPolicy.ts`) serves trace and path in discover and completed and the graph preview in discover. The graph preview takes the `present_result` view fields (highlight groups, sections, notes, layout) from the same schemas and builds the view with the same renderer (`orderAndAssemble`, `buildPreviewMetadata`).
+The AI tools' names, descriptions, Zod input schemas and wiring are defined once in `toolDefs.ts`, `toolSchemas.ts` and `toolProvider.ts` (read-tool logic in `tools.ts`); the registry is `src/ai/tools/registry.ts` and the rejection text `src/ai/support/toolErrorEnvelope.ts`. The chat's stage policy (`toolPolicy.ts`) serves trace and path in discover and completed, and the graph preview in discover when a visual render is requested. The graph preview takes the `present_result` view fields (highlight groups, sections, notes, layout) from the same schemas and builds the view with the same renderer (`orderAndAssemble`, `buildPreviewMetadata`).
 
 ## Test
 
@@ -222,7 +223,7 @@ No VS Code window opens.
 
 `npm run gate` runs the product, unit and harness type checks, lint, knip, the
 template-version check, the test-tooling and repository checks, core coverage,
-the runtime tests, the build, and the
+the runtime tests, the build and integration type check, and the
 package-content and LangSmith-absence checks. Run it before you push. CI runs it
 on pull requests.
 
@@ -246,7 +247,7 @@ review the resulting dependency edges against the SQL.
 
 | Command | What it does |
 |---------|--------------|
-| `npm run lint` | ESLint; checks TSDoc comment syntax. |
+| `npm run lint` | ESLint; checks TSDoc comment syntax, comment line length and layer import boundaries. |
 | `npm run package` | Builds and writes a `.vsix` file with the local `@vscode/vsce`. |
 
 Packaging uses `--no-dependencies` because every production dependency is
