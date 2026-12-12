@@ -1,5 +1,5 @@
 /** Validates compiler-declared scalar return destinations without interpreting SQL expressions. */
-import { createHash } from 'node:crypto';
+import { sha256 } from '../support/sha256';
 import { edgeApiType } from '../support/aiPresenter';
 import { normalizeColName, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { getNodeColumns } from '../support/graphUtils';
@@ -50,5 +50,5 @@ export function resolveFunctionCallerTarget(functionId: string, target: ScalarRe
 
 /** Binds persisted caller context to the exact SQL snapshot without retaining another SQL copy. */
 export function functionCallerDdlHash(ddl: string): string {
-  return createHash('sha256').update(ddl).digest('hex');
+  return sha256(ddl);
 }

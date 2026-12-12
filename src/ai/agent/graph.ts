@@ -1,4 +1,4 @@
-import { reportLifecycle } from '../observability/lineageLifecycle';
+import type { LifecycleReporter } from '../observability/lineageLifecycle';
 import { AIMessage, RemoveMessage } from '@langchain/core/messages';
 import { type BaseCheckpointSaver, END, REMOVE_ALL_MESSAGES, START, MemorySaver, StateGraph, interrupt } from '@langchain/langgraph';
 import {
@@ -200,6 +200,7 @@ const AGENT_NODES = {
 
 /** Dependencies required to build the agent graph. */
 export interface AgentGraphDeps {
+  readonly reportLifecycle?: LifecycleReporter;
   readonly hopProgress?: { binding: string; save: SaveCommittedHop };
   readonly segment?: {
     checkpointer: BaseCheckpointSaver;
@@ -416,7 +417,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (res.rejections.length || recovered || (pending && (failed || nextAttempt.stopReason))) {
       const outcome = failed ? 'failed' : nextAttempt.stopReason === 'no_progress' ? 'exhausted'
         : recovered ? 'recovered' : terminal ? 'accepted' : 'retry';
-      reportLifecycle({
+      deps.reportLifecycle?.({
         type: 'correction', phase: nextAttempt.phase, level, outcome,
         categories: res.rejections.map(rejection => classifyRejectionCode(rejection.code)),
       });
@@ -637,7 +638,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
         action = classified.action;
       } catch (error) {
         if (!(error instanceof StructuredOutputError)) throw error;
-        reportLifecycle({ type: 'classification-rejected', category: 'answer_format' });
+        deps.reportLifecycle?.({ type: 'classification-rejected', category: 'answer_format' });
         deps.logger?.debug(
           `[Gate] typed-reply classification failed, proposal stays pending — revision=${held.revision} code=${error.code} reason=${sanitizeForLog(error.reason)}`,
         );
@@ -688,7 +689,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       }));
     } catch (error) {
       if (!(error instanceof StructuredOutputError)) throw error;
-      reportLifecycle({ type: 'classification-rejected', category: 'answer_format' });
+      deps.reportLifecycle?.({ type: 'classification-rejected', category: 'answer_format' });
       ctStartBinding = turnBinding;
       // A missing classification never ends the turn: the question is read as discovery.
       deps.logger?.debug(`[Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
@@ -1055,6 +1056,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       freshSubmission: () => engine.heldFindingFocus === null,
       heldFailed: () => engine.heldFailed,
       hopColumns: () => engine.hopSubmitColumns,
+      outputDefinitions: sess.outputDefinitions,
       isPhaseComplete: () => submitted,
       onToolResult: (toolName, _input, isError) => {
         if (isError) return;
@@ -1111,7 +1113,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       deps.sink.stream(hopProgressBlock(progress.current, engine.hopProgress.total, focusLabel, summary));
     }
     const completed = state.activeHopCount + 1;
-    reportLifecycle({ type: 'hop', completed });
+    deps.reportLifecycle?.({ type: 'hop', completed });
     const { segment, hopProgress } = deps;
     let handoff = null;
     if ((hopProgress || segment) && (engine.status === 'awaiting_findings' || engine.status === 'complete')) {

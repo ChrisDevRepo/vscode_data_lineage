@@ -19,7 +19,7 @@
  * policy ledger — duplicate-read identity and input hashes — read by dispatch, never rendered to
  * the model.
  */
-import { createHash } from 'node:crypto';
+import { sha256 } from '../support/sha256';
 import { canonicalJson } from '../support/canonicalJson';
 import { z } from 'zod';
 import { AIMessage } from '@langchain/core/messages';
@@ -119,7 +119,7 @@ function serializedJson(value: unknown): string | undefined {
 function boundStructuredValue(value: unknown, maxBytes: number): unknown | OmittedStructuredValue {
   const serialized = serializedJson(value);
   if (serialized === undefined) return { omitted: true, bytes: 0 };
-  const bytes = Buffer.byteLength(serialized);
+  const bytes = new TextEncoder().encode(serialized).byteLength;
   if (bytes > maxBytes || sensitiveTraceReason(value)) return { omitted: true, bytes };
   return JSON.parse(serialized) as unknown;
 }
@@ -413,7 +413,7 @@ export function initialToolPhaseAttemptState(phase: InstructionPhase): ToolPhase
 
 /** Identity of one call: the tool plus its input with object keys in a stable order. */
 function acceptedCallKey(toolName: string, input: unknown): string {
-  return createHash('sha256').update(toolName).update('\0').update(canonicalJson(input) ?? 'undefined').digest('hex');
+  return sha256(toolName + '\0' + (canonicalJson(input) ?? 'undefined'));
 }
 
 /** Whether the reply reached a disposition that clears the rejected terminal call budget. */

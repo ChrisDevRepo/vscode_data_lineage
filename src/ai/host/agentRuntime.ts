@@ -1,5 +1,4 @@
 /** Runs one graph locally or returns a native interrupt to a trusted host for later resumption. */
-import { randomUUID } from 'node:crypto';
 import { Command, GraphRecursionError, INTERRUPT, isInterrupted } from '@langchain/langgraph';
 import {
   modelUserMessage,
@@ -82,7 +81,7 @@ const EXTERNAL_TRACING_FLAGS = [
 
 function assertExternalTracingDisabled(): void {
   const enabled = EXTERNAL_TRACING_FLAGS.filter((name) => {
-    const value = process.env[name];
+    const value = globalThis.process?.env?.[name];
     if (value === undefined) return false;
     return name === 'LANGCHAIN_TRACING' || value.toLowerCase() === 'true';
   });
@@ -231,7 +230,7 @@ export class AgentRuntime {
   }
 
   private async waitForGateDecision(gate: PendingGate): Promise<GateDecision> {
-    const gateId = randomUUID();
+    const gateId = crypto.randomUUID();
     return await new Promise<GateDecision>((resolve) => {
       const finish = (decision: GateDecision) => {
         this.pendingGates.delete(gateId);

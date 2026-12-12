@@ -7,7 +7,7 @@
  * never the HTTP body); only the verbatim system text (`system`) waits for the verbose switch. Free
  * of `vscode` imports so every model port emits the same records.
  */
-import { createHash } from 'node:crypto';
+import { sha256 } from '../support/sha256';
 import type { ProviderErrorDiagnostic } from '../support/text';
 
 /** One message part, shaped exactly as it sits on the wire. */
@@ -173,7 +173,7 @@ export type GenerationRecord = Extract<WireRecord, { readonly type: 'generation'
  * the trace-security guard never reads it as key material.
  */
 export function systemPromptHash(system: string): string {
-  return createHash('sha256').update(system, 'utf8').digest('hex');
+  return sha256(system);
 }
 
 /** Serializes trace content without throwing or truncating; unrepresentable parts get markers. */

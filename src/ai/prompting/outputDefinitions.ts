@@ -3,12 +3,8 @@
  * instruction keys stay separate. Routing, tool choice, the JSON message, rejection and repair
  * stay in code. Each key is marked `shared`, `bb` or `ct` in the file.
  *
- * Each turn reads its own immutable definitions. Shared schema nodes store only definition keys.
+ * Each turn reads its own immutable definitions. The same revision supplies prompts and schemas.
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ZodType } from 'zod';
-import type { AiOutputTemplateSet } from '../session/types';
-
 export const OUTPUT_DEFINITION_KEYS = [
   'evidence_grounding',
   'calculation_grounding',
@@ -39,41 +35,3 @@ export const DEFAULT_OUTPUT_DEFINITIONS: OutputDefinitions = Object.freeze({
     + 'Exclude unused expressions. The entry\u2019s own writes_to column is never a source, even when a predicate compares incoming rows with its existing values; state that comparison in the section fields. Every other join or filter column stays listed. Resolve parameters and computed aliases to their source columns. '
     + '[] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope.',
 });
-
-interface TemplateOwner {
-  readonly templateSet: AiOutputTemplateSet;
-}
-
-const active = new AsyncLocalStorage<{ owner: TemplateOwner; snapshot: AiOutputTemplateSet }>();
-const described = new WeakMap<object, OutputDefinitionKey>();
-
-/** Snapshot the session's templates for one turn, including asynchronous continuations. */
-export function withOutputTemplates<T>(owner: TemplateOwner, run: () => T): T {
-  return active.run({ owner, snapshot: owner.templateSet }, run);
-}
-
-/** Read the turn's revision only for its owner. A reload applies to subsequent turns. */
-export function currentOutputTemplates(owner: TemplateOwner): AiOutputTemplateSet {
-  const turn = active.getStore();
-  return turn?.owner === owner ? turn.snapshot : owner.templateSet;
-}
-
-/** The immutable key for the current turn's schema caches. */
-export function currentOutputDefinitions(): OutputDefinitions {
-  return active.getStore()?.snapshot.definitions ?? DEFAULT_OUTPUT_DEFINITIONS;
-}
-
-/** The sentence a prompt or description slot serves for `definitions.<key>`. */
-export function definitionText(key: OutputDefinitionKey): string {
-  return currentOutputDefinitions()[key];
-}
-
-/** Associates a shared Zod node with its YAML key without storing viewer text on the node. */
-export function registerDefinitionSchema(key: OutputDefinitionKey, schema: ZodType): void {
-  described.set(schema, key);
-}
-
-/** The YAML key supplying this node's description, if any. */
-export function schemaDefinitionKey(schema: object): OutputDefinitionKey | undefined {
-  return described.get(schema);
-}

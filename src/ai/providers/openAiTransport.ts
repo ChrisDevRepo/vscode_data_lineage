@@ -96,7 +96,8 @@ export function createChatOpenAi(
   const client = {
     ...options,
     configuration: {
-      timeout: NO_REQUEST_TIMEOUT, organization: null, project: null, ...configuration,
+      timeout: NO_REQUEST_TIMEOUT, organization: null, project: null,
+      dangerouslyAllowBrowser: false, ...configuration,
       ...(!background && retries === undefined ? { maxRetries: 2 } : SINGLE_SUBMISSION),
     },
     ...(retries === undefined ? { maxRetries: 0 } : submissionPolicy(retries)),

@@ -113,6 +113,10 @@ export async function createConfiguredModelPort(
     if (!binding) throw new ModelPortError('no_permission', 'Azure sign-in is unavailable.');
     return named(entry, { kind: 'azure-token', binding });
   }
+  // Browser pages and workers must never request stored API keys or subscription tokens.
+  if (typeof self !== 'undefined') {
+    throw new ModelPortError('no_permission', 'Browser inference requires a delegated Azure credential.');
+  }
   if (isNamedEntry(entry) && entry.auth === 'sign-in') {
     const { token } = sources;
     if (!token) throw new ModelPortError('no_permission', `Model entry "${entry.id}" signs in, and this host offers no sign-in.`);

@@ -8,12 +8,11 @@
  * document. No VS Code imports; unit-testable in the `ai` project.
  */
 import { z } from 'zod';
-import { currentOutputDefinitions, schemaDefinitionKey, type OutputDefinitions } from '../prompting/outputDefinitions';
 
 type JsonSchemaNode = Record<string, unknown>;
 
-/** Both keys are weak so an overlay or temporary tool schema can be collected after use. */
-type SchemaCache = WeakMap<OutputDefinitions, WeakMap<z.ZodType, JsonSchemaNode>>;
+/** The schema already carries the wording of its template revision. */
+type SchemaCache = WeakMap<z.ZodType, JsonSchemaNode>;
 const modelJsonSchemaCache: SchemaCache = new WeakMap();
 const parseJsonSchemaCache: SchemaCache = new WeakMap();
 
@@ -25,26 +24,16 @@ function dropStrictUnsupportedBounds({ jsonSchema }: { jsonSchema: JsonSchemaNod
 }
 
 function convert(schema: z.ZodType, cache: typeof modelJsonSchemaCache, override?: typeof dropStrictUnsupportedBounds): JsonSchemaNode {
-  const definitions = currentOutputDefinitions();
-  let schemas = cache.get(definitions);
-  if (!schemas) {
-    schemas = new WeakMap();
-    cache.set(definitions, schemas);
-  }
-  const cached = schemas.get(schema);
+  const cached = cache.get(schema);
   if (cached) return cached;
   const raw = z.toJSONSchema(schema, {
     io: 'input',
     unrepresentable: 'throw',
-    override(ctx) {
-      const key = schemaDefinitionKey(ctx.zodSchema);
-      if (key) ctx.jsonSchema.description = definitions[key];
-      override?.(ctx);
-    },
+    override,
   }) as JsonSchemaNode;
   const fragment = { ...raw };
   delete fragment.$schema;
-  schemas.set(schema, fragment);
+  cache.set(schema, fragment);
   return fragment;
 }
 

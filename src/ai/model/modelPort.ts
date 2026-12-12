@@ -1,3 +1,4 @@
+import type { LifecycleReporter } from '../observability/lineageLifecycle';
 import {
   AIMessage,
   HumanMessage,
@@ -316,15 +317,15 @@ export interface SingleGenerationModelPort {
    */
   readonly budget: TurnTokenBudget;
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
-  generateToolTurn(input: ToolGenerationInput): Promise<ToolGenerationResult>;
+  generateToolTurn(input: ToolGenerationInput, report?: LifecycleReporter): Promise<ToolGenerationResult>;
 }
 
 /** Full provider-neutral model boundary used by the lineage runtime. */
 export interface ModelPort extends SingleGenerationModelPort {
   /** Runs one schema-constrained generation and returns the parsed value. */
-  generateStructured<T>(input: GenerateStructuredInput<T>): Promise<T>;
+  generateStructured<T>(input: GenerateStructuredInput<T>, report?: LifecycleReporter): Promise<T>;
   /** Runs one text-only completion and returns its concatenated text. */
-  completeText(input: CompleteTextInput): Promise<string>;
+  completeText(input: CompleteTextInput, report?: LifecycleReporter): Promise<string>;
 }
 
 /** Creates the canonical cancellation result for a tool-capable generation. */

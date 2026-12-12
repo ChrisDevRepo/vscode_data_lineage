@@ -1,4 +1,4 @@
-import { reportLifecycle } from '../observability/lineageLifecycle';
+import type { LifecycleReporter } from '../observability/lineageLifecycle';
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { AIMessage, AIMessageChunk, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
@@ -236,7 +236,7 @@ export class ProviderModelPort implements ModelPort {
   }
 
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
-  public async generateToolTurn(input: ToolGenerationInput): Promise<ToolGenerationResult> {
+  public async generateToolTurn(input: ToolGenerationInput, report?: LifecycleReporter): Promise<ToolGenerationResult> {
     if (input.signal?.aborted) return cancelledToolTurnResult();
 
     const namedTool = typeof input.toolChoice === 'object'
@@ -255,6 +255,7 @@ export class ProviderModelPort implements ModelPort {
     try {
       this.modelCalls += 1;
       const { message, toolCalls: emittedCalls, finishReason, usage, fitFields } = await this.collectGeneration(
+        report,
         input.messages,
         input.system,
         toChatTools(definitions),
@@ -308,7 +309,7 @@ export class ProviderModelPort implements ModelPort {
   }
 
   /** Generates a schema-constrained result through the chat model's structured-output pipeline. */
-  public async generateStructured<T>(input: GenerateStructuredInput<T>): Promise<T> {
+  public async generateStructured<T>(input: GenerateStructuredInput<T>, report?: LifecycleReporter): Promise<T> {
     if (input.signal?.aborted) throw cancelledError();
     this.modelCalls += 1;
     const outputSchema = toModelJsonSchema(input.schema);
@@ -316,6 +317,7 @@ export class ProviderModelPort implements ModelPort {
     // tool call.
     const jsonReply = this.chat.structuredOutput?.method === 'jsonSchema';
     const { toolCalls, message } = await this.collectGeneration(
+      report,
       input.messages,
       input.system,
       [],
@@ -364,10 +366,11 @@ export class ProviderModelPort implements ModelPort {
   }
 
   /** Completes text without exposing tools. */
-  public async completeText(input: CompleteTextInput): Promise<string> {
+  public async completeText(input: CompleteTextInput, report?: LifecycleReporter): Promise<string> {
     if (input.signal?.aborted) throw cancelledError();
     this.modelCalls += 1;
     const { message, toolCalls } = await this.collectGeneration(
+      report,
       input.messages,
       input.system,
       [],
@@ -386,6 +389,7 @@ export class ProviderModelPort implements ModelPort {
   }
 
   private async collectGeneration(
+    report: LifecycleReporter | undefined,
     history: readonly BaseMessage[],
     system: string | undefined,
     tools: readonly ChatTool[],
@@ -483,7 +487,7 @@ export class ProviderModelPort implements ModelPort {
       // Only text the user reads as it arrives is streamed: `request` returns the chat's streaming
       // model for it (`streamed`), its plain one otherwise. A plain request lets the SDK's retry
       // cover a connection reset or provider 5xx; a stream that has started is never retried.
-      reportLifecycle({
+      report?.({
         type: 'dispatch', kind: structured ? 'structured' : offersTool ? 'tools' : 'text',
         strict: carriedStrict,
       });
@@ -576,12 +580,12 @@ export class ProviderModelPort implements ModelPort {
         });
       }
       if (refused) {
-        reportLifecycle({ type: 'strict-refusal' });
+        report?.({ type: 'strict-refusal' });
         this.options.logger?.debug(
           `strict-fallback lane=${this.chat.wire?.lane ?? 'n/a'} vendor=${this.identity.vendor} phase=${phase ?? 'unknown'}`
           + ` schema=${structured?.schemaId ?? 'tools'} status=400 provider_code=${providerCodeForLog(failure)}`,
         );
-        return this.collectGeneration(history, system, tools, choice, signal, onTextDelta, phase, structured, false);
+        return this.collectGeneration(report, history, system, tools, choice, signal, onTextDelta, phase, structured, false);
       }
       throw failure;
     }

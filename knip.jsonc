@@ -2,6 +2,10 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
     "src/utils/layout.worker.ts",
+    // Browser builds select these through the package browser map and a separate worker entry.
+    "src/ai/support/searchWorker.browser.ts",
+    "src/ai/support/sha256.browser.ts",
+    "src/ai/support/regexSearch.worker.browser.ts",
     ".vscode-test*.mjs",
     "tests/integration/**/*.test.ts",
     "tests/scale/layout.test.ts",

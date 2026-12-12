@@ -8,7 +8,7 @@
  * Navigation-mode prompts live in `smPrompts.ts` (Universal Markdown blocks).
  */
 
-import { definitionText } from './outputDefinitions';
+import { DEFAULT_OUTPUT_DEFINITIONS, type OutputDefinitions } from './outputDefinitions';
 import { escapeDelimitedJson, escapePromptText } from '../support/text';
 import { ADD_NODE_IDS_REVEALS } from '../tools/presentResult';
 import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
@@ -134,10 +134,11 @@ export function buildPhasePrompt(
   analysisMode: 'bb' | 'ct' = 'bb',
   filterHidesObjects = false,
   capturedSql = true,
+  definitions: OutputDefinitions = DEFAULT_OUTPUT_DEFINITIONS,
 ): string {
   if (phase === 'discover') return buildDiscoveryPrompt(filterHidesObjects);
-  if (phase === 'active') return buildActivePhasePrompt();
-  if (phase === 'synthesis') return buildSynthesisPrompt(analysisMode, capturedSql);
+  if (phase === 'active') return buildActivePhasePrompt(definitions);
+  if (phase === 'synthesis') return buildSynthesisPrompt(analysisMode, capturedSql, definitions);
   return buildFollowUpPrompt(analysisMode);
 }
 
@@ -182,12 +183,12 @@ function buildDiscoveryPrompt(filterHidesObjects: boolean): string {
  * `questions`, the CT carry) live in the `submit_findings` schema. The CT column aspect renders
  * separately (`buildSmProtocol`).
  */
-function buildActivePhasePrompt(): string {
+function buildActivePhasePrompt(definitions: OutputDefinitions): string {
   return [
     '# Active hop',
     'This hop reads one SQL object, `focus_node` in `<hop_context>`. Read its `bb_ddl`, where present. Neighbors carry no SQL; a question about a neighbor\'s logic belongs to its own hop. `<short_term_memory>` is neighbor summaries only, not evidence for this one.',
     // definitions.evidence_grounding (shared): which claims the evidence supports.
-    definitionText('evidence_grounding'),
+    definitions.evidence_grounding,
     '',
     '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
@@ -258,7 +259,9 @@ function buildPresentationDetailContract(
  * @param capturedSql - Whether `detail_slots` carries a captured SQL block. Defaults to `true`
  *   (the sentences ship) for a caller that does not know.
  */
-function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = true): string {
+function buildSynthesisPrompt(
+  analysisMode: 'bb' | 'ct', capturedSql: boolean, definitions: OutputDefinitions,
+): string {
   const isCt = analysisMode === 'ct';
   const evidence =
     'Evidence, in the last tool result: `detail_slots[]` — what each analyzed node does; `node_states[]` — each node\'s verdict and why; `synthesis_reminder` — engine facts: flow roles, edge direction, kept nodes without a detail slot and captured formulas' +
@@ -277,13 +280,13 @@ function buildSynthesisPrompt(analysisMode: 'bb' | 'ct' = 'bb', capturedSql = tr
         '- In a column trace, every Column Trace Chain node in `result.scope.node_ids` without a captured detail slot appears in a section and has a note.',
         '- The backend inserts the Column Chain from validated column-flow edges after the intro and owns column-lineage tables and inventories. Do not add a Column mapping table, exhaustive lineage list or separate trace block; '
           // definitions.column_trace_details (ct)
-          + definitionText('column_trace_details'),
+          + definitions.column_trace_details,
       ]
       : []),
     '- Id fields take only ids from `result.scope.node_ids`; name any other object in section text.',
     '- When business and technical were both captured, state each fact once, under the angle whose question it answers.',
     // definitions.calculation_grounding (shared)
-    `- ${definitionText('calculation_grounding')}`,
+    `- ${definitions.calculation_grounding}`,
     '- Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.',
     ...(capturedSql
       ? ['- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.']

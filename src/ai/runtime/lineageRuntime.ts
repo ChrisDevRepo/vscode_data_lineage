@@ -1,7 +1,6 @@
 import { canonicalJson } from '../support/canonicalJson';
-import { observeTurn, type LineageLifecycleEvent } from '../observability/lineageLifecycle';
-import { withOutputTemplates } from '../prompting/outputDefinitions';
-import { createHash } from 'node:crypto';
+import { observeTurn, type LineageLifecycleEvent, type ObservedTurn } from '../observability/lineageLifecycle';
+import { sha256 } from '../support/sha256';
 import type { Logger } from '../../utils/log';
 import type { AgentFailureDetail, PausedTurn, TurnSegment } from '../host/agentRuntime';
 import { AgentRuntime } from '../host/agentRuntime';
@@ -91,9 +90,9 @@ export class LineageRuntime {
 
   /** Executes one request with its request-selected model. */
   public async run(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
-    return observeTurn(this.deps.observer, () => {
+    return observeTurn(this.deps.observer, input, turn => {
       const session = this.deps.getSession();
-      return withOutputTemplates(session, () => this.runTurn(session, input));
+      return session.withOutputTemplates(() => this.runTurn(session, turn));
     });
   }
 
@@ -101,14 +100,14 @@ export class LineageRuntime {
   public async runSegment(input: LineageRuntimeRunInput, segment: TurnSegment): Promise<SegmentResult> {
     if (!segment.binding || !segment.threadId) throw new Error('Missing turn authority.');
     const session = this.deps.getSession();
-    const binding = fingerprint(canonicalJson([segment.binding, input.request, input.model.identity, session.filter]));
-    return observeTurn(this.deps.observer, () =>
-      withOutputTemplates(session, () => this.runTurn(session, input, { ...segment, binding })), fingerprint(segment.threadId));
+    const binding = sha256(canonicalJson([segment.binding, input.request, input.model.identity, session.filter]));
+    return observeTurn(this.deps.observer, input, turn =>
+      session.withOutputTemplates(() => this.runTurn(session, turn, { ...segment, binding })), sha256(segment.threadId));
   }
 
-  private runTurn(session: AiSession, input: LineageRuntimeRunInput): Promise<LineageRuntimeResult>;
-  private runTurn(session: AiSession, input: LineageRuntimeRunInput, segment: TurnSegment): Promise<SegmentResult>;
-  private async runTurn(session: AiSession, input: LineageRuntimeRunInput, segment?: TurnSegment): Promise<SegmentResult> {
+  private runTurn(session: AiSession, input: ObservedTurn): Promise<LineageRuntimeResult>;
+  private runTurn(session: AiSession, input: ObservedTurn, segment: TurnSegment): Promise<SegmentResult>;
+  private async runTurn(session: AiSession, input: ObservedTurn, segment?: TurnSegment): Promise<SegmentResult> {
     const requestKey = segment?.threadId ?? `${session.id}:${input.request.id}`;
 
     const beginTurn = () => {
@@ -118,7 +117,7 @@ export class LineageRuntime {
     };
     if (!segment) beginTurn();
     const startedAt = performance.now();
-    const runFingerprint = fingerprint(requestKey);
+    const runFingerprint = sha256(requestKey);
     let phase = 'turn';
     let toolSequence = 0;
     const eventObserver = input.sink.addObserver((event, sequence) => {
@@ -161,6 +160,7 @@ export class LineageRuntime {
       : undefined;
     const runtime = new AgentRuntime({
       threadId: requestKey,
+      reportLifecycle: input.reportLifecycle,
       segment: segment && { ...segment, onAccepted: beginTurn },
       hopProgress: input.saveCommittedHop && {
         binding: segment?.binding ?? runFingerprint,
@@ -185,8 +185,8 @@ export class LineageRuntime {
       type: 'turn-start',
       requestId: input.request.id,
       runFingerprint,
-      sessionFingerprint: fingerprint(session.id),
-      modelFingerprint: fingerprint(input.model.identity.id),
+      sessionFingerprint: sha256(session.id),
+      modelFingerprint: sha256(input.model.identity.id),
       ...(this.deps.traceWriter?.isVerbose() ? { prompt: input.request.prompt } : {}),
     });
 
@@ -211,7 +211,7 @@ export class LineageRuntime {
     } finally {
       eventObserver.dispose();
       completeRun();
-      this.activeRun = undefined;
+      if (this.activeRun === activeRun) this.activeRun = undefined;
     }
   }
 
@@ -241,10 +241,6 @@ export class LineageRuntime {
       .writeTurnEvent(requestId, runFingerprint, sequence, event, elapsed)
       .catch(() => {});
   }
-}
-
-function fingerprint(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function elapsedMs(startedAt: number): number {

@@ -62,7 +62,7 @@ function normalizedKey(key: string): string {
 let cachedSecrets: string[] | undefined;
 
 function configuredSecrets(): string[] {
-  cachedSecrets ??= Object.entries(process.env)
+  cachedSecrets ??= Object.entries(globalThis.process?.env ?? {})
     .filter(([key, value]) => SECRET_ENV_KEY.test(normalizedKey(key)) && typeof value === 'string' && value.length >= 8)
     .map(([, value]) => value as string);
   return cachedSecrets;

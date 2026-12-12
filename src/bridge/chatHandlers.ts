@@ -4,7 +4,6 @@
  * posts the turn's events to the view. It holds no model state beyond the selection and each
  * model's token margin; cross-turn memory is the session's own transcript.
  */
-import { randomUUID } from 'node:crypto';
 import type { ModelPickStore } from './modelPickStore';
 import { CHAT_MODEL_GROUPS, ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
@@ -341,7 +340,7 @@ export class ChatController {
         signal.removeEventListener('abort', finish);
         resolve();
       };
-      turn.recovery = { offerId: randomUUID(), modelId, resume: finish };
+      turn.recovery = { offerId: crypto.randomUUID(), modelId, resume: finish };
       signal.addEventListener('abort', finish, { once: true });
       sink.status('synthesizing', 'The connection timed out. Your analysis may still be running.');
       this.post(this.stateMsg());
@@ -409,7 +408,7 @@ export class ChatController {
     request: ChatRequest, modelId?: string, acceptedFollowup?: string, segment?: TurnSegment,
   ): Promise<SegmentResult | void> {
     const { logger, getSession } = this.deps;
-    const requestId = segment?.threadId ?? randomUUID();
+    const requestId = segment?.threadId ?? crypto.randomUUID();
     if (this.held && !this.held.ownsCatalog()) this.retireProposal();
     const session = getSession();
     const { id, model, graph } = session;
@@ -493,7 +492,7 @@ export class ChatController {
         : await this.deps.runtime.run(input);
       if (result.outcome === 'paused') {
         if (result.gate) {
-          sink.gate({ gateId: randomUUID(), gate: result.gate.gate, summary: result.gate.detail });
+          sink.gate({ gateId: crypto.randomUUID(), gate: result.gate.gate, summary: result.gate.detail });
         }
         return result;
       }

@@ -137,7 +137,7 @@ export function buildActiveInstruction(sess: AiSession, ctx: StagePromptContext,
   const stageBlock = resolveStage(sess, 'active', classification, isCtMode, { scope: 'stable' });
   const stableContext = buildStableContextBlocks(sess, engine);
   return {
-    system: assemblePhaseSystem('active', ctx, [smProtocol, stageBlock.prompt, ...stableContext.blocks], hopMode),
+    system: assemblePhaseSystem('active', { ...ctx, definitions: sess.outputDefinitions }, [smProtocol, stageBlock.prompt, ...stableContext.blocks], hopMode),
     templateKeys: stageBlock.shippedKeys,
     memorySections: stableContext.memorySections,
     classificationGatedKeys: classificationGatedKeys(stageBlock),
@@ -201,6 +201,7 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
     freshSubmission,
     isCtMode ? engine.hopSubmitColumns : undefined,
     engine.heldFailed ?? null,
+    sess.outputDefinitions,
   );
   const tasks = engine.getCurrentTasks();
   const canPrune = engine.canPruneCurrent;
@@ -265,7 +266,7 @@ export function buildSynthesisInstruction(sess: AiSession, ctx: StagePromptConte
   const analysisMode: 'bb' | 'ct' = engine?.columnAspect ? 'ct' : 'bb';
   const capturedSql = engine !== null && assignEvidenceIds(engine.getResult().detail_slots).blocks.size > 0;
   return {
-    system: assemblePhaseSystem('synthesis', { ...ctx, capturedSql }, [stage.prompt, ...stableContext.blocks], analysisMode),
+    system: assemblePhaseSystem('synthesis', { ...ctx, capturedSql, definitions: sess.outputDefinitions }, [stage.prompt, ...stableContext.blocks], analysisMode),
     templateKeys: stage.shippedKeys,
     memorySections: stableContext.memorySections,
     classificationGatedKeys: classificationGatedKeys(stage),

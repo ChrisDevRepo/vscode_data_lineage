@@ -207,7 +207,9 @@ function createAzure(
 ): NamedChatModel {
   const delegated = credential.kind === 'azure-token' ? credential.binding : undefined;
   const interactive = isFoundrySignIn(entry);
-  if (interactive && (!delegated || !isFoundryEndpoint(entry.url ?? '') || !isFoundryEndpoint(delegated.resource))) {
+  const delegatedResource = !!delegated && isFoundryEndpoint(entry.url ?? '')
+    && isFoundryEndpoint(delegated.resource);
+  if ((interactive || typeof self !== 'undefined') && !delegatedResource) {
     throw new ModelPortError('no_permission', 'Azure sign-in requires an authorized resource.');
   }
   const origin = (url: string) => interactive ? new URL(url).origin : withoutTrailingSlash(url);
@@ -225,6 +227,7 @@ function createAzure(
     configuration: {
       baseURL: `${endpoint}${AZURE_V1_PATH}`,
       fetch: azureFetch(delegated),
+      dangerouslyAllowBrowser: delegatedResource,
       ...(delegated ? { fetchOptions: { redirect: 'error' as const } } : {}),
     },
     useResponsesApi: true,
@@ -252,6 +255,7 @@ function createAnthropic(
     // client sets a request timeout: none, as the generic lane has.
     clientOptions: {
       timeout: NO_REQUEST_TIMEOUT, ...picked.clientOptions,
+      dangerouslyAllowBrowser: false,
       ...(retries === undefined ? {} : SINGLE_SUBMISSION),
     },
   });

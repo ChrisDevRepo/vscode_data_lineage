@@ -16,6 +16,7 @@ import type {
 import type { ModelMessage } from '../model/modelPort';
 import type { ToolRejection } from '../support/toolErrorEnvelope';
 import type { z } from 'zod';
+import type { OutputDefinitions } from '../prompting/outputDefinitions';
 import type { ClassificationValue } from '../session/classification';
 import type { TurnEventSink } from '../runtime/turnEventSink';
 import {
@@ -145,6 +146,7 @@ export type ConversePlanDraft = Omit<ConversePlanInput, 'phase' | 'instructionCo
   readonly heldFailed?: () => readonly string[] | null;
   /** The CT hop's tracked-column facts narrowing the served `column_flow`; read live. */
   readonly hopColumns?: () => SubmitFindingsHopColumns;
+  readonly outputDefinitions?: OutputDefinitions;
 };
 
 type TextPlanDraft = Omit<CompleteTextInput, 'phase' | 'instructionContext'> & {
@@ -264,7 +266,7 @@ function buildContext(
 /** The part of a converse draft that decides which tools a stage serves and with which schemas. */
 type ServedRegistryDraft = Pick<ConversePlanDraft,
   | 'stage' | 'registry' | 'facts' | 'toolSchemaOverrides'
-  | 'freshSubmission' | 'heldFailed' | 'hopColumns'>;
+  | 'freshSubmission' | 'heldFailed' | 'hopColumns' | 'outputDefinitions'>;
 
 /**
  * The registry a stage serves: its policy tools, each with the schema variant the stage binds (the
@@ -288,7 +290,10 @@ function servedStageRegistry(draft: ServedRegistryDraft): IToolRegistry {
     const submitMode = stage.mode === 'sm_ct' ? 'ct' : 'bb';
     liveResolvers.set(
       'lineage_submit_findings',
-      () => submitFindingsSchemaForMode(submitMode, classification, freshSubmission?.() ?? true, hopColumns?.(), heldFailed?.() ?? null),
+      () => submitFindingsSchemaForMode(
+        submitMode, classification, freshSubmission?.() ?? true, hopColumns?.(),
+        heldFailed?.() ?? null, draft.outputDefinitions,
+      ),
     );
   }
   if (stage.kind === 'synthesis') schemaOverrides.set('lineage_present_result', presentResultSchemaForPhase(stage.kind));
@@ -338,6 +343,7 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
     freshSubmission: _freshSubmission,
     heldFailed: _heldFailed,
     hopColumns: _hopColumns,
+    outputDefinitions: _outputDefinitions,
     ...input
   } = draft;
   const phase = phaseOf(stage);

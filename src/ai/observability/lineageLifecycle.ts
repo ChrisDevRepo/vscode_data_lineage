@@ -1,7 +1,5 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
 import type { InstructionPhase } from '../agent/instructionPlan';
-import type { LineageRuntimeResult, SegmentResult } from '../runtime/lineageRuntime';
+import type { LineageRuntimeResult, LineageRuntimeRunInput, SegmentResult } from '../runtime/lineageRuntime';
 import type { TurnStop } from '../support/text';
 import type { RejectionChatGroup } from '../tools/toolProvider';
 
@@ -25,36 +23,51 @@ type LifecycleFact =
 export type LineageLifecycleEvent = Readonly<LifecycleFact & { turnId: string }>;
 
 type Observer = (event: LineageLifecycleEvent) => void;
-type Turn = { turnId: string; observer?: Observer };
-const active = new AsyncLocalStorage<Turn | undefined>();
 
-/** Report a fact without propagating observer failures or awaiting delivery. */
-export function reportLifecycle(fact: LifecycleFact): void {
-  const turn = active.getStore();
-  if (!turn?.observer) return;
-  try {
-    void Promise.resolve(turn.observer({ turnId: turn.turnId, ...fact })).catch(() => {});
-  } catch {
-    // A synchronous observer has the same isolation as an asynchronous one.
-  }
-}
+/** A turn-local sink for content-free graph and model facts. */
+export type LifecycleReporter = (fact: LifecycleFact) => void;
 
-/** Scope notifications to the turn, including provider calls across gate suspension. */
-export function observeTurn<T extends SegmentResult>(observer: Observer | undefined, run: () => Promise<T>, turnId?: string): Promise<T> {
-  if (!observer) return active.run(undefined, run);
-  const turn: Turn = { turnId: turnId ?? randomUUID(), observer };
-  return active.run(turn, async () => {
-    let result: T | undefined;
+/** Model and graph dependencies scoped to one observation. */
+export type ObservedTurn = LineageRuntimeRunInput & { readonly reportLifecycle?: LifecycleReporter };
+
+/** Keep concurrent turns independent, even when they share a provider port. */
+export async function observeTurn<T extends SegmentResult>(
+  observer: Observer | undefined,
+  input: LineageRuntimeRunInput,
+  run: (turn: ObservedTurn) => Promise<T>,
+  segmentId?: string,
+): Promise<T> {
+  if (!observer) return run(input);
+  const turnId = segmentId ?? crypto.randomUUID();
+  const report: LifecycleReporter = fact => {
+    if (!observer) return;
     try {
-      result = await run();
-      return result;
-    } finally {
-      const outcome = result?.outcome ?? 'error';
-      const reason = result?.outcome === 'error' ? result.failure.turnStop.source
-        : outcome === 'ok' ? 'completed' : outcome === 'cancelled' ? 'cancelled' : 'internal';
-      // A rejected segment never acquired authority to terminate the turn.
-      if (outcome !== 'paused' && (result || !turnId)) reportLifecycle({ type: 'terminal', outcome, reason });
-      turn.observer = undefined;
+      void Promise.resolve(observer({ ...fact, turnId })).catch(() => {});
+    } catch {
+      // Synchronous and asynchronous observer failures cannot change the run.
     }
-  });
+  };
+  const { model } = input;
+  let result: T | undefined;
+  try {
+    result = await run({
+      ...input,
+      reportLifecycle: report,
+      model: {
+        id: model.id, identity: model.identity, budget: model.budget,
+        get modelCalls() { return model.modelCalls; },
+        generateToolTurn: request => model.generateToolTurn(request, report),
+        generateStructured: request => model.generateStructured(request, report),
+        completeText: request => model.completeText(request, report),
+      },
+    });
+    return result;
+  } finally {
+    const outcome = result?.outcome ?? 'error';
+    const reason = result?.outcome === 'error' ? result.failure.turnStop.source
+      : outcome === 'ok' ? 'completed' : outcome === 'cancelled' ? 'cancelled' : 'internal';
+    // A rejected segment never acquired authority to terminate the turn.
+    if (outcome !== 'paused' && (result || !segmentId)) report({ type: 'terminal', outcome, reason });
+    observer = undefined;
+  }
 }

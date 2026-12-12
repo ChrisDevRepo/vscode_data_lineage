@@ -5,7 +5,7 @@
  * lifetime: `delete-view` and `delete-project` (`src/bridge/handlers/projects.ts`) clear their
  * records; a new route that removes a saved view must clear its record too.
  */
-import { createHash } from 'node:crypto';
+import { sha256 } from '../support/sha256';
 import { z } from 'zod';
 import { NavigationSnapshotSchema } from '../sm/navigationSnapshotSchema';
 import type { SmState } from '../sm/navigationSnapshotSchema';
@@ -108,7 +108,7 @@ export function readStoredRun(
 /** Hashes an object's DDL for staleness checks: sha256 hex, or {@link UNKNOWN_DDL_HASH} if none. */
 export function hashDdl(ddl: string | undefined): string {
   return typeof ddl === 'string' && ddl.length > 0
-    ? createHash('sha256').update(ddl, 'utf8').digest('hex')
+    ? sha256(ddl)
     : UNKNOWN_DDL_HASH;
 }
 

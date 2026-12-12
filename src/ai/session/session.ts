@@ -1,5 +1,5 @@
 import { canonicalJson } from '../support/canonicalJson';
-import { currentOutputTemplates, DEFAULT_OUTPUT_DEFINITIONS } from '../prompting/outputDefinitions';
+import { DEFAULT_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type Graph from 'graphology';
 import {
@@ -290,10 +290,31 @@ export class AiSession {
   public classification?: ClassificationValue;
   /** Replace the entire resolved set on reload so labels and definitions track the same file. */
   public templateSet: AiOutputTemplateSet;
+  private turnTemplates?: { readonly snapshot: AiOutputTemplateSet };
+
+  private get currentTemplates(): AiOutputTemplateSet {
+    return this.turnTemplates?.snapshot ?? this.templateSet;
+  }
+
+  /** Pin one immutable revision across this session's active turn, including gate waits. */
+  public async withOutputTemplates<T>(run: () => Promise<T>): Promise<T> {
+    const turn = { snapshot: this.templateSet };
+    this.turnTemplates = turn;
+    try {
+      return await run();
+    } finally {
+      if (this.turnTemplates === turn) this.turnTemplates = undefined;
+    }
+  }
+
+  /** Shared wording for stage prompts and the active tool schema. */
+  public get outputDefinitions(): OutputDefinitions {
+    return this.currentTemplates.definitions;
+  }
   /** YAML-loaded instructions for report generation. */
-  public get outputTemplates(): AiOutputTemplates { return currentOutputTemplates(this).templates; }
+  public get outputTemplates(): AiOutputTemplates { return this.currentTemplates.templates; }
   /** Section labels declared by the capture recipes; synthesis serves the active angle's list. */
-  public get outputSections(): AiOutputSections { return currentOutputTemplates(this).sections; }
+  public get outputSections(): AiOutputSections { return this.currentTemplates.sections; }
 
   /** Sequential log of tool calls and results for the current exploration. */
   public hopLog: HopLogEntry[] = [];
