@@ -6,7 +6,7 @@ import { addRawSchemaEdge, collapseRawSchemaEdges, type CollapsedSchemaEdge } fr
 
 /** Sets of node IDs rendered individually or as collapsed schema clusters. */
 export interface ExpandedSchemaViewResult {
-  /** Objects rendered individually: every object whose schema is expanded. */
+  /** Objects in expanded schemas and objects with no schema to collapse. */
   individual: Set<string>;
   /** Objects collapsed into per-schema cluster nodes. */
   collapsed: Set<string>;
@@ -79,7 +79,8 @@ export function partitionBySchema(graph: Graph, expandedSchemas: ReadonlySet<str
   const collapsed = new Set<string>();
 
   for (const id of graph.nodes()) {
-    if (expandedSchemas.has(schemaOf(graph, id))) individual.add(id);
+    const schema = schemaOf(graph, id);
+    if (!schema || expandedSchemas.has(schema)) individual.add(id);
     else collapsed.add(id);
   }
 
@@ -151,7 +152,6 @@ export function projectExpandedSchemaView(
     const collapsedId = sourceIsIndividual ? target : source;
     const nearId = sourceIsIndividual ? source : target;
     const schema = schemaOf(graph, collapsedId);
-    if (!schema) return;
 
     const dir: SchemaBridgeEdge['dir'] = sourceIsIndividual ? 'down' : 'up';
     const key = `${nearId}|${schema}|${dir}`;
