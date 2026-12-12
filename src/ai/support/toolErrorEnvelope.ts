@@ -106,6 +106,8 @@ const PROCEDURE_OUTPUT_REPAIR = {
   step: 'For a write beyond scope, name the destination column and the boundary that ends the trace.',
 } as const;
 
+const EMPTY_COLUMN_FLOW = 'This hop has no eligible column output. Resend /column_flow as [].';
+
 const UNBOUND_PROCEDURE_OUTPUT = {
   reason: 'This procedure output has no write destination or qualified incoming binding.',
   ...PROCEDURE_OUTPUT_REPAIR,
@@ -499,7 +501,7 @@ export const ISSUES = {
       unbound_procedure_output: UNBOUND_PROCEDURE_OUTPUT,
       no_procedure_outputs: {
         ...UNBOUND_PROCEDURE_OUTPUT,
-        hint: 'This hop has no eligible column output. Resend /column_flow as [].',
+        hint: EMPTY_COLUMN_FLOW,
       },
       delete_target: { reason: 'A DELETE never produces direct lineage.', hint: "A DELETE's sources are the columns its condition reads, each with transforms filter or combine.", step: 'Replace each source of this entry with a column the DELETE condition reads.' },
     },
@@ -2652,7 +2654,7 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
   return grouped({
     code: routeCode(errors),
     reason: errors.map(e => (e.path ? `${faultPointers(e.path, e.relatedPaths).join(', ')}: ${e.reason}` : e.reason)).join('\n'),
-    hint: routeDirectives(errors).join(' '),
+    hint: routeDirectives(errors),
     detail: errors.map(e => ({
       id: e.id,
       ...(e.path ? { path: e.path } : {}),
@@ -2668,10 +2670,12 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
  * The verb-led correction of each fault, each once: the row-level ones, then the ones a faulted
  * field names.
  */
-function routeDirectives(errors: readonly FatalRoute[]): string[] {
+function routeDirectives(errors: readonly FatalRoute[]): string {
   const row = (e: FatalRoute) => FAULT_ROW[routeRow(e.kind)];
   const own = (e: FatalRoute) => variantPart(routeRow(e.kind), e.variant, 'hint');
-  return [...new Set([...errors.filter(e => !own(e)).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) ?? [])])];
+  const hints = new Set([...errors.filter(e => !own(e)).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) ?? [])]);
+  const hint = [...hints].join(' ');
+  return errors.some(e => e.emptyColumnFlow) && !hints.has(EMPTY_COLUMN_FLOW) ? `${hint}\n${EMPTY_COLUMN_FLOW}` : hint;
 }
 
 /** Longest object key quoted whole; a longer key is reported by length alone, never as a prefix. */

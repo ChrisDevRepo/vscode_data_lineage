@@ -624,6 +624,8 @@ export interface InvalidRoute {
      * tracked endpoint the link attaches to.
      */
     example?: { path: string; value: unknown };
+    /** Every sent output failed and no procedure output is eligible within scope. */
+    emptyColumnFlow?: true;
     /** Entries the call's `column_flow` held, for a failure at one of its entries. */
     listed?: number;
 }

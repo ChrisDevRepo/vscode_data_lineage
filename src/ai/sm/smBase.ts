@@ -599,12 +599,12 @@ export class NavigationEngine {
     let entrySides: Array<{ index: number; upstream: boolean; downstream: boolean }> | undefined;
     if (this.tracer && columnFlowEntries !== undefined) {
       const validated = this.validateFindingColumnFlow(this.tracer, focusId, columnFlowEntries);
-      // A fault of one entry carries the list's sent size: the feedback shows `[]` only when every
-      // sent entry is faulted.
+      // A source fault alone says nothing about whether the entry has an eligible output.
       const listed = Array.isArray(rawColumnFlow) ? rawColumnFlow.length : columnFlowEntries.length;
-      const unboundPaths = new Set(validated.invalidRoutes.filter(route => route.variant === 'unbound_procedure_output').map(route => route.path));
+      const refusedOutputs = new Set(validated.invalidRoutes.filter(route => route.variant === 'unbound_procedure_output'
+        || (route.kind === 'column_out_of_scope' && route.path?.endsWith('.writes_to.node'))).map(route => route.path));
       const needsEmptyList = listed > 0 && listed === columnFlowEntries.length
-        && columnFlowEntries.every(({ index }) => unboundPaths.has(`column_flow.${index}.out_col`))
+        && columnFlowEntries.every(({ index }) => refusedOutputs.has(`column_flow.${index}.out_col`) || refusedOutputs.has(`column_flow.${index}.writes_to.node`))
         && this.hasNoProcedureOutput(focusId);
       let acceptedWrites: string[] | undefined;
       invalidRoutes.push(...validated.invalidRoutes.map(route => {
@@ -613,9 +613,10 @@ export class NavigationEngine {
           acceptedWrites ??= [...(this.hopSubmitColumns.writesToNodeIds ?? [])];
           return { ...located, accepts: acceptedWrites };
         }
-        return needsEmptyList && route.variant === 'unbound_procedure_output'
+        if (!needsEmptyList || !refusedOutputs.has(route.path)) return located;
+        return route.variant === 'unbound_procedure_output'
           ? { ...located, variant: 'no_procedure_outputs' }
-          : located;
+          : { ...located, emptyColumnFlow: true as const };
       }));
       entrySides = validated.entrySides;
       for (const edge of validated.stagedEdges) edge.hop = this.hopCount;
