@@ -21,11 +21,10 @@ import { lmChatFor, loadLmCatalog, onLmModelsChanged, type LmModelInfo } from '.
 import { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { migrateFromWorkspaceState } from './migration';
 import { loadRules } from '../engine/sqlBodyParser';
-import { DEFAULT_AI_ENABLED, parseParseRulesYaml, readTurnSettings } from '../configCore';
+import { buildExtensionConfig, normalizeSetting, parseParseRulesYaml, readTurnSettings } from '../configCore';
 import { EMPTY_TEMPLATE_SET, resolveAiOutputTemplates } from '../ai/prompting/outputTemplates';
 import { resolveWorkspacePath, persistAbsolutePath } from './paths';
 import { ModelPickStore } from '../bridge/modelPickStore';
-import { buildExtensionConfig } from '../bridge/handlers/load';
 import { PROJECT_STORE_KEY } from '../bridge/handlers/projects';
 import type { HandlerPorts } from '../bridge/host';
 
@@ -105,9 +104,10 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     },
   });
 
-  const aiEnabled = vscode.workspace
-    .getConfiguration('dataLineageViz.ai')
-    .get<boolean>('enabled', DEFAULT_AI_ENABLED);
+  const readAiEnabled = () => normalizeSetting(
+    'ai.enabled', vscode.workspace.getConfiguration('dataLineageViz').get('ai.enabled'),
+  ) === true;
+  const aiEnabled = readAiEnabled();
 
   const runStoreLogger = Logger.create(outputChannel, 'AI');
   const aiToolHost = {
@@ -252,9 +252,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       clearOnceToasts(vscodeNotifier);
 
       if (e.affectsConfiguration('dataLineageViz.ai.enabled')) {
-        const nowEnabled = vscode.workspace
-          .getConfiguration('dataLineageViz.ai')
-          .get<boolean>('enabled', DEFAULT_AI_ENABLED);
+        const nowEnabled = readAiEnabled();
         const msg = `AI features ${nowEnabled ? 'enabled' : 'disabled'}. Reload the window to apply.`;
         configLogger.info(`Config changed — dataLineageViz.ai.enabled=${nowEnabled}`);
         configLogger.debug(`Config changed — notification="${msg}"`);

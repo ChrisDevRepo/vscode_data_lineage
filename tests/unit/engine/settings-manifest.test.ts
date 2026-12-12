@@ -6,7 +6,7 @@ import { readFileSync } from 'fs';
 import { describe, it, expect } from 'vitest';
 import { rootPath } from '../helpers/testUtils';
 import { DEFAULT_CONFIG } from '../../../src/engine/types';
-import { DEFAULT_AI_ENABLED } from '../../../src/configCore';
+import { settingGroups, settingsFromValues } from '../../../src/configCore';
 
 type Setting = { default?: unknown; order?: number; markdownDescription?: string };
 
@@ -42,7 +42,7 @@ const runtimeDefaults: Record<string, unknown> = {
   'dataLineageViz.parseRulesFile': '',
   'dataLineageViz.dmvQueriesFile': '',
   'dataLineageViz.database.connections': [],
-  'dataLineageViz.ai.enabled': DEFAULT_AI_ENABLED,
+  'dataLineageViz.ai.enabled': true,
   'dataLineageViz.ai.maxRounds': 50,
   'dataLineageViz.ai.maxTraceColumns': 10,
   'dataLineageViz.ai.discoveryNodeCap': 10,
@@ -71,6 +71,10 @@ describe('VS Code settings manifest consistency', () => {
   it('the AI settings run enabled, provider, then the rest, each saying when it applies', () => {
     const ai = Object.entries(manifestSettings()).filter(([key]) => key.startsWith('dataLineageViz.ai.'));
     const ordered = ai.sort(([, a], [, b]) => (a.order ?? Infinity) - (b.order ?? Infinity)).map(([key]) => key);
+    const keys = new Set(ordered.map(key => key.slice('dataLineageViz.'.length)));
+    const [group] = settingGroups(keys);
+    expect(group.settings.slice(0, 2).map(d => d.key)).toEqual(['ai.enabled', 'ai.provider']);
+    expect(settingsFromValues({}, keys).get('ai.enabled')).toBe(true);
     expect(ordered.slice(0, 2)).toEqual(['dataLineageViz.ai.enabled', 'dataLineageViz.ai.provider']);
     expect(ai.map(([, setting]) => setting.order).sort((a, b) => a! - b!)).toEqual(ai.map((_, index) => index + 1));
     for (const [key, setting] of ai) expect(setting.markdownDescription, `${key} says when it applies`).toMatch(/^Applies /);

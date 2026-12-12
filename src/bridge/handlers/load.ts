@@ -21,7 +21,7 @@ import {
   type MainPanelToExtensionMsg,
   type StoredConnectionInfo,
 } from '../../engine/shared/bridgeContract';
-import { readDeclaredNumericSetting, type SettingReader } from '../../configCore';
+import { buildExtensionConfig, readDeclaredNumericSetting } from '../../configCore';
 
 /**
  * Installs a freshly built model as the session's current one, without posting to a webview, so a
@@ -147,46 +147,6 @@ function handleParseStats(stats: ParseStats, channel: LogChannel, getSession: ()
       logger.debug(`  Unrelated: ${sp.unrelated.join(', ')}`);
     }
   }
-}
-
-/**
- * Reads display and behaviour settings from a workspace configuration into the serialisable
- * snapshot sent to the webview (same shape as {@link ExtensionConfigSchema}). Numeric settings are
- * clamped to their declared manifest range.
- *
- * @param cfg - Workspace configuration scoped to `dataLineageViz`.
- */
-export function buildExtensionConfig(cfg: SettingReader): Record<string, any> {
-  const num = (key: string) => readDeclaredNumericSetting(cfg, key);
-  return {
-    excludePatterns: cfg.get<string[]>('excludePatterns'),
-    maxNodes: num('maxNodes'),
-    layout: {
-      direction: cfg.get<string>('layout.direction'),
-      rankSeparation: num('layout.rankSeparation'),
-      nodeSeparation: num('layout.nodeSeparation'),
-      edgeAnimation: cfg.get<boolean>('layout.edgeAnimation'),
-      highlightAnimation: cfg.get<boolean>('layout.highlightAnimation'),
-      minimapEnabled: cfg.get<boolean>('layout.minimapEnabled'),
-      edgeStyle: cfg.get<string>('layout.edgeStyle'),
-    },
-    externalRefs: { enabled: cfg.get<boolean>('externalRefs.enabled') },
-    overview: {
-      enabled: cfg.get<boolean>('overview.enabled'),
-      threshold: num('overview.threshold'),
-      schemaDoubleClickBehavior: cfg.get<string>('overview.schemaDoubleClickBehavior'),
-    },
-    renderLimit: num('renderLimit'),
-    trace: {
-      defaultUpstreamLevels: num('trace.defaultUpstreamLevels'),
-      defaultDownstreamLevels: num('trace.defaultDownstreamLevels'),
-    },
-    analysis: {
-      hubMinDegree: num('analysis.hubMinDegree'),
-      islandMaxSize: num('analysis.islandMaxSize'),
-      longestPathMinNodes: num('analysis.longestPathMinNodes'),
-    },
-  };
 }
 
 type LoadMessage =

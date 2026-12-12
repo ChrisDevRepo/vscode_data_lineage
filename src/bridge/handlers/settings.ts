@@ -7,7 +7,7 @@ import {
 import { createNotices, isFirstToast } from '../../utils/notifications';
 import type { HandlerPorts, HandlerState } from '../host';
 import type { MessageHandlers } from '../dispatch';
-import { buildExtensionConfig } from './load';
+import { buildExtensionConfig } from '../../configCore';
 import { formatScreenStateSections } from '../debugDumpScreenState';
 import { summarizeModelConnectivity, formatModelConnectivity } from '../../engine/schemaAdjacency';
 import { formatRenderConnectivity } from '../../engine/renderConnectivity';

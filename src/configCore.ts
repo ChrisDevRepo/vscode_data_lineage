@@ -1,10 +1,11 @@
 /**
- * Pure config parsing for extension startup: YAML config files and the numeric bounds of
+ * Pure config parsing for extension startup: YAML config files and the manifest settings of
  * `dataLineageViz.*` settings.
  *
  * No `vscode` import: `src/host-vscode/extension.ts` is the host wrapper that performs the
  * `vscode.workspace.fs` read plus logging and notification around these functions.
  */
+import type { ExtensionConfig } from './engine/types';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
 import { AI_SECTION_KEY_BY_ANGLE, type AiOutputSections, type AiOutputTemplates, type AiSectionAngle } from './ai/session/types';
@@ -109,18 +110,39 @@ export function parseParseRulesYaml(text: string): RawParseRulesYaml {
   return RawParseRulesYamlSchema.parse(rawParsed);
 }
 
-interface NumericSettingDeclaration {
-  type?: string;
-  default?: unknown;
+interface SettingDeclaration {
+  key: string;
+  label: string;
+  type: 'integer' | 'boolean' | 'string';
+  default: number | boolean | string;
+  enum?: readonly string[];
+  enumDescriptions?: readonly string[];
+  markdownDescription: string;
   minimum?: number;
   maximum?: number;
+  order?: number;
 }
 
-const DECLARED_SETTINGS: Readonly<Record<string, NumericSettingDeclaration>> = Object.assign(
-  {},
-  ...(contributes.configuration as unknown as ReadonlyArray<{ properties: Record<string, NumericSettingDeclaration> }>)
-    .map(section => section.properties),
-);
+const groups = contributes.configuration.map(({ title, properties }) => ({
+  title,
+  settings: Object.entries(properties).flatMap(([name, declaration]): SettingDeclaration[] => {
+    const { type } = declaration;
+    if (type !== 'integer' && type !== 'boolean' && !('enum' in declaration)) return [];
+    const key = name.slice('dataLineageViz.'.length);
+    const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('.', ' › ')
+      .replace(/\b(ai|dmv|[a-z])/g, c => c.toUpperCase());
+    return [{ ...declaration, key, label } as SettingDeclaration];
+  }).sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity)),
+}));
+const declarations = new Map(groups.flatMap(group => group.settings.map(d => [d.key, d] as const)));
+
+/** Supported scalar controls in manifest order. Keys omit the dataLineageViz prefix. */
+export function settingGroups(supportedKeys: ReadonlySet<string>) {
+  return groups.map(({ title, settings }) => ({
+    title,
+    settings: settings.filter(({ key }) => supportedKeys.has(key)).map(d => structuredClone(d)),
+  })).filter(group => group.settings.length);
+}
 
 /**
  * Holds a numeric `dataLineageViz.*` setting to its manifest declaration: rounded for `integer`,
@@ -132,23 +154,16 @@ const DECLARED_SETTINGS: Readonly<Record<string, NumericSettingDeclaration>> = O
  */
 export function clampDeclaredNumericSetting(key: string, value: number | undefined): number | undefined {
   if (value === undefined || !Number.isFinite(value)) return value;
-  const declaration = DECLARED_SETTINGS[`dataLineageViz.${key}`];
+  const declaration = declarations.get(key);
   if (!declaration) return value;
   const { minimum = -Infinity, maximum = Infinity } = declaration;
   const whole = declaration.type === 'integer' ? Math.round(value) : value;
   return Math.min(maximum, Math.max(minimum, whole));
 }
 
-/**
- * Fallback for `dataLineageViz.ai.enabled` when absent. Mirrors the manifest default (pinned by the
- * settings-manifest test) and lives here, not in `src/ai/**`, so reading the kill switch pulls no
- * AI module onto the activation path.
- */
-export const DEFAULT_AI_ENABLED = true;
-
 /** The manifest `default` of a numeric `dataLineageViz.*` setting; throws for an undeclared key. */
 export function declaredNumericDefault(key: string): number {
-  const value = DECLARED_SETTINGS[`dataLineageViz.${key}`]?.default;
+  const value = declarations.get(key)?.default;
   if (typeof value !== 'number') throw new Error(`dataLineageViz.${key} declares no numeric default.`);
   return value;
 }
@@ -175,9 +190,12 @@ export function readDeclaredNumericSetting(
   key: string,
   fallback: number = declaredNumericDefault(key),
 ): number {
-  const value = cfg.get<unknown>(key);
-  const clamped = typeof value === 'number' ? clampDeclaredNumericSetting(key, value) : undefined;
-  return clamped !== undefined && Number.isFinite(clamped) ? clamped : fallback;
+  return numericValue(key, cfg.get(key)) ?? fallback;
+}
+
+function numericValue(key: string, value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? clampDeclaredNumericSetting(key, value) : undefined;
 }
 
 /** The `dataLineageViz.ai.*` numeric settings sizing one AI turn, each held to its declaration. */
@@ -204,5 +222,66 @@ export function readTurnSettings(cfg: SettingReader): TurnSettings {
     discoveryTokenBudget: readDeclaredNumericSetting(cfg, 'ai.discoveryTokenBudget'),
     maxRounds: readDeclaredNumericSetting(cfg, 'ai.maxRounds'),
     maxTraceColumns: readDeclaredNumericSetting(cfg, 'ai.maxTraceColumns'),
+  };
+}
+
+/** Normalize a scalar control to its manifest range or default. Unknown keys yield undefined. */
+export function normalizeSetting(key: string, value: unknown) {
+  const declaration = declarations.get(key);
+  if (!declaration) return undefined;
+  if (declaration.type === 'integer') return numericValue(key, value) ?? declaration.default;
+  if (declaration.type === 'boolean') return typeof value === 'boolean' ? value : declaration.default;
+  return typeof value === 'string' && declaration.enum?.includes(value) ? value : declaration.default;
+}
+
+/** Read only the scalar controls supported by this host. */
+export function settingsFromValues(
+  values: Readonly<Record<string, unknown>>,
+  supportedKeys: ReadonlySet<string>,
+): SettingReader {
+  return {
+    get<T>(key: string, fallback?: T) {
+      const value = supportedKeys.has(key)
+        ? normalizeSetting(key, Object.hasOwn(values, key) ? values[key] : undefined)
+        : undefined;
+      return (value ?? fallback) as T;
+    },
+  };
+}
+
+/** Serializable display and graph configuration shared by hosts and the webview. */
+export function buildExtensionConfig(
+  cfg: SettingReader,
+): Omit<ExtensionConfig, 'tableStatistics' | 'dmvQueryTimeout'> {
+  const read = <T>(key: string) => normalizeSetting(key, cfg.get(key)) as T;
+  const patterns = z.array(z.string()).safeParse(cfg.get('excludePatterns'));
+  return {
+    excludePatterns: patterns.success ? patterns.data : [],
+    maxNodes: read('maxNodes'),
+    layout: {
+      direction: read('layout.direction'),
+      rankSeparation: read('layout.rankSeparation'),
+      nodeSeparation: read('layout.nodeSeparation'),
+      edgeAnimation: read('layout.edgeAnimation'),
+      highlightAnimation: read('layout.highlightAnimation'),
+      minimapEnabled: read('layout.minimapEnabled'),
+      edgeStyle: read('layout.edgeStyle'),
+    },
+    externalRefs: { enabled: read('externalRefs.enabled') },
+    overview: {
+      enabled: read('overview.enabled'),
+      threshold: read('overview.threshold'),
+      schemaDoubleClickBehavior: read('overview.schemaDoubleClickBehavior'),
+    },
+    renderLimit: read('renderLimit'),
+    trace: {
+      defaultUpstreamLevels: read('trace.defaultUpstreamLevels'),
+      defaultDownstreamLevels: read('trace.defaultDownstreamLevels'),
+    },
+    analysis: {
+      hubMinDegree: read('analysis.hubMinDegree'),
+      islandMaxSize: read('analysis.islandMaxSize'),
+      longestPathMinNodes: read('analysis.longestPathMinNodes'),
+    },
   };
 }
