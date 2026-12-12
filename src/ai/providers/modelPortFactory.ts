@@ -7,7 +7,7 @@
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderChat, type ProviderModelPortOptions } from '../model/providerModelPort';
 import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
-import { createNamedModelPort, type Credential } from './namedProviders';
+import { createNamedModelPort, type AzureCredential, type Credential } from './namedProviders';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 
@@ -19,7 +19,9 @@ export interface ModelPortSources {
   readonly readOnlyCatalog?: boolean;
   /** The raw `dataLineageViz.ai.models` value. */
   readonly models: unknown;
-  readonly secrets: { get(key: string): PromiseLike<string | undefined> };
+  /** When set, only the authorized Azure deployment can run. Stored keys are never read. */
+  readonly azureCredential?: AzureCredential;
+  readonly secrets?: { get(key: string): PromiseLike<string | undefined> };
   /**
    * The sign-in token of an entry with `auth: sign-in`, renewed as the host sees fit; asked for on
    * every request.
@@ -50,10 +52,10 @@ export async function createConfiguredModelPort(
   sources: ModelPortSources,
   options: ProviderModelPortOptions & { readonly entryId: string },
 ): Promise<ProviderModelPort> {
-  const mode = sources.provider;
+  const { provider: mode, azureCredential } = sources;
   const missingModel = sources.readOnlyCatalog ? NO_AVAILABLE_MODELS : NO_MODEL_MESSAGE;
   const { entryId, ...portOptions } = options;
-  if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
+  if (!azureCredential && entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (mode === 'api-key') throw new ModelPortError('invalid_request', missingModel);
     const chat = sources.lmChat?.(entryId);
     if (!chat) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entryId}".`);
@@ -67,13 +69,17 @@ export async function createConfiguredModelPort(
       ? `Model entry "${named.name}" is invalid in ai.models.`
       : missingModel);
   }
+  if (azureCredential) {
+    if (entry.provider !== 'azure') throw new ModelPortError('no_permission', 'An Azure deployment is required.');
+    return createNamedModelPort(entry, { kind: 'azure-token', binding: azureCredential }, sources.effort?.(entry.id), portOptions);
+  }
   if (isNamedEntry(entry) && entry.auth === 'sign-in') {
     const { token } = sources;
     if (!token) throw new ModelPortError('no_permission', `Model entry "${entry.id}" signs in, and this host offers no sign-in.`);
     const credential: Credential = { kind: 'token', getToken: () => token(entry) };
     return createNamedModelPort(entry, credential, sources.effort?.(entry.id), portOptions);
   }
-  const apiKey = (await sources.secrets.get(apiKeySecretName(entry.id)))?.trim();
+  const apiKey = (await sources.secrets?.get(apiKeySecretName(entry.id)))?.trim();
   if (!apiKey) {
     throw new ModelPortError(
       'no_permission',

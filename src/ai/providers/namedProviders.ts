@@ -36,13 +36,22 @@ import {
   checkFinish, checkResponsesStream, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState,
 } from './openAiTransport';
 
+/** An independently authorized Azure resource origin and deployment for this viewer. */
+export interface AzureCredential {
+  readonly resource: string;
+  readonly deployment: string;
+  /** Resolve a current inference token on each request. Reject if access has ended. */
+  readonly getToken: () => Promise<string>;
+}
+
 /**
  * What an entry authenticates with: a key, or a token the host obtains and renews (asked per
  * request).
  */
 export type Credential =
   | { readonly kind: 'api-key'; readonly apiKey: string }
-  | { readonly kind: 'token'; readonly getToken: () => Promise<string> };
+  | { readonly kind: 'token'; readonly getToken: () => Promise<string> }
+  | { readonly kind: 'azure-token'; readonly binding: AzureCredential };
 
 /** One model a provider's listing offers. */
 export interface ListedModel {
@@ -165,7 +174,7 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
   return createChatOpenAi({
     model: entry.model,
     // A function is asked for the token on every request: it rotates.
-    apiKey: credential.kind === 'token' ? credential.getToken : credential.apiKey,
+    apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, 'OpenAI'),
     configuration: { baseURL: withoutTrailingSlash(entry.url ?? OPENAI_BASE_URL) },
     useResponsesApi: true,
     // ChatGPT plan usage requires `store: false` (the client's zero-data-retention mode) and takes
@@ -178,10 +187,26 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
 }
 
 function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatOpenAI {
+  const endpoint = withoutTrailingSlash(entry.url ?? '');
+  const delegated = credential.kind === 'azure-token' ? credential.binding : undefined;
+  if (delegated && (!endpoint.startsWith('https://') || new URL(endpoint).origin !== endpoint
+    || endpoint !== withoutTrailingSlash(delegated.resource) || entry.model !== delegated.deployment)) {
+    throw new ModelPortError('no_permission', 'Azure deployment is not authorized.');
+  }
   return createChatOpenAi({
     model: entry.model,
-    apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`),
-    configuration: { baseURL: `${withoutTrailingSlash(entry.url ?? '')}${AZURE_V1_PATH}` },
+    apiKey: delegated ? async () => {
+      // The SDK copies callback errors into provider diagnostics.
+      try {
+        const token = await delegated.getToken();
+        if (typeof token === 'string' && /^[!-~]+$/.test(token)) return token;
+      } catch { /* Do not forward identity provider details. */ }
+      throw new ModelPortError('no_permission', 'Azure credential unavailable.');
+    } : apiKeyOf(credential, `Model entry "${entry.id}"`),
+    configuration: {
+      baseURL: `${endpoint}${AZURE_V1_PATH}`,
+      ...(delegated ? { fetchOptions: { redirect: 'error' as const } } : {}),
+    },
     useResponsesApi: true,
     maxTokens: entry.maxOutputTokens,
     streaming,
@@ -271,7 +296,7 @@ const ChatgptModelListSchema = z.object({
  */
 async function listOpenAi(credential: Credential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
   const client = new OpenAI({
-    apiKey: credential.kind === 'token' ? credential.getToken : credential.apiKey,
+    apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, 'OpenAI'),
     baseURL: withoutTrailingSlash(url ?? OPENAI_BASE_URL),
     organization: null,
     project: null,
@@ -343,6 +368,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
   }
   const provider = NAMED_PROVIDERS[entry.provider];
   const chatgpt = isChatGptSignIn(entry);
+  const auth = credential.kind === 'azure-token' ? credential.kind : entry.auth ?? 'api-key';
   // Streamed only for text the user reads as it arrives (and a structured call where the provider
   // says so); the rest are plain requests. A ChatGPT sign-in requires a stream, so it streams
   // every call.
@@ -352,7 +378,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
   const { strict: _strict, ...lenientOptions } = provider.callOptions;
   return {
     id: `provider:${entry.id}`,
-    identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${entry.auth ?? 'api-key'}` },
+    identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${auth}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
     request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced, strict }) => ({
