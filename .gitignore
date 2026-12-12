@@ -67,6 +67,7 @@ scripts/*
 !scripts/repair-langsmith-stub.mjs
 # Regenerates THIRD_PARTY_NOTICES.md from the bundled package set.
 !scripts/generate-third-party-notices.mjs
+!scripts/build-search-worker.mjs
 
 # Code-audit workspace (tool output, inventories, classification artifacts)
 .audit/

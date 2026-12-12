@@ -22,13 +22,16 @@ const SEARCH_WORKER_STARTUP_TIMEOUT_MS = 5000;
  * worker asset is adjacent in extension bundles and in the compiled harness. The execution watchdog
  * starts when the worker is online, excluding startup from matching time; a separate startup
  * watchdog rejects with reason `worker` if it never comes online.
+ *
+ * @param workerUrl - Trusted build output from `scripts/build-search-worker.mjs` for single-file
+ *   modules. Never accept a worker URL from a request, workspace or model.
  */
-export function executeIsolatedRegexSearch(job: RegexSearchJob, signal?: AbortSignal): Promise<RegexSearchReply> {
+export function executeIsolatedRegexSearch(job: RegexSearchJob, signal?: AbortSignal, workerUrl?: URL): Promise<RegexSearchReply> {
   if (signal?.aborted) return Promise.reject(new RegexSearchExecutionError('cancelled', 'Search cancelled.'));
   return new Promise((resolve, reject) => {
     let worker: Worker;
     try {
-      worker = new Worker(join(__dirname, 'regexSearch.worker.js'), { workerData: job });
+      worker = new Worker(workerUrl ?? join(__dirname, 'regexSearch.worker.js'), { workerData: job, env: {} });
     } catch (error: unknown) {
       reject(new RegexSearchExecutionError('worker', error instanceof Error ? error.message : 'Search worker could not start.'));
       return;
@@ -53,7 +56,14 @@ export function executeIsolatedRegexSearch(job: RegexSearchJob, signal?: AbortSi
       if (settled) return;
       timer = setTimeout(() => finish(new RegexSearchExecutionError('deadline', 'Regular expression search exceeded its execution deadline.')), SEARCH_EXECUTION_DEADLINE_MS);
     });
-    worker.once('message', (reply: RegexSearchReply) => finish(undefined, reply));
+    worker.once('message', (reply: RegexSearchReply) => {
+      if (reply?.ok === false || (reply?.ok === true && Array.isArray(reply.scan?.matches)
+        && reply.scan.matches.length === reply.scan.total && Array.isArray(reply.scan.oversized))) {
+        finish(undefined, reply);
+      } else {
+        finish(new RegexSearchExecutionError('worker', 'Incomplete search worker result.'));
+      }
+    });
     worker.once('error', error => finish(new RegexSearchExecutionError('worker', error.message)));
     worker.once('exit', code => finish(new RegexSearchExecutionError('worker', `Search worker exited before producing a result (code ${code}).`)));
   });

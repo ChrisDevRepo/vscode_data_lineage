@@ -844,6 +844,7 @@ export async function searchDdl(
   store?: import('../../engine/columnStore').ColumnStore,
   onDebug?: (msg: string) => void,
   signal?: AbortSignal,
+  workerUrl?: URL,
 ): Promise<object> {
   if (query.length > REGEX_MAX_LENGTH) {
     return invalidQuery('too_long');
@@ -862,7 +863,7 @@ export async function searchDdl(
   try {
     const reply = await executeIsolatedRegexSearch({
       pattern: query, nodes: searchableNodes, types: [...SCRIPT_TYPES],
-    }, signal);
+    }, signal, workerUrl);
     if (!reply.ok) throw new Error('Search worker did not return a DDL result.');
     const nodesById = new Map(searchableNodes.map(node => [node.id, node]));
     scanned = {

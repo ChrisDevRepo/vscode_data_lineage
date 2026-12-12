@@ -7,6 +7,7 @@
     "tests/scale/layout.test.ts",
     "tests/scale/vitest.config.ts",
     "scripts/generate-third-party-notices.mjs",
+    "scripts/build-search-worker.mjs",
     "tests/tools/load-test-env.test.mjs",
     "src/index.css",
     // gate.mjs runs these as child-process args (node <file>), which knip cannot trace.
