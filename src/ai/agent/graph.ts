@@ -199,7 +199,13 @@ const AGENT_NODES = {
 
 /** Dependencies required to build the agent graph. */
 export interface AgentGraphDeps {
-  readonly segment?: { checkpointer: BaseCheckpointSaver; binding: string; shouldPause?: (committedHops: number) => boolean };
+  readonly segment?: {
+    checkpointer: BaseCheckpointSaver;
+    binding: string;
+    shouldPause?: (committedHops: number) => boolean;
+    /** Reserve a fresh invocation for synthesis even when the interval has not elapsed. */
+    pauseBeforeSynthesis?: boolean;
+  };
   /** Session accessor — same singleton the toolProvider reads. */
   readonly getSession: () => AiSession;
   /** Provider-neutral model port for structured output, streaming, and tool calls. */
@@ -953,11 +959,6 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     return { outcome: 'ok', phase: 'done' };
   };
 
-  const advanceToSynthesis = (sess: AiSession, engine: NavigationEngine): AgentStateUpdate => {
-    if (!sess.resultGraph) sess.storeSmResult(engine.getResult());
-    return deps.segment ? { phase: 'synthesis', handoff: null } : { phase: 'synthesis' };
-  };
-
   const activeCoordinatorNode = (state: AgentStateType): AgentStateUpdate => {
     const sess = deps.getSession();
     const engine = sess.stateMachine as NavigationEngine | null;
@@ -967,16 +968,16 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     if (state.activeHopCount === 0) deps.sink.status('thinking', 'Analysing hop-by-hop...');
     sess.setHopCount(engine.currentHop);
 
-    if (engine.status === 'complete') {
-      return advanceToSynthesis(sess, engine);
-    }
-    // A refused dispatch sets the engine's error status, so one check covers both.
-    const hop = engine.status !== 'error' && !engine.currentFocus ? engine.getHopContext() : null;
+    // A table-only scope can finish on the first dispatch, without a finding.
+    if (engine.status !== 'complete' && engine.status !== 'error' && !engine.currentFocus) engine.getHopContext();
     if (engine.status === 'error') {
       return failActiveIncomplete(state, engine, 'engine_error', { source: 'internal', code: 'engine_error', phase: 'active', detail: engine.errorReason ?? 'Exploration engine entered an error state.' });
     }
-    if (hop?.done) {
-      return advanceToSynthesis(sess, engine);
+    if (engine.status === 'complete') {
+      // A timed pause on the last finding already gave synthesis a fresh invocation.
+      const handoff = deps.segment?.pauseBeforeSynthesis && !state.handoff
+        ? sess.turnCheckpoint(deps.segment.binding) : null;
+      return deps.segment ? { phase: 'synthesis', handoff } : { phase: 'synthesis' };
     }
 
     return { phase: 'active_worker', handoff: null };
@@ -1149,6 +1150,10 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     const sess = deps.getSession();
     const engine = sess.stateMachine as NavigationEngine | null;
     if (!engine) return fail('Synthesis requires a completed exploration engine.');
+    if (state.handoff?.kind === 'hop') {
+      interrupt({ completed: state.activeHopCount });
+      sess.setHopCount(engine.currentHop);
+    }
     let classification: ClassificationValue;
     try {
       classification = sess.requireLockedClassification();
@@ -1159,6 +1164,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     }
     deps.sink.status('synthesizing', 'Synthesising...');
     const result = engine.getResult();
+    if (!sess.resultGraph) sess.storeSmResult(result);
     const envelope = buildSmCompletionEnvelope(
       result,
       sess.memory.getUserQuestion(),
@@ -1194,7 +1200,7 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
     } else if (!sess.presentResultCalledThisTurn) {
       const { result: res, nextAttempt } = attempt;
       if (res.stop === 'continue') {
-        return { toolAttempt: nextAttempt, phase: 'synthesis' };
+        return { toolAttempt: nextAttempt, phase: 'synthesis', handoff: null };
       }
       // The error line is the chat host's.
       deps.logger?.debug(

@@ -213,7 +213,7 @@ const EngineInternalsSchema = z.object({
   continuationVersion: z.literal(1).optional(),
   progress: z.object({
     planHopsPruned: NonNegativeInt,
-    hopStart: z.object({ pruned: NonNegativeInt, total: NonNegativeInt }).strict(),
+    hopStart: z.object({ pruned: NonNegativeInt, total: NonNegativeInt }).strict().nullable(),
     lastHopDelta: z.object({ pruned: NonNegativeInt, added: NonNegativeInt }).strict(),
   }).strict().optional(),
   pruneBallots: z.array(z.object({ nodeId: NonEmptyString,
