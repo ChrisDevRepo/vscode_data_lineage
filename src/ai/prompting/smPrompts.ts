@@ -96,7 +96,7 @@ function buildSynthesisReminder(question: string): string {
 function computeDirectionGroups(
   originNodeId: string,
   edges: ReadonlyArray<{ from: string; to: string; kind?: string }>,
-): { upstream: string[]; downstream: string[]; sideBranch: string[]; deleteOnly: string[] } {
+): { upstream: string[]; downstream: string[]; sideBranch: string[]; deleteOnly: string[]; sources: string[] } {
   const forward = new Map<string, string[]>();
   const backward = new Map<string, string[]>();
   const reached = new Set<string>([originNodeId]);
@@ -127,7 +127,8 @@ function computeDirectionGroups(
   const deleteOnly = new Set([...deleteWriters].filter(n => n !== originNodeId && !onFlow.has(n)));
   const sideBranch = [...reached]
     .filter(n => n !== originNodeId && !upstream.has(n) && !downstream.has(n) && !deleteOnly.has(n));
-  return { upstream: [...upstream].sort(), downstream: [...downstream].sort(), sideBranch: sideBranch.sort(), deleteOnly: [...deleteOnly].sort() };
+  const sources = [...forward.keys()].filter(id => id !== originNodeId && !backward.has(id));
+  return { upstream: [...upstream].sort(), downstream: [...downstream].sort(), sideBranch: sideBranch.sort(), deleteOnly: [...deleteOnly].sort(), sources };
 }
 
 /**
@@ -156,14 +157,12 @@ function buildDirectionLines(
  */
 function buildFlowRoleHighlightLines(
   origin: string,
-  edges: ReadonlyArray<{ from: string; to: string }>,
+  candidates: readonly string[],
   presented: ReadonlySet<string> | null,
   hopNodes?: ReadonlySet<string>,
 ): string[] {
-  const destinations = new Set(edges.map(edge => edge.to));
   const visible = (id: string) => !presented || presented.has(id);
-  const sources = [...new Set(edges.map(edge => edge.from))]
-    .filter(id => id !== origin && !destinations.has(id) && !hopNodes?.has(id) && visible(id));
+  const sources = candidates.filter(id => !hopNodes?.has(id) && visible(id));
   return [
     `- highlight_groups.target (the queried origin): ${visible(origin) ? origin : ''}`,
     `- highlight_groups.source candidates (the only nodes to color source): ${sources.join(', ') || '(none)'}`,
@@ -189,12 +188,12 @@ export function buildBbSynthesisBlock(
   edges: ReadonlyArray<[string, string, string]>,
   presentedNodeIds: ReadonlySet<string> | null = null,
 ): string {
-  const flow = asFlowEdges(edges);
+  const direction = computeDirectionGroups(originNodeId, asFlowEdges(edges));
   return [
     '## Flow roles',
-    ...buildFlowRoleHighlightLines(originNodeId, flow, presentedNodeIds),
+    ...buildFlowRoleHighlightLines(originNodeId, direction.sources, presentedNodeIds),
     '',
-    ...buildDirectionLines(originNodeId, computeDirectionGroups(originNodeId, flow)),
+    ...buildDirectionLines(originNodeId, direction),
   ].join('\n');
 }
 
@@ -242,7 +241,7 @@ export function buildCtSynthesisBlock(
   lines.push('A chain node that does not carry, persist or terminate the traced column gets one line on what it does to the rows: join, filter, predicate or set operation.');
   lines.push('');
   lines.push('## Flow roles');
-  lines.push(...buildFlowRoleHighlightLines(originNodeId, directionEdges, presentedNodeIds,
+  lines.push(...buildFlowRoleHighlightLines(originNodeId, direction.sources, presentedNodeIds,
     nodeEdges.length > 0 ? undefined : new Set(edges.map(e => e.hop_node))));
   return lines.join('\n');
 }
