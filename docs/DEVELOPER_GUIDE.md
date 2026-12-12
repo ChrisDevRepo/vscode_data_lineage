@@ -199,10 +199,26 @@ What the AI may and may not do:
 | [`src/bridge/chatHandlers.ts`](../src/bridge/chatHandlers.ts), [`src/engine/shared/chatContract.ts`](../src/engine/shared/chatContract.ts) | Chat panel host (model selection, turns, approval, follow-ups) and its Zod message contract. |
 | [`src/components/chat/`](../src/components/chat/) | Chat panel webview (assistant-ui), docked by `src/components/ChatDock.tsx`. |
 | [`src/ai/runtime/lineageRuntime.ts`](../src/ai/runtime/lineageRuntime.ts) | Runs one chat turn on the agent graph and emits its events. |
+| [`src/ai/runtime/turnCheckpoint.ts`](../src/ai/runtime/turnCheckpoint.ts) | Optional transfer of a paused turn between workers using LangGraph’s default `MemorySaver`. |
 
 Prompts and templates: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
 The AI tools' names, descriptions, Zod input schemas and wiring are defined once in `toolDefs.ts`, `toolSchemas.ts` and `toolProvider.ts` (read-tool logic in `tools.ts`); the registry is `src/ai/tools/registry.ts` and the rejection text `src/ai/support/toolErrorEnvelope.ts`. The chat's stage policy (`toolPolicy.ts`) serves trace and path in discover and completed, and the graph preview in discover when a visual render is requested. The graph preview takes the `present_result` view fields (highlight groups, sections, notes, layout) from the same schemas and builds the view with the same renderer (`orderAndAssemble`, `buildPreviewMetadata`).
+
+### Transferring a paused turn
+
+VS Code runs turns in process. For a segmented turn, call
+`await exportPausedCheckpoint(saver, threadId, checkpointId)` only after
+`runSegment` returns `paused`. The bytes contain messages and tool data.
+Keep them private and bind them to the authorized session and revision.
+
+Authenticate the bytes **before** calling
+`await importPausedCheckpoint(bytes, threadId)` with the expected thread ID.
+The native serializer restores message classes. Pass the returned
+`checkpointer` and `resume: { checkpointId, claim }` to the next segment.
+Include a decision only for a pending approval. Each import creates an
+independent saver, so the caller must atomically claim the revision once
+and reject cancelled or stale turns.
 
 ## Test
 
