@@ -1,7 +1,6 @@
 /**
- * One place that turns a failed connect or query into the text and actions the user sees. The
- * driver's own message is shown verbatim behind the connection name; only the actions are chosen,
- * by error number, code or message pattern.
+ * Presents connection and query failures. Action selection uses the original driver error,
+ * including when the caller requests a safe query summary.
  */
 
 import * as vscode from 'vscode';
@@ -9,7 +8,7 @@ import type { Logger } from '../utils/log';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import type { ConnectionFailure } from '../bridge/host';
 import { describeConnection, type BuiltInConnection } from '../engine/db/connectionSettings';
-import { DbConnectionError, MicrosoftSignInError, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
+import { DbConnectionError, MicrosoftSignInError, sqlErrorNumber, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
 import { readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
 import { pickAccount, signInForSql } from './entraSignIn';
 import { redactSecrets } from '../utils/redact';
@@ -37,6 +36,8 @@ export interface ConnectionErrorHooks {
   showLog?: () => void;
   /** The permission clause the failed operation needs; `VIEW DEFINITION` when absent. */
   grant?: string;
+  /** A query label replaces server text for numbered errors while preserving action selection. */
+  queryOperation?: string;
 }
 
 /** Button labels, one per action id. */
@@ -75,12 +76,6 @@ function errorCode(err: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined;
 }
 
-function errorNumber(err: unknown): number | undefined {
-  const holder = err as { number?: unknown; info?: { number?: unknown } } | undefined;
-  const value = holder?.number ?? holder?.info?.number;
-  return typeof value === 'number' ? value : undefined;
-}
-
 /**
  * Whether an error came from the SQL driver rather than this extension's own logic: driver errors
  * carry a numeric SQL Server error number or an `E…` code (`ELOGIN`, `ETIMEOUT`, `ESOCKET`,
@@ -88,7 +83,7 @@ function errorNumber(err: unknown): number | undefined {
  * @internal
  */
 export function isDriverError(err: unknown): boolean {
-  return errorNumber(err) !== undefined || /^E[A-Z]+$/.test(errorCode(err) ?? '');
+  return sqlErrorNumber(err) !== undefined || /^E[A-Z]+$/.test(errorCode(err) ?? '');
 }
 
 /**
@@ -111,7 +106,7 @@ export function isTransientConnectionError(err: unknown): boolean {
 
 function classify(err: unknown): ErrorKind {
   const text = errorMessage(err);
-  const number = errorNumber(err);
+  const number = sqlErrorNumber(err);
   const code = errorCode(err);
   if (err instanceof MicrosoftSignInError || SIGN_IN_TEXT.test(text)) return 'signInCancelled';
   if (TOKEN_REJECTED_TEXT.test(text)) return 'tokenRejected';
@@ -130,8 +125,8 @@ function grantStatement(grant: string, user: string | undefined): string {
 }
 
 /**
- * Describes a connection or query failure for the user. `message` is
- * `<connection name>: <original driver text>` with credential-shaped text removed. Actions depend
+ * Describes a connection or query failure with a safe query summary when requested,
+ * otherwise with the credential-redacted driver text. Actions depend
  * on the error class: those updating a connection are offered for a `builtIn` connection, and Retry
  * is offered only when the caller supplies a retry hook. Each action runs on the user's click and
  * any retry is a single attempt, never a loop.
@@ -144,7 +139,12 @@ export function describeConnectionError(
   hooks: ConnectionErrorHooks = {},
 ): { message: string; actions: ConnectionErrorAction[] } {
   const kind = classify(err);
-  const message = `${target.name}: ${redactSecrets(errorMessage(err))}`;
+  const number = sqlErrorNumber(err);
+  const hint = kind === 'permission' ? ' Permission denied.' : '';
+  const detail = hooks.queryOperation && number !== undefined
+    ? `${hooks.queryOperation} failed (SQL error ${number}).${hint}`
+    : redactSecrets(errorMessage(err));
+  const message = `${target.name}: ${detail}`;
   const builtIn = target.provider === 'builtIn';
   const connectionId = target.connectionId;
 
@@ -236,8 +236,8 @@ export function describeConnectionError(
 
 /**
  * Logs a connection error once, shows it with its actions, and runs the action the user picks.
- * Redacted driver detail goes to the log at debug level; the toast carries the described message,
- * never the raw error alone. The returned `message` is for callers that also show the text inline,
+ * A labelled query with a SQL error number suppresses driver text in both the log and the toast.
+ * The returned `message` is for callers that also show the text inline,
  * with a promise that settles once the toast is answered or dismissed.
  */
 export function reportConnectionError(
@@ -248,8 +248,13 @@ export function reportConnectionError(
   present: (message: string, ...labels: string[]) => Thenable<string | undefined> = vscode.window.showErrorMessage,
 ): { message: string; actions: ConnectionErrorAction[]; answered: Promise<void> } {
   const { message, actions } = describeConnectionError(err, target, hooks);
-  logger.error('Database connection failed', { code: errorCode(err) ?? '-', number: errorNumber(err) });
-  logger.debug(`Connection error on ${target.name} — code=${errorCode(err) ?? '-'} number=${errorNumber(err) ?? '-'} raw="${redactSecrets(errorMessage(err))}"`);
+  const number = sqlErrorNumber(err);
+  if (hooks.queryOperation && number !== undefined) {
+    logger.error(`${hooks.queryOperation} failed`, { code: 'SQL', number });
+  } else {
+    logger.error('Database connection failed', { code: errorCode(err) ?? '-', number });
+    logger.debug(`Connection error on ${target.name} — code=${errorCode(err) ?? '-'} number=${number ?? '-'} raw="${redactSecrets(errorMessage(err))}"`);
+  }
   const answered = (async () => {
     const choice = await present(message, ...actions.map((a) => a.label));
     const chosen = actions.find((a) => a.label === choice);

@@ -7,7 +7,7 @@ statistics. This document describes the SQL a request sends and what it costs.
 ## Prerequisites and safety
 
 - The active database connection needs `SELECT` permission on profiled tables
-  and catalog visibility for row-count metadata.
+  and visibility of the catalog metadata used by its platform.
 - A connection is opened for each profiling request and closed when it
   finishes. See [Connections](../SECURITY.md#connections).
 - External tables can query remote systems. They are excluded by default and
@@ -41,7 +41,7 @@ shown as not profiled.
 
 ## Query shapes
 
-Row count, from the catalog (`index_id` 0 is a heap, 1 the clustered index), with
+On SQL Server, the row count comes from the catalog (`index_id` 0 is a heap, 1 the clustered index), with
 the table's `TableIsMemoryOptimized` flag (1, 0, or NULL where the platform
 cannot tell):
 
@@ -53,11 +53,29 @@ WHERE p.object_id = OBJECT_ID(N'[schema].[table]')
   AND p.index_id IN (0, 1)
 ```
 
-Profiling stops before reading the table if the catalog count is missing,
+On this path, profiling stops before reading the table if the catalog count is missing,
 NULL, invalid or outside the safe integer range. A catalog count of zero is
 valid. The aggregate measures rows read with `COUNT_BIG(*)`. For a full scan
 this is the reported total. For a sample, the table total is a catalog
 estimate and the sample size is the number of rows actually read.
+
+Fabric Warehouse can return NULL partition counts for populated and empty
+tables alike. The profiler checks whether the table exceeds the sampling
+threshold with a bounded query. For a threshold of 100 it runs
+
+```sql
+SELECT COUNT_BIG(*) AS row_count
+FROM (SELECT TOP (101) 1 AS n FROM [schema].[table]) AS probe
+```
+
+A result of 101 means the table exceeds the threshold. It gives no estimate
+of the total. The aggregate reads up to `sampleSize` rows in this case.
+For a smaller probe result, the aggregate uses the same 101-row cap. If the
+table grows to that cap between queries, the request asks for a refresh.
+A read below its cap gives the exact count at aggregation time, including
+zero. A sample that reaches its limit shows rows read and the limit, with
+the total marked unknown. The cap bounds rows returned by the subquery.
+The database determines how much storage it reads.
 
 Aggregates, one row from a single `SELECT` over the table. Each profiled column
 adds the fragments for its type:
@@ -112,6 +130,11 @@ Defaults and ranges are listed in
 - maximum profiled columns.
 
 ## Diagnostics
+
+A failed statistics request closes its connection and leaves the graph open.
+Numbered SQL failures appear under `[Stats]` with the SQL error number.
+During import a failed platform probe logs a `[DB]` warning and the graph
+can load with an unknown platform.
 
 Open **View -> Output -> Data Lineage Viz** and set the channel log level to
 **Debug**. `[Stats]` entries describe the profiling lifecycle and `[DB]` entries

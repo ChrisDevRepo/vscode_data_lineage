@@ -163,12 +163,12 @@ export function createMessageHandlers(
     db: {
       connect: (...args) => connectDatabase(dbEnv, ...args),
       failure: connectionFailure,
-      report: (failure, logger, { retry, grant }) => ({
+      report: (failure, logger, { retry, grant, queryOperation }) => ({
         message: reportConnectionError(
           failure.error,
           failure.target,
           logger,
-          { ...connectionErrorHooks(dbEnv, failure.target.connectionId, retry), ...(grant && { grant }) },
+          { ...connectionErrorHooks(dbEnv, failure.target.connectionId, retry), ...(grant && { grant }), queryOperation },
         ).message,
         transient: isTransientConnectionError(failure.error),
       }),

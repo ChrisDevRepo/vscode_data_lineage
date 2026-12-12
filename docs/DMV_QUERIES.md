@@ -41,7 +41,7 @@ Queries run during an import and when table statistics are requested:
 - Every table statistics request runs `platform-info` first (from the cached DMV YAML, including a custom file), under `dmvQueryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` selects the sampling clause ([profiling patterns](PROFILING_PATTERNS.md)). If the query is missing or fails, table statistics fail with an error.
 - `all-objects` lists every object in all schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it is missing or fails, those references stay unresolved and the import continues.
 - A query with `phase: 2`, or without a `phase`, runs in Phase 2 with `{{SCHEMAS}}` expanded. This includes queries the extension does not use; their results are ignored. `phase: 1` marks a query that is not schema-filtered.
-- The row-count query reads `sys.partitions`. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
+- The row-count query reads `sys.partitions` on SQL Server. Fabric Warehouse uses a bounded `COUNT_BIG` over the selected table. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
 
 Connections and sessions:
 
@@ -162,8 +162,15 @@ unusable, the platform is recorded as `Unknown database platform`.
 | `engine_edition` | int | `SERVERPROPERTY('EngineEdition')` — identifies the platform family |
 | `major_version` | int | `SERVERPROPERTY('ProductMajorVersion')` — used to resolve on-prem SQL Server year |
 | `edition` | string | `SERVERPROPERTY('Edition')` — fallback label when version is unrecognised |
-| `identifier_collation` *(optional)* | string | Collation of the `sys.schemas` names. Together with `identifier_comparison_style`, it decides whether identifiers that differ only in case are kept apart. |
-| `identifier_comparison_style` *(optional)* | int | `COLLATIONPROPERTY(..., 'ComparisonStyle')` of that collation. |
+| `identifier_case_sensitive` *(optional)* | int | `1` keeps identifiers that differ only in case separate. `0` treats them as equal. |
+| `identifier_collation` *(optional, legacy)* | string | Collation of the names in `sys.schemas`. |
+| `identifier_comparison_style` *(optional, legacy)* | int | `COLLATIONPROPERTY(..., 'ComparisonStyle')` of that collation. |
+
+The bundled query compares the built-in `dbo` schema (ID 1) with `N'DBO'`
+using the catalog's own comparison rules. Schema preview and model import
+both use the flag. If it is missing or differs from `0` and `1`, they fall
+back to the legacy column pair from custom queries. Without valid metadata,
+identifiers are case-insensitive.
 
 **`engine_edition` mapping:**
 

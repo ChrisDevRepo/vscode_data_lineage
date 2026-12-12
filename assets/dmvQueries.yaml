@@ -294,7 +294,6 @@ queries:
         CAST(SERVERPROPERTY('EngineEdition')      AS INT)           AS engine_edition,
         CAST(SERVERPROPERTY('ProductMajorVersion') AS INT)          AS major_version,
         CAST(SERVERPROPERTY('Edition')             AS NVARCHAR(50)) AS edition,
-        (SELECT TOP (1) CAST(SQL_VARIANT_PROPERTY(CAST(name AS sql_variant), 'Collation') AS nvarchar(128))
-         FROM sys.schemas ORDER BY schema_id) AS identifier_collation,
-        (SELECT TOP (1) CAST(COLLATIONPROPERTY(CAST(SQL_VARIANT_PROPERTY(CAST(name AS sql_variant), 'Collation') AS nvarchar(128)), 'ComparisonStyle') AS int)
-         FROM sys.schemas ORDER BY schema_id) AS identifier_comparison_style
+        CASE WHEN name = N'DBO' THEN 0 ELSE 1 END AS identifier_case_sensitive
+      FROM sys.schemas
+      WHERE schema_id = 1

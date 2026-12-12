@@ -117,10 +117,12 @@ export function buildModelFromDmv(
   return { ...model, warnings: warnings.length > 0 ? warnings : undefined, dbPlatform, source: 'database' };
 }
 
-/** Enables exact identifiers only for a real catalog collation with a checked comparison style. */
+/** Prefer the catalog comparison flag, then check legacy custom query metadata. */
 function checkedIdentifierCaseSensitivity(result?: SimpleExecuteResult): boolean {
   if (result?.rows.length !== 1) return false;
   const cols = buildColumnIndex(result);
+  const flag = cellValue(result.rows[0], cols, 'identifier_case_sensitive');
+  if (flag === '0' || flag === '1') return flag === '1';
   const collation = cellValue(result.rows[0], cols, 'identifier_collation');
   const style = cellValue(result.rows[0], cols, 'identifier_comparison_style');
   const comparisonStyle = Number(style);

@@ -3,7 +3,7 @@
 import type { SimpleExecuteResult } from '../types/database';
 import { Logger, type LogChannel } from '../utils/log';
 import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, type DmvQuery } from './connectionManager';
-import type { DbSession } from './db/dbSession';
+import { sqlErrorNumber, type DbSession } from './db/dbSession';
 import { buildModelFromDmv, buildSchemaPreview, validateQueryResult, type DmvResults } from './dmvExtractor';
 import type { DatabaseModel, SchemaPreview } from './types';
 
@@ -35,8 +35,9 @@ async function loadDatabasePlatform(
         `Platform query returned unusable metadata (${reason}) — platform will be explicit unknown`,
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      logger.debug(`Platform query failed — platform will be explicit unknown: ${message}`);
+      const number = sqlErrorNumber(err);
+      const reason = number === undefined ? '' : ` (SQL error ${number})`;
+      logger.warn(`Platform query failed${reason} — platform will be explicit unknown`);
     }
   } else {
     logger.debug('Custom DMV configuration has no platform-info query — platform will be explicit unknown');
@@ -99,8 +100,10 @@ export async function importDatabase(
       const catalogMap = await executeDmvQueries(session, [allObjectsQuery], channel, undefined, timeoutMs);
       allObjectsResult = catalogMap.get('all-objects');
     } catch (err) {
-      logger.warn('Object catalog unavailable — cross-schema references stay unresolved');
-      logger.debug(`Object catalog query failed — ${err instanceof Error ? err.message : String(err)}`);
+      const number = sqlErrorNumber(err);
+      const reason = number === undefined ? '' : ` (SQL error ${number})`;
+      logger.warn(`Object catalog unavailable${reason} — cross-schema references stay unresolved`);
+      if (number === undefined) logger.debug(`Object catalog query failed — ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   const resultMap = await executeDmvQueriesFiltered(session, queries, schemas, channel, (step, total, label) => {

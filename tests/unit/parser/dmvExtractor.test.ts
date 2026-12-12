@@ -5,7 +5,7 @@
 import { readFileSync } from 'fs';
 import * as yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
-import { buildModelFromDmv, validateQueryResult } from '../../../src/engine/dmvExtractor';
+import { buildModelFromDmv, buildSchemaPreview, validateQueryResult } from '../../../src/engine/dmvExtractor';
 import { formatColumnType } from '../../../src/engine/types';
 import type { DmvResults } from '../../../src/engine/dmvExtractor';
 import type { SimpleExecuteResult, DbCellValue, IDbColumn } from '../../../src/types/database';
@@ -71,6 +71,44 @@ function buildSyntheticResults(): DmvResults {
   };
 }
 
+
+  it('probes catalog case sensitivity directly on the built-in dbo schema', () => {
+    const config = yaml.load(readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8')) as { queries: DmvQuery[] };
+    const probe = config.queries.find(q => q.name === 'platform-info')?.sql.replace(/\s+/g, ' ');
+    expect(probe).toContain("CASE WHEN name = N'DBO' THEN 0 ELSE 1 END AS identifier_case_sensitive");
+    expect(probe).toContain('FROM sys.schemas WHERE schema_id = 1');
+    expect(probe).not.toMatch(/sql_variant/i);
+  });
+
+  it('imports the bundled four-column result without legacy collation fields', () => {
+    const platformInfo = makeResult(
+      cols('engine_edition', 'major_version', 'edition', 'identifier_case_sensitive'),
+      [[cell('11'), nullCell(), nullCell(), cell('1')]],
+    );
+    const model = buildModelFromDmv({ ...buildSyntheticResults(), platformInfo });
+    expect(model.dbPlatform).toBe('Fabric Data Warehouse');
+    expect(model.identifierCaseSensitive).toBe(true);
+  });
+
+  it.each([
+    { flag: '1', style: '196609', count: 2 },
+    { flag: '0', style: '196608', count: 1 },
+    { flag: '1x', style: '196608', count: 2 },
+    { flag: '2', style: '', count: 1 },
+    { flag: '', style: '', count: 1 },
+  ])('uses the checked catalog flag "$flag" before legacy style "$style" in both phases', ({ flag, style, count }) => {
+    const platformInfo = makeResult(
+      cols('engine_edition', 'major_version', 'edition', 'IDENTIFIER_CASE_SENSITIVE', 'identifier_collation', 'identifier_comparison_style'),
+      [[cell('3'), cell('16'), cell('Enterprise'), flag ? cell(flag) : nullCell(), cell('Latin1_General_100_CS_AS'), cell(style)]],
+    );
+    const preview = makeResult(cols('schema_name', 'type_code', 'object_count'), [
+      [cell('Sales'), cell('U'), cell('1')], [cell('sales'), cell('U'), cell('1')],
+    ]);
+    expect(buildSchemaPreview(preview, platformInfo).schemas).toHaveLength(count);
+    const model = buildModelFromDmv({ ...buildSyntheticResults(), platformInfo });
+    expect(model.identifierCaseSensitive ?? false).toBe(count === 2);
+    expect(model.dbPlatform).toBe('SQL Server 2022');
+  });
 
 function testBuildModelFromDmv() {
   const results = buildSyntheticResults();

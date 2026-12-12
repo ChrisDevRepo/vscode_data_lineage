@@ -3,6 +3,7 @@ import type { HandlerPorts, HandlerState, DetailPanel } from '../host';
 import { dispatch, type MessageHandlers } from '../dispatch';
 import { DEFAULT_CONFIG, type LineageNode } from '../../engine/types';
 import { redactSecrets } from '../../utils/redact';
+import { sqlErrorNumber } from '../../engine/db/dbSession';
 import { profileTable } from '../../engine/profilingEngine';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { quoteIdentifier } from '../../utils/sql';
@@ -125,13 +126,24 @@ export function createDetailHandlers(
         }, logger);
         return;
       }
-      logger.info(`Table statistics ready — rows=${stats.rowCount}${stats.sampled ? ` (sampled ${stats.samplePercent}%)` : ''} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
+      const sampling = !stats.sampled ? '' : stats.sampleLimit !== undefined
+        ? ` (sample limit ${stats.sampleLimit})` : ` (sampled ${stats.samplePercent}%)`;
+      logger.info(`Table statistics ready — rows=${stats.rowCount}${sampling} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
       void panel.post({ type: 'table-stats-result', objectRef, stats, mode }, logger);
     } catch (err) {
       const failure = db.failure(err, session);
       if (failure) {
-        const reported = db.report(failure, logger, { grant: `SELECT ON ${quoteIdentifier(schema)}.${quoteIdentifier(objectName)}` });
+        const reported = db.report(failure, logger, {
+          grant: `SELECT ON ${quoteIdentifier(schema)}.${quoteIdentifier(objectName)}`,
+          queryOperation: session ? 'Table profiling' : undefined,
+        });
         void panel.post({ type: 'table-stats-error', objectRef, message: reported.message }, logger);
+        return;
+      }
+      const number = sqlErrorNumber(err);
+      if (number !== undefined) {
+        logger.error('Table profiling failed', { code: 'SQL', number });
+        void panel.post({ type: 'table-stats-error', objectRef, message: `Table profiling failed (SQL error ${number}).` }, logger);
         return;
       }
       logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err });

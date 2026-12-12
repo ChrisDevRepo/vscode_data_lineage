@@ -922,14 +922,27 @@ const TableStatsSchema = z.object({
   rowCount: z.int().nonnegative(),
   columns: z.array(ColumnStatsSchema),
   warnings: z.array(z.string()).optional(),
-}).and(z.discriminatedUnion('sampled', [
-  z.object({ sampled: z.literal(false) }),
+}).and(z.union([
+  z.object({
+    sampled: z.literal(false),
+    sampleLimit: z.never().optional(),
+    estimatedRowCount: z.never().optional(),
+    samplePercent: z.never().optional(),
+  }),
   z.object({
     sampled: z.literal(true),
+    sampleLimit: z.never().optional(),
     /** Estimated table size from partition metadata. */
     estimatedRowCount: z.int().nonnegative(),
     /** Target percentage used by the sampling plan. */
     samplePercent: z.int().min(1).max(100),
+  }),
+  z.object({
+    sampled: z.literal(true),
+    /** A bounded read without a catalog estimate or percentage. */
+    sampleLimit: z.int().positive(),
+    estimatedRowCount: z.never().optional(),
+    samplePercent: z.never().optional(),
   }),
 ]));
 

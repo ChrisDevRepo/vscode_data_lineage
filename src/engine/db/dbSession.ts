@@ -31,6 +31,17 @@ export interface DbSession {
   dispose(): Promise<void>;
 }
 
+/** Reads a SQL driver error number without parsing server text. */
+export function sqlErrorNumber(err: unknown): number | undefined {
+  // Tedious wraps multiple server error tokens in an AggregateError with an empty message.
+  for (const cause of err instanceof AggregateError ? err.errors : [err]) {
+    const holder = cause as { number?: unknown; info?: { number?: unknown } } | undefined;
+    const value = holder?.number ?? holder?.info?.number;
+    if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
+  }
+  return undefined;
+}
+
 /** Identifies the connection an error belongs to; carries no credential. */
 export interface ConnectionErrorTarget {
   provider: ConnectionProviderId;

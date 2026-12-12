@@ -230,7 +230,9 @@ function StatsResults({ stats, mode }: {
         <span>·</span>
         {stats.sampled ? (
           <span style={{ color: 'var(--ln-warning-fg)', fontWeight: 500 }}>
-            Sample target {stats.samplePercent}% · Estimated total: {stats.estimatedRowCount.toLocaleString()} rows
+            {stats.sampleLimit !== undefined
+              ? `Sample limit ${stats.sampleLimit.toLocaleString()} rows · Total unknown`
+              : `Sample target ${stats.samplePercent}% · Estimated total: ${stats.estimatedRowCount.toLocaleString()} rows`}
           </span>
         ) : (
           <span>Full scan</span>

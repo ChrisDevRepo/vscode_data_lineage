@@ -156,6 +156,7 @@ export const PROFILE_ROWS_ALIAS = '__rows';
  */
 type ProfilingSample =
   | { kind: 'none' }
+  | { kind: 'bounded'; rows: number; sampled: boolean }
   | { kind: 'top'; rows: number; percent: number }
   | { kind: 'tablesample'; percent: number };
 
@@ -187,10 +188,14 @@ export function planProfilingSample(
   sampleThreshold: number,
   sampleSize: number,
 ): ProfilingSample {
+  if (engineEdition === ENGINE_EDITION_FABRIC && sampleThreshold >= 0) {
+    // The probe stops one row beyond the threshold. It cannot provide a sample percentage.
+    const sampled = rowCount > sampleThreshold;
+    return { kind: 'bounded', rows: sampled ? sampleSize : sampleThreshold + 1, sampled };
+  }
   if (!(rowCount > sampleThreshold && sampleThreshold >= 0)) return { kind: 'none' };
   const percent = computeSamplePercent(sampleSize, rowCount);
   const tablesampleValid = target.type === 'table' && !target.memoryOptimized
-    && engineEdition !== ENGINE_EDITION_FABRIC
     && engineEdition !== ENGINE_EDITION_SYNAPSE_DEDICATED;
   return tablesampleValid ? { kind: 'tablesample', percent } : { kind: 'top', rows: sampleSize, percent };
 }
@@ -214,7 +219,7 @@ export function buildProfilingQuery(
 
   const columnsAgg = [`COUNT_BIG(*) AS ${qi(PROFILE_ROWS_ALIAS)}`, ...allFragments].join(',\n  ');
   const fullTable = `${qi(schema)}.${qi(tableName)}`;
-  const source = sample.kind === 'top'
+  const source = sample.kind === 'top' || sample.kind === 'bounded'
     ? `(SELECT TOP ${sample.rows} * FROM ${fullTable}) AS ${qi('sample')}`
     : `${fullTable}${sample.kind === 'tablesample' ? ` TABLESAMPLE(${sample.percent} PERCENT)` : ''}`;
 
@@ -282,13 +287,13 @@ function requireRowCount(raw: string | undefined, source: string): number {
  * an aggregate in the row (skipped type or over the `maxColumns` budget) is marked `skipped`.
  *
  * @param row - The raw relational result row.
- * @param sample - Catalog estimate and target percentage for a sampled query.
+ * @param sample - Catalog estimate and target percentage, or a row limit when the total is unknown.
  * @internal
  */
 export function parseProfilingResult(
   row: Record<string, string>,
   cols: ColumnDef[],
-  sample?: { estimatedRowCount: number; samplePercent: number },
+  sample?: { estimatedRowCount: number; samplePercent: number } | { sampleLimit: number },
 ): TableStats {
   const rowCount = requireRowCount(row[PROFILE_ROWS_ALIAS], 'Aggregate');
   const columns: ColumnStats[] = [];
@@ -364,7 +369,9 @@ export function parseProfilingResult(
   }
 
   const stats = { rowCount, columns, warnings: warnings.length > 0 ? warnings : undefined };
-  return sample ? { ...stats, sampled: true, ...sample } : { ...stats, sampled: false };
+  // A TOP query returning fewer rows than its cap exhausted the table, even after a deletion.
+  if (!sample || ('sampleLimit' in sample && rowCount < sample.sampleLimit)) return { ...stats, sampled: false };
+  return { ...stats, sampled: true, ...sample };
 }
 
 /**
@@ -411,21 +418,36 @@ export async function profileTable(
     message: `${query} query for ${schema}.${objectName} timed out after ${limits.queryTimeout}s.`,
   });
   const engineEdition = (await session.getServerInfo()).engineEditionId;
-  const rowCountSql = buildRowCountQuery(schema, objectName);
+  const { useApproxDistinct, maxColumns, sampleThreshold, sampleSize } = limits;
+  const warehouse = engineEdition === ENGINE_EDITION_FABRIC;
+  if (warehouse && (!Number.isSafeInteger(sampleThreshold + 1) || sampleThreshold < 0
+    || !Number.isSafeInteger(sampleSize) || sampleSize < 1)) {
+    throw new Error('Invalid profiling limits.');
+  }
+  const aggregations = buildColumnAggregations(columns, useApproxDistinct, mode, maxColumns);
+  if (warehouse && !aggregations.length) return undefined;
+  const rowCountSql = warehouse
+    ? `SELECT COUNT_BIG(*) AS row_count FROM (SELECT TOP (${sampleThreshold + 1}) 1 AS n FROM ${qi(schema)}.${qi(objectName)}) AS probe`
+    : buildRowCountQuery(schema, objectName);
   const counted = await executeSimpleQuery(session, rowCountSql, channel, budget('Row count'));
   const metadata = profilingRowFromResult(counted);
-  const estimatedRowCount = requireRowCount(metadata.row_count, 'Catalog');
+  const count = requireRowCount(metadata.row_count, warehouse ? 'Probe' : 'Catalog');
   const memoryOptimized = metadata.is_memory_optimized === '1';
 
-  const { useApproxDistinct, maxColumns, sampleThreshold, sampleSize } = limits;
-  const aggregations = buildColumnAggregations(columns, useApproxDistinct, mode, maxColumns);
   const target = { type: objectType, memoryOptimized };
-  const sample = planProfilingSample(engineEdition, target, estimatedRowCount, sampleThreshold, sampleSize);
+  const sample = planProfilingSample(engineEdition, target, count, sampleThreshold, sampleSize);
   const profilingSql = buildProfilingQuery(schema, objectName, aggregations, sample);
   if (!profilingSql) return undefined;
 
   const profilingResult = await executeSimpleQuery(session, profilingSql, channel, budget('Profiling'));
   const row = profilingRowFromResult(profilingResult);
+  if (sample.kind === 'bounded') {
+    const stats = parseProfilingResult(row, columns, sample.sampled ? { sampleLimit: sample.rows } : undefined);
+    if (!sample.sampled && stats.rowCount >= sample.rows) {
+      throw new Error('The table crossed the sampling threshold during profiling. Refresh statistics.');
+    }
+    return stats;
+  }
   return parseProfilingResult(row, columns, sample.kind === 'none'
-    ? undefined : { estimatedRowCount, samplePercent: sample.percent });
+    ? undefined : { estimatedRowCount: count, samplePercent: sample.percent });
 }

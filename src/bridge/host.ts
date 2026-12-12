@@ -175,7 +175,12 @@ export interface HandlerPorts {
     report(
       failure: ConnectionFailure,
       logger: Logger,
-      hooks: { retry?: (patch?: Partial<StoredConnectionInfo>) => Promise<void> | void; grant?: string },
+      hooks: {
+        retry?: (patch?: Partial<StoredConnectionInfo>) => Promise<void> | void;
+        grant?: string;
+        /** Operation label to show in place of driver text for numbered SQL failures. */
+        queryOperation?: string;
+      },
     ): { message: string; transient: boolean };
     /** Loads the metadata queries again. */
     loadQueries(): Promise<DmvQuery[]>;
