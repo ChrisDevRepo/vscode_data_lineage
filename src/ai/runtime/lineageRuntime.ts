@@ -10,6 +10,7 @@ import type { AiTraceWriter } from '../observability/aiTraceWriter';
 import type { AiSession } from '../session/session';
 import type { IToolRegistry } from '../tools/registry';
 import type { TurnEventSink, TurnResultStatus } from './turnEventSink';
+import type { SaveCommittedHop } from './turnCheckpoint';
 import type { GateDecision } from '../agent/state';
 import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
 import { REJECTION_CODES } from '../support/rejectionCodes';
@@ -33,6 +34,11 @@ export interface LineageRuntimeRunInput {
   readonly sink: TurnEventSink;
   /** Optional abort signal cancelling the turn. */
   readonly signal?: AbortSignal;
+  /**
+   * Await one save after each accepted finding. A rejection stops the turn without retry.
+   * The host must check cancellation at commit and clear protected progress on disposal.
+   */
+  readonly saveCommittedHop?: SaveCommittedHop;
 }
 
 /** Terminal runtime outcome and provider-call accounting for one lineage turn. */
@@ -156,6 +162,10 @@ export class LineageRuntime {
     const runtime = new AgentRuntime({
       threadId: requestKey,
       segment: segment && { ...segment, onAccepted: beginTurn },
+      hopProgress: input.saveCommittedHop && {
+        binding: segment?.binding ?? runFingerprint,
+        save: input.saveCommittedHop,
+      },
       getSession: () => session,
       model: input.model,
       registry: instrumentedRegistry,

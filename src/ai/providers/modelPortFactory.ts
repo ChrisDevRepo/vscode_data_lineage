@@ -4,15 +4,32 @@
  * turn runs on. Failures are port errors whose text names the entry id only, never a key, URL or
  * header.
  */
+import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderChat, type ProviderModelPortOptions } from '../model/providerModelPort';
 import { apiKeySecretName, isFoundrySignIn, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
 import { createNamedModelPort, type AzureCredential, type Credential } from './namedProviders';
+import type { BackgroundAccess } from './backgroundSynthesis';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 
+const retryCount = z.int().nonnegative().optional();
+const retryPolicy = z.strictObject({
+  submissionRetries: retryCount,
+  statusReadRetries: retryCount,
+}).optional();
+
 /** Where the entry list and the keys live; the VS Code API fits it. */
 export interface ModelPortSources {
+  /** Retry limits after the initial attempt. Omit a limit to keep its transport default. */
+  readonly retryPolicy?: Readonly<z.infer<typeof retryPolicy>>;
+  /** Opt in to background synthesis for verified, storage-authorized deployments. */
+  readonly asyncSynthesis?: boolean;
+  /**
+   * Recheck viewer, deployment, turn and storage permissions without prompting.
+   * Keep this function stable for the live grant. Replace it on revocation and refresh the chat.
+   */
+  readonly authorizeSynthesis?: (entry: NamedModelEntry) => ReturnType<BackgroundAccess['authorize']>;
   /** Active transport lane, read once from the `ai.provider` setting. */
   readonly provider: AiProviderMode;
   /** Suppress local setup instructions when the viewer cannot edit the catalog. */
@@ -54,7 +71,10 @@ export async function createConfiguredModelPort(
   sources: ModelPortSources,
   options: ProviderModelPortOptions & { readonly entryId: string },
 ): Promise<ProviderModelPort> {
-  const { provider: mode, azureCredential } = sources;
+  const { provider: mode, azureCredential, asyncSynthesis, authorizeSynthesis } = sources;
+  const policy = retryPolicy.safeParse(sources.retryPolicy);
+  if (!policy.success) throw new ModelPortError('invalid_request', 'Invalid host retry policy.');
+  const submissionRetries = policy.data?.submissionRetries;
   const missingModel = sources.readOnlyCatalog ? NO_AVAILABLE_MODELS : NO_MODEL_MESSAGE;
   const { entryId, ...portOptions } = options;
   if (!azureCredential && entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
@@ -71,6 +91,15 @@ export async function createConfiguredModelPort(
       ? `Model entry "${named.name}" is invalid in ai.models.`
       : missingModel);
   }
+  const named = (model: NamedModelEntry, credential: Credential) => {
+    const pause = options.pauseSynthesis;
+    const background = asyncSynthesis === true && authorizeSynthesis && pause
+      ? { authorize: () => authorizeSynthesis(model), pause, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
+      : undefined;
+    return createNamedModelPort(model, credential, sources.effort?.(model.id), portOptions, {
+      submissionRetries, background,
+    });
+  };
   if (azureCredential || isFoundrySignIn(entry)) {
     if (entry.provider !== 'azure') throw new ModelPortError('no_permission', 'An Azure deployment is required.');
     let binding = azureCredential;
@@ -82,13 +111,13 @@ export async function createConfiguredModelPort(
       }
     }
     if (!binding) throw new ModelPortError('no_permission', 'Azure sign-in is unavailable.');
-    return createNamedModelPort(entry, { kind: 'azure-token', binding }, sources.effort?.(entry.id), portOptions);
+    return named(entry, { kind: 'azure-token', binding });
   }
   if (isNamedEntry(entry) && entry.auth === 'sign-in') {
     const { token } = sources;
     if (!token) throw new ModelPortError('no_permission', `Model entry "${entry.id}" signs in, and this host offers no sign-in.`);
     const credential: Credential = { kind: 'token', getToken: () => token(entry) };
-    return createNamedModelPort(entry, credential, sources.effort?.(entry.id), portOptions);
+    return named(entry, credential);
   }
   const apiKey = (await sources.secrets?.get(apiKeySecretName(entry.id)))?.trim();
   if (!apiKey) {
@@ -100,6 +129,6 @@ export async function createConfiguredModelPort(
     );
   }
   return isNamedEntry(entry)
-    ? createNamedModelPort(entry, { kind: 'api-key', apiKey }, sources.effort?.(entry.id), portOptions)
-    : createProviderModelPort(entry, apiKey, portOptions);
+    ? named(entry, { kind: 'api-key', apiKey })
+    : createProviderModelPort(entry, apiKey, portOptions, submissionRetries);
 }

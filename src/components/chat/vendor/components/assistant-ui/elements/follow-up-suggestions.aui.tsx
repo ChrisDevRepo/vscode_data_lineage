@@ -4,8 +4,10 @@ import { AuiIf, ThreadPrimitive, useAui } from "@assistant-ui/react";
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import { useChatContext } from "../../../../ChatContext";
 
+const suggestionClass = "aui-thread-followup-suggestion border-foreground/10 hover:bg-foreground/[0.03] hover:border-foreground/25 rounded-md border px-2.5 py-1 text-sm whitespace-nowrap transition-colors ease-in motion-reduce:transition-none";
+
 const FollowupSuggestionsRow: FC = () => {
-  const { state: { followups }, actions } = useChatContext();
+  const { state: { followups, turnId }, actions } = useChatContext();
   const aui = useAui();
   const scrollRef = useRef<HTMLDivElement>(null);
   const rtlRef = useRef<boolean | null>(null);
@@ -51,10 +53,16 @@ const FollowupSuggestionsRow: FC = () => {
       style={{ maskImage, WebkitMaskImage: maskImage }}
     >
       <div className="mx-auto flex min-h-8 w-max items-center gap-2 px-0.5">
-        {followups.map(({ label, prompt, offerId }) => (
+        {followups.map(({ label, prompt, offerId }) => turnId && offerId ? (
+          // The composer stays disabled while the same turn waits for an action.
+          <button type="button" key={offerId} className={suggestionClass}
+            onClick={() => actions.followup(offerId)}>
+            {label}
+          </button>
+        ) : (
           <ThreadPrimitive.Suggestion
             key={label}
-            className="aui-thread-followup-suggestion border-foreground/10 hover:bg-foreground/[0.03] hover:border-foreground/25 rounded-md border px-2.5 py-1 text-sm whitespace-nowrap transition-colors ease-in motion-reduce:transition-none"
+            className={suggestionClass}
             prompt={prompt}
             send
             onClick={offerId ? (event) => {
@@ -74,6 +82,7 @@ const FollowupSuggestionsRow: FC = () => {
 export const ThreadFollowupSuggestions: FC = () => {
   const { state } = useChatContext();
   if (state.followups.length === 0) return null;
+  if (state.turnId && state.followups.every((item) => item.offerId)) return <FollowupSuggestionsRow />;
   return (
     <AuiIf condition={(s) => !s.thread.isRunning}>
       <FollowupSuggestionsRow />

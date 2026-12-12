@@ -119,6 +119,8 @@ export interface ProviderStructuredOutput {
  * arguments and structured result; `false` on the one resend after a provider refused them.
  */
 interface ProviderRequestMode {
+  /** Internal routing only. Never sent as a provider parameter. */
+  readonly phase?: string;
   readonly streamed: boolean;
   readonly structured: boolean;
   readonly forced: boolean;
@@ -172,6 +174,8 @@ export const ENTRY_KEY = 'entryId';
 
 /** What a port reports to: logs, wire capture and the turn's token budget. */
 export interface ProviderModelPortOptions {
+  /** Wait for a user action on the same live turn after a status read fails repeatedly. */
+  readonly pauseSynthesis?: (signal?: AbortSignal) => Promise<void>;
   /**
    * Output-channel logger: debug lines per call, and a provider's failure
    * ({@link providerErrorLine}) at error level; the failure also reaches the trace and the chat.
@@ -455,7 +459,7 @@ export class ProviderModelPort implements ModelPort {
         sentMessages,
         tools,
         structured?.name ?? (tools.length > 0 || requiresTool ? toToolChoice(choice) : undefined),
-        { streamed: onTextDelta !== undefined, structured: structured !== undefined, forced: structured !== undefined || requiresTool, strict },
+        { phase, streamed: onTextDelta !== undefined, structured: structured !== undefined, forced: structured !== undefined || requiresTool, strict },
       );
       const configured: StructuredOutputOptions = this.chat.structuredOutput ?? { method: 'functionCalling' };
       const structuredOutput: StructuredOutputOptions = strict ? configured : { method: configured.method };

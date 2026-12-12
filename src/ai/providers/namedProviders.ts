@@ -7,7 +7,7 @@
  * model listing. Keys and tokens reach only the class's own credential option, never a log or an
  * error text.
  *
- * The retry is the SDK's where the class leaves it on (`ChatOpenAI`); `ChatAnthropic` builds its
+ * By default the SDK retries for `ChatOpenAI`. `ChatAnthropic` builds its
  * SDK client with retries off, so LangChain's own caller retries there (`maxRetries: 2`, the SDK
  * default; it never retries a 4xx other than 408/429). Only text the user reads as it arrives
  * streams; a tool call is one plain request, so the retry covers a connection reset or a 5xx there
@@ -35,6 +35,7 @@ import { effortLevels, isChatGptSignIn, isFoundrySignIn, type NamedModelEntry, t
 import { foundryEvent, foundryTokenProvider, isFoundryEndpoint, type AzureCredential } from './foundryAuth';
 import {
   checkFinish, checkResponsesStream, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState,
+  SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
 } from './openAiTransport';
 
 export type { AzureCredential } from './foundryAuth';
@@ -62,7 +63,7 @@ export interface ListedModel {
 }
 
 /** The chat model of a named entry. */
-type NamedChatModel = ChatOpenAI | ChatAnthropic;
+type NamedChatModel = ReturnType<typeof createChatOpenAi> | ChatAnthropic;
 
 /**
  * What differs between the named providers. The provider's name for the user and its sign-in
@@ -74,7 +75,10 @@ export interface NamedProvider {
    * The chat model of `entry`; `effort` is the picked thinking level, absent for the provider's
    * own. `streaming` makes it a stream; otherwise it is one plain request/response.
    */
-  create(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): NamedChatModel;
+  create(
+    entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean,
+    policy?: InferencePolicy,
+  ): NamedChatModel;
   /** The class option that sets a picker level. */
   effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
   /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
@@ -164,7 +168,10 @@ const asNativeToolError = (message: BaseMessage): BaseMessage => (
     : message
 );
 
-function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatOpenAI {
+function createOpenAi(
+  entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean,
+  policy?: InferencePolicy,
+): NamedChatModel {
   const signedIn = isChatGptSignIn(entry);
   return createChatOpenAi({
     model: entry.model,
@@ -178,7 +185,7 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, effort: st
     maxTokens: signedIn ? -1 : entry.maxOutputTokens,
     streaming,
     ...(effort ? NAMED_PROVIDERS.openai.effort(effort) : {}),
-  });
+  }, policy);
 }
 
 /** Discard Azure denial bodies and headers before the SDK turns them into provider diagnostics. */
@@ -194,7 +201,10 @@ function azureFetch(binding?: AzureCredential): typeof fetch {
   };
 }
 
-function createAzure(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatOpenAI {
+function createAzure(
+  entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean,
+  policy?: InferencePolicy,
+): NamedChatModel {
   const delegated = credential.kind === 'azure-token' ? credential.binding : undefined;
   const interactive = isFoundrySignIn(entry);
   if (interactive && (!delegated || !isFoundryEndpoint(entry.url ?? '') || !isFoundryEndpoint(delegated.resource))) {
@@ -221,10 +231,14 @@ function createAzure(entry: NamedModelEntry, credential: Credential, effort: str
     maxTokens: entry.maxOutputTokens,
     streaming,
     ...(effort ? NAMED_PROVIDERS.azure.effort(effort) : {}),
-  });
+  }, policy);
 }
 
-function createAnthropic(entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean): ChatAnthropic {
+function createAnthropic(
+  entry: NamedModelEntry, credential: Credential, effort: string | undefined, streaming: boolean,
+  policy?: InferencePolicy,
+): NamedChatModel {
+  const retries = policy?.submissionRetries;
   const picked = effort ? NAMED_PROVIDERS.anthropic.effort(effort) : {};
   return new ChatAnthropic({
     model: entry.model,
@@ -232,11 +246,14 @@ function createAnthropic(entry: NamedModelEntry, credential: Credential, effort:
     anthropicApiUrl: withoutTrailingSlash(entry.url ?? ANTHROPIC_BASE_URL),
     maxTokens: entry.maxOutputTokens,
     streaming,
-    maxRetries: 2,
+    ...(retries === undefined ? { maxRetries: 2 } : submissionPolicy(retries)),
     ...picked,
     // The SDK refuses a plain request whose output cap could run past ten minutes unless the
     // client sets a request timeout: none, as the generic lane has.
-    clientOptions: { timeout: NO_REQUEST_TIMEOUT, ...picked.clientOptions },
+    clientOptions: {
+      timeout: NO_REQUEST_TIMEOUT, ...picked.clientOptions,
+      ...(retries === undefined ? {} : SINGLE_SUBMISSION),
+    },
   });
 }
 
@@ -371,7 +388,9 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
  * picker chose, else the entry's `effort`.
  * @throws `ModelPortError` `invalid_request` when the level is not one the entry offers.
  */
-function createNamedChat(entry: NamedModelEntry, credential: Credential, level?: string): ProviderChat {
+function createNamedChat(
+  entry: NamedModelEntry, credential: Credential, level: string | undefined, policy: InferencePolicy,
+): ProviderChat {
   const effort = level ?? entry.effort;
   if (effort !== undefined && !effortLevels(entry).includes(effort)) {
     throw new ModelPortError('invalid_request', `Thinking level "${effort}" is not offered for model entry "${entry.id}".`);
@@ -382,8 +401,12 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
   // Streamed only for text the user reads as it arrives (and a structured call where the provider
   // says so); the rest are plain requests. A ChatGPT sign-in requires a stream, so it streams
   // every call.
-  const streamed = provider.create(entry, credential, effort, true);
-  const models = { streamed, plain: chatgpt ? streamed : provider.create(entry, credential, effort, false) };
+  const foreground = { submissionRetries: policy.submissionRetries };
+  const streamed = provider.create(entry, credential, effort, true, foreground);
+  const plain = chatgpt ? streamed : provider.create(entry, credential, effort, false, foreground);
+  const synthesis = provider.responses && !chatgpt && policy.background
+    ? provider.create(entry, credential, effort, false, policy)
+    : plain;
   // The call options of the one resend after a provider refused strict.
   const { strict: _strict, ...lenientOptions } = provider.callOptions;
   return {
@@ -391,12 +414,13 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${auth}` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
-    request: (messages: readonly BaseMessage[], _tools, toolChoice, { streamed, structured, forced, strict }) => ({
-      model: streamed || (structured && provider.responses) ? models.streamed : models.plain,
+    request: (messages: readonly BaseMessage[], tools, toolChoice, mode) => ({
+      model: mode.streamed || (mode.structured && provider.responses) ? streamed
+        : mode.phase === 'synthesis' && tools.length > 0 ? synthesis : plain,
       messages: ownProviderState(messages, entry.id).map(chatgpt ? asDeveloperMessage : provider.message ?? ((message) => message)),
-      options: strict ? provider.callOptions : lenientOptions,
+      options: mode.strict ? provider.callOptions : lenientOptions,
       // A provider that refuses a forced tool call gets `auto`.
-      toolChoice: forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
+      toolChoice: mode.forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),
     check: checkFinish,
     finishStream: provider.responses ? checkResponsesStream : undefined,
@@ -407,6 +431,9 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, level?:
  * The model port over one named entry: the connection a turn runs on once the user picked the
  * entry.
  */
-export function createNamedModelPort(entry: NamedModelEntry, credential: Credential, level: string | undefined, options: ProviderModelPortOptions): ProviderModelPort {
-  return new ProviderModelPort(createNamedChat(entry, credential, level), options);
+export function createNamedModelPort(
+  entry: NamedModelEntry, credential: Credential, level: string | undefined,
+  options: ProviderModelPortOptions, policy: InferencePolicy = {},
+): ProviderModelPort {
+  return new ProviderModelPort(createNamedChat(entry, credential, level, policy), options);
 }

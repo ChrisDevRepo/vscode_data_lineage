@@ -12,6 +12,7 @@ import { z } from 'zod';
 import type { IToolRegistry } from '../tools/registry';
 
 import type { TurnEventSink, TurnStatusPhase } from '../runtime/turnEventSink';
+import { CommittedHopSchema, type SaveCommittedHop } from '../runtime/turnCheckpoint';
 import type { AiSession } from '../session/session';
 import type { ClassificationValue } from '../session/classification';
 import { NavigationEngine } from '../sm/smBase';
@@ -199,6 +200,7 @@ const AGENT_NODES = {
 
 /** Dependencies required to build the agent graph. */
 export interface AgentGraphDeps {
+  readonly hopProgress?: { binding: string; save: SaveCommittedHop };
   readonly segment?: {
     checkpointer: BaseCheckpointSaver;
     binding: string;
@@ -1108,14 +1110,32 @@ export function buildAgentGraph(deps: AgentGraphDeps): AgentGraph {
       // The hop's own prunes and adds have settled: the block shows the total as of its commit.
       deps.sink.stream(hopProgressBlock(progress.current, engine.hopProgress.total, focusLabel, summary));
     }
-    reportLifecycle({ type: 'hop', completed: state.activeHopCount + 1 });
+    const completed = state.activeHopCount + 1;
+    reportLifecycle({ type: 'hop', completed });
+    const { segment, hopProgress } = deps;
+    let handoff = null;
+    if ((hopProgress || segment) && (engine.status === 'awaiting_findings' || engine.status === 'complete')) {
+      deps.signal?.throwIfAborted();
+      // Reuse a scheduled handoff, but give the writer a detached projection.
+      if (segment && (segment.shouldPause?.(completed)
+        || (hopProgress && segment.pauseBeforeSynthesis && engine.status === 'complete'))) {
+        handoff = sess.turnCheckpoint(segment.binding);
+      }
+      if (hopProgress) {
+        try {
+          const checkpoint = CommittedHopSchema.parse(handoff ?? sess.turnCheckpoint(hopProgress.binding));
+          await hopProgress.save({ completed, checkpoint }, deps.signal);
+        } catch {
+          return fail({ source: 'internal', code: 'progress_save_failed', phase: 'active',
+            detail: 'Could not save analysis progress.' });
+        }
+      }
+    }
     const anchor = modelUserMessage(buildActiveContinuationAnchor());
     return {
       messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), anchor],
-      activeHopCount: state.activeHopCount + 1,
-      handoff: deps.segment?.shouldPause && (engine.status === 'awaiting_findings' || engine.status === 'complete')
-        && deps.segment.shouldPause(state.activeHopCount + 1)
-        ? sess.turnCheckpoint(deps.segment.binding) : null,
+      activeHopCount: completed,
+      handoff,
       toolAttempt: null,
       phase: 'active_coordinator',
     };

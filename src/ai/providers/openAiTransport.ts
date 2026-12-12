@@ -6,8 +6,10 @@
  * agent is injected; the retry is the SDK's and no request timeout is set (see `createChatModel`).
  * The key reaches only the client's `Authorization` header.
  */
+import { classifyRateLimitError } from '@langchain/core/utils/async_caller';
 import { AIMessage, type AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
-import { ChatOpenAI } from '@langchain/openai';
+import { ChatOpenAI, type ChatOpenAIResponses } from '@langchain/openai';
+import { createBackgroundSynthesis, type BackgroundAccess } from './backgroundSynthesis';
 import { thinkingLevel, type OpenAiModelEntry } from './modelEntries';
 import {
   ENTRY_KEY,
@@ -51,11 +53,34 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
   };
 }
 
+/** A redirect can resend the entire POST even with SDK retries disabled. */
+export const SINGLE_SUBMISSION = { maxRetries: 0, fetchOptions: { redirect: 'error' } } as const;
+
+/** Explicit limits permit only a pre-execution throttling refusal with a retry interval. */
+export function submissionPolicy(maxRetries: number) {
+  return {
+    maxRetries,
+    onFailedAttempt(error: unknown) {
+      if (!isRecord(error) || error.status !== 429 || !(error.headers instanceof Headers)
+        || !error.headers.has('retry-after') || error.headers.get('x-should-retry') === 'false') throw error;
+      const limit = classifyRateLimitError(error);
+      if (limit?.action !== 'wait') throw error;
+      error.retryAfterMs = limit.retryAfterMs;
+    },
+  };
+}
+
+/** Host policy for one authorized model. Background access is scoped to synthesis calls. */
+export interface InferencePolicy {
+  readonly submissionRetries?: number;
+  readonly background?: BackgroundAccess & { readonly statusReadRetries: number };
+}
+
 type ChatOpenAiOptions = NonNullable<ConstructorParameters<typeof ChatOpenAI>[0]>;
 
 /**
- * A `ChatOpenAI` client with the retry and header rules every OpenAI-class client here shares. Its
- * retry is the OpenAI SDK's own: connection errors, timeouts and 408/409/429/5xx, with backoff,
+ * A `ChatOpenAI` client with the retry and header rules every OpenAI-class client here shares. By
+ * default the OpenAI SDK retries connection errors, timeouts and 408/409/429/5xx, with backoff,
  * `retry-after`, and the turn's signal ending a pending wait. LangChain builds the SDK client with
  * retries off, so `configuration.maxRetries` restores the SDK's default of 2; `maxRetries: 0` turns
  * off LangChain's second layer, which would also retry other 4xx. No request timeout is set (the
@@ -63,12 +88,22 @@ type ChatOpenAiOptions = NonNullable<ConstructorParameters<typeof ChatOpenAI>[0]
  * length the generation sets, so only the turn's signal ends a stalled call. `organization` and
  * `project` are `null` so ambient OpenAI env vars never attach headers to another endpoint.
  */
-export function createChatOpenAi({ configuration, ...options }: ChatOpenAiOptions): ChatOpenAI {
-  return new ChatOpenAI({
+export function createChatOpenAi(
+  { configuration, ...options }: ChatOpenAiOptions, policy: InferencePolicy = {},
+): ChatOpenAI | ChatOpenAIResponses {
+  const { background } = policy;
+  const retries = policy.submissionRetries;
+  const client = {
     ...options,
-    configuration: { maxRetries: 2, timeout: NO_REQUEST_TIMEOUT, organization: null, project: null, ...configuration },
-    maxRetries: 0,
-  });
+    configuration: {
+      timeout: NO_REQUEST_TIMEOUT, organization: null, project: null, ...configuration,
+      ...(!background && retries === undefined ? { maxRetries: 2 } : SINGLE_SUBMISSION),
+    },
+    ...(retries === undefined ? { maxRetries: 0 } : submissionPolicy(retries)),
+  };
+  return background
+    ? createBackgroundSynthesis(client, background, background.statusReadRetries)
+    : new ChatOpenAI(client);
 }
 
 /**
@@ -79,7 +114,10 @@ export function createChatOpenAi({ configuration, ...options }: ChatOpenAiOption
  * the SDK retries a 5xx there, never inside a started stream. That client alone carries
  * `validatedFetch`, so a 200 body reaches LangChain only when it holds a completion.
  */
-function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>, streaming: boolean): ChatOpenAI {
+function createChatModel(
+  entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>,
+  streaming: boolean, retries?: number,
+): ChatOpenAI | ChatOpenAIResponses {
   const responses = entry.apiType === 'responses';
   return createChatOpenAi({
     model: entry.model,
@@ -98,7 +136,7 @@ function createChatModel(entry: OpenAiModelEntry, apiKey: string, requestBody: R
     ...(responses ? { supportsStrictToolCalling: false } : {}),
     maxTokens: entry.maxOutputTokens,
     modelKwargs: requestBody,
-  });
+  }, { submissionRetries: retries });
 }
 
 /** The SDK's longest timer (about 24 days): no request timeout in practice. */
@@ -200,12 +238,15 @@ export function checkResponsesStream(message: AIMessageChunk): void {
  * level is a `requestBody` key like any other.
  * @internal test seam: tests pass call options such as `response_format` to the chat it returns.
  */
-export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): ProviderChat {
+export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retries?: number): ProviderChat {
   const { verbosity, body } = splitRequestBody(entry);
   const level = thinkingLevel(entry.requestBody);
   // Streamed only for text the user reads as it arrives; tool and structured calls are plain
   // requests.
-  const models = { streamed: createChatModel(entry, apiKey, body, true), plain: createChatModel(entry, apiKey, body, false) };
+  const models = {
+    streamed: createChatModel(entry, apiKey, body, true, retries),
+    plain: createChatModel(entry, apiKey, body, false, retries),
+  };
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
@@ -234,6 +275,8 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string): Provi
 }
 
 /** The model port over one entry: the connection a turn runs on once the user picked the entry. */
-export function createProviderModelPort(entry: OpenAiModelEntry, apiKey: string, options: ProviderModelPortOptions): ProviderModelPort {
-  return new ProviderModelPort(createOpenAiChat(entry, apiKey), options);
+export function createProviderModelPort(
+  entry: OpenAiModelEntry, apiKey: string, options: ProviderModelPortOptions, retries?: number,
+): ProviderModelPort {
+  return new ProviderModelPort(createOpenAiChat(entry, apiKey, retries), options);
 }

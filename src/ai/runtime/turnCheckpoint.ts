@@ -49,10 +49,21 @@ const common = {
   evidence: z.array(z.strictObject({ toolName: id, result: z.union([z.looseObject({}), z.array(z.unknown())]) })),
   notices: z.array(z.tuple([z.string(), z.string()])),
 };
+/** Detached progress excludes discovery history and the authority to resume a paused graph. */
+export const CommittedHopSchema = z.object({
+  binding: id, id, kind: z.literal('hop'), engine: NavigationCheckpointSchema,
+  classification: ClassificationSchema, runId: id,
+});
+
+/** Replace protected progress only while the same turn is authorized and the revision is newer. */
+export type SaveCommittedHop = (
+  progress: Readonly<{ completed: number; checkpoint: z.infer<typeof CommittedHopSchema> }>,
+  signal?: AbortSignal,
+) => Promise<void>;
+
 const handoff = z.discriminatedUnion('kind', [
   z.strictObject({ ...common, kind: z.literal('gate'), proposal, ctOrigin: id.optional() }),
-  z.strictObject({ ...common, kind: z.literal('hop'), engine: NavigationCheckpointSchema,
-    classification: ClassificationSchema, runId: id }),
+  z.strictObject({ ...common, ...CommittedHopSchema.shape }),
 ]);
 const versions = z.record(z.string(), z.union([z.number(), z.string()]));
 const pausedTuple = z.object({

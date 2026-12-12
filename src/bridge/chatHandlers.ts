@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { ModelPickStore } from './modelPickStore';
 import { CHAT_MODEL_GROUPS, ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
+import { canonicalJson } from '../ai/support/canonicalJson';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
 import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
@@ -100,6 +101,8 @@ export interface LiveModel {
 
 /** What the controller needs from the host. */
 export interface ChatHostDeps {
+  /** Optional protected progress writer. The host owns authorization and retention. */
+  readonly saveCommittedHop?: LineageRuntimeRunInput['saveCommittedHop'];
   readonly runtime: Pick<LineageRuntime, 'run' | 'resumeGate'> & Partial<Pick<LineageRuntime, 'runSegment'>>;
   readonly getSession: () => AiSession;
   /** Defaults to true. Disable offers and shortcuts when session state cannot persist. */
@@ -144,6 +147,8 @@ interface TurnOwner {
 }
 
 interface ActiveTurn {
+  currentModel?: () => boolean;
+  recovery?: { offerId: string; modelId: string; resume(): void };
   readonly owner: TurnOwner;
   readonly view: ChatView | undefined;
   readonly turnId: string;
@@ -199,8 +204,9 @@ export class ChatController {
     this.turn?.abort.abort();
   }
 
-  /** Re-sends the composer state after `ai.models` changed. */
+  /** Refresh the catalog and invalidate recovery if the bound model or grant changed. */
   public refresh(): void {
+    if (this.turn?.currentModel && !this.turn.currentModel()) this.turn.abort.abort();
     if (this.ready !== 'segment') this.post(this.stateMsg());
   }
 
@@ -256,6 +262,15 @@ export class ChatController {
         }
         return;
       case 'chat.followup': {
+        const turn = this.turn;
+        if (turn?.recovery) {
+          const { offerId, modelId, resume } = turn.recovery;
+          if (msg.offerId === offerId && msg.modelId === modelId && this.ownsTurn(turn)) {
+            if (turn.currentModel?.()) resume();
+            else turn.abort.abort();
+          }
+          return;
+        }
         const offer = this.sessionFollowups && this.ready && !this.turn && runTraceRequest(this.deps.getSession(), msg.offerId);
         if (offer) void this.runTurn(offer.request, msg.modelId, offer.text);
         else logger.debug('[Chat] deeper analysis rejected — no matching idle discovery offer');
@@ -286,7 +301,7 @@ export class ChatController {
         logger.info(`[Chat] thinking level changed ${this.deps.picks.effortOf(msg.modelId) ?? 'default'} -> ${msg.effort}`);
         logger.debug(`[Chat] thinking level of entry ${msg.modelId} set to ${msg.effort}`);
         this.deps.picks.selectEffort(msg.modelId, msg.effort);
-        this.post(this.stateMsg());
+        this.refresh();
         return;
       case 'chat.selectModel':
         if (!this.choices().some((candidate) => candidate.id === msg.modelId)) {
@@ -294,7 +309,7 @@ export class ChatController {
           return;
         }
         this.deps.picks.selectModel(msg.modelId);
-        this.post(this.stateMsg());
+        this.refresh();
         return;
     }
   }
@@ -313,6 +328,27 @@ export class ChatController {
     if (this.turn === turn && turn.view === this.view && turn.owner.ownsCatalog()) return true;
     turn.abort.abort();
     return false;
+  }
+
+  /** Keep the existing invocation suspended. The provider operation never crosses the bridge. */
+  private async waitForResume(turn: ActiveTurn, modelId: string, sink: TurnEventSink): Promise<void> {
+    const { signal } = turn.abort;
+    if (!this.ownsTurn(turn) || !turn.currentModel?.() || sink.terminalStatus) turn.abort.abort();
+    signal.throwIfAborted();
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        turn.recovery = undefined;
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      turn.recovery = { offerId: randomUUID(), modelId, resume: finish };
+      signal.addEventListener('abort', finish, { once: true });
+      sink.status('synthesizing', 'The connection timed out. Your analysis may still be running.');
+      this.post(this.stateMsg());
+    });
+    signal.throwIfAborted();
+    this.post(this.stateMsg());
+    sink.status('synthesizing', 'Preparing your summary…');
   }
 
   private decideGate(msg: Extract<ChatToExtensionMsg, { type: 'chat.gate' }>): void {
@@ -421,7 +457,9 @@ export class ChatController {
       }
       turnLogger.debug(`[Chat] turn model=${entry.id}${entry.effort !== undefined ? ` effort=${entry.effort}` : ''}`);
       const trace = this.deps.traceWriter?.isEnabled() ? this.deps.traceWriter : undefined;
-      const port = await (this.deps.createPort ?? createConfiguredModelPort)(this.portSources(entry), {
+      const sources = this.portSources(entry, segment ? undefined : turn);
+      const port = await (this.deps.createPort ?? createConfiguredModelPort)(sources, {
+        ...(turn.currentModel && { pauseSynthesis: () => this.waitForResume(turn, entry.id, sink) }),
         entryId: entry.id,
         requestId,
         logger: turnLogger,
@@ -438,6 +476,7 @@ export class ChatController {
       const input = {
         model: port,
         request: { id: requestId, ...request, prompt },
+        ...(this.deps.saveCommittedHop && { saveCommittedHop: this.deps.saveCommittedHop }),
         sink,
         signal: turn.abort.signal,
       };
@@ -601,8 +640,31 @@ export class ChatController {
   }
 
   /** The sources of a turn on `choice`: entries and keys, the sign-in token and the level. */
-  private portSources(choice: ModelChoice): ModelPortSources {
-    return { ...this.deps.modelSources(), readOnlyCatalog: !this.deps.runModelCommand, effort: () => choice.effort };
+  private portSources(choice: ModelChoice, turn?: ActiveTurn): ModelPortSources {
+    const sources = { ...this.deps.modelSources(), readOnlyCatalog: !this.deps.runModelCommand,
+      effort: () => choice.effort };
+    const authorize = sources.authorizeSynthesis;
+    if (!turn || sources.asyncSynthesis !== true || !authorize) return sources;
+    const selected = (catalog: ModelPortSources) =>
+      parseModelEntries(catalog.models).entries.find(candidate => candidate.id === choice.id);
+    const original = selected(sources);
+    if (!original || !isNamedEntry(original)) return sources;
+    const binding = canonicalJson(original);
+    const effort = this.deps.picks.effortOf(choice.id);
+    const currentModel = () => {
+      const catalog = this.deps.modelSources();
+      return catalog.asyncSynthesis === true && catalog.provider === 'api-key'
+        && catalog.authorizeSynthesis === authorize && turn.owner.ownsCatalog()
+        && (this.deps.picks.get().model ?? this.implicitModelId) === choice.id
+        && this.deps.picks.effortOf(choice.id) === effort
+        && canonicalJson(selected(catalog)) === binding;
+    };
+    turn.currentModel = currentModel;
+    return { ...sources, authorizeSynthesis: async model => {
+      if (!currentModel()) return 'denied';
+      const grant = await authorize(model);
+      return this.ownsTurn(turn) && currentModel() ? grant : 'denied';
+    } };
   }
 
   /** The token margin of model entry `id`, created at the start value on its first turn. */
@@ -612,8 +674,10 @@ export class ChatController {
     return margin;
   }
 
-  /** The follow-up buttons for the session as it stands; none while a turn runs. */
+  /** Only a suspended summary may offer an action during a live turn. */
   private followups(): ChatFollowup[] {
+    const recovery = this.turn?.recovery;
+    if (recovery) return [{ label: 'Resume', prompt: '', offerId: recovery.offerId }];
     return this.turn || !this.sessionFollowups ? [] : followupButtons(this.deps.getSession());
   }
 
