@@ -1,4 +1,5 @@
 import { memo, useCallback } from 'react';
+import { useShortcutFocusReturn } from '../hooks/useKeyboardShortcut';
 import type Graph from 'graphology';
 import type { AnalysisMode, AnalysisType, AnalysisGroup } from '../engine/types';
 import { SidePanel } from './SidePanel';
@@ -24,6 +25,7 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
   onClose,
   onSwitchAnalysis,
 }: AnalysisSidebarProps) {
+  const returnFocus = useShortcutFocusReturn();
   const info = ANALYSIS_TYPE_INFO[analysis.type];
   const { result, activeGroupId } = analysis;
 
@@ -145,7 +147,7 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
       </div>
 
       {activeGroupId && (
-        <div className="px-3 py-2 text-[11px] border-t flex items-center justify-between" style={{ color: 'var(--ln-fg-muted)', borderColor: 'var(--ln-border-light)' }}>
+        <div ref={returnFocus} className="px-3 py-2 text-[11px] border-t flex items-center justify-between" style={{ color: 'var(--ln-fg-muted)', borderColor: 'var(--ln-border-light)' }}>
           <span>Viewing subset</span>
           <button
             onClick={onClearGroup}

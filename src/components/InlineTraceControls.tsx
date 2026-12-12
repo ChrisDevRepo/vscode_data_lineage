@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from 'react';
+import { useShortcutFocusReturn } from '../hooks/useKeyboardShortcut';
 import { CloseIcon } from './ui/CloseIcon';
 import { Tooltip } from './ui/Tooltip';
 import { TRACE_ALL_LEVELS } from '../engine/shared/bridgeContract';
@@ -78,6 +79,7 @@ export const InlineTraceControls = memo(function InlineTraceControls({
   estimateCount,
   renderLimit,
 }: InlineTraceControlsProps) {
+  const returnFocus = useShortcutFocusReturn();
   const [upstream, setUpstream] = useState(defaultUpstream);
   const [isUpstreamAll, setIsUpstreamAll] = useState(false);
   const [downstream, setDownstream] = useState(defaultDownstream);
@@ -96,7 +98,7 @@ export const InlineTraceControls = memo(function InlineTraceControls({
   };
 
   return (
-    <div className="ln-trace-config flex items-center justify-between gap-4 px-4 py-2.5">
+    <div ref={returnFocus} className="ln-trace-config flex items-center justify-between gap-4 px-4 py-2.5">
       <div className="flex items-center gap-4 shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium ln-text">From:</span>

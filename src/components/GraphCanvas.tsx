@@ -275,10 +275,13 @@ const MAX_CANVAS_ZOOM = 2;
 /** Keep the map on the edge opposite the selection, within a quarter of the visible pane. */
 function CanvasMinimap({ selectedId, ...props }: MiniMapProps & { selectedId?: string | null }) {
   const node = useInternalNode(selectedId ?? '');
-  const width = useViewportStore(s => Math.min(200, s.width / 4, s.height / 3));
+  const width = useViewportStore(s => Number.isFinite(s.width) && Number.isFinite(s.height)
+    ? Math.min(200, s.width / 4, s.height / 3) : 0);
   const belowCenter = useViewportStore(({ transform: [, y, zoom], height }) =>
     node && y + (node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2) * zoom > height / 2
   );
+  // React Flow divides by the map dimensions before the first pane measurement arrives.
+  if (width <= 0) return null;
   return <MiniMap {...props} position={belowCenter ? 'top-right' : 'bottom-right'}
     style={{ width, height: width * 0.75 }} />;
 }

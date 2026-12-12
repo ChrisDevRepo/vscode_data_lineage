@@ -1,4 +1,4 @@
-import { type RefObject, createContext, useContext, useEffect, useRef } from 'react';
+import { type RefObject, createContext, useCallback, useContext, useEffect, useRef } from 'react';
 import { SHORTCUT_KEYS, type AppShortcutId, isTextEntryTarget, isTextEntryTargetWithContent } from '../ui/keyboardShortcuts';
 
 /** Hosts may restrict graph actions for both shortcut registration and Help. */
@@ -38,6 +38,20 @@ interface KeyboardShortcutOptions {
 
 /** Restricts document shortcuts to events originating in this embedded graph. */
 export const ShortcutRoot = createContext<RefObject<HTMLElement | null> | null>(null);
+
+/** Return focus to the owning graph when a transient control containing focus unmounts. */
+export function useShortcutFocusReturn() {
+  const root = useContext(ShortcutRoot);
+  return useCallback((element: HTMLElement | null) => {
+    if (!element || !root) return;
+    return () => {
+      const scope = root.current;
+      if (scope?.contains(element) && element.contains(element.ownerDocument.activeElement)) {
+        scope.focus({ preventScroll: true });
+      }
+    };
+  }, [root]);
+}
 
 interface RegisteredShortcut {
   root: RefObject<HTMLElement | null> | null;
