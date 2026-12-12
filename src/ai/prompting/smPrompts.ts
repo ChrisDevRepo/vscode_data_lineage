@@ -9,7 +9,7 @@ import { assignEvidenceIds, requiredCtChainNodeIds, requiredDetailSlotIds } from
 import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
 import type { ColumnEdge, SmResult } from '../sm/smTypes';
 import { schemaKey } from '../../utils/sql';
-import { isIndirectEdge } from '../../engine/shared/bridgeContract';
+import { isIndirectEdge, isIndirectOnly } from '../../engine/shared/bridgeContract';
 
 /**
  * Suffix appended when a sub-question forwarded through a non-bodied carrier lands on a bodied
@@ -149,6 +149,18 @@ function buildDirectionLines(
       ? [`- delete-only writers (write to a traced node only by deleting rows; supply it no data): ${direction.deleteOnly.join(', ')}`]
       : []),
   ];
+}
+
+/** Off-chain values still feed the answer. Exclude only inputs known to shape rows alone. */
+function highlightIds(result: SmResult, presented: ReadonlySet<string>): ReadonlySet<string> {
+  if (!result.columnAspect) return presented;
+  const rowInputs = new Set<string>();
+  const otherInputs = new Set<string>();
+  for (const edge of result.columnAspect.edges) {
+    (isIndirectOnly(edge.transforms) ? rowInputs : otherInputs).add(edge.from_node);
+  }
+  return new Set([...presented].filter(id =>
+    id === result.originNodeId || !rowInputs.has(id) || otherInputs.has(id)));
 }
 
 /**
@@ -437,10 +449,11 @@ export function buildSmCompletionEnvelope(
   // The synthesis chain is direct lineage; stored indirect facts reach the must-cover line and the
   // view payload.
   const directColumnEdges = result.columnAspect?.edges.filter(edge => !isIndirectEdge(edge)) ?? [];
+  const highlights = highlightIds(result, presented);
   const flowBlock = directColumnEdges.length > 0
-    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, presented)
+    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights)
     : result.edges.length > 0
-      ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, presented)
+      ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights)
       : '';
   const passthroughFacts = buildPassthroughFlowFacts(result, identifierCaseSensitive);
   const passthroughBlock = passthroughFacts ? '\n' + passthroughFacts : '';
