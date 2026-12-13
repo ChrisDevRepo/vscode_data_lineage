@@ -176,11 +176,6 @@ export interface HopContext {
   caller_requested_outputs?: ScalarReturnTarget[];
   /** List of immediate neighbors available for further exploration. */
   neighbors?: HopNeighbor[];
-  /**
-   * Canonical mission statement — AI-composed at discovery, delivered verbatim every hop.
-   * Survives sliding-memory wipes. Anchors verdicts and respects NL filters the user expressed.
-   */
-  mission_brief?: string;
 }
 
 /** One `prune_neighbors` entry: an unvisited neighbor removed on this node's SQL alone. */

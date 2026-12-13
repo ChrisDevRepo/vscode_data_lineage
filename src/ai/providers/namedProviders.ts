@@ -220,9 +220,13 @@ function createAzure(
   if ((interactive || typeof self !== 'undefined') && !delegatedResource) {
     throw new ModelPortError('no_permission', 'Azure sign-in requires an authorized resource.');
   }
-  const origin = (url: string) => interactive ? new URL(url).origin : withoutTrailingSlash(url);
-  const endpoint = origin(entry.url ?? '');
-  if (delegated && (!endpoint.startsWith('https://') || new URL(endpoint).origin !== endpoint
+  const origin = (url: string) => {
+    if (!URL.canParse(url)) return '';
+    const parsed = new URL(url);
+    return parsed.pathname === '/' && !parsed.search && !parsed.hash ? parsed.origin : withoutTrailingSlash(url);
+  };
+  const endpoint = (interactive || delegated) ? origin(entry.url ?? '') : withoutTrailingSlash(entry.url ?? '');
+  if (delegated && (!endpoint.startsWith('https://') || !URL.canParse(endpoint) || new URL(endpoint).origin !== endpoint
     || endpoint !== origin(delegated.resource) || entry.model !== delegated.deployment)) {
     throw new ModelPortError('no_permission', 'Azure deployment is not authorized.');
   }
@@ -235,7 +239,7 @@ function createAzure(
     configuration: {
       baseURL: `${endpoint}${AZURE_V1_PATH}`,
       fetch: azureFetch(delegated),
-      dangerouslyAllowBrowser: delegatedResource,
+      dangerouslyAllowBrowser: delegatedResource && typeof self !== 'undefined',
       ...(delegated ? { fetchOptions: { redirect: 'error' as const } } : {}),
     },
     useResponsesApi: true,

@@ -776,6 +776,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
       clearRebuildTimeout();
       rebuildTimeoutRef.current = setTimeout(() => {
         rebuildTimeoutRef.current = null;
+        pendingRefreshReset.current = false;
         setIsRebuilding(false);
         notifyUser('Refresh timed out waiting for the extension. The view was reset; try again.');
       }, REBUILD_TIMEOUT_MS);
@@ -1297,6 +1298,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
       } else if (msg.type === 'rebuild-config') {
         clearRebuildTimeout();
         if (!msg.config) {
+          pendingRefreshReset.current = false;
           setIsRebuilding(false);
         } else {
           const merged: ExtensionConfig = {
@@ -1385,7 +1387,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
       }
     };
     return host.subscribe(handler);
-  }, [host, embedded, modeCapabilities.canAcceptPreview, loaded?.reloading, refreshView, refuseOverObjectLimit, view, handleApplyView, clearRebuildTimeout, captureViewSnapshot, reconcileExpandedSchemaView]);
+  }, [host, embedded, modeCapabilities.canAcceptPreview, loaded?.reloading, refreshView, refuseOverObjectLimit, view, clearRebuildTimeout, captureViewSnapshot, reconcileExpandedSchemaView]);
 
 
   const activeProject = projects.find(p => p.id === activeProjectId);

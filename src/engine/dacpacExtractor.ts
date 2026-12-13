@@ -39,6 +39,8 @@ interface DacpacExtractionOptions {
    * identity.
    */
   databaseName?: string;
+  /** Uncompressed `model.xml` cap in bytes; overrides the 200 MB limit in tests. @internal */
+  maxModelXmlBytes?: number;
 }
 
 function countObjectsByType(objs: ExtractedObject[]): Record<'table' | 'view' | 'procedure' | 'function', number> {
@@ -64,7 +66,7 @@ export async function extractDacpac(
   logger?: Logger,
   options: DacpacExtractionOptions = {},
 ): Promise<DatabaseModel> {
-  const xml = await extractModelXml(buffer);
+  const xml = await extractModelXml(buffer, options.maxModelXmlBytes);
   logger?.debug(`Dacpac: ZIP loaded — model.xml=${xml.length} chars`);
 
   const { elements, dspName, identifierCaseSensitive } = parseElements(xml);
@@ -80,15 +82,19 @@ export async function extractDacpac(
  * Phase 1 extraction: a lightweight preview that counts schemas and object types without parsing
  * body scripts, columns or deep dependencies.
  *
+ * @param options - Optional extraction overrides (such as the `model.xml` byte cap in tests).
  * @returns The schema preview and the pre-parsed XML elements for Phase 2.
  */
-export async function extractSchemaPreview(buffer: Uint8Array | ArrayBuffer): Promise<{
+export async function extractSchemaPreview(
+  buffer: Uint8Array | ArrayBuffer,
+  options?: Pick<DacpacExtractionOptions, 'maxModelXmlBytes'>,
+): Promise<{
   preview: SchemaPreview;
   elements: XmlElement[];
   dspName: string;
   identifierCaseSensitive: boolean;
 }> {
-  const xml = await extractModelXml(buffer);
+  const xml = await extractModelXml(buffer, options?.maxModelXmlBytes);
   const { elements, dspName, identifierCaseSensitive } = parseElements(xml);
   const preview = computeSchemaPreviewFromElements(elements, identifierCaseSensitive);
   return { preview, elements, dspName, identifierCaseSensitive };
@@ -213,8 +219,18 @@ function extractObjectsLightweight(elements: XmlElement[], identifierCaseSensiti
   return objects;
 }
 
-/** Loads the dacpac buffer into JSZip and returns the `model.xml` content. */
-async function extractModelXml(buffer: Uint8Array | ArrayBuffer): Promise<string> {
+const MAX_MODEL_XML_BYTES = 200 * 1024 * 1024;
+
+const COLUMN_BEARING_DACPAC_TYPES = new Set([
+  'SqlTable', 'SqlExternalTable', 'SqlView',
+  'SqlInlineTableValuedFunction', 'SqlMultiStatementTableValuedFunction',
+]);
+
+/** Loads the dacpac buffer into JSZip and returns the `model.xml` content with a size cap. */
+async function extractModelXml(
+  buffer: Uint8Array | ArrayBuffer,
+  maxModelXmlBytes = MAX_MODEL_XML_BYTES,
+): Promise<string> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buffer);
@@ -228,7 +244,43 @@ async function extractModelXml(buffer: Uint8Array | ArrayBuffer): Promise<string
   }
   const modelFile = zip.file('model.xml');
   if (!modelFile) throw new Error('model.xml not found in .dacpac');
-  return modelFile.async('string');
+  return new Promise<string>((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    const stream = modelFile.nodeStream('nodebuffer');
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      stream.pause();
+      reject(err);
+    };
+    stream.on('data', (chunk: Uint8Array) => {
+      if (settled) return;
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxModelXmlBytes) {
+        const limit = maxModelXmlBytes >= 1024 * 1024
+          ? `${maxModelXmlBytes / (1024 * 1024)} MB`
+          : `${maxModelXmlBytes} bytes`;
+        fail(new Error(`model.xml exceeds maximum uncompressed size of ${limit}`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on('error', (err: unknown) => fail(err instanceof Error ? err : new Error(String(err))));
+    stream.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const merged = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      resolve(new TextDecoder('utf-8').decode(merged));
+    });
+    stream.resume();
+  });
 }
 
 /**
@@ -249,17 +301,24 @@ function parseElements(xml: string): { elements: XmlElement[]; dspName: string; 
     cdataPropName: CDATA_PROP,
   });
 
-  let doc: any;
+  let doc: unknown;
   try {
     doc = parser.parse(xml, true);
-  } catch {
-    throw new Error('Failed to parse model.xml — the file may be corrupted');
+  } catch (err) {
+    throw Object.assign(new Error('Failed to parse model.xml — the file may be corrupted'), { cause: err });
   }
-  const model = doc?.DataSchemaModel?.Model;
+  const schemaModel = (doc as {
+    DataSchemaModel?: {
+      Model?: { Element?: unknown };
+      '@_DspName'?: string;
+      '@_CollationCaseSensitive'?: string;
+    };
+  } | undefined)?.DataSchemaModel;
+  const model = schemaModel?.Model;
   if (!model) throw new Error('Invalid model.xml: missing DataSchemaModel/Model');
 
-  const elements: XmlElement[] = asArray(model.Element);
-  const dspName: string = doc.DataSchemaModel?.['@_DspName'] ?? '';
+  const elements: XmlElement[] = asArray(model.Element as XmlElement | XmlElement[] | undefined);
+  const dspName: string = schemaModel?.['@_DspName'] ?? '';
   const optionElements = elements.filter(el => el['@_Type'] === 'SqlDatabaseOptions');
   const databaseOptions = asArray(optionElements[0]?.Property);
   const catalogs = databaseOptions.filter(prop => prop['@_Name'] === 'CatalogCollation');
@@ -269,7 +328,7 @@ function parseElements(xml: string): { elements: XmlElement[]; dspName: string; 
   const containment = containments[0]?.['@_Value'];
   const checkedOptions = optionElements.length <= 1 && catalogs.length <= 1 && containments.length <= 1;
   const catalogUsesModel = (!/SqlAzure|SqlHyperscale|SqlDbFabric/.test(dspName) && (containment === undefined || containment === '0')) || catalog === '0';
-  const identifierCaseSensitive = doc.DataSchemaModel?.['@_CollationCaseSensitive'] === 'True' && checkedOptions && catalogUsesModel && (catalog === undefined || catalog === '0');
+  const identifierCaseSensitive = schemaModel?.['@_CollationCaseSensitive'] === 'True' && checkedOptions && catalogUsesModel && (catalog === undefined || catalog === '0');
   return { elements, dspName, identifierCaseSensitive };
 }
 
@@ -335,10 +394,6 @@ function extractObjects(elements: XmlElement[], constraintElements: XmlElement[]
     const { schema, objectName } = parseName(name);
     const bodyScript = getBodyScript(el, type, schema, objectName);
 
-    const COLUMN_BEARING_DACPAC_TYPES = new Set([
-      'SqlTable', 'SqlExternalTable', 'SqlView',
-      'SqlInlineTableValuedFunction', 'SqlMultiStatementTableValuedFunction',
-    ]);
     let columns: ColumnDef[] | undefined;
     let fks: ForeignKeyInfo[] | undefined;
     if (COLUMN_BEARING_DACPAC_TYPES.has(type)) {

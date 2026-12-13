@@ -64,7 +64,7 @@ export function useToolbarOverflow(barRef: RefObject<HTMLElement | null>, items:
     setKept(fit >= known.length ? null : fit);
   }, [barRef, keys]);
 
-  useLayoutEffect(measure);
+  useLayoutEffect(measure, [measure]);
   useLayoutEffect(() => {
     const bar = barRef.current;
     if (!bar) return;

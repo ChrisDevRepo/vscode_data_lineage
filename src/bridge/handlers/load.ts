@@ -11,6 +11,7 @@ import { checkObjectLimit, formatObjectLimitMessage } from '../../engine/modelFi
 import type { DbSession } from '../../engine/db/dbSession';
 import { usesMssqlExtension } from '../../engine/db/mssqlRetiring';
 import { redactSecrets } from '../../utils/redact';
+import { errorMessage } from '../../utils/errorMessage';
 import { importDatabase, previewDatabase } from '../../engine/databaseImport';
 import { createProject, updateProject, type ProjectStore } from '../../engine/projectStore';
 import { buildBareGraph } from '../../ai/support/graphUtils';
@@ -289,7 +290,7 @@ export function createLoadHandlers(
       dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
       host.postMessage({ type: 'dacpac-model', model, config, sourceName: 'AdventureWorks (Demo)', autoVisualize: true, isDemo: true });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactSecrets(errorMessage(err));
       inlineNotices.notifyError(
         dacpacLogger,
         'Load demo',
@@ -488,7 +489,7 @@ export function createLoadHandlers(
             bridgeLogger.debug(`Dacpac file not found: ${project.connection.path}`);
             host.postMessage({ type: 'last-dacpac-gone' });
           } else {
-            const reason = err instanceof Error ? err.message : String(err);
+            const reason = redactSecrets(errorMessage(err));
             bridgeLogger.error('Load project', err);
             bridgeLogger.debug(`Load project failed: ${project.connection.path}`);
             host.postMessage({ type: 'db-error', message: `Could not load ${project.connection.displayName}: ${reason}` });
@@ -540,7 +541,7 @@ export function createLoadHandlers(
       try {
         installFilteredDacpac(host, state.cachedDacpac, msg.schemas, config, msg.projectId ? { id: msg.projectId, name: projectName } : null, projectName);
       } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
+        const reason = redactSecrets(errorMessage(err));
         dacpacLogger.error('Dacpac visualize', err);
         host.postMessage({ type: 'db-error', message: `Could not build the lineage model: ${reason}` });
       }
@@ -579,6 +580,7 @@ export function createLoadHandlers(
         await runDbPhase2Host(host, conn, msg.schemas, conn.connectionInfo.database, sourceName, unlessCancelled(live, (m) => {
           if (pendingProject) {
             setCurrentModel(m, true, { id: pendingProject.id, name: pendingProject.name });
+            getSession().sourceLabel = `database (${sourceName})`;
           } else {
             setCurrentModel(m, true, null);
             getSession().projectName = sourceName;

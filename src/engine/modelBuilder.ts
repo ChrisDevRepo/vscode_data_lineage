@@ -21,6 +21,7 @@ import {
 import { parseSqlBody, extractExternalRefs } from './sqlBodyParser';
 import { quoteIdentifier, stripBrackets, splitSqlName, schemaKey } from '../utils/sql';
 import { Logger, trunc, sanitizeForLog } from '../utils/log';
+import { redactSecrets } from '../utils/redact';
 import { ColumnStore } from './columnStore';
 import { SYSTEM_SCHEMAS, XML_METHODS, CLR_TYPE_METHODS } from './shared/sqlMetadata';
 import { normalizeName } from './shared/sqlIdentifier';
@@ -181,9 +182,9 @@ export function parseName(fullName: string): { schema: string; objectName: strin
   return { schema: 'dbo', objectName: parts[0] };
 }
 
-/** Whether a name has a schema qualifier ('dbo.Table' vs 'Table'). */
+/** Whether a name has a schema qualifier ('dbo.Table' vs 'Table' or '[obj.with.dot]'). */
 function isSchemaQualified(name: string): boolean {
-  return stripBrackets(name).includes('.');
+  return splitSqlName(name).length >= 2;
 }
 
 /** Whether a reference points to a known system schema (e.g. sys, INFORMATION_SCHEMA). */
@@ -710,6 +711,78 @@ function hashUrl(url: string): string {
   return createHash('sha256').update(url, 'utf16le').digest('hex');
 }
 
+const SENSITIVE_QUERY_PARAM = /^(?:sig|sas|sv|token|access_token|api[-_]?key|key|secret|password|pwd|auth|authorization|credential)$/i;
+const AZURE_STORAGE_SCHEMES = new Set(['abfs:', 'abfss:', 'wasb:', 'wasbs:']);
+const AZURE_STORAGE_CONTAINER_PREFIX = /^((?:abfs|abfss|wasb|wasbs):\/\/[^/?#\s:@]+@)/i;
+
+/** Applies secret redaction to a URL piece, decoding percent-escapes when that exposes a secret. */
+function redactUrlText(text: string): string {
+  const direct = redactSecrets(text);
+  if (direct !== text) return direct;
+  try {
+    const decoded = decodeURIComponent(text);
+    if (decoded !== text) {
+      const redacted = redactSecrets(decoded);
+      if (redacted !== decoded) return redacted;
+    }
+  } catch {
+    // Keep malformed percent-escapes untouched.
+  }
+  return text;
+}
+
+/** Redacts secret params and credential literals inside a URL fragment. */
+function redactFragment(hash: string): string {
+  const parts = hash.slice(1).split('&').map((part) => {
+    const eq = part.indexOf('=');
+    if (eq >= 0) {
+      const k = part.slice(0, eq);
+      const v = part.slice(eq + 1);
+      if (SENSITIVE_QUERY_PARAM.test(k) || redactUrlText(v) !== v) return `${k}=REDACTED`;
+    }
+    return redactUrlText(part);
+  });
+  return `#${parts.join('&')}`;
+}
+
+/**
+ * Strips URL userinfo (preserving Azure storage `container@account` when no password is present)
+ * and redacts secrets across query, path and fragment before storage.
+ */
+function sanitizeExternalUrl(url: string): string {
+  if (URL.canParse(url)) {
+    const parsed = new URL(url);
+    const keepContainer = AZURE_STORAGE_SCHEMES.has(parsed.protocol) && parsed.password === '';
+    if (!keepContainer && (parsed.username || parsed.password)) {
+      parsed.username = '';
+      parsed.password = '';
+    }
+    for (const [k, v] of [...parsed.searchParams.entries()]) {
+      if (
+        SENSITIVE_QUERY_PARAM.test(k) ||
+        redactUrlText(v) !== v ||
+        redactSecrets(`${k}=${v}`) !== `${k}=${v}`
+      ) {
+        parsed.searchParams.set(k, 'REDACTED');
+      } else if (redactUrlText(k) !== k) {
+        parsed.searchParams.delete(k);
+        parsed.searchParams.append('REDACTED', v);
+      }
+    }
+    const serialized = parsed.toString();
+    const tail = parsed.pathname + parsed.search + parsed.hash;
+    const authority = serialized.slice(0, serialized.length - tail.length);
+    const safePath = parsed.pathname.split('/').map(redactUrlText).join('/');
+    const safeHash = parsed.hash ? redactFragment(parsed.hash) : '';
+    return `${authority}${safePath}${parsed.search}${safeHash}`;
+  }
+  const containerMatch = AZURE_STORAGE_CONTAINER_PREFIX.exec(url);
+  if (containerMatch) {
+    return containerMatch[1] + redactSecrets(url.slice(containerMatch[1].length));
+  }
+  return redactSecrets(url);
+}
+
 /** Extracts the last path segment of a URL, capped at `maxLen` characters. */
 function lastUrlSegment(url: string, maxLen = 40): string {
   const cleaned = url.replace(/[?#].*$/, '');
@@ -750,17 +823,18 @@ function createVirtualNodes(
     if (!externalRefsEnabled || !node.bodyScript) continue;
     const refs = extractExternalRefs(node.bodyScript);
     for (const ref of refs) {
-      let virtualId = fileNodeMap.get(ref.url);
+      const safeUrl = sanitizeExternalUrl(ref.url);
+      let virtualId = fileNodeMap.get(safeUrl);
       if (!virtualId) {
-        const hash = hashUrl(ref.url);
+        const hash = hashUrl(safeUrl);
         virtualId = `[__ext__].[${hash}]`;
-        fileNodeMap.set(ref.url, virtualId);
+        fileNodeMap.set(safeUrl, virtualId);
         if (!nodeIds.has(virtualId)) {
           nodeIds.add(virtualId);
           nodes.push({
-            id: virtualId, schema: '', name: lastUrlSegment(ref.url),
+            id: virtualId, schema: '', name: lastUrlSegment(safeUrl),
             fullName: virtualId, type: 'external', externalType: 'file',
-            externalUrl: ref.url,
+            externalUrl: safeUrl,
           });
         }
       }

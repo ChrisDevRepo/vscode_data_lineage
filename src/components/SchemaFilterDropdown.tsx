@@ -85,18 +85,20 @@ export const SchemaFilterDropdown = memo(function SchemaFilterDropdown({
 
       <div className="overflow-y-auto flex-1">
         {filteredSchemas.map((schema) => (
-          <label key={schema} className="flex items-center gap-2 px-2 py-1.5 rounded-sm transition-colors ln-list-item cursor-pointer">
+          <div key={schema} className="flex items-center gap-2 px-2 py-1.5 rounded-sm transition-colors ln-list-item">
             {onToggleSchema && (
               <input
                 type="checkbox"
                 checked={selectedSchemas.has(schema)}
                 onChange={() => onToggleSchema(schema)}
                 aria-label={schema}
+                id={`ln-schema-cb-${schema}`}
                 className="w-4 h-4 rounded-sm border cursor-pointer ln-checkbox"
               />
             )}
             <Tooltip content={focusSchemas.has(schema) ? 'Unfocus schema' : 'Focus schema'}>
               <button
+                type="button"
                 onClick={() => onToggleFocusSchema(schema)}
                 aria-label={`Focus schema ${schema}`}
                 aria-pressed={focusSchemas.has(schema)}
@@ -106,8 +108,13 @@ export const SchemaFilterDropdown = memo(function SchemaFilterDropdown({
                 {focusSchemas.has(schema) ? '⭐' : '☆'}
               </button>
             </Tooltip>
-            <span className="flex-1 text-sm ln-text">{schema}</span>
-          </label>
+            <label
+              htmlFor={onToggleSchema ? `ln-schema-cb-${schema}` : undefined}
+              className={`flex-1 text-sm ln-text${onToggleSchema ? ' cursor-pointer' : ''}`}
+            >
+              {schema}
+            </label>
+          </div>
         ))}
       </div>
     </ToolbarDropdown>

@@ -467,7 +467,8 @@ export function analyzeExternalRefs(graph: Graph): AnalysisResult {
     const nodeIds = [id, ...neighborIds];
 
     if (externalType === 'file') {
-      const label = externalUrl ? externalUrl.split('/').filter(Boolean).pop() ?? name : name;
+      const cleanedUrl = externalUrl.replace(/[?#].*$/, '');
+      const label = cleanedUrl ? cleanedUrl.split('/').filter(Boolean).pop() ?? name : name;
       fileGroups.push({
         id: `extref-${id}`,
         label,

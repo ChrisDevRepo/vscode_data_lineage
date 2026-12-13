@@ -195,14 +195,6 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
   const classification = sess.requireLockedClassification();
   const isCtMode = engine.currentAnalysisMode === 'ct';
   const freshSubmission = (engine.heldFindingFocus ?? null) === null;
-  const servedSchema = submitFindingsSchemaForMode(
-    isCtMode ? 'ct' : 'bb',
-    classification,
-    freshSubmission,
-    isCtMode ? engine.hopSubmitColumns : undefined,
-    engine.heldFailed ?? null,
-    sess.outputDefinitions,
-  );
   const tasks = engine.getCurrentTasks();
   const canPrune = engine.canPruneCurrent;
   const questions = canPrune ? tasks.map(task => ({ ...task, question: selfPruneTaskQuestion(task) })) : [...tasks];
@@ -226,9 +218,20 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
   const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
   const focus = buildWorkerHopMessage(hop, focusId);
-  const recentRejections = sess.memory.getRecentRejections().filter(rejection =>
-    rejection.atHop < engine.currentHop
-    && (rejection.nodeId !== undefined || faultLineAppliesToSchema(rejection.reason, servedSchema)));
+  const priorRejections = sess.memory.getRecentRejections().filter(rejection => rejection.atHop < engine.currentHop);
+  let servedSchema: ReturnType<typeof submitFindingsSchemaForMode> | undefined;
+  const recentRejections = priorRejections.filter((rejection) => {
+    if (rejection.nodeId !== undefined) return true;
+    servedSchema ??= submitFindingsSchemaForMode(
+      isCtMode ? 'ct' : 'bb',
+      classification,
+      freshSubmission,
+      isCtMode ? engine.hopSubmitColumns : undefined,
+      engine.heldFailed ?? null,
+      sess.outputDefinitions,
+    );
+    return faultLineAppliesToSchema(rejection.reason, servedSchema);
+  });
   const rejectionsBlock = buildRecentRejectionsBlock(recentRejections);
   const neighborIds = hop?.neighbors?.map(neighbor => neighbor.id) ?? [];
   const memory = buildMemoryBlock(sess.memory.getShortTermMemory(neighborIds));
@@ -259,12 +262,17 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
  * from the slots `engine.getResult()` hands the envelope builder, the same
  * {@link assignEvidenceIds} ids.
  */
-export function buildSynthesisInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
+export function buildSynthesisInstruction(
+  sess: AiSession,
+  ctx: StagePromptContext,
+  result?: ReturnType<NavigationEngine['getResult']>,
+): StageSystemInstruction {
   const engine = sess.stateMachine as NavigationEngine | null;
   const stage = resolveStage(sess, 'synthesis', sess.requireLockedClassification());
   const stableContext = buildStableContextBlocks(sess, engine);
-  const analysisMode: 'bb' | 'ct' = engine?.columnAspect ? 'ct' : 'bb';
-  const capturedSql = engine !== null && assignEvidenceIds(engine.getResult().detail_slots).blocks.size > 0;
+  const analysisMode: 'bb' | 'ct' = engine?.currentAnalysisMode ?? 'bb';
+  const resolvedResult = result ?? engine?.getResult();
+  const capturedSql = resolvedResult !== undefined && assignEvidenceIds(resolvedResult.detail_slots).blocks.size > 0;
   return {
     system: assemblePhaseSystem('synthesis', { ...ctx, capturedSql, definitions: sess.outputDefinitions }, [stage.prompt, ...stableContext.blocks], analysisMode),
     templateKeys: stage.shippedKeys,

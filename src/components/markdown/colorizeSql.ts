@@ -66,8 +66,3 @@ export async function colorizeSqlBlocks(root: ParentNode): Promise<void> {
     return monacoEditor.editor.colorizeElement(block, { theme, mimeType: 'sql' });
   }));
 }
-
-/** Re-applies the current VS Code theme to colored SQL blocks after a theme change. */
-export function applySqlTheme(): void {
-  monacoEditor.editor.setTheme(sqlTheme());
-}

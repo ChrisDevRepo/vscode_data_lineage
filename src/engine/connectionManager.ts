@@ -56,7 +56,10 @@ export function stripSensitiveFields(source: Record<string, unknown>): StoredCon
 }
 
 const DmvQueriesConfigSchema = z.object({
-  version: z.coerce.number().optional(),
+  version: z.union([
+    z.number().int().positive(),
+    z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive()),
+  ]).optional(),
   queries: z.array(z.unknown()).optional()
 }).passthrough();
 

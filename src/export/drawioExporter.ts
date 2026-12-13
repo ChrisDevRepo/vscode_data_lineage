@@ -145,7 +145,7 @@ function buildDiagram(
     schemas.forEach((schema, i) => {
       const y = padY + headerH + i * rowH + 10;
       const color = externalSchemas.has(schema)
-        ? getExternalNodeColor()
+        ? getExternalNodeColor(true)
         : getSchemaColorFromMap(schema, colorMap, identifierCaseSensitive);
       cells.push(
         vertex(
@@ -266,6 +266,20 @@ function buildDiagram(
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + builder.build(file);
 }
 
+/** Translates positions so negative coordinates start at the fixed graph offset. */
+function computeGraphOffset(positioned: ReadonlyArray<{ position: { x: number; y: number } }>): { offsetX: number; offsetY: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const { position } of positioned) {
+    minX = Math.min(minX, position.x);
+    minY = Math.min(minY, position.y);
+  }
+  return {
+    offsetX: GRAPH_OFFSET_X - Math.min(0, minX),
+    offsetY: GRAPH_OFFSET_Y - Math.min(0, minY),
+  };
+}
+
 /** Converts a set of React Flow nodes and edges into a Draw.io compatible XML (mxfile) format. */
 export function exportToDrawio(
   nodes: FlowNode<CustomNodeData>[],
@@ -276,14 +290,7 @@ export function exportToDrawio(
 ): string {
   if (nodes.length === 0 && clusterNodes.length === 0) return '';
 
-  let minX = Infinity,
-    minY = Infinity;
-  for (const { position } of [...nodes, ...clusterNodes]) {
-    minX = Math.min(minX, position.x);
-    minY = Math.min(minY, position.y);
-  }
-  const offsetX = GRAPH_OFFSET_X - Math.min(0, minX);
-  const offsetY = GRAPH_OFFSET_Y - Math.min(0, minY);
+  const { offsetX, offsetY } = computeGraphOffset([...nodes, ...clusterNodes]);
 
   const realSchemas = new Set(
     nodes
@@ -325,7 +332,7 @@ export function exportToDrawio(
           height: 70,
           color:
             d.objectType === 'external'
-              ? getExternalNodeColor()
+              ? getExternalNodeColor(true)
               : getSchemaColorFromMap(
                   d.schema,
                   colorMap,
@@ -379,6 +386,7 @@ export function exportSchemaOverviewToDrawio(
     true,
     identifierCaseSensitive,
   );
+  const { offsetX, offsetY } = computeGraphOffset(nodes);
   const cards = nodes.map(
     (node) =>
       [
@@ -390,9 +398,10 @@ export function exportSchemaOverviewToDrawio(
             colorMap,
             node.data.typeBreakdown,
             identifierCaseSensitive,
+            true,
           ),
-          GRAPH_OFFSET_X,
-          GRAPH_OFFSET_Y,
+          offsetX,
+          offsetY,
         ),
       ] as const,
   );

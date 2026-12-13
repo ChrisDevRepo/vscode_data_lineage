@@ -1,12 +1,13 @@
 import * as vscode from 'vscode';
 import { getConfiguredAuthProviderId, getSessionFromVSCode } from '@microsoft/vscode-azext-azureauth';
 import { createFoundrySignIn } from '../ai/providers/foundryAuth';
+import type { SecretStore } from '../ports';
 import type { Logger } from '../utils/log';
 
 const key = (id: string) => `dataLineageViz.ai.foundry.${id}`;
 
 /** VS Code manages consent, token freshness and sign-out of the Microsoft account. */
-export function foundrySignIn(secrets: Pick<vscode.SecretStorage, 'get' | 'store' | 'delete'>, logger: Pick<Logger, 'info' | 'warn' | 'debug'>) {
+export function foundrySignIn(secrets: SecretStore, logger: Pick<Logger, 'info' | 'warn' | 'debug'>) {
   return createFoundrySignIn({
     async authorize(scope) {
       const session = await getSessionFromVSCode(scope, undefined, { createIfNone: true, clearSessionPreference: true });

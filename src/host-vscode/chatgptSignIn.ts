@@ -17,6 +17,7 @@ import { ModelPortError } from '../ai/model/modelPort';
 import { isChatGptSignIn, type NamedModelEntry } from '../ai/providers/modelEntries';
 import { errorMessage } from '../utils/errorMessage';
 import { sanitizeProviderError } from '../ai/support/text';
+import type { SecretStore } from '../ports';
 import type { Logger } from '../utils/log';
 
 const ISSUER = 'https://auth.openai.com';
@@ -61,12 +62,7 @@ class SignInError extends Error {
   }
 }
 
-/** The part of `vscode.SecretStorage` the sign-in uses. */
-export interface SecretStore {
-  get(key: string): PromiseLike<string | undefined>;
-  store(key: string, value: string): PromiseLike<void>;
-  delete(key: string): PromiseLike<void>;
-}
+export type { SecretStore };
 
 /**
  * What survives in SecretStorage. `hostId`, `clientId` and `sub` outlive a sign-out: the id
@@ -100,7 +96,7 @@ async function tokenErrorCode(response: Response): Promise<string> {
   try {
     const body = await response.json() as { error?: unknown };
     const error = typeof body.error === 'object' && body.error !== null ? (body.error as { code?: unknown }).code : body.error;
-    if (typeof error === 'string') return error;
+    if (typeof error === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(error)) return error;
   } catch { /* the status below names the failure */ }
   return `HTTP ${response.status}`;
 }
@@ -111,10 +107,10 @@ async function tokenErrorCode(response: Response): Promise<string> {
  *
  * @throws When the signature or the issuer's key set is not valid.
  */
-async function checkIdTokenSignature(response: Response): Promise<void> {
+async function checkIdTokenSignature(response: Response, options: { signal: () => AbortSignal }): Promise<void> {
   const issuer = new URL(ISSUER);
-  const server = await oauth.processDiscoveryResponse(issuer, await oauth.discoveryRequest(issuer, REQUEST_OPTIONS));
-  await oauth.validateApplicationLevelSignature(server, response, REQUEST_OPTIONS);
+  const server = await oauth.processDiscoveryResponse(issuer, await oauth.discoveryRequest(issuer, options));
+  await oauth.validateApplicationLevelSignature(server, response, options);
 }
 
 /**
@@ -146,20 +142,29 @@ async function startLoopback(): Promise<Loopback> {
   let deliver!: (query: URLSearchParams) => void;
   const callback = new Promise<URLSearchParams>((resolve) => { deliver = resolve; });
   const server: Server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
     if (req.method !== 'GET' || url.pathname !== CALLBACK_PATH) {
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('You can close this tab and return to VS Code.');
-    deliver(url.searchParams);
+    res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'close',
+    }).end('You can close this tab and return to VS Code.', () => deliver(url.searchParams));
   });
   const listen = (port: number) => new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
   await listen(PREFERRED_PORT).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'EADDRINUSE') throw error;
+    if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
     return listen(0);
   });
   const { port } = server.address() as AddressInfo;
@@ -171,17 +176,21 @@ async function startLoopback(): Promise<Loopback> {
  * first, so a cancel or a fast callback is never missed.
  */
 async function awaitCallback(loopback: Loopback, signal: AbortSignal, open: () => PromiseLike<unknown>): Promise<URLSearchParams> {
+  if (signal.aborted) throw new SignInError('The ChatGPT sign-in was cancelled.');
   let stop = () => {};
   const waiting = new Promise<URLSearchParams>((resolve, reject) => {
     const timer = setTimeout(() => reject(new SignInError('The ChatGPT sign-in timed out.')), SIGN_IN_TIMEOUT_MS);
     const cancel = () => reject(new SignInError('The ChatGPT sign-in was cancelled.'));
     stop = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); };
-    if (signal.aborted) cancel();
-    else signal.addEventListener('abort', cancel, { once: true });
+    signal.addEventListener('abort', cancel, { once: true });
     void loopback.callback.then(resolve);
   });
+  // Attach a rejection handler before awaiting `open()` so an abort while opening never surfaces
+  // as an unhandled rejection.
+  void waiting.catch(() => {});
   try {
-    await open();
+    const opened = await open();
+    if (opened === false) throw new SignInError('Could not open the browser for ChatGPT sign-in.');
     return await waiting;
   } finally {
     stop();
@@ -246,6 +255,7 @@ export class ChatgptSignIn {
    * @throws {@link SignInError} when the user cancels, the browser flow fails or a check fails.
    */
   async signIn(signal: AbortSignal): Promise<string | undefined> {
+    if (signal.aborted) throw new SignInError('The ChatGPT sign-in was cancelled.');
     const { stored, version } = await this.withSession(async () => ({
       stored: await this.load(true), version: this.sessionVersion,
     }));
@@ -258,6 +268,8 @@ export class ChatgptSignIn {
     // A registered install reauthorizes with its issued client id and no name hint; only the first
     // sign-in registers through the bootstrap client.
     const issued = stored.clientId;
+    const reqOptions = { signal: () => AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) };
+    const tokenOptions = { ...reqOptions, additionalParameters: { resource: CHATGPT_API_BASE } };
     try {
       const authorize = new URL(AUTHORIZE_URL);
       authorize.search = new URLSearchParams({
@@ -283,12 +295,12 @@ export class ChatgptSignIn {
       if (!clientId) throw new SignInError('The ChatGPT sign-in was not completed.');
       if (returned !== null && returned !== clientId) throw new SignInError('The ChatGPT sign-in was issued a different client; sign-in stopped.');
       const client: oauth.Client = { client_id: clientId };
-      const response = await oauth.authorizationCodeGrantRequest(AS, client, oauth.None(), callback, loopback.redirectUri, verifier, TOKEN_OPTIONS);
+      const response = await oauth.authorizationCodeGrantRequest(AS, client, oauth.None(), callback, loopback.redirectUri, verifier, tokenOptions);
       if (!response.ok) throw new SignInError(`The ChatGPT sign-in was refused (${await tokenErrorCode(response)}). Try again.`);
       const processed = await oauth.processAuthorizationCodeResponse(AS, client, response, { expectedNonce: nonce, requireIdToken: true });
       const tokens = TokenResponseSchema.parse(processed);
       if (!tokens.scope?.split(' ').includes(INFERENCE_SCOPE)) throw new SignInError('The ChatGPT sign-in did not grant the access this extension needs.');
-      await checkIdTokenSignature(response);
+      await checkIdTokenSignature(response, reqOptions);
       const { sub, email } = oauth.getValidatedIdTokenClaims(processed)!;
       // A returning account must be the one the issued client was registered for, before its
       // tokens replace the stored ones.
@@ -296,6 +308,7 @@ export class ChatgptSignIn {
         throw new SignInError('The ChatGPT sign-in returned another account than the one this install signed in with; sign in with that account.');
       }
       await this.withSession(async () => {
+        if (signal.aborted) throw new SignInError('The ChatGPT sign-in was cancelled.');
         if (version !== this.sessionVersion) throw new SignInError('The ChatGPT sign-in was superseded.');
         await this.save({
           hostId: stored.hostId,
@@ -352,7 +365,7 @@ export class ChatgptSignIn {
     const { token } = await this.withSession(async () => {
       if (this.refreshing) return { token: this.refreshing };
       const stored = await this.load();
-      if (!stored.accessToken || !stored.refreshToken) throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
+      if (!stored.clientId || !stored.accessToken || !stored.refreshToken) throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
       if (stored.expiresAt !== undefined && stored.expiresAt - REFRESH_MARGIN_MS > Date.now()) return { token: stored.accessToken };
       const refresh = this.refresh(stored, this.sessionVersion).finally(() => {
         if (this.refreshing === refresh) this.refreshing = undefined;
@@ -409,19 +422,28 @@ export class ChatgptSignIn {
   }
 
   private async refresh(stored: Stored, version: number): Promise<string> {
-    const client: oauth.Client = { client_id: stored.clientId! };
-    const response = await oauth.refreshTokenGrantRequest(AS, client, oauth.None(), stored.refreshToken!, TOKEN_OPTIONS);
-    if (!response.ok) {
-      const code = await tokenErrorCode(response);
-      this.logger.error(`ChatGPT token refresh failed — provider=openai step=refresh status=${response.status} code=${code}`, new Error(`HTTP ${response.status}`));
-      if (TERMINAL_REFRESH_ERRORS.has(code)) {
-        await this.commitRefresh(version, () => this.clearTokens(stored));
-        this.logger.info('ChatGPT sign-in expired; the stored tokens were cleared');
-        throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
+    if (!stored.clientId || !stored.refreshToken) throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
+    const client: oauth.Client = { client_id: stored.clientId };
+    let tokens: z.infer<typeof TokenResponseSchema>;
+    try {
+      const response = await oauth.refreshTokenGrantRequest(AS, client, oauth.None(), stored.refreshToken, TOKEN_OPTIONS);
+      if (!response.ok) {
+        const code = await tokenErrorCode(response);
+        this.logger.error(`ChatGPT token refresh failed — provider=openai step=refresh status=${response.status} code=${code}`, new Error(`HTTP ${response.status}`));
+        if (TERMINAL_REFRESH_ERRORS.has(code)) {
+          await this.commitRefresh(version, () => this.clearTokens(stored));
+          this.logger.info('ChatGPT sign-in expired; the stored tokens were cleared');
+          throw new ModelPortError('no_permission', CHATGPT_SIGN_IN_REQUIRED);
+        }
+        throw new ModelPortError('provider_error', `The ChatGPT sign-in could not be refreshed (${code}).`);
       }
-      throw new ModelPortError('provider_error', `The ChatGPT sign-in could not be refreshed (${code}).`);
+      tokens = TokenResponseSchema.parse(await oauth.processRefreshTokenResponse(AS, client, response));
+    } catch (error) {
+      if (error instanceof ModelPortError) throw error;
+      const message = sanitizeProviderError(errorMessage(error));
+      this.logger.error('ChatGPT token refresh failed — provider=openai step=refresh', error);
+      throw new ModelPortError('provider_error', `The ChatGPT sign-in could not be refreshed (${message}).`);
     }
-    const tokens = TokenResponseSchema.parse(await oauth.processRefreshTokenResponse(AS, client, response));
     // The refresh token rotated: it is stored before anything else uses the new access token.
     await this.commitRefresh(version, () => this.save({
       ...stored, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000,

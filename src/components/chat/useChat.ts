@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from 'react';
+import { useCallback, useEffect, useMemo, useReducer } from 'react';
 import { useHost } from '../../contexts/HostContext';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../../engine/shared/bridgeContract';
 import type { ChatToExtensionMsg } from '../../engine/shared/chatContract';
@@ -63,27 +63,29 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
   }, [host, webLog]);
 
   const { turnId, selectedModelId } = state;
-  const actions: ChatActions = {
-    send: useCallback((text: string) => {
-      dispatch({ type: 'send', text });
-      host.post({ type: 'chat.send', text, modelId: selectedModelId });
-    }, [host, selectedModelId]),
-    followup: useCallback((offerId: string) => host.post({ type: 'chat.followup', offerId, modelId: selectedModelId }), [host, selectedModelId]),
-    cancel: useCallback(() => {
-      // Stop is offered only while the host reports a turn, so `turnId` is set here.
-      if (turnId !== undefined) host.post({ type: 'chat.cancel', turnId });
-    }, [host, turnId]),
-    decideGate: useCallback((gateTurnId, gateId, decision, text) => {
-      dispatch({ type: 'gate-decided', turnId: gateTurnId, gateId, decision });
-      host.post({ type: 'chat.gate', turnId: gateTurnId, gateId, decision, ...(text ? { text } : {}) });
-    }, [host]),
-    newChat: useCallback(() => {
-      dispatch({ type: 'clear-followups' });
-      host.post({ type: 'chat.newChat' });
-    }, [host]),
-    modelCommand: useCallback((command: ModelCommand) => host.post({ type: 'chat.modelCommand', command }), [host]),
-    selectModel: useCallback((modelId: string) => host.post({ type: 'chat.selectModel', modelId }), [host]),
-    selectEffort: useCallback((modelId: string, effort: string) => host.post({ type: 'chat.selectEffort', modelId, effort }), [host]),
-  };
-  return { state, actions };
+  const send = useCallback((text: string) => {
+    dispatch({ type: 'send', text });
+    host.post({ type: 'chat.send', text, modelId: selectedModelId });
+  }, [host, selectedModelId]);
+  const followup = useCallback((offerId: string) => host.post({ type: 'chat.followup', offerId, modelId: selectedModelId }), [host, selectedModelId]);
+  const cancel = useCallback(() => {
+    // Stop is offered only while the host reports a turn, so `turnId` is set here.
+    if (turnId !== undefined) host.post({ type: 'chat.cancel', turnId });
+  }, [host, turnId]);
+  const decideGate = useCallback<ChatActions['decideGate']>((gateTurnId, gateId, decision, text) => {
+    dispatch({ type: 'gate-decided', turnId: gateTurnId, gateId, decision });
+    host.post({ type: 'chat.gate', turnId: gateTurnId, gateId, decision, ...(text ? { text } : {}) });
+  }, [host]);
+  const newChat = useCallback(() => {
+    dispatch({ type: 'clear-followups' });
+    host.post({ type: 'chat.newChat' });
+  }, [host]);
+  const modelCommand = useCallback((command: ModelCommand) => host.post({ type: 'chat.modelCommand', command }), [host]);
+  const selectModel = useCallback((modelId: string) => host.post({ type: 'chat.selectModel', modelId }), [host]);
+  const selectEffort = useCallback((modelId: string, effort: string) => host.post({ type: 'chat.selectEffort', modelId, effort }), [host]);
+  const actions: ChatActions = useMemo(
+    () => ({ send, followup, cancel, decideGate, newChat, modelCommand, selectModel, selectEffort }),
+    [send, followup, cancel, decideGate, newChat, modelCommand, selectModel, selectEffort],
+  );
+  return useMemo(() => ({ state, actions }), [state, actions]);
 }

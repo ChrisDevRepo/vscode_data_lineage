@@ -255,11 +255,6 @@ function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitiv
     }
   }
 
-  for (const [tableKey, fks] of fkMap) {
-    const valid = fks.filter(fk => fk.columns.length === fk.refColumns.length);
-    if (valid.length !== fks.length) fkMap.set(tableKey, valid);
-  }
-
   return { uqColMap, ckColMap, fkMap, pkOrdinalMap: new Map() };
 }
 

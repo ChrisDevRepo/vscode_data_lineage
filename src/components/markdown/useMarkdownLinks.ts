@@ -4,9 +4,10 @@ import { FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { errorMessage } from '../../utils/errorMessage';
 import { useWebviewDiagnostics } from '../../hooks/useWebviewDiagnostics';
 
-/** Click and Space handlers for the links inside a `renderAiMarkdown` container. */
+/** Click, aux-click and Space handlers for the links inside a `renderAiMarkdown` container. */
 export interface MarkdownLinkHandlers {
   onClick: (e: MouseEvent<HTMLElement>) => void;
+  onAuxClick: (e: MouseEvent<HTMLElement>) => void;
   onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
 }
 
@@ -48,6 +49,9 @@ export function useMarkdownLinks(onFocusNode?: (nodeId: string) => void): Markdo
 
   return {
     onClick: activate,
+    onAuxClick: (e) => {
+      if ((e.target as HTMLElement | null)?.closest('a')) e.preventDefault();
+    },
     onKeyDown: (e) => { if (e.key === ' ') activate(e); },
   };
 }

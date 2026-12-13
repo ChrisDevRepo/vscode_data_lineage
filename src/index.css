@@ -1220,7 +1220,7 @@ body.vscode-reduce-motion *::after {
 }
 .ln-popover .ln-text { color: var(--ln-fg); }
 .ln-popover .ln-text-dim { color: var(--ln-fg-dim); }
-.ln-popover .ln-border { border-color: var(--ln-border); }
+.ln-border { border-color: var(--ln-border); }
 
 /* Toolbar bar: it never wraps or scrolls; the controls that do not fit move into the "…" menu
    (see toolbarOverflow.tsx). */
@@ -1657,7 +1657,7 @@ body.vscode-reduce-motion *::after {
 .ln-start-screen .ln-panel .ln-btn-disabled:disabled {
   background: var(--ln-wizard-btn-bg);
   color: var(--ln-wizard-fg);
-  opacity: 1;
+  opacity: 0.45;
   border-color: var(--ln-wizard-btn-border);
 }
 .ln-start-screen .ln-panel .ln-input {

@@ -4,6 +4,7 @@ import { Logger, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce } from './notices';
 import { getUri } from './getUri';
 import { getNonce } from '../utils/getNonce';
+import { buildWebviewCsp } from '../utils/cspBuilder';
 import { createBridgeHost, postToWebview, toResultPanel } from './bridgeHost';
 import { createMessageHandlers, type ReportDocumentRef } from './handlers';
 import { dispatch } from '../bridge/dispatch';
@@ -151,8 +152,6 @@ export function openPanel(
     ),
   ), undefined, panelDisposables);
 }
-
-import { buildWebviewCsp } from '../utils/cspBuilder';
 
 /**
  * Generates the root HTML for the lineage webview. `aiChat` is whether the host runs the chat

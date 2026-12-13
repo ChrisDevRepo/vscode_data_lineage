@@ -163,11 +163,12 @@ function testConnection(entry: ModelEntry, secrets: vscode.SecretStorage, logger
       return { save };
     } catch (err) {
       if (signal.aborted) return { failure: 'cancelled' };
+      const step = `Test AI model connection — provider=${laneOf(entry)} step=connection-test`;
       if (isFoundrySignIn(entry)) {
+        logger.error(step, { code: err instanceof ModelPortError ? err.code : 'unknown' });
         return { failure: 'Microsoft sign-in or the Azure AI Foundry connection failed. Check account access, resource and deployment, or reconnect with Update AI Model Key.' };
       }
       const message = sanitizeProviderError(errorMessage(err));
-      const step = `Test AI model connection — provider=${laneOf(entry)} step=connection-test`;
       if (entry.provider === 'azure') logger.error(step, { code: err instanceof ModelPortError ? err.code : 'unknown' });
       else logger.error(`${step} message="${message}"`, err);
       return { failure: message };
@@ -321,7 +322,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
           void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
           return 'next';
         } catch (err) {
-          void vscode.window.showErrorMessage(errorMessage(err));
+          void vscode.window.showErrorMessage(sanitizeProviderError(errorMessage(err)));
           return 'back';
         }
       },
@@ -531,7 +532,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
           void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
           return true;
         } catch (err) {
-          void vscode.window.showErrorMessage(errorMessage(err));
+          void vscode.window.showErrorMessage(sanitizeProviderError(errorMessage(err)));
           return false;
         }
       }

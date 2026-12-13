@@ -40,8 +40,7 @@ export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
     }
     const model = ed.getModel();
     if (!model) return;
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const matches = model.findMatches(escaped, true, true, false, null, false);
+    const matches = model.findMatches(query, true, false, false, null, false);
     decorationsRef.current.set(
       matches.map(m => ({
         range: m.range,
@@ -75,7 +74,7 @@ export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
     contentListenerRef.current = ed.onDidChangeModelContent(() => {
       applyHighlights(ed, findQueryRef.current);
     });
-    applyHighlights(ed, findQuery);
+    applyHighlights(ed, findQueryRef.current);
   }
 
   const sql = node.bodyScript ?? `-- No SQL body available for ${node.fullName}`;

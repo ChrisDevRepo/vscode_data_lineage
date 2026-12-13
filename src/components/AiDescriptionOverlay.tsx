@@ -148,7 +148,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
 
   useEffect(() => {
     if (activeSection == null) return;
-    document.getElementById(`${AI_SECTION_ID_PREFIX}${activeSection}`)
+    bodyRef.current?.querySelector(`#${AI_SECTION_ID_PREFIX}${activeSection}`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [activeSection]);
 
@@ -348,6 +348,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
             ref={mdRef}
             className="ln-ai-description-md"
             onClick={markdownLinks.onClick}
+            onAuxClick={markdownLinks.onAuxClick}
             onKeyDown={markdownLinks.onKeyDown}
             dangerouslySetInnerHTML={{ __html: html }}
           />

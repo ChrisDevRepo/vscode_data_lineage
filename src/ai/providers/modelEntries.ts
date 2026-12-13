@@ -74,7 +74,7 @@ const PORT_OWNED_BODY_KEYS: readonly string[] = [
 export const LIVE_MODEL_ID_PREFIX = 'lm:';
 
 /** Header names that carry a credential; a key never belongs in a settings file. */
-const CREDENTIAL_HEADER = /authorization|api[-_]?key|token|secret|cookie/i;
+const CREDENTIAL_HEADER = /authorization|api[-_]?key|subscription[-_]?key|token|secret|cookie/i;
 
 /** Longest display name of an entry. */
 export const MAX_ENTRY_NAME_LENGTH = 256;

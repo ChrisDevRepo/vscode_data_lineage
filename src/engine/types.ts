@@ -320,28 +320,34 @@ export interface ForeignKeyInfo {
  *   `TypeSpecifier.Length`). False (default) when it is a byte count (DMV `max_length`), which
  *   nvarchar/nchar must still halve.
  */
+const BARE_SQL_TYPES = new Set([
+  'int', 'bigint', 'smallint', 'tinyint', 'bit', 'float', 'real',
+  'money', 'smallmoney', 'date', 'datetime', 'datetime2', 'smalldatetime',
+  'datetimeoffset', 'time', 'timestamp', 'uniqueidentifier', 'xml',
+  'text', 'ntext', 'image', 'sql_variant', 'geography', 'geometry',
+  'hierarchyid', 'sysname',
+]);
+const SIZED_SQL_TYPES = new Set(['varchar', 'nvarchar', 'char', 'nchar', 'varbinary', 'binary']);
+const DECIMAL_SQL_TYPES = new Set(['decimal', 'numeric']);
+
 export function formatColumnType(
   typeName: string, maxLength: string, precision: string, scale: string, lengthInChars = false
 ): string {
   const t = typeName.toLowerCase();
 
-  if (['int', 'bigint', 'smallint', 'tinyint', 'bit', 'float', 'real',
-    'money', 'smallmoney', 'date', 'datetime', 'datetime2', 'smalldatetime',
-    'datetimeoffset', 'time', 'timestamp', 'uniqueidentifier', 'xml',
-    'text', 'ntext', 'image', 'sql_variant', 'geography', 'geometry',
-    'hierarchyid', 'sysname'].includes(t)) {
-    return typeName;
-  }
+  if (BARE_SQL_TYPES.has(t)) return typeName;
 
-  if (['varchar', 'nvarchar', 'char', 'nchar', 'varbinary', 'binary'].includes(t)) {
+  if (SIZED_SQL_TYPES.has(t)) {
     if (maxLength === '-1') return `${typeName}(max)`;
-    const len = (t.startsWith('n') && maxLength && !lengthInChars)
-      ? String(Math.floor(parseInt(maxLength, 10) / 2))
-      : maxLength;
+    let len = maxLength;
+    if (t.startsWith('n') && maxLength && !lengthInChars) {
+      const parsed = parseInt(maxLength, 10);
+      len = Number.isFinite(parsed) ? String(Math.floor(parsed / 2)) : '';
+    }
     return len ? `${typeName}(${len})` : typeName;
   }
 
-  if (['decimal', 'numeric'].includes(t)) {
+  if (DECIMAL_SQL_TYPES.has(t)) {
     if (precision && scale) return `${typeName}(${precision},${scale})`;
     if (precision) return `${typeName}(${precision})`;
     return typeName;

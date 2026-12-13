@@ -264,7 +264,7 @@ export const HelpModal = memo(function HelpModal({
               key={id}
               onClick={() => setTab(id)}
               aria-pressed={active === id}
-              className={`px-3 py-1.5 text-xs rounded-sm transition-colors ${active === id ? 'ln-btn-primary font-medium' : 'ln-text-muted hover:ln-list-item'}`}
+              className={`px-3 py-1.5 text-xs rounded-sm transition-colors ${active === id ? 'ln-btn-primary font-medium' : 'ln-text-muted ln-list-item'}`}
             >
               {label}
             </button>

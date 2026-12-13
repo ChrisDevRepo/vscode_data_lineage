@@ -94,22 +94,30 @@ const marked = new Marked({ gfm: true, breaks: false })
     },
   });
 
-const SANITIZE_CONFIG = { FORBID_ATTR: ['name'] };
+const SANITIZE_CONFIG = {
+  FORBID_ATTR: ['name', 'target'],
+  ALLOWED_URI_REGEXP: /^(?:https?:|#focus-node:)/i,
+};
 
 let purifier: DOMPurifyInstance | null = null;
+let keepSectionIds = true;
 
 /**
  * The renderer's own sanitizer instance, created on first use. Its id hook keeps only numbered
- * section ids; a private instance keeps that hook off the shared `DOMPurify` other code uses.
+ * section ids when enabled; a private instance keeps that hook off the shared `DOMPurify` other
+ * code uses.
  */
 function aiPurifier(): DOMPurifyInstance {
   if (purifier) return purifier;
   purifier = DOMPurify(window);
   purifier.addHook('afterSanitizeAttributes', (node) => {
     if (!(node instanceof Element)) return;
+    if (node.tagName === 'A') {
+      node.setAttribute('rel', 'noopener noreferrer');
+    }
     const id = node.getAttribute('id');
     if (!id) return;
-    if (node.tagName === 'H2' && id.startsWith(AI_SECTION_ID_PREFIX)) return;
+    if (keepSectionIds && node.tagName === 'H2' && id.startsWith(AI_SECTION_ID_PREFIX)) return;
     node.removeAttribute('id');
   });
   return purifier;
@@ -120,6 +128,11 @@ function aiPurifier(): DOMPurifyInstance {
  * `$…$` and `$$…$$`, with prose amounts excluded by surrounding-character guards; a KaTeX
  * expression that fails to parse degrades to its source text rather than throwing.
  */
-export function renderAiMarkdown(description: string): string {
-  return aiPurifier().sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
+export function renderAiMarkdown(description: string, options?: { sectionIds?: boolean }): string {
+  keepSectionIds = options?.sectionIds !== false;
+  try {
+    return aiPurifier().sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
+  } finally {
+    keepSectionIds = true;
+  }
 }

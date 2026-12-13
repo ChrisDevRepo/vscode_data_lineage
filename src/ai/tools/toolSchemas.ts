@@ -729,8 +729,13 @@ export function submitFindingsSchemaForMode(
     schemas = new Map();
     submitFindingsSchemas.set(wording, schemas);
   }
+  const MAX_SUBMIT_SCHEMA_CACHE = 64;
   const cached = schemas.get(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    schemas.delete(cacheKey);
+    schemas.set(cacheKey, cached);
+    return cached;
+  }
   let narrowed = (mode === 'ct' ? HopFindingCtBaseSchema : HopFindingBaseSchema) as typeof HopFindingCtBaseSchema;
   if (ctHop || wording !== DEFAULT_OUTPUT_DEFINITIONS) {
     narrowed = narrowed.extend({
@@ -744,6 +749,10 @@ export function submitFindingsSchemaForMode(
     narrowed = narrowed.omit(mask) as unknown as typeof HopFindingCtBaseSchema;
   }
   const schema = finalizeSubmitFindingsSchema(narrowed, freshSubmission, classification, heldFailed);
+  if (schemas.size >= MAX_SUBMIT_SCHEMA_CACHE) {
+    const oldest = schemas.keys().next().value;
+    if (oldest !== undefined) schemas.delete(oldest);
+  }
   schemas.set(cacheKey, schema);
   return schema;
 }

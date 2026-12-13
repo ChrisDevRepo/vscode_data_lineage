@@ -97,8 +97,15 @@ function declaredVendors(): string[] {
  * Copilot Auto logs family `auto` because the catalog family can differ from the routed model.
  */
 export async function loadLmCatalog(logger?: Logger): Promise<readonly LmModelInfo[]> {
-  const byVendor = await Promise.all(declaredVendors().map((vendor) => vscode.lm.selectChatModels({ vendor })));
-  return byVendor.flat().filter((model) => {
+  const vendors = declaredVendors();
+  const settled = await Promise.allSettled(vendors.map((vendor) => vscode.lm.selectChatModels({ vendor })));
+  const models: vscode.LanguageModelChat[] = [];
+  for (let i = 0; i < settled.length; i++) {
+    const result = settled[i]!;
+    if (result.status === 'fulfilled') models.push(...result.value);
+    else logger?.warn(`VS Code language model catalog query failed for vendor=${vendors[i]}`);
+  }
+  return models.filter((model) => {
     const reason = hiddenReason(model);
     const family = isCopilotAuto(model) ? COPILOT_AUTO_ROUTING.family : model.family;
     logger?.debug(`VS Code language model vendor=${model.vendor} id=${model.id} family=${family} maxInputTokens=${model.maxInputTokens} ${reason ? `hidden (${reason})` : 'offered'}`);
@@ -271,6 +278,10 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       let usage: UsageMetadata | undefined;
       let ended = false;
       host = response.stream[Symbol.asyncIterator]();
+      if (signal?.aborted) {
+        void host.return?.().catch(() => undefined);
+        throw cancelledError();
+      }
       for (let next = await host.next(); !next.done; next = await host.next()) {
         const part = next.value;
         if (signal?.aborted) throw cancelledError();

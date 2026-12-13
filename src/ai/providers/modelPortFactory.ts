@@ -12,6 +12,7 @@ import { createNamedModelPort, type AnthropicMessages, type AzureCredential, typ
 import type { BackgroundAccess } from './backgroundSynthesis';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
+import type { SecretStore } from '../../ports';
 
 const retryCount = z.int().nonnegative().optional();
 const retryPolicy = z.strictObject({
@@ -42,7 +43,7 @@ export interface ModelPortSources {
   readonly anthropicMessages?: AnthropicMessages;
   /** Resolve the Microsoft account binding only for an Azure sign-in entry. */
   readonly foundryCredential?: (entry: NamedModelEntry) => Promise<AzureCredential>;
-  readonly secrets?: { get(key: string): PromiseLike<string | undefined> };
+  readonly secrets?: Pick<SecretStore, 'get'>;
   /**
    * The ChatGPT sign-in token, renewed as the host sees fit; asked for on
    * every request.

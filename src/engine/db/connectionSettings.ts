@@ -4,15 +4,11 @@
  */
 
 import { z } from 'zod';
+import type { SecretStore } from '../../ports';
 import type { Logger } from '../../utils/log';
 import type { StoredConnectionInfo } from '../shared/bridgeContract';
 
-/** The secret-store calls the connections use; `vscode.SecretStorage` satisfies it. */
-export interface SecretStore {
-  get(key: string): PromiseLike<string | undefined>;
-  store(key: string, value: string): PromiseLike<void>;
-  delete(key: string): PromiseLike<void>;
-}
+export type { SecretStore };
 
 /** Secret-store key prefix; the connection id is appended. */
 const PASSWORD_SECRET_PREFIX = 'dataLineageViz.database.password.';

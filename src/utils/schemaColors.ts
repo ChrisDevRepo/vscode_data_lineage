@@ -1,5 +1,6 @@
 import type { ObjectType } from '../engine/types';
 import { schemaKey } from './sql';
+import { getThemeKind } from './themeKind';
 
 /** Icons per SQL object type, for lists and labels. */
 export const TYPE_COLORS: Record<ObjectType, { icon: string }> = {
@@ -86,19 +87,36 @@ function hashString(str: string): number {
 }
 
 function shiftL(hex: string, delta: number): string {
-  const r = parseInt(hex.slice(1,3),16)/255, g = parseInt(hex.slice(3,5),16)/255, b = parseInt(hex.slice(5,7),16)/255;
-  const max = Math.max(r,g,b), min = Math.min(r,g,b);
-  let h = 0, s = 0; const l = (max+min)/2;
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
   if (max !== min) {
-    const d = max-min; s = l>0.5 ? d/(2-max-min) : d/(max+min);
-    if (max===r) h=((g-b)/d+(g<b?6:0))/6;
-    else if (max===g) h=((b-r)/d+2)/6;
-    else h=((r-g)/d+4)/6;
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
   }
-  const nl = Math.max(0.08, Math.min(0.92, l+delta/100));
-  const q = nl<0.5 ? nl*(1+s) : nl+s-nl*s, p = 2*nl-q;
-  const c = (t: number) => { if(t<0)t+=1; if(t>1)t-=1; if(t<1/6)return p+(q-p)*6*t; if(t<1/2)return q; if(t<2/3)return p+(q-p)*(2/3-t)*6; return p; };
-  return '#'+[h+1/3,h,h-1/3].map(t=>Math.round(c(t)*255).toString(16).padStart(2,'0')).join('');
+  const nl = Math.max(0.08, Math.min(0.92, l + delta / 100));
+  const q = nl < 0.5 ? nl * (1 + s) : nl + s - nl * s;
+  const p = 2 * nl - q;
+  const channel = (t: number) => {
+    let x = t;
+    if (x < 0) x += 1;
+    if (x > 1) x -= 1;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
+  };
+  return '#' + [h + 1 / 3, h, h - 1 / 3]
+    .map(t => Math.round(channel(t) * 255).toString(16).padStart(2, '0'))
+    .join('');
 }
 
 const SCHEMA_COLORS_LIGHT_EXT = [
@@ -229,9 +247,10 @@ export function getSchemaDisplayColor(
   colorMap: SchemaColorMap,
   typeBreakdown?: Partial<Record<ObjectType, number>>,
   identifierCaseSensitive = false,
+  forceLight = false,
 ): string {
   return isExternalOnlyTypeBreakdown(typeBreakdown)
-    ? getExternalNodeColor()
+    ? getExternalNodeColor(forceLight)
     : getSchemaColorFromMap(schema, colorMap, identifierCaseSensitive);
 }
 
@@ -258,8 +277,8 @@ const EXTERNAL_NODE_COLOR_DARK  = '#94A3B8';
  * Fixed theme-aware color shared by all external nodes (catalog `et`, virtual `file`, virtual
  * `db`), keeping "external system" distinct from real schemas in both themes.
  */
-export function getExternalNodeColor(): string {
-  return isDarkTheme() ? EXTERNAL_NODE_COLOR_DARK : EXTERNAL_NODE_COLOR_LIGHT;
+export function getExternalNodeColor(forceLight = false): string {
+  return !forceLight && isDarkTheme() ? EXTERNAL_NODE_COLOR_DARK : EXTERNAL_NODE_COLOR_LIGHT;
 }
 
 /** Two-letter AI color codes mapped to CSS variables themed by the host theme (chart colors). */
@@ -301,7 +320,7 @@ export const AI_COLOR_GLOW: Record<string, { glow: string; shadow: string }> = {
  * True for a dark or high-contrast VS Code theme, read from `data-vscode-theme-kind` on the body.
  */
 function isDarkTheme(): boolean {
-  if (typeof document === 'undefined') return false;
-  const kind = document.body?.dataset?.vscodeThemeKind;
+  if (typeof document === 'undefined' || !document.body) return false;
+  const kind = getThemeKind();
   return kind === 'vscode-dark' || kind === 'vscode-high-contrast';
 }

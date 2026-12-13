@@ -48,7 +48,10 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
     if (!response.ok) return response;
     const text = await response.text();
     const failure = replyFailure(text, apiType);
-    const { status, statusText, headers } = response;
+    const { status, statusText } = response;
+    const headers = new Headers(response.headers);
+    headers.delete('content-encoding');
+    headers.delete('content-length');
     return new Response(failure ? new ReadableStream({ start: (controller) => controller.error(failure) }) : text, { status, statusText, headers });
   };
 }

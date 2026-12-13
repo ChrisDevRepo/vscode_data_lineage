@@ -809,8 +809,9 @@ function failureCode(error: unknown): ModelPortErrorCode {
  * `code` is the provider's own classification when it has one; else the HTTP status names it.
  */
 export function toPortError(error: unknown, signal: AbortSignal | undefined, code?: ModelPortErrorCode): ModelPortError {
+  if (signal?.aborted) return cancelledError();
   if (error instanceof ModelPortError) return error;
-  if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) return cancelledError();
+  if (error instanceof Error && error.name === 'AbortError') return cancelledError();
   // The SDK wraps errors from credential callbacks in its own error type.
   if (error instanceof Error && error.cause instanceof ModelPortError) return error.cause;
   const named = code ?? failureCode(error);

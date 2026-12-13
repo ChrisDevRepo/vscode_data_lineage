@@ -309,6 +309,16 @@ export function parseProfilingResult(
     return n;
   }
 
+  function safeFloat(raw: string | undefined, label: string): number | undefined {
+    if (raw === undefined) return undefined;
+    const n = parseFloat(raw);
+    if (!Number.isFinite(n)) {
+      warnings.push(`${label}: expected number, got '${raw}'`);
+      return undefined;
+    }
+    return n;
+  }
+
   for (const [index, col] of cols.entries()) {
     const cat = classifyColumn(col);
     const isNullable = col.nullable === 'NULL';
@@ -351,8 +361,10 @@ export function parseProfilingResult(
 
     const avgRaw = row[aggregateAlias(index, 'avg')];
     const sdRaw = row[aggregateAlias(index, 'sd')];
-    if (avgRaw !== undefined) entry.mean = parseFloat(avgRaw) || 0;
-    if (sdRaw !== undefined) entry.stdDev = parseFloat(sdRaw) || 0;
+    const mean = safeFloat(avgRaw, `${col.name} mean`);
+    const stdDev = safeFloat(sdRaw, `${col.name} stdDev`);
+    if (mean !== undefined) entry.mean = mean;
+    if (stdDev !== undefined) entry.stdDev = stdDev;
 
     const minlRaw = row[aggregateAlias(index, 'minl')];
     const maxlRaw = row[aggregateAlias(index, 'maxl')];
@@ -420,8 +432,8 @@ export async function profileTable(
   const engineEdition = (await session.getServerInfo()).engineEditionId;
   const { useApproxDistinct, maxColumns, sampleThreshold, sampleSize } = limits;
   const warehouse = engineEdition === ENGINE_EDITION_FABRIC;
-  if (warehouse && (!Number.isSafeInteger(sampleThreshold + 1) || sampleThreshold < 0
-    || !Number.isSafeInteger(sampleSize) || sampleSize < 1)) {
+  if (!Number.isSafeInteger(sampleThreshold + 1) || sampleThreshold < 0
+    || !Number.isSafeInteger(sampleSize) || sampleSize < 1) {
     throw new Error('Invalid profiling limits.');
   }
   const aggregations = buildColumnAggregations(columns, useApproxDistinct, mode, maxColumns);

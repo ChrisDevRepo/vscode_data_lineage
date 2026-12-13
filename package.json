@@ -620,7 +620,16 @@
               "allOf": [
                 {
                   "if": { "anyOf": [{ "not": { "required": ["provider"] } }, { "properties": { "provider": { "const": "openai-compatible" } } }] },
-                  "then": { "required": ["url", "apiType"], "not": { "required": ["auth"] } }
+                  "then": {
+                    "required": ["url", "apiType"],
+                    "not": { "anyOf": [{ "required": ["auth"] }, { "required": ["effort"] }, { "required": ["efforts"] }] }
+                  }
+                },
+                {
+                  "if": { "properties": { "provider": { "enum": ["azure", "openai", "anthropic"] } }, "required": ["provider"] },
+                  "then": {
+                    "not": { "anyOf": [{ "required": ["apiType"] }, { "required": ["forcedToolChoice"] }, { "required": ["requestBody"] }, { "required": ["requestHeaders"] }] }
+                  }
                 },
                 {
                   "if": { "properties": { "provider": { "const": "azure" } }, "required": ["provider"] },
@@ -642,8 +651,8 @@
                 "url": { "type": "string", "markdownDescription": "Azure sign-in requires `https://<resource>.openai.azure.com` or `https://<resource>.services.ai.azure.com` without an API path. Omit for ChatGPT sign-in. For API keys use the Azure resource endpoint, an optional OpenAI or Anthropic override, or the generic API base URL. Use HTTPS (HTTP only on loopback) without a query or fragment." },
                 "model": { "type": "string", "minLength": 1, "markdownDescription": "Model name sent in the request; on Azure, the deployment name." },
                 "auth": { "type": "string", "enum": ["api-key", "sign-in"], "default": "api-key", "markdownDescription": "Named providers default to `api-key`. Use `sign-in` for Microsoft Entra ID through VS Code (`azure`) or Sign in with ChatGPT (`openai`). Anthropic requires a key. Omit `auth` for other OpenAI-compatible endpoints." },
-                "efforts": { "type": "array", "items": { "type": "string" }, "markdownDescription": "Named providers: the thinking levels the chat picker offers; absent means the provider's documented levels." },
-                "effort": { "type": "string", "markdownDescription": "Named providers: the thinking level used until you pick another in the chat." },
+                "efforts": { "type": "array", "items": { "type": "string", "minLength": 1 }, "markdownDescription": "Named providers: the thinking levels the chat picker offers; absent means the provider's documented levels." },
+                "effort": { "type": "string", "minLength": 1, "markdownDescription": "Named providers: the thinking level used until you pick another in the chat." },
                 "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },
                 "maxInputTokens": { "type": "integer", "minimum": 1, "description": "Input window of the model in tokens." },
                 "maxOutputTokens": { "type": "integer", "minimum": 1, "description": "Output limit of the model in tokens; sent as the API's output cap. Generic: a cap key in `requestBody` (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) makes the entry invalid." },

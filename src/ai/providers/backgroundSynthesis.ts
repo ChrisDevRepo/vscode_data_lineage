@@ -20,6 +20,7 @@ function transient(error: unknown): boolean {
 }
 
 function waitForPoll(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
@@ -71,22 +72,30 @@ export function createBackgroundSynthesis(
         return grant;
       };
       let background = false;
+      const submit = async (prepare: () => Promise<Submission>): Promise<Job> => {
+        try {
+          return await this.caller.call(async () => responses.create(await prepare(), { signal }));
+        } catch (error) {
+          if (signal?.aborted) throw cancelledError();
+          if (error instanceof ModelPortError) throw error;
+          if (transient(error) || !(error instanceof OpenAI.APIError)) throw uncertain();
+          throw error;
+        }
+      };
       let job: Job;
       try {
-        job = await this.caller.call(async () => {
+        job = await submit(async () => {
           background = await authorize() === 'background';
-          const body = background ? { ...request, background: true, store: true } : request;
-          return responses.create(body, { signal });
+          return background ? { ...request, background: true, store: true } : request;
         });
       } catch (error) {
-        if (signal?.aborted) throw cancelledError();
-        if (error instanceof ModelPortError) throw error;
-        if (transient(error) || !(error instanceof OpenAI.APIError)) throw uncertain();
         if (background && error instanceof OpenAI.BadRequestError && error.code === 'unsupported_parameter'
           && error.param === 'background') {
-          await authorize();
-          job = await responses.create(request, { signal });
           background = false;
+          job = await submit(async () => {
+            await authorize();
+            return request;
+          });
         } else {
           throw error;
         }

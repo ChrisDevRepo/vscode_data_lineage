@@ -1,4 +1,4 @@
-import { memo, useState, useEffect, useCallback } from 'react';
+import { memo, useState, useEffect, useCallback, useMemo } from 'react';
 import { FloatingPortal, useFloating, offset, flip, shift, size, autoUpdate } from '@floating-ui/react';
 import type { ObjectType } from '../engine/types';
 import { filterSuggestions } from '../utils/autocomplete';
@@ -29,7 +29,7 @@ export const PathFinderBar = memo(function PathFinderBar({
   const [input, setInput] = useState('');
   const [noConnection, setNoConnection] = useState(false);
 
-  const suggestions = filterSuggestions(allNodes, input);
+  const suggestions = useMemo(() => filterSuggestions(allNodes, input), [allNodes, input]);
 
   const {
     selectedIndex,

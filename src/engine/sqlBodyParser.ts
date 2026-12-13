@@ -16,7 +16,7 @@
 
 import { normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../utils/sql';
 import { CLR_TYPE_METHODS } from './shared/sqlMetadata';
-import { SQL_BLOCK_COMMENT, SQL_CODE, sqlCommentMask } from './shared/sqlSpans';
+import { SQL_BLOCK_COMMENT, SQL_CODE, SQL_LINE_COMMENT, sqlCommentMask } from './shared/sqlSpans';
 import {
   QUALIFIED_NAME, ANY_IDENT, KEYWORDS_RE,
   PASS1_CLEANSE_RE, NAME_PERIOD_SPACING_RE
@@ -112,8 +112,10 @@ interface LoadRulesResult {
   usedDefaults: boolean;
 }
 
-/** Active parsing rules, replaced atomically by {@link loadRules}. */
-let activeRules: ParseRule[] = [];
+type CompiledParseRule = ParseRule & { readonly regex: RegExp };
+
+/** Active parsing rules with pre-compiled regexes, replaced atomically by {@link loadRules}. */
+let activeRules: CompiledParseRule[] = [];
 
 /** Rule categories accepted by the configuration boundary. */
 const VALID_CATEGORIES = new Set(['preprocessing', 'source', 'target', 'exec', 'external_ref']);
@@ -166,7 +168,7 @@ function validateRule(rule: unknown, index: number): { valid: true; name: string
  */
 export function loadRules(config: RawParseRulesConfig, fallback?: RawParseRulesConfig): LoadRulesResult {
   const result: LoadRulesResult = { loaded: 0, skipped: [], errors: [], usedDefaults: false };
-  const validRules: ParseRule[] = [];
+  const validRules: CompiledParseRule[] = [];
 
   if (!config?.rules || !Array.isArray(config.rules)) {
     result.errors.push('YAML missing "rules" array');
@@ -178,7 +180,8 @@ export function loadRules(config: RawParseRulesConfig, fallback?: RawParseRulesC
 
       const check = validateRule(raw, i);
       if (check.valid) {
-        validRules.push({ ...(raw as ParseRule) });
+        const rule = raw as ParseRule;
+        validRules.push({ ...rule, regex: new RegExp(rule.pattern, rule.flags) });
       } else {
         result.skipped.push(check.name);
         result.errors.push(check.error);
@@ -610,6 +613,29 @@ function normalizeAnsiCommaJoins(sql: string): string {
 }
 
 /**
+ * Masks comments in `sql` with spaces (preserving `\r` and `\n` and UTF-16 code-unit length).
+ *
+ * @param includeLineComments - True to blank `--` line comments as well as `/* … *\/` blocks.
+ */
+function blankComments(sql: string, includeLineComments: boolean): string {
+  const mask = sqlCommentMask(sql);
+  const parts: string[] = [];
+  let start = 0;
+  const isBlanked = (i: number) =>
+    mask[i] === SQL_BLOCK_COMMENT || (includeLineComments && mask[i] === SQL_LINE_COMMENT);
+  for (let i = 0; i < mask.length; i++) {
+    if (!isBlanked(i) || sql[i] === '\n' || sql[i] === '\r') continue;
+    if (i > start) parts.push(sql.slice(start, i));
+    let end = i + 1;
+    while (end < mask.length && isBlanked(end) && sql[end] !== '\n' && sql[end] !== '\r') end++;
+    parts.push(' '.repeat(end - i));
+    start = end;
+    i = end - 1;
+  }
+  return start === 0 ? sql : parts.join('') + sql.slice(start);
+}
+
+/**
  * Masks every block comment, nested ones included, with spaces (line breaks kept), so a comment
  * between two tokens still separates them. Line comments and literals stay in place.
  *
@@ -617,8 +643,7 @@ function normalizeAnsiCommaJoins(sql: string): string {
  * @returns SQL of the same length with every block comment blanked.
  */
 function maskBlockComments(sql: string): string {
-  const mask = sqlCommentMask(sql);
-  return sql.replace(/[^\r\n]/g, (ch, i: number) => (mask[i] === SQL_BLOCK_COMMENT ? ' ' : ch));
+  return blankComments(sql, false);
 }
 
 /**
@@ -702,7 +727,8 @@ export function parseSqlBody(
 
   for (const rule of activeRules) {
     if (rule.category === 'preprocessing' && rule.name !== 'clean_sql' && rule.replacement !== undefined) {
-      clean = clean.replace(new RegExp(rule.pattern, rule.flags), rule.replacement);
+      rule.regex.lastIndex = 0;
+      clean = clean.replace(rule.regex, rule.replacement);
     }
   }
 
@@ -719,8 +745,6 @@ export function parseSqlBody(
   for (const rule of activeRules) {
     if (rule.category === 'preprocessing') continue;
 
-    const regex = new RegExp(rule.pattern, rule.flags);
-
     const dest =
       rule.name === 'extract_udf_calls' ? udfSources :
       rule.category === 'source' ? sources :
@@ -730,7 +754,7 @@ export function parseSqlBody(
     const before = dest.size;
     const capture = (raw: string, match: RegExpExecArray): string | null => rule.name === 'extract_update_alias_target'
       ? resolveUpdateAliasTarget(clean, aliasScan ??= { mask: sqlCommentMask(clean, { markLiterals: true }), unclosedFrom: Infinity }, match, identifierCaseSensitive) : raw;
-    collectMatchesWith(clean, regex, dest, (raw, match) => {
+    collectMatchesWith(clean, rule.regex, dest, (raw, match) => {
       const reference = capture(raw, match);
       return reference === null ? null : normalizeCaptured(reference, identifierCaseSensitive);
     });
@@ -740,7 +764,7 @@ export function parseSqlBody(
       : rule.category === 'source' ? crossDbSources
       : rule.category === 'target' ? crossDbTargets
       : null;
-    if (crossDbDest) collectMatchesWith(clean, new RegExp(rule.pattern, rule.flags), crossDbDest, (raw, match) => {
+    if (crossDbDest) collectMatchesWith(clean, rule.regex, crossDbDest, (raw, match) => {
       const reference = capture(raw, match);
       return reference === null ? null : normalizeCrossDb(reference, identifierCaseSensitive);
     });
@@ -954,10 +978,15 @@ export function extractExternalRefs(rawSql: string): ExternalRef[] {
   const seen = new Set<string>();
   const results: ExternalRef[] = [];
   const extRules = activeRules.filter(r => r.category === 'external_ref');
+  if (extRules.length === 0) return results;
+
+  // Blank line/block comments while keeping single-quoted strings intact so commented-out
+  // BULK/OPENROWSET statements never emit phantom external file nodes.
+  const uncommentedSql = blankComments(rawSql, true);
 
   for (const rule of extRules) {
     const urls = new Set<string>();
-    collectMatchesWith(rawSql, new RegExp(rule.pattern, rule.flags), urls, raw => raw);
+    collectMatchesWith(uncommentedSql, rule.regex, urls, raw => raw);
     for (const url of urls) {
       if (seen.has(url)) continue;
       seen.add(url);

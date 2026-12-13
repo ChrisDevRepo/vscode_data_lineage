@@ -485,7 +485,10 @@ export const StoredConnectionInfoSchema = z.object({
   email: z.string().optional(),
   accountId: z.string().optional(),
   tenantId: z.string().optional(),
-  port: z.coerce.number().optional(),
+  port: z.union([
+    z.number().int().min(1).max(65535),
+    z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(65535)),
+  ]).optional(),
   encrypt: z.union([z.string(), z.boolean()]).optional(),
   trustServerCertificate: z.boolean().optional(),
   provider: ConnectionProviderIdSchema.optional(),
@@ -851,7 +854,7 @@ export type MainPanelToExtensionMsg = z.infer<typeof MainPanelToExtensionMsgSche
 /** Zod schema for messages from the detail-panel webview to the host. */
 export const DetailPanelToExtensionMsgSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('detail-ready'), findQuery: z.string().optional() }),
-  z.object({ type: z.literal('table-stats-request'), schema: z.string(), objectName: z.string(), mode: z.enum(['quick', 'standard']), columns: z.array(ColumnDefSchema) }),
+  z.object({ type: z.literal('table-stats-request'), schema: z.string().min(1), objectName: z.string().min(1), mode: z.enum(['quick', 'standard']), columns: z.array(ColumnDefSchema) }),
   z.object({ type: z.literal('close-detail') }),
   WebviewLogMessageSchema,
   WebviewErrorMessageSchema,

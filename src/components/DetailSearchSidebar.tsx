@@ -117,9 +117,17 @@ function highlightSnippet(snippet: string, term: string): React.ReactNode[] {
 function ResultRow({ result, term, onResultClick, dimmed = false, clustered = false }: ResultRowProps) {
   return (
     <div
+      role="button"
+      tabIndex={0}
       className="ln-detail-search-result"
       style={dimmed ? { opacity: 0.5 } : undefined}
       onClick={() => onResultClick(result.node.id, term)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onResultClick(result.node.id, term);
+        }
+      }}
     >
       <div className="text-xs font-medium" style={{ color: 'var(--ln-fg)' }}>
         {dimmed && (

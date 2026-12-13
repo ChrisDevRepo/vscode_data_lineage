@@ -1,5 +1,5 @@
 import {
-  createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useState,
+  createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState,
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from 'react';
 import { useHost } from '../contexts/HostContext';
@@ -9,17 +9,20 @@ const CHAT_WIDTH_STATE_KEY = 'chatDockWidth';
 const CHAT_OPEN_STATE_KEY = 'chatDockOpen';
 /** Width of the pane before the user resizes it. */
 const CHAT_DEFAULT_WIDTH = 440;
-/** The pane stays at least this wide (px) and at most this share of the window (percent). */
+/** The pane stays at least this wide (px) and at most this share of its container (percent). */
 const CHAT_MIN_WIDTH = 280;
-const CHAT_MAX_WIDTH_VW = 75;
+const CHAT_MAX_WIDTH_PERCENT = 75;
 /** Px an arrow key moves the pane's left edge. */
 const CHAT_KEY_STEP = 24;
 
-/** The widest the pane may be in this window (px, never below the minimum). */
-const maxWidth = (): number =>
-  Math.max(Math.round((window.innerWidth * CHAT_MAX_WIDTH_VW) / 100), CHAT_MIN_WIDTH);
+/** The widest the pane may be in its container (px, never below the minimum). */
+const maxWidth = (containerWidth?: number): number => {
+  const hostWidth = containerWidth && containerWidth > 0 ? containerWidth : window.innerWidth;
+  return Math.max(Math.round((hostWidth * CHAT_MAX_WIDTH_PERCENT) / 100), CHAT_MIN_WIDTH);
+};
 /** A width a drag or key writes: whole px between the minimum and the maximum. */
-const clampWidth = (px: number): number => Math.min(Math.max(Math.round(px), CHAT_MIN_WIDTH), maxWidth());
+const clampWidth = (px: number, containerWidth?: number): number =>
+  Math.min(Math.max(Math.round(px), CHAT_MIN_WIDTH), maxWidth(containerWidth));
 
 // The chat is the largest dependency of the webview: its chunk loads when the pane is first opened.
 const ChatPane = lazy(() => import('./chat/ChatPane'));
@@ -56,9 +59,8 @@ export interface ChatDockProps {
  */
 export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps) {
   const chat = enabled === true;
-  // Each switch state starts with its own open flag: off is always collapsed.
   return (
-    <DockedChat key={String(chat)} chat={chat} reason={unavailableReason ?? CHAT_UNAVAILABLE}>
+    <DockedChat chat={chat} reason={unavailableReason ?? CHAT_UNAVAILABLE}>
       {children}
     </DockedChat>
   );
@@ -66,16 +68,50 @@ export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps
 
 function DockedChat({ chat, reason, children }: { chat: boolean; reason: string; children: ReactNode }) {
   const host = useHost();
+  const hostRef = useRef<HTMLDivElement | null>(null);
   const dock = useContext(ChatDockStateContext);
   const paneId = useId();
   // An off pane reads and writes no host state: the saved chat pane stays as it was.
   const saved = chat ? { ...dock, ...host.getState() } : dock;
+  const [prevChat, setPrevChat] = useState(chat);
   const [open, setOpen] = useState(() => chat && saved?.[CHAT_OPEN_STATE_KEY] === true);
   const [everOpened, setEverOpened] = useState(open);
   const [width, setWidth] = useState(() => {
     const value = saved?.[CHAT_WIDTH_STATE_KEY];
     return typeof value === 'number' && value > 0 ? value : CHAT_DEFAULT_WIDTH;
   });
+  const [drag, setDrag] = useState<{ startX: number; startWidth: number } | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  if (prevChat !== chat) {
+    setPrevChat(chat);
+    const nextOpen = chat && saved?.[CHAT_OPEN_STATE_KEY] === true;
+    setOpen(nextOpen);
+    setEverOpened(nextOpen);
+    setDrag(null);
+    if (chat) {
+      const value = saved?.[CHAT_WIDTH_STATE_KEY];
+      setWidth(typeof value === 'number' && value > 0 ? value : CHAT_DEFAULT_WIDTH);
+    }
+  }
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    const sync = (entry?: ResizeObserverEntry) => {
+      // Prefer the element's border box: contentRect shrinks by padding-right when the pane opens.
+      const measured = entry
+        ? (entry.borderBoxSize?.[0]?.inlineSize || entry.contentRect?.width || el.clientWidth)
+        : el.clientWidth;
+      setContainerWidth(prev => (prev === measured ? prev : measured));
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => { sync(entry); });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const remember = useCallback((key: string, value: number | boolean) => {
     if (!chat) return;
     if (dock) dock[key] = value;
@@ -88,13 +124,16 @@ function DockedChat({ chat, reason, children }: { chat: boolean; reason: string;
     remember(CHAT_OPEN_STATE_KEY, next);
   }, [remember]);
 
-  const [drag, setDrag] = useState<{ startX: number; startWidth: number } | null>(null);
+  const hostWidth = useCallback(
+    () => hostRef.current?.clientWidth || containerWidth,
+    [containerWidth],
+  );
 
   const resize = useCallback((next: number) => {
-    const clamped = clampWidth(next);
+    const clamped = clampWidth(next, hostWidth());
     setWidth(clamped);
     return clamped;
-  }, []);
+  }, [hostWidth]);
 
   useEffect(() => {
     if (!drag) return;
@@ -116,14 +155,14 @@ function DockedChat({ chat, reason, children }: { chat: boolean; reason: string;
   function handleHandlePointerDown(e: PointerEvent<HTMLElement>): void {
     if (e.button !== 0) return;
     e.preventDefault();
-    setDrag({ startX: e.clientX, startWidth: clampWidth(width) });
+    setDrag({ startX: e.clientX, startWidth: clampWidth(width, hostWidth()) });
   }
 
   function handleHandleKeyDown(e: KeyboardEvent<HTMLElement>): void {
     const delta = e.key === 'ArrowLeft' ? CHAT_KEY_STEP : e.key === 'ArrowRight' ? -CHAT_KEY_STEP : 0;
     if (delta === 0) return;
     e.preventDefault();
-    remember(CHAT_WIDTH_STATE_KEY, resize(clampWidth(width) + delta));
+    remember(CHAT_WIDTH_STATE_KEY, resize(clampWidth(width, hostWidth()) + delta));
   }
 
   function handlePaneKeyDown(e: KeyboardEvent<HTMLElement>): void {
@@ -136,11 +175,12 @@ function DockedChat({ chat, reason, children }: { chat: boolean; reason: string;
   const railVars = {
     '--ln-chat-width': `${width}px`,
     '--ln-chat-min': `${CHAT_MIN_WIDTH}px`,
-    '--ln-chat-max': `${CHAT_MAX_WIDTH_VW}vw`,
+    '--ln-chat-max': `${CHAT_MAX_WIDTH_PERCENT}%`,
   } as CSSProperties;
 
   return (
     <div
+      ref={hostRef}
       className="ln-chat-dock-host"
       data-open={open ? '' : undefined}
       data-resizing={drag ? '' : undefined}
@@ -169,9 +209,9 @@ function DockedChat({ chat, reason, children }: { chat: boolean; reason: string;
             role="separator"
             aria-orientation="vertical"
             aria-label="Resize chat"
-            aria-valuenow={clampWidth(width)}
+            aria-valuenow={clampWidth(width, containerWidth)}
             aria-valuemin={CHAT_MIN_WIDTH}
-            aria-valuemax={maxWidth()}
+            aria-valuemax={maxWidth(containerWidth)}
             tabIndex={0}
             onPointerDown={handleHandlePointerDown}
             onKeyDown={handleHandleKeyDown}

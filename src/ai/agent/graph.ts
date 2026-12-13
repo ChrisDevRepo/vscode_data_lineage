@@ -37,7 +37,6 @@ import {
 import { PREVIEW_REQUEST_MARKER, STALE_GATE_TRIGGER_REPLY, buildGateReplySystemPrompt, buildGateReplyUserPrompt, parseGateTrigger } from '../prompting/prompts';
 import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSummaryRenderer';
 import { buildChatAnswer } from '../support/chatAnswer';
-import { extractShortTermMemory } from '../support/smMemoryCore';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
@@ -978,7 +977,7 @@ export function buildAgentGraph(
     // A table-only scope can finish on the first dispatch, without a finding.
     if (engine.status !== 'complete' && engine.status !== 'error' && !engine.currentFocus) engine.getHopContext();
     if (engine.status === 'error') {
-      return failActiveIncomplete(state, engine, 'engine_error', { source: 'internal', code: 'engine_error', phase: 'active', detail: engine.errorReason ?? 'Exploration engine entered an error state.' });
+      return failActiveIncomplete(engine, 'engine_error', { source: 'internal', code: 'engine_error', phase: 'active', detail: engine.errorReason ?? 'Exploration engine entered an error state.' });
     }
     if (engine.status === 'complete') {
       // A timed pause on the last finding already gave synthesis a fresh invocation.
@@ -1078,7 +1077,7 @@ export function buildAgentGraph(
 
     if (res.stop === 'error') {
       return {
-        ...failActiveIncomplete(state, engine, 'provider_error', res.turnStop),
+        ...failActiveIncomplete(engine, 'provider_error', res.turnStop),
         toolAttempt: nextAttempt,
       };
     }
@@ -1090,7 +1089,7 @@ export function buildAgentGraph(
       );
       emitHopConvergenceSummary(progress.current, focusId, nextAttempt, 'failed');
       return {
-        ...failActiveIncomplete(state, engine, stopped.reason, stopped.stop),
+        ...failActiveIncomplete(engine, stopped.reason, stopped.stop),
         toolAttempt: nextAttempt,
       };
     }
@@ -1114,7 +1113,7 @@ export function buildAgentGraph(
       const display = truncAtWordBoundary(committedFinding.value.summary.replace(/\s+/g, ' ').trim(), 135);
       const summary = escapeMarkdownText(display);
       // The hop's own prunes and adds have settled: the block shows the total as of its commit.
-      deps.sink.stream(hopProgressBlock(progress.current, engine.hopProgress.total, focusLabel, summary));
+      deps.sink.stream(hopProgressBlock(progress.current, engine.hopProgress.total, escapeMarkdownText(focusLabel), summary));
     }
     const completed = state.activeHopCount + 1;
     deps.reportLifecycle?.({ type: 'hop', completed });
@@ -1148,7 +1147,6 @@ export function buildAgentGraph(
   };
 
   const failActiveIncomplete = (
-    state: AgentStateType,
     engine: NavigationEngine,
     stop: string,
     turnStop: TurnStop,
@@ -1163,10 +1161,7 @@ export function buildAgentGraph(
     return {
       outcome: 'error',
       error: turnStop,
-      messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), ...extractShortTermMemory(
-        state.messages,
-        modelUserMessage(buildActiveContinuationAnchor()),
-      )],
+      messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), modelUserMessage(buildActiveContinuationAnchor())],
       activeStop: stop,
       phase: 'done',
     };
@@ -1200,7 +1195,7 @@ export function buildAgentGraph(
     deps.logger?.debug(
       `[ai-present] phase=synthesis gate=authoring status=start slots=${result.detail_slots.length} nodes=${result.fullNodes.length} envelopeChars=${envelopeJson.length}`
     );
-    const synthesisInstruction = buildSynthesisInstruction(sess, getCtx(state));
+    const synthesisInstruction = buildSynthesisInstruction(sess, getCtx(state), result);
     const priorAttempt = attemptStateFor(state, 'synthesis');
     const messages = [modelUserMessage(buildSynthesisEnvelopeMessage(envelope))];
     logClassificationGating(deps, 'synthesis', classification, synthesisInstruction.classificationGatedKeys);
@@ -1400,7 +1395,6 @@ function compileAgentGraph(nodes: AgentGraphNodes, checkpointer: BaseCheckpointS
     .addConditionalEdges(AGENT_NODES.activeWorker, routeAfterActiveWorker, [
       AGENT_NODES.activeWorker,
       AGENT_NODES.activeCoordinator,
-      AGENT_NODES.synthesis,
       END,
     ])
     .addConditionalEdges(AGENT_NODES.followUp, routeAfterFollowUp, [
@@ -1504,7 +1498,6 @@ function routeAfterActiveCoordinator(state: AgentStateType): string {
 
 function routeAfterActiveWorker(state: AgentStateType): string {
   if (state.outcome) return END;
-  if (state.phase === 'synthesis') return AGENT_NODES.synthesis;
   if (state.phase === 'active_worker' && state.toolAttempt?.phase === 'active') return AGENT_NODES.activeWorker;
   if (state.phase === 'active_coordinator') return AGENT_NODES.activeCoordinator;
   return END;

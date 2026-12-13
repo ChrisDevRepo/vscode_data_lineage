@@ -1,6 +1,6 @@
 import { redactCredentialLiterals } from '../../utils/redact';
 
-const FORBIDDEN_KEY = /(?:^|_)(?:authorization|api_?key|credential|password|secret|(?:request|response)_?headers?|headers?|endpoint|base_?url|uri|access_?token|refresh_?token|auth_?token)$/i;
+const FORBIDDEN_KEY = /(?:^|_)(?:authorization|api_?key|subscription_?key|credential|password|secret|private_?key|(?:request|response)_?headers?|headers?|endpoint|base_?url|uri|access_?token|refresh_?token|auth_?token|id_?token|session_?token|set_?cookie|cookie)$/i;
 const SECRET_ENV_KEY = /(?:^|_)(?:api|api_?key|secret|password|token|credential)$/i;
 
 /**
@@ -59,13 +59,10 @@ function normalizedKey(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/-/g, '_');
 }
 
-let cachedSecrets: string[] | undefined;
-
 function configuredSecrets(): string[] {
-  cachedSecrets ??= Object.entries(globalThis.process?.env ?? {})
+  return Object.entries(globalThis.process?.env ?? {})
     .filter(([key, value]) => SECRET_ENV_KEY.test(normalizedKey(key)) && typeof value === 'string' && value.length >= 8)
     .map(([, value]) => value as string);
-  return cachedSecrets;
 }
 
 /** Returns a stable refusal reason without returning or serializing the sensitive value. */
@@ -76,9 +73,13 @@ export function sensitiveTraceReason(value: unknown): 'forbidden_key' | 'secret_
     if (typeof item === 'string') {
       return looksLikeSecretValue(item) || secrets.some(secret => item.includes(secret)) ? 'secret_value' : undefined;
     }
-    if (!item || typeof item !== 'object' || item instanceof Error) return undefined;
+    if (!item || typeof item !== 'object') return undefined;
     if (seen.has(item)) return undefined;
     seen.add(item);
+    if (item instanceof Error) {
+      const msgReason = visit(item.message);
+      if (msgReason) return msgReason;
+    }
     if (Array.isArray(item)) {
       for (const child of item) {
         const reason = visit(child);

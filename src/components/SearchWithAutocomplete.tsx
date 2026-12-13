@@ -65,8 +65,9 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
     handleArrowKeys,
   } = useAutocomplete(allVisibleSuggestions, searchTerm);
 
+  const showNoResults = !isOpen && searchTerm.length >= 2 && allSuggestions.length === 0;
   const { refs, floatingStyles } = useFloating({
-    open: isOpen,
+    open: isOpen || showNoResults,
     placement: 'bottom-start',
     whileElementsMounted: autoUpdate,
     middleware: [
@@ -107,6 +108,9 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
       <input
         ref={inputRef}
         type="text"
+        role="combobox"
+        aria-expanded={isOpen}
+        aria-autocomplete="list"
         value={searchTerm}
         onChange={(e) => setSearchTerm(e.target.value)}
         onKeyDown={(e) => {
@@ -184,7 +188,7 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
         </FloatingPortal>
       )}
 
-      {!isOpen && searchTerm.length >= 2 && allSuggestions.length === 0 && (
+      {showNoResults && (
         <FloatingPortal>
           <div
             ref={refs.setFloating}

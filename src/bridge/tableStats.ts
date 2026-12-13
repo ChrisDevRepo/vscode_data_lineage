@@ -5,14 +5,16 @@
  */
 
 import { readDeclaredNumericSetting, type SettingReader } from '../configCore';
-import { DEFAULT_CONFIG, type ObjectType } from '../engine/types';
+import { DEFAULT_CONFIG, type DatabaseModel, type LineageNode } from '../engine/types';
 import { sqlErrorNumber } from '../engine/db/dbSession';
 import type { profileTable } from '../engine/profilingEngine';
+import { projectObject, type NodeSnapshotStore } from '../engine/shared/objectDetail';
 import type {
   DetailPanelToExtensionMsg, ExtensionToDetailMsg, TableStats,
 } from '../engine/shared/bridgeContract';
 import type { Logger } from '../utils/log';
 import { redactSecrets } from '../utils/redact';
+import { schemaKey } from '../utils/sql';
 
 export type TableStatsRequest = Extract<DetailPanelToExtensionMsg, { type: 'table-stats-request' }>;
 export type TableStatsReply = Extract<
@@ -26,6 +28,20 @@ export type TableStatsProfiler = (
   target: TableStatsTarget, limits: TableStatsLimits,
 ) => Promise<TableStats | undefined>;
 
+/** Loaded model slice {@link answerTableStats} validates targets against. */
+interface TableStatsModel {
+  identifierCaseSensitive?: DatabaseModel['identifierCaseSensitive'];
+  nodes: ReadonlyArray<
+    Pick<LineageNode, 'id' | 'schema' | 'name' | 'type' | 'columns' | 'bodyScript' | 'fks'>
+  >;
+}
+
+/** Loaded project snapshot {@link answerTableStats} resolves targets and columns from. */
+export interface TableStatsSource {
+  model: TableStatsModel | null | undefined;
+  columnStore?: NodeSnapshotStore;
+}
+
 /** What a host supplies to answer table-statistics requests. */
 export interface TableStatsResponderDeps {
   /** Reads the `tableStatistics.*` settings as this host stores them. */
@@ -36,25 +52,45 @@ export interface TableStatsResponderDeps {
    * Text for a failure the host owns and already reported, such as a cancelled connection;
    * `undefined` leaves the failure to the SQL-number and generic mapping.
    */
-  failure?: (err: unknown) => string | undefined;
+  failure?: (err: unknown, objectRef: { schema: string; objectName: string }) => string | undefined;
   logger: Logger;
 }
 
 /**
- * Answers one `table-stats-request`: the setting refusals, then `profile` under the declared
- * limits. `profile` runs only for an admitted request, so a refused one opens nothing.
+ * Answers one `table-stats-request`: validates the target against the loaded model, enforces
+ * setting refusals, then runs `profile` with canonical object metadata under the declared limits.
+ * `profile` runs only for an admitted request, so a refused one opens nothing.
  *
- * @returns The statistics, or an error naming the refusing setting, the missing columns or the
- *   failure.
+ * @returns The statistics, or an error naming the missing object, the refusing setting, the missing
+ *   columns or the failure.
  */
 export async function answerTableStats(
   request: TableStatsRequest,
-  objectType: ObjectType | undefined,
+  source: TableStatsSource,
   profile: TableStatsProfiler,
   deps: TableStatsResponderDeps,
 ): Promise<TableStatsReply> {
-  const { schema, objectName, mode, columns } = request;
+  const { mode } = request;
   const { logger } = deps;
+  const { model, columnStore } = source;
+  const cs = model?.identifierCaseSensitive ?? false;
+  const node = model?.nodes.find(
+    n => schemaKey(n.schema, cs) === schemaKey(request.schema, cs)
+      && schemaKey(n.name, cs) === schemaKey(request.objectName, cs),
+  );
+  if (!model || !node) {
+    logger.warn('Table statistics refused — object not in loaded model');
+    logger.debug(`Table statistics target not in model: ${request.schema}.${request.objectName}`);
+    return {
+      type: 'table-stats-error',
+      objectRef: { schema: request.schema, objectName: request.objectName },
+      message: 'Object is not in the loaded model.',
+    };
+  }
+  const schema = node.schema;
+  const objectName = node.name;
+  const objectType = node.type;
+  const columns = projectObject(node, columnStore).columns ?? [];
   const cfg = deps.settings();
   const setting = (key: string) => deps.settingName?.(key) ?? key;
   const defaults = DEFAULT_CONFIG.tableStatistics;
@@ -94,7 +130,7 @@ export async function answerTableStats(
     logger.info(`Table statistics ready — rows=${stats.rowCount}${sampling} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
     return { type: 'table-stats-result', objectRef, stats, mode };
   } catch (err) {
-    const owned = deps.failure?.(err);
+    const owned = deps.failure?.(err, objectRef);
     if (owned !== undefined) return { type: 'table-stats-error', objectRef, message: owned };
     const number = sqlErrorNumber(err);
     if (number !== undefined) {

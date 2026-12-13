@@ -6,6 +6,7 @@ import type { DbSession } from '../../engine/db/dbSession';
 import { profileTable } from '../../engine/profilingEngine';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { quoteIdentifier } from '../../utils/sql';
+import { errorMessage } from '../../utils/errorMessage';
 import { answerTableStats, type TableStatsRequest } from '../tableStats';
 import {
   DetailPanelToExtensionMsgSchema,
@@ -71,22 +72,21 @@ export function createDetailHandlers(
   /** Answers one request on a fresh connection of the built-in host, which it closes afterwards. */
   async function handleTableStatsRequest(panel: DetailPanel, request: TableStatsRequest): Promise<void> {
     const logger = Logger.create(channel, 'Stats');
-    const { schema, objectName } = request;
-    const objectType = getSession().model?.nodes.find(n => n.schema === schema && n.name === objectName)?.type;
+    const sess = getSession();
     let session: DbSession | undefined;
     try {
-      const reply = await answerTableStats(request, objectType, async (target, limits) => {
+      const reply = await answerTableStats(request, { model: sess.model, columnStore: sess.columnStore }, async (target, limits) => {
         session = await db.connect(state.lastConnectionInfo);
         if (!session) throw CONNECT_CANCELLED;
         return profileTable(session, target, limits, channel);
       }, {
         settings: () => host.getConfiguration(),
         settingName: (key) => `dataLineageViz.${key}`,
-        failure: (err) => {
+        failure: (err, objectRef) => {
           if (err === CONNECT_CANCELLED) return CONNECT_CANCELLED.message;
           const failure = db.failure(err, session);
           return failure ? db.report(failure, logger, {
-            grant: `SELECT ON ${quoteIdentifier(schema)}.${quoteIdentifier(objectName)}`,
+            grant: `SELECT ON ${quoteIdentifier(objectRef.schema)}.${quoteIdentifier(objectRef.objectName)}`,
             queryOperation: session ? 'Table profiling' : undefined,
           }).message : undefined;
         },
@@ -95,8 +95,10 @@ export function createDetailHandlers(
       void panel.post(reply, logger);
     } finally {
       if (session) {
-        await session.dispose().catch((err: unknown) =>
-          logger.warn(`Disconnect failed: ${err instanceof Error ? err.message : String(err)}`));
+        await session.dispose().catch((err: unknown) => {
+          logger.warn('Disconnect failed');
+          logger.debug(`Disconnect failed: ${errorMessage(err)}`);
+        });
       }
     }
   }

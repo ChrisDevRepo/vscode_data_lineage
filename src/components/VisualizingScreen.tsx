@@ -188,8 +188,6 @@ export const VisualizingScreen = memo(function VisualizingScreen({
                 ? 'Building model…'
                 : isActive && key === 'generate'
                 ? 'Calculating layout…'
-                : isDone && key === 'parse' && stats
-                ? stats
                 : isError && error
                 ? error
                 : null;
@@ -216,7 +214,7 @@ export const VisualizingScreen = memo(function VisualizingScreen({
                       </span>
                     )}
                   </div>
-                  {subText && key !== 'parse' && (
+                  {subText && (
                     <div
                       className="text-xs mt-1 ml-7"
                       style={{

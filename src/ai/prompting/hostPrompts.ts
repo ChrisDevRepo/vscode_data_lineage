@@ -194,8 +194,7 @@ export function buildGateRefinePrompt(
  * `<short_term_memory>` ride the following worker message, hop protocol and session memo stay in
  * the stable `system`. The anchor keeps the conversation leading with a `user` turn (strict
  * providers reject a leading assistant turn), so it stays a one-line continuation directive, not
- * per-hop task config. The incomplete-stop path keeps the last tool pair instead
- * (`extractShortTermMemory`).
+ * per-hop task config.
  */
 export function buildActiveContinuationAnchor(): string {
   return 'Analyze `focus_node`.';

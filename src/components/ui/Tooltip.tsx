@@ -1,10 +1,11 @@
-import { memo, useState, isValidElement, cloneElement, type ReactNode, type ReactElement } from 'react';
+import { memo, useState, isValidElement, cloneElement, type ReactNode, type ReactElement, type Ref } from 'react';
 import {
   useFloating,
   useInteractions,
   useHover,
   useFocus,
   useDismiss,
+  useMergeRefs,
   offset,
   flip,
   shift,
@@ -19,7 +20,7 @@ interface TooltipProps {
   delay?: number;
   /** Allow multi-line content (pre-wrap). Default: false */
   multiline?: boolean;
-  /** Max width in px for multiline tooltips. Default: 220 */
+  /** Max width in px for multiline tooltips. Default: 320 */
   maxWidth?: number;
   /** Preferred placement. Default: 'bottom' */
   placement?: 'top' | 'bottom' | 'left' | 'right';
@@ -64,14 +65,15 @@ export const Tooltip = memo(function Tooltip({
 
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss]);
 
-  const trigger = asChild && isValidElement(children)
-    ? (() => {
-        const child = children as ReactElement<Record<string, unknown>>;
-        return cloneElement(child, {
-          ...getReferenceProps(child.props),
-          ref: refs.setReference,
-        });
-      })()
+  const child = asChild && isValidElement(children)
+    ? (children as ReactElement<Record<string, unknown> & { ref?: Ref<Element> }>)
+    : null;
+  const mergedRef = useMergeRefs([refs.setReference, child?.props.ref]);
+  const trigger = child
+    ? cloneElement(child, {
+      ...getReferenceProps(child.props),
+      ref: mergedRef,
+    })
     : (
       <span ref={refs.setReference} {...getReferenceProps()} style={{ display: 'inline-flex', alignItems: 'center' }}>
         {children}
@@ -85,6 +87,7 @@ export const Tooltip = memo(function Tooltip({
         {isOpen && (
           <div
             ref={refs.setFloating}
+            role="tooltip"
             style={{
               ...floatingStyles,
               ...(typeof content !== 'string'

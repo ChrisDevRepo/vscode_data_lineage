@@ -266,7 +266,7 @@ class BuiltInSession implements DbSession {
     const result = await this.executeSimpleQuery(sql);
     const row = result.rows[0];
     const cell = (name: string): string => {
-      const at = result.columnInfo.findIndex((c) => c.columnName === name);
+      const at = result.columnInfo.findIndex((c) => c.columnName.toLowerCase() === name);
       return at >= 0 && row && !row[at].isNull ? row[at].displayValue : '';
     };
     const engineEditionId = Number.parseInt(cell('engine_edition'), 10) || 0;

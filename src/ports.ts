@@ -13,6 +13,13 @@ export interface KeyValueStore {
   update(key: string, value: unknown): PromiseLike<void>;
 }
 
+/** Secret storage for credentials and sign-in bindings; `vscode.SecretStorage` satisfies it. */
+export interface SecretStore {
+  get(key: string): PromiseLike<string | undefined>;
+  store(key: string, value: string): PromiseLike<void>;
+  delete(key: string): PromiseLike<void>;
+}
+
 /**
  * The webview's one channel to its host: `post` sends the bridge's outbound union, `subscribe`
  * delivers every later host frame (no replay) and returns the unsubscribe, `getState` / `setState`
