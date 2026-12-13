@@ -366,6 +366,13 @@ body.vscode-reduce-motion *::after {
   z-index: 20;
   overflow: hidden;
 }
+/* The pane's text while the host's chat switch is off. */
+.ln-chat-dock-off {
+  margin: 0;
+  padding: 16px 12px;
+  color: var(--ln-fg-muted);
+  font-size: var(--text-sm);
+}
 .ln-chat-dock-handle {
   position: absolute;
   top: 0;

@@ -157,7 +157,7 @@ import { buildWebviewCsp } from '../utils/cspBuilder';
 /**
  * Generates the root HTML for the lineage webview. `aiChat` is whether the host runs the chat
  * (`dataLineageViz.ai.enabled`): the page carries it as `window.AI_CHAT_ENABLED`, so the webview
- * renders no chat surface at all when it is false and never has to guess.
+ * keeps the chat collapsed and sends nothing when it is false, and never has to guess.
  */
 function getWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, loadDemo: boolean, aiChat: boolean): string {
   const stylesUri = getUri(webview, extensionUri, ["dist", "assets", "index.css"]);

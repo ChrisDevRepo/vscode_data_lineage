@@ -194,7 +194,7 @@ Tables above `tableStatistics.sampleThreshold` rows are sampled instead of fully
 
 ## AI chat panel
 
-Microsoft has deprecated chat participants, so the AI chat is the extension's own pane in the graph view, docked on the right edge; it replaces the `@lineage` Copilot participant of 1.2.x. The composer accepts text. It answers lineage questions on the loaded model with a language model that VS Code provides through the Language Model API (the main path; Copilot is only the model source) or, optionally, your own Azure AI Foundry, OpenAI, Anthropic or OpenAI-compatible model. With `dataLineageViz.ai.enabled` off, the graph shows no chat at all. Toolbar controls that do not fit beside the pane move into the **…** menu, and the graph scrolls instead of being cut off.
+Microsoft has deprecated chat participants, so the AI chat is the extension's own pane in the graph view, docked on the right edge; it replaces the `@lineage` Copilot participant of 1.2.x. The composer accepts text. It answers lineage questions on the loaded model with a language model that VS Code provides through the Language Model API (the main path; Copilot is only the model source) or, optionally, your own Azure AI Foundry, OpenAI, Anthropic or OpenAI-compatible model. With `dataLineageViz.ai.enabled` off, the chat tab stays collapsed at the right edge; opening it shows that AI chat is turned off. Toolbar controls that do not fit beside the pane move into the **…** menu, and the graph scrolls instead of being cut off.
 
 - **Open and use.** Click **Chat** on the right edge of the graph; drag the pane's left edge (or focus it and use the arrow keys) to resize it, **Esc** collapses it, and a running answer keeps streaming while it is collapsed. **New chat** starts a fresh conversation and stops a running answer. Closing the graph panel ends the chat. **Refresh View** keeps the current chat and any pending approval. A full webview reload cancels the active turn and restores completed discovery messages.
 - **Commands.** Type `/` in the composer to list them. `/search` answers from the lookup tools only; `/trace` (optionally with `[schema].[table].[column]`) plans a hop-by-hop exploration; `/clear` (alias `/new`) starts a new chat, like **New chat**, with no model call.
@@ -217,7 +217,7 @@ Microsoft has deprecated chat participants, so the AI chat is the extension's ow
 - **Follow-up buttons.** **Start deeper hop-by-hop analysis** (when an exploration is offered), **Show graph preview** (when such an answer drew none) and **Show full description** (when the answer has a longer description).
 - **Output templates.** **Data Lineage: Create AI Output Templates** scaffolds [`aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml), which controls the summary, report text, highlights and notes. See [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
-What a model reads (the SQL and metadata the tools return) is sent to the model used (a VS Code language model or the entry's endpoint), including for a local DACPAC. To turn the chat panel off, set `dataLineageViz.ai.enabled` to `false` and reload the window.
+What a model reads (the SQL and metadata the tools return) is sent to the model used (a VS Code language model or the entry's endpoint), including for a local DACPAC. To turn AI chat off, set `dataLineageViz.ai.enabled` to `false` and reload the window; the chat tab stays and says so when opened.
 
 ---
 

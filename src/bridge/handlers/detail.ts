@@ -2,12 +2,11 @@ import { Logger } from '../../utils/log';
 import type { HandlerPorts, HandlerState, DetailPanel } from '../host';
 import { dispatch, type MessageHandlers } from '../dispatch';
 import { DEFAULT_CONFIG, type LineageNode } from '../../engine/types';
-import { redactSecrets } from '../../utils/redact';
-import { sqlErrorNumber } from '../../engine/db/dbSession';
+import type { DbSession } from '../../engine/db/dbSession';
 import { profileTable } from '../../engine/profilingEngine';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { quoteIdentifier } from '../../utils/sql';
-import { readDeclaredNumericSetting } from '../../configCore';
+import { answerTableStats, type TableStatsRequest } from '../tableStats';
 import {
   DetailPanelToExtensionMsgSchema,
   type DetailPanelToExtensionMsg,
@@ -18,6 +17,9 @@ type DetailMessage = 'show-detail' | 'update-detail';
 
 /** The messages the detail panel hands back to the main panel's handlers. */
 type Forwarded = Pick<MessageHandlers<MainPanelToExtensionMsg>, 'log' | 'error' | 'show-warning'>;
+
+/** A connect the user cancelled; the reply carries its text and no error line. */
+const CONNECT_CANCELLED = new Error('Connection cancelled.');
 
 /**
  * The handlers of the detail panel: showing a node, and the panel's own messages.
@@ -66,89 +68,31 @@ export function createDetailHandlers(
     }
   }
 
-  async function handleTableStatsRequestHost(
-    panel: DetailPanel,
-    { schema, objectName, mode, columns }: Extract<DetailPanelToExtensionMsg, { type: 'table-stats-request' }>,
-  ): Promise<void> {
-    const model = getSession().model;
+  /** Answers one request on a fresh connection of the built-in host, which it closes afterwards. */
+  async function handleTableStatsRequest(panel: DetailPanel, request: TableStatsRequest): Promise<void> {
     const logger = Logger.create(channel, 'Stats');
-    const objectRef = { schema, objectName };
-    const cfg = host.getConfiguration();
-    const defaults = DEFAULT_CONFIG.tableStatistics;
-    const objectType = model?.nodes.find(n => n.schema === schema && n.name === objectName)?.type;
-    const isExternalTable = objectType === 'external';
-    const refusedBy = !cfg.get('tableStatistics.enabled', defaults.enabled) ? 'enabled'
-      : mode === 'standard' && !cfg.get('tableStatistics.standardModeEnabled', defaults.standardModeEnabled) ? 'standardModeEnabled'
-      : isExternalTable && cfg.get('tableStatistics.excludeExternalTables', defaults.excludeExternalTables) ? 'excludeExternalTables'
-      : undefined;
-    if (refusedBy) {
-      logger.info(`Profiling refused by tableStatistics.${refusedBy} — request rejected`);
-      logger.debug(`Rejected profiling target: ${schema}.${objectName}`);
-      void panel.post({
-        type: 'table-stats-error',
-        objectRef,
-        message: `Table profiling is disabled by dataLineageViz.tableStatistics.${refusedBy}.`,
-      }, logger);
-      return;
-    }
-    const num = (key: 'sampleThreshold' | 'sampleSize' | 'maxColumns' | 'queryTimeout') =>
-      readDeclaredNumericSetting(cfg, `tableStatistics.${key}`, defaults[key]);
-    const limits = {
-      sampleThreshold: num('sampleThreshold'),
-      sampleSize: num('sampleSize'),
-      useApproxDistinct: cfg.get('tableStatistics.useApproxDistinct', defaults.useApproxDistinct),
-      maxColumns: num('maxColumns'),
-      queryTimeout: num('queryTimeout'),
-    };
-    const t0 = Date.now();
-
-    logger.debug(`Profiling started (mode=${mode}, columns=${columns.length})`);
-    logger.debug(`Profiling target: ${schema}.${objectName}`);
-    let session: Awaited<ReturnType<typeof db.connect>>;
+    const { schema, objectName } = request;
+    const objectType = getSession().model?.nodes.find(n => n.schema === schema && n.name === objectName)?.type;
+    let session: DbSession | undefined;
     try {
-      session = await db.connect(state.lastConnectionInfo);
-      if (!session) {
-        void panel.post({ type: 'table-stats-error', objectRef, message: 'Connection cancelled.' }, logger);
-        return;
-      }
-      const stats = await profileTable(
-        session,
-        { schema, objectName, objectType, columns, mode },
-        limits,
-        channel,
-      );
-      if (!stats) {
-        logger.info('No profileable columns — nothing to query');
-        void panel.post({
-          type: 'table-stats-error',
-          objectRef,
-          message: `No profileable columns in ${schema}.${objectName} — the column types are not supported by statistics, or dataLineageViz.tableStatistics.maxColumns excludes them all.`,
-        }, logger);
-        return;
-      }
-      const sampling = !stats.sampled ? '' : stats.sampleLimit !== undefined
-        ? ` (sample limit ${stats.sampleLimit})` : ` (sampled ${stats.samplePercent}%)`;
-      logger.info(`Table statistics ready — rows=${stats.rowCount}${sampling} (${((Date.now() - t0) / 1000).toFixed(2)}s)`);
-      void panel.post({ type: 'table-stats-result', objectRef, stats, mode }, logger);
-    } catch (err) {
-      const failure = db.failure(err, session);
-      if (failure) {
-        const reported = db.report(failure, logger, {
-          grant: `SELECT ON ${quoteIdentifier(schema)}.${quoteIdentifier(objectName)}`,
-          queryOperation: session ? 'Table profiling' : undefined,
-        });
-        void panel.post({ type: 'table-stats-error', objectRef, message: reported.message }, logger);
-        return;
-      }
-      const number = sqlErrorNumber(err);
-      if (number !== undefined) {
-        logger.error('Table profiling failed', { code: 'SQL', number });
-        void panel.post({ type: 'table-stats-error', objectRef, message: `Table profiling failed (SQL error ${number}).` }, logger);
-        return;
-      }
-      logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err });
-      logger.debug(`Profiling failed — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
-      void panel.post({ type: 'table-stats-error', objectRef, message: redactSecrets(err instanceof Error ? err.message : String(err)) }, logger);
+      const reply = await answerTableStats(request, objectType, async (target, limits) => {
+        session = await db.connect(state.lastConnectionInfo);
+        if (!session) throw CONNECT_CANCELLED;
+        return profileTable(session, target, limits, channel);
+      }, {
+        settings: () => host.getConfiguration(),
+        settingName: (key) => `dataLineageViz.${key}`,
+        failure: (err) => {
+          if (err === CONNECT_CANCELLED) return CONNECT_CANCELLED.message;
+          const failure = db.failure(err, session);
+          return failure ? db.report(failure, logger, {
+            grant: `SELECT ON ${quoteIdentifier(schema)}.${quoteIdentifier(objectName)}`,
+            queryOperation: session ? 'Table profiling' : undefined,
+          }).message : undefined;
+        },
+        logger,
+      });
+      void panel.post(reply, logger);
     } finally {
       if (session) {
         await session.dispose().catch((err: unknown) =>
@@ -175,7 +119,7 @@ export function createDetailHandlers(
       if (panel && !getSession().isDbSession) {
         void panel.post({ type: 'table-stats-error', objectRef: { schema: m.schema, objectName: m.objectName }, message: 'Table statistics need a database project.' }, bridgeLogger);
       } else if (panel) {
-        await handleTableStatsRequestHost(panel, m);
+        await handleTableStatsRequest(panel, m);
       }
     } else if (m.type === 'close-detail') {
       panel?.dispose();

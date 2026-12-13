@@ -25,6 +25,13 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use
   function calling. A generic entry can send a forced tool choice (for structured output and
   required tool calls) with `forcedToolChoice`.
+- Another application can mount the shared workbench without the VS Code adapter:
+  `LoadedWorkbench` (`src/components/App.tsx`) takes a `HostTransport` and a validated model.
+  Its chat dock keeps a collapsed tab when the host supplies no chat (`chatEnabled` false,
+  with `chatUnavailableReason` as the text its pane shows) and keeps the pane's open state while
+  that workbench stays mounted. A host answers the detail panel's `table-stats-request` with
+  `answerTableStats` (`src/bridge/tableStats.ts`), which applies the settings and reply rules
+  around the host's own profiling.
 - AI code works on the loaded lineage model. It can read object and SQL
   definitions. It cannot connect to a database, run SQL, start an import, or
   start table statistics.

@@ -1,5 +1,5 @@
 import {
-  lazy, Suspense, useCallback, useEffect, useId, useState,
+  createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useState,
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from 'react';
 import { useHost } from '../contexts/HostContext';
@@ -24,32 +24,63 @@ const clampWidth = (px: number): number => Math.min(Math.max(Math.round(px), CHA
 // The chat is the largest dependency of the webview: its chunk loads when the pane is first opened.
 const ChatPane = lazy(() => import('./chat/ChatPane'));
 
+/** The pane's text while the host's chat switch is off and the host names no reason. */
+const CHAT_UNAVAILABLE = 'AI chat is turned off.';
+
+/**
+ * The pane's state keys for one mounted workbench. A graph revision remounts below the workbench;
+ * the pane's state stays here, so it survives a source switch or refresh without host storage. A
+ * host's own state still wins where it holds a key.
+ */
+export const ChatDockStateContext = createContext<Record<string, unknown> | undefined>(undefined);
+
+export interface ChatDockProps {
+  /** Whether the host supplies chat for this mount. */
+  enabled?: boolean;
+  /** Why chat is off; the pane shows it while `enabled` is false. */
+  unavailableReason?: string;
+  children: ReactNode;
+}
+
 /**
  * The graph with the chat pane docked on its right edge. A handle on the pane's left edge widens
  * and narrows it (pointer drag or arrow keys; the pane sits on the window's right edge, so the
  * native `resize` grip could only shrink it), and its width and open state persist in the webview
  * state for this panel. The width is one CSS variable; the stylesheet
  * turns it into the rail the graph column leaves free and the pane fills (`--ln-chat-rail`). Once
- * opened the pane stays mounted while collapsed, so a running turn keeps streaming into it. When
- * the host omits `enabled` or sets it to false, only the graph renders.
+ * opened the pane stays mounted while collapsed, so a running turn keeps streaming into it.
+ *
+ * With the host's switch off the rail stays and the pane opens on `unavailableReason`: no chat
+ * code loads, nothing is sent, and no host state is read or written, so the saved pane is as it
+ * was when the switch comes back on.
  */
-export function ChatDock({ enabled, children }: { enabled?: boolean; children: ReactNode }) {
-  return enabled ? <DockedChat>{children}</DockedChat> : <>{children}</>;
+export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps) {
+  const chat = enabled === true;
+  // Each switch state starts with its own open flag: off is always collapsed.
+  return (
+    <DockedChat key={String(chat)} chat={chat} reason={unavailableReason ?? CHAT_UNAVAILABLE}>
+      {children}
+    </DockedChat>
+  );
 }
 
-function DockedChat({ children }: { children: ReactNode }) {
+function DockedChat({ chat, reason, children }: { chat: boolean; reason: string; children: ReactNode }) {
   const host = useHost();
+  const dock = useContext(ChatDockStateContext);
   const paneId = useId();
-  const saved = host.getState();
-  const [open, setOpen] = useState(() => saved?.[CHAT_OPEN_STATE_KEY] === true);
+  // An off pane reads and writes no host state: the saved chat pane stays as it was.
+  const saved = chat ? { ...dock, ...host.getState() } : dock;
+  const [open, setOpen] = useState(() => chat && saved?.[CHAT_OPEN_STATE_KEY] === true);
   const [everOpened, setEverOpened] = useState(open);
   const [width, setWidth] = useState(() => {
     const value = saved?.[CHAT_WIDTH_STATE_KEY];
     return typeof value === 'number' && value > 0 ? value : CHAT_DEFAULT_WIDTH;
   });
   const remember = useCallback((key: string, value: number | boolean) => {
+    if (!chat) return;
+    if (dock) dock[key] = value;
     host.setState({ ...(host.getState() ?? {}), [key]: value });
-  }, [host]);
+  }, [chat, dock, host]);
 
   const toggle = useCallback((next: boolean) => {
     setOpen(next);
@@ -125,7 +156,7 @@ function DockedChat({ children }: { children: ReactNode }) {
       >
         {open ? '▶' : 'Chat'}
       </button>
-      {everOpened && (
+      {(chat ? everOpened : open) && (
         <aside
           id={paneId}
           className="ln-chat-dock-pane"
@@ -145,9 +176,9 @@ function DockedChat({ children }: { children: ReactNode }) {
             onPointerDown={handleHandlePointerDown}
             onKeyDown={handleHandleKeyDown}
           />
-          <Suspense fallback={null}>
-            <ChatPane />
-          </Suspense>
+          {chat
+            ? <Suspense fallback={null}><ChatPane /></Suspense>
+            : <p className="ln-chat-dock-off" role="status">{reason}</p>}
         </aside>
       )}
     </div>

@@ -6,7 +6,7 @@ import { VisualizingScreen, type LoadingPhase } from './VisualizingScreen';
 import { GraphCanvas } from './GraphCanvas';
 import type { SearchSqlBodies } from './DetailSearchSidebar';
 import { HelpModal, type HelpContent } from './HelpModal';
-import { ChatDock } from './ChatDock';
+import { ChatDock, ChatDockStateContext } from './ChatDock';
 import { NodeContextMenu, SchemaContextMenu } from './NodeContextMenu';
 import { useExpandedSchemaView, type ExpandedSchemaViewState } from '../hooks/useExpandedSchemaView';
 import { useGraphology } from '../hooks/useGraphology';
@@ -149,8 +149,10 @@ function reconcileWithWarning(profile: FilterProfile, model: DatabaseModel | nul
 
 /** Optional host capabilities for the lineage application. */
 export interface AppProps {
-  /** Mount a chat dock when the host supplies chat. */
+  /** Whether the host supplies chat for this mount; off keeps the dock collapsed. */
   chatEnabled?: boolean;
+  /** Why chat is off while `chatEnabled` is false; the dock's pane shows it. */
+  chatUnavailableReason?: string;
   helpContent?: HelpContent;
   /** Searches bodies for the active source. Column search always uses the model. */
   searchSqlBodies?: SearchSqlBodies;
@@ -176,14 +178,17 @@ export interface LoadedWorkbenchProps extends AppProps {
 /** Mounts one graph revision without starting project discovery or the source wizard. */
 export function LoadedWorkbench(props: LoadedWorkbenchProps) {
   const root = useRef<HTMLDivElement>(null);
+  const [dockState] = useState<Record<string, unknown>>({});
   return (
     <HostContext.Provider value={props.host}>
       <ShortcutRoot.Provider value={root}>
-        <div ref={root} tabIndex={-1} className="h-full min-h-0">
-          <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
-            loaded={props} chatEnabled={props.chatEnabled} searchSqlBodies={props.searchSqlBodies}
-            helpContent={props.helpContent} />
-        </div>
+        <ChatDockStateContext.Provider value={dockState}>
+          <div ref={root} tabIndex={-1} className="h-full min-h-0">
+            <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
+              loaded={props} chatEnabled={props.chatEnabled} chatUnavailableReason={props.chatUnavailableReason}
+              searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent} />
+          </div>
+        </ChatDockStateContext.Provider>
       </ShortcutRoot.Provider>
     </HostContext.Provider>
   );
@@ -194,7 +199,7 @@ export function App(props: AppProps) {
   return <Application {...props} />;
 }
 
-function Application({ loaded, chatEnabled, helpContent, searchSqlBodies }:
+function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, searchSqlBodies }:
   AppProps & { loaded?: LoadedWorkbenchProps }) {
   const host = useHost();
   const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
@@ -1823,7 +1828,7 @@ function Application({ loaded, chatEnabled, helpContent, searchSqlBodies }:
 
   return (
     <>
-      <ChatDock enabled={chatEnabled}>{graphCanvas}</ChatDock>
+      <ChatDock enabled={chatEnabled} unavailableReason={chatUnavailableReason}>{graphCanvas}</ChatDock>
       <HelpModal content={helpContent} bookmarksEnabled={bookmarksEnabled}
         isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
