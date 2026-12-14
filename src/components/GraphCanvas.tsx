@@ -79,7 +79,7 @@ import {
 
 import { createEdgeDecorationCache, decorateFlowEdges, edgeDensity } from '../engine/edgeDecoration';
 import { ColumnHoverProvider, type ColumnHoverState } from '../contexts/ColumnHoverContext';
-import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths, type TracePruneIntent } from '../engine/traceScope';
+import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths } from '../engine/traceScope';
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
@@ -475,7 +475,7 @@ function buildTraceSideControls(
   ));
   const visibleNeighbors = neighborOptions.filter(option => visibleIds.has(option.id));
   const pruneChecks = traceSidePruneChoices(
-    graph, originNodeId, visibleIds, nodeId, side, visibleNeighbors.map(option => option.id), sides,
+    graph, originNodeId, visibleIds, nodeId, visibleNeighbors.map(option => option.id), sides,
   );
   const prune = buildTraceNeighborOptions(
     [...pruneChecks].filter(([, check]) => check.safe).map(([id]) => id), modelNodeMap, modelNodeMapLower,
@@ -690,7 +690,7 @@ interface GraphCanvasProps {
   filteredOutCount?: number;
   onTraceAddNeighbor?: (nodeId: string) => void;
   /** Prunes one safe node from the current trace scope. */
-  onTracePruneNode?: (nodeId: string, intent?: TracePruneIntent) => void;
+  onTracePruneNode?: (nodeId: string) => void;
   /** Opens expanded schema view for a node's schema without changing the schema filter. */
   onOpenExpandedSchemaViewForNode?: (nodeId: string) => void;
   /** Expands a collapsed schema cluster into objects without changing the schema filter. */
@@ -1614,10 +1614,7 @@ export function GraphCanvas({
       in: buildTraceSideControls(model, modelGraph, targetNode.id, 'in', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides, growableTraceNodeIds),
       out: buildTraceSideControls(model, modelGraph, targetNode.id, 'out', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides, growableTraceNodeIds),
       onAdd: onTraceAddNeighbor,
-      onPrune: (id, side) => {
-        if (id === targetNode.id) onTracePruneNode(id);
-        else onTracePruneNode(id, { clickedNodeId: targetNode.id, side });
-      },
+      onPrune: onTracePruneNode,
     });
     return controls;
   }, [localNodes, model, modelGraph, modelNodeMap, modelNodeMapLower, onTraceAddNeighbor, onTracePruneNode, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.tracedNodeIds, highlightedNodeId, canEditTraceScope, growableTraceNodeIds]);

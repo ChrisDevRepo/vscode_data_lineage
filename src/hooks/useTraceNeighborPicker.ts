@@ -39,7 +39,7 @@ export function useTraceNeighborPicker(traceControls: TraceNodeControls | undefi
     if (!traceControls || options.length === 0) return;
     if (options.length === 1) {
       if (action === 'add') traceControls.onAdd(options[0].id);
-      else traceControls.onPrune(options[0].id, side);
+      else traceControls.onPrune(options[0].id);
       setOpened(null);
       return;
     }
@@ -53,7 +53,7 @@ export function useTraceNeighborPicker(traceControls: TraceNodeControls | undefi
   const selectPickerOption = (option: TraceNeighborOption) => {
     if (!picker) return;
     if (picker.action === 'add') traceControls?.onAdd(option.id);
-    else traceControls?.onPrune(option.id, picker.side);
+    else traceControls?.onPrune(option.id);
     setOpened(null);
   };
 

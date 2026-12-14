@@ -124,7 +124,7 @@ Right-click a node and select **Trace Levels** to explore upstream (inputs) or d
 After running **Trace Levels**, refine the result on the graph without re-running it:
 
 - **Add a neighbour** — the **+** control adds a direct upstream or downstream neighbour. Filtered neighbours are greyed out. Enable **Include objects outside the filters** in the trace banner to allow them.
-- **Prune** — a **−** facing away from the origin removes the chosen neighbour. A **−** facing the origin removes the chosen arm up to the shared junction if the clicked node has another route to the origin. On its last route, it removes the clicked node. **Remove from trace** in the context menu removes the clicked node directly. The origin stays, and objects that lose their last path to it leave with the cut.
+- **Prune** — a **−** facing the origin removes the clicked object, never one between it and the origin, whether it has one route or several. A **−** facing away removes the chosen neighbour. **Remove from trace** in the context menu removes the clicked object directly. The origin stays, and objects that lose their last path to it leave with the cut.
 - The trace navigator footer lists the edit counts and a **Reset** button that restores the starting scope. <kbd>Esc</kbd> exits the trace.
 
 Editing applies to Trace Levels results, not to a computed shortest path.

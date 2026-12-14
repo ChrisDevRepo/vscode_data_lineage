@@ -644,7 +644,7 @@ export type TraceNodeControls = {
   out: TraceSideControls;
   onAdd: (nodeId: string) => void;
   /** Removes the selected node from the current trace scope when safe. */
-  onPrune: (nodeId: string, side: 'in' | 'out') => void;
+  onPrune: (nodeId: string) => void;
 };
 
 /** The business data associated with a single node in the React Flow canvas. */

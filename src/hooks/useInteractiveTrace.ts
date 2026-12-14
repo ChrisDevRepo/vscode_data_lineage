@@ -3,7 +3,7 @@ import Graph from 'graphology';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { TraceState, ExtensionConfig, DEFAULT_CONFIG, AnalysisType, DatabaseModel, type CustomNodeData } from '../engine/types';
 import { applyTraceToFlow, buildGraphologyGraph } from '../engine/graphBuilder';
-import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths, type TracePruneIntent } from '../engine/traceScope';
+import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, unionConnectingPaths } from '../engine/traceScope';
 import { useWebviewDiagnostics } from './useWebviewDiagnostics';
 import { directNeighborIds } from '../engine/graphGuards';
 import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../engine/shared/lineageTrace';
@@ -42,7 +42,7 @@ interface UseInteractiveTraceReturn {
   /** Adds one direct neighbor into the current trace scope. */
   addTraceNeighbor: (nodeId: string) => void;
   /** Removes one safe node from the current trace scope. */
-  pruneTraceNode: (nodeId: string, intent?: TracePruneIntent) => void;
+  pruneTraceNode: (nodeId: string) => void;
   /** Node count a trace from the current origin at these depths would render; BFS, no layout. */
   estimateTraceSize: (upstreamLevels: number, downstreamLevels: number) => number;
   /**
@@ -291,17 +291,15 @@ export function useInteractiveTrace(
     });
   }, [graph, fullGraph, model, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, webLog]);
 
-  const pruneTraceNodes = useCallback((nodeIds: string[], intent?: TracePruneIntent) => {
+  const pruneTraceNodes = useCallback((nodeIds: string[]) => {
     const [nodeId] = nodeIds;
     if (!model || !fullGraph || nodeId === undefined) return;
     setTrace(prev => {
       const originId = prev.selectedNodeId;
       if (!isEditableTraceMode(prev.mode) || !originId || nodeId === originId) return prev;
       const sides = traceRemovalSides(prev.upstreamLevels, prev.downstreamLevels);
-      const check = intent
-        ? traceSidePruneChoices(fullGraph, originId, prev.tracedNodeIds, intent.clickedNodeId, intent.side, [nodeId], sides).get(nodeId)
-        : canPruneTraceNode(fullGraph, originId, prev.tracedNodeIds, nodeId, sides, new Set(nodeIds));
-      if (!check?.safe) return prev;
+      const check = canPruneTraceNode(fullGraph, originId, prev.tracedNodeIds, nodeId, sides, new Set(nodeIds));
+      if (!check.safe) return prev;
       const manualAddedNodeIds = new Set(prev.manualAddedNodeIds);
       const manualPrunedNodeIds = new Set(prev.manualPrunedNodeIds);
       manualAddedNodeIds.delete(nodeId);
@@ -314,8 +312,8 @@ export function useInteractiveTrace(
     });
   }, [model, fullGraph]);
 
-  const pruneTraceNode = useCallback((nodeId: string, intent?: TracePruneIntent) => {
-    pruneTraceNodes([nodeId], intent);
+  const pruneTraceNode = useCallback((nodeId: string) => {
+    pruneTraceNodes([nodeId]);
   }, [pruneTraceNodes]);
 
   const endTrace = useCallback(() => {
