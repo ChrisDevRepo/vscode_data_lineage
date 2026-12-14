@@ -94,7 +94,19 @@ interface AiDescriptionOverlayProps {
   onDockPositionChange?: (position: AiDockPosition) => void;
   /** Called with the panel's measured content-box size after a resize drag or dock switch. */
   onPanelResize?: (width: number, height: number) => void;
+  /**
+   * The report action's label (its visible tooltip and accessible name); `false` omits the action.
+   * Defaults to "Open in editor".
+   */
+  reportAction?: ReportAction | false;
 }
+
+/** A host's report action: it receives the report markdown as an `ai-report` message. */
+export interface ReportAction {
+  label: string;
+}
+
+const DEFAULT_REPORT_ACTION: ReportAction = { label: 'Open in editor' };
 
 /**
  * The AI report column: a pane docked to the chosen edge for AI-generated descriptions and logic
@@ -117,6 +129,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   dockPosition = 'right',
   onDockPositionChange,
   onPanelResize,
+  reportAction = DEFAULT_REPORT_ACTION,
 }: AiDescriptionOverlayProps) {
   const host = useHost();
   const [maximized, setMaximized] = useState(false);
@@ -175,8 +188,8 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
     onExpandedChange?.(false);
   }
 
-  function handleOpenInEditor() {
-    host.post({ type: 'ai-open-in-editor', markdown: description });
+  function handleReport() {
+    host.post({ type: 'ai-report', markdown: description });
   }
 
   function handleSectionChip(n: number) {
@@ -273,15 +286,15 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
                 </div>
               )}
             </FloatingPortal>
-            <Tooltip content="Open in editor">
+            {reportAction && <Tooltip content={reportAction.label}>
               <button
                 className="ln-ai-description-action"
-                onClick={handleOpenInEditor}
-                aria-label="Open description in editor"
+                onClick={handleReport}
+                aria-label={reportAction.label}
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M13.75 7a.75.75 0 0 1 .75.75v5.5A1.75 1.75 0 0 1 12.75 15h-9.5A1.75 1.75 0 0 1 1.5 13.25v-9.5A1.75 1.75 0 0 1 3.25 2h5.5a.75.75 0 0 1 0 1.5h-5.5a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25v-5.5a.75.75 0 0 1 .75-.75Z"/><path d="M14.5 1.5h-4a.75.75 0 0 0 0 1.5h2.19L6.22 9.47a.75.75 0 1 0 1.06 1.06L13.75 4V6.5a.75.75 0 0 0 1.5 0v-4a.75.75 0 0 0-.75-.75Z"/></svg>
               </button>
-            </Tooltip>
+            </Tooltip>}
             <Tooltip content="Decrease text size">
               <button
                 className="ln-ai-description-action ln-ai-description-text-action"

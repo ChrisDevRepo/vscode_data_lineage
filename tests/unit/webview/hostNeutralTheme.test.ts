@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+/**
+ * Core reads the theme and reduced motion only from the neutral body attributes `data-ln-theme`
+ * (light | dark | contrast-light | contrast-dark) and `data-ln-reduce-motion`; the VS Code adapter
+ * under `src/host-vscode/` maps its own attributes to them. A second host sets the neutral
+ * attributes and carries no `vscode-*` name.
+ */
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { getMonacoTheme } from '../../../src/detail/monacoTheme';
+import { getExternalNodeColor } from '../../../src/utils/schemaColors';
+import { isDarkTheme, isHighContrastTheme, onThemeKindChange } from '../../../src/utils/themeKind';
+
+const SRC = join(__dirname, '../../../src');
+const CSS = readFileSync(join(SRC, 'index.css'), 'utf8');
+
+const NEUTRAL = [
+  { theme: 'light', dark: false, contrast: false, monaco: 'vs' },
+  { theme: 'dark', dark: true, contrast: false, monaco: 'vs-dark' },
+  { theme: 'contrast-light', dark: false, contrast: true, monaco: 'hc-light' },
+  { theme: 'contrast-dark', dark: true, contrast: true, monaco: 'hc-black' },
+] as const;
+
+afterEach(() => {
+  document.body.removeAttribute('data-ln-theme');
+  document.body.removeAttribute('data-ln-reduce-motion');
+  document.body.className = '';
+});
+
+/** The element selectors of the first CSS rule holding `needle` (no pseudo-elements: jsdom). */
+function selectorsOfRuleWith(needle: string): string[] {
+  const open = CSS.lastIndexOf('{', CSS.indexOf(needle));
+  const start = Math.max(CSS.lastIndexOf('}', open) + 1, CSS.lastIndexOf('*/', open) + 2);
+  return CSS.slice(start, open).split(',').map((selector) => selector.trim()).filter((selector) => !selector.includes('::'));
+}
+
+describe('neutral theme attributes read by core', () => {
+  it.each(NEUTRAL)('reads $theme through the helpers, the Monaco theme and the schema colors', ({ theme, dark, contrast, monaco }) => {
+    document.body.setAttribute('data-ln-theme', theme);
+    expect(isDarkTheme()).toBe(dark);
+    expect(isHighContrastTheme()).toBe(contrast);
+    expect(getMonacoTheme()).toBe(monaco);
+    expect(getExternalNodeColor()).toBe(dark ? '#94A3B8' : getExternalNodeColor(true));
+  });
+
+  it('treats a body with no theme attribute as light', () => {
+    expect(isDarkTheme()).toBe(false);
+    expect(getMonacoTheme()).toBe('vs');
+  });
+
+  it('notifies a subscriber when the neutral attribute changes, and not after it stops', async () => {
+    let calls = 0;
+    const stop = onThemeKindChange(() => { calls += 1; });
+    document.body.setAttribute('data-ln-theme', 'dark');
+    await Promise.resolve();
+    expect(calls).toBe(1);
+    stop();
+    document.body.setAttribute('data-ln-theme', 'light');
+    await Promise.resolve();
+    expect(calls).toBe(1);
+  });
+
+  it.each(NEUTRAL)('the Tailwind dark variant matches under $theme only when it is dark', ({ theme, dark }) => {
+    const variant = /@custom-variant dark \(&:is\((.*)\)\);/.exec(CSS)?.[1] ?? '';
+    const selectors = variant.split(/,\s*(?=body)/);
+    document.body.setAttribute('data-ln-theme', theme);
+    const inner = document.createElement('div');
+    document.body.append(inner);
+    expect(selectors.some((selector) => inner.matches(selector))).toBe(dark);
+    inner.remove();
+  });
+
+  it('drops transitions under data-ln-reduce-motion and under prefers-reduced-motion', () => {
+    const selectors = selectorsOfRuleWith('transition: none !important');
+    document.body.setAttribute('data-ln-reduce-motion', '');
+    const inner = document.createElement('div');
+    document.body.append(inner);
+    expect(selectors.some((selector) => inner.matches(selector))).toBe(true);
+    document.body.removeAttribute('data-ln-reduce-motion');
+    expect(selectors.some((selector) => inner.matches(selector))).toBe(false);
+    expect(CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
+    inner.remove();
+  });
+
+  it('keeps every vscode theme attribute and class out of src outside src/host-vscode', () => {
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+          if (relative(SRC, path) !== 'host-vscode') walk(path);
+        } else if (/data-vscode-theme-kind|vscode-reduce-motion|'vscode-(dark|light|high-contrast)/.test(readFileSync(path, 'utf8'))) {
+          offenders.push(relative(SRC, path));
+        }
+      }
+    };
+    walk(SRC);
+    expect(offenders).toEqual([]);
+  });
+});

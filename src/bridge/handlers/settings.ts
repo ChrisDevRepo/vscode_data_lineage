@@ -188,7 +188,7 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
 
 type SettingsMessage =
   | 'filter-changed' | 'render-state' | 'rebuild' | 'reload' | 'open-external' | 'open-settings' | 'export-file'
-  | 'ai-open-in-editor' | 'log' | 'error' | 'show-warning' | 'view-render-result'
+  | 'ai-report' | 'log' | 'error' | 'show-warning' | 'view-render-result'
   | Extract<MainPanelToExtensionMsg['type'], `chat.${string}`>;
 
 /** The handlers of the webview's own reports and requests: state, logs, errors, files and chat. */
@@ -255,7 +255,7 @@ export function createSettingsHandlers(
         ports.revealFile(saved);
       }
     },
-    'ai-open-in-editor': async (msg) => ports.openReport(stripFocusNodeLinks(msg.markdown)),
+    'ai-report': async (msg) => ports.openReport(stripFocusNodeLinks(msg.markdown)),
     'log': (msg) => {
       const level = msg.level ?? 'debug';
       const logger = Logger.create(channel, msg.category);
