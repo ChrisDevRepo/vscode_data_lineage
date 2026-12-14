@@ -365,7 +365,7 @@ export function createLoadHandlers(
           const reported = db.report(failure, dbLogger, { retry: signal.aborted ? undefined : retry });
           host.postMessage({ type: 'db-error', message: reported.message, transient: reported.transient });
         } else {
-          const message = redactSecrets(err instanceof Error ? err.message : String(err));
+          const message = redactSecrets(errorMessage(err));
           dbLogger.error(title, err);
           host.postMessage({ type: 'db-error', message });
         }
@@ -373,7 +373,7 @@ export function createLoadHandlers(
         if (session) {
           await session.dispose().catch((err: unknown) => {
             dbLogger.warn('Disconnect failed');
-            dbLogger.debug(`Disconnect failed — ${err instanceof Error ? err.message : String(err)}`);
+            dbLogger.debug(`Disconnect failed — ${errorMessage(err)}`);
           });
         }
       }
@@ -437,7 +437,7 @@ export function createLoadHandlers(
         dacpacLogger.info(`Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
       } catch (err) {
         if (live().aborted) return;
-        const reason = redactSecrets(err instanceof Error ? err.message : String(err));
+        const reason = redactSecrets(errorMessage(err));
         const name = filePath ? path.basename(filePath) : 'DACPAC picker';
         dacpacLogger.error('Open dacpac', err);
         if (filePath) dacpacLogger.debug(`Open dacpac failed: ${filePath}`);

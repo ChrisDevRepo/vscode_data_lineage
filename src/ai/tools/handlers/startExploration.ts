@@ -10,7 +10,7 @@ import { DEFAULT_EXPLORATION_QUESTION, type DepthIntent } from '../../sm/smTypes
 import { depthSidesDiffer, directionFromDepth, type DepthSideValue } from '../../../engine/shared/explorationDepthContract';
 import { sanitizeForLog, trunc } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
-import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationCall, type StartExplorationHandoffProviderInputSchema } from '../../tools/toolSchemas';
+import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationCall, type StartExplorationHandoffProviderInputSchema } from '../toolSchemas';
 import { PendingGateSchema } from '../../session/sessionPhase';
 import { renderScopeSummaryMd } from '../../prompting/scopeSummaryRenderer';
 import { redactMissionBriefForLog } from '../../support/missionBriefDiagnostics';

@@ -17,6 +17,7 @@ const WEBVIEW_COMPONENTS = {
 
 function restrictImports(patterns) {
   return {
+    'no-restricted-globals': ['error', { name: 'acquireVsCodeApi', message: HOST_ADAPTER.message }],
     'no-restricted-imports': ['error', { patterns }],
     'no-restricted-syntax': ['error', ...patterns.map(({ regex, message }) => {
       const match = `/${regex}/i`;

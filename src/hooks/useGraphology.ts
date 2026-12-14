@@ -37,7 +37,7 @@ function prewarmObjectLayout(
     (positions) => {
       if (!seedLayoutCache(input, positions, key)) logPrewarmSkipped('incomplete layout');
     },
-    (e: unknown) => logPrewarmSkipped(e instanceof Error ? e.message : String(e)),
+    (e: unknown) => logPrewarmSkipped(errorMessage(e)),
   );
 }
 
