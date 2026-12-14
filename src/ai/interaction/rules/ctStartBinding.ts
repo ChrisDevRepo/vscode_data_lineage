@@ -22,14 +22,15 @@ export interface CtStartBinding {
   readonly revision: number | undefined;
   readonly prompt: string | null;
   readonly origin: string | null;
-  readonly columns: readonly string[] | null;
+  /** The entry detector's column-trace verdict for this turn; undefined when no classifier ran. */
+  readonly ctEntry?: boolean;
   readonly refinementText?: string;
 }
 
 /** The turn's binding before any designation: no origin is authorized until a claim resolves. */
 export function turnCtStartBinding(session: AiSession, prompt: string | null): CtStartBinding {
   return { sessionId: session.id, round: session.currentRoundId, model: session.model,
-    revision: session.pendingExploration?.revision, prompt, origin: null, columns: null };
+    revision: session.pendingExploration?.revision, prompt, origin: null };
 }
 
 /** Whether a binding still describes this session's current turn, catalog and held revision. */
@@ -92,16 +93,4 @@ function resolveCtStartSpans(session: AiSession, prompt: string, spans: readonly
 /** A new claim replaces earlier authority even when its spans fail to resolve. */
 export function bindCtStartClaim(binding: CtStartBinding, session: AiSession, prompt: string, spans: readonly StartObjectSpan[]): CtStartBinding {
   return { ...binding, origin: currentCtStartBinding(binding, session) ? resolveCtStartSpans(session, prompt, spans) : null };
-}
-
-/** Compare against the same declared column names the engine uses, including names with dots. */
-export function matchesCtStartColumns(session: AiSession, origin: string, expected: readonly string[], actual: readonly string[]): boolean {
-  const { model } = session;
-  if (!model) return false;
-  const normalize = (column: string | undefined) => normalizeColName(column ?? '', model.identifierCaseSensitive);
-  const declared = new Set(getNodeColumns(origin, buildNodeMap(model), session.columnStore)?.map(column => normalize(column.name)));
-  const expectedKeys = new Set(expected.map(column => declared.has(normalize(column))
-    ? normalize(column) : normalize(splitSqlName(column).at(-1))));
-  const actualKeys = new Set(actual.map(normalize));
-  return expectedKeys.size === actualKeys.size && [...expectedKeys].every(column => actualKeys.has(column));
 }
