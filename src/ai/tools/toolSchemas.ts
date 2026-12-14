@@ -533,7 +533,8 @@ function refineSubmitFindingsShape(value: Readonly<Record<string, unknown>>, ctx
   const unsent = kept.filter(field => blank(value[field]));
   const sections = fresh ? (classification || unsent.length === kept.length ? unsent : []) : unsent.filter(owed);
   const nulls = (['verdict', 'column_flow'] as const).filter(field => value[field] === null && owed(field));
-  for (const field of [...nulls, ...sections, ...(owed('summary') && blank(value.summary) ? ['summary'] : [])]) {
+  for (const field of nulls) ctx.addIssue(rowIssue('missing', 'empty', [field]));
+  for (const field of [...sections, ...(owed('summary') && blank(value.summary) ? ['summary'] : [])]) {
     ctx.addIssue(rowIssue('missing', 'verdict', [field], verdict.success ? { verdict: verdict.data } : {}));
   }
 }
