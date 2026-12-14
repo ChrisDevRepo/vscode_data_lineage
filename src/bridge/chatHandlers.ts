@@ -97,6 +97,8 @@ export interface ChatHostDeps {
   readonly picks: ModelPickStore;
   /** The `ai.*` numeric settings that size a turn. */
   readonly turnSettings: () => TurnSettings;
+  /** The host's name for a setting key, in the refusal text that points the user to a setting. */
+  readonly settingName?: (key: string) => string;
   /**
    * Runs the host's guided model command the view asked for: `add` (Add AI Model), `manage` (the
    * Manage AI Models menu) or a command a registered lane declares. Omit for a read-only catalog.
@@ -439,7 +441,7 @@ export class ChatController {
         logger: turnLogger,
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
         traceVerbose: trace?.isVerbose(),
-        budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id) }),
+        budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id), settingName: this.deps.settingName }),
       });
       if (!this.ownsTurn(turn) || turn.abort.signal.aborted) {
         if (segment) throw new Error('Turn no longer authorized.');

@@ -188,6 +188,8 @@ export interface HandlerPorts {
    * follows a dash. Absent: the text names no place.
    */
   readonly diagnosticsPointer?: string;
+  /** The host's name for a setting key in text that points the user to it; absent: the bare key. */
+  readonly settingName?: (key: string) => string;
   /** Live database access. */
   readonly db?: {
     connect(info?: StoredConnectionInfo, signal?: AbortSignal, onConnecting?: (label: string) => void): Promise<DbSession | undefined>;

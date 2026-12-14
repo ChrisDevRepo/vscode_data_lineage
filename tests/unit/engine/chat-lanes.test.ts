@@ -1,7 +1,8 @@
 /**
  * Optional chat lanes: a host that registers none offers only the API-key providers, no lane
  * group, heading or model command; a host that registers the VS Code language-model and ChatGPT
- * lanes gets their groups, headings, commands and sign-in entries.
+ * lanes gets their groups, headings, commands and sign-in entries. The turn's budget carries the
+ * host's setting names to the port.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { ChatController, type ChatHostDeps } from '../../../src/bridge/chatHandlers';
@@ -13,6 +14,7 @@ import { createConfiguredModelPort } from '../../../src/ai/providers/modelPortFa
 import { BASE_MODEL_GROUPS, type ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
 import { vscodeLmLane } from '../../../src/host-vscode/vscodeLmLane';
 import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
+import { readTurnSettings } from '../../../src/configCore';
 import { shippedTurnBudget } from '../../harness/turnBudget';
 
 const entry = (extra: object) => ({ id: 'e', name: 'E', provider: 'openai', model: 'm', maxInputTokens: 100_000, maxOutputTokens: 8_000, ...extra });
@@ -108,5 +110,41 @@ describe('a host that registers the VS Code lanes', () => {
       { entryId: 'e', budget: shippedTurnBudget(1000) },
     );
     expect(port.identity).toMatchObject({ id: 'e', vendor: 'openai', version: 'ChatOpenAI/responses/sign-in' });
+  });
+});
+
+describe('the budget a turn hands its port', () => {
+  const turnBudget = async (settingName?: (key: string) => string) => {
+    const budgets: { settingName: (key: string) => string }[] = [];
+    const memento = new Map<string, unknown>();
+    const logger = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined, forTurn: () => logger };
+    const session = { getDiscoveryTranscript: () => [], phase: { kind: 'idle' }, previewOfferAvailable: () => false, smOfferAvailable: () => false, id: 's' };
+    const controller = new ChatController({
+      getSession: () => session,
+      modelSources: () => ({ provider: 'api-key', environment: 'node', models: [entry({})], secrets: {} }),
+      picks: new ModelPickStore({ get: (key) => memento.get(key), update: async (key, value) => void memento.set(key, value) }, 'k', () => undefined),
+      turnSettings: () => readTurnSettings({ get: () => undefined }),
+      ...(settingName && { settingName }),
+      createPort: async (_sources: unknown, options: { budget: { settingName: (key: string) => string } }) => {
+        budgets.push(options.budget);
+        throw new Error('stop after the port');
+      },
+      runtime: {},
+      logger,
+      notifier: { info: () => undefined, warning: () => undefined, error: () => undefined },
+    } as unknown as ChatHostDeps);
+    controller.attachView({ post: () => undefined });
+    await controller.receive({ type: 'chat.ready' });
+    await controller.receive({ type: 'chat.send', text: 'hello' });
+    await vi.waitFor(() => expect(budgets).toHaveLength(1));
+    return budgets[0]!;
+  };
+
+  it('names settings through the host\'s settingName', async () => {
+    expect((await turnBudget((key) => `X.${key}`)).settingName('ai.maxRounds')).toBe('X.ai.maxRounds');
+  });
+
+  it('names the bare key when the host supplies none', async () => {
+    expect((await turnBudget()).settingName('ai.maxRounds')).toBe('ai.maxRounds');
   });
 });

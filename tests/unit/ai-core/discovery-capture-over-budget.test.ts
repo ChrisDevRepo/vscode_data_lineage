@@ -17,9 +17,9 @@ describe('over-budget refusal notice', () => {
     expect(envelope.code).toBe(REJECTION_CODES.overDiscoveryBudget);
     expect(envelope.reason).not.toBe(envelope.code);
     const queueClosingNotice = vi.fn();
-    queueDiscoveryBudgetNotice({ queueClosingNotice }, 'lineage_get_object_detail', false, envelope);
+    queueDiscoveryBudgetNotice({ queueClosingNotice }, budget, 'lineage_get_object_detail', false, envelope);
     expect(queueClosingNotice).not.toHaveBeenCalled();
-    queueDiscoveryBudgetNotice({ queueClosingNotice }, 'lineage_get_object_detail', true, envelope);
+    queueDiscoveryBudgetNotice({ queueClosingNotice }, budget, 'lineage_get_object_detail', true, envelope);
     expect(queueClosingNotice).toHaveBeenCalledOnce();
   });
 });

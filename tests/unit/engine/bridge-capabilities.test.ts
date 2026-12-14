@@ -73,6 +73,26 @@ describe('a host that omits capability groups', () => {
     })]);
   });
 
+  it.each([
+    ['names the setting through the host', (key: string) => `X.${key}`, 'X.tableStatistics.enabled'],
+    ['names the bare key when the host supplies no name', undefined, 'tableStatistics.enabled'],
+  ])('a disabled table-statistics setting %s', async (_case, settingName, named) => {
+    const { ports, state } = setup(settingName ? { settingName } : {});
+    const disabled = { ...ports, host: { ...ports.host, getConfiguration: () => ({ get: ((key: string, fallback?: unknown) => key === 'tableStatistics.enabled' ? false : fallback) as SettingReader['get'] }) } };
+    const posted: unknown[] = [];
+    const panel = { setTitle() {}, reveal() {}, dispose() {}, post: (msg: unknown) => { posted.push(msg); return Promise.resolve(true); } };
+    let onMessage: ((raw: unknown) => Promise<void>) | undefined;
+    const withPanel = { ...disabled, detail: { open: (_title: string, handler: (raw: unknown) => Promise<void>) => { onMessage = handler; return panel; } } };
+    state.getSession().isDbSession = true;
+    state.getSession().model = {
+      nodes: [{ id: '[s].[t]', schema: 's', name: 't', fullName: '[s].[t]', type: 'table', columns: [{ name: 'a', type: 'int', nullable: 'NULL', extra: '' }] }],
+      edges: [], schemas: [], neighborIndex: {}, catalog: {},
+    };
+    await createDetailHandlers(state, withPanel, { log: vi.fn(), error: vi.fn(), 'show-warning': vi.fn() })['show-detail']({ type: 'show-detail' });
+    await onMessage!({ type: 'table-stats-request', schema: 's', objectName: 't', mode: 'standard', columns: [] });
+    expect(posted).toEqual([expect.objectContaining({ type: 'table-stats-error', message: `Table profiling is disabled by ${named}.` })]);
+  });
+
   it('answers a demo load with the refusal instead of calling a stub', async () => {
     const { ports, state, posted } = setup();
     await createLoadHandlers(state, ports)['load-demo']({ type: 'load-demo' });

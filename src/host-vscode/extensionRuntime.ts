@@ -180,6 +180,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         },
         picks: new ModelPickStore(context.globalState, LAST_MODEL_KEY, (error) => aiLogger.error('Chat last model pick', error)),
         turnSettings: () => readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz')),
+        settingName: (key) => `dataLineageViz.${key}`,
         runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]!),
         logger: aiLogger,
         notifier: vscodeNotifier,

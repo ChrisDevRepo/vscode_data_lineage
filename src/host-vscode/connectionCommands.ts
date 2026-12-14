@@ -323,6 +323,7 @@ export function createDbEnv(secrets: vscode.SecretStorage, outputChannel: LogCha
   return {
     secrets, outputChannel, loadQueries, queryTimeoutSeconds,
     timeoutAdvice: 'Increase dataLineageViz.dmvQueryTimeout if needed.',
+    settingName: (key) => `dataLineageViz.${key}`,
     promptPassword: promptForPassword, acquireSqlToken,
   };
 }

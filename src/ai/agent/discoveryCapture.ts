@@ -4,6 +4,7 @@ import type { ToolAttemptObservation } from './toolAttempt';
 import type { AiSession } from '../session/session';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import type { ToolRejection } from '../support/toolErrorEnvelope';
+import type { TurnTokenBudget } from '../support/tokenBudget';
 
 /** The captured walk used to seed the SM-offer pill / `lineage_start_exploration`. */
 interface DiscoveryWalk {
@@ -89,15 +90,16 @@ function readOverBudgetNotice(toolName: string, rejection: ToolRejection): OverB
  * and queues no notice, which would announce an inline answer the turn will not give. A follow-up
  * refuses the scope without a reroute, so its notice is queued.
  *
+ * @param budget - The turn's budget; names the settings the notice points to.
  * @param isError - The result ended the call as a rejection.
  */
-export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, toolName: string, isError: boolean, rejection: ToolRejection | null): void {
+export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, budget: Pick<TurnTokenBudget, 'settingName'>, toolName: string, isError: boolean, rejection: ToolRejection | null): void {
   if (!isError) return;
   const notice = rejection && readOverBudgetNotice(toolName, rejection);
   if (!notice) return;
   const scope = notice.nodes !== null && notice.nodes > 0 ? ` (${notice.nodes} projected nodes)` : '';
   session.queueClosingNotice(
     'discovery_budget',
-    `**Discovery budget reached** — \`${notice.toolName}\` was rejected${scope}: the requested scope is more than a quick answer loads (\`dataLineageViz.ai.discoveryNodeCap\`, \`dataLineageViz.ai.discoveryTokenBudget\`). Ask for a detailed analysis to cover it.`,
+    `**Discovery budget reached** — \`${notice.toolName}\` was rejected${scope}: the requested scope is more than a quick answer loads (\`${budget.settingName('ai.discoveryNodeCap')}\`, \`${budget.settingName('ai.discoveryTokenBudget')}\`). Ask for a detailed analysis to cover it.`,
   );
 }

@@ -13,5 +13,5 @@ export function shippedTurnBudget(
   windowTokens: number,
   overrides: Partial<TurnSettings> & { readonly tokenMargin?: TokenMargin } = {},
 ): TurnTokenBudget {
-  return calibrateTurnBudget(windowTokens, { ...readTurnSettings({ get: () => undefined }), ...overrides });
+  return calibrateTurnBudget(windowTokens, { ...readTurnSettings({ get: () => undefined }), settingName: (key) => `dataLineageViz.${key}`, ...overrides });
 }

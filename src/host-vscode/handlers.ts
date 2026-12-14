@@ -164,6 +164,7 @@ export function createMessageHandlers(
     loadDemo: loadDemoFlag,
     chat,
     diagnosticsPointer: OUTPUT_POINTER,
+    settingName: (key) => `dataLineageViz.${key}`,
     db: {
       connect: (...args) => connectDatabase(dbEnv, ...args),
       failure: connectionFailure,

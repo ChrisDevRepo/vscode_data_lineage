@@ -82,7 +82,7 @@ export function createDetailHandlers(
         return profileTable(session, target, limits, channel);
       }, {
         settings: () => host.getConfiguration(),
-        settingName: (key) => `dataLineageViz.${key}`,
+        settingName: ports.settingName,
         failure: (err, objectRef) => {
           if (err === CONNECT_CANCELLED) return CONNECT_CANCELLED.message;
           const { db } = ports;

@@ -87,6 +87,8 @@ export interface TurnTokenBudget {
    * and the model port calibrates from the provider's reported usage.
    */
   readonly tokenMargin: TokenMargin;
+  /** The host's name for a setting key, for the refusal text that tells the user which to raise. */
+  readonly settingName: (key: string) => string;
 }
 
 /**
@@ -156,7 +158,7 @@ export const MIN_OFFERED_WINDOW_TOKENS = 32_000;
  */
 export function calibrateTurnBudget(
   windowTokens: number,
-  settings: TurnSettings & { readonly tokenMargin?: TokenMargin },
+  settings: TurnSettings & { readonly tokenMargin?: TokenMargin; readonly settingName?: (key: string) => string },
 ): TurnTokenBudget {
   const { discoveryNodeCap, discoveryTokenBudget, maxRounds, maxTraceColumns } = settings;
   return Object.freeze({
@@ -164,6 +166,7 @@ export function calibrateTurnBudget(
     discovery: Object.freeze({ nodeCap: discoveryNodeCap, tokenBudget: discoveryTokenBudget }),
     exploration: Object.freeze({ maxRounds, maxTraceColumns }),
     tokenMargin: settings.tokenMargin ?? new TokenMargin(),
+    settingName: settings.settingName ?? ((key) => key),
   });
 }
 
@@ -203,14 +206,14 @@ export function checkScopeAdmission(budget: TurnTokenBudget, scope: ProposedScop
     return {
       limit: 'rounds',
       reached: `round limit reached (${scope.rounds}/${maxRounds}); each object the analysis reads takes one round`,
-      wayOut: 'narrow the scope (exclude a schema, one direction, fewer levels) or raise `dataLineageViz.ai.maxRounds`',
+      wayOut: `narrow the scope (exclude a schema, one direction, fewer levels) or raise \`${budget.settingName('ai.maxRounds')}\``,
     };
   }
   if (scope.columns > maxTraceColumns) {
     return {
       limit: 'columns',
       reached: `column limit reached (${scope.columns}/${maxTraceColumns}); a column trace follows at most that many starting columns`,
-      wayOut: 'trace fewer columns or raise `dataLineageViz.ai.maxTraceColumns`',
+      wayOut: `trace fewer columns or raise \`${budget.settingName('ai.maxTraceColumns')}\``,
     };
   }
   return null;

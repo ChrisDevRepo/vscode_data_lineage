@@ -22,6 +22,8 @@ export interface BuiltInEnv {
   queryTimeoutSeconds: () => number;
   /** The host's words on raising the query limit, appended to a timeout message. */
   timeoutAdvice?: string;
+  /** The host's name for a setting key in text that points the user to it; absent: the bare key. */
+  settingName?: (key: string) => string;
   /** Asks for a SQL login password once, and whether to keep it; `undefined` when cancelled. */
   promptPassword: (connection: BuiltInConnection) => Promise<{ password: string; save: boolean } | undefined>;
   /** Signs in with a Microsoft account and returns the access token for the connection. */
@@ -329,7 +331,7 @@ export async function openBuiltInSession(
   const database = options.database ?? connection.database;
 
   if (connection.authenticationType === 'entraId' && connection.encrypt === false) {
-    throw new Error('Microsoft Entra ID sign-in needs an encrypted connection. Remove "encrypt": false from this connection in dataLineageViz.database.connections.');
+    throw new Error(`Microsoft Entra ID sign-in needs an encrypted connection. Remove "encrypt": false from this connection in ${env.settingName?.('database.connections') ?? 'database.connections'}.`);
   }
 
   const authentication = await resolveAuthentication(connection, env, options.password, logger);
