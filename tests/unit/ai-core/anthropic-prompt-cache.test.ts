@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { HumanMessage } from '@langchain/core/messages';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '../../../src/utils/log';
 import { createNamedModelPort } from '../../../src/ai/providers/namedProviders';
@@ -49,5 +51,24 @@ describe('named Anthropic prompt caching', () => {
     const usageRecord = records.find((record) => record.type === 'generation')?.usage;
     expect(usageRecord).toMatchObject({ cachedTokens: 700, cacheWriteTokens: 300 });
     expect(usageRecord).not.toHaveProperty('reasoningTokens');
+  });
+
+  it('marks the system block as a breakpoint, so hops with one tools and system prefix share a cache entry', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(init?.body ?? '{}'));
+      return reply(asksStream(init));
+    }));
+    const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, { budget: shippedTurnBudget(0) }, { environment: 'node' });
+    const tools = [{ name: 'lineage_submit_findings', description: 'Submits findings.', inputSchema: z.object({ text: z.string() }) }];
+    const system = 'Stable system instruction.';
+    for (const hop of ['first hop', 'second hop, other content']) {
+      await port.generateToolTurn({ system, messages: [new HumanMessage('Analyze.'), new HumanMessage(hop)], tools, phase: 'test' });
+    }
+    const [first, second] = bodies;
+    // Anthropic caches tools, then system, then messages up to a breakpoint.
+    expect(first!.system).toEqual([{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }]);
+    expect({ tools: second!.tools, system: second!.system }).toEqual({ tools: first!.tools, system: first!.system });
+    expect(JSON.stringify(second!.messages)).not.toBe(JSON.stringify(first!.messages));
   });
 });

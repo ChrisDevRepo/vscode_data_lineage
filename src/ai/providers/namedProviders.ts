@@ -22,7 +22,7 @@ import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import type { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
-import { HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
+import { HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { ModelPortError } from '../model/modelPort';
 import {
   ProviderModelPort,
@@ -178,6 +178,18 @@ export const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
 const asNativeToolError = (message: BaseMessage): BaseMessage => (
   ToolMessage.isInstance(message) && message.status === 'error'
     ? new HumanMessage({ content: [{ type: 'tool_result', tool_use_id: message.tool_call_id, is_error: true, content: message.content }] })
+    : message
+);
+
+/**
+ * The system instruction as a cache breakpoint. The automatic top-level `cache_control` writes one
+ * entry at the end of each request, which the next hop never matches (its last messages differ);
+ * Anthropic caches tools, then system, then messages up to a breakpoint, so this one entry holds
+ * the prefix every hop of a stage shares.
+ */
+const cacheSystemPrefix = (message: BaseMessage): BaseMessage => (
+  SystemMessage.isInstance(message) && typeof message.content === 'string'
+    ? new SystemMessage({ content: [{ type: 'text', text: message.content, cache_control: { type: 'ephemeral' } }] })
     : message
 );
 
@@ -426,10 +438,10 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     }),
     capabilities: capabilitiesOf,
     forcedToolChoice: false,
-    message: asNativeToolError,
+    message: (message) => cacheSystemPrefix(asNativeToolError(message)),
     // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
-    // caches the request up to its last cacheable block, so the static system and tools prefix is
-    // read from the cache.
+    // caches the request up to its last block for the next request that repeats it; the system
+    // block's own breakpoint (cacheSystemPrefix) caches the tools and system prefix every hop shares.
     callOptions: { cache_control: { type: 'ephemeral' }, strict: true },
     structuredOutput: { method: 'jsonSchema' },
     listModels: logged('anthropic', listAnthropic),
