@@ -45,6 +45,8 @@ export interface TokenUsage {
   readonly reasoningTokens?: number;
   /** Prompt tokens served from the provider's cache, when the provider itemizes them. */
   readonly cachedTokens?: number;
+  /** Prompt tokens the provider wrote to its cache (billed apart), when it itemizes them. */
+  readonly cacheWriteTokens?: number;
 }
 
 /** Where a request goes: the VS Code language model API or a user-keyed endpoint. */

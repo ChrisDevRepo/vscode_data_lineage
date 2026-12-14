@@ -618,7 +618,7 @@ function usageFields(usage: TokenUsage | undefined): string {
   return usage
     ? ` input_tokens=${usage.inputTokens ?? 'n/a'} output_tokens=${usage.outputTokens ?? 'n/a'}`
       + ` total_tokens=${usage.totalTokens ?? 'n/a'} reasoning_tokens=${usage.reasoningTokens ?? 'n/a'}`
-      + ` cached_tokens=${usage.cachedTokens ?? 'n/a'}`
+      + ` cached_tokens=${usage.cachedTokens ?? 'n/a'} cache_write_tokens=${usage.cacheWriteTokens ?? 'n/a'}`
     : ' (provider usage unavailable)';
 }
 
@@ -717,6 +717,7 @@ function toUsage(usage: AIMessageChunk['usage_metadata']): TokenUsage | undefine
     totalTokens: count(usage.total_tokens),
     reasoningTokens: count(usage.output_token_details?.reasoning),
     cachedTokens: count(usage.input_token_details?.cache_read),
+    cacheWriteTokens: count(usage.input_token_details?.cache_creation),
   }).filter(([, value]) => value !== undefined);
   return present.length > 0 ? Object.fromEntries(present) as TokenUsage : undefined;
 }
