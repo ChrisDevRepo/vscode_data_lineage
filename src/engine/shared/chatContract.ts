@@ -5,13 +5,13 @@ import { z } from 'zod';
  * the graph webview). The frames join the two main-panel unions in `bridgeContract.ts`.
  */
 
+/** The shape of a model command id; the host accepts only the ones it declared. */
+const MODEL_COMMAND = /^[a-z]+(?:-[a-z]+)*$/;
+
 /** What the host's turn error and the composer notice both say when no `ai.models` entry exists. */
 export const NO_MODEL_MESSAGE = 'No model is configured. Run Data Lineage: Add AI Model, or use Add model in the chat.';
 /** Empty catalog guidance when the viewer cannot configure models. */
 export const NO_AVAILABLE_MODELS = 'No models are available.';
-
-/** Composer notice when `vscode-lm` mode is active and VS Code lists no language model. */
-export const NO_VSCODE_LM_MODEL_MESSAGE = 'No VS Code language model is available. Sign in to a provider in VS Code, or switch dataLineageViz.ai.provider to "api-key".';
 
 /**
  * The commands the composer lists when the user types `/`. `trace` and `search` pin the entry
@@ -53,20 +53,34 @@ const TurnEventSchema = z.discriminatedUnion('type', [
 export type TurnEvent = z.infer<typeof TurnEventSchema>;
 
 /**
- * Where a picker model comes from: GitHub Copilot (vendor `copilot` on `vscode.lm`), another
- * `vscode.lm` provider VS Code manages (BYOK), an `ai.models` entry of one named provider (Azure AI
- * Foundry; an OpenAI entry that signs in with ChatGPT, else with a key; Anthropic), or any other
- * `ai.models` OpenAI-compatible entry (`api-key`). The array is the picker's group order, top to
- * bottom.
+ * One picker group, the source a model comes from, as the host registers it: the base groups below
+ * plus the ones a host lane adds. `order` is the group's place, top to bottom. `manage` adds a row
+ * under the group's models that sends one of the host's declared model commands.
  */
-export const CHAT_MODEL_GROUPS = ['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key'] as const;
-const ChatModelGroupSchema = z.enum(CHAT_MODEL_GROUPS);
-export type ChatModelGroup = z.infer<typeof ChatModelGroupSchema>;
+const ChatGroupSchema = z.object({
+  id: z.string().min(1),
+  heading: z.string().min(1),
+  order: z.number(),
+  manage: z.object({ command: z.string().regex(MODEL_COMMAND), label: z.string().min(1) }).optional(),
+});
+export type ChatGroup = z.infer<typeof ChatGroupSchema>;
+
+/**
+ * The groups every host has: an `ai.models` entry of Azure AI Foundry, OpenAI or Anthropic, or any
+ * other OpenAI-compatible endpoint (`api-key`).
+ */
+export const BASE_MODEL_GROUPS: readonly ChatGroup[] = [
+  { id: 'azure', heading: 'Azure AI Foundry', order: 20 },
+  { id: 'openai', heading: 'OpenAI', order: 40 },
+  { id: 'anthropic', heading: 'Anthropic', order: 50 },
+  { id: 'api-key', heading: 'Other endpoints', order: 60 },
+];
 
 const ChatModelSchema = z.object({
   id: z.string(),
   name: z.string(),
-  group: ChatModelGroupSchema,
+  /** A group id of the same frame's `groups`. */
+  group: z.string(),
 });
 
 /** One turn event; `turnId` is `<session id>:<request id>` and rides every turn message. */
@@ -89,7 +103,12 @@ export type ChatFollowup = z.infer<typeof ChatFollowupSchema>;
 const ChatStateMsgSchema = z.object({
   readOnlyCatalog: z.boolean().optional(),
   type: z.literal('chat.state'),
-  provider: z.enum(['vscode-lm', 'api-key']),
+  /** The host's active transport mode: `api-key`, or the id of a lane that lists live models. */
+  provider: z.string(),
+  /** Set while a host lane lists live models in place of the `ai.models` entries. */
+  live: z.object({ label: z.string(), emptyNotice: z.string() }).optional(),
+  /** The picker's groups; each model names one. */
+  groups: z.array(ChatGroupSchema),
   models: z.array(ChatModelSchema),
   selectedModelId: z.string(),
   busy: z.boolean(),
@@ -98,6 +117,9 @@ const ChatStateMsgSchema = z.object({
   acceptedFollowup: z.string().optional(),
   /** Follow-up buttons for the session; empty while a turn runs or a gate is pending. */
   followups: z.array(ChatFollowupSchema),
+}).refine((state) => state.models.every((model) => state.groups.some((group) => group.id === model.group)), {
+  path: ['models'],
+  message: 'Every picker model must name a group of the frame.',
 });
 
 /** Finished exchanges of the session transcript, oldest first; replaces the view's list. */
@@ -128,10 +150,10 @@ export const ChatToExtensionMsgSchemas = [
   }),
   z.object({ type: z.literal('chat.newChat') }),
   /**
-   * Opens the host's guided model commands: Add AI Model, the Manage AI Models menu, or VS Code's
-   * language models editor.
+   * Opens one of the host's guided model commands: `add`, `manage` or a command a host lane
+   * declares on its group. The host rejects a command it did not declare.
    */
-  z.object({ type: z.literal('chat.modelCommand'), command: z.enum(['add', 'manage', 'manage-vscode']) }),
+  z.object({ type: z.literal('chat.modelCommand'), command: z.string().regex(MODEL_COMMAND) }),
   z.object({ type: z.literal('chat.selectModel'), modelId: ChatIdSchema }),
   z.object({ type: z.literal('chat.ready') }),
 ] as const;

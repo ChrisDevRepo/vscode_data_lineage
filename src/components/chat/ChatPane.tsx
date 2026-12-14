@@ -18,7 +18,7 @@ import { ModelSelector } from '@/components/assistant-ui/elements/model-selector
 import { useModelSelectorContext } from '@/components/assistant-ui/elements/model-selector';
 import { CommandItem } from '@/components/ui/command';
 import type { ModelOption } from '@/components/assistant-ui/utils/model-selection';
-import { CHAT_COMMANDS, CHAT_MODEL_GROUPS, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, NO_VSCODE_LM_MODEL_MESSAGE, type ChatModelGroup } from '../../engine/shared/chatContract';
+import { CHAT_COMMANDS, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 import { ChatContext, useChatContext } from './ChatContext';
 import { GateCard, type GateArgs } from './GateCard';
 import { StatusPart } from './StatusPart';
@@ -100,23 +100,8 @@ export function modelsMissing(state: ChatState): boolean {
   return state.ready && state.models.length === 0;
 }
 
-/** Each group's heading; VS Code manages the models of the first two, the others are ours. */
-const GROUP_HEADINGS: Record<ChatModelGroup, string> = {
-  copilot: 'GitHub Copilot',
-  'vscode-byok': 'VS Code BYOK',
-  azure: 'Azure AI Foundry',
-  chatgpt: 'ChatGPT',
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  'api-key': 'Other endpoints',
-};
-/** The groups whose models VS Code manages. */
-const VSCODE_GROUPS: ReadonlySet<ChatModelGroup> = new Set(['copilot', 'vscode-byok']);
-/** The picker's groups in display order, the order the host sorts its list in. */
-const MODEL_GROUPS = CHAT_MODEL_GROUPS.map((id) => ({ id, heading: GROUP_HEADINGS[id] }));
-
 /** A model command row: it closes the picker and sends the command to the host. */
-function ManageRow({ value, command, label }: { value: string; command: 'manage' | 'manage-vscode'; label: string }) {
+function ManageRow({ value, command, label }: { value: string; command: string; label: string }) {
   const { actions } = useChatContext();
   const { setOpen } = useModelSelectorContext();
   return <CommandItem value={value} onSelect={() => { setOpen(false); actions.modelCommand(command); }}>{label}</CommandItem>;
@@ -130,17 +115,17 @@ function ManageRow({ value, command, label }: { value: string; command: 'manage'
  */
 export function ComposerControls() {
   const { state, actions } = useChatContext();
-  const groups = useMemo(() => MODEL_GROUPS.map(group => ({
+  const groups = useMemo(() => [...state.groups].sort((a, b) => a.order - b.order).map(group => ({
     ...group,
     models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({ id: model.id, name: model.name })),
-  })).filter(group => group.models.length > 0), [state.models]);
+  })).filter(group => group.models.length > 0), [state.groups, state.models]);
   const models = useMemo(() => groups.flatMap(group => group.models), [groups]);
   if (modelsMissing(state)) {
-    const isLm = state.provider === 'vscode-lm';
+    const { live } = state;
     return (
       <div className="flex flex-col items-start gap-1">
-        <p className="text-muted-foreground text-xs">{state.readOnlyCatalog ? NO_AVAILABLE_MODELS : isLm ? NO_VSCODE_LM_MODEL_MESSAGE : NO_MODEL_MESSAGE}</p>
-        {!state.readOnlyCatalog && !isLm && (
+        <p className="text-muted-foreground text-xs">{state.readOnlyCatalog ? NO_AVAILABLE_MODELS : live ? live.emptyNotice : NO_MODEL_MESSAGE}</p>
+        {!state.readOnlyCatalog && !live && (
           <button type="button" className="ln-btn-ghost rounded-sm px-2 py-1 text-xs" onClick={() => actions.modelCommand('add')}>Add model</button>
         )}
       </div>
@@ -158,16 +143,16 @@ export function ComposerControls() {
       </div>
       <ModelSelector.Content>
         <ModelSelector.List>
-          {groups.map(({ id, heading, models: inGroup }, index) => (
+          {groups.map(({ id, heading, manage, models: inGroup }, index) => (
             <Fragment key={id}>
               {index > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={heading} data-group={id}>
                 {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} title={model.name} />)}
-                {!state.readOnlyCatalog && VSCODE_GROUPS.has(id) && <ManageRow value={`manage-in-vscode-${id}`} command="manage-vscode" label="Manage in VS Code" />}
+                {!state.readOnlyCatalog && manage && <ManageRow value={`${manage.command}-${id}`} command={manage.command} label={manage.label} />}
               </ModelSelector.Group>
             </Fragment>
           ))}
-          {!state.readOnlyCatalog && groups.some(({ id }) => !VSCODE_GROUPS.has(id)) && (
+          {!state.readOnlyCatalog && groups.some(({ manage }) => !manage) && (
             <>
               <ModelSelector.Separator />
               <ManageRow value="manage-models" command="manage" label="Manage models…" />
@@ -287,7 +272,7 @@ export default function ChatPane() {
             </ComposerPrimitive.TriggerPopoverRoot>
           </div>
           <div className="text-muted-foreground flex items-center justify-between px-3 py-1 text-xs" data-slot="chat-transport-footer">
-            <span>{state.provider === 'api-key' ? 'Mode: Direct API key' : 'Mode: VS Code LM'}</span>
+            <span>{state.ready ? `Mode: ${state.live?.label ?? 'Direct API key'}` : ''}</span>
           </div>
         </div>
       </AssistantRuntimeProvider>

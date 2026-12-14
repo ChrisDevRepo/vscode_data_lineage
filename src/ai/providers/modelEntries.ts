@@ -10,6 +10,7 @@
 import { z } from 'zod';
 import { isRecord } from '../../utils/isRecord';
 import { isFoundryEndpoint } from './foundryAuth';
+import { signInLaneOf, type ModelLane } from './modelLanes';
 
 /** Wire formats of one endpoint: the OpenAI Chat Completions and Responses APIs. */
 const MODEL_API_TYPES = ['chat-completions', 'responses'] as const;
@@ -24,11 +25,12 @@ export type NamedProviderId = (typeof NAMED_PROVIDER_IDS)[number];
 
 /**
  * What the user sees and what signing in means, per named provider; `signIn` is absent where the
- * provider takes a key only. The provider table (`namedProviders.ts`) and the entry schema read it.
+ * provider takes a key only. A sign-in a host lane registers (`modelLanes.ts`) adds to it. The
+ * provider table (`namedProviders.ts`) and the entry schema read it.
  */
-const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: 'chatgpt' | 'microsoft' }>> = {
+const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: 'microsoft' }>> = {
   azure: { label: 'Azure AI Foundry', signIn: 'microsoft' },
-  openai: { label: 'OpenAI', signIn: 'chatgpt' },
+  openai: { label: 'OpenAI' },
   anthropic: { label: 'Anthropic' },
 };
 
@@ -36,29 +38,18 @@ const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: s
 export const providerLabel = (provider: NamedProviderId): string => NAMED_PROVIDER_FACTS[provider].label;
 
 /**
- * The account the provider's `auth: sign-in` uses; `undefined` where the provider takes a key only.
+ * The account the provider's `auth: sign-in` uses, from the registered `lanes` or the
+ * provider's own facts; `undefined` where the provider takes a key only.
  */
-export const signInAccountOf = (provider: NamedProviderId) => NAMED_PROVIDER_FACTS[provider].signIn;
+export const signInAccountOf = (provider: NamedProviderId, lanes: readonly ModelLane[] = []): string | undefined => (
+  signInLaneOf(lanes, provider)?.account ?? NAMED_PROVIDER_FACTS[provider].signIn
+);
 
 /**
  * How a named entry signs in: with a key from SecretStorage, or with a token the host obtains
  * for the provider's account.
  */
 const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
-
-/**
- * Active AI transport modes: VS Code language models (`vscode.lm`) vs. direct OpenAI-compatible API
- * keys.
- */
-export type AiProviderMode = 'vscode-lm' | 'api-key';
-
-/**
- * Reads a raw `dataLineageViz.ai.provider` value to its lane; `vscode-lm`, the setting's default,
- * when absent or unknown.
- */
-export function parseAiProviderMode(raw: unknown): AiProviderMode {
-  return raw === 'api-key' ? 'api-key' : 'vscode-lm';
-}
 
 /**
  * An entry is invalid if its request body names a field that the port uses for the conversation,
@@ -167,18 +158,19 @@ const NamedEntrySchema = EntryBase.extend({
     ctx.addIssue({ code: 'custom', path: ['url'], message: 'url is required for azure (the resource endpoint)' });
   }
   checkUrl(entry.url, ctx);
-  if (entry.auth === 'sign-in') {
-    if (!signInAccountOf(entry.provider)) {
-      ctx.addIssue({ code: 'custom', path: ['auth'], message: `${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.` });
-    } else if (entry.provider === 'azure') {
-      if (entry.url && !isFoundryEndpoint(entry.url)) {
-        ctx.addIssue({ code: 'custom', path: ['url'], message: 'Microsoft sign-in requires a public Azure OpenAI or Foundry resource endpoint.' });
-      }
-    } else if (entry.url !== undefined) {
-      ctx.addIssue({ code: 'custom', path: ['url'], message: 'Sign in requires the provider endpoint. Remove url.' });
-    }
+  if (entry.auth === 'sign-in' && entry.provider === 'azure' && entry.url && !isFoundryEndpoint(entry.url)) {
+    ctx.addIssue({ code: 'custom', path: ['url'], message: 'Microsoft sign-in requires a public Azure OpenAI or Foundry resource endpoint.' });
   }
 });
+
+/** What stops a non-Azure sign-in entry: no registered sign-in, or an endpoint of its own. */
+function signInFault(entry: NamedModelEntry, lanes: readonly ModelLane[]): string | undefined {
+  if (entry.auth !== 'sign-in' || entry.provider === 'azure') return undefined;
+  if (!signInAccountOf(entry.provider, lanes)) {
+    return `auth: ${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.`;
+  }
+  return entry.url === undefined ? undefined : 'url: Sign in requires the provider endpoint. Remove url.';
+}
 
 /** A valid named-provider entry. */
 export type NamedModelEntry = z.output<typeof NamedEntrySchema>;
@@ -194,11 +186,6 @@ export function isNamedEntry(entry: ModelEntry): entry is NamedModelEntry {
 /** Whether the host must authorize the configured Azure resource and deployment. */
 export function isFoundrySignIn(entry: ModelEntry): entry is NamedModelEntry & { provider: 'azure'; auth: 'sign-in' } {
   return entry.provider === 'azure' && entry.auth === 'sign-in';
-}
-
-/** Whether the entry signs in under a ChatGPT plan, whose requests follow the plan-usage rules. */
-export function isChatGptSignIn(entry: ModelEntry): boolean {
-  return isNamedEntry(entry) && entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt';
 }
 
 /** An entry that failed validation, named so the user can find it; `issues` never echo a value. */
@@ -238,8 +225,12 @@ function entrySchema(item: unknown): typeof OpenAiEntrySchema | typeof NamedEntr
   return provider === undefined || provider === 'openai-compatible' ? OpenAiEntrySchema : NamedEntrySchema;
 }
 
-/** Reads the raw `ai.models` value: valid entries are offered, each invalid one is named. */
-export function parseModelEntries(raw: unknown): ModelEntryRead {
+/**
+ * Reads the raw `ai.models` value: valid entries are offered, each invalid one is named. An entry
+ * signs in only where `lanes` registers the sign-in of its provider (Azure's Microsoft sign-in is
+ * the core's own).
+ */
+export function parseModelEntries(raw: unknown, lanes: readonly ModelLane[] = []): ModelEntryRead {
   if (raw === undefined) return { entries: [], invalid: [] };
   if (!Array.isArray(raw)) return { entries: [], invalid: [{ name: 'ai.models', issues: ['must be a list of entries'] }] };
   const entries: ModelEntry[] = [];
@@ -248,10 +239,13 @@ export function parseModelEntries(raw: unknown): ModelEntryRead {
     const idValue = (isRecord(item) ? item.id : undefined);
     const name = typeof idValue === 'string' && idValue ? idValue : `entry ${index + 1}`;
     const parsed = entrySchema(item).safeParse(item);
+    const fault = parsed.success && isNamedEntry(parsed.data) ? signInFault(parsed.data, lanes) : undefined;
     if (!parsed.success) {
       invalid.push({ name, issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'entry'}: ${i.message}`) });
     } else if (entries.some((e) => e.id === parsed.data.id)) {
       invalid.push({ name, issues: ['id: duplicate of an earlier entry'] });
+    } else if (fault) {
+      invalid.push({ name, issues: [fault] });
     } else {
       entries.push(parsed.data);
     }

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { ChatController, formatInputCapacity, type ChatHostDeps } from '../../../src/bridge/chatHandlers';
 import { ModelPickStore } from '../../../src/bridge/modelPickStore';
 import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
+import { vscodeLmLane } from '../../../src/host-vscode/vscodeLmLane';
 import type { ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
 
 const base = { maxOutputTokens: 8_000 };
@@ -24,8 +25,7 @@ async function picker(opts: { models?: unknown[]; catalog?: LmModelInfo[]; effor
   const session = { getDiscoveryTranscript: () => [], phase: { kind: 'idle' }, previewOfferAvailable: () => false, smOfferAvailable: () => false };
   const controller = new ChatController({
     getSession: () => session,
-    modelSources: () => ({ provider: opts.catalog ? 'vscode-lm' : 'api-key', models: opts.models, secrets: {} }),
-    lmCatalog: () => opts.catalog,
+    modelSources: () => ({ provider: opts.catalog ? 'vscode-lm' : 'api-key', environment: 'node', lanes: [vscodeLmLane(() => opts.catalog)], models: opts.models, secrets: {} }),
     picks: new ModelPickStore({ get: (key) => memento.get(key), update: async (key, value) => void memento.set(key, value) }, 'k', () => undefined),
     logger,
     notifier: { info: () => undefined, warning: () => undefined, error: () => undefined },

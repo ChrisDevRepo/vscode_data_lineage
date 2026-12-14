@@ -157,6 +157,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
   let engine: NavigationEngine | null = null;
 
   const runtime = new LineageRuntime({
+    environment: 'node',
     getSession: () => options.session,
     createRegistry: (model, signal) => buildAiToolRegistry(
       () => options.session,

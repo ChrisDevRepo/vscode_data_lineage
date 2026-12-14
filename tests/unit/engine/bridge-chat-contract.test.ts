@@ -8,6 +8,10 @@ import {
   MainPanelToExtensionMsgSchema,
 } from '../../../src/engine/shared/bridgeContract';
 
+/** The groups of a host that registers lanes: the base ones and a lane's, in order. */
+const GROUP_IDS = ['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key'];
+const GROUPS = GROUP_IDS.map((id, order) => ({ id, heading: id, order }));
+
 describe('chat frames from the webview', () => {
   it.each([
     { type: 'chat.send', text: '/search orders' },
@@ -56,7 +60,7 @@ describe('chat frames to the webview', () => {
     const frames: unknown[] = [
       { type: 'chat.event', turnId: 't', event: { type: 'text', delta: 'a' } },
       { type: 'chat.event', turnId: 't', event: { type: 'gate', gateId: 'g', gate: 'confirm_sm_start', summary: 's', fullPlan: { markdown: 'p', objects: 2 } }, replacesAnalysis: true },
-      { type: 'chat.state', provider: 'api-key', models: [{ id: 'a', name: 'A (low)', group: 'api-key' }], selectedModelId: 'a', busy: false, followups: [] },
+      { type: 'chat.state', provider: 'api-key', groups: GROUPS, models: [{ id: 'a', name: 'A (low)', group: 'api-key' }], selectedModelId: 'a', busy: false, followups: [] },
       { type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] },
     ];
     for (const frame of frames) expect(ExtensionToWebviewMsgSchema.safeParse(frame).success).toBe(true);
@@ -64,21 +68,27 @@ describe('chat frames to the webview', () => {
   });
 
   it('requires a known group on every picker model', () => {
-    const state = (model: object) => ({ type: 'chat.state', provider: 'vscode-lm', models: [model], selectedModelId: 'a', busy: false, followups: [] });
-    for (const group of ['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key']) {
+    const state = (model: object) => ({ type: 'chat.state', provider: 'vscode-lm', groups: GROUPS, models: [model], selectedModelId: 'a', busy: false, followups: [] });
+    for (const group of GROUP_IDS) {
       expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group })).success).toBe(true);
     }
     expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A' })).success).toBe(false);
     expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group: 'other' })).success).toBe(false);
   });
 
+  it('takes a model group only from the groups the frame registers', () => {
+    const state = (group: string) => ({ type: 'chat.state', provider: 'api-key', groups: [{ id: 'api-key', heading: 'Other endpoints', order: 60 }], models: [{ id: 'a', name: 'A', group }], selectedModelId: 'a', busy: false, followups: [] });
+    expect(ExtensionToWebviewMsgSchema.safeParse(state('api-key')).success).toBe(true);
+    expect(ExtensionToWebviewMsgSchema.safeParse(state('copilot')).success).toBe(false);
+  });
+
   it('carries no thinking levels on a picker model', () => {
-    const state = { type: 'chat.state', provider: 'api-key', models: [{ id: 'a', name: 'A', group: 'anthropic', efforts: ['low'], effort: 'low' }], selectedModelId: 'a', busy: false, followups: [] };
+    const state = { type: 'chat.state', provider: 'api-key', groups: GROUPS, models: [{ id: 'a', name: 'A', group: 'anthropic', efforts: ['low'], effort: 'low' }], selectedModelId: 'a', busy: false, followups: [] };
     expect(ExtensionToWebviewMsgSchema.parse(state)).toEqual({ ...state, models: [{ id: 'a', name: 'A', group: 'anthropic' }] });
   });
 
   it('requires the state followups and keeps the ones sent', () => {
-    const state = { type: 'chat.state', provider: 'vscode-lm', models: [], selectedModelId: '', busy: false };
+    const state = { type: 'chat.state', provider: 'vscode-lm', groups: GROUPS, models: [], selectedModelId: '', busy: false };
     expect(ExtensionToWebviewMsgSchema.safeParse(state).success).toBe(false);
     const followups = [{ label: 'Start deeper hop-by-hop analysis', prompt: 'Run trace', offerId: 's:1' }];
     expect(ExtensionToWebviewMsgSchema.parse({ ...state, followups })).toMatchObject({ followups });

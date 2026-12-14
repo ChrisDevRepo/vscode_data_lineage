@@ -1,8 +1,9 @@
-import type { ChatToExtensionMsg, ChatToWebviewMsg, TurnEvent } from '../../engine/shared/chatContract';
+import { BASE_MODEL_GROUPS, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../../engine/shared/chatContract';
 
 type HostMessage<T extends ChatToWebviewMsg['type']> = Extract<ChatToWebviewMsg, { type: T }>;
-type ChatModelOption = HostMessage<'chat.state'>['models'][number];
-type ChatFollowup = HostMessage<'chat.state'>['followups'][number];
+type ChatStateFrame = HostMessage<'chat.state'>;
+type ChatModelOption = ChatStateFrame['models'][number];
+type ChatFollowup = ChatStateFrame['followups'][number];
 type ChatHistoryMessage = HostMessage<'chat.history'>['messages'][number];
 export type GateFullPlan = NonNullable<Extract<TurnEvent, { type: 'gate' }>['fullPlan']>;
 export type GateDecision = Extract<ChatToExtensionMsg, { type: 'chat.gate' }>['decision'];
@@ -31,8 +32,12 @@ export interface ChatState {
    */
   ready: boolean;
   readOnlyCatalog?: boolean;
-  /** Active AI transport (`vscode-lm` vs `api-key`). */
-  provider: 'vscode-lm' | 'api-key';
+  /** The host's active transport mode. */
+  provider: string;
+  /** Set while a host lane lists live models in place of the configured ones. */
+  live?: ChatStateFrame['live'];
+  /** The picker's groups as the host registers them; each model names one. */
+  groups: readonly ChatStateFrame['groups'][number][];
   models: ChatModelOption[];
   selectedModelId: string;
   /** The host's follow-up buttons for the session as it stands. */
@@ -45,7 +50,7 @@ export type ChatAction =
   | { type: 'send'; text: string }
   | { type: 'clear-followups' }
   | { type: 'host-event'; turnId: string; event: TurnEvent; replacesAnalysis?: boolean }
-  | { type: 'host-state'; readOnlyCatalog?: boolean; provider: 'vscode-lm' | 'api-key'; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
+  | { type: 'host-state'; readOnlyCatalog?: boolean; provider: string; live?: ChatStateFrame['live']; groups: ChatStateFrame['groups']; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
   | { type: 'host-history'; messages: ChatHistoryMessage[] }
   | { type: 'gate-decided'; turnId: string; gateId: string; decision: GateDecision };
 
@@ -53,7 +58,8 @@ export const initialChatState: ChatState = {
   messages: [],
   turnId: undefined,
   ready: false,
-  provider: 'vscode-lm',
+  provider: 'api-key',
+  groups: BASE_MODEL_GROUPS,
   models: [],
   selectedModelId: '',
   followups: [],
@@ -121,6 +127,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...(action.acceptedFollowup === undefined ? state : appendUserMessage(state, action.acceptedFollowup)),
         provider: action.provider,
+        live: action.live,
+        groups: action.groups,
         readOnlyCatalog: action.readOnlyCatalog,
         models: action.models,
         selectedModelId: action.selectedModelId,

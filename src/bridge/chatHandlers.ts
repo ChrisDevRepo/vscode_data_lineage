@@ -6,7 +6,7 @@
  */
 import type { ModelPickStore } from './modelPickStore';
 import { stripFocusNodeLinks } from '../engine/shared/bridgeContract';
-import { CHAT_MODEL_GROUPS, ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
+import { ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { canonicalJson } from '../ai/support/canonicalJson';
 import { isClearCommand } from '../ai/agent/slashCommands';
@@ -14,9 +14,8 @@ import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummar
 import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
-import {
-  isChatGptSignIn, isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry,
-} from '../ai/providers/modelEntries';
+import { isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry } from '../ai/providers/modelEntries';
+import { laneCommands, liveLaneOf, pickerGroups, signInLaneOf, type ModelLane } from '../ai/providers/modelLanes';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LineageRuntime, LineageRuntimeRunInput, SegmentResult, TurnSegment } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink, type ChatDiagnostics } from '../ai/runtime/turnEventSink';
@@ -35,26 +34,26 @@ const TEXT_BATCH_MS = 75;
 /** A trigger as the user may type it: case and spacing do not matter. */
 const normalizeTrigger = (value: string): string => value.trim().toLocaleLowerCase().replace(/\s+/g, ' ');
 
-/** One model the picker offers and a turn runs on: an API entry or a live VS Code model. */
+/** One model the picker offers and a turn runs on: an API entry or a live lane's model. */
 interface ModelChoice {
   readonly id: string;
   /** The display name, told apart from a same-named model by its `[id]`; the list sorts by it. */
   readonly name: string;
   /** The picker text: the name and, in brackets, the known thinking level and input capacity. */
   readonly label: string;
-  /** The picker group: the source the model comes from. */
-  readonly group: ChatModelGroup;
+  /** The picker group id: the source the model comes from. */
+  readonly group: string;
   /** The input window the turn budget is sized from; an API entry's own, else the model's. */
   readonly maxInputTokens: number;
 }
 
 /**
- * The picker group of an `ai.models` entry: its named provider, an OpenAI entry that signs in under
- * ChatGPT, any other entry under Other endpoints.
+ * The picker group id of an `ai.models` entry: the registered sign-in's group for a signed-in
+ * entry, else its named provider, any other entry under Other endpoints.
  */
-function entryGroup(entry: ModelEntry): ChatModelGroup {
+function entryGroup(entry: ModelEntry, lanes: readonly ModelLane[]): string {
   if (!isNamedEntry(entry)) return 'api-key';
-  return isChatGptSignIn(entry) ? 'chatgpt' : entry.provider;
+  return (entry.auth === 'sign-in' && signInLaneOf(lanes, entry.provider)?.group) || entry.provider;
 }
 
 const COMPACT_TOKENS = new Intl.NumberFormat('en', { notation: 'compact' });
@@ -84,17 +83,6 @@ export interface ChatView {
   post(msg: ChatToWebviewMsg): void;
 }
 
-/** One language model the host lists, as the picker offers it. */
-export interface LiveModel {
-  /** Id the model is offered under: the reserved prefix, vendor and model id. */
-  readonly selectionId: string;
-  readonly id: string;
-  readonly name: string;
-  readonly vendor: string;
-  /** The input window the model reports. */
-  readonly maxInputTokens: number;
-}
-
 /** What the controller needs from the host. */
 export interface ChatHostDeps {
   /** Optional protected progress writer. The host owns authorization and retention. */
@@ -105,20 +93,16 @@ export interface ChatHostDeps {
   readonly sessionFollowups?: boolean;
   /** Current `ai.models`, the key store and the sign-in token source; read afresh per use. */
   readonly modelSources: () => ModelPortSources;
-  /**
-   * The language models VS Code lists and each `vscode-lm` entry resolved to; `undefined` until
-   * first loaded.
-   */
-  readonly lmCatalog?: () => readonly LiveModel[] | undefined;
   /** The model the user picked, kept across sessions. */
   readonly picks: ModelPickStore;
   /** The `ai.*` numeric settings that size a turn. */
   readonly turnSettings: () => TurnSettings;
   /**
-   * Runs the host's guided model command the view asked for: Add AI Model, or the Manage AI Models
-   * menu. Omit for a read-only catalog. Model selection remains available.
+   * Runs the host's guided model command the view asked for: `add` (Add AI Model), `manage` (the
+   * Manage AI Models menu) or a command a registered lane declares. Omit for a read-only catalog.
+   * Model selection remains available.
    */
-  readonly runModelCommand?: (command: Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command']) => PromiseLike<unknown>;
+  readonly runModelCommand?: (command: string) => PromiseLike<unknown>;
   readonly logger: Logger;
   readonly notifier: Notifier;
   /** Viewer-facing guidance for chat errors and notices. */
@@ -287,6 +271,10 @@ export class ChatController {
         return;
       case 'chat.modelCommand':
         if (!this.deps.runModelCommand) return;
+        if (msg.command !== 'add' && msg.command !== 'manage' && !laneCommands(this.lanes()).has(msg.command)) {
+          logger.debug(`[Chat] model command rejected — undeclared ${msg.command}`);
+          return;
+        }
         Promise.resolve(this.deps.runModelCommand(msg.command)).catch((error: unknown) => logger.error('Chat model command', error));
         return;
       case 'chat.selectModel':
@@ -571,17 +559,23 @@ export class ChatController {
     if (this.ready) this.view?.post(msg);
   }
 
+  /** The lanes the host registers with its current sources. */
+  private lanes(): readonly ModelLane[] {
+    return this.deps.modelSources().lanes ?? [];
+  }
+
   /**
-   * What the picker offers: in `vscode-lm` mode only live VS Code models; in `api-key` mode only
-   * the `ai.models` entries. Duplicate display names get bracketed disambiguation (`Name [id]`);
+   * What the picker offers: while a live lane is active only its models; otherwise only the
+   * `ai.models` entries. Duplicate display names get bracketed disambiguation (`Name [id]`);
    * each text then ends with the known thinking level and input capacity. An invalid entry is
    * named in one warning and not offered.
    */
   private choices(): ModelChoice[] {
     const sources = this.deps.modelSources();
-    const mode = sources.provider;
-    const { entries, invalid } = parseModelEntries(sources.models);
-    const catalog = mode === 'api-key' ? undefined : this.deps.lmCatalog?.();
+    const lanes = sources.lanes ?? [];
+    const live = liveLaneOf(lanes, sources.provider);
+    const { entries, invalid } = parseModelEntries(sources.models, lanes);
+    const catalog = live?.catalog();
     if (invalid.length > 0) {
       createNotices(this.deps.notifier).notifyWarningOnce(
         this.deps.logger,
@@ -592,30 +586,31 @@ export class ChatController {
     // `shown` is the level the picker text names; `tag` tells a same-named model apart
     // (`Name [tag]`).
     const offered = [
-      ...(mode === 'vscode-lm' ? [] : entries.map((entry) => ({
+      ...(live ? [] : entries.map((entry) => ({
         id: entry.id,
         name: entry.name,
-        group: entryGroup(entry),
+        group: entryGroup(entry, lanes),
         maxInputTokens: entry.maxInputTokens,
         // A generic entry carries its level in `requestBody`, a named provider's in `effort`.
         shown: isNamedEntry(entry) ? entry.effort : thinkingLevel(entry.requestBody),
         tag: entry.id,
       }))),
-      ...(catalog ?? []).map(({ selectionId, id, name, vendor, maxInputTokens }) => ({
-        id: selectionId,
-        name,
-        group: vendor === 'copilot' ? 'copilot' as const : 'vscode-byok' as const,
-        maxInputTokens,
+      ...(catalog ?? []).map((model) => ({
+        id: model.selectionId,
+        name: model.name,
+        group: live!.group(model),
+        maxInputTokens: model.maxInputTokens,
         shown: undefined,
-        tag: id,
+        tag: model.id,
       })),
     ];
+    const groupOrder = new Map(pickerGroups(lanes).map(({ id, order }) => [id, order]));
     const nameCounts = new Map<string, number>();
     for (const { name } of offered) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
     return offered.map(({ shown, tag, ...choice }) => {
       const name = (nameCounts.get(choice.name) ?? 0) > 1 ? `${choice.name} [${tag}]` : choice.name;
       return { ...choice, name, label: pickerLabel(name, shown, choice.maxInputTokens) };
-    }).sort((a, b) => CHAT_MODEL_GROUPS.indexOf(a.group) - CHAT_MODEL_GROUPS.indexOf(b.group) || a.name.localeCompare(b.name, 'en'));
+    }).sort((a, b) => groupOrder.get(a.group)! - groupOrder.get(b.group)! || a.name.localeCompare(b.name, 'en'));
   }
 
   /** The sources of a turn on `choice`: entries and keys, and the sign-in token. */
@@ -624,13 +619,13 @@ export class ChatController {
     const authorize = sources.authorizeSynthesis;
     if (!turn || sources.asyncSynthesis !== true || !authorize) return sources;
     const selected = (catalog: ModelPortSources) =>
-      parseModelEntries(catalog.models).entries.find(candidate => candidate.id === choice.id);
+      parseModelEntries(catalog.models, catalog.lanes).entries.find(candidate => candidate.id === choice.id);
     const original = selected(sources);
     if (!original || !isNamedEntry(original)) return sources;
     const binding = canonicalJson(original);
     const currentModel = () => {
       const catalog = this.deps.modelSources();
-      return catalog.asyncSynthesis === true && catalog.provider === 'api-key'
+      return catalog.asyncSynthesis === true && !liveLaneOf(catalog.lanes ?? [], catalog.provider)
         && catalog.authorizeSynthesis === authorize && turn.owner.ownsCatalog()
         && (this.deps.picks.get().model ?? this.implicitModelId) === choice.id
         && canonicalJson(selected(catalog)) === binding;
@@ -658,15 +653,18 @@ export class ChatController {
   }
 
   private stateMsg(acceptedFollowup?: string, choices = this.choices()): Extract<ChatToWebviewMsg, { type: 'chat.state' }> {
-    const { picks, lmCatalog, modelSources } = this.deps;
-    const { provider } = modelSources();
+    const { picks, modelSources } = this.deps;
+    const { provider, lanes = [] } = modelSources();
+    const live = liveLaneOf(lanes, provider);
     const saved = picks.get().model;
     this.implicitModelId = saved ?? this.implicitModelId ?? choices[0]?.id;
-    picks.prune(choices, provider === 'vscode-lm' && lmCatalog?.() === undefined);
+    picks.prune(choices, live !== undefined && live.catalog() === undefined);
     const selected = choices.find(choice => choice.id === saved) ?? choices[0];
     return {
       type: 'chat.state',
       provider,
+      ...(live && { live: { label: live.label, emptyNotice: live.emptyNotice } }),
+      groups: [...pickerGroups(lanes)],
       ...(!this.deps.runModelCommand && { readOnlyCatalog: true }),
       models: choices.map(({ id, label, group }) => ({ id, name: label, group })),
       selectedModelId: selected?.id ?? '',

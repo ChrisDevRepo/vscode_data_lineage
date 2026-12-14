@@ -3,7 +3,8 @@ import * as vscode from 'vscode';
 import { LIVE_MODEL_ID_PREFIX, parseModelEntries } from '../../../src/ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../../../src/ai/providers/modelPortFactory';
 import { shippedTurnBudget } from '../../harness/turnBudget';
-import { createVscodeLmChat, type LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
+import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
+import { vscodeLmLane } from '../../../src/host-vscode/vscodeLmLane';
 
 /**
  * VS Code language models come only from `vscode.lm`: a `vscode-lm` `ai.models` entry is invalid,
@@ -41,7 +42,7 @@ describe('createConfiguredModelPort for a live VS Code model', () => {
   it('builds a port for a live selection, with no entry in settings and no key read', async () => {
     const get = vi.fn();
     const port = await createConfiguredModelPort(
-      { provider: 'vscode-lm', models: undefined, secrets: { get }, lmChat: (id) => (id === 'lm:copilot/gpt' ? createVscodeLmChat(info().model) : undefined) },
+      { provider: 'vscode-lm', environment: 'node', lanes: [vscodeLmLane(() => [info()])], models: undefined, secrets: { get } },
       { entryId: 'lm:copilot/gpt', budget: shippedTurnBudget(5000) },
     );
     expect(get).not.toHaveBeenCalled();
@@ -50,7 +51,7 @@ describe('createConfiguredModelPort for a live VS Code model', () => {
 
   it('names a live selection that is gone', async () => {
     await expect(createConfiguredModelPort(
-      { provider: 'vscode-lm', models: undefined, secrets: { get: vi.fn() }, lmChat: () => undefined },
+      { provider: 'vscode-lm', environment: 'node', lanes: [vscodeLmLane(() => [])], models: undefined, secrets: { get: vi.fn() } },
       { entryId: 'lm:copilot/gone', budget: shippedTurnBudget(0) },
     )).rejects.toMatchObject({ code: 'model_not_found' });
   });

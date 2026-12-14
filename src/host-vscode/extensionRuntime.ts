@@ -5,11 +5,10 @@ import { registerCommands } from './commands';
 import { openPanel, getActivePanel, getActivePreview } from './panelProvider';
 import { buildDebugDump } from './handlers';
 import { ChatController } from '../bridge/chatHandlers';
-import { chatgptSignIn } from './chatgptSignIn';
+import { signInLanes } from './hostLanes';
 import { foundrySignIn } from './foundrySignIn';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './aiModelCommands';
 import { postToWebview } from './bridgeHost';
-import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
 import { errorMessage } from '../utils/errorMessage';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce, notifyWarning, notifyWarningOnce, vscodeNotifier, warnBuiltInFallback } from './notices';
@@ -19,8 +18,10 @@ import { type AiOutputTemplateSet, AI_TEMPLATE_SCHEMA_VERSION } from '../ai/sess
 import { buildAiToolRegistry } from '../ai/tools/toolProvider';
 import { readStoredRun } from '../ai/session/runStore';
 import { LineageRuntime } from '../ai/runtime/lineageRuntime';
-import { lmChatFor, loadLmCatalog, onLmModelsChanged, type LmModelInfo } from './vscodeLmTransport';
+import { loadLmCatalog, onLmModelsChanged, type LmModelInfo } from './vscodeLmTransport';
+import { MANAGE_VSCODE_COMMAND, vscodeLmLane } from './vscodeLmLane';
 import { AiTraceWriter } from '../ai/observability/aiTraceWriter';
+import { fileTraceSink } from '../ai/observability/fileTraceSink';
 import { migrateFromWorkspaceState } from './migration';
 import { loadRules } from '../engine/sqlBodyParser';
 import { buildExtensionConfig, normalizeSetting, parseParseRulesYaml, readTurnSettings } from '../configCore';
@@ -37,12 +38,12 @@ const LAST_MODEL_KEY = 'dataLineageViz.ai.lastModel';
 
 /**
  * The command each chat model action runs; `workbench.action.chat.manage` is VS Code's "Manage
- * Language Models" editor.
+ * Language Models" editor. The controller runs only a command a registered lane declares.
  */
-const MODEL_COMMAND_IDS: Record<Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command'], string> = {
+const MODEL_COMMAND_IDS: Readonly<Record<string, string>> = {
   add: ADD_AI_MODEL_COMMAND,
   manage: MANAGE_AI_MODELS_COMMAND,
-  'manage-vscode': 'workbench.action.chat.manage',
+  [MANAGE_VSCODE_COMMAND]: 'workbench.action.chat.manage',
 };
 
 let outputChannel: vscode.LogOutputChannel;
@@ -94,7 +95,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     },
     migrate: async () => { await migrateFromWorkspaceState(context, PROJECT_STORE_KEY, outputChannel, reportDroppedProjects); },
   };
-  const traceWriter = new AiTraceWriter((error, firstFailure) => {
+  const traceWriter = new AiTraceWriter(fileTraceSink, (error, firstFailure) => {
     const message = `[AI] trace writer failed: ${error instanceof Error ? error.name : 'Error'}`;
     if (firstFailure) logger.warn(message);
     else logger.debug(message);
@@ -146,7 +147,9 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     if (aiEnabled) {
       const aiLogger = Logger.create(outputChannel, 'AI');
       const foundry = foundrySignIn(context.secrets, aiLogger);
+      const lanes = [vscodeLmLane(() => lmCatalog), ...signInLanes(context.secrets, aiLogger)];
       lineageRuntime = new LineageRuntime({
+        environment: 'node',
         getSession,
         createRegistry: (model, signal, turn) => {
           const preview = getActivePreview();
@@ -168,17 +171,16 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
           const cfg = vscode.workspace.getConfiguration('dataLineageViz.ai');
           return {
             provider: readAiProviderMode(),
+            environment: 'node' as const,
             models: cfg.get('models'),
             secrets: context.secrets,
             foundryCredential: foundry.credential,
-            token: (entry) => chatgptSignIn(context.secrets, aiLogger).token(entry),
-            lmChat: lmChatFor(lmCatalog),
+            lanes,
           };
         },
-        lmCatalog: () => lmCatalog,
         picks: new ModelPickStore(context.globalState, LAST_MODEL_KEY, (error) => aiLogger.error('Chat last model pick', error)),
         turnSettings: () => readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz')),
-        runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]),
+        runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]!),
         logger: aiLogger,
         notifier: vscodeNotifier,
         diagnostics: { location: `Output › ${OUTPUT_CHANNEL_NAME}`, pointer: OUTPUT_POINTER },

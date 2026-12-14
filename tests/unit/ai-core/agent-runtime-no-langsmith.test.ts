@@ -54,6 +54,7 @@ describe('AgentRuntime LangSmith egress boundary', () => {
       getSession: () => session as never,
       model: { identity: { name: 'Test model' } } as never,
       maxRounds: 10,
+      environment: 'node',
       registry: {} as never,
       sink,
     });
@@ -90,6 +91,7 @@ describe('AgentRuntime cancellation truth', () => {
       getSession: () => session as never,
       model: {} as never,
       maxRounds: 10,
+      environment: 'node',
       registry: {} as never,
       sink: new TurnEventSink(() => undefined),
       signal,

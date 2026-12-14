@@ -113,7 +113,7 @@ function portFor(provider: Provider, reply: Reply, wire?: WireRecord[]) {
   const port = createNamedModelPort(ENTRIES[provider], { kind: 'api-key', apiKey: 'test-key' }, {
     budget: shippedTurnBudget(0),
     ...(wire ? { wireLog: (record: WireRecord) => wire.push(record) } : {}),
-  });
+  }, { environment: 'node' });
   return { port, bodies };
 }
 
@@ -246,7 +246,7 @@ describe('strict-tool grammar refusal fallback', () => {
       }
       return anthropicReply({ call: '{}' }, asksStream(init));
     }));
-    const port = createNamedModelPort(ENTRIES.anthropic, { kind: 'api-key', apiKey: 'test-key' }, { budget: shippedTurnBudget(0) });
+    const port = createNamedModelPort(ENTRIES.anthropic, { kind: 'api-key', apiKey: 'test-key' }, { budget: shippedTurnBudget(0) }, { environment: 'node' });
     const result = await port.generateToolTurn({ messages: [new HumanMessage('go')], tools, phase: 'test' });
     expect(result.status).toBe('completed');
     expect(bodies).toHaveLength(2);

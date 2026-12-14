@@ -12,8 +12,8 @@
  * default; it never retries a 4xx other than 408/429). Only text the user reads as it arrives
  * streams; a tool call is one plain request, so the retry covers a connection reset or a 5xx there
  * (a stream that has started is never retried). A structured call is plain too, except on the
- * Responses lanes. Sign in with ChatGPT requires a stream, so that entry
- * streams every call.
+ * Responses lanes. A host-registered sign-in (`modelLanes.ts`) may require a stream, and then its
+ * entry streams every call.
  */
 import type { Logger } from '../../utils/log';
 import Anthropic from '@anthropic-ai/sdk';
@@ -21,8 +21,7 @@ import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import type { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
-import { ChatMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
-import { z } from 'zod';
+import { HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { isRecord } from '../../utils/isRecord';
 import { parseJson } from '../support/inputNormalization';
 import { ModelPortError } from '../model/modelPort';
@@ -33,7 +32,8 @@ import {
   type ProviderChat,
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
-import { isChatGptSignIn, isFoundrySignIn, type NamedModelEntry, type NamedProviderId } from './modelEntries';
+import type { HostEnvironment } from '../../ports';
+import { isFoundrySignIn, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { foundryEvent, foundryTokenProvider, isFoundryEndpoint, type AzureCredential } from './foundryAuth';
 import {
   checkFinish, checkResponsesStream, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState,
@@ -129,7 +129,7 @@ interface ListOptions {
  * deployment as `model`; the deployments route (`AzureChatOpenAI`) serves no Responses.
  */
 const AZURE_V1_PATH = '/openai/v1';
-const OPENAI_BASE_URL = 'https://api.openai.com/v1';
+export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 
 type OpenAiReasoningEffort = NonNullable<ChatOpenAI['reasoning']>['effort'];
@@ -142,15 +142,7 @@ function apiKeyOf(credential: Credential, subject: string): string {
 }
 
 /** The base URL as the SDKs join their paths to it. */
-const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
-
-/**
- * ChatGPT plan usage rejects a `system` input item and takes the system text as a developer
- * message; `ChatOpenAI` sends `developer` only for model names it reads as reasoning models.
- */
-const asDeveloperMessage = (message: BaseMessage): BaseMessage => (
-  SystemMessage.isInstance(message) ? new ChatMessage({ role: 'developer', content: message.content }) : message
-);
+export const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
 
 /**
  * A status-error tool result as the provider-native `tool_result` block with `is_error: true`
@@ -167,17 +159,15 @@ const asNativeToolError = (message: BaseMessage): BaseMessage => (
 );
 
 function createOpenAi(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel {
-  const signedIn = isChatGptSignIn(entry);
   return createChatOpenAi({
     model: entry.model,
     // A function is asked for the token on every request: it rotates.
     apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, 'OpenAI'),
     configuration: { baseURL: withoutTrailingSlash(entry.url ?? OPENAI_BASE_URL) },
     useResponsesApi: true,
-    // ChatGPT plan usage requires `store: false` (the client's zero-data-retention mode) and takes
-    // no output cap (`maxTokens: -1` omits `max_output_tokens`).
-    zdrEnabled: signedIn,
-    maxTokens: signedIn ? -1 : entry.maxOutputTokens,
+    maxTokens: entry.maxOutputTokens,
+    // A signed-in entry's own rules (zero data retention, no output cap) override the defaults.
+    ...policy?.signIn?.chatOptions,
     streaming,
     ...(entry.effort ? NAMED_PROVIDERS.openai.effort(entry.effort) : {}),
   }, policy);
@@ -201,7 +191,7 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
   const interactive = isFoundrySignIn(entry);
   const delegatedResource = !!delegated && isFoundryEndpoint(entry.url ?? '')
     && isFoundryEndpoint(delegated.resource);
-  if ((interactive || typeof self !== 'undefined') && !delegatedResource) {
+  if ((interactive || policy?.environment !== 'node') && !delegatedResource) {
     throw new ModelPortError('no_permission', 'Azure sign-in requires an authorized resource.');
   }
   const origin = (url: string) => {
@@ -223,7 +213,7 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
     configuration: {
       baseURL: `${endpoint}${AZURE_V1_PATH}`,
       fetch: azureFetch(delegated),
-      dangerouslyAllowBrowser: delegatedResource && typeof self !== 'undefined',
+      dangerouslyAllowBrowser: delegatedResource && policy?.environment === 'browser',
       ...(delegated ? { fetchOptions: { redirect: 'error' as const } } : {}),
     },
     useResponsesApi: true,
@@ -286,7 +276,7 @@ const positiveInt = (value: number | null | undefined) => (value && value > 0 ? 
  * `list` as a logged listing: the debug log gets the provider and the model count; a failure is a
  * port error, on the error log as every provider failure is, and thrown to the caller.
  */
-function logged(
+export function logged(
   provider: NamedProviderId,
   list: (credential: Credential, url: string | undefined, signal: AbortSignal | undefined) => Promise<readonly ListedModel[]>,
 ): NonNullable<NamedProvider['listModels']> {
@@ -319,29 +309,14 @@ async function listAnthropic(credential: Credential, url: string | undefined, si
   return models;
 }
 
-/**
- * The model list a ChatGPT sign-in token gets from `/models`: a `models` array, not the API's
- * `data` page. `slug` is what `model` carries; only `visibility: "list"` is offered.
- */
-const ChatgptModelListSchema = z.object({
-  models: z.array(z.object({ slug: z.string(), display_name: z.string(), visibility: z.string() })),
-});
-
-/**
- * OpenAI's list is ids only. An OpenAI token is a ChatGPT sign-in's, whose list has its own shape
- * ({@link ChatgptModelListSchema}), in the server's order.
- */
+/** OpenAI's list is ids only. A signed-in account lists through its lane. */
 async function listOpenAi(credential: Credential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
   const client = new OpenAI({
-    apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, 'OpenAI'),
+    apiKey: apiKeyOf(credential, 'OpenAI'),
     baseURL: withoutTrailingSlash(url ?? OPENAI_BASE_URL),
     organization: null,
     project: null,
   });
-  if (credential.kind === 'token') {
-    const { models } = ChatgptModelListSchema.parse(await client.get('/models', { signal }));
-    return models.filter((model) => model.visibility === 'list').map((model) => ({ id: model.slug, name: model.display_name }));
-  }
   const models: ListedModel[] = [];
   for await (const model of client.models.list({ signal })) models.push({ id: model.id, name: model.id });
   return models;
@@ -398,15 +373,14 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
  */
 function createNamedChat(entry: NamedModelEntry, credential: Credential, policy: InferencePolicy): ProviderChat {
   const provider = NAMED_PROVIDERS[entry.provider];
-  const chatgpt = isChatGptSignIn(entry);
+  const { signIn } = policy;
   const auth = credential.kind === 'azure-token' ? credential.kind : entry.auth ?? 'api-key';
   // Streamed only for text the user reads as it arrives (and a structured call where the provider
-  // says so); the rest are plain requests. A ChatGPT sign-in requires a stream, so it streams
-  // every call.
-  const foreground = { submissionRetries: policy.submissionRetries };
+  // says so); the rest are plain requests. A sign-in requires a stream, so it streams every call.
+  const { background: _background, ...foreground } = policy;
   const streamed = provider.create(entry, credential, true, foreground);
-  const plain = chatgpt ? streamed : provider.create(entry, credential, false, foreground);
-  const synthesis = provider.responses && !chatgpt && policy.background
+  const plain = signIn ? streamed : provider.create(entry, credential, false, foreground);
+  const synthesis = provider.responses && !signIn && policy.background
     ? provider.create(entry, credential, false, policy)
     : plain;
   // The call options of the one resend after a provider refused strict.
@@ -419,7 +393,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, policy:
     request: (messages: readonly BaseMessage[], tools, toolChoice, mode) => ({
       model: mode.streamed || (mode.structured && provider.responses) ? streamed
         : mode.phase === 'synthesis' && tools.length > 0 ? synthesis : plain,
-      messages: ownProviderState(messages, entry.id).map(chatgpt ? asDeveloperMessage : provider.message ?? ((message) => message)),
+      messages: ownProviderState(messages, entry.id).map(signIn?.message ?? provider.message ?? ((message) => message)),
       options: mode.strict ? provider.callOptions : lenientOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: mode.forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
@@ -434,7 +408,8 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, policy:
  * entry.
  */
 export function createNamedModelPort(
-  entry: NamedModelEntry, credential: Credential, options: ProviderModelPortOptions, policy: InferencePolicy = {},
+  entry: NamedModelEntry, credential: Credential, options: ProviderModelPortOptions,
+  policy: InferencePolicy & { readonly environment: HostEnvironment },
 ): ProviderModelPort {
   return new ProviderModelPort(createNamedChat(entry, credential, policy), options);
 }

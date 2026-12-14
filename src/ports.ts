@@ -1,5 +1,12 @@
 import type { WebviewToExtensionMsg } from './engine/shared/bridgeContract';
 
+/**
+ * Where a host runs its code; the host states it, the core never probes for it. `browser`: no Node
+ * async context for native `interrupt()`, so a gate waits inside the graph, and inference only goes
+ * through a host-authorized transport, never a stored key or sign-in token. Omitted: `node`.
+ */
+export type HostEnvironment = 'node' | 'browser';
+
 /** A short message shown to the user; the host's own result is not read. */
 export interface Notifier {
   info(message: string): unknown;
