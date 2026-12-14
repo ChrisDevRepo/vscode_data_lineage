@@ -11,6 +11,7 @@ import {
   DEFAULT_CONFIG, type DatabaseModel, type TraceState, type ExtensionConfig, type SchemaNodeData,
 } from './types';
 import type { LogCategory } from './shared/bridgeContract';
+import { restrictToNodes } from './shared/modelFilters';
 import { projectGraphNode, type GraphNodeAttributes } from './shared/graphNodeAttributes';
 import { createSchemaColorMap, getExternalNodeColor, getSchemaColorFromMap, getSchemaDisplayColor, isExternalOnlyTypeBreakdown, type SchemaColorMap } from '../utils/schemaColors';
 import {
@@ -140,7 +141,7 @@ export function buildGraphologyGraph(model: DatabaseModel, diagnostics?: GraphDi
 const ORIGIN = { x: 0, y: 0 };
 
 /** The laid-out position of `id`; a layout omitting a node is a defect, not a position of zero. */
-function positionOf(positions: ReadonlyMap<string, { x: number; y: number }>, id: string): { x: number; y: number } {
+export function positionOf(positions: ReadonlyMap<string, { x: number; y: number }>, id: string): { x: number; y: number } {
   const position = positions.get(id);
   if (!position) throw new Error(`Layout has no position for node "${id}"`);
   return position;
@@ -345,11 +346,7 @@ export function applyTraceToFlow(
   let traceGraph: Graph | undefined;
   if (synth && model) {
     const nodeIdSet = new Set(filteredNodes.map((n) => n.id));
-    traceGraph = buildGraphologyGraph({
-      ...model,
-      nodes: model.nodes.filter((n) => nodeIdSet.has(n.id)),
-      edges: model.edges.filter((e) => nodeIdSet.has(e.source) && nodeIdSet.has(e.target)),
-    }, diagnostics);
+    traceGraph = buildGraphologyGraph(restrictToNodes(model, nodeIdSet), diagnostics);
   }
 
   const positions = layoutTraceFlow(filteredNodes, filteredEdges, trace, config, diagnostics);
@@ -506,24 +503,6 @@ export function seedLayoutCache(
 /** Whether {@link dagreLayout} would serve this input from the cache; `key` defaults to its own. */
 export function hasCachedLayout(input: LayoutInput, key: string = layoutCacheKey(input)): boolean {
   return layoutCache.some(e => e.key === key);
-}
-
-/** Graph metrics for diagnostics: node and edge totals, root (in-degree 0), leaf (out-degree 0). */
-export function getGraphMetrics(graph: Graph): { totalNodes: number; totalEdges: number; rootNodes: number; leafNodes: number } {
-  let rootNodes = 0;
-  let leafNodes = 0;
-
-  graph.forEachNode((node) => {
-    if (graph.inDegree(node) === 0) rootNodes++;
-    if (graph.outDegree(node) === 0) leafNodes++;
-  });
-
-  return {
-    totalNodes: graph.order,
-    totalEdges: graph.size,
-    rootNodes,
-    leafNodes,
-  };
 }
 
 /** Canonical direction for a bidirectional edge pair, favoring data flow (transformers → sinks). */

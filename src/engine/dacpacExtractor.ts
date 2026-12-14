@@ -361,15 +361,15 @@ export function parseDspPlatform(dsp: string): string {
 
 /**
  * Extracts deep metadata (DDL, columns, constraints) for tracked objects; `constraintElements` is
- * an optional collection for cross-referencing constraints.
+ * the collection for cross-referencing constraints.
  */
-function extractObjects(elements: XmlElement[], constraintElements: XmlElement[] | undefined, identifierCaseSensitive: boolean): ExtractedObject[] {
+function extractObjects(elements: XmlElement[], constraintElements: XmlElement[], identifierCaseSensitive: boolean): ExtractedObject[] {
   const objects: ExtractedObject[] = [];
   const seen = new Set<string>();
-  const constraintMaps = extractConstraintMaps(constraintElements ?? elements, identifierCaseSensitive);
+  const constraintMaps = extractConstraintMaps(constraintElements, identifierCaseSensitive);
   const computedSources = new Map<string, string>();
   const sourceElementTypes = new Map<string, string>();
-  const pendingElements = [...(constraintElements ?? elements)];
+  const pendingElements = [...constraintElements];
   while (pendingElements.length > 0) {
     const element = pendingElements.pop()!;
     if (element['@_Name'] && element['@_ExternalSource'] === undefined) {
@@ -508,7 +508,7 @@ function expressionReferenceKey(reference: string, identifierCaseSensitive: bool
 }
 
 /** Extracts column definitions for tables, views and functions from the XML model. */
-function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, string> | undefined, sourceElementTypes: ReadonlyMap<string, string> | undefined, identifierCaseSensitive: boolean): ColumnDef[] {
+function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, string>, sourceElementTypes: ReadonlyMap<string, string>, identifierCaseSensitive: boolean): ColumnDef[] {
   const cols: ColumnDef[] = [];
   const objectId = normalizeName(el['@_Name'] ?? '', identifierCaseSensitive);
 
@@ -527,7 +527,7 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
     let precision: string | undefined;
     let scale: string | undefined;
 
-    if (isComputed && computedSources) {
+    if (isComputed) {
       const scriptProp = props.find(p => p['@_Name'] === 'ExpressionScript');
       const bareName = bareColumnReference(scriptProp ? extractPropertyValue(scriptProp) : undefined);
       const source = bareName === null ? undefined : relatedReferences(colEl, 'ExpressionDependencies')
@@ -556,7 +556,7 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
       .map(reference => {
         const externalSource = reference['@_ExternalSource'];
         const sourceElementType = externalSource === undefined
-          ? sourceElementTypes?.get(expressionReferenceKey(reference['@_Name'], identifierCaseSensitive)) : undefined;
+          ? sourceElementTypes.get(expressionReferenceKey(reference['@_Name'], identifierCaseSensitive)) : undefined;
         return {
           reference: reference['@_Name'],
           ...(sourceElementType !== undefined && { sourceElementType }),
@@ -598,6 +598,20 @@ function getRelRefs(el: XmlElement, relName: string): string[] {
 /** SQL Server foreign-key delete actions, numeric ID to keyword. */
 const FK_DELETE_ACTION: Record<string, string> = { '1': 'CASCADE', '2': 'SET NULL', '3': 'SET DEFAULT' };
 
+/** Normalized key of the table a constraint element is defined on; undefined without one. */
+function tableKeyOf(el: XmlElement, identifierCaseSensitive: boolean): string | undefined {
+  const tableRef = getRelRefs(el, 'DefiningTable')[0];
+  return tableRef ? normalizeName(tableRef, identifierCaseSensitive) : undefined;
+}
+
+/** Ordered column names of a constraint's ColumnSpecifications, skipping specs without a column. */
+function specColumns(el: XmlElement): string[] {
+  return relatedElements(el, 'ColumnSpecifications').flatMap(specEl => {
+    const colRef = getRelRefs(specEl, 'Column')[0];
+    return colRef ? [lastNamePart(colRef)] : [];
+  });
+}
+
 /** Extracts constraint metadata (UQ, CK, FK, PK) for the entire model. */
 function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: boolean): ConstraintMaps {
   const uqColMap      = new Map<string, string>();
@@ -609,25 +623,17 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
     const type = el['@_Type'];
 
     if (type === 'SqlUniqueConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       const ann = asArray(el.Annotation).find(a => a['@_Type'] === 'SqlInlineConstraintAnnotation');
       const constraintName = ann ? parseName(ann['@_Name'] ?? '').objectName : 'UQ';
-      const colSpecRel = asArray(el.Relationship).find(r => r['@_Name'] === 'ColumnSpecifications');
-      for (const entry of asArray(colSpecRel?.Entry)) {
-        for (const specEl of asArray(entry.Element)) {
-          const colRef = getRelRefs(specEl, 'Column')[0];
-          if (!colRef) continue;
-          const colName = lastNamePart(colRef);
-          uqColMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, constraintName);
-        }
+      for (const colName of specColumns(el)) {
+        uqColMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, constraintName);
       }
 
     } else if (type === 'SqlCheckConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       const constraintName = parseName(el['@_Name'] ?? '').objectName;
       if (!constraintName) continue;
       const ckColRefs = getRelRefs(el, 'CheckExpressionDependencies');
@@ -637,9 +643,8 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
       }
 
     } else if (type === 'SqlForeignKeyConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       const constraintName = parseName(el['@_Name'] ?? '').objectName;
       if (!constraintName) continue;
       const foreignTableRef = getRelRefs(el, 'ForeignTable')[0];
@@ -655,18 +660,11 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
       fkMap.set(tableKey, list);
 
     } else if (type === 'SqlPrimaryKeyConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
-      const colSpecRel = asArray(el.Relationship).find(r => r['@_Name'] === 'ColumnSpecifications');
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       let ordinal = 1;
-      for (const entry of asArray(colSpecRel?.Entry)) {
-        for (const specEl of asArray(entry.Element)) {
-          const colRef = getRelRefs(specEl, 'Column')[0];
-          if (!colRef) continue;
-          const colName = lastNamePart(colRef);
-          if (colName) pkOrdinalMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, ordinal++);
-        }
+      for (const colName of specColumns(el)) {
+        if (colName) pkOrdinalMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, ordinal++);
       }
     }
   }

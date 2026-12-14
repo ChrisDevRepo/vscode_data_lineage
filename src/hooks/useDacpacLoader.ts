@@ -1,8 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useHost } from '../contexts/HostContext';
-import type { DatabaseModel, SchemaInfo, SchemaPreview, ExtensionConfig } from '../engine/types';
+import { mergeConfig, type DatabaseModel, type SchemaInfo, type SchemaPreview, type ExtensionConfig } from '../engine/types';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
-import { DEFAULT_CONFIG } from '../engine/types';
 
 /** Status notification shown during project loading or processing. */
 type StatusMessage = {
@@ -153,21 +152,6 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       const { id: sentId, cancelled } = loadRef.current;
       if ('loadId' in msg && msg.loadId !== undefined && sentId !== null && (msg.loadId !== sentId || cancelled)) return;
 
-      const applyConfig = (raw: Partial<ExtensionConfig>) => {
-        onConfigReceived({
-          ...DEFAULT_CONFIG,
-          ...raw,
-          layout: { ...DEFAULT_CONFIG.layout, ...raw.layout },
-          overview: { ...DEFAULT_CONFIG.overview, ...raw.overview },
-          trace: { ...DEFAULT_CONFIG.trace, ...raw.trace },
-          analysis: { ...DEFAULT_CONFIG.analysis, ...raw.analysis },
-        });
-      };
-
-      if (msg.type === 'projects-list') {
-        return; // Handled at App.tsx level
-      }
-
       if (msg.type === 'last-dacpac-gone') {
         setIsLoading(false);
         setLoadingContext(null);
@@ -189,7 +173,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       }
 
       if (msg.type === 'dacpac-schema-preview') {
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'dacpac';
         isDatabaseSourceRef.current = false;
         setModel(null);  // clear stale model so visualize() routes to dacpac path
@@ -203,7 +187,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       if (msg.type === 'dacpac-model') {
         isDemoRef.current = msg.isDemo === true;
         projectIdRef.current = msg.projectId ?? null;
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'dacpac';
         setSchemaPreview(null);  // clear Phase 1 state once Phase 2 model arrives
         applyModel(msg.model as DatabaseModel, name);
@@ -218,7 +202,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       }
 
       if (msg.type === 'db-schema-preview') {
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'Database';
         setModel(null);
         setFilePath(null);
@@ -231,7 +215,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
 
       if (msg.type === 'db-model') {
         projectIdRef.current = msg.projectId ?? null;
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'Database';
         applyModel(msg.model as DatabaseModel, name);
         setIsLoading(false);
@@ -244,7 +228,6 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
         setStatus({ text: msg.message, type: 'error', transient: msg.transient });
         setIsLoading(false);
         setLoadingContext(null);
-        return;
       }
     };
 

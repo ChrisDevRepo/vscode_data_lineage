@@ -2,8 +2,6 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { type AiSession } from '../ai/session/session';
 import { Logger } from '../utils/log';
-import { buildWebviewCsp } from '../utils/cspBuilder';
-import { getNonce } from '../utils/getNonce';
 import type { MainPanelToExtensionMsg } from '../engine/shared/bridgeContract';
 import type { MessageHandlers } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
@@ -13,10 +11,12 @@ import { createProjectHandlers } from '../bridge/handlers/projects';
 import { createDetailHandlers } from '../bridge/handlers/detail';
 import { createSettingsHandlers, formatDebugDump } from '../bridge/handlers/settings';
 import { postToDetail } from './bridgeHost';
+import { webviewHtml } from './webviewHtml';
 import { vscodeNotifier } from './notices';
 import {
   connectDatabase, connectionErrorHooks, createDmvQueryCache, loadDmvQueries,
 } from './dbHost';
+import { errorMessage } from '../utils/errorMessage';
 import { createDbEnv } from './connectionCommands';
 import { connectionFailure, isTransientConnectionError, reportConnectionError } from './connectionErrors';
 
@@ -121,7 +121,7 @@ function createReportOpener(reportDocumentRef: ReportDocumentRef, bridgeLogger: 
     } catch (err) {
       await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside });
       bridgeLogger.warn('Markdown preview unavailable — the report opened as a Markdown document');
-      bridgeLogger.debug(`Markdown preview unavailable — ${err instanceof Error ? err.message : String(err)}`);
+      bridgeLogger.debug(`Markdown preview unavailable — ${errorMessage(err)}`);
     }
   };
 }
@@ -227,37 +227,12 @@ export function createMessageHandlers(
 
 /** Root HTML for the secondary Detail Webview: container, strict CSP and bootloader fallback. */
 function getDetailWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
-  const stylesUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "assets", "index.css"));
-  const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "assets", "index.js"));
-  const nonce = getNonce();
-  const csp = buildWebviewCsp({ nonce, cspSource: webview.cspSource });
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="${csp}">
-  <link rel="stylesheet" type="text/css" href="${stylesUri}">
-  <title>Detail</title>
-</head>
-<body class="vscode-body">
-  <div id="root">
-    <div id="bootloader-fallback" style="display: none; padding: 2rem; color: var(--vscode-errorForeground); font-family: var(--vscode-font-family);">
-      <h2>Detail UI Failed to Load</h2>
-      <p>The extension's user interface encountered a fatal error during initialization.</p>
-      <p>Please open the <b>Developer: Toggle Developer Tools</b> command from the Command Palette to view the exact error.</p>
-    </div>
-  </div>
-  <script nonce="${nonce}">
-    window.__DETAIL_MODE__ = true;
-    setTimeout(() => {
-      const fallback = document.getElementById('bootloader-fallback');
-      if (fallback) fallback.style.display = 'block';
-    }, 3000);
-  </script>
-  <script type="module" nonce="${nonce}" src="${scriptUri}"></script>
-</body>
-</html>`;
+  return webviewHtml(webview, extensionUri, {
+    title: 'Detail',
+    failTitle: 'Detail UI Failed to Load',
+    bodyAttrs: '',
+    globals: 'window.__DETAIL_MODE__ = true;',
+  });
 }
 
 /**

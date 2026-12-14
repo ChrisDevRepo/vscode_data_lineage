@@ -9,7 +9,7 @@ import { Logger, type LogChannel } from '../utils/log';
 import { readDeclaredNumericSetting } from '../configCore';
 import { openBuiltInSession, type BuiltInEnv } from '../engine/db/builtInProvider';
 import { builtInTarget, CONNECTION_ERROR_LABELS, describeConnectionError, isSignInCancelled } from './connectionErrors';
-import { deleteBuiltInConnection, readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
+import { connectionPickItem, deleteBuiltInConnection, readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
 import { acquireSqlToken, defaultTenantId, listTenants, pickAccount } from './entraSignIn';
 import {
   AddConnectionArgsSchema, BuiltInConnectionSchema, describeConnection, parseServerInput,
@@ -17,6 +17,7 @@ import {
   savePassword, tooLong, type BuiltInConnection,
 } from '../engine/db/connectionSettings';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
+import { errorMessage } from '../utils/errorMessage';
 
 const WIZARD_TITLE = 'Add Database Connection';
 
@@ -163,7 +164,7 @@ export async function runAddConnectionFlow(
           try {
             account = await pickAccount();
           } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
+            const message = errorMessage(err);
             if (isSignInCancelled(err)) logger.info('Account pick cancelled');
             else {
               logger.error('Pick Microsoft account', err);
@@ -277,12 +278,7 @@ async function pickConnection(placeholder: string, filter?: ConnectionFilter): P
     return undefined;
   }
   const picked = await vscode.window.showQuickPick(
-    connections.map((connection) => ({
-      label: connection.name,
-      description: describeConnection(connection),
-      detail: connection.authenticationType === 'entraId' ? 'Microsoft Entra ID' : `SQL Login (${connection.user ?? 'no user'})`,
-      connection,
-    })),
+    connections.map(connectionPickItem),
     { placeHolder: placeholder, ignoreFocusOut: true, matchOnDescription: true },
   );
   return picked?.connection;

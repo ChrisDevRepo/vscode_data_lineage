@@ -2,6 +2,7 @@ import { memo, useMemo, useCallback, useState } from 'react';
 import { FloatingPortal, useFloating, offset, flip, shift, size, autoUpdate } from '@floating-ui/react';
 import type { ObjectType } from '../engine/types';
 import { filterSuggestions, type AutocompleteNode } from '../utils/autocomplete';
+import { partitionByVisibility } from '../utils/partitionByVisibility';
 import { useAutocomplete } from '../hooks/useAutocomplete';
 import { useAppShortcut } from '../hooks/useKeyboardShortcut';
 import { SuggestionList } from './ui/SuggestionList';
@@ -39,17 +40,10 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
     [allNodes, searchTerm],
   );
 
-  const { suggestions, collapsedSuggestions, otherSuggestions } = useMemo(() => {
-    const rendered: typeof allSuggestions = [];
-    const collapsed: typeof allSuggestions = [];
-    const filtered: typeof allSuggestions = [];
-    for (const n of allSuggestions) {
-      if (!visibleNodeIds.has(n.id)) filtered.push(n);
-      else if (collapsedSchemaNodeIds?.has(n.id)) collapsed.push(n);
-      else rendered.push(n);
-    }
-    return { suggestions: rendered, collapsedSuggestions: collapsed, otherSuggestions: filtered };
-  }, [allSuggestions, visibleNodeIds, collapsedSchemaNodeIds]);
+  const { visible: suggestions, clustered: collapsedSuggestions, other: otherSuggestions } = useMemo(
+    () => partitionByVisibility(allSuggestions, n => n.id, visibleNodeIds, collapsedSchemaNodeIds),
+    [allSuggestions, visibleNodeIds, collapsedSchemaNodeIds],
+  );
 
   const allVisibleSuggestions = useMemo(
     () => [...suggestions, ...collapsedSuggestions, ...otherSuggestions],

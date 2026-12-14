@@ -22,15 +22,15 @@ import { AiMemoryManager, type DetailSlot } from '../session/memoryManager';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { RepairDraftStore } from '../support/repairDraftStore';
 import { resolveModelNodeId } from '../support/inputNormalization';
+import { sha256 } from '../support/sha256';
 import { isRecord } from '../../utils/isRecord';
-import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
 import type { ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
 import { allowsMissingColumnMetadata, ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
 import type { ColumnCarry, EngineInitSnapshot, EngineInternalsSnapshot, InvestigationTask, SmNodeAction, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmState, SmStatus } from './navigationSnapshotSchema';
 import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
-import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
+import { resolveScalarReturnTarget, resolveFunctionCallerTarget, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError, NavigationCheckpointSchema } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { combineToolRejections, makeRejection, routeText, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
@@ -479,9 +479,14 @@ export class NavigationEngine {
     return this.heldFindingFocus === null ? null : this.heldPartsOfCurrentFocus();
   }
 
+  /** The distinct traversal sides the current column tasks arrive with. */
+  private arrivingSides(): Set<'upstream' | 'downstream'> {
+    return new Set(this.getCurrentTasks().flatMap(task => task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : []));
+  }
+
   /** Whether the current tasks trace columns on both sides of the focus. */
   private mixedColumnSides(): boolean {
-    return new Set(this.getCurrentTasks().flatMap(task => task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : [])).size > 1;
+    return this.arrivingSides().size > 1;
   }
 
   /** Proves that no admitted route can bind an output of the current procedure. */
@@ -697,7 +702,7 @@ export class NavigationEngine {
           }));
           continue;
         }
-        callerContext = { ...target, callerTaskId: callerTask.id, ddlHash: functionCallerDdlHash(ddl) };
+        callerContext = { ...target, callerTaskId: callerTask.id, ddlHash: sha256(ddl) };
       }
       requested.add(nid);
       routeRequests.push({ nodeId: nid, question: q.question ?? '', ...(callerContext ? { callerContext } : {}) });
@@ -964,7 +969,6 @@ export class NavigationEngine {
       depth: this.depthFromOrigin.get(focusId) ?? 0,
       depthBudget: this.depthBudget,
       depthEnforcement: this.depthEnforcement,
-      inSchema: focus ? !this.hasUserFilter || this.sessionAllowedSchemas.has(this.identifierKey(focus.schema)) : true,
       verdict: this.lastHopVerdict,
       detailChars: this.lastHopDetailChars,
       summaryChars: this.lastHopSummaryChars,
@@ -1112,8 +1116,7 @@ export class NavigationEngine {
 
   /** Uses an arriving column task's side before the session's default direction. */
   private columnTraceDirection(): 'upstream' | 'downstream' {
-    const arrivingSides = new Set(this.getCurrentTasks().flatMap(task =>
-      task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : []));
+    const arrivingSides = this.arrivingSides();
     const [arrivingSide] = arrivingSides;
     if (arrivingSides.size === 1 && arrivingSide !== undefined) return arrivingSide;
     return this.effectiveDirection() === 'downstream' ? 'downstream' : 'upstream';
@@ -1509,7 +1512,7 @@ export class NavigationEngine {
     return !!target && !!ddl && !!parent && parent.kind === 'column_lineage'
       && parent.nodeId === target.node && parent.activeColumns.some(col => this.columnKey(col) === this.columnKey(target.col))
       && this.scopeNodeIds.has(target.node) && !this.removedSet.has(target.node)
-      && functionCallerDdlHash(ddl) === context.ddlHash;
+      && sha256(ddl) === context.ddlHash;
   }
 
   /** Compiler declarations and task-anchored investigations are separate scalar authorizations. */
@@ -2161,7 +2164,7 @@ export class NavigationEngine {
     const node = this.nodeMap.get(focusId);
     if (!node) return null;
     const focusNode = buildHopFocusNode(
-      node, this.nodeMap, buildUnrelatedMap(this.model), this.store ?? undefined, 'bb_ddl', this.identifierCaseSensitive,
+      node, this.nodeMap, buildUnrelatedMap(this.model), this.store ?? undefined, this.identifierCaseSensitive,
     );
     return {
       hop: this.hopCount,
@@ -2338,12 +2341,18 @@ export class NavigationEngine {
         routeRequests.push({ nodeId: nid, question: '' });
         this.log?.debug(`[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
       }
-      // An inapplicable prune is already a fault of validateHopRoutes; the policy sorts the rest.
+      // An inapplicable prune is already a fault of validateHopRoutes. A removed target is a no-op
+      // notice; every other target is a prune vote, whether or not the node is queued.
       const inapplicable = new Set(invalidRoutes.flatMap(route => (route.kind === 'prune_inapplicable' ? [route.id] : [])));
-      const actionPolicy = evaluateCurrentHopActionPolicy({
-        pruneTargets: pruneTargets.filter(t => !t.resolved || !inapplicable.has(t.resolved)),
-        removedIds: this.removedSet,
-      });
+      const pruneNotices: InvalidRoute[] = [];
+      const acceptedPruneIds: string[] = [];
+      for (const target of pruneTargets) {
+        const id = target.resolved;
+        // An unresolved id is a rejection of the route check, never a notice.
+        if (!id || inapplicable.has(id)) continue;
+        if (this.removedSet.has(id)) pruneNotices.push(routeFault({ kind: 'prune_noop_removed', id, path: target.path }));
+        else acceptedPruneIds.push(id);
+      }
 
       for (const req of routeRequests) {
         const nid = req.nodeId;
@@ -2365,7 +2374,7 @@ export class NavigationEngine {
         if (!this.scopeNodeIds.has(nid)) scopeAddNids.add(nid);
         this.log?.debug(`[Agenda] route accept hop=${this.hopCount} id=${nNode.id} ← ${focusId} subq=${trunc(req.question, 80)}`);
       }
-      for (const nid of actionPolicy.acceptedPruneIds) {
+      for (const nid of acceptedPruneIds) {
         prunedNeighborNids.add(nid);
       }
 
@@ -2427,7 +2436,7 @@ export class NavigationEngine {
       }
       if (sectionFaults.length > 0) return heldRejection(sectionFaults);
 
-      const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => !isFatalRoute(r))];
+      const notices = [...pruneNotices, ...invalidRoutes.filter(r => !isFatalRoute(r))];
       for (const notice of notices) {
         this.memory.recordRejection(notice.id, notice.reason, this.hopCount);
         this.log?.debug(`[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind}`);
@@ -3063,13 +3072,17 @@ export class NavigationEngine {
       throw new Error('BB agenda tasks must not carry active columns');
     }
 
+    const pushAgenda = (task: { readonly id: string }): void => {
+      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
+    };
+
     if (SCRIPT_TYPES.has(node.type)) {
       if (this.tracer && node.type === 'function' && !activeColumns?.length && !getNodeColumns(node.id, this.nodeMap, this.store ?? undefined)?.length) {
         question = `${question}${question ? '\n' : ''}No declared scalar caller output binding is available for this function. This visit does not resolve a caller's column contribution; do not invent function columns or return destinations.`;
       }
       const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide, passthroughFromNodeId, forwardedWithoutQuestion);
       const alreadyQueued = this._agenda.has(targetId);
-      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : []) });
+      pushAgenda(task);
       if (!alreadyQueued && freshScopeExpansion) {
         this._totalNodes++;
         this.log?.debug(`[Agenda] enqueue ${targetId} — out-of-scope expansion (total +1 → ${this._totalNodes})`);
@@ -3080,7 +3093,7 @@ export class NavigationEngine {
     if (priority === 3) {
       const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
       const alreadyQueued = this._agenda.has(targetId);
-      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
+      pushAgenda(task);
       if (!alreadyQueued && !SCRIPT_TYPES.has(node.type)) {
         this._totalNodes++;
         this.log?.debug(`[Agenda] enqueue ${targetId} — non-bodied direct push (total +1 → ${this._totalNodes})`);
@@ -3346,7 +3359,7 @@ export class NavigationEngine {
         ? getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.map(c => factsTable ? presentColumnCompact(c) : c.name)
         : undefined;
       const attributedColumns = this.tracer
-        ? this.tracer.determineActiveColumnsForCandidate(nid, [], undefined, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
+        ? this.tracer.determineActiveColumnsForCandidate(nid, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
         : [];
       const neighbor: HopNeighborDisclosure = {
         id: nid, s: n.schema, n: n.name, t: n.type,
@@ -3709,11 +3722,7 @@ export class NavigationEngine {
       memory: this.memory.toJSON(),
       engineInternals: this.serializeInternals(),
       ...(this.renderDroppedIds.size > 0 ? { renderDroppedNodeIds: Array.from(this.renderDroppedIds) } : {}),
-      ctDeclaredRouteIds: [...new Set((this.tracer?.edges ?? []).flatMap(edge => [edge.from_node, edge.to_node]))],
-      ...(this.tracer ? {
-        lineageQuestionsLastHop: [...this._pendingLineageQuestions],
-        
-      } : {}),
+      ...(this.tracer ? { lineageQuestionsLastHop: [...this._pendingLineageQuestions] } : {}),
     };
     try {
       return parseNavigationSnapshot(snapshot);

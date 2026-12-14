@@ -6,7 +6,7 @@
  * and never mutates the object-view model.
  */
 
-import { AI_BADGE_BAND, AI_NOTE_BAND, dagreLayout, type GraphDiagnostics } from './graphBuilder';
+import { AI_BADGE_BAND, AI_NOTE_BAND, dagreLayout, positionOf, type GraphDiagnostics } from './graphBuilder';
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { COLUMN_TRANSFORM_CLASSES, COLUMN_TRANSFORM_DIRECTION, isIndirectEdge, type ColumnAspectEdge, type ColumnTransformClass, type NodeVerdict } from './shared/bridgeContract';
 import type { ExtensionConfig } from './types';
@@ -765,12 +765,9 @@ export function buildColumnTraceView(input: ColumnTraceViewInput, diagnostics?: 
     edges: [...edges, ...objectEdges].filter(e => e.source !== e.target).map(e => ({ source: e.source, target: e.target })),
     config: withAnnotationBand(input.config, direction),
     direction,
-    sizeOf: id => boxes.get(id) ?? { width: COLUMN_NODE_WIDTH, height: 0 },
+    sizeOf: id => boxes.get(id)!,
   }, diagnostics);
-  for (const node of nodes) {
-    const positioned = positions.get(node.id);
-    if (positioned) node.position = positioned;
-  }
+  for (const node of nodes) node.position = positionOf(positions, node.id);
 
   return { nodes, edges, objectEdges, portBridges, identifierCaseSensitive: input.identifierCaseSensitive };
 }

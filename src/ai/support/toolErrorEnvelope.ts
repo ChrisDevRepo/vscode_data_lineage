@@ -12,6 +12,7 @@ import { locateJsonTextFault, parseJson } from './inputNormalization';
 import { REJECTION_CODES } from './rejectionCodes';
 import { sectionField } from '../session/classification';
 import { quoteIds } from './text';
+import { isRecord } from '../../utils/isRecord';
 import { STRUCTURED_OUTPUT_TOOL } from '../providers/structuredOutput';
 import type { FatalRoute } from '../sm/smRouteValidation';
 import type { InvalidRouteKind } from '../sm/smTypes';
@@ -875,9 +876,9 @@ export type CheckFact = z.infer<typeof CheckFactShape>;
 function checksOf({ detail }: Pick<ToolRejection, 'detail'>): CheckFact[] {
   const collect = (value: unknown): CheckFact[] => {
     if (Array.isArray(value)) return value.flatMap(collect);
-    if (value === null || typeof value !== 'object') return [];
+    if (!isRecord(value)) return [];
     const fact = CheckFactShape.safeParse(value);
-    return fact.success ? [fact.data] : collect((value as { checks?: unknown }).checks);
+    return fact.success ? [fact.data] : collect(value.checks);
   };
   return collect(detail);
 }
@@ -1543,10 +1544,10 @@ function mergeIndexed(entries: ReadonlyArray<readonly [string, string]>): Array<
  */
 function answerHomes(root: JsonSchemaShape | undefined): string[] {
   const properties = propertiesOf(root ?? {});
-  const sections = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(properties, field)).map(field => jsonPointer([field]));
+  const sections = (['business', 'technical'] as const).map(sectionField).filter(field => Object.hasOwn(properties, field)).map(field => jsonPointer([field]));
   if (sections.length > 0) return sections;
   const entries = listBranch(properties?.sections ?? {})?.items;
-  return entries && hasField(propertiesOf(entries), 'text') ? ['/sections/*/text'] : [];
+  return entries && Object.hasOwn(propertiesOf(entries), 'text') ? ['/sections/*/text'] : [];
 }
 
 /**
@@ -1721,7 +1722,7 @@ function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType):
 
 /** Whether a value clears its field by removal: `null`, an empty list or an empty object. */
 const isRemoval = (value: unknown): boolean =>
-  value === null || (Array.isArray(value) && value.length === 0) || (typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0);
+  value === null || (Array.isArray(value) && value.length === 0) || (isRecord(value) && Object.keys(value).length === 0);
 
 /**
  * Feedback 3's example of one fault: the pointer it is for, its line, and whether its step links to
@@ -1828,7 +1829,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   const evidence = fault.code === REJECTION_CODES.evidenceIdUnknown ? EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined) : undefined;
   if (close || evidence) return [close, evidence].filter(Boolean).join(' ');
   if (example?.link) return example.pointer ? `Set ${example.pointer} as in the example.` : 'Send the call as in the example.';
-  const prose = (['business', 'technical'] as const).map(sectionField).filter(field => hasField(propertiesOf(root), field)).map(field => jsonPointer([field]));
+  const prose = (['business', 'technical'] as const).map(sectionField).filter(field => Object.hasOwn(propertiesOf(root), field)).map(field => jsonPointer([field]));
   // A question the check offers no id to resend: its content moves to the prose fields.
   if (row?.proseStep && prose.length > 0) {
     const entry = segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1);
@@ -2314,7 +2315,7 @@ function shapeOf(node: JsonSchemaShape, depth = Infinity): string {
 function ancestorHome(served: z.ZodType | undefined, at: readonly PropertyKey[], key: string): PropertyKey[] | undefined {
   for (let end = at.length - 1; end >= 0; end--) {
     const ancestor = at.slice(0, end);
-    if (hasField(propertiesOf(jsonSchemaNodeAt(served, ancestor)), key)) return [...ancestor, key];
+    if (Object.hasOwn(propertiesOf(jsonSchemaNodeAt(served, ancestor)), key)) return [...ancestor, key];
   }
   return undefined;
 }
@@ -2323,7 +2324,7 @@ function ancestorHome(served: z.ZodType | undefined, at: readonly PropertyKey[],
 function definesKey(node: JsonSchemaShape, key: string): boolean {
   const object = objectBranch(node);
   const list = listBranch(node);
-  return (object !== undefined && (hasField(object.properties!, key) || Object.values(object.properties!).some(field => definesKey(field, key))))
+  return (object !== undefined && (Object.hasOwn(object.properties!, key) || Object.values(object.properties!).some(field => definesKey(field, key))))
     || (list !== undefined && definesKey(list.items!, key));
 }
 
@@ -2395,7 +2396,7 @@ function requiredFields(schema: z.ZodType | undefined): string[] {
 
 /** The top-level fields the served schema requires that `input` does not send; null is not sent. */
 export function unsentRequiredFields(schema: () => z.ZodType | undefined, input: unknown): string[] {
-  const sent = input !== null && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const sent = isRecord(input) ? input : {};
   return requiredFields(schema()).filter(field => sent[field] == null);
 }
 
@@ -2452,9 +2453,6 @@ function jsonSchemaNodeAt(schema: z.ZodType | undefined, path: readonly Property
   return node;
 }
 
-/** Whether an object's own properties include `key` (a sent key may be any string). */
-const hasField = (properties: object, key: string): boolean => Object.prototype.hasOwnProperty.call(properties, key);
-
 /** The branch of a node that is an object with properties; `undefined` for any other node. */
 const objectBranch = (node: JsonSchemaShape): JsonSchemaShape | undefined => schemaBranches(node).find(variant => variant.properties);
 
@@ -2498,10 +2496,10 @@ function objectKeyHint(error: z.ZodError, input: unknown, schema: z.ZodType | un
     const at = jsonPointer(issue.path);
     const object = objects.get(at) ?? { homes: new Map<string, Set<string>>(), carried: [] };
     for (const key of issue.keys) {
-      const lists = Object.keys(properties).filter(list => hasField(propertiesOf(listBranch(properties[list]!)?.items), key));
+      const lists = Object.keys(properties).filter(list => Object.hasOwn(propertiesOf(listBranch(properties[list]!)?.items), key));
       const sent = lists.map(list => resolveAtPath(input, [...issue.path, list]));
       const carrier = sent.findIndex(entries => Array.isArray(entries) && entries.length > 0
-        && entries.every(entry => typeof entry === 'object' && entry !== null && hasField(entry, key)));
+        && entries.every(entry => typeof entry === 'object' && entry !== null && Object.hasOwn(entry, key)));
       if (carrier < 0) {
         object.homes.set(key, new Set(lists.map(list => jsonPointer([...issue.path, list]))));
         continue;

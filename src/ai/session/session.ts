@@ -319,8 +319,6 @@ export class AiSession {
   /** Sequential log of tool calls and results for the current exploration. */
   public hopLog: HopLogEntry[] = [];
 
-  /** Unix timestamp of session creation. Pinned at creation; used for result-graft windowing. */
-  public startTime: number;
   /**
    * Total tool execution rounds: an engine-derived shadow copy for UI/telemetry, mirrored from
    * `engine.getHopDiagnostics().hop` after each hop. The {@link NavigationEngine} is the source of
@@ -352,7 +350,6 @@ export class AiSession {
       sections: sections ?? EMPTY_AI_SECTIONS,
       definitions: DEFAULT_OUTPUT_DEFINITIONS,
     };
-    this.startTime = Date.now();
   }
 
   private generateId(): string {
@@ -742,12 +739,6 @@ export class AiSession {
     this.phase = { kind: 'completed' };
   }
 
-  /** Rotates the session identifier and resets the start timer. */
-  public regenerateSessionId(): void {
-    this.id = this.generateId();
-    this.startTime = Date.now();
-  }
-
   /**
    * Starts a new chat session as one atomic session-owned transition: the established
    * exploration reset plus clearing the bounded discovery transcript
@@ -755,7 +746,7 @@ export class AiSession {
    * {@link resetExploration}.
    */
   public beginChatSession(): void {
-    this.regenerateSessionId();
+    this.id = this.generateId();
     this.resetExploration();
     this.clearDiscoveryTranscript();
   }

@@ -394,13 +394,6 @@ describe('analyzeCycles', () => {
 
 
 describe('analyzeExternalRefs', () => {
-  it('labels the result external-refs and summarises an empty graph', () => {
-    const result = analyzeExternalRefs(makeGraph([], []));
-    expect(result.type).toBe('external-refs');
-    expect(result.groups).toEqual([]);
-    expect(result.summary).toBe('No nodes in graph');
-  });
-
   it('labels a file source with the URL basename', () => {
     const graph = externalGraph([['file1', {
       schema: '', name: 'report.csv', type: 'external',

@@ -94,10 +94,8 @@ interface ToolbarProps {
   canStartNewScopedMode?: boolean;
   /** Whether Object View / Schema View can be toggled from the current view. */
   canSwitchGraphMode?: boolean;
-  /** Whether the graph is showing schema clusters only. */
-  isOverview?: boolean;
-  /** Explicit Object View / Schema View state. */
-  graphMode?: GraphMode;
+  /** Object View / Schema View state. */
+  graphMode: GraphMode;
   onGraphModeChange?: (mode: GraphMode) => void;
   /** Whether overview currently renders schema clusters and object nodes. */
   isExpandedSchemaViewActive?: boolean;
@@ -114,13 +112,8 @@ interface ToolbarProps {
   allNodes?: Array<{ id: string; name: string; schema: string; type: ObjectType }>;
   /** The set of node IDs that passed through all current filters. */
   visibleNodeIds: Set<string>;
-  /** High-level graph metrics for display in the status bar. */
-  metrics: {
-    totalNodes: number;
-    totalEdges: number;
-    rootNodes: number;
-    leafNodes: number;
-  } | null;
+  /** Node count after all filters, shown in the status bar; null while no graph is built. */
+  filteredNodeCount: number | null;
   /** Number of nodes React Flow is actually rendering (the perf-relevant count). */
   renderedNodeCount: number;
   /** Object count above which a newly loaded graph starts in Schema View (`overview.threshold`). */
@@ -142,7 +135,7 @@ function formatMetricCount(value: number): string {
 
 function buildMetricsTooltip(
   allNodes: Array<{ type: ObjectType }>,
-  metrics: { totalNodes: number; totalEdges: number; rootNodes: number; leafNodes: number },
+  filteredNodeCount: number,
   renderedNodeCount: number,
   overviewThreshold: number,
   renderLimit: number,
@@ -159,7 +152,7 @@ function buildMetricsTooltip(
   if (counts.external)  typeRows.push(`  ${formatMetricCount(counts.external)} external`);
   const header = [
     `Rendered: ${formatMetricCount(renderedNodeCount)} graph nodes mounted`,
-    `Filtered: ${formatMetricCount(metrics.totalNodes)} catalog objects in scope`,
+    `Filtered: ${formatMetricCount(filteredNodeCount)} catalog objects in scope`,
     `Total: ${formatMetricCount(total)} loaded catalog objects`,
     `Initial Schema View threshold ${formatMetricCount(overviewThreshold)}; render limit ${formatMetricCount(renderLimit)}`,
   ];
@@ -221,7 +214,6 @@ export const Toolbar = memo(function Toolbar({
   isModeLocked = false,
   canStartNewScopedMode = !isModeLocked,
   canSwitchGraphMode = !isModeLocked,
-  isOverview = false,
   graphMode,
   onGraphModeChange,
   isExpandedSchemaViewActive = false,
@@ -232,7 +224,7 @@ export const Toolbar = memo(function Toolbar({
   onExpandAllSchemas,
   allNodes = [],
   visibleNodeIds,
-  metrics,
+  filteredNodeCount,
   renderedNodeCount,
   overviewThreshold,
   renderLimit,
@@ -263,7 +255,7 @@ export const Toolbar = memo(function Toolbar({
   useAppShortcut('openHelp', () => onHelp?.(), false, { active: !!onHelp });
   useAppShortcut('toggleSchemaView', () => {
     if (!onGraphModeChange || !canSwitchGraphMode || schemaViewSoftDisabled) return;
-    onGraphModeChange(currentGraphMode === 'overview' ? 'full' : 'overview');
+    onGraphModeChange(graphMode === 'overview' ? 'full' : 'overview');
   });
   useAppShortcut('hideExpandedSchemaClusters', () => {
     if (isExpandedSchemaViewActive && onToggleExpandedSchemaClusters) onToggleExpandedSchemaClusters();
@@ -271,7 +263,6 @@ export const Toolbar = memo(function Toolbar({
 
   const schemas = availableSchemas || [];
   const selectedSchemas = propSelectedSchemas || new Set(schemas);
-  const currentGraphMode = graphMode ?? (isOverview ? 'overview' : 'full');
   const graphModeDisabledReason = schemaViewSoftDisabled
     ? `Schema View is optimised for larger databases (threshold: ${overviewThreshold} objects)`
     : !onGraphModeChange
@@ -285,7 +276,7 @@ export const Toolbar = memo(function Toolbar({
         expandedSchemaStatusText(expandedSchemaCount),
         showExpandedSchemaClusters ? 'Schema clusters visible' : 'Schema clusters hidden',
       ]
-    : currentGraphMode === 'overview'
+    : graphMode === 'overview'
       ? ['View: Schema View', 'Graph is shown as schema clusters. Double-click a schema cluster to expand it.']
       : ['View: Object View', 'Graph is shown as individual object nodes.'];
 
@@ -331,12 +322,12 @@ export const Toolbar = memo(function Toolbar({
     { key: 'schema-view', node: (
         <Tooltip content={graphModeDisabledReason ?? 'Schema View (S)'}>
           <Button
-            onClick={() => onGraphModeChange?.(currentGraphMode === 'overview' ? 'full' : 'overview')}
+            onClick={() => onGraphModeChange?.(graphMode === 'overview' ? 'full' : 'overview')}
             variant="icon"
-            className={currentGraphMode === 'overview' ? 'ln-btn-icon-active' : ''}
+            className={graphMode === 'overview' ? 'ln-btn-icon-active' : ''}
             disabled={!onGraphModeChange || !canSwitchGraphMode || schemaViewSoftDisabled}
             aria-label="Schema View"
-            aria-pressed={currentGraphMode === 'overview'}
+            aria-pressed={graphMode === 'overview'}
           >
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 7.5h15v5.25h-15V7.5ZM7.5 15.75h3.75M12.75 15.75h3.75M9.375 12.75v3M14.625 12.75v3" />
@@ -471,7 +462,7 @@ export const Toolbar = memo(function Toolbar({
         </Tooltip>
       ) : null },
     { key: 'export', node: (
-        <Tooltip content={isOverview ? 'Export Schema View as Draw.io' : 'Export as Draw.io'}>
+        <Tooltip content={graphMode === 'overview' ? 'Export Schema View as Draw.io' : 'Export as Draw.io'}>
           <Button onClick={onExportDrawio} variant="icon" aria-label="Export as Draw.io" disabled={!onExportDrawio}>
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
               <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
@@ -488,7 +479,7 @@ export const Toolbar = memo(function Toolbar({
           </Button>
         </Tooltip>
       ) : null },
-    { key: 'expanded', divider: true, node: currentGraphMode === 'overview' && (onExpandAllSchemas || onResetExpandedSchemaView) ? (
+    { key: 'expanded', divider: true, node: graphMode === 'overview' && (onExpandAllSchemas || onResetExpandedSchemaView) ? (
         <>
                     {isExpandedSchemaViewActive && onToggleExpandedSchemaClusters && (
                       <Tooltip content={[
@@ -539,26 +530,26 @@ export const Toolbar = memo(function Toolbar({
                     ) : null}
         </>
       ) : null },
-    { key: 'metrics', divider: true, className: 'ml-auto', node: metrics ? (
-        <Tooltip content={buildMetricsTooltip(allNodes, metrics, renderedNodeCount, overviewThreshold, renderLimit, viewModeTooltipLines)} delay={400} multiline>
+    { key: 'metrics', divider: true, className: 'ml-auto', node: filteredNodeCount !== null ? (
+        <Tooltip content={buildMetricsTooltip(allNodes, filteredNodeCount, renderedNodeCount, overviewThreshold, renderLimit, viewModeTooltipLines)} delay={400} multiline>
           <div
             className="shrink-0 flex items-center gap-2 pr-1 cursor-default select-none"
             aria-label={isExpandedSchemaViewActive
-              ? `Rendered ${renderedNodeCount}, filtered ${metrics.totalNodes}, total ${allNodes.length}`
-              : `${metrics.totalNodes} filtered nodes`}
+              ? `Rendered ${renderedNodeCount}, filtered ${filteredNodeCount}, total ${allNodes.length}`
+              : `${filteredNodeCount} filtered nodes`}
           >
             <span className="text-xs ln-text-muted whitespace-nowrap tabular-nums flex items-baseline gap-1">
               {isExpandedSchemaViewActive ? (
                 <>
                   <span className="font-medium" style={{ color: metricColor }}>{formatMetricCount(renderedNodeCount)}</span>
                   <span className="opacity-45">/</span>
-                  <span className="font-medium">{formatMetricCount(metrics.totalNodes)}</span>
+                  <span className="font-medium">{formatMetricCount(filteredNodeCount)}</span>
                   <span className="opacity-45">/</span>
                   <span>{formatMetricCount(allNodes.length)}</span>
                 </>
               ) : (
                 <>
-                  <span className="font-medium" style={{ color: metricColor }}>{formatMetricCount(metrics.totalNodes)}</span>
+                  <span className="font-medium" style={{ color: metricColor }}>{formatMetricCount(filteredNodeCount)}</span>
                   <span>nodes</span>
                 </>
               )}

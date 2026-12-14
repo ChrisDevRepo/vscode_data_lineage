@@ -2,18 +2,19 @@
 
 import * as vscode from 'vscode';
 import { resolveWorkspacePath, persistAbsolutePath } from './paths';
+import { errorMessage } from '../utils/errorMessage';
 import { Logger, type LogChannel } from '../utils/log';
 import { clearOnceToasts } from '../utils/notifications';
-import { notifyWarningOnce, vscodeNotifier } from './notices';
+import { notifyWarningOnce, vscodeNotifier, warnBuiltInFallback } from './notices';
 import { isDmvQuery, parseBuiltInDmvConfig, parseDmvQueriesYaml, type DmvQuery, type DmvQueriesConfig } from '../engine/connectionManager';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { DbConnectionError, type DbSession } from '../engine/db/dbSession';
 import { MSSQL_RECONNECT_NOTICE, usesMssqlExtension } from '../engine/db/mssqlRetiring';
 import { openBuiltInSession, type BuiltInEnv } from '../engine/db/builtInProvider';
-import { describeConnection, findBuiltInMatch, type BuiltInConnection } from '../engine/db/connectionSettings';
+import { findBuiltInMatch, type BuiltInConnection } from '../engine/db/connectionSettings';
 import { runAddConnectionFlow } from './connectionCommands';
 import { builtInTarget, type ConnectionErrorHooks } from './connectionErrors';
-import { readBuiltInConnections } from './connectionStore';
+import { connectionPickItem, readBuiltInConnections } from './connectionStore';
 
 /**
  * Loads DMV queries from the custom path in workspace configuration, falling back to the built-in
@@ -56,7 +57,7 @@ export async function loadDmvQueries(
           return builtInConfig.queries;
         }
 
-        if (parsed?.queries && Array.isArray(parsed.queries)) {
+        if (parsed.queries) {
           let skipped = 0;
           const valid = parsed.queries.filter((q, i): q is DmvQuery => {
             if (isDmvQuery(q)) return true;
@@ -88,19 +89,23 @@ export async function loadDmvQueries(
           { reason: 'missing or invalid queries array', path: resolved, setting: 'dmvQueriesFile', fallback: 'built-in defaults' },
         );
       } catch (err) {
-        notifyWarningOnce(
+        warnBuiltInFallback(
           logger,
           'Load custom DMV queries',
           'Failed to load custom DMV queries — using built-in defaults. Check Output channel.',
-          { reason: err instanceof Error ? err.message : String(err), path: resolved, setting: 'dmvQueriesFile', fallback: 'built-in defaults' },
+          'dmvQueriesFile',
+          resolved,
+          errorMessage(err),
         );
       }
     } else {
-      notifyWarningOnce(
+      warnBuiltInFallback(
         logger,
         'Load custom DMV queries',
         `Cannot resolve DMV queries path "${customPath}" — using built-in defaults.`,
-        { reason: 'cannot resolve path', path: customPath, setting: 'dmvQueriesFile', fallback: 'built-in defaults' },
+        'dmvQueriesFile',
+        customPath,
+        'cannot resolve path',
       );
     }
   }
@@ -181,10 +186,6 @@ async function loadBuiltInDmvConfig(
   return parseBuiltInDmvConfig(new TextDecoder().decode(data));
 }
 
-function authDetail(connection: BuiltInConnection): string {
-  return connection.authenticationType === 'entraId' ? 'Microsoft Entra ID' : `SQL Login (${connection.user ?? 'no user'})`;
-}
-
 const MANAGE_ITEMS = [
   { label: '$(edit) Edit Connection…', command: 'dataLineageViz.editDatabaseConnection' },
   { label: '$(key) Update Password…', command: 'dataLineageViz.updateDatabasePassword' },
@@ -205,9 +206,7 @@ async function pickBuiltInConnection(
   for (;;) {
     const picked = await vscode.window.showQuickPick<vscode.QuickPickItem & { connection?: BuiltInConnection; command?: string }>(
       [
-        ...current.map((connection) => ({
-          label: connection.name, description: describeConnection(connection), detail: authDetail(connection), connection,
-        })),
+        ...current.map(connectionPickItem),
         { label: '$(add) Add Connection…', description: 'Save a new SQL login or Microsoft Entra ID connection' },
         ...(current.length > 0
           ? [{ label: 'Manage', kind: vscode.QuickPickItemKind.Separator }, ...MANAGE_ITEMS.map((item) => ({ ...item }))]

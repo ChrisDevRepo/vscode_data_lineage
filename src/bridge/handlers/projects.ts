@@ -8,6 +8,7 @@ import {
 } from '../../engine/projectStore';
 import { buildStoredRun, clearStoredRun, writeStoredRun } from '../../ai/session/runStore';
 import { ProjectSchema, type MainPanelToExtensionMsg, type Project } from '../../engine/shared/bridgeContract';
+import { errorMessage } from '../../utils/errorMessage';
 
 /** Key of the project store in the host's global state. */
 export const PROJECT_STORE_KEY = 'dataLineageViz.projectStore';
@@ -61,14 +62,14 @@ export function createProjectHandlers(
       await clearStoredRun(host.getGlobalState(), profileId);
     } catch (err) {
       bridgeLogger.warn('Failed to clear AI run memory for a saved view');
-      bridgeLogger.debug(`AI run memory clear failed — ${err instanceof Error ? err.message : String(err)}`);
+      bridgeLogger.debug(`AI run memory clear failed — ${errorMessage(err)}`);
       bridgeLogger.debug(`AI run memory not cleared for view ${profileId}`);
     }
   }
 
   return {
     'save-project': async (msg) => {
-      bridgeLogger.debug(`Saving project: ${msg.project?.name}`);
+      bridgeLogger.debug(`Saving project: ${msg.project.name}`);
       const updated = updateProject(store.load(), msg.project);
       await store.save(updated);
       const sess = getSession();
@@ -93,7 +94,7 @@ export function createProjectHandlers(
       postProjectsList(host, store.load(), bridgeLogger);
     },
     'save-view': async (msg) => {
-      bridgeLogger.debug(`Saving filter view: "${msg.profile?.name}" (projectId: ${msg.projectId})`);
+      bridgeLogger.debug(`Saving filter view: "${msg.profile.name}" (projectId: ${msg.projectId})`);
       const updated = addFilterProfile(store.load(), msg.projectId, msg.profile);
       await store.save(updated);
       bridgeLogger.info('Saved filter view');
@@ -102,14 +103,14 @@ export function createProjectHandlers(
         const sess = getSession();
         const run = buildStoredRun(msg.profile, sess.presentationArtifact, id => sess.columnStore.getDdl(id));
         if (run) {
-          const chars = await writeStoredRun(host.getGlobalState(), msg.profile.id, run);
-          bridgeLogger.debug(`AI run memory stored for "${msg.profile?.name}" (${chars} chars).`);
+          await writeStoredRun(host.getGlobalState(), msg.profile.id, run);
+          bridgeLogger.debug(`AI run memory stored for "${msg.profile.name}".`);
         } else {
-          bridgeLogger.debug(`AI run memory kept for "${msg.profile?.name}" — the save resolves to no presented run.`);
+          bridgeLogger.debug(`AI run memory kept for "${msg.profile.name}" — the save resolves to no presented run.`);
         }
       } catch (runErr) {
         bridgeLogger.warn('Failed to store AI run memory for the saved view');
-        bridgeLogger.debug(`AI run memory store failed — ${runErr instanceof Error ? runErr.message : String(runErr)}`);
+        bridgeLogger.debug(`AI run memory store failed — ${errorMessage(runErr)}`);
       }
     },
     'save-wizard-view': async (msg) => {

@@ -22,27 +22,32 @@ export function parseCdpPort(value = String(DEFAULT_CDP_PORT)) {
   return port;
 }
 
+/** Flags every isolated test host starts with; each launcher adds its own profile, extension and port arguments. */
+export const BASE_LAUNCH_FLAGS = [
+  '--no-sandbox',
+  '--disable-gpu-sandbox',
+  '--disable-updates',
+  '--skip-welcome',
+  '--skip-release-notes',
+  '--no-cached-data',
+  '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-workspace-trust',
+  '--new-window',
+  '--remote-debugging-address=127.0.0.1',
+];
+
 /** Builds arguments that keep the test host separate from the user's VS Code profile. */
 export function buildLaunchArgs({ extensionPath, extensionPaths = [extensionPath], workspaceDir, userDataDir, extensionsDir, cdpPort, inMemorySecrets = false }) {
   return [
     workspaceDir,
-    '--no-sandbox',
-    '--disable-gpu-sandbox',
-    '--disable-updates',
-    '--skip-welcome',
-    '--skip-release-notes',
-    '--no-cached-data',
-    '--disable-renderer-backgrounding',
-    '--disable-background-timer-throttling',
-    '--disable-backgrounding-occluded-windows',
+    ...BASE_LAUNCH_FLAGS,
     '--window-size=1600,1000',
-    '--disable-workspace-trust',
     '--disable-extensions',
-    '--new-window',
     ...extensionPaths.map((candidate) => `--extensionDevelopmentPath=${candidate}`),
     `--user-data-dir=${userDataDir}`,
     `--extensions-dir=${extensionsDir}`,
-    '--remote-debugging-address=127.0.0.1',
     `--remote-debugging-port=${cdpPort}`,
     ...(inMemorySecrets ? ['--use-inmemory-secretstorage'] : []),
   ];
@@ -138,11 +143,8 @@ export function validateGuiSession(value) {
   return { schemaVersion, sessionId, endpoint, pid, workspaceName, cdpPort: port };
 }
 
-/** Matches only the runner's uniquely named workspace in its downloaded VS Code test build. */
-export function isIsolatedWorkbenchPage({ title, url }, session, testCacheRoot) {
-  if (typeof title !== 'string' || !title.includes('[Extension Development Host]')) return false;
-  if (!title.includes(session.workspaceName)) return false;
-
+/** True for a `vscode-file://vscode-app` page whose path lies in a `vscode-*` build directory under one of `cacheRoots`. */
+export function isWorkbenchPageUrl(url, cacheRoots) {
   let parsed;
   try {
     parsed = new URL(url);
@@ -153,8 +155,14 @@ export function isIsolatedWorkbenchPage({ title, url }, session, testCacheRoot) 
 
   const normalizePath = (value) => value.replaceAll('\\', '/').replace(/^\/([A-Za-z]:\/)/u, '$1');
   const workbenchPath = normalizePath(decodeURIComponent(parsed.pathname));
-  const cachePath = normalizePath(resolve(testCacheRoot));
-  return workbenchPath.startsWith(`${cachePath}/vscode-`);
+  return cacheRoots.some((root) => workbenchPath.startsWith(`${normalizePath(root)}/vscode-`));
+}
+
+/** Matches only the runner's uniquely named workspace in its downloaded VS Code test build. */
+export function isIsolatedWorkbenchPage({ title, url }, session, testCacheRoot) {
+  if (typeof title !== 'string' || !title.includes('[Extension Development Host]')) return false;
+  if (!title.includes(session.workspaceName)) return false;
+  return isWorkbenchPageUrl(url, [resolve(testCacheRoot)]);
 }
 
 /** Fails when another process already owns the requested loopback CDP port. */

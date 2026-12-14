@@ -2,7 +2,7 @@ import { useState, useCallback } from 'react';
 import Graph from 'graphology';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { DatabaseModel, FilterState, ExtensionConfig, DEFAULT_CONFIG, type CustomNodeData } from '../engine/types';
-import { buildGraph, buildGraphNoLayout, getGraphMetrics, hasCachedLayout, layoutCacheKey, objectLayoutInputForGraph, seedLayoutCache } from '../engine/graphBuilder';
+import { buildGraph, buildGraphNoLayout, hasCachedLayout, layoutCacheKey, objectLayoutInputForGraph, seedLayoutCache } from '../engine/graphBuilder';
 import { useWebviewDiagnostics } from './useWebviewDiagnostics';
 import { filterBySchemas } from '../engine/modelFilters';
 import { visibleModel } from '../engine/shared/modelFilters';
@@ -49,8 +49,6 @@ interface UseGraphologyReturn {
   flowEdges: FlowEdge[];
   /** The underlying graphology instance for structural analysis. */
   graph: Graph | null;
-  /** High-level metrics derived from the current graph (degree, depth, etc.). */
-  metrics: ReturnType<typeof getGraphMetrics> | null;
   /** When \> 0, indicates the render limit was exceeded; contains the actual node count. */
   renderLimitHit: number;
   /** Total number of nodes remaining after all filters are applied. */
@@ -86,7 +84,6 @@ export function useGraphology(): UseGraphologyReturn {
   const [flowNodes, setFlowNodes] = useState<FlowNode<CustomNodeData>[]>([]);
   const [flowEdges, setFlowEdges] = useState<FlowEdge[]>([]);
   const [graph, setGraph] = useState<Graph | null>(null);
-  const [metrics, setMetrics] = useState<ReturnType<typeof getGraphMetrics> | null>(null);
   const [renderLimitHit, setRenderLimitHit] = useState(0);
   const [filteredCount, setFilteredCount] = useState(0);
   const [renderedSchemas, setRenderedSchemas] = useState<string[]>([]);
@@ -121,13 +118,16 @@ export function useGraphology(): UseGraphologyReturn {
         };
       });
 
-    if (count > config.renderLimit) {
-      webLog('Filter', 'warn', `Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`);
-      const result = buildGraphNoLayout(visible, config, graphDiagnostics);
+    const commit = (result: Pick<ReturnType<typeof buildGraph>, 'flowNodes' | 'flowEdges' | 'graph'>) => {
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);
       setGraph(result.graph);
-      setMetrics(getGraphMetrics(result.graph));
+    };
+
+    if (count > config.renderLimit) {
+      webLog('Filter', 'warn', `Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`);
+      const result = buildGraphNoLayout(visible, config, graphDiagnostics);
+      commit(result);
       setRenderLimitHit(count);
       return count;
     }
@@ -136,10 +136,7 @@ export function useGraphology(): UseGraphologyReturn {
 
     if (skipLayout) {
       const result = buildGraphNoLayout(visible, config, graphDiagnostics);
-      setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
-      setFlowEdges(result.flowEdges);
-      setGraph(result.graph);
-      setMetrics(getGraphMetrics(result.graph));
+      commit(result);
       webLog('Filter', 'info', `Schema View - ${count} nodes (layout skipped)`);
       prewarmObjectLayout(result.graph, config, webLog);
       return count;
@@ -156,16 +153,12 @@ export function useGraphology(): UseGraphologyReturn {
       setFlowNodes([]);
       setFlowEdges([]);
       setGraph(null);
-      setMetrics(null);
       return count;
     }
-    setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
-    setFlowEdges(result.flowEdges);
-    setGraph(result.graph);
-    setMetrics(getGraphMetrics(result.graph));
+    commit(result);
     webLog('Filter', 'info', `Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`);
     return count;
   }, [refuseOverObjectLimit, webLog, graphDiagnostics]);
 
-  return { flowNodes, flowEdges, graph, metrics, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild };
+  return { flowNodes, flowEdges, graph, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild };
 }

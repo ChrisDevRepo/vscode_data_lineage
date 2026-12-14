@@ -334,7 +334,7 @@ function groupDependencies(
     if (sourceId === targetId) continue;
 
     if (!nodeIds.has(sourceId)) {
-      if (allNodeIds.size > 0 && allNodeIds.has(sourceId) && nodeIds.has(targetId)) {
+      if (allNodeIds.has(sourceId) && nodeIds.has(targetId)) {
         inboundNeighborPairs.push({ source: targetId, target: sourceId });
       }
       continue;
@@ -343,7 +343,7 @@ function groupDependencies(
     if (nodeIds.has(targetId)) {
       if (!depsPerSource.has(sourceId)) depsPerSource.set(sourceId, []);
       depsPerSource.get(sourceId)!.push(targetId);
-    } else if (allNodeIds.size > 0 && allNodeIds.has(targetId)) {
+    } else if (allNodeIds.has(targetId)) {
       if (!crossSchemaDepsForNode.has(sourceId)) crossSchemaDepsForNode.set(sourceId, []);
       crossSchemaDepsForNode.get(sourceId)!.push(targetId);
     } else {
@@ -450,28 +450,27 @@ function processRegexRefs(
   for (const dep of refs) {
     if (!isSchemaQualified(dep)) continue;
     if (isSystemRef(dep, ctx)) continue;
-    const depId = dep;
     ctx.stats.parsedRefs++;
-    if (depId !== sourceId) {
-      if (ctx.nodeIds.has(depId)) {
+    if (dep !== sourceId) {
+      if (ctx.nodeIds.has(dep)) {
         if (direction === 'in') {
-          addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, edgeType);
+          addEdge(ctx.edges, ctx.edgeKeys, dep, sourceId, edgeType);
         } else {
-          addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, edgeType);
+          addEdge(ctx.edges, ctx.edgeKeys, sourceId, dep, edgeType);
         }
         ctx.stats.resolvedEdges++;
         count++;
-        const n = ctx.nodeMap.get(depId);
+        const n = ctx.nodeMap.get(dep);
         const label = n ? `${n.schema}.${n.name}` : dep;
         outRefs.push(edgeType === 'exec' ? label + ' (exec)' : label);
-      } else if (ctx.allNodeIds.size > 0 && ctx.allNodeIds.has(depId)) {
+      } else if (ctx.allNodeIds.has(dep)) {
         if (direction === 'in') {
-          ctx.neighborPairs.push({ source: depId, target: sourceId });
+          ctx.neighborPairs.push({ source: dep, target: sourceId });
         } else {
-          ctx.neighborPairs.push({ source: sourceId, target: depId });
+          ctx.neighborPairs.push({ source: sourceId, target: dep });
         }
       } else {
-        unrelated.add(depId, dep, edgeType === 'exec', false);
+        unrelated.add(dep, dep, edgeType === 'exec', false);
       }
     }
   }
@@ -502,39 +501,30 @@ function processNonSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContex
     const spInRefs: string[] = [];
     const unrelated = new UnresolvedRefs();
 
-    for (const r of parsed.crossDbSources) {
-      spInRefs.push(r);
-    }
+    spInRefs.push(...parsed.crossDbSources);
 
     if (parsed.crossDbSources.length > 0 || parsed.crossDbTargets.length > 0) {
-      const existing = ctx.crossDbRegexRefs.get(sourceId);
-      if (existing) {
-        existing.sources.push(...parsed.crossDbSources);
-        existing.targets.push(...parsed.crossDbTargets);
-      } else {
-        ctx.crossDbRegexRefs.set(sourceId, { sources: parsed.crossDbSources, targets: parsed.crossDbTargets });
-      }
+      ctx.crossDbRegexRefs.set(sourceId, { sources: parsed.crossDbSources, targets: parsed.crossDbTargets });
     }
     const xmlDepIds = new Set(xmlDeps);
 
     for (const dep of parsed.sources) {
       if (!isSchemaQualified(dep)) continue;
       if (isSystemRef(dep, ctx)) continue;
-      const depId = dep;
-      if (depId === sourceId || xmlDepIds.has(depId)) continue;
+      if (dep === sourceId || xmlDepIds.has(dep)) continue;
       ctx.stats.parsedRefs++;
-      if (ctx.nodeIds.has(depId)) {
-        addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, 'body');
+      if (ctx.nodeIds.has(dep)) {
+        addEdge(ctx.edges, ctx.edgeKeys, dep, sourceId, 'body');
         ctx.stats.resolvedEdges++;
-        const n = ctx.nodeMap.get(depId);
+        const n = ctx.nodeMap.get(dep);
         spInRefs.push(n ? `${n.schema}.${n.name}` : dep);
-      } else if (ctx.allNodeIds.size > 0 && ctx.allNodeIds.has(depId)) {
-        ctx.neighborPairs.push({ source: depId, target: sourceId });
+      } else if (ctx.allNodeIds.has(dep)) {
+        ctx.neighborPairs.push({ source: dep, target: sourceId });
       } else {
         const parts = splitSqlName(dep);
         const objPart = stripBrackets(parts[parts.length - 1]).toLowerCase();
         if (XML_METHODS.has(objPart)) continue;
-        unrelated.add(depId, dep, false, false);
+        unrelated.add(dep, dep, false, false);
       }
     }
 
@@ -691,16 +681,7 @@ function buildNodesAndEdges(
 
   createVirtualNodes(nodes, nodeIds, edges, edgeKeys, crossDbRegexRefs, grouped.crossDbMetaDeps, ctx.mutationsByNode, currentDatabase, identifierCaseSensitive, externalRefsEnabled);
 
-  const typeById = new Map(nodes.map(n => [n.id, n.type]));
-  const sanitized: LineageEdge[] = [];
-  for (const e of edges) {
-    const src = typeById.get(e.source);
-    const tgt = typeById.get(e.target);
-    if ((src === 'view' || src === 'function') && tgt === 'external') continue;
-    sanitized.push(e);
-  }
-
-  return { nodes, edges: sanitized, stats, neighborPairs };
+  return { nodes, edges, stats, neighborPairs };
 }
 
 /**

@@ -7,7 +7,7 @@
 import type { ScopeExclusionGroup, ScopeSummary } from '../sm/smTypes';
 import type { PendingExplorationProposal } from '../session/session';
 import { CLASSIFICATION_LABEL, type ClassificationValue } from '../session/classification';
-import { escapeMarkdownText, pluralize } from '../support/text';
+import { codeSpan, escapeMarkdownText, pluralize } from '../support/text';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { quoteIdentifier, schemaKey } from '../../utils/sql';
@@ -45,17 +45,8 @@ function depthValue(levels: number | 'all', exact: boolean): string {
   return exact ? plural(levels, 'level') : `≈${plural(levels, 'level')}`;
 }
 
-/**
- * Wraps a raw name as an inline code span. Code spans render literally, so the name must not be
- * Markdown-escaped first; a fence one backtick longer than the name's longest backtick run keeps an
- * inner backtick from closing the span.
- */
-function code(value: string): string {
-  const longestRun = Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length));
-  const fence = '`'.repeat(longestRun + 1);
-  const pad = longestRun > 0 ? ' ' : '';
-  return `${fence}${pad}${value}${pad}${fence}`;
-}
+/** Wraps a raw name as an inline code span; a one-argument form for `map`. */
+const code = (value: string): string => codeSpan(value);
 
 /**
  * Lists the first `cap` names as code spans and folds the rest into `+N more`; `alreadyOmitted`

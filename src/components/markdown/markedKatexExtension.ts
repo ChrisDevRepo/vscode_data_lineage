@@ -108,7 +108,6 @@ function inlineKatex(renderer: RendererExtensionFunction): TokenizerAndRendererE
           displayMode: match[1].length === 2,
         };
       }
-      return;
     },
     renderer,
   };
@@ -131,7 +130,6 @@ function blockKatex(renderer: RendererExtensionFunction): TokenizerAndRendererEx
           displayMode: match[1].length === 2,
         };
       }
-      return;
     },
     renderer,
   };

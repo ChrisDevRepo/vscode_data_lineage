@@ -3,6 +3,7 @@ import { z } from 'zod';
 import './index.css';
 import './host-vscode/webview/theme.css';
 import { getHost, setHost } from './contexts/HostContext';
+import { errorMessage } from './utils/errorMessage';
 import { webLog } from './utils/webLog';
 import { createVsCodeTransport } from './host-vscode/webview/transport';
 
@@ -27,7 +28,7 @@ if (!root) {
  * @param error - The rejection value from the import chain.
  */
 function reportBootstrapFailure(surface: 'detail' | 'panel', mount: HTMLElement, error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   getHost().post({
     type: 'error',
     source: 'window-error',

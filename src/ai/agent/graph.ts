@@ -43,6 +43,7 @@ import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtS
 import { CT_START_CLARIFICATION } from '../support/toolErrorEnvelope';
 import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
+import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { selectInitialAgentStage } from './entryRouting';
 import { captureDiscoveryWalkFromObservations, queueDiscoveryBudgetNotice } from './discoveryCapture';
@@ -50,7 +51,7 @@ import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
 import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
 import { getModelNodeMap } from '../tools/handlers/toolServices';
 import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, type Logger } from '../../utils/log';
-import { escapeDelimitedJson, escapeMarkdownText, escapePromptText, truncAtWordBoundary, describeTurnStop, hopProgressBlock, sanitizeDescriptionForChat, sanitizeProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../support/text';
+import { escapeDelimitedJson, escapeMarkdownText, escapePromptText, truncAtWordBoundary, describeTurnStop, hopProgressBlock, sanitizeProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../support/text';
 import {
   buildActiveHopInstruction,
   buildActiveInstruction,
@@ -310,6 +311,19 @@ export function buildAgentGraph(
     error: typeof stop === 'string' ? { source: 'internal', code: 'invariant', detail: stop } : stop,
     phase: 'done',
   });
+
+  /**
+   * The turn's locked classification, or the terminal update when none is locked. The error line is
+   * the chat host's; the thrown text and stack stay at debug.
+   */
+  const lockedClassification = (sess: ReturnType<typeof deps.getSession>, phase: 'active' | 'synthesis'): ClassificationValue | AgentStateUpdate => {
+    try {
+      return sess.requireLockedClassification();
+    } catch (err) {
+      deps.logger?.debug(`classification lock missing in ${phase} — ${err instanceof Error ? err.stack : String(err)}`);
+      return fail(classifyTurnStop(err, sanitizeProviderErrorDiagnostic(err, phase)));
+    }
+  };
 
   /**
    * Terminal update for a tripped attempt budget, keeping the reason {@link attemptStop} chose.
@@ -995,14 +1009,8 @@ export function buildAgentGraph(
     if (!engine) return fail('Active phase started without an exploration engine.');
     if (deps.signal?.aborted) return { outcome: 'cancelled', phase: 'done' };
 
-    let classification: ClassificationValue;
-    try {
-      classification = sess.requireLockedClassification();
-    } catch (err) {
-      // The error line is the chat host's; the thrown text and stack stay at debug.
-      deps.logger?.debug(`classification lock missing in active worker — ${err instanceof Error ? err.stack : String(err)}`);
-      return fail(classifyTurnStop(err, sanitizeProviderErrorDiagnostic(err, 'active')));
-    }
+    const classification = lockedClassification(sess, 'active');
+    if (typeof classification !== 'string') return classification;
 
     const focusId = engine.currentFocus;
     if (!focusId) {
@@ -1175,14 +1183,8 @@ export function buildAgentGraph(
       interrupt({ completed: state.activeHopCount });
       sess.setHopCount(engine.currentHop);
     }
-    let classification: ClassificationValue;
-    try {
-      classification = sess.requireLockedClassification();
-    } catch (err) {
-      // The error line is the chat host's; the thrown text and stack stay at debug.
-      deps.logger?.debug(`classification lock missing at synthesis — ${err instanceof Error ? err.stack : String(err)}`);
-      return fail(classifyTurnStop(err, sanitizeProviderErrorDiagnostic(err, 'synthesis')));
-    }
+    const classification = lockedClassification(sess, 'synthesis');
+    if (typeof classification !== 'string') return classification;
     deps.sink.status('synthesizing', 'Synthesising...');
     const result = engine.getResult();
     if (!sess.resultGraph) sess.storeSmResult(result);
@@ -1534,7 +1536,7 @@ export function buildSynthesisEnvelopeMessage(envelope: ReturnType<typeof buildS
  * render-degraded mark from the present handler means the post failed or threw (`post_failed`);
  * otherwise the auto-dispatch flag separates `delivered` from `no_panel` (no panel open; the
  * preview was not shown) ({@link buildChatAnswer}). The description passes through
- * {@link sanitizeDescriptionForChat} because its object links resolve only in the webview.
+ * {@link stripFocusNodeLinks} because its object links resolve only in the webview.
  *
  * @returns The chat answer body, or null when the result carries no text.
  */
@@ -1546,7 +1548,7 @@ function presentedChatAnswer(sess: AiSession): string | null {
     summary: sess.lastPresentResultSummary,
     intro: sess.resultGraph?.intro,
     closing: sess.resultGraph?.closing,
-    description: description ? sanitizeDescriptionForChat(description) : null,
+    description: description ? stripFocusNodeLinks(description) : null,
   }, delivery);
 }
 

@@ -7,7 +7,8 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildGraphologyGraph, type GraphDiagnostics } from '../../../src/engine/graphBuilder';
-import type { DatabaseModel, LineageEdge, LineageNode } from '../../../src/engine/types';
+import type { LineageNode } from '../../../src/engine/types';
+import { modelOf } from '../helpers/testUtils';
 
 function node(overrides: Partial<LineageNode> = {}): LineageNode {
   return {
@@ -18,10 +19,6 @@ function node(overrides: Partial<LineageNode> = {}): LineageNode {
     type: 'table',
     ...overrides,
   };
-}
-
-function modelOf(nodes: LineageNode[], edges: LineageEdge[]): DatabaseModel {
-  return { nodes, edges, schemas: [], catalog: {}, neighborIndex: {} } as unknown as DatabaseModel;
 }
 
 type LoggedLine = { category: string; level: string; text: string };
@@ -36,7 +33,7 @@ describe('buildGraphologyGraph — defensive guards', () => {
   beforeEach(() => { logged = []; });
 
   it('skips a node with an empty id and warns with a count, its schema.name at debug', () => {
-    const model = modelOf([node({ id: '', schema: 'dbo', name: 'Ghost' })], []);
+    const model = modelOf({ nodes: [node({ id: '', schema: 'dbo', name: 'Ghost' })], edges: [] });
 
     const graph = buildGraphologyGraph(model, diagnostics);
 
@@ -48,13 +45,13 @@ describe('buildGraphologyGraph — defensive guards', () => {
   });
 
   it('skips a duplicate node id and warns with a count, the id at debug', () => {
-    const model = modelOf(
-      [
+    const model = modelOf({
+      nodes: [
         node({ id: '[dbo].[table1]', name: 'Table1' }),
         node({ id: '[dbo].[table1]', name: 'Table1Again' }),
       ],
-      [],
-    );
+      edges: [],
+    });
 
     const graph = buildGraphologyGraph(model, diagnostics);
 
@@ -67,10 +64,10 @@ describe('buildGraphologyGraph — defensive guards', () => {
   });
 
   it('drops an edge whose source is not a node in the graph, without warning', () => {
-    const model = modelOf(
-      [node({ id: '[dbo].[table1]' })],
-      [{ source: '[dbo].[missing]', target: '[dbo].[table1]', type: 'body' }],
-    );
+    const model = modelOf({
+      nodes: [node({ id: '[dbo].[table1]' })],
+      edges: [{ source: '[dbo].[missing]', target: '[dbo].[table1]', type: 'body' }],
+    });
 
     const graph = buildGraphologyGraph(model, diagnostics);
 
@@ -79,10 +76,10 @@ describe('buildGraphologyGraph — defensive guards', () => {
   });
 
   it('drops an edge whose target is not a node in the graph, without warning', () => {
-    const model = modelOf(
-      [node({ id: '[dbo].[table1]' })],
-      [{ source: '[dbo].[table1]', target: '[dbo].[missing]', type: 'body' }],
-    );
+    const model = modelOf({
+      nodes: [node({ id: '[dbo].[table1]' })],
+      edges: [{ source: '[dbo].[table1]', target: '[dbo].[missing]', type: 'body' }],
+    });
 
     const graph = buildGraphologyGraph(model, diagnostics);
 
@@ -91,16 +88,16 @@ describe('buildGraphologyGraph — defensive guards', () => {
   });
 
   it('adds a duplicate source→target edge only once, keeping the first edge attrs', () => {
-    const model = modelOf(
-      [
+    const model = modelOf({
+      nodes: [
         node({ id: '[dbo].[table1]' }),
         node({ id: '[dbo].[table2]', name: 'Table2', fullName: '[dbo].[Table2]' }),
       ],
-      [
+      edges: [
         { source: '[dbo].[table1]', target: '[dbo].[table2]', type: 'body' },
         { source: '[dbo].[table1]', target: '[dbo].[table2]', type: 'exec' },
       ],
-    );
+    });
 
     const graph = buildGraphologyGraph(model, diagnostics);
 

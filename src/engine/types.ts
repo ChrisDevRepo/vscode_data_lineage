@@ -573,6 +573,18 @@ export const DEFAULT_CONFIG = {
   renderLimit: 750,
 } satisfies ExtensionConfig;
 
+/** Fills a partial host config with `DEFAULT_CONFIG`, including its nested sections. */
+export function mergeConfig(raw: Partial<ExtensionConfig>): ExtensionConfig {
+  return {
+    ...DEFAULT_CONFIG,
+    ...raw,
+    layout: { ...DEFAULT_CONFIG.layout, ...raw.layout },
+    overview: { ...DEFAULT_CONFIG.overview, ...raw.overview },
+    trace: { ...DEFAULT_CONFIG.trace, ...raw.trace },
+    analysis: { ...DEFAULT_CONFIG.analysis, ...raw.analysis },
+  };
+}
+
 
 /** Supported top-level graph display modes for Object View and Schema View. */
 export type GraphMode = 'full' | 'overview';

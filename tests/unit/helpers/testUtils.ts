@@ -12,6 +12,7 @@ import Graph from 'graphology';
 import { loadRules } from '../../../src/engine/sqlBodyParser';
 import type { RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
 import { extractDacpac } from '../../../src/engine/dacpacExtractor';
+import { computeSchemas } from '../../../src/engine/shared/modelSchemas';
 import type { DatabaseModel } from '../../../src/engine/types';
 
 // ─── Directory resolution ────────────────────────────────────────────────────
@@ -72,6 +73,18 @@ export function makeGraph(
     }
   }
   return g;
+}
+
+/** Build a typed `DatabaseModel` from nodes + edges; schemas default to those of the nodes. */
+export function modelOf(
+  parts: Pick<DatabaseModel, 'nodes' | 'edges'> & Partial<DatabaseModel>,
+): DatabaseModel {
+  return {
+    schemas: computeSchemas(parts.nodes, parts.identifierCaseSensitive),
+    catalog: {},
+    neighborIndex: {},
+    ...parts,
+  };
 }
 
 // ─── Parser Helpers ─────────────────────────────────────────────────────────

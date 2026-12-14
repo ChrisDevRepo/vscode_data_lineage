@@ -23,7 +23,7 @@ import {
   analyzeRemoval,
 } from '../../../src/engine/graphGuards';
 import { findShortestPathOrdered } from '../../../src/engine/shared/lineageTrace';
-import { makeGraph } from '../helpers/testUtils';
+import { makeGraph, modelOf } from '../helpers/testUtils';
 import { buildModel } from '../../../src/engine/modelBuilder';
 
 const NONE: ReadonlySet<string> = new Set();
@@ -288,13 +288,12 @@ describe('traceNodeWithLevels — direction and cap semantics', () => {
 
 describe('buildGraphologyGraph — identity and malformed input', () => {
   const node = (id: string) => ({ id, name: id, schema: 'dbo', fullName: id, type: 'table' as const });
-  const model = (ids: string[], edges: [string, string][], caseSensitive = false): DatabaseModel => ({
+  const model = (ids: string[], edges: [string, string][], caseSensitive = false): DatabaseModel => modelOf({
     nodes: ids.map(node),
     edges: edges.map(([source, target]) => ({ source, target, type: 'body' as const })),
-    schemas: [],
-    parseStats: { parsedRefs: 0, resolvedEdges: 0, droppedRefs: [] },
+    parseStats: { parsedRefs: 0, resolvedEdges: 0, droppedRefs: [], spDetails: [] },
     ...(caseSensitive && { identifierCaseSensitive: true }),
-  } as unknown as DatabaseModel);
+  });
 
   it('keeps ids that differ only by case distinct under a case-sensitive model', () => {
     const graph = buildGraphologyGraph(model(['[dbo].[A]', '[dbo].[a]', '[dbo].[V]'], [['[dbo].[A]', '[dbo].[V]']], true));
@@ -313,7 +312,7 @@ describe('buildGraphologyGraph — identity and malformed input', () => {
   });
 
   it('keeps the first of two nodes with the same id', () => {
-    const graph = buildGraphologyGraph({ ...model(['A'], []), nodes: [{ ...node('A'), name: 'first' }, { ...node('A'), name: 'second' }] } as DatabaseModel);
+    const graph = buildGraphologyGraph({ ...model(['A'], []), nodes: [{ ...node('A'), name: 'first' }, { ...node('A'), name: 'second' }] });
     expect(graph.order).toBe(1);
     expect(graph.getNodeAttribute('A', 'name')).toBe('first');
   });

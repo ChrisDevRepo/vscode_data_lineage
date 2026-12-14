@@ -73,6 +73,7 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
   const uiDiagnostics = getUiDiagnostics(sess);
   const lines: string[] = [];
   const add = (s: string) => lines.push(s);
+  const block = (v: unknown) => JSON.stringify(v, null, 2).split('\n').map(l => `    ${l}`).join('\n');
 
   add(`Data Lineage Viz — Debug Info`);
   add(`Generated: ${new Date().toISOString()}`);
@@ -101,7 +102,7 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
     add(`  Schemas:      ${sess.model.schemas.length}`);
     add('');
     add('  Schemas:');
-    add(JSON.stringify(sess.model.schemas, null, 2).split('\n').map(l => `    ${l}`).join('\n'));
+    add(block(sess.model.schemas));
     add('');
 
     add('MODEL CONNECTIVITY (full model, filter-independent)');
@@ -120,19 +121,19 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
 
   if (sess.parseStats) {
     add('PARSE STATS');
-    add(JSON.stringify(sess.parseStats, null, 2).split('\n').map(l => `    ${l}`).join('\n'));
+    add(block(sess.parseStats));
     add('');
   }
 
   if (sess.uiState) {
     add('GUI STATE');
-    add(JSON.stringify(sess.uiState, null, 2).split('\n').map(l => `    ${l}`).join('\n'));
+    add(block(sess.uiState));
     add('');
   }
 
   add('RENDER STATE (current screen)');
   if (uiDiagnostics.renderState) {
-    add(JSON.stringify(uiDiagnostics.renderState, null, 2).split('\n').map(l => `    ${l}`).join('\n'));
+    add(block(uiDiagnostics.renderState));
   } else {
     add('    (no render-state reported — graph not rendered, or render-limit mode)');
   }
@@ -235,10 +236,8 @@ export function createSettingsHandlers(
     },
     'reload': () => ports.reload(),
     'open-external': async (msg) => {
-      if (msg.url) {
-        bridgeLogger.debug(`Opening external URL: ${msg.url}`);
-        await host.openExternal(msg.url);
-      }
+      bridgeLogger.debug(`Opening external URL: ${msg.url}`);
+      await host.openExternal(msg.url);
     },
     'open-settings': () => ports.openSettings(),
     /**
@@ -292,11 +291,10 @@ export function createSettingsHandlers(
       if (isFirstToast(ports.notifier, 'Webview error', userMessage)) ports.notifier.error(userMessage);
     },
     'show-warning': (msg) => {
-      const text = typeof msg.text === 'string' ? msg.text : '';
       notices.notifyWarningOnce(
         bridgeLogger,
         'Webview warning notification',
-        `Data Lineage: ${text}`,
+        `Data Lineage: ${msg.text}`,
         { messageType: 'show-warning' },
       );
     },

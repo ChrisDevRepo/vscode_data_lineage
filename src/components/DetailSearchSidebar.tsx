@@ -7,6 +7,7 @@ import {
 } from '../utils/modelSearch';
 import { errorMessage } from '../utils/errorMessage';
 import { escapeRegexLiteral } from '../utils/sql';
+import { partitionByVisibility } from '../utils/partitionByVisibility';
 import { highlightText } from './highlight';
 
 /**
@@ -155,6 +156,33 @@ function ResultRow({ result, term, onResultClick, dimmed = false, clustered = fa
   );
 }
 
+/** Type-labelled groups of result rows; `clustered` and `dimmed` pass through to each row. */
+function ResultGroups({ groups, term, onResultClick, dimmed = false, clustered = false }: {
+  groups: Map<string, SearchResult[]>;
+  term: string;
+  onResultClick: (nodeId: string, searchTerm: string) => void;
+  dimmed?: boolean;
+  clustered?: boolean;
+}) {
+  return (
+    <>
+      {[...groups.entries()].map(([label, items]) => (
+        <div key={label} className="mb-2">
+          <div
+            className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
+            style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)', opacity: dimmed ? 0.5 : undefined }}
+          >
+            {label} ({items.length})
+          </div>
+          {items.map(r => (
+            <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} dimmed={dimmed} clustered={clustered} />
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
 /**
  * Sidebar for full-text search across object definitions and column metadata: stored procedure /
  * view body scripts and column names. With `visibleNodeIds`, results outside the active filter
@@ -220,18 +248,12 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
     return mergeBodyAndColumnHits(bodyResults, columnResults);
   }, [term, allNodes, searchSqlBodies, currentResult, columnResults]);
 
-  const { visible, clustered, outOfScope } = useMemo(() => {
-    if (!visibleNodeIds) return { visible: results, clustered: [] as SearchResult[], outOfScope: [] as SearchResult[] };
-    const visible: SearchResult[] = [];
-    const clustered: SearchResult[] = [];
-    const outOfScope: SearchResult[] = [];
-    for (const r of results) {
-      if (!visibleNodeIds.has(r.node.id)) outOfScope.push(r);
-      else if (collapsedSchemaNodeIds?.has(r.node.id)) clustered.push(r);
-      else visible.push(r);
-    }
-    return { visible, clustered, outOfScope };
-  }, [results, visibleNodeIds, collapsedSchemaNodeIds]);
+  const { visible, clustered, other: outOfScope } = useMemo(
+    () => visibleNodeIds
+      ? partitionByVisibility(results, r => r.node.id, visibleNodeIds, collapsedSchemaNodeIds)
+      : { visible: results, clustered: [] as SearchResult[], other: [] as SearchResult[] },
+    [results, visibleNodeIds, collapsedSchemaNodeIds],
+  );
 
   const groupedVisible  = useMemo(() => groupByType(visible),    [visible]);
   const groupedClustered = useMemo(() => groupByType(clustered), [clustered]);
@@ -272,19 +294,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
                     Visible
                   </div>
                 )}
-                {[...groupedVisible.entries()].map(([label, items]) => (
-                  <div key={label} className="mb-2">
-                    <div
-                      className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
-                      style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)' }}
-                    >
-                      {label} ({items.length})
-                    </div>
-                    {items.map(r => (
-                      <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} />
-                    ))}
-                  </div>
-                ))}
+                <ResultGroups groups={groupedVisible} term={term} onResultClick={onResultClick} />
 
                 {clustered.length > 0 && (
                   <>
@@ -294,19 +304,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
                     >
                       In Schema Cluster {'⊞'}
                     </div>
-                    {[...groupedClustered.entries()].map(([label, items]) => (
-                      <div key={label} className="mb-2">
-                        <div
-                          className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
-                          style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)' }}
-                        >
-                          {label} ({items.length})
-                        </div>
-                        {items.map(r => (
-                          <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} clustered />
-                        ))}
-                      </div>
-                    ))}
+                    <ResultGroups groups={groupedClustered} term={term} onResultClick={onResultClick} clustered />
                   </>
                 )}
 
@@ -318,19 +316,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
                     >
                       Not in Current Filter {'⊘'}
                     </div>
-                    {[...groupedOutScope.entries()].map(([label, items]) => (
-                      <div key={label} className="mb-2">
-                        <div
-                          className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
-                          style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)', opacity: 0.5 }}
-                        >
-                          {label} ({items.length})
-                        </div>
-                        {items.map(r => (
-                          <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} dimmed />
-                        ))}
-                      </div>
-                    ))}
+                    <ResultGroups groups={groupedOutScope} term={term} onResultClick={onResultClick} dimmed />
                   </>
                 )}
               </div>

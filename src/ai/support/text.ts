@@ -4,7 +4,7 @@
  * emitting.
  */
 
-import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
+import { isRecord } from '../../utils/isRecord';
 import { redactSecrets } from '../../utils/redact';
 import { safeIdentifier } from './logIdentifier';
 
@@ -49,6 +49,18 @@ export function escapePromptText(value: string): string {
  */
 export function escapeMarkdownText(value: string): string {
   return escapePromptText(value).replace(/[\\`*_#[\]$]/g, '\\$&');
+}
+
+/**
+ * Wraps a raw value as an inline code span. Code spans render literally, so the value is not
+ * Markdown-escaped; a fence one backtick longer than its longest backtick run keeps an inner
+ * backtick from closing the span. `escapePipe` keeps the span inside one Markdown table cell.
+ */
+export function codeSpan(value: string, { escapePipe = false }: { escapePipe?: boolean } = {}): string {
+  const longestRun = Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length));
+  const fence = '`'.repeat(longestRun + 1);
+  const pad = longestRun > 0 ? ' ' : '';
+  return `${fence}${pad}${escapePipe ? value.replace(/\|/g, '\\|') : value}${pad}${fence}`;
 }
 
 /** Truncates `text` to `max` characters (default 60, inclusive) with a trailing `…`. */
@@ -112,7 +124,7 @@ export function sanitizeProviderErrorDiagnostic(error: unknown, phase: string): 
   const seen = new Set<unknown>();
   const visit = (value: unknown, depth: number): ProviderErrorCauseDiagnostic => {
     seen.add(value);
-    const record = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+    const record = isRecord(value) ? value : undefined;
     const rawName = value instanceof Error ? value.name : typeof record?.name === 'string' ? record.name : 'Error';
     const rawMessage = value instanceof Error ? value.message : typeof record?.message === 'string' ? record.message : String(value);
     const stringCode = typeof record?.code === 'string' && record.code.trim() !== '' ? record.code : undefined;
@@ -298,16 +310,6 @@ export function describeTurnStop(stop: TurnStop, modelName: string, diagnosticsL
 
 function safeDiagnosticToken(value: string, fallback: string): string {
   return safeIdentifier(sanitizeProviderError(value), { replacement: '', maxLength: 100, fallback });
-}
-
-/**
- * Strips overlay-only `#focus-node:` anchors from a cached AI-preview description before it is
- * replayed into a chat transcript, which has no target for them and would render dead links. Every
- * `[label](#focus-node:...)` becomes plain `label`. The `<small>Objects:` line stays, so chat shows
- * the same smaller line as the panel and the markdown export.
- */
-export function sanitizeDescriptionForChat(description: string): string {
-  return stripFocusNodeLinks(description);
 }
 
 /**

@@ -10,8 +10,9 @@ import { foundrySignIn } from './foundrySignIn';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './aiModelCommands';
 import { postToWebview } from './bridgeHost';
 import type { ChatToExtensionMsg } from '../engine/shared/chatContract';
+import { errorMessage } from '../utils/errorMessage';
 import { Logger, OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from '../utils/log';
-import { notifyErrorOnce, notifyWarning, notifyWarningOnce, vscodeNotifier } from './notices';
+import { notifyErrorOnce, notifyWarning, notifyWarningOnce, vscodeNotifier, warnBuiltInFallback } from './notices';
 import { clearOnceToasts } from '../utils/notifications';
 import { migrateProjectStore, type ProjectStoreDropReport } from '../engine/projectStore';
 import { type AiOutputTemplateSet, AI_TEMPLATE_SCHEMA_VERSION } from '../ai/session/types';
@@ -191,7 +192,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     }
   } catch (err) {
     lineageRuntime = undefined;
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = errorMessage(err);
     notifyWarning(
       logger,
       'Initialise AI surface',
@@ -223,7 +224,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
 
   const templateSet = await loadAiOutputTemplates(outputChannel, context.extensionUri).catch(err => {
     logger.warn('AI output templates failed to load — using empty defaults');
-    logger.debug(`AI output templates failed to load — ${err instanceof Error ? err.message : String(err)}`);
+    logger.debug(`AI output templates failed to load — ${errorMessage(err)}`);
     return EMPTY_TEMPLATE_SET;
   });
   getSession().templateSet = templateSet;
@@ -276,7 +277,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       if (e.affectsConfiguration('dataLineageViz.ai.outputTemplateFile')) {
         const t = await loadAiOutputTemplates(outputChannel, context.extensionUri).catch(err => {
           configLogger.warn('AI output templates failed to load — using empty defaults');
-          configLogger.debug(`AI output templates failed to load — ${err instanceof Error ? err.message : String(err)}`);
+          configLogger.debug(`AI output templates failed to load — ${errorMessage(err)}`);
           return EMPTY_TEMPLATE_SET;
         });
         getSession().templateSet = t;
@@ -390,11 +391,13 @@ async function loadAiOutputTemplates(
 
   const resolved = resolveWorkspacePath(customPath);
   if (!resolved) {
-    notifyWarningOnce(
+    warnBuiltInFallback(
       logger,
       'Load custom AI output templates',
       `Data Lineage: Failed to load custom AI output templates from "${customPath}" — using built-in defaults.`,
-      { reason: 'cannot resolve path', path: customPath, setting: 'ai.outputTemplateFile', fallback: 'built-in defaults' },
+      'ai.outputTemplateFile',
+      customPath,
+      'cannot resolve path',
     );
     return builtIn;
   }
@@ -425,11 +428,13 @@ async function loadAiOutputTemplates(
     logger.info(`Applied AI templates: ${loaded} loaded from built-in, ${overlaid.length} overlaid from custom (${overlaid.join(', ') || 'none'})`);
     return custom.value;
   } catch (err) {
-    notifyWarningOnce(
+    warnBuiltInFallback(
       logger,
       'Load custom AI output templates',
       `Data Lineage: Failed to load custom AI output templates from "${customPath}" — using built-in defaults.`,
-      { reason: err instanceof Error ? err.message : String(err), path: resolved, setting: 'ai.outputTemplateFile', fallback: 'built-in defaults' },
+      'ai.outputTemplateFile',
+      resolved,
+      errorMessage(err),
     );
   }
 
@@ -473,7 +478,7 @@ async function loadParseRules(
       try {
         const data = await vscode.workspace.fs.readFile(vscode.Uri.file(resolved));
         const parsed = parseParseRulesYaml(new TextDecoder().decode(data));
-        if (parsed?.rules && Array.isArray(parsed.rules)) {
+        if (parsed.rules) {
           config = parsed;
           source = 'custom';
           await persistAbsolutePath('parseRulesFile', customPath, resolved);
@@ -490,7 +495,7 @@ async function loadParseRules(
           logger,
           'Load custom parse rules',
           `Failed to load custom parse rules from "${resolved}" — using built-in defaults. Check Output channel for details.`,
-          { reason: err instanceof Error ? err.message : String(err), path: resolved, setting: 'parseRulesFile', fallback: 'built-in defaults' },
+          { reason: errorMessage(err), path: resolved, setting: 'parseRulesFile', fallback: 'built-in defaults' },
         );
       }
     } else {

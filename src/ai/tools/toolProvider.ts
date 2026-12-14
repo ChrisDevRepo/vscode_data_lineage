@@ -29,7 +29,6 @@ import {
   CreateGraphPreviewInputSchema,
 } from '../tools/toolSchemas';
 import type { DatabaseModel, ExtensionConfig } from '../../engine/types';
-import { type SerializedFilterState } from '../../engine/projectStore';
 import { countShownNodes } from '../../engine/shared/modelFilters';
 import { getAllowedLmToolNames, activeModeOf, type LmStage } from '../tools/toolPolicy';
 import type { z } from 'zod';
@@ -189,10 +188,6 @@ class ToolHandler implements ToolServices {
       this.logger.debug(`${toolName} → ${chars} chars: ${preview}`);
     }
     return result;
-  }
-
-  public buildActiveFilter(sess: AiSession): SerializedFilterState | null {
-    return sess.filter;
   }
 
   /** Derives the {@link LmStage} from the session's current phase + engine state. */

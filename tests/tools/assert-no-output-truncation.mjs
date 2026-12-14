@@ -20,7 +20,7 @@ const LOG_CALL = /\.(?:debug|info|warn|error|trace|log)\(|\b(?:log|debugLog|debu
  * substring that must appear in the offending line, and the reason. Never widened without a
  * register row.
  */
-export const ALLOWLIST = [
+const ALLOWLIST = [
   { file: 'src/ai/prompting/scopeSummaryRenderer.ts', symbol: 'CARD_OBJECT_TYPE_LIMIT', reason: 'card-summary-view: visible "…" line, full list in the full view' },
   { file: 'src/ai/agent/graph.ts', symbol: "const display = truncAtWordBoundary(committedFinding.value.summary.replace(/\\s+/g, ' ').trim(), 135);", reason: 'chat-preview-display-exception: display only, complete summary stays in memory and model context' },
   { file: 'src/ai/support/text.ts', symbol: 'PROVIDER_ERROR_MAX', reason: 'provider error shown with visible "…", full text in the log' },
@@ -119,7 +119,7 @@ export function findSites(file, text) {
 }
 
 /** Scans the whole source tree. */
-export function scanTree() {
+function scanTree() {
   return listSourceFiles(SRC_ROOT).flatMap((f) => findSites(f, readFileSync(f, 'utf8')));
 }
 

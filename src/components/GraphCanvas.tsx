@@ -30,7 +30,7 @@ import { useHost } from '../contexts/HostContext';
 import { CustomNode } from './CustomNode';
 import { Spinner } from './ui/Spinner';
 import { SchemaNode } from './SchemaNode';
-import type { AiBadge, AiHighlight, ColumnTraceNodeData, CustomNodeData, SchemaNodeData, GraphMode, TraceAffordanceSnapshot, TraceAffordanceSideSnapshot, TraceNeighborOption, TraceNodeControls, TraceSideControls } from '../engine/types';
+import type { AiBadge, AiHighlight, LineageNode, ColumnTraceNodeData, CustomNodeData, SchemaNodeData, GraphMode, TraceAffordanceSnapshot, TraceAffordanceSideSnapshot, TraceNeighborOption, TraceNodeControls, TraceSideControls } from '../engine/types';
 import { ColumnTraceEdge, type ColumnTraceEdgeData } from './ColumnTraceEdge';
 import { Legend } from './Legend';
 import { parseSectionBadge } from './AiNodeAnnotations';
@@ -335,6 +335,32 @@ export function applyPendingViewport(
 /** Arrow-head width and height, in px, of a column-view edge. */
 const COLUMN_EDGE_MARKER_SIZE = 14;
 
+const NO_NODES: LineageNode[] = [];
+
+/** Column-view edge shell shared by object-level and column-level edges. */
+function columnTraceFlowEdge(
+  edge: { id: string; source: string; target: string; sourceHandle?: string; targetHandle?: string },
+  lit: boolean,
+  focused: boolean,
+  data: Pick<ColumnTraceEdgeData, 'state' | 'sourceColumn' | 'targetColumn' | 'transforms' | 'note' | 'objectLevel' | 'columns'>,
+) {
+  return {
+    id: edge.id,
+    type: 'columnTraceEdge',
+    source: edge.source,
+    target: edge.target,
+    sourceHandle: edge.sourceHandle,
+    targetHandle: edge.targetHandle,
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: COLUMN_EDGE_MARKER_SIZE,
+      height: COLUMN_EDGE_MARKER_SIZE,
+      color: lit ? 'var(--ln-focus-border)' : 'var(--ln-edge-color)',
+    },
+    data: { ...data, lit, focused } satisfies ColumnTraceEdgeData,
+  };
+}
+
 
 /** Max time (ms) to wait for a pending zoom target to appear in flowNodes before warning. */
 const PENDING_ZOOM_TIMEOUT_MS = 5000;
@@ -498,7 +524,7 @@ interface GraphCanvasProps {
   flowEdges: FlowEdge[];
   trace: TraceState;
   filter: FilterState;
-  metrics: { totalNodes: number; totalEdges: number; rootNodes: number; leafNodes: number } | null;
+  filteredNodeCount: number | null;
   highlightedNodeId?: string | null;
   /** The underlying graphology instance for structural analysis. */
   graph?: Graph | null;
@@ -699,7 +725,7 @@ export function GraphCanvas({
   flowEdges,
   trace,
   filter,
-  metrics,
+  filteredNodeCount,
   highlightedNodeId,
   graph,
   config,
@@ -1742,55 +1768,23 @@ export function GraphCanvas({
         const lit = hoveredColumnPath
           ? !!edge.columns?.some(column => hoveredColumnPath.has(columnRowKey(edge.source, column, model?.identifierCaseSensitive)))
           : litBySelection(edge);
-        return {
-          id: edge.id,
-          type: 'columnTraceEdge',
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: edge.sourceHandle,
-          targetHandle: edge.targetHandle,
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            width: COLUMN_EDGE_MARKER_SIZE,
-            height: COLUMN_EDGE_MARKER_SIZE,
-            color: lit ? 'var(--ln-focus-border)' : 'var(--ln-edge-color)',
-          },
-          data: {
-            state: 'unknown',
-            lit,
-            focused: lit && (!!hoveredColumnPath || !!highlightedNodeId),
-            sourceColumn: '',
-            targetColumn: '',
-            objectLevel: true,
-            ...(edge.columns ? { columns: edge.columns, transforms: edge.transforms, ...(edge.note ? { note: edge.note } : {}) } : {}),
-          } satisfies ColumnTraceEdgeData,
-        };
+        return columnTraceFlowEdge(edge, lit, lit && (!!hoveredColumnPath || !!highlightedNodeId), {
+          state: 'unknown',
+          sourceColumn: '',
+          targetColumn: '',
+          objectLevel: true,
+          ...(edge.columns ? { columns: edge.columns, transforms: edge.transforms, ...(edge.note ? { note: edge.note } : {}) } : {}),
+        });
       });
       return [...objectEdges, ...columnTraceView.edges.map(edge => {
         const lit = hoveredColumnPath ? litByHover(edge) : litBySelection(edge);
-        return {
-          id: edge.id,
-          type: 'columnTraceEdge',
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: edge.sourceHandle,
-          targetHandle: edge.targetHandle,
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            width: COLUMN_EDGE_MARKER_SIZE,
-            height: COLUMN_EDGE_MARKER_SIZE,
-            color: lit ? 'var(--ln-focus-border)' : 'var(--ln-edge-color)',
-          },
-          data: {
-            state: edge.state,
-            lit,
-            focused: lit && (!!hoveredColumnPath || !!highlightedNodeId),
-            sourceColumn: edge.sourceColumn,
-            targetColumn: edge.targetColumn,
-            ...(edge.transforms?.length ? { transforms: edge.transforms } : {}),
-            ...(edge.note ? { note: edge.note } : {}),
-          } satisfies ColumnTraceEdgeData,
-        };
+        return columnTraceFlowEdge(edge, lit, lit && (!!hoveredColumnPath || !!highlightedNodeId), {
+          state: edge.state,
+          sourceColumn: edge.sourceColumn,
+          targetColumn: edge.targetColumn,
+          ...(edge.transforms?.length ? { transforms: edge.transforms } : {}),
+          ...(edge.note ? { note: edge.note } : {}),
+        });
       })];
     }
     if (!highlightedNodeId && !isFocusPaths) return localEdges;
@@ -1802,23 +1796,6 @@ export function GraphCanvas({
     return decorateFlowEdges(localEdges, highlightedNodeId, litAnimated, edgeDecorationCache.current, routeEdgeIds);
   }, [localEdges, highlightedNodeId, activeRoute, isFocusPaths, trace.tracedEdgeIds, config.layout.edgeAnimation, config.layout.highlightAnimation, trace.mode, columnViewActive, columnTraceView, hoveredColumnPath, model?.identifierCaseSensitive]);
   displayedGraphRef.current = { nodes: displayNodes, edges: displayEdges, sourceNodes: syncedGraph.nodes, sourceEdges: syncedGraph.edges };
-
-  const allNodes = useMemo(
-    () => (model?.nodes ?? []).map(n => ({ id: n.id, name: n.name, schema: n.schema, type: n.type })),
-    [model],
-  );
-
-  const detailSearchNodes = useMemo(
-    () => (model?.nodes ?? []).map(n => ({
-      id: n.id,
-      name: n.name,
-      schema: n.schema,
-      type: n.type,
-      bodyScript: n.bodyScript,
-      columns: n.columns,
-    })),
-    [model],
-  );
 
   const listedTrace = navigatorTrace ?? trace;
   const traceTree = useMemo(() => buildTraceTree(
@@ -1890,11 +1867,6 @@ export function GraphCanvas({
   const legendSchemas = useMemo(
     () => deriveLegendSchemas(localNodes, graphMode, trace.mode, renderedSchemas),
     [graphMode, trace.mode, localNodes, renderedSchemas],
-  );
-
-  const legendColorMap = useMemo(
-    () => deriveLegendColorMap(localNodes, model?.identifierCaseSensitive),
-    [localNodes, model?.identifierCaseSensitive],
   );
 
   /**
@@ -1988,9 +1960,9 @@ export function GraphCanvas({
         onRemoveExclusionPattern={onRemoveExclusionPattern}
         onExecuteSearch={handleExecuteSearch}
         onStartTrace={onStartTraceImmediate}
-        allNodes={allNodes}
+        allNodes={model?.nodes ?? NO_NODES}
         visibleNodeIds={visibleNodeIds}
-        metrics={metrics}
+        filteredNodeCount={filteredNodeCount}
         renderedNodeCount={flowNodes.length}
         overviewThreshold={effectiveOverviewThreshold(config)}
         renderLimit={config.renderLimit}
@@ -2007,7 +1979,6 @@ export function GraphCanvas({
         isModeLocked={isModeLocked}
         canStartNewScopedMode={canStartNewScopedMode}
         canSwitchGraphMode={canSwitchGraphMode}
-        isOverview={graphMode === 'overview'}
         graphMode={graphMode}
         onGraphModeChange={onGraphModeChange}
         schemaViewSoftDisabled={schemaViewSoftDisabled}
@@ -2085,7 +2056,7 @@ export function GraphCanvas({
       {(trace.mode === 'pathfinding' || (trace.mode === 'path-applied' && !isFocusPaths)) && trace.selectedNodeId && onApplyPath && (
         <PathFinderBar
           sourceNodeName={selectedNodeLabel ?? trace.selectedNodeId}
-          allNodes={allNodes}
+          allNodes={model?.nodes ?? NO_NODES}
           pathResult={trace.mode === 'path-applied' ? {
             found: true,
             nodeCount: trace.tracedNodeIds.size,
@@ -2237,7 +2208,7 @@ export function GraphCanvas({
                     ) : isDetailSearchOpen && onToggleDetailSearch ? (
                         <DetailSearchSidebar
                           onClose={onToggleDetailSearch}
-                          allNodes={detailSearchNodes}
+                          allNodes={model?.nodes ?? NO_NODES}
                           searchSqlBodies={searchSqlBodies}
                           visibleNodeIds={visibleNodeIds}
                           collapsedSchemaNodeIds={collapsedSchemaNodeIds}
@@ -2282,7 +2253,7 @@ export function GraphCanvas({
 
         <Legend
           schemas={legendSchemas}
-          schemaColorMap={legendColorMap}
+          schemaColorMap={graphSchemaColors}
           identifierCaseSensitive={model?.identifierCaseSensitive}
           isExpandedSchemaViewActive={!!isExpandedSchemaViewActive}
           expandedSchemas={expandedSchemas}

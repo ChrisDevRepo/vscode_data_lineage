@@ -8,7 +8,6 @@ import type Graph from 'graphology';
 import type { AiSession } from '../../session/session';
 import type { Logger } from '../../../utils/log';
 import type { DatabaseModel, LineageNode } from '../../../engine/types';
-import type { SerializedFilterState } from '../../../engine/projectStore';
 import type { StoredRunReader } from '../../session/runStore';
 import type { ModelPort } from '../../model/modelPort';
 import type { TurnTokenBudget } from '../../support/tokenBudget';
@@ -49,8 +48,6 @@ export interface ToolServices {
   requireGraph(): Graph;
   /** Logs the tool call to the hop log and channel, then returns the result (standard path). */
   logAndReturn(toolName: ToolName, data: object, input?: unknown): ToolResult;
-  /** Materializes the session's partial filter into a fully-defaulted one for the engine. */
-  buildActiveFilter(sess: AiSession): SerializedFilterState | null;
 }
 
 /**

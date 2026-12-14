@@ -3,10 +3,20 @@
 import * as vscode from 'vscode';
 import type { Logger } from '../utils/log';
 import { DATABASE_CONFIG_SECTION } from '../engine/db/dbSession';
-import { BuiltInConnectionSchema, type BuiltInConnection } from '../engine/db/connectionSettings';
+import { BuiltInConnectionSchema, describeConnection, type BuiltInConnection } from '../engine/db/connectionSettings';
 import { rawId, rewriteRawList } from './rawSettingList';
 
 const CONNECTIONS_SETTING = 'connections';
+
+/** The quick-pick row of a saved connection. */
+export function connectionPickItem(connection: BuiltInConnection) {
+  return {
+    label: connection.name,
+    description: describeConnection(connection),
+    detail: connection.authenticationType === 'entraId' ? 'Microsoft Entra ID' : `SQL Login (${connection.user ?? 'no user'})`,
+    connection,
+  };
+}
 
 /**
  * Reads the saved built-in connections, tolerantly: an entry that fails validation is skipped with

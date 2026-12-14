@@ -32,15 +32,15 @@ import { useDacpacLoader } from '../hooks/useDacpacLoader';
 import { HostContext, useHost } from '../contexts/HostContext';
 import type { HostTransport } from '../ports';
 import type { ColumnTraceNodeData, DatabaseModel, ObjectType, FilterState, ExtensionConfig, AnalysisMode, AnalysisType, GraphMode } from '../engine/types';
-import { DEFAULT_CONFIG } from '../engine/types';
+import { DEFAULT_CONFIG, mergeConfig } from '../engine/types';
 import { runAnalysis } from '../engine/graphAnalysis';
 import { scopeModelForVisualize } from '../engine/modelFilters';
 import { useWebviewDiagnostics } from '../hooks/useWebviewDiagnostics';
 import { reconcileAiView, reconcileSavedView, migrateSavedView, annotatedNodeIdsFromAiMetadata } from './aiViewReconcile';
 import { BRIDGE_PROTOCOL_VERSION, ExtensionToWebviewMsgSchema, parseRejectionLogs, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { escapeRegexLiteral } from '../utils/sql';
-import type { Project, FilterProfile, DacpacConnection, AIViewMetadata } from '../engine/projectStore';
-import { createProject, addFilterProfile, deleteFilterProfile, serializeFilter, deserializeFilter } from '../engine/projectStore';
+import type { Project, FilterProfile, SerializedFilterState, DacpacConnection, AIViewMetadata } from '../engine/projectStore';
+import { createProject, addFilterProfileTo, deleteFilterProfileFrom, serializeFilter, deserializeFilter } from '../engine/projectStore';
 import { ShortcutRoot, useAppShortcut } from '../hooks/useKeyboardShortcut';
 
 /**
@@ -133,6 +133,10 @@ const getResetFilter = (schemas: ReadonlyArray<{ name: string }>): FilterState =
   externalRefTypes: new Set<'file' | 'db'>(['file', 'db']),
   exclusionPatterns: [],
 });
+
+function newProfile(name: string, filter: SerializedFilterState, extra?: Pick<FilterProfile, 'source' | 'aiMetadata'>): FilterProfile {
+  return { id: crypto.randomUUID(), name, createdAt: new Date().toISOString(), filter, ...extra };
+}
 
 /** Reconciles a saved view against the loaded model and warns about the references it drops. */
 function reconcileWithWarning(profile: FilterProfile, model: DatabaseModel | null, host: HostTransport): FilterProfile {
@@ -238,7 +242,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
   const [graphMode, setGraphMode] = useState<GraphMode>('full');
   const [schemaViewSoftDisabled, setSchemaViewSoftDisabled] = useState(false);
 
-  const { flowNodes, flowEdges, graph, metrics, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild } = useGraphology();
+  const { flowNodes, flowEdges, graph, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild } = useGraphology();
   const isBaseRenderLimited = renderLimitHit > 0 || filteredCount > config.renderLimit;
   const { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount: traceFilteredOutCount, addTraceNeighbor, pruneTraceNode, pruneTraceLevel, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths, focusTargetIds, navigatorTrace, resetTraceToStart, addTraceNeighbors, growableTraceNodeIds, traceScopeGraph, fullGraph } =
     useInteractiveTrace(graph, flowNodes, flowEdges, config, model, isBaseRenderLimited);
@@ -1059,37 +1063,38 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
     if (model) rebuild(model, next, config);
   }, [filter, model, config, rebuild]);
 
-  /** Returns the next schema filter, or the same `prev` when the maxNodes guard refuses. */
-  const commitSchemaSelection = useCallback((prev: FilterState, nextSchemas: Set<string>): FilterState => {
-    if (model && !guardSchemaSelection(model, nextSchemas)) return prev;
-    return { ...prev, schemas: nextSchemas, focusSchemas: new Set<string>() };
+  /** Applies a schema selection and rebuilds, unless the maxNodes guard refuses it. */
+  const commitSchemaSelection = useCallback((nextSchemas: Set<string>) => {
+    const prev = filterRef.current;
+    if (model && !guardSchemaSelection(model, nextSchemas)) return;
+    const next = { ...prev, schemas: nextSchemas, focusSchemas: new Set<string>() };
+    setFilter(next);
+    if (modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
   }, [model, guardSchemaSelection]);
 
   const handleToggleSchema = useCallback((schema: string) => {
-    const prev = filterRef.current;
-    const schemas = new Set(prev.schemas);
+    const schemas = new Set(filterRef.current.schemas);
     if (schemas.has(schema)) schemas.delete(schema);
     else schemas.add(schema);
-    const next = commitSchemaSelection(prev, schemas);
-    if (next !== prev) setFilter(next);
-    if (next !== prev && modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
+    commitSchemaSelection(schemas);
   }, [commitSchemaSelection]);
 
   const handleSelectAllSchemas = useCallback((schemas: string[]) => {
-    const prev = filterRef.current;
-    const next = commitSchemaSelection(prev, new Set([...prev.schemas, ...schemas]));
-    if (next !== prev) setFilter(next);
-    if (next !== prev && modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
+    commitSchemaSelection(new Set([...filterRef.current.schemas, ...schemas]));
   }, [commitSchemaSelection]);
 
   const handleSelectNoneSchemas = useCallback((schemas: string[]) => {
-    const prev = filterRef.current;
-    const nextSchemas = new Set(prev.schemas);
+    const nextSchemas = new Set(filterRef.current.schemas);
     for (const s of schemas) nextSchemas.delete(s);
-    const next = commitSchemaSelection(prev, nextSchemas);
-    if (next !== prev) setFilter(next);
-    if (next !== prev && modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
+    commitSchemaSelection(nextSchemas);
   }, [commitSchemaSelection]);
+
+  const startAnalysis = useCallback((analysisGraph: NonNullable<typeof graph>, type: AnalysisType) => {
+    const result = runAnalysis(analysisGraph, type, config.analysis, config.maxNodes);
+    const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
+    webLog('Filter', 'debug', `Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes`);
+    setAnalysisMode({ type, result, activeGroupId: null });
+  }, [config.analysis, config.maxNodes, webLog]);
 
   const openAnalysis = useCallback((type: AnalysisType) => {
     endTrace();
@@ -1107,24 +1112,16 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
       return;
     }
 
-    if (graph) {
-      const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
-      const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      webLog('Filter', 'debug', `Analysis run: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes`);
-      setAnalysisMode({ type, result, activeGroupId: null });
-    }
-  }, [host, endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot, webLog]);
+    if (graph) startAnalysis(graph, type);
+  }, [host, endTrace, model, graph, graphMode, config, buildFromModel, captureViewSnapshot, startAnalysis]);
 
   useEffect(() => {
     if (pendingAnalysisRef.current && graph) {
       const type = pendingAnalysisRef.current;
       pendingAnalysisRef.current = null;
-      const result = runAnalysis(graph, type, config.analysis, config.maxNodes);
-      const totalNodes = result.groups.reduce((sum, g) => sum + g.nodeIds.length, 0);
-      webLog('Filter', 'debug', `Analysis pending applied: type="${type}" → ${result.groups.length} groups, ${totalNodes} total nodes`);
-      setAnalysisMode({ type, result, activeGroupId: null });
+      startAnalysis(graph, type);
     }
-  }, [host, graph, config.analysis, config.maxNodes, webLog]);
+  }, [graph, startAnalysis]);
 
   useAppShortcut('excludeHighlightedNode', () => {
     if (!modeCapabilities.canExcludeHighlightedNode) return;
@@ -1172,9 +1169,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
       });
     }
 
-    const originId = analysisMode.type === 'hubs' ? group.nodeIds[0]
-      : analysisMode.type === 'longest-path' ? group.nodeIds[0]
-      : undefined;
+    const originId = analysisMode.type === 'hubs' || analysisMode.type === 'longest-path' ? group.nodeIds[0] : undefined;
 
     applyAnalysisSubset(nodeIdSet, edgeIds, originId, analysisMode.type);
   }, [host, analysisMode, graph, flowNodes.length, applyAnalysisSubset, webLog]);
@@ -1290,46 +1285,33 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
       if (msg.type === 'detail-closed') {
         setIsDetailOpen(false);
       } else if (msg.type === 'projects-list' && !embedded) {
-        const updatedProjects: Project[] = msg.projects ?? [];
-        setProjects(updatedProjects);
-        setLastOpenedId(msg.lastOpenedId ?? null);
+        setProjects(msg.projects);
+        setLastOpenedId(msg.lastOpenedId);
         if (msg.lastWizardView) setLastWizardView(msg.lastWizardView);
         setLoadingProjectId(null);
       } else if (msg.type === 'rebuild-config') {
         clearRebuildTimeout();
-        if (!msg.config) {
+        const merged = mergeConfig(msg.config);
+        setConfig(merged);
+        prevConfigRef.current = merged;
+
+        if (pendingRefreshReset.current && modelRef.current) {
           pendingRefreshReset.current = false;
+          refreshView(modelRef.current, merged);
+        } else if (modelRef.current && rebuildRef.current) {
+          reconcileExpandedSchemaView(modelRef.current);
+          rebuildRef.current(modelRef.current, filterRef.current, merged, false, graphModeRef.current);
+        }
+
+        const elapsed = Date.now() - rebuildStartRef.current;
+        const MIN_REBUILD_SPINNER_MS = 2000;
+        if (elapsed >= MIN_REBUILD_SPINNER_MS) {
           setIsRebuilding(false);
         } else {
-          const merged: ExtensionConfig = {
-            ...DEFAULT_CONFIG,
-            ...msg.config,
-            layout: { ...DEFAULT_CONFIG.layout, ...msg.config.layout },
-            overview: { ...DEFAULT_CONFIG.overview, ...msg.config.overview },
-            trace: { ...DEFAULT_CONFIG.trace, ...msg.config.trace },
-            analysis: { ...DEFAULT_CONFIG.analysis, ...msg.config.analysis },
-          };
-          setConfig(merged);
-          prevConfigRef.current = merged;
-
-          if (pendingRefreshReset.current && modelRef.current) {
-            pendingRefreshReset.current = false;
-            refreshView(modelRef.current, merged);
-          } else if (modelRef.current && rebuildRef.current) {
-            reconcileExpandedSchemaView(modelRef.current);
-            rebuildRef.current(modelRef.current, filterRef.current, merged, false, graphModeRef.current);
-          }
-
-          const elapsed = Date.now() - rebuildStartRef.current;
-          const MIN_REBUILD_SPINNER_MS = 2000;
-          if (elapsed >= MIN_REBUILD_SPINNER_MS) {
+          rebuildTimeoutRef.current = setTimeout(() => {
+            rebuildTimeoutRef.current = null;
             setIsRebuilding(false);
-          } else {
-            rebuildTimeoutRef.current = setTimeout(() => {
-              rebuildTimeoutRef.current = null;
-              setIsRebuilding(false);
-            }, MIN_REBUILD_SPINNER_MS - elapsed);
-          }
+          }, MIN_REBUILD_SPINNER_MS - elapsed);
         }
       } else if (msg.type === 'reload-source') {
         reloadSourceRef.current();
@@ -1451,13 +1433,13 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
     const migrated = filterProfiles.flatMap(profile => migrateSavedView(profile, model) ?? []);
     if (!migrated.length) return;
     if (!embedded) setProjects(prev => migrated.reduce(
-      (store, profile) => addFilterProfile(store, activeProjectId, profile),
-      { schemaVersion: 1 as const, projects: prev, lastOpenedId },
-    ).projects);
+      (projects, profile) => addFilterProfileTo(projects, activeProjectId, profile),
+      prev,
+    ));
     for (const profile of migrated) {
       host.post({ type: 'save-view', projectId: activeProjectId, profile });
     }
-  }, [embedded, model, activeProjectId, filterProfiles, lastOpenedId, host]);
+  }, [embedded, model, activeProjectId, filterProfiles, host]);
 
   const isFilterDirty = useMemo(() => {
     if (!model) return false;
@@ -1489,10 +1471,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
         : undefined,
     };
 
-    if (!embedded) setProjects(prev => {
-      const store = { schemaVersion: 1 as const, projects: prev, lastOpenedId };
-      return addFilterProfile(store, activeProjectId, stamped).projects;
-    });
+    if (!embedded) setProjects(prev => addFilterProfileTo(prev, activeProjectId, stamped));
 
     host.post({ type: 'save-view', projectId: activeProjectId, profile: stamped });
 
@@ -1501,20 +1480,14 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
       setActiveAdvancedProfile(stamped);
     }
     setActiveView(prev => (options?.activateProfile || prev?.id === stamped.id ? stamped : prev));
-  }, [embedded, activeProjectId, lastOpenedId, host, graphMode, showExpandedSchemaClusters, expandedSchemaView]);
+  }, [embedded, activeProjectId, host, graphMode, showExpandedSchemaClusters, expandedSchemaView]);
 
   const handleSaveView = useCallback((name: string) => {
     if (!activeProjectId) {
       webLog('Project', 'warn', 'No active project — view not saved');
       return;
     }
-    const profile: FilterProfile = {
-      id: crypto.randomUUID(),
-      name,
-      createdAt: new Date().toISOString(),
-      filter: serializeFilter(filter),
-    };
-    persistFilterProfile(profile, { activateProfile: true });
+    persistFilterProfile(newProfile(name, serializeFilter(filter)), { activateProfile: true });
   }, [activeProjectId, filter, persistFilterProfile, host, webLog]);
 
   const handleUpdateView = useCallback((profileId: string) => {
@@ -1526,16 +1499,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
 
   /** Saves a node allowlist (trace, path or analysis result) as a permanent bookmark. */
   const saveAllowlistBookmark = useCallback((name: string, nodeIds: string[], source: 'trace' | 'analysis') => {
-    const profile: FilterProfile = {
-      id: crypto.randomUUID(),
-      name,
-      createdAt: new Date().toISOString(),
-      source,
-      filter: {
-        ...serializeFilter(filter),
-        allowlistNodeIds: nodeIds,
-      },
-    };
+    const profile = newProfile(name, { ...serializeFilter(filter), allowlistNodeIds: nodeIds }, { source });
     persistFilterProfile(profile, { activateProfile: true });
   }, [filter, persistFilterProfile]);
 
@@ -1550,17 +1514,11 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
   const handleSaveAiBookmark = useCallback((name: string) => {
     if (!aiPreview || !model) return;
     const display = aiPreviewDisplayFilter(filter, true, model.schemas.map(s => s.name));
-    const profile: FilterProfile = {
-      id: crypto.randomUUID(),
+    const profile = newProfile(
       name,
-      createdAt: new Date().toISOString(),
-      source: 'ai',
-      filter: {
-        ...serializeFilter(display),
-        allowlistNodeIds: Array.from(aiPreview.nodeIds),
-      },
-      aiMetadata: aiPreview.aiMetadata,
-    };
+      { ...serializeFilter(display), allowlistNodeIds: Array.from(aiPreview.nodeIds) },
+      { source: 'ai', aiMetadata: aiPreview.aiMetadata },
+    );
     setFilter(display);
     persistFilterProfile(profile, { clearAiPreview: true, activateProfile: true });
   }, [filter, aiPreview, model, persistFilterProfile]);
@@ -1568,12 +1526,9 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
   const handleDeleteView = useCallback((profileId: string) => {
     if (!activeProjectId) return;
     if (activeViewId === profileId) setActiveView(null);
-    if (!embedded) setProjects(prev => {
-      const store = { schemaVersion: 1 as const, projects: prev, lastOpenedId };
-      return deleteFilterProfile(store, activeProjectId, profileId).projects;
-    });
+    if (!embedded) setProjects(prev => deleteFilterProfileFrom(prev, activeProjectId, profileId));
     host.post({ type: 'delete-view', projectId: activeProjectId, profileId });
-  }, [embedded, activeProjectId, activeViewId, lastOpenedId, host]);
+  }, [embedded, activeProjectId, activeViewId, host]);
 
   const filteredObjectIds = useMemo(() => new Set(flowNodes.map(n => n.id)), [flowNodes]);
 
@@ -1722,7 +1677,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
         collapsedSchemaNodeIds={collapsedSchemaNodeIds}
         trace={trace}
         filter={filter}
-        metrics={metrics}
+        filteredNodeCount={graph ? graph.order : null}
         highlightedNodeId={highlightedNodeId}
         graph={effectiveGraph}
         config={config}

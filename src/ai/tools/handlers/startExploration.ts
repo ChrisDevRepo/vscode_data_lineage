@@ -105,7 +105,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   }
   const activeFilter = isRefining
     ? structuredClone(sess.pendingExploration!.activeFilter)
-    : s.buildActiveFilter(sess);
+    : sess.filter;
 
   const engine = new NavigationEngine(m, g, s.logger, { activeFilter }, sess.columnStore);
 

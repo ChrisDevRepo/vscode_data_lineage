@@ -24,16 +24,19 @@ export interface TableDetailPanelProps {
   externalType?: 'et' | 'file' | 'db';
   columns: ColumnDef[];
   /** Foreign key relationships where this table is the source. */
-  fks: ForeignKeyInfo[];
-  statsState: TableStatsState;
+  fks?: ForeignKeyInfo[];
   onClose: () => void;
-  onRequestStats: (mode: StatsMode) => void;
-  isDbMode: boolean;
-  statsEnabled: boolean;
-  /** Whether to suppress stats for external tables (polybase, etc.). */
-  excludeExternalTables: boolean;
-  /** Whether deep profiling (standard mode) is permitted. */
-  standardModeEnabled: boolean;
+  /** Profiling inputs; omitted for objects that show columns only. */
+  stats?: {
+    state: TableStatsState;
+    onRequest: (mode: StatsMode) => void;
+    isDbMode: boolean;
+    enabled: boolean;
+    /** Whether to suppress stats for external tables (polybase, etc.). */
+    excludeExternalTables: boolean;
+    /** Whether deep profiling (standard mode) is permitted. */
+    standardModeEnabled: boolean;
+  };
   findQuery?: string;
   /** If true, hides non-essential columns (e.g., Null/Flags) for compact views. */
   compactColumns?: boolean;
@@ -48,13 +51,8 @@ export const TableDetailPanel = memo(function TableDetailPanel({
   externalType,
   columns,
   fks,
-  statsState,
   onClose,
-  onRequestStats,
-  isDbMode,
-  statsEnabled,
-  excludeExternalTables,
-  standardModeEnabled,
+  stats,
   findQuery,
   compactColumns,
 }: TableDetailPanelProps) {
@@ -122,13 +120,13 @@ export const TableDetailPanel = memo(function TableDetailPanel({
 
           <ColumnTable columns={columns} isVirtualExt={isVirtualExt} findQuery={findQuery} compact={compactColumns} />
 
-          {fks.length > 0 && <ForeignKeysSection fks={fks} findQuery={findQuery} />}
+          {fks && fks.length > 0 && <ForeignKeysSection fks={fks} findQuery={findQuery} />}
 
-          {isDbMode && statsEnabled && !isVirtualExt && !(excludeExternalTables && objectType === 'external') && (
+          {stats?.isDbMode && stats.enabled && !isVirtualExt && !(stats.excludeExternalTables && objectType === 'external') && (
             <StatsSection
-              statsState={statsState}
-              onRequestStats={onRequestStats}
-              standardModeEnabled={standardModeEnabled}
+              statsState={stats.state}
+              onRequestStats={stats.onRequest}
+              standardModeEnabled={stats.standardModeEnabled}
             />
           )}
         </div>

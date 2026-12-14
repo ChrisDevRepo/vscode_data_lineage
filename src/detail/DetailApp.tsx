@@ -125,13 +125,15 @@ export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors
         externalType={node.externalType}
         columns={node.columns ?? []}
         fks={node.fks ?? []}
-        statsState={statsState}
         onClose={handleClose}
-        onRequestStats={handleRequestStats}
-        isDbMode={config.isDbMode}
-        statsEnabled={config.statsEnabled}
-        excludeExternalTables={config.excludeExternalTables}
-        standardModeEnabled={config.standardModeEnabled}
+        stats={{
+          state: statsState,
+          onRequest: handleRequestStats,
+          isDbMode: config.isDbMode,
+          enabled: config.statsEnabled,
+          excludeExternalTables: config.excludeExternalTables,
+          standardModeEnabled: config.standardModeEnabled,
+        }}
         findQuery={findQuery}
       />
     );
@@ -157,15 +159,8 @@ export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors
               objectName={node.name}
               objectType={node.type as 'view' | 'function'}
               columns={node.columns ?? []}
-              fks={[]}
-              statsState={{ phase: 'idle' }}
               onClose={handleClose}
-              onRequestStats={() => {}}
-              isDbMode={false}
-              statsEnabled={false}
-              excludeExternalTables={false}
-              standardModeEnabled={false}
-                    findQuery={findQuery}
+              findQuery={findQuery}
               compactColumns
             />
           ) : (

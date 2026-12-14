@@ -21,10 +21,6 @@ import { DEFAULT_CONFIG, type AnalysisType, type AnalysisResult, type AnalysisGr
  * largest node count a component may have to count as an island.
  */
 export function analyzeIslands(graph: Graph, maxSize: number): AnalysisResult {
-  if (graph.order === 0) {
-    return { type: 'islands', groups: [], summary: 'No nodes in graph' };
-  }
-
   let components = connectedComponents(graph);
   components.sort((a, b) => a.length - b.length);
   components = components.filter(c => c.length >= 2 && c.length <= maxSize);
@@ -54,10 +50,6 @@ export function analyzeIslands(graph: Graph, maxSize: number): AnalysisResult {
 
 /** Identifies high-degree "hub" nodes; `minDegree` is the degree threshold for a hub. */
 export function analyzeHubs(graph: Graph, minDegree: number): AnalysisResult {
-  if (graph.order === 0) {
-    return { type: 'hubs', groups: [], summary: 'No nodes in graph' };
-  }
-
   const nodesByDegree: Array<{ id: string; degree: number; inDegree: number; outDegree: number }> = [];
   graph.forEachNode((id) => {
     const degree = graph.degree(id);
@@ -99,10 +91,6 @@ export function analyzeHubs(graph: Graph, minDegree: number): AnalysisResult {
 
 /** Orphan nodes with no inbound or outbound connections, grouped by schema and object type. */
 export function analyzeOrphans(graph: Graph): AnalysisResult {
-  if (graph.order === 0) {
-    return { type: 'orphans', groups: [], summary: 'No nodes in graph' };
-  }
-
   const orphanIds: string[] = [];
   graph.forEachNode((id) => {
     if (graph.degree(id) === 0) {
@@ -339,10 +327,6 @@ function expandChain(best: Map<number, Map<string, ChainValue>>, root: ChainStat
  * @param maxChains - Maximum number of chains to return.
  */
 export function analyzeLongestPath(graph: Graph, minNodes = 5, maxChains: number = DEFAULT_MAX_CHAINS): AnalysisResult {
-  if (graph.order === 0) {
-    return { type: 'longest-path', groups: [], summary: 'No nodes in graph' };
-  }
-
   const condensation = condense(graph);
   const { components, successors, inDegree } = condensation;
 
@@ -411,10 +395,6 @@ export function analyzeLongestPath(graph: Graph, minNodes = 5, maxChains: number
 
 /** Detects circular dependencies (strongly connected components of size 2+). */
 export function analyzeCycles(graph: Graph): AnalysisResult {
-  if (graph.order === 0) {
-    return { type: 'cycles', groups: [], summary: 'No nodes in graph' };
-  }
-
   const sccs = stronglyConnectedComponents(graph);
   const cycleComponents = sccs.filter(scc => scc.length >= 2);
   cycleComponents.sort((a, b) => b.length - a.length);
@@ -446,10 +426,6 @@ export function analyzeCycles(graph: Graph): AnalysisResult {
 
 /** Identifies external references (files or cross-database links), grouped by kind. */
 export function analyzeExternalRefs(graph: Graph): AnalysisResult {
-  if (graph.order === 0) {
-    return { type: 'external-refs', groups: [], summary: 'No nodes in graph' };
-  }
-
   const fileGroups: AnalysisGroup[] = [];
   const dbGroups: AnalysisGroup[] = [];
 
@@ -508,6 +484,7 @@ export function analyzeExternalRefs(graph: Graph): AnalysisResult {
  *   {@link DEFAULT_MAX_CHAINS}).
  */
 export function runAnalysis(graph: Graph, type: AnalysisType, analysisConfig: AnalysisConfig, maxNodes: number = DEFAULT_CONFIG.maxNodes): AnalysisResult {
+  if (graph.order === 0) return { type, groups: [], summary: 'No nodes in graph' };
   switch (type) {
     case 'islands': return analyzeIslands(graph, Math.min(analysisConfig.islandMaxSize, maxNodes));
     case 'hubs': return analyzeHubs(graph, analysisConfig.hubMinDegree);

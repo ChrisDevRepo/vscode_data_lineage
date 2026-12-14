@@ -120,6 +120,24 @@ function toStoredSections(
     : undefined;
 }
 
+function toStoredRun(
+  runId: string,
+  checkpoint: SmState,
+  ddlHashes: Record<string, string>,
+  rawSections: Parameters<typeof toStoredSections>[0],
+): StoredAiRun {
+  const sections = toStoredSections(rawSections);
+  return {
+    schemaVersion: 2,
+    runId,
+    savedAt: new Date().toISOString(),
+    origin: checkpoint.engineInternals?.initSnapshot?.origin ?? null,
+    ddlHashes,
+    snapshot: checkpoint,
+    ...(sections ? { sections } : {}),
+  };
+}
+
 /**
  * Builds the run record for a bookmark saved from an AI-authored view.
  *
@@ -139,16 +157,7 @@ export function buildStoredRun(
   if (!checkpoint) return null;
   const scopeNodeIds = checkpoint.scopeNodeIds ?? profile.filter.allowlistNodeIds ?? [];
   const ddlHashes: Record<string, string> = Object.fromEntries(scopeNodeIds.map(id => [id, hashDdl(getDdl(id))]));
-  const sections = toStoredSections(artifact.sections);
-  return {
-    schemaVersion: 2,
-    runId,
-    savedAt: new Date().toISOString(),
-    origin: checkpoint.engineInternals?.initSnapshot?.origin ?? null,
-    ddlHashes,
-    snapshot: checkpoint,
-    ...(sections ? { sections } : {}),
-  };
+  return toStoredRun(runId, checkpoint, ddlHashes, artifact.sections);
 }
 
 /**
@@ -163,31 +172,20 @@ export function buildLiveRun(
 ): StoredAiRun | undefined {
   const checkpoint = artifact?.checkpoint;
   if (!artifact?.runId || !checkpoint) return undefined;
-  const sections = toStoredSections(artifact.sections ?? fallbackSections ?? undefined);
-  return {
-    schemaVersion: 2,
-    runId: artifact.runId,
-    savedAt: new Date().toISOString(),
-    origin: checkpoint.engineInternals?.initSnapshot?.origin ?? null,
-    ddlHashes: {},
-    snapshot: checkpoint,
-    ...(sections ? { sections } : {}),
-  };
+  return toStoredRun(artifact.runId, checkpoint, {}, artifact.sections ?? fallbackSections ?? undefined);
 }
 
 /**
  * Persists one run record under its bookmark key. Never skipped or truncated for size: a bookmark
  * carries its whole run or none, the exploration node cap already bounds a record, and the
- * SQLite-backed store makes a multi-megabyte value an ordinary write. Returns the serialized size
- * in characters, for diagnostics.
+ * SQLite-backed store makes a multi-megabyte value an ordinary write.
  */
 export async function writeStoredRun(
   store: RunStoreWriter,
   bookmarkId: string,
   run: StoredAiRun,
-): Promise<number> {
+): Promise<void> {
   await store.update(aiRunStorageKey(bookmarkId), run);
-  return JSON.stringify(run).length;
 }
 
 /** Clears the run record filed under one bookmark key. */

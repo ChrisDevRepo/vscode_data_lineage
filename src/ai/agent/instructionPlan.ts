@@ -111,7 +111,7 @@ type StructuredPlanDraft<T> = Omit<GenerateStructuredInput<T>, 'phase' | 'instru
 };
 
 interface ConversePlanInput {
-  readonly messages: ModelMessage[];
+  readonly messages: readonly ModelMessage[];
   readonly system?: string;
   readonly registry: IToolRegistry;
   readonly sink: TurnEventSink;
@@ -318,7 +318,7 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
       kind: 'structured',
       context,
       frame,
-      input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]) as unknown as ModelMessage[], schema: contract.schema, phase, instructionContext: context }),
+      input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]), schema: contract.schema, phase, instructionContext: context }),
     });
   }
   if (draft.kind === 'text') {
@@ -367,7 +367,7 @@ export function compileInstructionPlan<T>(draft: InstructionPlanDraft<T>): Instr
     kind: 'converse',
     context,
     frame,
-    input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]) as unknown as ModelMessage[], phase, registry, instructionContext: context, stepEndingTools }),
+    input: Object.freeze({ ...input, messages: Object.freeze([...input.messages]), phase, registry, instructionContext: context, stepEndingTools }),
   });
 }
 

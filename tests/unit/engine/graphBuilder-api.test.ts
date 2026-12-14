@@ -1,6 +1,6 @@
 /**
  * Covers the host-side exported `graphBuilder` surface: pathfinding,
- * the layout engine and its cache (including worker-computed seeding), graph metrics, and
+ * the layout engine and its cache (including worker-computed seeding), and
  * the no-layout build.
  *
  * These sit between the BFS trace and what the user sees. A defect here shows as a
@@ -19,7 +19,6 @@ import {
   buildSchemaGraph,
   buildExpandedSchemaViewGraph,
   dagreLayout,
-  getGraphMetrics,
   hasCachedLayout,
   layoutCacheKey,
   objectLayoutInput,
@@ -140,23 +139,6 @@ describe('computeShortestPath', () => {
   });
 });
 
-
-describe('getGraphMetrics', () => {
-  it('counts roots by in-degree and leaves by out-degree', () => {
-    expect(getGraphMetrics(chain())).toEqual({
-      totalNodes: 5,
-      totalEdges: 3,
-      rootNodes: 3,
-      leafNodes: 2,
-    });
-  });
-
-  it('reports an empty graph as all zeroes', () => {
-    expect(getGraphMetrics(makeGraph([], []))).toEqual({
-      totalNodes: 0, totalEdges: 0, rootNodes: 0, leafNodes: 0,
-    });
-  });
-});
 
 
 describe('layout cache seeding (worker prewarm)', () => {

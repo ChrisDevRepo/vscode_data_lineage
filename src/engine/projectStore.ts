@@ -175,9 +175,9 @@ function pad(n: number): string {
   return n.toString().padStart(2, '0');
 }
 
-/** Adds or replaces (matched by ID) a filter profile of one project; returns a new store. */
-export function addFilterProfile(store: ProjectStore, projectId: string, profile: FilterProfile): ProjectStore {
-  const projects = store.projects.map(p => {
+/** Adds or replaces (matched by ID) a filter profile of one project; returns a new list. */
+export function addFilterProfileTo(projects: Project[], projectId: string, profile: FilterProfile): Project[] {
+  return projects.map(p => {
     if (p.id !== projectId) return p;
     const existing = p.filterProfiles ?? [];
     const profiles = existing.some(fp => fp.id === profile.id)
@@ -185,16 +185,24 @@ export function addFilterProfile(store: ProjectStore, projectId: string, profile
       : [...existing, profile];
     return { ...p, filterProfiles: profiles };
   });
-  return { ...store, projects };
+}
+
+/** Removes a filter profile from a project; returns a new list. */
+export function deleteFilterProfileFrom(projects: Project[], projectId: string, profileId: string): Project[] {
+  return projects.map(p => {
+    if (p.id !== projectId) return p;
+    return { ...p, filterProfiles: (p.filterProfiles ?? []).filter(fp => fp.id !== profileId) };
+  });
+}
+
+/** Adds or replaces (matched by ID) a filter profile of one project; returns a new store. */
+export function addFilterProfile(store: ProjectStore, projectId: string, profile: FilterProfile): ProjectStore {
+  return { ...store, projects: addFilterProfileTo(store.projects, projectId, profile) };
 }
 
 /** Removes a filter profile from a project; returns a new store. */
 export function deleteFilterProfile(store: ProjectStore, projectId: string, profileId: string): ProjectStore {
-  const projects = store.projects.map(p => {
-    if (p.id !== projectId) return p;
-    return { ...p, filterProfiles: (p.filterProfiles ?? []).filter(fp => fp.id !== profileId) };
-  });
-  return { ...store, projects };
+  return { ...store, projects: deleteFilterProfileFrom(store.projects, projectId, profileId) };
 }
 
 /** Converts a live FilterState containing Sets into a JSON-serializable SerializedFilterState. */

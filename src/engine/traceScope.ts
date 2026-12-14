@@ -6,6 +6,7 @@
 
 import type Graph from 'graphology';
 import type { DatabaseModel, LineageEdge, TraceState } from './types';
+import { restrictToNodes } from './shared/modelFilters';
 import { bfsFromNode } from 'graphology-traversal';
 import { buildGraphologyGraph } from './graphBuilder';
 import { analyzeRemoval, bfsReachable, directedScopeReachable, type NeighborSide, type RemovalSide } from './graphGuards';
@@ -99,11 +100,7 @@ export function buildVisibleTraceScope(
  * path operations see the same membership on every trace.
  */
 export function buildTraceScopeGraph(model: DatabaseModel, nodeIds: ReadonlySet<string>): Graph {
-  return buildGraphologyGraph({
-    ...model,
-    nodes: model.nodes.filter((n) => nodeIds.has(n.id)),
-    edges: model.edges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target)),
-  });
+  return buildGraphologyGraph(restrictToNodes(model, nodeIds));
 }
 
 /**

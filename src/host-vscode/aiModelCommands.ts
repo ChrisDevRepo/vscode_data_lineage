@@ -21,6 +21,7 @@ import { calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
 import { errorMessage } from '../utils/errorMessage';
 import type { Logger } from '../utils/log';
+import { withCancellableProgress } from './bridgeHost';
 import { notifyWarning } from './notices';
 import { rawId, readRawList, rewriteRawList } from './rawSettingList';
 import { foundrySignIn } from './foundrySignIn';
@@ -115,19 +116,6 @@ const laneOf = (entry: ModelEntry): Lane => entry.provider ?? 'openai-compatible
  * says where to finish and how to stop.
  */
 const SIGN_IN_PROGRESS = 'Finish in the browser. If it shows an error, press Cancel and try again.';
-
-/**
- * Runs `task` under a cancellable progress notification, showing `message` under the title;
- * cancelling aborts the task's signal.
- */
-function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => Promise<T>, message?: string): Thenable<T> {
-  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, token) => {
-    const abort = new AbortController();
-    token.onCancellationRequested(() => abort.abort());
-    progress.report({ message });
-    return task(abort.signal);
-  });
-}
 
 interface ConnectionTest {
   failure?: string;

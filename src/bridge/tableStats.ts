@@ -12,6 +12,7 @@ import { projectObject, type NodeSnapshotStore } from '../engine/shared/objectDe
 import type {
   DetailPanelToExtensionMsg, ExtensionToDetailMsg, TableStats,
 } from '../engine/shared/bridgeContract';
+import { errorMessage } from '../utils/errorMessage';
 import type { Logger } from '../utils/log';
 import { redactSecrets } from '../utils/redact';
 import { schemaKey } from '../utils/sql';
@@ -78,7 +79,7 @@ export async function answerTableStats(
     n => schemaKey(n.schema, cs) === schemaKey(request.schema, cs)
       && schemaKey(n.name, cs) === schemaKey(request.objectName, cs),
   );
-  if (!model || !node) {
+  if (!node) {
     logger.warn('Table statistics refused — object not in loaded model');
     logger.debug(`Table statistics target not in model: ${request.schema}.${request.objectName}`);
     return {
@@ -138,7 +139,7 @@ export async function answerTableStats(
       return { type: 'table-stats-error', objectRef, message: `Table profiling failed (SQL error ${number}).` };
     }
     logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err });
-    logger.debug(`Profiling failed — ${redactSecrets(err instanceof Error ? err.message : String(err))}`);
-    return { type: 'table-stats-error', objectRef, message: redactSecrets(err instanceof Error ? err.message : String(err)) };
+    logger.debug(`Profiling failed — ${redactSecrets(errorMessage(err))}`);
+    return { type: 'table-stats-error', objectRef, message: redactSecrets(errorMessage(err)) };
   }
 }

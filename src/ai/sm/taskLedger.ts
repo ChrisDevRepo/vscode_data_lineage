@@ -77,17 +77,10 @@ export class TaskLedger {
 
   /** Creates or returns the task with the same normalized identity tuple. */
   public ensureTask(input: InvestigationTaskInput): InvestigationTask {
-    const rawInput = input as { kind: string; activeColumns?: unknown };
-    if (rawInput.activeColumns !== undefined && !Array.isArray(rawInput.activeColumns)) {
-      throw new Error('activeColumns must be an array');
-    }
-    const canonicalColumns = (rawInput.activeColumns as string[] | undefined)?.map(column => column.trim()).filter(Boolean);
+    const canonicalColumns = input.activeColumns?.map(column => column.trim()).filter(Boolean);
     const identityColumns = canonicalColumns?.map(column => normalizeColName(column, this.identifierCaseSensitive));
     if (input.kind === 'column_lineage' && (!canonicalColumns || canonicalColumns.length === 0)) {
       throw new Error('column_lineage tasks require at least one active column');
-    }
-    if (input.kind !== 'column_lineage' && rawInput.activeColumns !== undefined) {
-      throw new Error(`${rawInput.kind} tasks must not carry active columns`);
     }
     const identity = JSON.stringify([
       input.kind,

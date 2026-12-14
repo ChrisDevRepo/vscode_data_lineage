@@ -12,6 +12,7 @@ import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { registerConnectionCommands } from './connectionCommands';
 import { loadDmvQueries } from './dbHost';
 import { registerAiModelCommands } from './aiModelCommands';
+import { errorMessage } from '../utils/errorMessage';
 
 /** Registers all user-facing and internal commands; returns their disposables. */
 export function registerCommands(
@@ -227,7 +228,7 @@ export function registerCommands(
         configLogger.info(`Model forced: ${model.nodes.length} nodes, ${model.edges.length} edges`);
         configLogger.debug(`Model forced for project: ${sess.projectName}`);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = errorMessage(err);
         notifyError(configLogger, 'Open external project', `Data Lineage: Failed to read file — ${msg}`, err, {
           command: 'dataLineageViz.openExternalProject',
           path: uri.fsPath,

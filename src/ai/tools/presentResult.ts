@@ -12,6 +12,7 @@ import { sqlFenceAt } from '../support/inputNormalization';
 import { RepairDraftStore } from '../support/repairDraftStore';
 import { jsonPointer, makeRejection, repairHint, rowIssue, type CheckFact, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
+import { codeSpan } from '../support/text';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
 import type { PresentationArtifact } from '../session/types';
@@ -1049,19 +1050,10 @@ export function buildColumnChainPreface(
     if (group) group.push(edge);
     else outputs.set(key, [edge]);
   }
-  const column = (node: string, col: string) => columnChainCode(`${nodeMap?.get(node)?.fullName ?? node}.${col}`);
+  const column = (node: string, col: string) => codeSpan(`${nodeMap?.get(node)?.fullName ?? node}.${col}`, { escapePipe: true });
   const rows = [...outputs.values()].flatMap(group => group.map((edge, i) =>
-    `| ${i === 0 ? column(edge.to_node, edge.to_col) : ''} | ${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => columnChainCode(role)).join(', ') ?? ''} |`));
+    `| ${i === 0 ? column(edge.to_node, edge.to_col) : ''} | ${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => codeSpan(role, { escapePipe: true })).join(', ') ?? ''} |`));
   return ['## Column Chain', ['| Output | Source | Role |', '| --- | --- | --- |', ...rows].join('\n')].join('\n\n');
-}
-
-/** Keeps quoted database identifiers inside one code span and one Markdown table cell. */
-function columnChainCode(value: string): string {
-  const longestRun = Math.max(0, ...[...value.matchAll(/`+/g)].map(match => match[0].length));
-  const fence = '`'.repeat(longestRun + 1);
-  const content = value.replace(/\|/g, '\\|');
-  const padding = longestRun > 0 ? ' ' : '';
-  return `${fence}${padding}${content}${padding}${fence}`;
 }
 
 /**

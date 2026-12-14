@@ -7,13 +7,11 @@ import type { ToolServices } from '../../../../src/ai/tools/handlers/toolService
 import { toolResult } from '../../../../src/ai/tools/registry';
 import { type TurnTokenBudget } from '../../../../src/ai/support/tokenBudget';
 import { shippedTurnBudget } from '../../../harness/turnBudget';
-import type { SerializedFilterState } from '../../../../src/engine/shared/bridgeContract';
 
 export interface StubToolServicesOptions {
   readonly session: unknown;
   readonly model: unknown;
   readonly graph: unknown;
-  readonly activeFilter?: SerializedFilterState | Record<string, never>;
   readonly budget?: TurnTokenBudget;
   readonly textModel?: unknown;
 }
@@ -31,7 +29,6 @@ export function stubToolServices(options: StubToolServicesOptions): {
     textModel: options.textModel,
     requireModel: () => options.model,
     requireGraph: () => options.graph,
-    buildActiveFilter: () => options.activeFilter ?? {},
     logAndReturn: (_tool: string, data: Record<string, unknown>) => {
       returned = data;
       return toolResult(data);

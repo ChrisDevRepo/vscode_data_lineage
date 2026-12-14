@@ -118,10 +118,8 @@ export class ColumnTracer {
 
   /**
    * Resolves which columns are active for a candidate node, bounded to the traced spine: the
-   * columns flowing *from* it into the tracked chain (staged by the routing hop), plus a non-bodied
-   * carrier it writes, since a carrier is never analysed and its producers owe the column.
-   * An empty spine (candidate not yet staged) falls back to `entryColumns` so the node still
-   * dispatches.
+   * columns flowing *from* it into the tracked chain (staged by the routing hop). Empty when the
+   * candidate is not yet staged.
    *
    * @param traceDirection - `from_node`/`from_col` name the supplier side (next node, upstream);
    *   `to_node`/`to_col` the write target (next node, downstream).
@@ -129,26 +127,22 @@ export class ColumnTracer {
    */
   determineActiveColumnsForCandidate(
     candidateNodeId: string,
-    entryColumns: string[],
-    writtenCarrierIds: ReadonlySet<string> = new Set(),
     traceDirection: 'upstream' | 'downstream',
     roots: readonly { node: string; col: string }[],
     direction: 'upstream' | 'downstream' | 'both',
   ): string[] {
     const spineByNorm = new Map<string, string>();
-    for (const ref of this.spineEndpointsFor(candidateNodeId, writtenCarrierIds, traceDirection, roots, direction)) {
+    for (const ref of this.spineEndpointsFor(candidateNodeId, traceDirection, roots, direction)) {
       const key = this.columnKey(ref.col);
       if (!spineByNorm.has(key)) spineByNorm.set(key, ref.col);
     }
-    if (spineByNorm.size === 0) return entryColumns;
-    const spine = [...spineByNorm.values()];
-    return spine;
+    return [...spineByNorm.values()];
   }
 
   /**
    * The committed endpoints a candidate owns on the traced spine, as qualified identities.
-   * Upstream, the source side of a direct committed edge on the candidate or on a non-bodied
-   * carrier it writes; downstream, the destination side. Each is an exact recorded (node, column)
+   * Upstream, the source side of a direct committed edge on the candidate; downstream, the
+   * destination side. Each is an exact recorded (node, column)
    * pair, deduplicated by identity, never a column name matched on another object.
    *
    * @param roots - With `direction`, the chain that decides a direct edge
@@ -157,7 +151,6 @@ export class ColumnTracer {
    */
   spineEndpointsFor(
     candidateNodeId: string,
-    writtenCarrierIds: ReadonlySet<string>,
     traceDirection: 'upstream' | 'downstream',
     roots: readonly { node: string; col: string }[],
     direction: 'upstream' | 'downstream' | 'both',
@@ -168,7 +161,7 @@ export class ColumnTracer {
       if (!chain.direct(e)) continue;
       const node = traceDirection === 'downstream' ? e.to_node : e.from_node;
       const col = traceDirection === 'downstream' ? e.to_col : e.from_col;
-      if (!col || (node !== candidateNodeId && !writtenCarrierIds.has(node))) continue;
+      if (!col || node !== candidateNodeId) continue;
       const key = `${node}|${this.columnKey(col)}`;
       if (!endpoints.has(key)) endpoints.set(key, { node, col });
     }

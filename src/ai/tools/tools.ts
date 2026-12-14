@@ -105,7 +105,6 @@ export function buildUnrelatedMap(model: DatabaseModel): Map<string, string[]> {
  * columns, foreign keys, unresolved references) in a shape the agent analyzes during a hop.
  *
  * @param store - Optional high-fidelity column store.
- * @param ddlKey - Key for the DDL property (defaults to 'ddl').
  * @param identifierCaseSensitive - Checked source policy shared with the unresolved-reference map.
  */
 export function buildHopFocusNode(
@@ -113,7 +112,6 @@ export function buildHopFocusNode(
   nodeMap: Map<string, LineageNode>,
   unrelatedMap: Map<string, string[]>,
   store?: ColumnStore,
-  ddlKey = 'ddl',
   identifierCaseSensitive = false,
 ): Record<string, unknown> {
   const focusNode: Record<string, unknown> = {
@@ -122,7 +120,7 @@ export function buildHopFocusNode(
   const ddl = getNodeDdl(node.id, nodeMap, store);
   const cols = getNodeColumns(node.id, nodeMap, store);
   if (SCRIPT_TYPES.has(node.type) && ddl) {
-    focusNode[ddlKey] = ddl;
+    focusNode.bb_ddl = ddl;
   } else if (cols?.length) {
     focusNode.cols = cols.map(c => presentColumnCompact(c));
   }
@@ -366,7 +364,7 @@ export function searchObjects(
 export function getObjectDetail(
   model: DatabaseModel,
   id: string,
-  store?: import('../../engine/columnStore').ColumnStore,
+  store?: ColumnStore,
   onDebug?: (msg: string) => void,
 ): object {
   const nodeMap = getModelNodeMap(model);
@@ -433,7 +431,7 @@ export function getScopeBundle(
   input: GetScopeBundleInput,
   budget: TurnTokenBudget,
   followUp: boolean,
-  store?: import('../../engine/columnStore').ColumnStore,
+  store?: ColumnStore,
   onDebug?: (msg: string) => void,
 ): object {
   const nodeMap = getModelNodeMap(model);
@@ -840,7 +838,7 @@ const LONG_LINE_HINT = `These lines match but are longer than ${SEARCH_LINE_MAX_
 export async function searchDdl(
   model: DatabaseModel,
   query: string,
-  store?: import('../../engine/columnStore').ColumnStore,
+  store?: ColumnStore,
   onDebug?: (msg: string) => void,
   signal?: AbortSignal,
   workerUrl?: URL,

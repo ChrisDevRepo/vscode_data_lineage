@@ -45,6 +45,19 @@ export function postToDetail(panel: vscode.WebviewPanel, msg: ExtensionToDetailM
   return postValidated(panel, ExtensionToDetailMsgSchema, msg, 'postToDetail', logger, dropNotice);
 }
 
+/**
+ * Runs `task` under a cancellable progress notification, showing `message` under the title;
+ * cancelling aborts the task's signal.
+ */
+export function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => PromiseLike<T>, message?: string): Thenable<T> {
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, token) => {
+    const abort = new AbortController();
+    token.onCancellationRequested(() => abort.abort());
+    progress.report({ message });
+    return task(abort.signal);
+  });
+}
+
 /** Creates a concrete {@link BridgeHost} implementation tied to a specific WebviewPanel. */
 export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, outputChannel: vscode.LogOutputChannel): BridgeHost {
   const bridgeLogger = Logger.create(outputChannel, 'Bridge');
@@ -55,11 +68,7 @@ export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.Ext
     showSaveDialog: async ({ defaultPath }) => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath) }))?.toString(),
     readFile: (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
     writeFile: (uri, content) => vscode.workspace.fs.writeFile(vscode.Uri.parse(uri), content),
-    withProgress: (title, task) => vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (_progress, token) => {
-      const abort = new AbortController();
-      token.onCancellationRequested(() => abort.abort());
-      return task(abort.signal);
-    }),
+    withProgress: withCancellableProgress,
     getConfiguration: () => vscode.workspace.getConfiguration('dataLineageViz'),
     getGlobalState: () => context.globalState,
   };

@@ -105,7 +105,7 @@ export type AiTraceWriteFailureHandler = (error: unknown, firstFailure: boolean)
  */
 export class AiTraceWriter {
   private filePath: string | undefined;
-  private handle: Promise<FileHandle> | undefined;
+  private handle: FileHandle | undefined;
   private enabling: Promise<string> | undefined;
   private pending: Promise<void> = Promise.resolve();
   private closed = false;
@@ -153,8 +153,8 @@ export class AiTraceWriter {
 
   /** Queues a record for append; settles after the append, or immediately when disabled. */
   public write(record: AiTraceRecord): Promise<void> {
-    if (!this.filePath || this.closed) return Promise.resolve();
-    return this.enqueue(this.withNewToolDescriptions(record), true);
+    if (!this.handle || this.closed) return Promise.resolve();
+    return this.enqueue(this.handle, this.withNewToolDescriptions(record), true);
   }
 
   /** A `wire-request` keeps a tool's description only the first time the trace sees its hash. */
@@ -172,10 +172,9 @@ export class AiTraceWriter {
    * Serializes one record onto the append chain. `consumeOneShot` is false for the trace-open stamp
    * so a failure at enable time does not spend the once-per-session warn-level report.
    */
-  private enqueue(record: AiTraceRecord, consumeOneShot: boolean): Promise<void> {
+  private enqueue(handle: FileHandle, record: AiTraceRecord, consumeOneShot: boolean): Promise<void> {
     const line = `${serializeRecord(record)}\n`;
     const write = this.pending.then(async () => {
-      const handle = await this.openHandle();
       await handle.appendFile(line, { encoding: 'utf8' });
       await handle.sync();
     });
@@ -221,25 +220,7 @@ export class AiTraceWriter {
     if (this.closed) return;
     this.closed = true;
     await this.pending;
-    const handle = await this.handle?.catch(() => undefined);
-    if (handle) await handle.close();
-  }
-
-  private openHandle(): Promise<FileHandle> {
-    if (!this.filePath) {
-      return Promise.reject(new Error('AiTraceWriter: writer is disabled.'));
-    }
-    if (!this.handle) {
-      const opening = open(this.filePath, 'a', 0o600).then(async (handle) => {
-        await handle.chmod(0o600);
-        return handle;
-      });
-      this.handle = opening;
-      opening.catch(() => {
-        if (this.handle === opening) this.handle = undefined;
-      });
-    }
-    return this.handle;
+    await this.handle?.close();
   }
 
   private async openTrace(logRoot: string): Promise<string> {
@@ -263,8 +244,8 @@ export class AiTraceWriter {
       throw new Error('AiTraceWriter: writer is closed.');
     }
     this.filePath = filePath;
-    this.handle = Promise.resolve(handle);
-    void this.enqueue({ type: 'trace-open', origin: this.origin, verbose: this.verbose }, false).catch(() => {});
+    this.handle = handle;
+    void this.enqueue(handle, { type: 'trace-open', origin: this.origin, verbose: this.verbose }, false).catch(() => {});
     return filePath;
   }
 
@@ -274,19 +255,12 @@ export class AiTraceWriter {
     try {
       this.onWriteFailure?.(error, firstFailure);
     } catch {
+      // A throwing host callback must not break the append chain.
     }
   }
 }
 
 function serializeRecord(record: AiTraceRecord): string {
   const at = new Date().toISOString();
-  try {
-    return safeTraceStringify({ at, ...record });
-  } catch (error) {
-    return JSON.stringify({
-      at,
-      type: 'trace-serialization-failure',
-      error: error instanceof Error ? error.name : 'Error',
-    });
-  }
+  return safeTraceStringify({ at, ...record });
 }

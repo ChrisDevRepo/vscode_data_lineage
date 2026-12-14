@@ -54,7 +54,6 @@ export interface HarnessTurnOptions extends Omit<LineageRuntimeRunInput['request
   readonly runDir: string;
   readonly logger: HeadlessLogChannel;
   readonly requestId?: string;
-  readonly maxRounds?: number;
   /**
    * The run's gate rounds: card *N* is answered by `gate[N]`; a card past the list is held
    * unanswered.
@@ -111,8 +110,6 @@ export interface HarnessTurnResult {
   readonly events: readonly TurnEvent[];
   /** Concatenated streamed deltas — the user-visible answer. */
   readonly text: string;
-  /** Terminal status claimed by the sink, or `null` when no terminal event was emitted. */
-  readonly terminalStatus: string | null;
   readonly gates: readonly HarnessGateDecision[];
   /** A card with no declared round was held open; the caller judges it. */
   readonly unansweredCard: boolean;
@@ -178,7 +175,6 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     // are optional-chained away and rejection codes are counted in run.json but never written to
     // host.log.
     logger: Logger.create(options.logger as unknown as import('vscode').LogOutputChannel, 'AI'),
-    ...(options.maxRounds !== undefined ? { maxRounds: options.maxRounds } : {}),
     ...(options.traceWriter ? { traceWriter: options.traceWriter } : {}),
   });
 
@@ -303,12 +299,10 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     );
   }
 
-  const terminal = events.filter((event) => event.type === 'terminal');
   return {
     outcome,
     events,
     text,
-    terminalStatus: terminal.length === 1 && terminal[0].type === 'terminal' ? terminal[0].status : null,
     gates,
     unansweredCard,
     artifacts,

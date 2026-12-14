@@ -3,8 +3,7 @@ import { type AiSession } from '../ai/session/session';
 import { Logger, OUTPUT_POINTER } from '../utils/log';
 import { notifyErrorOnce } from './notices';
 import { getUri } from './getUri';
-import { getNonce } from '../utils/getNonce';
-import { buildWebviewCsp } from '../utils/cspBuilder';
+import { webviewHtml } from './webviewHtml';
 import { createBridgeHost, postToWebview, toResultPanel } from './bridgeHost';
 import { createMessageHandlers, type ReportDocumentRef } from './handlers';
 import { dispatch } from '../bridge/dispatch';
@@ -159,38 +158,11 @@ export function openPanel(
  * keeps the chat collapsed and sends nothing when it is false, and never has to guess.
  */
 function getWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, loadDemo: boolean, aiChat: boolean): string {
-  const stylesUri = getUri(webview, extensionUri, ["dist", "assets", "index.css"]);
-  const scriptUri = getUri(webview, extensionUri, ["dist", "assets", "index.js"]);
   const logoUri = getUri(webview, extensionUri, ["images", "logo.png"]);
-  const nonce = getNonce();
-  const csp = buildWebviewCsp({ nonce, cspSource: webview.cspSource });
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="${csp}">
-  <link rel="stylesheet" type="text/css" href="${stylesUri}">
-  <title>Data Lineage Viz</title>
-</head>
-<body class="vscode-body" ${loadDemo ? 'data-auto-visualize="true"' : ''}>
-  <div id="root">
-    <div id="bootloader-fallback" style="display: none; padding: 2rem; color: var(--vscode-errorForeground); font-family: var(--vscode-font-family);">
-      <h2>UI Failed to Load</h2>
-      <p>The extension's user interface encountered a fatal error during initialization.</p>
-      <p>Please open the <b>Developer: Toggle Developer Tools</b> command from the Command Palette to view the exact error.</p>
-    </div>
-  </div>
-  <script nonce="${nonce}">
-    window.LOGO_URI = "${logoUri}";
-    window.AI_CHAT_ENABLED = ${aiChat ? 'true' : 'false'};
-    // Display fallback if React hasn't mounted and cleared the root element within 3 seconds
-    setTimeout(() => {
-      const fallback = document.getElementById('bootloader-fallback');
-      if (fallback) fallback.style.display = 'block';
-    }, 3000);
-  </script>
-  <script type="module" nonce="${nonce}" src="${scriptUri}"></script>
-</body>
-</html>`;
+  return webviewHtml(webview, extensionUri, {
+    title: 'Data Lineage Viz',
+    failTitle: 'UI Failed to Load',
+    bodyAttrs: loadDemo ? ' data-auto-visualize="true"' : '',
+    globals: `window.LOGO_URI = "${logoUri}";\n    window.AI_CHAT_ENABLED = ${aiChat ? 'true' : 'false'};`,
+  });
 }

@@ -700,6 +700,7 @@ function logSyntheticRejection(
   call: ToolOutcomeIdentity,
   code: string,
   reason: string,
+  issuePaths: readonly string[] | undefined,
 ): void {
   input.logger?.debug(
     `[Reject] source=${source}`
@@ -709,7 +710,7 @@ function logSyntheticRejection(
     + ` code=${safeLogIdentifier(code, 'unknown')}`
     + ` group=${classifyRejectionCode(code)}`
     + ` reason=${sanitizeForLog(reason)}`
-    + ' issuePaths=none',
+    + ` issuePaths=${rejectionPathsForLog(issuePaths)}`,
   );
 }
 
@@ -857,16 +858,7 @@ function emitSynthesizedRejection(
   const built = makeRejection({ fault: { code: spec.code, variant: spec.variant, facts, typed: false } });
   const rejection: ToolAttemptRejection = { callId: '', toolName: spec.toolName, code: built.code, reason: built.reason, hint: built.hint };
   rejections.push(rejection);
-  input.logger?.debug(
-    `[Reject] source=graph_attempt`
-    + ` phase=${safeLogIdentifier(input.phase, 'unknown')}`
-    + ` tool=${safeLogIdentifier(rejection.toolName, 'unknown')}`
-    + ' callId=none'
-    + ` code=${rejection.code}`
-    + ` group=${classifyRejectionCode(rejection.code)}`
-    + ` reason=${sanitizeForLog(rejection.reason)}`
-    + ' issuePaths=none',
-  );
+  logSyntheticRejection(input, 'graph_attempt', { toolName: rejection.toolName, callId: 'none' }, rejection.code, rejection.reason, undefined);
   input.traceSyntheticRejection?.({ toolName: rejection.toolName, code: rejection.code });
   const hasAttemptedTurn = spec.attempted.text.trim().length > 0
     || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
@@ -948,6 +940,17 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
   // The closer's kind: an accepted commit or control signal, versus a backend-fault rejection.
   let closedBy: { readonly callId: string; readonly toolName: string; readonly accepted: boolean } | null = null;
   const evaluatedOncePerReply = new Map<string, string>();
+  // Records one call's outcome and appends its tool result message; `opts` carries the per-site
+  // trace and prior-state variants.
+  const record = (
+    recordCall: Parameters<typeof recordToolOutcome>[0],
+    data: ToolOutcomeData,
+    opts?: { readonly trace?: SyntheticRejectionTrace; readonly priorState?: ToolPhaseAttemptState },
+  ): RecordedToolOutcome => {
+    const outcome = recordToolOutcome(recordCall, data, calls, observations, rejections, opts?.trace, opts?.priorState);
+    toolMessages.push(modelToolResultMessage(recordCall.callId, recordCall.toolName, outcome.resultText, outcome.status, outcome.artifact));
+    return outcome;
+  };
 
   for (const emitted of toolCalls) {
     const call = checkToolCallNotation(emitted);
@@ -957,7 +960,7 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
       break;
     }
     if (closedBy) {
-      const outcome = recordToolOutcome(feedbackCall, {
+      record(feedbackCall, {
         status: 'phase_closed',
         closedByCallId: closedBy.callId,
         ...(closedBy.accepted ? { traceStatus: 'closed' as const } : {}),
@@ -966,16 +969,15 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
           faults: [{ code: REJECTION_CODES.phaseClosed }],
           detail: { closedByCallId: closedBy.callId, closedByTool: closedBy.toolName },
         }),
-      }, calls, observations, rejections, input.traceSyntheticRejection);
-      toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
+      }, { trace: input.traceSyntheticRejection });
       logSyntheticRejection(input, 'batch_phase_closed', call, REJECTION_CODES.phaseClosed,
-        `closed by ${closedBy.toolName} callId ${closedBy.callId}`);
+        `closed by ${closedBy.toolName} callId ${closedBy.callId}`, undefined);
       continue;
     }
     const definition = input.registry.get(call.toolName);
     const evaluatedCallId = evaluatedOncePerReply.get(call.toolName);
     if (evaluatedCallId !== undefined) {
-      const outcome = recordToolOutcome(feedbackCall, {
+      record(feedbackCall, {
         status: 'phase_closed',
         closedByCallId: evaluatedCallId,
         rejection: makeRejection({
@@ -983,10 +985,9 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
           faults: [{ code: REJECTION_CODES.extraCallNotEvaluated }],
           detail: { evaluatedCallId },
         }),
-      }, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
-      toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
+      }, { trace: input.traceSyntheticRejection, priorState: input.priorState });
       logSyntheticRejection(input, 'extra_call_not_evaluated', call, REJECTION_CODES.extraCallNotEvaluated,
-        `evaluated callId ${evaluatedCallId}`);
+        `evaluated callId ${evaluatedCallId}`, undefined);
       continue;
     }
     if (definition?.oneCallPerReply) evaluatedOncePerReply.set(call.toolName, call.callId);
@@ -1010,19 +1011,9 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
         data = { ...data, correction: { ...data.correction, unsent: handled.unsent } };
       }
       const retrySchema = () => input.registry.get(call.toolName)?.inputSchema;
-      const outcome = recordToolOutcome({ ...call, schema: retrySchema, ...feedback }, data, calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
+      const outcome = record({ ...call, schema: retrySchema, ...feedback }, data, { trace: input.traceSyntheticRejection, priorState: input.priorState });
       const rejection = outcome.rejection!;
-      toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
-      input.logger?.debug(
-        `[Reject] source=${isNotation ? 'provider_prevalidation' : 'provider_generation'}`
-        + ` phase=${safeLogIdentifier(input.phase, 'unknown')}`
-        + ` tool=${safeLogIdentifier(call.toolName, 'unknown')}`
-        + ` callId=${safeCallId(call.callId)}`
-        + ` code=${safeLogIdentifier(call.code, 'unknown')}`
-        + ` group=${classifyRejectionCode(call.code)}`
-        + ` reason=${sanitizeForLog(rejection.reason)}`
-        + ` issuePaths=${rejectionPathsForLog(rejection.issuePaths)}`
-      );
+      logSyntheticRejection(input, isNotation ? 'provider_prevalidation' : 'provider_generation', call, call.code, rejection.reason, rejection.issuePaths);
       continue;
     }
 
@@ -1033,19 +1024,17 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     if (reused) {
       if (reusableKey && priorObservationKeys.has(reusableKey)) {
         input.onToolResult?.(call.toolName, call.input, false, null);
-        const outcome = recordToolOutcome(feedbackCall, outcomeOfRejection(makeRejection({
+        record(feedbackCall, outcomeOfRejection(makeRejection({
           code: REJECTION_CODES.duplicateRead,
           faults: [{ code: REJECTION_CODES.duplicateRead, typed: false }],
           detail: { acceptedCallId: reused.callId },
-        })), calls, observations, rejections, input.traceSyntheticRejection, input.priorState);
-        toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
+        })), { trace: input.traceSyntheticRejection, priorState: input.priorState });
         logSyntheticRejection(input, 'duplicate_read', call, REJECTION_CODES.duplicateRead,
-          `repeats accepted callId ${reused.callId}`);
+          `repeats accepted callId ${reused.callId}`, undefined);
         continue;
       }
       input.onToolResult?.(call.toolName, call.input, false, null);
-      const outcome = recordToolOutcome(feedbackCall, { status: 'executed', detail: { result: reused.result, data: reused.data, observe: false } }, calls, observations, rejections);
-      toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
+      record(feedbackCall, { status: 'executed', detail: { result: reused.result, data: reused.data, observe: false } });
       input.logger?.debug(`tool-result-reused phase=${safeLogIdentifier(input.phase, 'unknown')} tool=${safeLogIdentifier(call.toolName, 'unknown')} callId=${safeCallId(call.callId)}`);
       continue;
     }
@@ -1070,31 +1059,21 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     if (resultRejection) {
       input.onToolResult?.(call.toolName, call.input, true, resultRejection);
       const data = outcomeOfRejection(withHeldDraft(resultRejection, definition, input.presentResultRepairDraftContext));
-      const outcome = recordToolOutcome({ ...call, schema: () => definition?.inputSchema, ...feedback }, data, calls, observations, rejections, undefined, input.priorState);
-      toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
+      const outcome = record({ ...call, schema: () => definition?.inputSchema, ...feedback }, data, { priorState: input.priorState });
       if (classifyRejectionCode(outcome.rejection!.code) === 'backend_fault') closedBy = { callId: call.callId, toolName: call.toolName, accepted: false };
     } else {
       const observe = !controlSuccess && !terminalSuccess;
       input.onToolResult?.(call.toolName, call.input, false, resultEnvelope);
-      const outcome = recordToolOutcome(
-        feedbackCall,
-        {
-          status: 'executed',
-          detail: {
-            result: resultText,
-            data: resultData,
-            observe,
-            input: call.input,
-            ...(observe && reusableKey ? { acceptedCallKey: reusableKey } : {}),
-          },
+      record(feedbackCall, {
+        status: 'executed',
+        detail: {
+          result: resultText,
+          data: resultData,
+          observe,
+          input: call.input,
+          ...(observe && reusableKey ? { acceptedCallKey: reusableKey } : {}),
         },
-        calls,
-        observations,
-        rejections,
-        undefined,
-        input.priorState,
-      );
-      toolMessages.push(modelToolResultMessage(call.callId, call.toolName, outcome.resultText, outcome.status, outcome.artifact));
+      }, { priorState: input.priorState });
       if (observe && reusableKey && !reusableObservations.has(reusableKey)) {
         reusableObservations.set(reusableKey, observations[observations.length - 1]);
       }

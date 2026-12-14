@@ -317,8 +317,6 @@ export interface DiagnosticsSnapshot {
   depthBudget: number | null;
   /** Enforcement mode as configured. */
   depthEnforcement: 'strict' | 'silent';
-  /** Was the focus in the active schema allowlist? */
-  inSchema: boolean;
   /** Verdict the AI emitted for this hop (`null` before any submit_findings). */
   verdict: 'analyze' | 'passthrough' | 'prune' | null;
   /** Detail-archive chars added this hop. */

@@ -93,6 +93,12 @@ const createTrace = (config: ExtensionConfig, overrides: Partial<TraceState>): T
   ...overrides,
 });
 
+/** Re-scopes `prev` to its base nodes plus the manual additions and prunes. */
+function withScope(prev: TraceState, manualAddedNodeIds: Set<string>, manualPrunedNodeIds: Set<string>, model: DatabaseModel): TraceState {
+  const scope = buildVisibleTraceScope(prev.baseNodeIds, manualAddedNodeIds, manualPrunedNodeIds, model.edges);
+  return { ...prev, manualAddedNodeIds, manualPrunedNodeIds, tracedNodeIds: scope.nodeIds, tracedEdgeIds: scope.edgeIds };
+}
+
 function isDirectNeighborOfScope(
   model: DatabaseModel,
   visibleNodeIds: ReadonlySet<string>,
@@ -304,14 +310,7 @@ export function useInteractiveTrace(
         manualAddedNodeIds.delete(cutId);
         manualPrunedNodeIds.add(cutId);
       }
-      const scope = buildVisibleTraceScope(prev.baseNodeIds, manualAddedNodeIds, manualPrunedNodeIds, model.edges);
-      return {
-        ...prev,
-        manualAddedNodeIds,
-        manualPrunedNodeIds,
-        tracedNodeIds: scope.nodeIds,
-        tracedEdgeIds: scope.edgeIds,
-      };
+      return withScope(prev, manualAddedNodeIds, manualPrunedNodeIds, model);
     });
   }, [model, fullGraph]);
 
@@ -433,14 +432,7 @@ export function useInteractiveTrace(
     setTrace(prev => {
       if (!isEditableTraceMode(prev.mode)) return prev;
       if (prev.manualAddedNodeIds.size === 0 && prev.manualPrunedNodeIds.size === 0) return prev;
-      const scope = buildVisibleTraceScope(prev.baseNodeIds, new Set(), new Set(), model.edges);
-      return {
-        ...prev,
-        manualAddedNodeIds: new Set(),
-        manualPrunedNodeIds: new Set(),
-        tracedNodeIds: scope.nodeIds,
-        tracedEdgeIds: scope.edgeIds,
-      };
+      return withScope(prev, new Set(), new Set(), model);
     });
   }, [model]);
 
@@ -459,14 +451,7 @@ export function useInteractiveTrace(
         changed = true;
       }
       if (!changed) return prev;
-      const scope = buildVisibleTraceScope(prev.baseNodeIds, manualAddedNodeIds, manualPrunedNodeIds, model.edges);
-      return {
-        ...prev,
-        manualAddedNodeIds,
-        manualPrunedNodeIds,
-        tracedNodeIds: scope.nodeIds,
-        tracedEdgeIds: scope.edgeIds,
-      };
+      return withScope(prev, manualAddedNodeIds, manualPrunedNodeIds, model);
     });
   }, [model, growableTraceNodeIds]);
 

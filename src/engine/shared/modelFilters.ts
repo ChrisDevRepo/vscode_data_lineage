@@ -13,6 +13,14 @@ import { compileExclusionMatcher, schemaKey } from '../../utils/sql';
 /** Receives each exclusion pattern that does not compile, with its error. */
 export type InvalidPatternHandler = (pattern: string, err: unknown) => void;
 
+/** Keeps the nodes whose id is in `keep` and the edges with both endpoints kept. */
+export function restrictToNodes(model: DatabaseModel, keep: ReadonlySet<string>): DatabaseModel {
+  const nodes = model.nodes.filter((n) => keep.has(n.id));
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  const edges = model.edges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target));
+  return { ...model, nodes, edges };
+}
+
 /** Removes isolated nodes (total degree zero) when `hideIsolated` is true. */
 export function applyIsolationFilter(model: DatabaseModel, hideIsolated: boolean): DatabaseModel {
   if (!hideIsolated) return model;
@@ -23,11 +31,7 @@ export function applyIsolationFilter(model: DatabaseModel, hideIsolated: boolean
     connectedIds.add(e.target);
   }
 
-  const nodes = model.nodes.filter((n) => connectedIds.has(n.id));
-  const nodeIds = new Set(nodes.map((n) => n.id));
-  const edges = model.edges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target));
-
-  return { ...model, nodes, edges };
+  return restrictToNodes(model, connectedIds);
 }
 
 /**
@@ -35,11 +39,7 @@ export function applyIsolationFilter(model: DatabaseModel, hideIsolated: boolean
  * node. @internal
  */
 export function applyAllowlistFilter(model: DatabaseModel, allowlist: Set<string> | undefined): DatabaseModel {
-  if (!allowlist) return model;
-  const nodes = model.nodes.filter((n) => allowlist.has(n.id));
-  const nodeIds = new Set(nodes.map((n) => n.id));
-  const edges = model.edges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target));
-  return { ...model, nodes, edges };
+  return allowlist ? restrictToNodes(model, allowlist) : model;
 }
 
 /**

@@ -5,7 +5,7 @@ import { createNotices } from '../../utils/notifications';
 import type { BridgeHost, HandlerPorts, HandlerState } from '../host';
 import type { MessageHandlers } from '../dispatch';
 import { postProjectsList, PROJECT_STORE_KEY } from './projects';
-import { type DatabaseModel, type ParseStats, DEFAULT_CONFIG } from '../../engine/types';
+import { type DatabaseModel, DEFAULT_CONFIG } from '../../engine/types';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../../engine/dacpacExtractor';
 import { checkObjectLimit, formatObjectLimitMessage } from '../../engine/modelFilters';
 import type { DbSession } from '../../engine/db/dbSession';
@@ -107,7 +107,9 @@ export function isModelOverLimit(
 }
 
 /** Logs a summary of the SQL parsing results and stores it in the session. */
-function handleParseStats(stats: ParseStats, channel: LogChannel, getSession: () => AiSession, objectCount?: number, edgeCount?: number, schemaCount?: number) {
+function logModelParseStats(model: DatabaseModel, channel: LogChannel, getSession: () => AiSession) {
+  const stats = model.parseStats;
+  if (!stats) return;
   const logger = Logger.create(channel, 'Parse');
   const sess = getSession();
   sess.parseStats = {
@@ -115,13 +117,11 @@ function handleParseStats(stats: ParseStats, channel: LogChannel, getSession: ()
     parsedRefs: stats.parsedRefs,
     droppedRefs: stats.droppedRefs.length,
   };
-  const spCount = stats.spDetails?.length ?? 0;
-  if (objectCount !== undefined) {
-    logger.info(`Phase 2 Result: Construction Complete — ${objectCount} objects, ${edgeCount} edges, ${schemaCount} schemas`);
-    logger.info(`Phase 2 Result: Parsing Complete — ${spCount} objects scripted, ${stats.parsedRefs} refs found, ${stats.resolvedEdges} refs resolved`);
-    if (stats.droppedRefs.length > 0) {
-      logger.info(`Phase 2 Result: Dropped — ${stats.droppedRefs.length} refs unrelated (aliases/built-ins)`);
-    }
+  const spCount = stats.spDetails.length;
+  logger.info(`Phase 2 Result: Construction Complete — ${model.nodes.length} objects, ${model.edges.length} edges, ${model.schemas.length} schemas`);
+  logger.info(`Phase 2 Result: Parsing Complete — ${spCount} objects scripted, ${stats.parsedRefs} refs found, ${stats.resolvedEdges} refs resolved`);
+  if (stats.droppedRefs.length > 0) {
+    logger.info(`Phase 2 Result: Dropped — ${stats.droppedRefs.length} refs unrelated (aliases/built-ins)`);
   }
 
   if (stats.unreadableDefinitions?.length) {
@@ -185,7 +185,7 @@ export function createLoadHandlers(
     if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);
     setCurrentModel(model, false, project);
-    if (model.parseStats) handleParseStats(model.parseStats, channel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
+    logModelParseStats(model, channel, getSession);
     host.postMessage({ type: 'dacpac-model', model, config, sourceName, projectId: project?.id });
   }
 
@@ -286,7 +286,7 @@ export function createLoadHandlers(
       });
       if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
       onModelBuilt?.(model);
-      if (model.parseStats) handleParseStats(model.parseStats, channel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
+      logModelParseStats(model, channel, getSession);
       dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
       host.postMessage({ type: 'dacpac-model', model, config, sourceName: 'AdventureWorks (Demo)', autoVisualize: true, isDemo: true });
     } catch (err) {
@@ -315,12 +315,12 @@ export function createLoadHandlers(
     host.postMessage({ type: 'db-schema-preview', preview, config, sourceName: `${session.connectionInfo.server} / ${session.connectionInfo.database}` });
   }
 
-  async function runDbPhase2Host(host: BridgeHost, session: DbSession, schemas: string[], currentDatabase?: string, sourceName?: string, onModelBuilt?: (model: DatabaseModel) => void, projectId?: string) {
+  async function runDbPhase2Host(host: BridgeHost, session: DbSession, schemas: string[], sourceName: string, onModelBuilt?: (model: DatabaseModel) => void, projectId?: string) {
     const { queries, timeoutMs } = await dmvInputs(host);
     const config = buildExtensionConfig(host.getConfiguration());
     const model = await importDatabase(
       session,
-      { schemas, queries, timeoutMs, externalRefs: config.externalRefs.enabled, database: currentDatabase },
+      { schemas, queries, timeoutMs, externalRefs: config.externalRefs.enabled, database: session.connectionInfo.database },
       channel,
       (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); },
     );
@@ -328,8 +328,8 @@ export function createLoadHandlers(
     if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
 
     onModelBuilt?.(model);
-    if (model.parseStats) handleParseStats(model.parseStats, channel, getSession, model.nodes.length, model.edges.length, model.schemas.length);
-    host.postMessage({ type: 'db-model', model, config, sourceName: sourceName ?? 'Database', projectId });
+    logModelParseStats(model, channel, getSession);
+    host.postMessage({ type: 'db-model', model, config, sourceName, projectId });
   }
 
   async function withDbProgressHost(
@@ -515,7 +515,7 @@ export function createLoadHandlers(
             await runDbPhase1Host(host, session);
             if (wasLegacy) await storeReconnected(session);
           } else {
-            await runDbPhase2Host(host, session, schemas, session.connectionInfo.database, dbConn.sourceName, unlessCancelled(live, (m) => {
+            await runDbPhase2Host(host, session, schemas, dbConn.sourceName, unlessCancelled(live, (m) => {
               setCurrentModel(m, true, { id: project.id, name: project.name });
             }), project.id);
             await storeReconnected(session);
@@ -577,7 +577,7 @@ export function createLoadHandlers(
           }
         }
 
-        await runDbPhase2Host(host, conn, msg.schemas, conn.connectionInfo.database, sourceName, unlessCancelled(live, (m) => {
+        await runDbPhase2Host(host, conn, msg.schemas, sourceName, unlessCancelled(live, (m) => {
           if (pendingProject) {
             setCurrentModel(m, true, { id: pendingProject.id, name: pendingProject.name });
             getSession().sourceLabel = `database (${sourceName})`;

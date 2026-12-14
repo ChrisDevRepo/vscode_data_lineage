@@ -5,6 +5,7 @@
  * model's token margin; cross-turn memory is the session's own transcript.
  */
 import type { ModelPickStore } from './modelPickStore';
+import { stripFocusNodeLinks } from '../engine/shared/bridgeContract';
 import { CHAT_MODEL_GROUPS, ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatModelGroup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { canonicalJson } from '../ai/support/canonicalJson';
@@ -20,7 +21,7 @@ import { createConfiguredModelPort, type ModelPortSources } from '../ai/provider
 import type { LineageRuntime, LineageRuntimeRunInput, SegmentResult, TurnSegment } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink, type ChatDiagnostics } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
-import { formatProviderErrorDiagnostic, sanitizeDescriptionForChat, turnStopLogFields, type TurnStop } from '../ai/support/text';
+import { formatProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../ai/support/text';
 import type { TurnSettings } from '../configCore';
 import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, sanitizeForLog } from '../utils/log';
@@ -445,7 +446,7 @@ export class ChatController {
       if (followupSession && normalizeTrigger(request.prompt) === normalizeTrigger(SHOW_FULL_DESCRIPTION_TRIGGER)) {
         const description = followupSession.lastPresentResultDescription;
         sink.stream(description
-          ? sanitizeDescriptionForChat(description)
+          ? stripFocusNodeLinks(description)
           : '_No AI preview description is currently cached for this session._');
         sink.result('ok');
         return;
