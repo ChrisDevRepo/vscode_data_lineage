@@ -4,8 +4,7 @@ import type { SmNodeState, SmState } from '../sm/navigationSnapshotSchema';
 import type { AIViewMetadata } from '../../engine/projectStore';
 
 /**
- * Canonical bounded walk captured by `lineage_get_scope_bundle` or `lineage_get_trace` for one host
- * turn.
+ * Canonical bounded walk captured by `lineage_get_scope_bundle` for one host turn.
  */
 export interface DiscoveryScopeArtifact {
   /**

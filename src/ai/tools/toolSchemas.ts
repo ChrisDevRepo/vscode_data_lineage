@@ -57,8 +57,8 @@ const CLASSIFICATION_DESCRIPTION =
 /** The depth or level count that walks the whole chain on its side. */
 export const WHOLE_CHAIN_DEPTH = -1;
 /**
- * A `get_scope_bundle` depth or `get_trace` / `lineage_start_exploration` level count, one JSON
- * type: a level count, 0 to exclude the side, or {@link WHOLE_CHAIN_DEPTH}.
+ * A `get_scope_bundle` depth or `lineage_start_exploration` level count, one JSON type: a
+ * level count, 0 to exclude the side, or {@link WHOLE_CHAIN_DEPTH}.
  */
 const ScopeDepthSchema = z.number().int().min(WHOLE_CHAIN_DEPTH);
 
@@ -220,6 +220,7 @@ export const StartExplorationHandoffProviderInputSchema = z.object({
 }).strict();
 
 const ScopeOriginSchema = z.string().min(1).describe('Canonical object ID at the center of the requested lineage scope.');
+const IncludeDmlSchema = z.boolean().describe('false drops the write, delete and exec edges before the walk; true walks every edge, as the graph view does.');
 const ScopeIncludeDdlSchema = z.boolean().describe('`true` attaches the SQL bodies of the scope\'s nodes, refused over the discovery budget.');
 
 /**
@@ -234,6 +235,7 @@ export const GetScopeBundleInputSchema = z.object({
   upstream_depth: ScopeDepthSchema.optional().describe('Optional upstream hop depth for an asymmetric bidirectional scope.'),
   downstream_depth: ScopeDepthSchema.optional().describe('Optional downstream hop depth for an asymmetric bidirectional scope.'),
   include_ddl: ScopeIncludeDdlSchema,
+  include_dml: IncludeDmlSchema,
 }).strict().superRefine((input, ctx) => {
   const direction = input.direction ?? 'bidirectional';
   if (direction === 'bidirectional') {
@@ -267,6 +269,7 @@ export const GetScopeBundleModelSchema = z.object({
     'Downstream levels: a positive integer, -1 for the whole chain, or 0 to exclude downstream. Use the smallest depth that answers the question: 1 for direct neighbours; -1 only for a whole-chain or path question.',
   ),
   include_ddl: ScopeIncludeDdlSchema,
+  include_dml: IncludeDmlSchema,
 }).strict();
 
 /**
@@ -900,18 +903,6 @@ function overLength(limit: number) {
       `${jsonPointer(issue.path ?? [])} is over its length limit: ${String(issue.input).length} chars, limit ${limit}. Shorten it — the engine never truncates authored text.`,
   };
 }
-
-const IncludeDmlSchema = z.boolean().describe('false drops the write, delete and exec edges before the walk; true walks every edge, as the graph view does.');
-
-/** `lineage_get_trace` input: the graph view's trace by level. */
-export const GetTraceInputSchema = z.object({
-  origin: z.string().describe('Canonical object ID the trace starts from.'),
-  upstream_levels: ScopeDepthSchema.describe('Levels toward the sources: a positive integer, -1 for the whole chain, or 0 to close that side.'),
-  downstream_levels: ScopeDepthSchema.describe('Levels toward the consumers: a positive integer, -1 for the whole chain, or 0 to close that side.'),
-  include_dml: IncludeDmlSchema,
-}).strict();
-
-export type GetTraceInput = z.infer<typeof GetTraceInputSchema>;
 
 /** `lineage_get_path` input: the graph view's Find Path. */
 export const GetPathInputSchema = z.object({
