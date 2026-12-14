@@ -13,6 +13,62 @@ import type { Logger } from '../../utils/log';
 import { DirectedGraph } from 'graphology';
 import { bfsFromNode } from 'graphology-traversal';
 
+/** A column endpoint: the node and the column it names. */
+type ColumnRef = { node: string; col: string };
+
+/** What {@link ColumnTracer.validateColumnFlow} checks one `column_flow` against. */
+export interface ColumnFlowContext {
+  readonly focusId: string;
+  readonly finding: Pick<HopFinding, 'column_flow'>;
+  readonly nodeMap: Map<string, LineageNode>;
+  readonly model: DatabaseModel;
+  readonly store: ColumnStore | null;
+  /**
+   * A neighbour with zero declared columns cannot be verified, so only a procedure/external
+   * fallback is accepted (logged at `debug`); ordinary table/view references require declared
+   * columns.
+   */
+  readonly log?: Logger;
+  /**
+   * Node ids already pruned this run (PRUNE-BEFORE-DEMAND); naming one as an `upstream_columns`
+   * supplier is rejected at declare time, rather than staging a demand `enqueueHop` can never
+   * dispatch.
+   */
+  readonly removedSet?: ReadonlySet<string>;
+  /** The side the task traces: upstream (producers) or downstream (consumers). */
+  readonly traceDirection: 'upstream' | 'downstream';
+  /**
+   * Transient qualified endpoints from the task context. Omitted: committed endpoints anchor
+   * validation, or the initial focus columns when none are committed. They select entry sides;
+   * attachment is decided by the {@link columnAttachment} of `roots` alone.
+   */
+  readonly incomingRefs?: readonly ColumnRef[];
+  readonly returnTargets?: readonly ColumnRef[];
+  readonly callerTargets?: readonly ColumnRef[];
+  /**
+   * Explicit downstream obligations at a mixed-side hop, kept separate from `incomingRefs` to
+   * preserve their recorded continuation legs.
+   */
+  readonly incomingDownstreamRefs?: readonly ColumnRef[];
+  /**
+   * The requested output columns; with the committed and staged edges they define
+   * {@link columnAttachment} in the hop's direction (both sides at a mixed-side hop).
+   */
+  readonly roots?: readonly ColumnRef[];
+  /**
+   * Canonical ids a contributor may name besides the focus: its object neighbors and the read
+   * suppliers of its declared scalar callers. A column the object does not declare or a literal is
+   * refused wherever the object sits; any other contributor is dropped with an
+   * `absent_contributor` notice. Omitted: adjacency is not checked.
+   */
+  readonly contributorIds?: ReadonlySet<string>;
+  /**
+   * The call's own index of each `finding.column_flow` entry when the list is filtered; paths and
+   * reasons name that index.
+   */
+  readonly callIndexes?: readonly number[];
+}
+
 /** Traces column-level lineage (Column Flow) between database objects. */
 export class ColumnTracer {
   private aspect: ColumnAspect;
@@ -216,49 +272,14 @@ export class ColumnTracer {
    * `writes_to` target, or the focus when omitted) via {@link InvalidRoute} kind
    * `self_loop_column`, so no edge is staged for it.
    *
-   * @param log - Optional logger; a neighbour with zero declared columns cannot be verified, so
-   *   only a procedure/external fallback is accepted (logged at `debug`); ordinary table/view
-   *   references require declared columns.
-   * @param removedSet - Node ids already pruned this run (PRUNE-BEFORE-DEMAND); naming one as an
-   *   `upstream_columns` supplier is rejected at declare time, rather than staging a demand
-   *   `enqueueHop` can never dispatch.
-   * @param traceDirection - The side the task traces: upstream (producers) or downstream
-   *   (consumers).
-   * @param incomingRefs - Transient qualified endpoints from the task context. Omitted: committed
-   *   endpoints anchor validation, or the initial focus columns when none are committed. They
-   *   select entry sides; attachment is decided by the {@link columnAttachment} of `roots` alone.
-   * @param incomingDownstreamRefs - Explicit downstream obligations at a mixed-side hop, kept
-   *   separate from `incomingRefs` to preserve their recorded continuation legs.
-   * @param roots - The requested output columns; with the committed and staged edges they define
-   *   {@link columnAttachment} in the hop's direction (both sides at a mixed-side hop).
-   * @param contributorIds - Canonical ids a contributor may name besides the focus: its object
-   *   neighbors and the read suppliers of its declared scalar callers. A column the object does not
-   *   declare or a literal is refused wherever the object sits; any other contributor is dropped
-   *   with an `absent_contributor` notice. Omitted: adjacency is not checked.
    * @returns Validation result: any error, invalid routes, staged edges and the accepted entry
    *   sides when separate downstream obligations were supplied.
    */
-  validateColumnFlow(
-    focusId: string,
-    finding: Pick<HopFinding, 'column_flow'>,
-    nodeMap: Map<string, LineageNode>,
-    model: DatabaseModel,
-    store: ColumnStore | null,
-    log: Logger | undefined,
-    removedSet: ReadonlySet<string> | undefined,
-    traceDirection: 'upstream' | 'downstream',
-    incomingRefs?: readonly { node: string; col: string }[],
-    returnTargets: readonly { node: string; col: string }[] = [],
-    callerTargets: readonly { node: string; col: string }[] = [],
-    incomingDownstreamRefs: readonly { node: string; col: string }[] = [],
-    roots: readonly { node: string; col: string }[] = [],
-    contributorIds?: ReadonlySet<string>,
-    /**
-     * The call's own index of each `finding.column_flow` entry when the list is filtered; paths and
-     * reasons name that index.
-     */
-    callIndexes?: readonly number[],
-  ): { error?: { error: string; hint: string }; invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
+  validateColumnFlow(context: ColumnFlowContext): { error?: { error: string; hint: string }; invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
+    const {
+      focusId, finding, nodeMap, model, store, log, removedSet, traceDirection, incomingRefs, contributorIds, callIndexes,
+      returnTargets = [], callerTargets = [], incomingDownstreamRefs = [], roots = [],
+    } = context;
     const identifierKey = (id: string): string => schemaKey(id, model.identifierCaseSensitive);
     const invalidRoutes: InvalidRoute[] = [];
     const stagedEdges: ColumnEdge[] = [];

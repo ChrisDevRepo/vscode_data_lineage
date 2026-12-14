@@ -433,7 +433,7 @@ export function getScopeBundle(
   followUp: boolean,
   store?: ColumnStore,
   onDebug?: (msg: string) => void,
-): object {
+) {
   const nodeMap = getModelNodeMap(model);
   const { input: { origin }, normalizations } = normalizeNodeIds({ origin: input.origin }, ['origin'], nodeMap, model.identifierCaseSensitive);
   if (onDebug) logNormalizations({ debug: onDebug }, 'get_scope_bundle', normalizations);
@@ -536,7 +536,7 @@ export function getScopeBundle(
         const cols = getNodeColumns(n.id, nodeMap, store);
         if (cols?.length) payload.cols = cols.map(c => presentColumn(c));
       }
-      return { ...strip(payload), in_user_filter: admits ? admits(n) : true };
+      return { id: n.id, ...strip(payload), in_user_filter: admits ? admits(n) : true };
     });
 
   return {
@@ -588,7 +588,7 @@ function graphNodeRows(model: DatabaseModel, activeFilter: SerializedFilterState
   const admits = activeFilter ? userFilterAdmits(model, activeFilter) : null;
   return [...ids].map(id => {
     const node = nodeMap.get(id)!;
-    return { ...presentNode(node, model.neighborIndex), ...levels?.(id), in_user_filter: admits ? admits(node) : true };
+    return { id: node.id, ...presentNode(node, model.neighborIndex), ...levels?.(id), in_user_filter: admits ? admits(node) : true };
   });
 }
 
@@ -610,7 +610,7 @@ function resolveGraphIds(model: DatabaseModel, raw: readonly string[], pointers:
  * level it was reached at upstream (`up`) and downstream (`down`); the origin is 0 on each side
  * walked.
  */
-export function getTrace(model: DatabaseModel, activeFilter: SerializedFilterState | null, input: GetTraceInput): object {
+export function getTrace(model: DatabaseModel, activeFilter: SerializedFilterState | null, input: GetTraceInput) {
   const ids = resolveGraphIds(model, [input.origin], ['/origin']);
   if (!Array.isArray(ids)) return ids;
   const [origin] = ids;

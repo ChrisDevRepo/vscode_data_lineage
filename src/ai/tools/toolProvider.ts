@@ -30,7 +30,7 @@ import {
 } from '../tools/toolSchemas';
 import type { DatabaseModel, ExtensionConfig } from '../../engine/types';
 import { countShownNodes } from '../../engine/shared/modelFilters';
-import { getAllowedLmToolNames, activeModeOf, type LmStage } from '../tools/toolPolicy';
+import { getAllowedLmToolNames, type LmStage } from '../tools/toolPolicy';
 import type { z } from 'zod';
 import { filterRegistry, ToolRegistry, toolResult, type IToolRegistry, type ToolCallContext, type ToolResult } from '../tools/registry';
 import { TOOL_DEFS, type ToolName } from '../tools/toolDefs';
@@ -190,17 +190,10 @@ class ToolHandler implements ToolServices {
     return result;
   }
 
-  /** Derives the {@link LmStage} from the session's current phase + engine state. */
+  /** The {@link LmStage} of the model call in flight (never inferred from the phase). */
   private deriveLmStage(sess: AiSession): LmStage {
-    if (sess.activeLmStage) return sess.activeLmStage;
-    const phase = sess.phase.kind;
-    const engine = sess.stateMachine;
-    if (phase === 'exploring' && engine) {
-      const mode = activeModeOf(engine.currentAnalysisMode === 'ct');
-      return { kind: 'active', mode, canPruneCurrent: engine.canPruneCurrent };
-    }
-    if (phase === 'completed') return { kind: 'completed' };
-    return { kind: 'discover' };
+    if (!sess.activeLmStage) throw new Error('Tool called outside a model-call stage');
+    return sess.activeLmStage;
   }
 
   public getContext(input: unknown) {
@@ -266,9 +259,9 @@ class ToolHandler implements ToolServices {
     const parsed = parseToolInput(GetTraceInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_get_trace', parsed.error, input);
     const sess = this.getSession();
-    const trace = getTrace(this.requireModel(), sess.filter, parsed.data) as Record<string, unknown>;
+    const trace = getTrace(this.requireModel(), sess.filter, parsed.data);
     const { upstream_levels: up, downstream_levels: down } = parsed.data;
-    this.storeScopeWhenDiscovering(sess, trace, up !== 0 && down === 0 ? 'upstream' : up === 0 && down !== 0 ? 'downstream' : 'bidirectional');
+    if ('nodes' in trace) this.storeScopeWhenDiscovering(sess, trace, up !== 0 && down === 0 ? 'upstream' : up === 0 && down !== 0 ? 'downstream' : 'bidirectional');
     return this.logAndReturn('lineage_get_trace', trace, input);
   }
 
@@ -310,16 +303,13 @@ class ToolHandler implements ToolServices {
    * Stores a walked scope (`origin`, `nodes`, `edges`) as the turn's discovery scope, in the
    * discover stage only.
    */
-  private storeScopeWhenDiscovering(sess: AiSession, scope: Record<string, unknown>, direction: 'upstream' | 'downstream' | 'bidirectional'): void {
-    if (!Array.isArray(scope.nodes) || !Array.isArray(scope.edges) || typeof scope.origin !== 'string' || this.deriveLmStage(sess).kind !== 'discover') return;
-    const nodeIds = scope.nodes.flatMap((node) => {
-      if (!node || typeof node !== 'object') return [];
-      const id = (node as { id?: unknown }).id;
-      return typeof id === 'string' ? [id] : [];
-    });
-    const edges = scope.edges.filter((edge): edge is [string, string, string] =>
-      Array.isArray(edge) && edge.length === 3 && edge.every(value => typeof value === 'string'));
-    sess.storeDiscoveryScope({ roundId: sess.currentRoundId, origin: scope.origin, direction, nodeIds, edges });
+  private storeScopeWhenDiscovering(
+    sess: AiSession,
+    scope: { origin: string; nodes: ReadonlyArray<{ id: string }>; edges: Array<[string, string, string]> },
+    direction: 'upstream' | 'downstream' | 'bidirectional',
+  ): void {
+    if (this.deriveLmStage(sess).kind !== 'discover') return;
+    sess.storeDiscoveryScope({ roundId: sess.currentRoundId, origin: scope.origin, direction, nodeIds: scope.nodes.map(node => node.id), edges: scope.edges });
   }
 
   public getScopeBundle(input: unknown): ToolResult {
@@ -327,8 +317,8 @@ class ToolHandler implements ToolServices {
     if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
     const sess = this.getSession();
     const followUp = this.deriveLmStage(sess).kind === 'completed';
-    const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, followUp, sess.columnStore, msg => this.logger.debug(msg)) as Record<string, unknown>;
-    this.storeScopeWhenDiscovering(sess, bundle, (bundle.direction as 'upstream' | 'downstream' | 'bidirectional') ?? 'bidirectional');
+    const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, followUp, sess.columnStore, msg => this.logger.debug(msg));
+    if ('nodes' in bundle) this.storeScopeWhenDiscovering(sess, bundle, bundle.direction);
     const result = this.logAndReturn('lineage_get_scope_bundle', bundle, input);
     // An over-budget scope is too large to answer inline: a discovery turn walks it hop by hop; a
     // follow-up is refused instead.

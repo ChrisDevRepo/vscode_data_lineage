@@ -103,13 +103,27 @@ interface ProviderRequest {
 }
 
 /** The named output schema the port binds through LangChain's `withStructuredOutput`. */
-export interface ProviderStructuredOutput {
+interface ProviderStructuredOutput {
   readonly name: string;
   /** The tool description, in the form {@link ProviderChat.structuredSchema} names. */
   readonly description: string;
   readonly schema: Record<string, unknown>;
   /** The contract's identifier, named in the strict-resend debug line. */
   readonly schemaId?: string;
+}
+
+/** One generation: the transcript, the tools offered and how the reply is read. */
+interface GenerationRequest {
+  readonly history: readonly BaseMessage[];
+  readonly system?: string;
+  readonly tools: readonly ChatTool[];
+  readonly choice?: ModelToolChoice;
+  readonly signal?: AbortSignal;
+  readonly onTextDelta?: (text: string) => void;
+  readonly phase?: string;
+  readonly structured?: ProviderStructuredOutput;
+  /** False after a provider refused the strict schema: the retry runs without it. */
+  readonly strict?: boolean;
 }
 
 /**
@@ -254,16 +268,15 @@ export class ProviderModelPort implements ModelPort {
     const startedAt = Date.now();
     try {
       this.modelCalls += 1;
-      const { message, toolCalls: emittedCalls, finishReason, usage, fitFields } = await this.collectGeneration(
-        report,
-        input.messages,
-        input.system,
-        toChatTools(definitions),
-        input.toolChoice,
-        input.signal,
-        input.onTextDelta,
-        input.phase,
-      );
+      const { message, toolCalls: emittedCalls, finishReason, usage, fitFields } = await this.collectGeneration({
+        history: input.messages,
+        system: input.system,
+        tools: toChatTools(definitions),
+        choice: input.toolChoice,
+        signal: input.signal,
+        onTextDelta: input.onTextDelta,
+        phase: input.phase,
+      }, report);
       const text = message.text;
       const content: ToolGenerationContent[] = text ? [{ type: 'text', text }] : [];
       const toolCalls: GeneratedToolCall[] = [];
@@ -316,17 +329,14 @@ export class ProviderModelPort implements ModelPort {
     // A `jsonSchema` lane answers in reply text: its format description and rejections name no
     // tool call.
     const jsonReply = this.chat.structuredOutput?.method === 'jsonSchema';
-    const { toolCalls, message } = await this.collectGeneration(
-      report,
-      input.messages,
-      input.system,
-      [],
-      undefined,
-      input.signal,
-      undefined,
-      input.phase,
-      { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.instructionContext?.schemaId },
-    );
+    const { toolCalls, message } = await this.collectGeneration({
+      history: input.messages,
+      system: input.system,
+      tools: [],
+      signal: input.signal,
+      phase: input.phase,
+      structured: { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.instructionContext?.schemaId },
+    }, report);
     const hasExtraCalls = jsonReply
       ? toolCalls.length > 0 || message.response_metadata.normalized_finish_reason === 'tool_call'
       : toolCalls.length > 1;
@@ -369,16 +379,14 @@ export class ProviderModelPort implements ModelPort {
   public async completeText(input: CompleteTextInput, report?: LifecycleReporter): Promise<string> {
     if (input.signal?.aborted) throw cancelledError();
     this.modelCalls += 1;
-    const { message, toolCalls } = await this.collectGeneration(
-      report,
-      input.messages,
-      input.system,
-      [],
-      'none',
-      input.signal,
-      undefined,
-      input.phase,
-    );
+    const { message, toolCalls } = await this.collectGeneration({
+      history: input.messages,
+      system: input.system,
+      tools: [],
+      choice: 'none',
+      signal: input.signal,
+      phase: input.phase,
+    }, report);
     if (toolCalls.length > 0) {
       throw new ModelPortError(
         'unsupported_response',
@@ -388,18 +396,7 @@ export class ProviderModelPort implements ModelPort {
     return message.text.trim();
   }
 
-  private async collectGeneration(
-    report: LifecycleReporter | undefined,
-    history: readonly BaseMessage[],
-    system: string | undefined,
-    tools: readonly ChatTool[],
-    choice: ModelToolChoice | undefined,
-    signal?: AbortSignal,
-    onTextDelta?: (text: string) => void,
-    phase?: string,
-    structured?: ProviderStructuredOutput,
-    strict = true,
-  ): Promise<{
+  private async collectGeneration(params: GenerationRequest, report?: LifecycleReporter): Promise<{
     message: AIMessageChunk;
     /**
      * The message's tool calls, in the provider's order; the ID is empty on a call the provider
@@ -412,6 +409,7 @@ export class ProviderModelPort implements ModelPort {
     /** The request's window fit as the `[AI] usage` line states it. */
     fitFields: string;
   }> {
+    const { history, system, tools, choice, signal, onTextDelta, phase, structured, strict = true } = params;
     const wireLog = this.options.wireLog;
     const generation = this.modelCalls;
     let requestEmitted = false;
@@ -585,7 +583,7 @@ export class ProviderModelPort implements ModelPort {
           `strict-fallback lane=${this.chat.wire?.lane ?? 'n/a'} vendor=${this.identity.vendor} phase=${phase ?? 'unknown'}`
           + ` schema=${structured?.schemaId ?? 'tools'} status=400 provider_code=${providerCodeForLog(failure)}`,
         );
-        return this.collectGeneration(report, history, system, tools, choice, signal, onTextDelta, phase, structured, false);
+        return this.collectGeneration({ ...params, strict: false }, report);
       }
       throw failure;
     }

@@ -516,7 +516,12 @@ export class NavigationEngine {
     const callIndexes = entries.map(item => item.index);
     const check = (flow: ColumnFlowEntry[]) => {
       const finding = { column_flow: flow };
-      const validated = tracer.validateColumnFlow(focusId, finding, this.nodeMap, this.model, this.store ?? null, this.log, this.removedSet, this.columnTraceDirection(), this.incomingColumnRefs(mixedSides ? 'upstream' : undefined), this.currentReturnTargets(), callerTargets, mixedSides ? this.incomingColumnRefs('downstream') : [], this.columnRoots(), this.columnContributorIds(focusId), callIndexes);
+      const validated = tracer.validateColumnFlow({
+        focusId, finding, nodeMap: this.nodeMap, model: this.model, store: this.store ?? null, log: this.log, removedSet: this.removedSet,
+        traceDirection: this.columnTraceDirection(), incomingRefs: this.incomingColumnRefs(mixedSides ? 'upstream' : undefined),
+        returnTargets: this.currentReturnTargets(), callerTargets, incomingDownstreamRefs: mixedSides ? this.incomingColumnRefs('downstream') : [],
+        roots: this.columnRoots(), contributorIds: this.columnContributorIds(focusId), callIndexes,
+      });
       return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes, callIndexes)] };
     };
     const flow = entries.map(item => item.entry);

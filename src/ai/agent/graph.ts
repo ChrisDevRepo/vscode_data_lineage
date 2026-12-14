@@ -1138,7 +1138,8 @@ export function buildAgentGraph(
         try {
           const checkpoint = CommittedHopSchema.parse(handoff ?? sess.turnCheckpoint(hopProgress.binding));
           await hopProgress.save({ completed, checkpoint }, deps.signal);
-        } catch {
+        } catch (error) {
+          deps.logger?.debug(`progress save failed — ${trunc(sanitizeForLog(error instanceof Error ? error.message : String(error)), LOG_TRUNC_REJECTION)}`);
           return fail({ source: 'internal', code: 'progress_save_failed', phase: 'active',
             detail: 'Could not save analysis progress.' });
         }
