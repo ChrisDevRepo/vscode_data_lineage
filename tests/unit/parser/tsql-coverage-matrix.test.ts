@@ -9,7 +9,7 @@
  * Unqualified, temp (`#`), variable (`@`) and CTE names never become references.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { parseSqlBody } from '../../../src/engine/sqlBodyParser';
+import { extractExternalRefs, parseSqlBody } from '../../../src/engine/sqlBodyParser';
 import { loadParseRules } from '../helpers/testUtils';
 
 beforeAll(() => { loadParseRules(); });
@@ -323,4 +323,34 @@ describe('the ANSI-89 comma-list scan is linear in the size of the body', () => 
       expect(units / work[i]).toBeLessThan(MAX_RATIO_PER_DOUBLING);
     });
   });
+});
+
+describe('the external-reference scan is linear in the size of the body', () => {
+  const SIZES_KB = [25, 50, 100, 200];
+  // doubling the body doubles linear work (ratio 2); a quadratic scan quadruples it
+  const MAX_RATIO_PER_DOUBLING = 3;
+  // below this a run is too short to time reliably, so the ratio is taken against this floor
+  const FLOOR_MS = 25;
+
+  const body = (unit: string, kb: number) => unit.repeat(Math.ceil(kb * 1024 / unit.length));
+  const elapsedMs = (sql: string): number => {
+    const start = performance.now();
+    extractExternalRefs(sql);
+    return performance.now() - start;
+  };
+  const inputs: Array<[string, (kb: number) => string]> = [
+    ['a long whitespace run', kb => `SELECT 1${body(' ', kb)}FROM dbo.A`],
+    ['a long block comment, blanked to whitespace', kb => `SELECT 1 /*${body('x', kb)}*/ FROM dbo.A`],
+    ['a long IN list of string literals', kb => `SELECT 1 FROM dbo.A WHERE a IN (${body("'abc', ", kb)}'z')`],
+    ['one long COPY INTO source list', kb => `COPY INTO dbo.T FROM ${body("'https://l/f.csv', ", kb)}'https://l/z.csv'`],
+  ];
+
+  it.each(inputs)('%s', (_name, build) => {
+    let previous = 0;
+    for (const kb of SIZES_KB) {
+      const current = elapsedMs(build(kb));
+      if (previous) expect(current / Math.max(previous, FLOOR_MS)).toBeLessThan(MAX_RATIO_PER_DOUBLING);
+      previous = current;
+    }
+  }, 120_000);
 });

@@ -965,12 +965,16 @@ function normalizeCrossDb(raw: string, identifierCaseSensitive: boolean): string
   }).join('.');
 }
 
+/** Separates the string literals of one captured list: `a','b` holds the URLs `a` and `b`. */
+const LITERAL_SEPARATOR = /['"]\s*,\s*N?['"]/;
+
 /**
  * Extracts external file or URL references from raw SQL. Runs before the cleansing pipeline
  * neutralizes string literals, since references (like BULK INSERT paths) sit inside single quotes.
  * Scans through {@link collectMatchesWith} so every rule shares forward progress over zero-length
  * matches; the capture is verbatim because a path or URL is the reference, with no catalog
- * identifier to normalize.
+ * identifier to normalize. A capture may hold several comma-separated literals (`COPY INTO`
+ * source lists), each of which is one reference.
  *
  * @param rawSql - Raw SQL before any preprocessing.
  */
@@ -987,10 +991,12 @@ export function extractExternalRefs(rawSql: string): ExternalRef[] {
   for (const rule of extRules) {
     const urls = new Set<string>();
     collectMatchesWith(uncommentedSql, rule.regex, urls, raw => raw);
-    for (const url of urls) {
-      if (seen.has(url)) continue;
-      seen.add(url);
-      results.push({ url, kind: rule.kind! });
+    for (const capture of urls) {
+      for (const url of capture.split(LITERAL_SEPARATOR)) {
+        if (seen.has(url)) continue;
+        seen.add(url);
+        results.push({ url, kind: rule.kind! });
+      }
     }
   }
 

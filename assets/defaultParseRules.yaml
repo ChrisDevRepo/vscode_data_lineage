@@ -134,12 +134,15 @@ rules:
   # They run BEFORE the cleansing pipeline (which neutralizes string content).
   # Each rule needs a 'kind' field — the label shown on the virtual node.
   # To add custom external sources, add rules here with category: external_ref.
+  # N'...' is the T-SQL Unicode literal prefix. Fabric COPY INTO takes a table name, an optional
+  # column list and one or more comma-separated source URLs. extract_copy_from captures that whole
+  # list inside the outer quotes; the scan splits it at each "','" so every URL becomes one reference.
   - name: extract_openrowset
     enabled: true
     priority: 50
     category: external_ref
     kind: openrowset
-    pattern: "\\bOPENROWSET\\s*\\(\\s*BULK\\s+['\"]([^'\"]+)['\"]"
+    pattern: "\\bOPENROWSET\\s*\\(\\s*BULK\\s+N?['\"]([^'\"]+)['\"]"
     flags: gi
     description: "OPENROWSET(BULK 'url') file reference"
 
@@ -148,15 +151,15 @@ rules:
     priority: 51
     category: external_ref
     kind: copy_from
-    pattern: "\\bCOPY\\s+INTO\\s+\\S+\\s+FROM\\s+['\"]([^'\"]+)['\"]"
+    pattern: "\\bCOPY\\s+INTO\\s+(?:\\[(?:[^\\]]|\\]\\])+\\]|[^\\s\\[\\](])+(?:\\s*\\([^)]*\\))?\\s+FROM\\s+N?['\"]([^'\"]+(?:['\"]\\s*,\\s*N?['\"][^'\"]+)*)['\"]"
     flags: gi
-    description: "COPY INTO ... FROM 'url' file reference"
+    description: "COPY INTO table [(column list)] FROM 'url' [, 'url' ...] file references, one per URL"
 
   - name: extract_bulk_from
     enabled: true
     priority: 52
     category: external_ref
     kind: bulk_from
-    pattern: "\\bBULK\\s+INSERT\\s+\\S+\\s+FROM\\s+['\"]([^'\"]+)['\"]"
+    pattern: "\\bBULK\\s+INSERT\\s+\\S+\\s+FROM\\s+N?['\"]([^'\"]+)['\"]"
     flags: gi
     description: "BULK INSERT ... FROM 'url' file reference"

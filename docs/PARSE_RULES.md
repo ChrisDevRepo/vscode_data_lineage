@@ -19,7 +19,7 @@ Each entry in `rules:` carries:
 | `enabled` |  | Set `false` to skip the rule; defaults to enabled. |
 | `priority` | ✓ | Lower runs first. Choose custom priorities after the shipped rules listed in the built-in YAML. |
 | `category` | ✓ | One of `preprocessing` \| `source` \| `target` \| `exec` \| `external_ref`. Drives edge direction. |
-| `pattern` | ✓ | JavaScript regex that must not match an empty string. **Capture group 1** must be the object reference (or, for `external_ref`, the URL / path inside quotes). |
+| `pattern` | ✓ | JavaScript regex that must not match an empty string. **Capture group 1** must be the object reference (or, for `external_ref`, the URL / path inside quotes; a capture of comma-separated literals, as in `COPY INTO ... FROM 'a', 'b'`, is split into one reference per URL by cutting at each `','`). |
 | `flags` | ✓ | Regex flags; **must include `g`**. `gi` is the usual choice. |
 | `description` |  | Free-text note; the parser does not use it. |
 | `replacement` | preprocessing only | Replacement string applied by a custom preprocessing pass. The built-in `clean_sql` entry documents the built-in cleansing pipeline; editing it has no effect. |
@@ -37,7 +37,7 @@ Categories drive edge direction:
 
 The shipped rules cover common `FROM` / `JOIN` / `APPLY` sources, DML and
 CTAS-style targets, procedure calls, and file references from `OPENROWSET`,
-`COPY INTO`, and `BULK INSERT`. Read
+`COPY INTO` (column list, bracketed names, several source URLs), and `BULK INSERT`, with the T-SQL `N'...'` literal prefix. Read
 [`assets/defaultParseRules.yaml`](../assets/defaultParseRules.yaml) for the
 current names and regex bodies.
 

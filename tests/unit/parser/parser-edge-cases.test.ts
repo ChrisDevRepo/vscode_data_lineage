@@ -871,6 +871,70 @@ describe('extractExternalRefs', () => {
     expect(ref.url).toContain('sales.parquet');
   });
 
+  const FABRIC_URLS: Array<{ name: string; sql: string; refs: Array<{ url: string; kind: string }> }> = [
+    {
+      name: 'COPY INTO with the documented column list',
+      sql: `COPY INTO dbo.Target (OrderId 1, Amount 3) FROM 'https://lake/a.csv' WITH (FILE_TYPE = 'CSV')`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO with column defaults and a bracketed target holding a space',
+      sql: `COPY INTO [Ext Lab].[Target Orders] (OrderId 1, Region DEFAULT 'EU' 2) FROM 'https://lake/a.csv'`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO naming a bracketed target holding a space, without a column list',
+      sql: `COPY INTO [Ext Lab].[Target Orders] FROM 'https://lake/a.csv'`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO naming a table through an empty part',
+      sql: `COPY INTO wh..Target FROM 'https://lake/a.csv'`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO with several source URLs',
+      sql: `COPY INTO dbo.Target FROM 'https://lake/a.csv', 'https://lake/b.csv',\n 'https://lake/c.csv' WITH (FILE_TYPE = 'CSV', FIELDTERMINATOR = ',')`,
+      refs: [
+        { url: 'https://lake/a.csv', kind: 'copy_from' },
+        { url: 'https://lake/b.csv', kind: 'copy_from' },
+        { url: 'https://lake/c.csv', kind: 'copy_from' },
+      ],
+    },
+    {
+      name: 'COPY INTO whose WITH options hold further string literals',
+      sql: `COPY INTO dbo.Target FROM 'https://lake/a.csv' WITH (FILE_TYPE = 'CSV', ERRORFILE = 'https://lake/errors')`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'OPENROWSET with an N-prefixed BULK literal',
+      sql: `SELECT * FROM OPENROWSET(BULK N'https://lake/a.parquet', FORMAT = 'PARQUET') AS r`,
+      refs: [{ url: 'https://lake/a.parquet', kind: 'openrowset' }],
+    },
+    {
+      name: 'OPENROWSET with a DATA_SOURCE option still names its BULK path',
+      sql: `SELECT * FROM OPENROWSET(BULK 'relative/file.csv', DATA_SOURCE = 'MyDS', FORMAT = 'CSV') AS r`,
+      refs: [{ url: 'relative/file.csv', kind: 'openrowset' }],
+    },
+    {
+      name: 'COPY INTO with N-prefixed source URLs',
+      sql: `COPY INTO dbo.Target FROM N'https://lake/a.csv', N'https://lake/b.csv'`,
+      refs: [
+        { url: 'https://lake/a.csv', kind: 'copy_from' },
+        { url: 'https://lake/b.csv', kind: 'copy_from' },
+      ],
+    },
+    {
+      name: 'BULK INSERT from an N-prefixed path',
+      sql: `BULK INSERT dbo.Target FROM N'C:\\Data\\import.csv'`,
+      refs: [{ url: 'C:\\Data\\import.csv', kind: 'bulk_from' }],
+    },
+  ];
+
+  it.each(FABRIC_URLS)('$name', ({ sql, refs }) => {
+    expect(extractExternalRefs(sql)).toEqual(refs);
+  });
+
   it('finds both an external file and a cross-database reference in one body', () => {
     const body = `
       CREATE PROCEDURE [etl].[spLoadMixed] AS
