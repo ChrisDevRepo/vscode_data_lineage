@@ -20,7 +20,8 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   accepts a Microsoft Entra credential. The VS Code host binds the account to the entry’s
   resource endpoint and deployment. The shared provider requests a token for each call.
   OpenAI also supports Sign in with ChatGPT and keeps its tokens in secret storage.
-  Anthropic requires a key. VS Code owns Copilot sign-in.
+  Anthropic requires a key. VS Code owns Copilot sign-in. The core ships the API-key providers; the
+  VS Code adapter registers the language-model lane and ChatGPT sign-in.
   Structured output goes through LangChain's `withStructuredOutput`. Named Azure, OpenAI and
   Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use
   function calling. A generic entry can send a forced tool choice (for structured output and

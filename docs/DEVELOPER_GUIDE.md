@@ -73,18 +73,18 @@ Extension Development Host.
 
 | Path | Owns |
 |------|------|
-| [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter, the only code that imports `vscode`: activation (`extension.ts` loads the runtime bundle; `extensionRuntime.ts` sets up providers and commands), commands, the Quick Actions sidebar, the webview panel, sign-in, connection wizards and the connection store. |
+| [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter, the only code that imports `vscode`: activation (`extension.ts` loads the runtime bundle; `extensionRuntime.ts` sets up providers and commands), commands, the Quick Actions sidebar, the webview panel and its theme mapping, sign-in (including ChatGPT, whose lane it registers), the VS Code language-model lane, connection wizards and the connection store. |
 | [`src/bridge/`](../src/bridge/) | Host-free message handling for the webview and detail panel: handlers by feature in `handlers/`, one dispatcher (`dispatch.ts`), and the ports the host implements (`host.ts`). |
 | [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, regex SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
 | [`src/engine/graphBuilder.ts`](../src/engine/graphBuilder.ts) | Turns the database model into the directed graph the webview draws and analyses. |
 | [`src/engine/shared/`](../src/engine/shared/) | Code shared by the host, the webview and `src/ai/`: the Zod message contract (`bridgeContract.ts`), model schemas, SQL helpers. |
-| [`src/engine/db/`](../src/engine/db/) | Database sessions on the built-in `tedious` driver and connection settings. |
+| [`src/engine/db/`](../src/engine/db/) | Database sessions on the built-in `tedious` driver, connection settings and connection error classification. |
 | [`src/components/`](../src/components/), [`src/hooks/`](../src/hooks/), [`src/contexts/`](../src/contexts/) | The React webview: graph canvas (React Flow), toolbar, filters, side panels. |
 | [`src/detail/`](../src/detail/) | The detail panel with the Monaco SQL viewer. |
 | [`src/ai/`](../src/ai/) | The AI agent graph, exploration state machine, tools, prompts and session memory. |
 | [`src/export/`](../src/export/) | draw.io export. |
 | [`src/utils/`](../src/utils/) | Logging, notifications, redaction, layout worker, helpers. |
-| [`src/index.tsx`](../src/index.tsx), [`src/index.html`](../src/index.html) | Webview entry points. |
+| [`src/index.tsx`](../src/index.tsx), [`src/index.html`](../src/index.html), [`src/webview/`](../src/webview/) | Webview entry points: `index.tsx` picks the VS Code adapter and calls the shared bootstrap `mountWebview`. |
 | [`assets/`](../assets/) | `defaultParseRules.yaml`, `dmvQueries.yaml`, `aiOutputTemplates.yaml` and the demo `.dacpac`. |
 | [`tests/`](../tests/) | `unit/`, `integration/`, `scale/`, plus `fixtures/`, `harness/`, `stubs/` and `tools/`. |
 | [`scripts/`](../scripts/) | Install repair, third-party notices and the isolated search worker build for single-file Node bundles. |
