@@ -57,7 +57,7 @@ export function createHelpContent(host: HostTransport): HelpContent {
     ai: <TabAI
       title="AI models"
       intro={<>Use the models VS Code provides through Copilot, <em>Chat: Manage Language Models</em> or a provider extension. For your own models, set <code>dataLineageViz.ai.provider</code> to <code>api-key</code> and run <span className="font-bold font-mono ln-text-link">Data Lineage: Add AI Model</span> or choose <strong>Add model</strong> in chat. API keys stay in VS Code secret storage. Azure AI Foundry also offers <strong>Sign in with Microsoft</strong> and OpenAI offers <strong>Sign in with ChatGPT</strong>. Anthropic and other OpenAI-compatible endpoints use keys. The wizard tests the connection before saving.</>}
-      usage={<>Open the chat with <strong>Chat</strong> on the right edge of the graph. Type <code>/</code> for <code>/search</code>, <code>/trace</code> and <code>/clear</code>; pick a model in the composer. Use <strong>Thinking</strong> beside the picker when the model offers it.</>}
+      usage={<>Open the chat with <strong>Chat</strong> on the right edge of the graph. Type <code>/</code> for <code>/search</code>, <code>/trace</code> and <code>/clear</code>; pick a model in the composer.</>}
       scope="The lineage tools read only the loaded graph and are inactive when none is loaded."
       tools={{ title: 'Built-in Tools', desc: "Tools for object search, DDL, columns, graph patterns and the on-screen view, plus a hop-by-hop deep analysis with column tracing." }}
       models={{ title: 'Any Model', desc: "Any model VS Code provides, Azure AI Foundry, OpenAI, Anthropic, or any other OpenAI-compatible endpoint. Context is budgeted to the entry's input window." }}

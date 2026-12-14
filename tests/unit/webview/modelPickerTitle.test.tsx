@@ -19,7 +19,7 @@ describe('model picker titles', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     Element.prototype.scrollIntoView = () => undefined;
     const state = { ...initialChatState, ready: true, models: [{ id: 'a', name: NAME, group: 'api-key' as const }], selectedModelId: 'a' };
-    const actions = { selectModel: () => undefined, selectEffort: () => undefined, modelCommand: () => undefined };
+    const actions = { selectModel: () => undefined, modelCommand: () => undefined };
     const host = document.createElement('div');
     document.body.append(host);
     const root = createRoot(host);

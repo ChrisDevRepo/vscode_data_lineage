@@ -20,7 +20,6 @@ export interface ChatActions {
   newChat: () => void;
   modelCommand: (command: ModelCommand) => void;
   selectModel: (modelId: string) => void;
-  selectEffort: (modelId: string, effort: string) => void;
 }
 
 /**
@@ -82,10 +81,9 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
   }, [host]);
   const modelCommand = useCallback((command: ModelCommand) => host.post({ type: 'chat.modelCommand', command }), [host]);
   const selectModel = useCallback((modelId: string) => host.post({ type: 'chat.selectModel', modelId }), [host]);
-  const selectEffort = useCallback((modelId: string, effort: string) => host.post({ type: 'chat.selectEffort', modelId, effort }), [host]);
   const actions: ChatActions = useMemo(
-    () => ({ send, followup, cancel, decideGate, newChat, modelCommand, selectModel, selectEffort }),
-    [send, followup, cancel, decideGate, newChat, modelCommand, selectModel, selectEffort],
+    () => ({ send, followup, cancel, decideGate, newChat, modelCommand, selectModel }),
+    [send, followup, cancel, decideGate, newChat, modelCommand, selectModel],
   );
   return useMemo(() => ({ state, actions }), [state, actions]);
 }

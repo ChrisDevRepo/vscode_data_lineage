@@ -321,7 +321,6 @@ export function createSettingsHandlers(
     'chat.newChat': chatFrame,
     'chat.modelCommand': chatFrame,
     'chat.selectModel': chatFrame,
-    'chat.selectEffort': chatFrame,
     'chat.ready': chatFrame,
   };
 }

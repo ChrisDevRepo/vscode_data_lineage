@@ -122,25 +122,17 @@ function ManageRow({ value, command, label }: { value: string; command: 'manage'
   return <CommandItem value={value} onSelect={() => { setOpen(false); actions.modelCommand(command); }}>{label}</CommandItem>;
 }
 
-/** A thinking level as the picker shows it: the host's id with a capital. */
-const levelName = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
-
 /**
  * Model picker (grouped by source, with the manage rows) in the composer's action row.
- * A named provider's model offers a Thinking switch. A name arrives with its known thinking level
- * and input capacity in brackets; a name too long for the picker is cut with an ellipsis and
- * keeps its full text in the title. With no model configured, the notice and the Add
- * model button instead.
+ * A name arrives with its known thinking level and input capacity in brackets; a name too long
+ * for the picker is cut with an ellipsis and keeps its full text in the title. With no model
+ * configured, the notice and the Add model button instead.
  */
 export function ComposerControls() {
   const { state, actions } = useChatContext();
   const groups = useMemo(() => MODEL_GROUPS.map(group => ({
     ...group,
-    models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({
-      id: model.id,
-      name: model.name,
-      ...(model.efforts ? { efforts: model.efforts.map(id => ({ id, name: levelName(id) })) } : {}),
-    })),
+    models: state.models.filter(model => model.group === group.id).map((model): ModelOption => ({ id: model.id, name: model.name })),
   })).filter(group => group.models.length > 0), [state.models]);
   const models = useMemo(() => groups.flatMap(group => group.models), [groups]);
   if (modelsMissing(state)) {
@@ -160,13 +152,9 @@ export function ComposerControls() {
       models={models}
       value={state.selectedModelId}
       onValueChange={actions.selectModel}
-      // Always controlled: an uncontrolled selector keeps the level picked on the previous model.
-      effort={state.models.find(model => model.id === state.selectedModelId)?.effort ?? ''}
-      onEffortChange={effort => actions.selectEffort(state.selectedModelId, effort)}
     >
       <div className="flex min-w-0 flex-wrap items-center">
         <ModelSelector.Trigger variant="ghost" size="sm" className="max-w-full min-w-0" title={models.find(model => model.id === state.selectedModelId)?.name} />
-        <ModelSelector.Effort className="min-w-0 flex-wrap justify-start gap-1 border-t-0 px-2.5 py-0 [&_[role=radiogroup]]:flex-wrap" />
       </div>
       <ModelSelector.Content>
         <ModelSelector.List>

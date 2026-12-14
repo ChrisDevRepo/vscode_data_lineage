@@ -1,6 +1,7 @@
 /**
  * The chat model picker's names: a known thinking level and input capacity follow the display
- * name in brackets; an unknown value is left out.
+ * name in brackets; an unknown value is left out. The level comes from the entry alone, not from a
+ * pick an older build saved.
  */
 import { describe, expect, it } from 'vitest';
 import { ChatController, formatInputCapacity, type ChatHostDeps } from '../../../src/bridge/chatHandlers';
@@ -53,8 +54,8 @@ describe('picker names', () => {
     expect(await picker({ models: [named({ effort: 'medium' })] })).toEqual([{ id: 'son', name: 'Sonnet (Medium · 200K input)' }]);
   });
 
-  it('follows the level the user picked on the entry', async () => {
-    expect(await picker({ models: [named({ effort: 'medium' })], efforts: { son: 'high' } })).toEqual([{ id: 'son', name: 'Sonnet (High · 200K input)' }]);
+  it('keeps the entry\'s level over one an older build saved', async () => {
+    expect(await picker({ models: [named({ effort: 'medium' })], efforts: { son: 'high' } })).toEqual([{ id: 'son', name: 'Sonnet (Medium · 200K input)' }]);
   });
 
   it('shows no level for a named entry that has none selected', async () => {
@@ -83,12 +84,5 @@ describe('picker names', () => {
     expect(names.map(({ name }) => name)).toEqual(['Model One [m1] (922K input)', 'Model One [m2] (200K input)']);
     const entries = await picker({ models: [named({ id: 'a', effort: 'low' }), named({ id: 'b', effort: 'low' })] });
     expect(entries.map(({ name }) => name)).toEqual(['Sonnet [a] (Low · 200K input)', 'Sonnet [b] (Low · 200K input)']);
-  });
-
-  it('keeps the list order when a pick changes the bracket', async () => {
-    const models = [named({ id: 'a', name: 'Alpha', effort: 'low' }), named({ id: 'b', name: 'Alpha (j)', effort: 'low' })];
-    const names = async (efforts?: Record<string, string>) => (await picker({ models, efforts })).map(({ id }) => id);
-    expect(await names({ a: 'high' })).toEqual(['a', 'b']);
-    expect(await names()).toEqual(['a', 'b']);
   });
 });
