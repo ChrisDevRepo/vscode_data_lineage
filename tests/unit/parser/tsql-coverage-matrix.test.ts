@@ -333,11 +333,12 @@ describe('the external-reference scan is linear in the size of the body', () => 
   const FLOOR_MS = 25;
 
   const body = (unit: string, kb: number) => unit.repeat(Math.ceil(kb * 1024 / unit.length));
-  const elapsedMs = (sql: string): number => {
+  // the fastest of three runs, so one pause on a shared runner does not read as a slower scan
+  const elapsedMs = (sql: string): number => Math.min(...[1, 2, 3].map(() => {
     const start = performance.now();
     extractExternalRefs(sql);
     return performance.now() - start;
-  };
+  }));
   const inputs: Array<[string, (kb: number) => string]> = [
     ['a long whitespace run', kb => `SELECT 1${body(' ', kb)}FROM dbo.A`],
     ['a long block comment, blanked to whitespace', kb => `SELECT 1 /*${body('x', kb)}*/ FROM dbo.A`],
