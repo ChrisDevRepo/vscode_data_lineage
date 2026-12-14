@@ -6,13 +6,14 @@
  */
 import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
-import { ProviderModelPort, type ProviderChat, type ProviderModelPortOptions } from '../model/providerModelPort';
-import { apiKeySecretName, isFoundrySignIn, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type AiProviderMode, type NamedModelEntry } from './modelEntries';
+import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
+import { apiKeySecretName, isFoundrySignIn, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type NamedModelEntry } from './modelEntries';
+import { liveLaneOf, signInLaneOf, type ModelLane, type SignInRequest } from './modelLanes';
 import { createNamedModelPort, type AnthropicMessages, type AzureCredential, type Credential } from './namedProviders';
 import type { BackgroundAccess } from './backgroundSynthesis';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
-import type { SecretStore } from '../../ports';
+import type { HostEnvironment, SecretStore } from '../../ports';
 
 const retryCount = z.int().nonnegative().optional();
 const retryPolicy = z.strictObject({
@@ -31,8 +32,18 @@ export interface ModelPortSources {
    * Keep this function stable for the live grant. Replace it on revocation and refresh the chat.
    */
   readonly authorizeSynthesis?: (entry: NamedModelEntry) => ReturnType<BackgroundAccess['authorize']>;
-  /** Active transport lane, read once from the `ai.provider` setting. */
-  readonly provider: AiProviderMode;
+  /**
+   * Active transport mode, read once from the host's settings: `api-key`, or the id of a
+   * registered lane with live models.
+   */
+  readonly provider: string;
+  /** The optional lanes this host registers; none leaves the API-key providers only. */
+  readonly lanes?: readonly ModelLane[];
+  /**
+   * Where the host runs; required, never inferred. Only `node` reads a stored key or sign-in
+   * token; any other value is refused.
+   */
+  readonly environment: HostEnvironment;
   /** Suppress local setup instructions when the viewer cannot edit the catalog. */
   readonly readOnlyCatalog?: boolean;
   /** The raw `dataLineageViz.ai.models` value. */
@@ -44,59 +55,51 @@ export interface ModelPortSources {
   /** Resolve the Microsoft account binding only for an Azure sign-in entry. */
   readonly foundryCredential?: (entry: NamedModelEntry) => Promise<AzureCredential>;
   readonly secrets?: Pick<SecretStore, 'get'>;
-  /**
-   * The ChatGPT sign-in token, renewed as the host sees fit; asked for on
-   * every request.
-   */
-  readonly token?: (entry: NamedModelEntry) => Promise<string>;
-  /**
-   * The `vscode-lm` lane: the chat a live selection id resolves to right now; the host injects it.
-   * Absent on a host with no language-model catalog.
-   */
-  readonly lmChat?: (id: string) => ProviderChat | undefined;
 }
 
 /**
  * Builds the port for `entryId`, the model the chat picker selected.
  *
- * An `entryId` with the live-model prefix names a language model VS Code lists, which needs no
+ * An `entryId` with the live-model prefix names a model the active live lane lists, which needs no
  * entry and sends no `modelOptions`.
  *
  * @throws `ModelPortError` `invalid_request` when no valid entry is selected, `no_permission` when
- * the entry has no stored key or the host no sign-in, `model_not_found` when no language model
- * matches a live selection.
+ * the entry has no stored key or the host no sign-in, `model_not_found` when no live model matches
+ * a live selection.
  */
 export async function createConfiguredModelPort(
   sources: ModelPortSources,
   options: ProviderModelPortOptions & { readonly entryId: string },
 ): Promise<ProviderModelPort> {
-  const { provider: mode, azureCredential, asyncSynthesis, authorizeSynthesis } = sources;
+  const { azureCredential, asyncSynthesis, authorizeSynthesis } = sources;
+  const lanes = sources.lanes ?? [];
+  const live = liveLaneOf(lanes, sources.provider);
   const policy = retryPolicy.safeParse(sources.retryPolicy);
   if (!policy.success) throw new ModelPortError('invalid_request', 'Invalid host retry policy.');
   const submissionRetries = policy.data?.submissionRetries;
   const missingModel = sources.readOnlyCatalog ? NO_AVAILABLE_MODELS : NO_MODEL_MESSAGE;
   const { entryId, ...portOptions } = options;
   if (!azureCredential && entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
-    if (mode === 'api-key') throw new ModelPortError('invalid_request', missingModel);
-    const chat = sources.lmChat?.(entryId);
-    if (!chat) throw new ModelPortError('model_not_found', `No VS Code language model matches model entry "${entryId}".`);
+    if (!live) throw new ModelPortError('invalid_request', missingModel);
+    const chat = live.chat(entryId);
+    if (!chat) throw new ModelPortError('model_not_found', `No live language model matches model entry "${entryId}".`);
     return new ProviderModelPort(chat, portOptions);
   }
-  const { entries, invalid } = parseModelEntries(sources.models);
-  const entry = mode === 'vscode-lm' ? undefined : entries.find((candidate) => candidate.id === entryId);
+  const { entries, invalid } = parseModelEntries(sources.models, lanes);
+  const entry = live ? undefined : entries.find((candidate) => candidate.id === entryId);
   if (!entry) {
     const named = invalid.find((candidate) => candidate.name === entryId);
     throw new ModelPortError('invalid_request', named
       ? `Model entry "${named.name}" is invalid in ai.models.`
       : missingModel);
   }
-  const named = (model: NamedModelEntry, credential: Credential) => {
+  const named = (model: NamedModelEntry, credential: Credential, signIn?: SignInRequest) => {
     const pause = options.pauseSynthesis;
     const background = asyncSynthesis === true && authorizeSynthesis && pause
       ? { authorize: () => authorizeSynthesis(model), pause, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
       : undefined;
     return createNamedModelPort(model, credential, portOptions, {
-      submissionRetries, background,
+      submissionRetries, background, environment: sources.environment, signIn,
     });
   };
   if (azureCredential || isFoundrySignIn(entry)) {
@@ -116,14 +119,13 @@ export async function createConfiguredModelPort(
     return named(entry, { kind: 'anthropic-messages', send: sources.anthropicMessages });
   }
   // Browser pages and workers must never request stored API keys or subscription tokens.
-  if (typeof self !== 'undefined') {
+  if (sources.environment !== 'node') {
     throw new ModelPortError('no_permission', 'Browser inference requires a host-authorized transport.');
   }
   if (isNamedEntry(entry) && entry.auth === 'sign-in') {
-    const { token } = sources;
-    if (!token) throw new ModelPortError('no_permission', `Model entry "${entry.id}" signs in, and this host offers no sign-in.`);
-    const credential: Credential = { kind: 'token', getToken: () => token(entry) };
-    return named(entry, credential);
+    const signIn = signInLaneOf(lanes, entry.provider);
+    if (!signIn) throw new ModelPortError('no_permission', `Model entry "${entry.id}" signs in, and this host offers no sign-in.`);
+    return named(entry, { kind: 'token', getToken: () => signIn.token(entry) }, signIn.request);
   }
   const apiKey = (await sources.secrets?.get(apiKeySecretName(entry.id)))?.trim();
   if (!apiKey) {

@@ -17,7 +17,7 @@ import { MIN_OFFERED_WINDOW_TOKENS } from '../ai/support/tokenBudget';
 import { parseJson } from '../ai/support/inputNormalization';
 import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
 import type { Logger } from '../utils/log';
-import type { LiveModel } from '../bridge/chatHandlers';
+import type { LiveModel } from '../ai/providers/modelLanes';
 
 /** One language model as the host lists it, free of `vscode` types except the handle. */
 export interface LmModelInfo extends LiveModel {

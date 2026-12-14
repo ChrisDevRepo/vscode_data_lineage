@@ -1,8 +1,5 @@
-import { open, mkdir, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { TurnEvent } from '../runtime/turnEventSink';
 import { safeTraceStringify, type WireRecord } from './wireLog';
-import { markGitIgnored } from '../../utils/gitIgnoredDir';
 
 /**
  * One lifecycle record in the session-scoped AI diagnostic trace. Lifecycle variants carry no
@@ -95,17 +92,36 @@ export interface AiTraceOptions {
   readonly verbose?: boolean;
 }
 
+/** One open trace destination; {@link TraceSink.open} returns it. */
+export interface TraceChannel {
+  /** Where the trace lands, for the host to show the user. */
+  readonly path: string;
+  /** Appends one NDJSON line; settles once the line is durable. */
+  append(line: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+/**
+ * The host's trace destination. The core serializes records; the host decides where they go (a
+ * file under a log root on Node, see `fileTraceSink.ts`) and owns the permissions, so the core
+ * imports no file system.
+ */
+export interface TraceSink {
+  /** Opens a new owner-only session trace under `root`. */
+  open(root: string): Promise<TraceChannel>;
+}
+
 /** Called for append failures after tracing has been enabled successfully. */
 export type AiTraceWriteFailureHandler = (error: unknown, firstFailure: boolean) => void;
 
 /**
- * Single NDJSON sink for AI diagnostics. Starts disabled; {@link enable} opens one session file
- * under `<root>/lm-trace`. Writes are serialized and the file is owner-only (mode 0600) because
- * wire records carry identifiers, SQL, prompts and model responses.
+ * Single NDJSON writer for AI diagnostics. Starts disabled; {@link enable} opens one session trace
+ * on the host's {@link TraceSink}. Writes are serialized, and the sink keeps the destination
+ * owner-only because wire records carry identifiers, SQL, prompts and model responses.
  */
 export class AiTraceWriter {
   private filePath: string | undefined;
-  private handle: FileHandle | undefined;
+  private channel: TraceChannel | undefined;
   private enabling: Promise<string> | undefined;
   private pending: Promise<void> = Promise.resolve();
   private closed = false;
@@ -115,7 +131,7 @@ export class AiTraceWriter {
   /** Tool description hashes whose text this trace already holds. */
   private readonly describedTools = new Set<string>();
 
-  public constructor(private readonly onWriteFailure?: AiTraceWriteFailureHandler) {}
+  public constructor(private readonly sink: TraceSink, private readonly onWriteFailure?: AiTraceWriteFailureHandler) {}
 
   /**
    * Enables tracing for this session; a repeat call returns the existing path.
@@ -153,8 +169,8 @@ export class AiTraceWriter {
 
   /** Queues a record for append; settles after the append, or immediately when disabled. */
   public write(record: AiTraceRecord): Promise<void> {
-    if (!this.handle || this.closed) return Promise.resolve();
-    return this.enqueue(this.handle, this.withNewToolDescriptions(record), true);
+    if (!this.channel || this.closed) return Promise.resolve();
+    return this.enqueue(this.channel, this.withNewToolDescriptions(record), true);
   }
 
   /** A `wire-request` keeps a tool's description only the first time the trace sees its hash. */
@@ -172,12 +188,9 @@ export class AiTraceWriter {
    * Serializes one record onto the append chain. `consumeOneShot` is false for the trace-open stamp
    * so a failure at enable time does not spend the once-per-session warn-level report.
    */
-  private enqueue(handle: FileHandle, record: AiTraceRecord, consumeOneShot: boolean): Promise<void> {
+  private enqueue(channel: TraceChannel, record: AiTraceRecord, consumeOneShot: boolean): Promise<void> {
     const line = `${serializeRecord(record)}\n`;
-    const write = this.pending.then(async () => {
-      await handle.appendFile(line, { encoding: 'utf8' });
-      await handle.sync();
-    });
+    const write = this.pending.then(() => channel.append(line));
     void write.catch((error) => this.reportWriteFailure(error, consumeOneShot));
     this.pending = write.catch(() => {});
     return write;
@@ -220,33 +233,19 @@ export class AiTraceWriter {
     if (this.closed) return;
     this.closed = true;
     await this.pending;
-    await this.handle?.close();
+    await this.channel?.close();
   }
 
   private async openTrace(logRoot: string): Promise<string> {
-    const directory = join(logRoot, 'lm-trace');
-    await mkdir(directory, { recursive: true });
-    await markGitIgnored(directory);
-    const iso = new Date().toISOString().replace(/[:.]/g, '-');
-    const filePath = join(directory, `trace-${iso}.ndjson`);
-    const opening = open(filePath, 'a', 0o600).then(async (handle) => {
-      try {
-        await handle.chmod(0o600);
-        return handle;
-      } catch (error) {
-        await handle.close().catch(() => {});
-        throw error;
-      }
-    });
-    const handle = await opening;
+    const channel = await this.sink.open(logRoot);
     if (this.closed) {
-      await handle.close().catch(() => {});
+      await channel.close().catch(() => {});
       throw new Error('AiTraceWriter: writer is closed.');
     }
-    this.filePath = filePath;
-    this.handle = handle;
-    void this.enqueue(handle, { type: 'trace-open', origin: this.origin, verbose: this.verbose }, false).catch(() => {});
-    return filePath;
+    this.filePath = channel.path;
+    this.channel = channel;
+    void this.enqueue(channel, { type: 'trace-open', origin: this.origin, verbose: this.verbose }, false).catch(() => {});
+    return channel.path;
   }
 
   private reportWriteFailure(error: unknown, consumeOneShot: boolean): void {

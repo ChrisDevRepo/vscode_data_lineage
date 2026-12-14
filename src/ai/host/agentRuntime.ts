@@ -11,6 +11,7 @@ import {
 import { isCancellationOutcome } from '../support/cancellation';
 import { describeTurnStop, sanitizeProviderErrorDiagnostic, type TurnStop } from '../support/text';
 import type { Logger } from '../../utils/log';
+import type { HostEnvironment } from '../../ports';
 import type { TurnEventSink, TurnResultStatus } from '../runtime/turnEventSink';
 import type { AiSession } from '../session/session';
 import { PendingGateSchema, type PendingGate } from '../session/sessionPhase';
@@ -64,6 +65,8 @@ export interface AgentRuntimeDeps extends AgentGraphDeps {
    * caching holds. Empty/omitted on the first turn.
    */
   readonly priorMessages?: readonly ModelMessage[];
+  /** Where the host runs; `browser` waits for a gate decision inside the graph. */
+  readonly environment: HostEnvironment;
 }
 
 /**
@@ -128,7 +131,7 @@ export class AgentRuntime {
     this.logger = deps.logger;
     this.model = deps.model;
     // Browser pages and workers lack the async context used by native interrupt().
-    this.waitInGraph = !deps.segment && typeof self !== 'undefined';
+    this.waitInGraph = !deps.segment && deps.environment === 'browser';
     const { graph, settleRunningNodes } = buildAgentGraph(
       deps, this.waitInGraph ? gate => this.waitForGateDecision(gate) : undefined,
     );

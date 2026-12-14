@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isChatGptSignIn, parseModelEntries } from '../../../src/ai/providers/modelEntries';
+import { chatgptLane, isChatGptSignIn } from '../../../src/ai/providers/chatgptLane';
+import { parseModelEntries } from '../../../src/ai/providers/modelEntries';
 
 /** One check of "this entry signs in under a ChatGPT plan", shared by every caller. */
 const BASE = { id: 'e', name: 'E', model: 'm', maxInputTokens: 1000, maxOutputTokens: 100 };
-const entryOf = (raw: object) => parseModelEntries([{ ...BASE, ...raw }]).entries[0]!;
+const entryOf = (raw: object) => parseModelEntries([{ ...BASE, ...raw }], [chatgptLane(async () => 'token')]).entries[0]!;
 
 describe('isChatGptSignIn', () => {
   it('is true only for an OpenAI entry with auth sign-in', () => {

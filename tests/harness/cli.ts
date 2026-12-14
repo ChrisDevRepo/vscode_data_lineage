@@ -9,9 +9,11 @@ import type * as vscode from 'vscode';
 import { z } from 'zod';
 import { sanitizeProviderErrorDiagnostic } from '../../src/ai/support/text';
 import { AiTraceWriter } from '../../src/ai/observability/aiTraceWriter';
+import { fileTraceSink } from '../../src/ai/observability/fileTraceSink';
 import { apiKeySecretName, isNamedEntry, parseModelEntries, type ModelEntry } from '../../src/ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../../src/ai/providers/modelPortFactory';
-import { lmChatFor, loadLmCatalog } from '../../src/host-vscode/vscodeLmTransport';
+import { loadLmCatalog } from '../../src/host-vscode/vscodeLmTransport';
+import { vscodeLmLane } from '../../src/host-vscode/vscodeLmLane';
 import type { ProviderModelPortOptions, ProviderModelPort } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
 import { followupButtons, runTraceRequest } from '../../src/bridge/followupButtons';
@@ -177,7 +179,7 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): ModelEntry {
  */
 export function createAiTestPort(entry: ModelEntry, apiKey: string, options: ProviderModelPortOptions): Promise<ProviderModelPort> {
   return createConfiguredModelPort(
-    { provider: 'api-key', models: [entry], secrets: { get: async name => (name === apiKeySecretName(entry.id) ? apiKey : undefined) } },
+    { provider: 'api-key', environment: 'node', models: [entry], secrets: { get: async name => (name === apiKeySecretName(entry.id) ? apiKey : undefined) } },
     { ...options, entryId: entry.id },
   );
 }
@@ -264,7 +266,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         await session.dispose();
       }
     } else {
-      traceWriter = new AiTraceWriter();
+      traceWriter = new AiTraceWriter(fileTraceSink);
       await traceWriter.enable(runDir, { origin: 'headless-harness', verbose: options.verbose });
       // A language model takes its window from the host (the first listed model that fits the
       // selector); an OpenAI entry runs on its key.
@@ -281,7 +283,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         const requestId = randomUUID();
         const portOptions: ProviderModelPortOptions = { requestId, budget, traceVerbose: options.verbose, wireLog: record => { void traceWriter!.write(record); } };
         const port = lmInfo
-          ? await createConfiguredModelPort({ provider: 'vscode-lm', models: [], secrets: { get: async () => undefined }, lmChat: lmChatFor(lm) }, { ...portOptions, entryId: lmInfo.selectionId })
+          ? await createConfiguredModelPort({ provider: 'vscode-lm', environment: 'node', lanes: [vscodeLmLane(() => lm)], models: [], secrets: { get: async () => undefined } }, { ...portOptions, entryId: lmInfo.selectionId })
           : await createAiTestPort(entry!, process.env.AI_TEST_API_KEY!.trim(), portOptions);
         const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.uiState === undefined ? {} : { uiState: options.uiState }), ...(options.storedRun ? { storedRun: options.storedRun } : {}), ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
         answeredCards += turn.gates.length;

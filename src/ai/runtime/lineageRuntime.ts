@@ -2,6 +2,7 @@ import { canonicalJson } from '../support/canonicalJson';
 import { observeTurn, type LineageLifecycleEvent, type ObservedTurn } from '../observability/lineageLifecycle';
 import { sha256 } from '../support/sha256';
 import type { Logger } from '../../utils/log';
+import type { HostEnvironment } from '../../ports';
 import type { AgentFailureDetail, PausedTurn, TurnSegment } from '../host/agentRuntime';
 import { AgentRuntime } from '../host/agentRuntime';
 import type { ModelPort } from '../model/modelPort';
@@ -75,6 +76,8 @@ export interface LineageRuntimeDeps {
   readonly traceWriter?: AiTraceWriter;
   /** Capture the current mount at turn start, before a later approval can clear its preview. */
   readonly capturePreviewClear?: () => (() => void) | undefined;
+  /** Where the host runs. */
+  readonly environment: HostEnvironment;
 }
 
 /**
@@ -172,6 +175,7 @@ export class LineageRuntime {
       sink: input.sink,
       signal: input.signal,
       maxRounds: this.deps.maxRounds,
+      environment: this.deps.environment,
       priorMessages: session.getDiscoveryHistory(),
       logger: this.deps.logger?.forTurn(requestKey, input.request.id),
       traceSyntheticRejection,

@@ -30,7 +30,7 @@ describe('Anthropic rejected tool call', () => {
       bodies.push(JSON.parse(init?.body ?? '{}'));
       return Response.json(message);
     }));
-    const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, { budget: shippedTurnBudget(0) });
+    const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, { budget: shippedTurnBudget(0) }, { environment: 'node' });
     const result = await port.generateToolTurn({
       messages: [
         new HumanMessage('go'),
