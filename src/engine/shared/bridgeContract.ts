@@ -156,10 +156,10 @@ const LineageNodeSchema = z.object({
 });
 
 /** Zod schema of a directed dependency or execution relationship between two lineage nodes. */
-const LineageEdgeSchema = z.object({
+export const LineageEdgeSchema = z.object({
   source: z.string(),
   target: z.string(),
-  type: z.enum(['body', 'dependency', 'exec']).optional(),
+  type: z.enum(['body', 'exec']),
   deleteOnly: z.literal(true).optional(),
 });
 
@@ -170,7 +170,7 @@ const SchemaInfoSchema = z.object({
 });
 
 /** Validated phase-one metadata; checked catalog policy survives the host/webview boundary. */
-const SchemaPreviewSchema: z.ZodType<SchemaPreview> = z.object({
+export const SchemaPreviewSchema: z.ZodType<SchemaPreview> = z.object({
   identifierCaseSensitive: z.boolean().optional(),
   schemas: z.array(SchemaInfoSchema),
   totalObjects: z.number(),
@@ -186,7 +186,7 @@ const CatalogEntrySchema = z.object({
 });
 
 /** Strict IPC boundary schema for DatabaseModel payloads crossing between the host and webview. */
-const DatabaseModelSchema = z.object({
+export const DatabaseModelSchema = z.object({
   identifierCaseSensitive: z.boolean().optional(),
   nodes: z.array(LineageNodeSchema),
   edges: z.array(LineageEdgeSchema),
@@ -415,7 +415,7 @@ const ExpandedSchemaViewSchema = z.object({
  * `showExpandedSchemaClusters` are the view shape (schema clusters, individual objects, or a mix);
  * they stay optional so a profile missing them still restores.
  */
-const FilterProfileSchema = z.object({
+export const FilterProfileSchema = z.object({
   id: z.string(),
   /**
    * Absent on legacy views; current encoding preserves literal identifier delimiters and URL

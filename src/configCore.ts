@@ -125,15 +125,25 @@ interface SettingDeclaration {
   order?: number;
 }
 
-const groups = contributes.configuration.map(({ title, properties }) => ({
+const ACRONYMS = new Set(['ai', 'sql', 'dmv', 'ddl']);
+
+/** `layout.edgeStyle` → `Layout › Edge style`: sentence case per segment, acronyms upper. */
+function labelFromKey(key: string): string {
+  return key.split('.').map(segment => segment.replace(/([a-z])([A-Z])/g, '$1 $2').split(' ')
+    .map(word => (ACRONYMS.has(word.toLowerCase()) ? word.toUpperCase() : word.toLowerCase())).join(' '))
+    .map(text => text.charAt(0).toUpperCase() + text.slice(1)).join(' › ');
+}
+
+const groups = contributes.configuration.map(({ id, title, properties }) => ({
+  id,
   title,
   settings: Object.entries(properties).flatMap(([name, declaration]): SettingDeclaration[] => {
     const { type } = declaration;
     if (type !== 'integer' && type !== 'boolean' && !('enum' in declaration)) return [];
     const key = name.slice('dataLineageViz.'.length);
-    const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('.', ' › ')
-      .replace(/\b(ai|dmv|[a-z])/g, c => c.toUpperCase());
-    return [{ ...declaration, key, label } as SettingDeclaration];
+    // A key in its group's own namespace (`layout.edgeStyle` in `dataLineageViz.layout`) drops it.
+    const own = `dataLineageViz.${key.split('.')[0]}` === id;
+    return [{ ...declaration, key, label: labelFromKey(own ? key.slice(key.indexOf('.') + 1) : key) } as SettingDeclaration];
   }).sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity)),
 }));
 // Only hosts with segmented turns offer this control. Local turns have no time limit.
@@ -145,11 +155,34 @@ groups.find(group => group.settings.some(setting => setting.key === 'ai.enabled'
 });
 const declarations = new Map(groups.flatMap(group => group.settings.map(d => [d.key, d] as const)));
 
-/** Supported scalar controls in manifest order. Keys omit the dataLineageViz prefix. */
-export function settingGroups(supportedKeys: ReadonlySet<string>) {
-  return groups.map(({ title, settings }) => ({
+/** A host's change to one setting: its group id and/or its label. */
+export interface SettingOverride {
+  /** The `id` of the group the setting moves to. */
+  group?: string;
+  /** Replaces the derived label. */
+  label?: string;
+}
+
+/**
+ * Supported scalar controls in manifest order. Keys omit the dataLineageViz prefix. A group's `id`
+ * is its manifest category id, stable across renames of its English `title`; a host matches on it.
+ *
+ * @param overrides - Per-key host changes; a key the host does not support is ignored.
+ * @throws When an override names a group id the manifest does not declare.
+ */
+export function settingGroups(supportedKeys: ReadonlySet<string>, overrides: Readonly<Record<string, SettingOverride>> = {}) {
+  const ids = new Set(groups.map(group => group.id));
+  for (const [key, { group }] of Object.entries(overrides)) {
+    if (group !== undefined && !ids.has(group)) throw new Error(`Setting override for ${key} names unknown group ${group}`);
+  }
+  const supported = groups.flatMap(({ id, settings }) => settings
+    .filter(({ key }) => supportedKeys.has(key))
+    .map(setting => ({ group: overrides[setting.key]?.group ?? id, setting })));
+  return groups.map(({ id, title }) => ({
+    id,
     title,
-    settings: settings.filter(({ key }) => supportedKeys.has(key)).map(d => structuredClone(d)),
+    settings: supported.filter(entry => entry.group === id)
+      .map(({ setting }) => ({ ...structuredClone(setting), label: overrides[setting.key]?.label ?? setting.label })),
   })).filter(group => group.settings.length);
 }
 

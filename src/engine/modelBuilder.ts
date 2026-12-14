@@ -22,7 +22,6 @@ import { parseSqlBody, extractExternalRefs } from './sqlBodyParser';
 import { quoteIdentifier, stripBrackets, splitSqlName, schemaKey } from '../utils/sql';
 import { Logger, trunc, sanitizeForLog } from '../utils/log';
 import { redactSecrets } from '../utils/redact';
-import { ColumnStore } from './columnStore';
 import { SYSTEM_SCHEMAS, XML_METHODS, CLR_TYPE_METHODS } from './shared/sqlMetadata';
 import { normalizeName } from './shared/sqlIdentifier';
 import { computeSchemas } from './shared/modelSchemas';
@@ -97,20 +96,6 @@ export function buildModel(
     ...(identifierCaseSensitive && { identifierCaseSensitive }),
     parseStats: stats,
   };
-}
-
-/** Transfers heavy metadata (columns, DDL) from nodes into the ColumnStore. */
-export function populateColumnStore(model: DatabaseModel, store: ColumnStore): void {
-  for (const node of model.nodes) {
-    if (node.columns && node.columns.length > 0) {
-      store.setColumns(node.id, node.columns);
-      node.hasColumns = true;
-    }
-    if (node.bodyScript) {
-      store.setDdl(node.id, node.bodyScript);
-      node.hasDdl = true;
-    }
-  }
 }
 
 /** Constructs a display catalog for cross-schema resolution and neighbor discovery. */

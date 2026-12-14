@@ -202,6 +202,7 @@
     },
     "configuration": [
       {
+        "id": "dataLineageViz.import",
         "title": "Import",
         "properties": {
           "dataLineageViz.maxNodes": {
@@ -272,6 +273,7 @@
         }
       },
       {
+        "id": "dataLineageViz.databaseConnection",
         "title": "Database Connection",
         "properties": {
           "dataLineageViz.dmvQueryTimeout": {
@@ -368,6 +370,7 @@
         }
       },
       {
+        "id": "dataLineageViz.tableStatistics",
         "title": "Table Statistics",
         "properties": {
           "dataLineageViz.tableStatistics.enabled": {
@@ -429,6 +432,7 @@
         }
       },
       {
+        "id": "dataLineageViz.layout",
         "title": "Layout",
         "properties": {
           "dataLineageViz.layout.direction": {
@@ -500,6 +504,7 @@
         }
       },
       {
+        "id": "dataLineageViz.trace",
         "title": "Trace",
         "properties": {
           "dataLineageViz.trace.defaultUpstreamLevels": {
@@ -521,6 +526,7 @@
         }
       },
       {
+        "id": "dataLineageViz.analysis",
         "title": "Analysis",
         "properties": {
           "dataLineageViz.analysis.hubMinDegree": {
@@ -550,6 +556,7 @@
         }
       },
       {
+        "id": "dataLineageViz.ai",
         "title": "AI Assistant",
         "properties": {
           "dataLineageViz.ai.enabled": {

@@ -14,8 +14,7 @@ import { redactSecrets } from '../../utils/redact';
 import { errorMessage } from '../../utils/errorMessage';
 import { importDatabase, previewDatabase } from '../../engine/databaseImport';
 import { createProject, updateProject, type ProjectStore } from '../../engine/projectStore';
-import { buildBareGraph } from '../../ai/support/graphUtils';
-import { populateColumnStore } from '../../engine/modelBuilder';
+import { bindModelToSession } from '../../ai/session/bindModel';
 import {
   LOAD_RESULT_TYPES,
   type ExtensionToWebviewMsg,
@@ -26,10 +25,8 @@ import { buildExtensionConfig, readDeclaredNumericSetting } from '../../configCo
 
 /**
  * Installs a freshly built model as the session's current one, without posting to a webview, so a
- * command-driven load leaves the session as a bridge-driven load does: column store repopulated and
- * source labels set. The lineage store is opened for `project` only, fire-and-forget; the snapshot
- * is taken synchronously because the write runs later on the storage queue, when the session may
- * hold another model.
+ * command-driven load leaves the session as a bridge-driven load does. The desktop-only source
+ * label (a file name or server/database) is derived here; {@link bindModelToSession} does the rest.
  *
  * @param store - Consulted for the source label; read only when `project` is set.
  */
@@ -40,18 +37,12 @@ export function applyModelToSession(
   project?: { id: string; name: string } | null,
   store?: ProjectStore | null,
 ): void {
-  sess.columnStore.clear();
-  sess.clearDiscoveryTranscript(); // a new model invalidates prior-turn chat memory
-  populateColumnStore(model, sess.columnStore);
-  sess.model = model;
-  sess.graph = buildBareGraph(model);
-  sess.isDbSession = isDb;
-  sess.currentProjectId = project?.id ?? null;
-  if (project) sess.projectName = project.name;
   const conn = project ? store?.projects.find((p) => p.id === project.id)?.connection : undefined;
-  sess.sourceLabel = isDb
+  const sourceLabel = isDb
     ? (conn?.type === 'database' ? `database (${conn.connectionInfo.server} / ${conn.connectionInfo.database})` : 'database')
     : (conn?.type === 'dacpac' ? `dacpac (${path.basename(conn.path)})` : 'dacpac');
+  bindModelToSession(sess, model, { isDb, sourceLabel, projectId: project?.id });
+  if (project) sess.projectName = project.name;
 }
 
 const MAX_DACPAC_BYTES = 50 * 1024 * 1024; // 50 MB

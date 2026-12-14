@@ -80,6 +80,49 @@ describe('VS Code settings manifest consistency', () => {
     for (const [key, setting] of ai) expect(setting.markdownDescription, `${key} says when it applies`).toMatch(/^Applies /);
   });
 
+  it('every category has a unique id, and the groups carry it', () => {
+    const pkg = JSON.parse(readFileSync(rootPath('package.json'), 'utf-8')) as { contributes: { configuration: Array<{ id?: string; title: string }> } };
+    const ids = pkg.contributes.configuration.map(category => category.id);
+    expect(ids.every(id => typeof id === 'string' && id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+    const all = new Set(Object.keys(manifestSettings()).map(key => key.slice('dataLineageViz.'.length)));
+    const groups = settingGroups(all);
+    for (const group of groups) {
+      const category = pkg.contributes.configuration.find(c => c.id === group.id);
+      expect(category?.title, `${group.id} keeps its manifest title`).toBe(group.title);
+    }
+  });
+
+  it('labels are sentence case without the group name, keeping AI, SQL, DMV and DDL upper', () => {
+    const all = new Set(Object.keys(manifestSettings()).map(key => key.slice('dataLineageViz.'.length)).concat('ai.automaticContinuationInterval'));
+    const groups = settingGroups(all);
+    const label = (key: string) => groups.flatMap(g => g.settings).find(s => s.key === key)?.label;
+    expect(label('layout.edgeStyle')).toBe('Edge style');
+    expect(label('ai.maxRounds')).toBe('Max rounds');
+    expect(label('dmvQueryTimeout')).toBe('DMV query timeout');
+    expect(label('ai.automaticContinuationInterval')).toBe('Automatic continuation interval');
+    for (const group of groups) {
+      for (const { key, label: text } of group.settings) {
+        expect(text, `${key} label`).toMatch(/^[A-Z0-9]/);
+        expect(text.toLowerCase().startsWith(group.title.toLowerCase()), `${key} repeats ${group.title}`).toBe(false);
+        const lowered = text.replace(/\b(AI|SQL|DMV|DDL)\b/g, m => m.toLowerCase());
+        expect(lowered.slice(1), `${key} sentence case`).toBe(lowered.slice(1).toLowerCase().replace(/› ./g, m => m.toUpperCase()));
+      }
+    }
+  });
+
+  it('a host override moves a key to another group id and replaces its label', () => {
+    const keys = new Set(['dmvQueryTimeout', 'maxNodes', 'ai.enabled']);
+    const base = settingGroups(keys);
+    const target = base.find(g => g.settings.some(s => s.key === 'maxNodes'))!;
+    const moved = settingGroups(keys, { dmvQueryTimeout: { group: target.id, label: 'Warehouse metadata query timeout' } });
+    const movedTarget = moved.find(g => g.id === target.id)!;
+    expect(movedTarget.settings.find(s => s.key === 'dmvQueryTimeout')?.label).toBe('Warehouse metadata query timeout');
+    expect(moved.some(g => g.settings.some(s => s.key === 'dmvQueryTimeout') && g.id !== target.id)).toBe(false);
+    expect(moved.length).toBe(base.length - 1);
+    expect(() => settingGroups(keys, { maxNodes: { group: 'no-such-group' } })).toThrow(/no-such-group/);
+  });
+
   it('keeps no own copy of the VS Code models', () => {
     expect(JSON.stringify(manifestSettings()['dataLineageViz.ai.models']), 'ai.models offers no vscode-lm entry').not.toContain('vscode-lm');
   });

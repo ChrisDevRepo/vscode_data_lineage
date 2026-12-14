@@ -10,7 +10,7 @@
  * Stores ordered column arrays by node ID.
  */
 
-import type { ColumnDef } from './types';
+import type { ColumnDef, DatabaseModel } from './types';
 
 /**
  * Manages the lifecycle and retrieval of column definitions and DDL scripts.
@@ -67,5 +67,19 @@ export class ColumnStore {
   clear(): void {
     this.cols.clear();
     this.ddl.clear();
+  }
+}
+
+/** Transfers heavy metadata (columns, DDL) from nodes into the ColumnStore. */
+export function populateColumnStore(model: DatabaseModel, store: ColumnStore): void {
+  for (const node of model.nodes) {
+    if (node.columns && node.columns.length > 0) {
+      store.setColumns(node.id, node.columns);
+      node.hasColumns = true;
+    }
+    if (node.bodyScript) {
+      store.setDdl(node.id, node.bodyScript);
+      node.hasDdl = true;
+    }
   }
 }

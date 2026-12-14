@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseParseRulesYaml } from '../../src/configCore';
 import { extractDacpac } from '../../src/engine/dacpacExtractor';
-import { populateColumnStore } from '../../src/engine/modelBuilder';
+import { populateColumnStore } from '../../src/engine/columnStore';
 import { loadRules } from '../../src/engine/sqlBodyParser';
 import { buildBareGraph } from '../../src/ai/support/graphUtils';
 import { AiSession } from '../../src/ai/session/session';
