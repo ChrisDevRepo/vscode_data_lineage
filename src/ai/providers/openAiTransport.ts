@@ -8,6 +8,7 @@
  */
 import { classifyRateLimitError } from '@langchain/core/utils/async_caller';
 import { AIMessage, type AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
+import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatOpenAI, type ChatOpenAIResponses } from '@langchain/openai';
 import { createBackgroundSynthesis, type BackgroundAccess } from './backgroundSynthesis';
 import { thinkingLevel, type OpenAiModelEntry } from './modelEntries';
@@ -82,6 +83,10 @@ export interface InferencePolicy {
   /** Where the host runs; `browser` refuses an Azure endpoint the host did not authorize. */
   readonly environment?: HostEnvironment;
   readonly submissionRetries?: number;
+  /** The thinking level of a named entry that sets none; absent: `medium`. */
+  readonly defaultEffort?: string;
+  /** What the provider reports the model takes; `null`: none reported or unknown. */
+  readonly capabilities?: ModelCapabilities | null;
   readonly background?: BackgroundAccess & { readonly statusReadRetries: number };
 }
 

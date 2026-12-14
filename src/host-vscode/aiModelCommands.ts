@@ -134,6 +134,7 @@ function testConnection(entry: ModelEntry, secrets: vscode.SecretStorage, logger
       const port = await createConfiguredModelPort(
         {
           provider: 'api-key', environment: 'node', models: [entry], lanes: signInLanes(secrets, logger),
+          reasoningEffort: vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get<string>('reasoningEffort'),
           secrets: { get: async () => apiKey },
           foundryCredential: async (target) => {
             const signIn = foundrySignIn(secrets, logger);

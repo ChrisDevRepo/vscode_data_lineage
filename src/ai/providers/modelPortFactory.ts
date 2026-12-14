@@ -9,7 +9,8 @@ import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
 import { apiKeySecretName, isFoundrySignIn, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type NamedModelEntry } from './modelEntries';
 import { liveLaneOf, signInLaneOf, type ModelLane, type SignInRequest } from './modelLanes';
-import { createNamedModelPort, type AnthropicMessages, type AzureCredential, type Credential } from './namedProviders';
+import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
+import { NAMED_PROVIDERS, createNamedModelPort, type AnthropicMessages, type AzureCredential, type Credential } from './namedProviders';
 import type { BackgroundAccess } from './backgroundSynthesis';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
@@ -46,6 +47,11 @@ export interface ModelPortSources {
   readonly environment: HostEnvironment;
   /** Suppress local setup instructions when the viewer cannot edit the catalog. */
   readonly readOnlyCatalog?: boolean;
+  /**
+   * The thinking level of a named entry that sets no `effort`, read from the host's
+   * `ai.reasoningEffort`; absent: `medium`. A live-model lane and a generic entry never get it.
+   */
+  readonly reasoningEffort?: string;
   /** The raw `dataLineageViz.ai.models` value. */
   readonly models: unknown;
   /** When set, only the authorized Azure deployment can run. Stored keys are never read. */
@@ -93,13 +99,13 @@ export async function createConfiguredModelPort(
       ? `Model entry "${named.name}" is invalid in ai.models.`
       : missingModel);
   }
-  const named = (model: NamedModelEntry, credential: Credential, signIn?: SignInRequest) => {
+  const named = (model: NamedModelEntry, credential: Credential, signIn?: SignInRequest, capabilities?: ModelCapabilities | null) => {
     const pause = options.pauseSynthesis;
     const background = asyncSynthesis === true && authorizeSynthesis && pause
       ? { authorize: () => authorizeSynthesis(model), pause, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
       : undefined;
     return createNamedModelPort(model, credential, portOptions, {
-      submissionRetries, background, environment: sources.environment, signIn,
+      submissionRetries, background, environment: sources.environment, signIn, defaultEffort: sources.reasoningEffort, capabilities,
     });
   };
   if (azureCredential || isFoundrySignIn(entry)) {
@@ -137,6 +143,6 @@ export async function createConfiguredModelPort(
     );
   }
   return isNamedEntry(entry)
-    ? named(entry, { kind: 'api-key', apiKey })
+    ? named(entry, { kind: 'api-key', apiKey }, undefined, await NAMED_PROVIDERS[entry.provider].capabilities?.(entry, apiKey, options.logger))
     : createProviderModelPort(entry, apiKey, portOptions, submissionRetries);
 }

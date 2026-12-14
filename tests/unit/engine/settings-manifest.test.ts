@@ -6,6 +6,7 @@ import { readFileSync } from 'fs';
 import { describe, it, expect } from 'vitest';
 import { rootPath } from '../helpers/testUtils';
 import { DEFAULT_CONFIG } from '../../../src/engine/types';
+import { DEFAULT_EFFORT } from '../../../src/ai/providers/namedProviders';
 import { automaticContinuation, settingGroups, settingsFromValues } from '../../../src/configCore';
 
 type Setting = { default?: unknown; order?: number; markdownDescription?: string };
@@ -49,6 +50,7 @@ const runtimeDefaults: Record<string, unknown> = {
   'dataLineageViz.ai.discoveryTokenBudget': 10_000,
   'dataLineageViz.ai.outputTemplateFile': '',
   'dataLineageViz.ai.provider': 'vscode-lm',
+  'dataLineageViz.ai.reasoningEffort': DEFAULT_EFFORT,
   'dataLineageViz.ai.models': [],
 };
 

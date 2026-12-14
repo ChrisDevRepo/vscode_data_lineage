@@ -17,6 +17,7 @@
  */
 import type { Logger } from '../../utils/log';
 import Anthropic from '@anthropic-ai/sdk';
+import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import type { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
@@ -76,12 +77,21 @@ type NamedChatModel = ReturnType<typeof createChatOpenAi> | ChatAnthropic;
  */
 export interface NamedProvider {
   /**
-   * The chat model of `entry`, at its `effort` level (absent: the provider's own). `streaming`
+   * The chat model of `entry`, at its `effort` level (absent: the host's `defaultEffort`, else
+   * `DEFAULT_EFFORT`). `streaming`
    * makes it a stream; otherwise it is one plain request/response.
    */
   create(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel;
-  /** The class option that sets the entry's thinking level. */
-  effort(level: string): Partial<ChatOpenAI & ChatAnthropicInput>;
+  /**
+   * The class option that sets the entry's thinking level; `capabilities` are what the provider
+   * reports for the model, for a provider that reports them.
+   */
+  effort(level: string, capabilities?: ModelCapabilities | null): Partial<ChatOpenAI & ChatAnthropicInput>;
+  /**
+   * The model's capabilities as the provider's API reports them, for a provider that does; `null`
+   * when it reports none or the lookup fails.
+   */
+  capabilities?(entry: NamedModelEntry, apiKey: string, logger?: Logger): Promise<ModelCapabilities | null>;
   /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
   /**
@@ -132,6 +142,12 @@ const AZURE_V1_PATH = '/openai/v1';
 export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 
+/** The thinking level of a named entry that sets none, when the host supplies no setting. */
+export const DEFAULT_EFFORT = 'medium';
+
+/** The entry's thinking level, else the host setting's, else the core default. */
+const effortOf = (entry: NamedModelEntry, policy?: InferencePolicy) => entry.effort ?? policy?.defaultEffort ?? DEFAULT_EFFORT;
+
 type OpenAiReasoningEffort = NonNullable<ChatOpenAI['reasoning']>['effort'];
 type AnthropicEffort = NonNullable<NonNullable<ChatAnthropicInput['outputConfig']>['effort']>;
 
@@ -169,7 +185,7 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, streaming:
     // A signed-in entry's own rules (zero data retention, no output cap) override the defaults.
     ...policy?.signIn?.chatOptions,
     streaming,
-    ...(entry.effort ? NAMED_PROVIDERS.openai.effort(entry.effort) : {}),
+    ...NAMED_PROVIDERS.openai.effort(effortOf(entry, policy)),
   }, policy);
 }
 
@@ -219,7 +235,7 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
     useResponsesApi: true,
     maxTokens: entry.maxOutputTokens,
     streaming,
-    ...(entry.effort ? NAMED_PROVIDERS.azure.effort(entry.effort) : {}),
+    ...NAMED_PROVIDERS.azure.effort(effortOf(entry, policy)),
   }, policy);
 }
 
@@ -250,7 +266,7 @@ function hostedMessages(
 function createAnthropic(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel {
   const hosted = credential.kind === 'anthropic-messages';
   const retries = hosted ? 0 : policy?.submissionRetries;
-  const level = entry.effort ? NAMED_PROVIDERS.anthropic.effort(entry.effort) : {};
+  const level = NAMED_PROVIDERS.anthropic.effort(effortOf(entry, policy), policy?.capabilities);
   return new ChatAnthropic({
     model: entry.model,
     ...(hosted ? hostedMessages(entry, credential.send)
@@ -291,6 +307,30 @@ export function logged(
       throw failure;
     }
   };
+}
+
+const LOOKUP_TIMEOUT_MS = 10_000;
+const modelCapabilities = new Map<string, ModelCapabilities | null>();
+
+/**
+ * The capabilities of an Anthropic model from its Models API, read once per model and session. A
+ * failed lookup is the same as none reported (and not kept): the model then gets no thinking
+ * level, and the port's warning says so. The request gives up after {@link LOOKUP_TIMEOUT_MS}, so
+ * it holds a turn at most 10 s; the debug line names only the status.
+ */
+async function capabilitiesOf(entry: NamedModelEntry, apiKey: string, logger?: Logger): Promise<ModelCapabilities | null> {
+  const known = modelCapabilities.get(entry.model);
+  if (known !== undefined) return known;
+  try {
+    const client = new Anthropic({ apiKey, baseURL: withoutTrailingSlash(entry.url ?? ANTHROPIC_BASE_URL), maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS });
+    const { capabilities } = await client.models.retrieve(entry.model);
+    modelCapabilities.set(entry.model, capabilities);
+    return capabilities;
+  } catch (error) {
+    const status = error instanceof Anthropic.APIConnectionTimeoutError ? 'timeout' : error instanceof Anthropic.APIError ? error.status ?? 'error' : 'error';
+    logger?.debug(`model-capabilities lookup failed model=${entry.model} status=${status}`);
+    return null;
+  }
 }
 
 async function listAnthropic(credential: Credential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
@@ -349,14 +389,20 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     // The entry's effort is adaptive thinking. A later call in the turn changes the
     // prompt and tools, so a thinking block signed earlier is another conversation:
     // drop that block and continue. The beta header is what makes the drop legal.
-    effort: (level) => ({
-      thinking: {
-        type: 'adaptive',
-        block_binding: { prefix_mismatch_behavior: 'drop_block' },
-      },
-      outputConfig: { effort: level as AnthropicEffort },
-      clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
+    // Each part only where the model's capabilities say it takes it: some models take the level
+    // without adaptive thinking, others neither.
+    effort: (level, capabilities) => ({
+      ...(capabilities?.thinking.types.adaptive.supported ? {
+        thinking: {
+          type: 'adaptive' as const,
+          block_binding: { prefix_mismatch_behavior: 'drop_block' as const },
+        },
+        clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
+      } : {}),
+      ...(capabilities?.effort.supported && (capabilities.effort as unknown as Record<string, { supported: boolean } | null>)[level]?.supported
+        ? { outputConfig: { effort: level as AnthropicEffort } } : {}),
     }),
+    capabilities: capabilitiesOf,
     forcedToolChoice: false,
     message: asNativeToolError,
     // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
@@ -369,9 +415,9 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
 };
 
 /**
- * `entry` as a provider chat: the provider's own class, as is, at the entry's `effort`.
+ * `entry` as a provider chat: the provider's own class, as is, at the level it sends.
  */
-function createNamedChat(entry: NamedModelEntry, credential: Credential, policy: InferencePolicy): ProviderChat {
+function createNamedChat(entry: NamedModelEntry, credential: Credential, policy: InferencePolicy, logger?: Logger): ProviderChat {
   const provider = NAMED_PROVIDERS[entry.provider];
   const { signIn } = policy;
   const auth = credential.kind === 'azure-token' ? credential.kind : entry.auth ?? 'api-key';
@@ -383,12 +429,19 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, policy:
   const synthesis = provider.responses && !signIn && policy.background
     ? provider.create(entry, credential, false, policy)
     : plain;
+  // An OpenAI-class client sends no level for a model name it does not know as a reasoning model,
+  // so its own request is the source of the level the trace states.
+  const requested = effortOf(entry, policy);
+  const params = provider.responses ? (streamed as ChatOpenAI).invocationParams() : undefined;
+  const effort = (params ? ('reasoning' in params ? params.reasoning?.effort : undefined)
+    : provider.effort(requested, policy.capabilities).outputConfig?.effort) ?? undefined;
+  if (effort !== requested) logger?.warn(`thinking level not sent: entry=${entry.id} model=${entry.model} (the model takes none, or its capabilities are unknown)`);
   // The call options of the one resend after a provider refused strict.
   const { strict: _strict, ...lenientOptions } = provider.callOptions;
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${auth}` },
-    wire: { lane: 'api-key', ...(entry.effort ? { reasoningEffort: entry.effort } : {}), maxOutputTokens: entry.maxOutputTokens },
+    wire: { lane: 'api-key', reasoningEffort: effort, maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
     request: (messages: readonly BaseMessage[], tools, toolChoice, mode) => ({
       model: mode.streamed || (mode.structured && provider.responses) ? streamed
@@ -411,5 +464,5 @@ export function createNamedModelPort(
   entry: NamedModelEntry, credential: Credential, options: ProviderModelPortOptions,
   policy: InferencePolicy & { readonly environment: HostEnvironment },
 ): ProviderModelPort {
-  return new ProviderModelPort(createNamedChat(entry, credential, policy), options);
+  return new ProviderModelPort(createNamedChat(entry, credential, policy, options.logger), options);
 }

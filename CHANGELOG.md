@@ -5,6 +5,7 @@
 ### Added
 - AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration.
 - Your own AI models (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry (key or Sign in with Microsoft), OpenAI (key or Sign in with ChatGPT), Anthropic or an OpenAI-compatible endpoint.
+- Setting for the default thinking level of Azure, OpenAI and Anthropic models.
 
 ### Removed
 - Microsoft deprecated chat participants: the chat panel replaces `@lineage` and its `#` tools; Copilot models need no setup.

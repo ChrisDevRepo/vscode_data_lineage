@@ -173,6 +173,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
             provider: readAiProviderMode(),
             environment: 'node' as const,
             models: cfg.get('models'),
+            reasoningEffort: cfg.get<string>('reasoningEffort'),
             secrets: context.secrets,
             foundryCredential: foundry.credential,
             lanes,

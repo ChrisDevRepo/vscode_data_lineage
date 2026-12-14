@@ -60,7 +60,7 @@ export interface WireModelFacts {
   readonly family: string;
   readonly version: string;
   readonly lane?: WireLane;
-  /** Reasoning effort the entry asked for. */
+  /** Thinking level the request carries (the entry's effort, else the setting's). */
   readonly reasoningEffort?: string;
   /** Output cap the entry sets (`maxOutputTokens`). */
   readonly maxOutputTokens?: number;
