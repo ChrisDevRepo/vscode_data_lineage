@@ -1,0 +1,56 @@
+import { useRef, type ReactNode } from 'react';
+import { ErrorBoundary } from './ErrorBoundary';
+import { useHost } from '../contexts/HostContext';
+import type { HostTransport } from '../ports';
+
+/** Delay before the reload request, so the fallback renders and the error report posts first. */
+const RELOAD_DELAY_MS = 800;
+/** Host-state key that remembers the session already asked for its one reload. */
+const RELOAD_REQUESTED_KEY = 'reloadRequested';
+/** Transports that asked, for a host whose state does not outlive the page. */
+const askedThisPage = new WeakSet<HostTransport>();
+
+function reloadSpent(host: HostTransport): boolean {
+  return askedThisPage.has(host) || host.getState()?.[RELOAD_REQUESTED_KEY] === true;
+}
+
+/** Asks the host to reload; false when the session already had its one reload. */
+function reloadOnce(host: HostTransport): boolean {
+  if (reloadSpent(host)) return false;
+  askedThisPage.add(host);
+  host.setState({ ...(host.getState() ?? {}), [RELOAD_REQUESTED_KEY]: true });
+  setTimeout(() => host.post({ type: 'reload' }), RELOAD_DELAY_MS);
+  return true;
+}
+
+interface ReloadBoundaryProps {
+  children: ReactNode;
+  /** Shown while the one reload is on its way. */
+  recovering: ReactNode;
+  resetKey?: string;
+  context?: Record<string, unknown>;
+}
+
+/**
+ * The one crash recovery for a render error: the view reloads once per session, because the
+ * reload keeps the same host state; a repeat error after that stays on screen with its message
+ * instead of looping. The error always reaches the host through the ErrorBoundary report.
+ */
+export function ReloadBoundary({ children, recovering, resetKey, context }: ReloadBoundaryProps) {
+  const host = useHost();
+  const scheduled = useRef(false);
+  return (
+    <ErrorBoundary
+      resetKey={resetKey}
+      context={context}
+      onError={() => { scheduled.current = reloadOnce(host) || scheduled.current; }}
+      fallback={({ error }) => (scheduled.current || !reloadSpent(host) ? recovering : (
+        <div className="px-4 py-3 text-xs" role="alert" style={{ color: 'var(--ln-fg-description)' }}>
+          The view hit an error it could not recover from: {error?.message ?? 'unknown error'}
+        </div>
+      ))}
+    >
+      {children}
+    </ErrorBoundary>
+  );
+}

@@ -15,8 +15,8 @@ const NEUTRAL_THEME: Record<string, string> = {
 export function mirrorVsCodeTheme(body: HTMLElement = document.body): () => void {
   const apply = (): void => {
     const theme = NEUTRAL_THEME[body.getAttribute('data-vscode-theme-kind') ?? ''];
-    if (theme) body.setAttribute('data-ln-theme', theme);
-    else body.removeAttribute('data-ln-theme');
+    if (!theme) body.removeAttribute('data-ln-theme');
+    else if (body.getAttribute('data-ln-theme') !== theme) body.setAttribute('data-ln-theme', theme);
     body.toggleAttribute('data-ln-reduce-motion', body.classList.contains('vscode-reduce-motion'));
   };
   apply();

@@ -2063,3 +2063,28 @@ body[data-ln-reduce-motion] *::after {
 }
 
 /* #endregion */
+
+/* #region High contrast */
+
+/* Under a contrast theme (`data-ln-theme` `contrast-light` or `contrast-dark`) surfaces get a visible boundary from
+   `--ln-contrast-border`, the host's contrast border colour; a host that sets none keeps the text colour. The rules sit
+   last so they win over the surface rules above at equal specificity. */
+body[data-ln-theme^="contrast-"] :is(.ln-ai-description-overlay, .ln-tooltip, .ln-popover, .ln-dropdown) {
+  border-color: var(--ln-contrast-border, currentColor);
+}
+
+body[data-ln-theme^="contrast-"] .react-flow__minimap {
+  border: 2px solid var(--ln-contrast-border, currentColor);
+}
+
+/* The secondary button has no fill, so it gets its boundary from the contrast border, and every button kind shows
+   hover through the contrast active border. */
+body[data-ln-theme^="contrast-"] .ln-btn-secondary {
+  border-color: var(--ln-contrast-border, currentColor);
+}
+
+body[data-ln-theme^="contrast-"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn-ghost, .ln-btn-icon):hover:not(:disabled) {
+  border-color: var(--ln-contrast-active-border, var(--ln-focus-border));
+}
+
+/* #endregion */

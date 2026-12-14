@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+/**
+ * The shared webview bootstrap: a host supplies its transport and adapter content, core mounts
+ * the app (or the detail view), reports failures, and reloads a repeating render error once.
+ */
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mountWebview } from '../../../src/webview/mountWebview';
+import { useHost } from '../../../src/contexts/HostContext';
+import type { HostTransport } from '../../../src/ports';
+
+const seen = vi.hoisted(() => ({ appProps: undefined as Record<string, unknown> | undefined, throwInApp: false }));
+
+vi.mock('../../../src/components/App', () => ({
+  App: (props: Record<string, unknown>) => {
+    seen.appProps = props;
+    if (seen.throwInApp) throw new Error('app exploded');
+    return <p>app</p>;
+  },
+}));
+vi.mock('../../../src/detail/DetailApp', () => ({
+  DetailApp: () => <p>detail {useHost() ? 'with host' : ''}</p>,
+}));
+
+let state: Record<string, unknown> | undefined;
+const post = vi.fn();
+const posted = (type: string) => post.mock.calls.filter(([message]) => message.type === type);
+
+function transport(): HostTransport {
+  return { post, subscribe: () => () => undefined, getState: () => state, setState: (next) => { state = next; } };
+}
+
+async function mount(options: Partial<Parameters<typeof mountWebview>[1]> = {}): Promise<HTMLElement> {
+  const root = document.createElement('div');
+  document.body.append(root);
+  await act(async () => { await mountWebview(root, { host: transport(), ...options }); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  return root;
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  state = undefined;
+  seen.appProps = undefined;
+  seen.throwInApp = false;
+  post.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  document.body.replaceChildren();
+});
+
+describe('mountWebview', () => {
+  it('mounts the app with the host-supplied chat flag, logo and help content', async () => {
+    const helpContent = { branding: <b>brand</b> };
+    const root = await mount({ chatEnabled: true, logoUri: 'logo.svg', loadHelpContent: async () => helpContent });
+    expect(root.textContent).toBe('app');
+    expect(seen.appProps).toMatchObject({ chatEnabled: true, logoUri: 'logo.svg', helpContent });
+  });
+
+  it('mounts the detail view in detail mode, inside the host transport', async () => {
+    const root = await mount({ detail: true });
+    expect(root.textContent).toBe('detail with host');
+    expect(seen.appProps).toBeUndefined();
+  });
+
+  it('reloads once for an app that throws on every render, then shows the error', async () => {
+    seen.throwInApp = true;
+    await mount();
+    const second = await mount();
+    expect(posted('reload')).toHaveLength(1);
+    expect(second.textContent).toContain('app exploded');
+    expect(posted('error').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('forwards an unhandled rejection to the host in app mode', async () => {
+    await mount();
+    const event = new Event('unhandledrejection') as Event & { reason: unknown };
+    event.reason = new Error('late failure');
+    window.dispatchEvent(event);
+    expect(posted('error').some(([message]) => message.source === 'unhandled-rejection')).toBe(true);
+  });
+
+  it('reports a failed help chunk and leaves a visible message', async () => {
+    const root = await mount({ loadHelpContent: async () => { throw new Error('chunk missing'); } });
+    expect(posted('error')[0][0]).toMatchObject({ source: 'window-error' });
+    expect(root.textContent).toContain('could not load');
+  });
+});

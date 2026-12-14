@@ -15,11 +15,11 @@ function ExtLink({ url, openExternal, children }: {
 }
 
 /** Supplies VS Code commands and documentation links through the panel transport. */
-export function createHelpContent(host: HostTransport): HelpContent {
+export function createHelpContent(host: HostTransport, logoUri: string | undefined): HelpContent {
   const openExternal = (url: string) => host.post({ type: 'open-external', url });
   return {
     branding: <>
-      <img src={window.LOGO_URI} alt="" className="h-8 w-auto" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+      <img src={logoUri} alt="" className="h-8 w-auto" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
       <span className="text-xs ln-text-muted">v{__APP_VERSION__}</span>
     </>,
     sources: {
