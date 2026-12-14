@@ -233,6 +233,8 @@ export interface HandlerPorts {
     openSettings(): void;
     /** Reloads the panel. */
     reload(): void;
+    /** Whether `reload` acts now (absent: always); the error toast promises a reload only then. */
+    canReload?(): boolean;
     /** Tells the host whether a model is loaded. */
     setModelLoaded(loaded: boolean): void;
   };

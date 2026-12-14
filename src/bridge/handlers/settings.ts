@@ -284,7 +284,8 @@ export function createSettingsHandlers(
       });
 
       const pointer = ports.diagnosticsPointer ? ` — ${ports.diagnosticsPointer}` : '';
-      const userMessage = source === 'error-boundary'
+      const reloading = source === 'error-boundary' && !!ports.panel && (ports.panel.canReload?.() ?? true);
+      const userMessage = reloading
         ? `Data Lineage hit an error and is reloading the view${pointer}.`
         : `Data Lineage encountered an unexpected error${pointer}.`;
 
