@@ -8,7 +8,8 @@ import type { Logger } from '../utils/log';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import type { ConnectionFailure } from '../bridge/host';
 import { describeConnection, type BuiltInConnection } from '../engine/db/connectionSettings';
-import { DbConnectionError, MicrosoftSignInError, sqlErrorNumber, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
+import { DbConnectionError, sqlErrorNumber, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
+import { classifyConnectionError, errorCode, isDriverError } from '../engine/db/connectionErrorKind';
 import { readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
 import { pickAccount, signInForSql } from './entraSignIn';
 import { redactSecrets } from '../utils/redact';
@@ -53,72 +54,6 @@ export const CONNECTION_ERROR_LABELS: Readonly<Record<ConnectionErrorActionId, s
   showLog: 'Show Log',
 };
 
-type ErrorKind =
-  | 'tokenRejected' | 'loginFailed' | 'cannotOpenDatabase' | 'unavailable' | 'certificate' | 'network'
-  | 'signInCancelled' | 'permission' | 'other';
-
-const UNAVAILABLE_NUMBERS: ReadonlySet<number> = new Set([40613, 40197, 40501, 40532, 10928, 10929]);
-/** Codes of a connect that timed out or dropped, as a server that is still starting also causes. */
-const STARTING_CODES: ReadonlySet<string> = new Set(['ETIMEOUT', 'ESOCKET']);
-const PERMISSION_NUMBERS: ReadonlySet<number> = new Set([229, 297, 300]);
-const NETWORK_CODES: ReadonlySet<string> = new Set(['ETIMEOUT', 'ESOCKET', 'ENOTFOUND', 'ECONNREFUSED']);
-
-const CERTIFICATE_TEXT = /self[- ]signed certificate|unable to verify the first certificate|unable to get local issuer certificate|certificate chain|certificate (?:is not trusted|has expired)|CERT_[A-Z_]+/i;
-const NETWORK_TEXT = /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|Failed to connect to .+ in \d+ms/i;
-const UNAVAILABLE_TEXT = /is not currently available|service is currently busy|encountered an error processing your request|requested by the login\.\s+The login failed/i;
-const PERMISSION_TEXT = /permission was denied|permission denied|does not have permission to perform this action/i;
-const TOKEN_REJECTED_TEXT = /not currently configured to accept this token/i;
-const SIGN_IN_TEXT = /Microsoft sign-in did not complete|User did not consent to login/i;
-const CANNOT_OPEN_DATABASE_TEXT = /Cannot open database\s+["'].+["']\s+requested by the login|not able to access the database/i;
-
-function errorCode(err: unknown): string | undefined {
-  const code = (err as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' ? code : undefined;
-}
-
-/**
- * Whether an error came from the SQL driver rather than this extension's own logic: driver errors
- * carry a numeric SQL Server error number or an `E…` code (`ELOGIN`, `ETIMEOUT`, `ESOCKET`,
- * `EREQUEST`).
- * @internal
- */
-export function isDriverError(err: unknown): boolean {
-  return sqlErrorNumber(err) !== undefined || /^E[A-Z]+$/.test(errorCode(err) ?? '');
-}
-
-/**
- * Whether the error is the user cancelling a Microsoft sign-in (including declining consent), not a
- * failure.
- */
-export function isSignInCancelled(err: unknown): boolean {
-  return classify(err) === 'signInCancelled';
-}
-
-/**
- * Whether the connect failure is transient, so one automatic retry can succeed: the server is
- * unavailable or still starting (an `unavailable` error, or a connect that timed out or dropped).
- * A failed login, a missing permission, an unknown host and any other error are not.
- */
-export function isTransientConnectionError(err: unknown): boolean {
-  const kind = classify(err);
-  return kind === 'unavailable' || (kind === 'network' && STARTING_CODES.has(errorCode(err) ?? ''));
-}
-
-function classify(err: unknown): ErrorKind {
-  const text = errorMessage(err);
-  const number = sqlErrorNumber(err);
-  const code = errorCode(err);
-  if (err instanceof MicrosoftSignInError || SIGN_IN_TEXT.test(text)) return 'signInCancelled';
-  if (TOKEN_REJECTED_TEXT.test(text)) return 'tokenRejected';
-  if (number === 18456 || /Login failed for user/i.test(text)) return 'loginFailed';
-  if (number === 4060 || number === 916 || CANNOT_OPEN_DATABASE_TEXT.test(text)) return 'cannotOpenDatabase';
-  if ((number !== undefined && UNAVAILABLE_NUMBERS.has(number)) || UNAVAILABLE_TEXT.test(text)) return 'unavailable';
-  if (CERTIFICATE_TEXT.test(text)) return 'certificate';
-  if ((number !== undefined && PERMISSION_NUMBERS.has(number)) || PERMISSION_TEXT.test(text)) return 'permission';
-  if ((code !== undefined && NETWORK_CODES.has(code)) || NETWORK_TEXT.test(text)) return 'network';
-  return 'other';
-}
-
 function grantStatement(grant: string, user: string | undefined): string {
   const principal = user ? quoteIdentifier(user) : '[user_or_group]';
   return `GRANT ${grant} TO ${principal};`;
@@ -138,7 +73,7 @@ export function describeConnectionError(
   target: ConnectionErrorTarget,
   hooks: ConnectionErrorHooks = {},
 ): { message: string; actions: ConnectionErrorAction[] } {
-  const kind = classify(err);
+  const kind = classifyConnectionError(err);
   const number = sqlErrorNumber(err);
   const hint = kind === 'permission' ? ' Permission denied.' : '';
   const detail = hooks.queryOperation && number !== undefined

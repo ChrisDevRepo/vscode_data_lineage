@@ -1,6 +1,6 @@
 import type { Uri, Webview } from 'vscode';
-import { buildWebviewCsp } from '../utils/cspBuilder';
-import { getNonce } from '../utils/getNonce';
+import { buildWebviewCsp } from './cspBuilder';
+import { getNonce } from './getNonce';
 import { getUri } from './getUri';
 
 /**

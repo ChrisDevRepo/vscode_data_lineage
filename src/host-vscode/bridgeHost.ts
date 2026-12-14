@@ -58,16 +58,21 @@ export function withCancellableProgress<T>(title: string, task: (signal: AbortSi
   });
 }
 
+/** The VS Code host supplies every optional group the adapter itself relies on. */
+export type VsCodeBridgeHost = BridgeHost & { files: NonNullable<BridgeHost['files']> };
+
 /** Creates a concrete {@link BridgeHost} implementation tied to a specific WebviewPanel. */
-export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, outputChannel: vscode.LogOutputChannel): BridgeHost {
+export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, outputChannel: vscode.LogOutputChannel): VsCodeBridgeHost {
   const bridgeLogger = Logger.create(outputChannel, 'Bridge');
   return {
     postMessage: (msg) => postToWebview(panel, msg, bridgeLogger),
     openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
-    showOpenDialog: async ({ title, filters }) => (await vscode.window.showOpenDialog({ canSelectMany: false, title, filters }))?.[0]?.toString(),
-    showSaveDialog: async ({ defaultPath }) => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath) }))?.toString(),
-    readFile: (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
-    writeFile: (uri, content) => vscode.workspace.fs.writeFile(vscode.Uri.parse(uri), content),
+    files: {
+      showOpenDialog: async ({ title, filters }) => (await vscode.window.showOpenDialog({ canSelectMany: false, title, filters }))?.[0]?.toString(),
+      showSaveDialog: async ({ defaultPath }) => (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath) }))?.toString(),
+      readFile: (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
+      writeFile: (uri, content) => vscode.workspace.fs.writeFile(vscode.Uri.parse(uri), content),
+    },
     withProgress: withCancellableProgress,
     getConfiguration: () => vscode.workspace.getConfiguration('dataLineageViz'),
     getGlobalState: () => context.globalState,

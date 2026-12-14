@@ -1,7 +1,7 @@
-import type { DatabaseModel } from '../../engine/types';
-import { populateColumnStore } from '../../engine/columnStore';
-import { buildBareGraph } from '../support/graphUtils';
-import type { AiSession } from './session';
+import type { DatabaseModel } from '../engine/types';
+import { populateColumnStore } from '../engine/columnStore';
+import { buildBareGraph } from '../ai/support/graphUtils';
+import type { AiSession } from '../ai/session/session';
 
 /** What a host knows about the model it binds; the session cannot derive it from the model. */
 export interface ModelBinding {

@@ -14,7 +14,7 @@ import { buildSchemaGraph } from '../engine/graphBuilder';
 import {
   deriveGraphDisplayMode,
   deriveInitialGraphMode,
-  RENDER_LIMIT_NOTICE,
+  renderLimitNotice as renderLimitText,
   deriveViewSnapshotTransition,
   userFilterForHost,
   aiPreviewDisplayFilter,
@@ -158,6 +158,8 @@ export interface AppProps {
   /** Why chat is off while `chatEnabled` is false; the dock's pane shows it. */
   chatUnavailableReason?: string;
   helpContent?: HelpContent;
+  /** The host's name for its settings in the render-limit notice, e.g. `VS Code settings`. */
+  settingsName?: string;
   /** Searches bodies for the active source. Column search always uses the model. */
   searchSqlBodies?: SearchSqlBodies;
 }
@@ -190,7 +192,8 @@ export function LoadedWorkbench(props: LoadedWorkbenchProps) {
           <div ref={root} tabIndex={-1} className="h-full min-h-0">
             <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
               loaded={props} chatEnabled={props.chatEnabled} chatUnavailableReason={props.chatUnavailableReason}
-              searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent} />
+              searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent}
+              settingsName={props.settingsName} />
           </div>
         </ChatDockStateContext.Provider>
       </ShortcutRoot.Provider>
@@ -203,7 +206,7 @@ export function App(props: AppProps) {
   return <Application {...props} />;
 }
 
-function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, searchSqlBodies }:
+function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, settingsName, searchSqlBodies }:
   AppProps & { loaded?: LoadedWorkbenchProps }) {
   const host = useHost();
   const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
@@ -1649,7 +1652,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
     <div className="absolute inset-0 z-40 flex items-center justify-center" style={{ background: 'color-mix(in srgb, var(--ln-bg) 70%, transparent)' }}>
       <div className="text-center p-8 max-w-md rounded-lg" style={{ ...RENDER_LIMIT_SURFACE_STYLE, color: 'var(--ln-fg)' }}>
         <div style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>Render limit reached</div>
-        <div style={{ fontSize: 13, color: 'var(--ln-fg-muted)' }}>{RENDER_LIMIT_NOTICE}</div>
+        <div style={{ fontSize: 13, color: 'var(--ln-fg-muted)' }}>{renderLimitText(settingsName)}</div>
       </div>
     </div>
   ) : null;

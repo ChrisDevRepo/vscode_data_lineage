@@ -226,10 +226,15 @@ export function serializeExpandedSchemas(expandedSchemas: ReadonlySet<string> | 
 /**
  * Instruction on every render-limit screen: the current view stays selected and nothing is drawn.
  * The same sentence covers the base graph and a trace, path, analysis or AI scope; the user changes
- * filters or `dataLineageViz.renderLimit`, and the notice never switches views, shrinks a trace or
+ * filters or the render-limit setting, and the notice never switches views, shrinks a trace or
  * offers a button.
+ *
+ * @param settingsName - The host's name for its settings, e.g. `VS Code settings`; `settings` when
+ *   the host gives none.
  */
-export const RENDER_LIMIT_NOTICE = 'Reduce filter scope or adjust VS Code settings.';
+export function renderLimitNotice(settingsName = 'settings'): string {
+  return `Reduce filter scope or adjust ${settingsName}.`;
+}
 
 /**
  * Node count a trace from `nodeId` at the given depths would render. BFS only, no layout, so it is

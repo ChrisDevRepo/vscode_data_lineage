@@ -1,16 +1,16 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { type AiSession } from '../ai/session/session';
-import { Logger } from '../utils/log';
+import { Logger, OUTPUT_POINTER } from '../utils/log';
 import type { MainPanelToExtensionMsg } from '../engine/shared/bridgeContract';
 import type { MessageHandlers } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
-import type { BridgeHost, DacpacFile, HandlerPorts, HandlerState } from '../bridge/host';
+import type { DacpacFile, HandlerPorts, HandlerState } from '../bridge/host';
 import { createLoadHandlers } from '../bridge/handlers/load';
 import { createProjectHandlers } from '../bridge/handlers/projects';
 import { createDetailHandlers } from '../bridge/handlers/detail';
 import { createSettingsHandlers, formatDebugDump } from '../bridge/handlers/settings';
-import { postToDetail } from './bridgeHost';
+import { postToDetail, type VsCodeBridgeHost } from './bridgeHost';
 import { webviewHtml } from './webviewHtml';
 import { vscodeNotifier } from './notices';
 import {
@@ -18,7 +18,8 @@ import {
 } from './dbHost';
 import { errorMessage } from '../utils/errorMessage';
 import { createDbEnv } from './connectionCommands';
-import { connectionFailure, isTransientConnectionError, reportConnectionError } from './connectionErrors';
+import { connectionFailure, reportConnectionError } from './connectionErrors';
+import { isTransientConnectionError } from '../engine/db/connectionErrorKind';
 
 declare const __BUILD_TIMESTAMP__: string;
 
@@ -137,7 +138,7 @@ function createReportOpener(reportDocumentRef: ReportDocumentRef, bridgeLogger: 
  * @returns The per-message-type handler map plus the panel-dispose cleanup.
  */
 export function createMessageHandlers(
-  host: BridgeHost,
+  host: VsCodeBridgeHost,
   context: vscode.ExtensionContext,
   getSession: () => AiSession,
   outputChannel: vscode.LogOutputChannel,
@@ -150,7 +151,7 @@ export function createMessageHandlers(
   const dmvQueries = createDmvQueryCache(() => loadDmvQueries(outputChannel, context.extensionUri));
   const dbEnv = createDbEnv(context.secrets, outputChannel, dmvQueries.get);
 
-  const dacpacFile = (uri: vscode.Uri, readFrom = uri.toString()): DacpacFile => ({ path: uri.fsPath, read: () => host.readFile(readFrom) });
+  const dacpacFile = (uri: vscode.Uri, readFrom = uri.toString()): DacpacFile => ({ path: uri.fsPath, read: () => host.files.readFile(readFrom) });
 
   const state: HandlerState = { current: undefined, cachedDacpac: null, lastConnectionInfo: undefined, detailPanel: undefined, lastDetailNode: null, getSession };
   const ports: HandlerPorts = {
@@ -160,6 +161,7 @@ export function createMessageHandlers(
     ...persistence,
     loadDemo: loadDemoFlag,
     chat,
+    diagnosticsPointer: OUTPUT_POINTER,
     db: {
       connect: (...args) => connectDatabase(dbEnv, ...args),
       failure: connectionFailure,
@@ -176,34 +178,40 @@ export function createMessageHandlers(
     },
     dacpacs: {
       pick: async () => {
-        const picked = await host.showOpenDialog({ filters: { 'DACPAC': ['dacpac'] }, title: 'Select a .dacpac file' });
+        const picked = await host.files.showOpenDialog({ filters: { 'DACPAC': ['dacpac'] }, title: 'Select a .dacpac file' });
         return picked ? dacpacFile(vscode.Uri.parse(picked), picked) : undefined;
       },
       file: (filePath) => dacpacFile(vscode.Uri.file(filePath)),
       demo: () => dacpacFile(vscode.Uri.joinPath(context.extensionUri, 'assets', 'demo.dacpac')),
       isNotFound: (err) => err instanceof vscode.FileSystemError && err.code === 'FileNotFound',
     },
-    openDetail: (title, onMessage, onClosed) => {
-      const extensionUri = context.extensionUri;
-      const panel = vscode.window.createWebviewPanel('dataLineageDetail', title, vscode.ViewColumn.Beside, {
-        enableScripts: true,
-        localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'dist'), vscode.Uri.joinPath(extensionUri, 'images')],
-      });
-      panel.webview.html = getDetailWebviewHtml(panel.webview, extensionUri);
-      panel.onDidDispose(onClosed);
-      panel.webview.onDidReceiveMessage(onMessage);
-      return {
-        setTitle: (text) => { panel.title = text; },
-        reveal: () => panel.reveal(vscode.ViewColumn.Beside),
-        dispose: () => panel.dispose(),
-        post: (msg, logger) => postToDetail(panel, msg, logger),
-      };
+    detail: {
+      open: (title, onMessage, onClosed) => {
+        const extensionUri = context.extensionUri;
+        const panel = vscode.window.createWebviewPanel('dataLineageDetail', title, vscode.ViewColumn.Beside, {
+          enableScripts: true,
+          localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'dist'), vscode.Uri.joinPath(extensionUri, 'images')],
+        });
+        panel.webview.html = getDetailWebviewHtml(panel.webview, extensionUri);
+        panel.onDidDispose(onClosed);
+        panel.webview.onDidReceiveMessage(onMessage);
+        return {
+          setTitle: (text) => { panel.title = text; },
+          reveal: () => panel.reveal(vscode.ViewColumn.Beside),
+          dispose: () => panel.dispose(),
+          post: (msg, logger) => postToDetail(panel, msg, logger),
+        };
+      },
     },
-    openReport: createReportOpener(reportDocumentRef, bridgeLogger),
-    revealFile: (uri) => { vscode.commands.executeCommand('revealFileInOS', vscode.Uri.parse(uri)); },
-    openSettings: () => { vscode.commands.executeCommand('workbench.action.openSettings', 'dataLineageViz'); },
-    reload: () => { vscode.commands.executeCommand('dataLineageViz.open', { replace: true }); },
-    setModelLoaded: (loaded) => { void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', loaded); },
+    report: {
+      open: createReportOpener(reportDocumentRef, bridgeLogger),
+      reveal: (uri) => { vscode.commands.executeCommand('revealFileInOS', vscode.Uri.parse(uri)); },
+    },
+    panel: {
+      openSettings: () => { vscode.commands.executeCommand('workbench.action.openSettings', 'dataLineageViz'); },
+      reload: () => { vscode.commands.executeCommand('dataLineageViz.open', { replace: true }); },
+      setModelLoaded: (loaded) => { void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', loaded); },
+    },
   };
 
   const settings = createSettingsHandlers(state, ports);

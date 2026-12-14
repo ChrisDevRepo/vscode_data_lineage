@@ -116,7 +116,7 @@ if ((window as unknown as { __DETAIL_MODE__?: boolean }).__DETAIL_MODE__) {
           </div>
         }
       >
-        <App chatEnabled={window.AI_CHAT_ENABLED} helpContent={createHelpContent(getHost())} />
+        <App chatEnabled={window.AI_CHAT_ENABLED} settingsName="VS Code settings" helpContent={createHelpContent(getHost())} />
       </ErrorBoundary>
     );
   }).catch(err => reportBootstrapFailure('panel', root, err));

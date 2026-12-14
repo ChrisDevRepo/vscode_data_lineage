@@ -2,7 +2,7 @@ import * as path from 'path';
 import { type AiSession } from '../../ai/session/session';
 import { Logger, trunc, LOG_TRUNC_LIST, type LogChannel } from '../../utils/log';
 import { createNotices } from '../../utils/notifications';
-import type { BridgeHost, HandlerPorts, HandlerState } from '../host';
+import { requireCapability, type BridgeHost, type HandlerPorts, type HandlerState } from '../host';
 import type { MessageHandlers } from '../dispatch';
 import { postProjectsList, PROJECT_STORE_KEY } from './projects';
 import { type DatabaseModel, DEFAULT_CONFIG } from '../../engine/types';
@@ -14,7 +14,7 @@ import { redactSecrets } from '../../utils/redact';
 import { errorMessage } from '../../utils/errorMessage';
 import { importDatabase, previewDatabase } from '../../engine/databaseImport';
 import { createProject, updateProject, type ProjectStore } from '../../engine/projectStore';
-import { bindModelToSession } from '../../ai/session/bindModel';
+import { bindModelToSession } from '../bindModel';
 import {
   LOAD_RESULT_TYPES,
   type ExtensionToWebviewMsg,
@@ -149,7 +149,10 @@ export function createLoadHandlers(
   state: HandlerState,
   ports: HandlerPorts,
 ): Pick<MessageHandlers<MainPanelToExtensionMsg>, LoadMessage> {
-  const { host, channel, db, dacpacs, store } = ports;
+  const { host, channel, store } = ports;
+  // A request needing an omitted group is refused on arrival, not when the handlers are built.
+  const db = () => requireCapability(ports.db, 'database access');
+  const dacpacs = () => requireCapability(ports.dacpacs, 'DACPAC files');
   const { getSession } = state;
   const bridgeLogger = Logger.create(channel, 'Bridge');
   const dacpacLogger = Logger.create(channel, 'Dacpac');
@@ -187,7 +190,7 @@ export function createLoadHandlers(
    */
   function setCurrentModel(m: DatabaseModel, isDb: boolean, project?: { id: string; name: string } | null): void {
     applyModelToSession(getSession(), m, isDb, project, project ? store.load() : null);
-    ports.setModelLoaded(true);
+    ports.panel?.setModelLoaded(true);
     if (!isDb) state.lastConnectionInfo = undefined;
     state.lastDetailNode = null;
     if (state.detailPanel) {
@@ -243,13 +246,14 @@ export function createLoadHandlers(
             source = new AbortController();
           }
           const mySignal = source.signal;
-          return host.withProgress(title, async (progressSignal) => {
+          // `call` drops the method's generic, so the result is typed back to `R`.
+          return requireCapability(host.withProgress, 'progress notifications').call(host, title, async (progressSignal) => {
             try {
               return await task(AbortSignal.any([progressSignal, mySignal]));
             } finally {
               if (isRetry) retrying = false;
             }
-          });
+          }) as PromiseLike<R>;
         },
       };
       try {
@@ -267,7 +271,7 @@ export function createLoadHandlers(
   async function handleLoadDemo(host: BridgeHost, onModelBuilt?: (model: DatabaseModel) => void) {
     const config = buildExtensionConfig(host.getConfiguration());
     try {
-      const demo = dacpacs.demo();
+      const demo = dacpacs().demo();
       dacpacLogger.debug(`Loading demo dacpac from: ${demo.path}`);
       const data = await demo.read();
       if (isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
@@ -295,7 +299,7 @@ export function createLoadHandlers(
 
   /** Loads the DMV queries and reads the per-query budget in ms; the first step of both phases. */
   async function dmvInputs(host: BridgeHost) {
-    const queries = await db.loadQueries();
+    const queries = await db().loadQueries();
     const seconds = readDeclaredNumericSetting(host.getConfiguration(), 'dmvQueryTimeout', DEFAULT_CONFIG.dmvQueryTimeout);
     return { queries, timeoutMs: seconds * 1000 };
   }
@@ -335,7 +339,7 @@ export function createLoadHandlers(
   ) {
     const onConnecting = (label: string) => { void host.postMessage({ type: 'db-progress', label }); };
     const dbLogger = Logger.create(channel, 'DB');
-    await host.withProgress(title, async (signal) => {
+    await requireCapability(host.withProgress, 'progress notifications').call(host, title, async (signal) => {
       let session: DbSession | undefined;
       try {
         session = await connectFn(undefined, signal, onConnecting);
@@ -346,14 +350,14 @@ export function createLoadHandlers(
           host.postMessage({ type: 'db-cancelled' });
         }
       } catch (err) {
-        const failure = db.failure(err, session);
+        const failure = db().failure(err, session);
         if (failure) {
           const { target } = failure;
           // A retry reconnects the connection that failed, so a record stored by the retired mssql
           // extension is not asked to reconnect twice.
           const failed: Partial<StoredConnectionInfo> | undefined = target.connectionId ? { provider: 'builtIn', connectionId: target.connectionId } : undefined;
           const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, title, (_patch, signal, onConnecting) => connectFn({ ...failed, ...patch }, signal, onConnecting), phaseFn);
-          const reported = db.report(failure, dbLogger, { retry: signal.aborted ? undefined : retry });
+          const reported = db().report(failure, dbLogger, { retry: signal.aborted ? undefined : retry });
           host.postMessage({ type: 'db-error', message: reported.message, transient: reported.transient });
         } else {
           const message = redactSecrets(errorMessage(err));
@@ -401,7 +405,7 @@ export function createLoadHandlers(
     'open-dacpac': loadHandler(async (host, live) => {
       let filePath: string | undefined;
       try {
-        const file = await dacpacs.pick();
+        const file = await dacpacs().pick();
         if (live().aborted) return;
         if (!file) {
           bridgeLogger.info('Dacpac picker cancelled');
@@ -448,7 +452,7 @@ export function createLoadHandlers(
 
       if (project.connection.type === 'dacpac') {
         try {
-          const file = dacpacs.file(project.connection.path);
+          const file = dacpacs().file(project.connection.path);
           bridgeLogger.debug(`Reading dacpac file: ${file.path}`);
           const data = await file.read();
           if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
@@ -475,7 +479,7 @@ export function createLoadHandlers(
             dacpacLogger.info(`Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
           }
         } catch (err) {
-          if (dacpacs.isNotFound(err)) {
+          if (dacpacs().isNotFound(err)) {
             bridgeLogger.warn('Dacpac file not found');
             bridgeLogger.debug(`Dacpac file not found: ${project.connection.path}`);
             host.postMessage({ type: 'last-dacpac-gone' });
@@ -499,7 +503,7 @@ export function createLoadHandlers(
           await store.save(updatedStore);
           postProjectsList(host, updatedStore, bridgeLogger);
         };
-        await withDbProgressHost(host, 'Loading project', (patch, signal, onConnecting) => db.connect({ ...dbConn.connectionInfo, ...patch }, signal, onConnecting), async (session) => {
+        await withDbProgressHost(host, 'Loading project', (patch, signal, onConnecting) => db().connect({ ...dbConn.connectionInfo, ...patch }, signal, onConnecting), async (session) => {
           state.lastConnectionInfo = session.connectionInfo;
           const schemas = dbConn.schemas;
           if (!schemas || schemas.length === 0) {
@@ -544,7 +548,7 @@ export function createLoadHandlers(
           host.postMessage({ type: 'db-error', message: 'No stored connection info. Please reconnect.' });
           return undefined;
         }
-        return db.connect({ ...state.lastConnectionInfo, ...patch }, signal, onConnecting);
+        return db().connect({ ...state.lastConnectionInfo, ...patch }, signal, onConnecting);
       }, async (conn, signal) => {
         const sourceName = `${conn.connectionInfo.server} / ${conn.connectionInfo.database}`;
         let pendingProject: ReturnType<typeof createProject> | null = null;
@@ -586,7 +590,7 @@ export function createLoadHandlers(
       });
     }),
     'db-connect': loadHandler((host) => {
-      return withDbProgressHost(host, 'Connecting', (_patch, signal, onConnecting) => db.connect(undefined, signal, onConnecting), (conn) => {
+      return withDbProgressHost(host, 'Connecting', (_patch, signal, onConnecting) => db().connect(undefined, signal, onConnecting), (conn) => {
         state.lastConnectionInfo = conn.connectionInfo;
         return runDbPhase1Host(host, conn);
       });

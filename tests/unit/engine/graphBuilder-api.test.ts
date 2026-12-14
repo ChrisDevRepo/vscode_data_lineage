@@ -27,7 +27,7 @@ import {
   seedLayoutCache,
 } from '../../../src/engine/graphBuilder';
 import { computeShortestPath, traceNodeIdsWithLevels, traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
-import { buildWebviewCsp } from '../../../src/utils/cspBuilder';
+import { buildWebviewCsp } from '../../../src/host-vscode/cspBuilder';
 import { buildModel } from '../../../src/engine/modelBuilder';
 import { buildColumnTraceView, columnRowKey, type ColumnTraceRelation } from '../../../src/engine/columnTraceView';
 import { normalizeColName, schemaKey } from '../../../src/utils/sql';

@@ -24,6 +24,11 @@ export interface DbSession {
   readonly provider: ConnectionProviderId;
   /** Persistable, credential-free description of the connection. */
   readonly connectionInfo: StoredConnectionInfo;
+  /**
+   * The host's words on raising the query limit, appended to a timeout message, e.g. which setting
+   * to change; absent when the host has none.
+   */
+  readonly timeoutAdvice?: string;
   /** Runs one SQL batch and resolves with its first result set. */
   executeSimpleQuery(sql: string, options?: DbQueryOptions): Promise<SimpleExecuteResult>;
   getServerInfo(): Promise<IServerInfo>;

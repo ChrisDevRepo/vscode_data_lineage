@@ -2,7 +2,7 @@
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';
-import { bindModelToSession } from '../../../src/ai/session/bindModel';
+import { bindModelToSession } from '../../../src/bridge/bindModel';
 import type { DatabaseModel } from '../../../src/engine/types';
 import { rootPath } from '../helpers/testUtils';
 
@@ -42,7 +42,7 @@ describe('bindModelToSession', () => {
 
   it('bundles for a browser with no node module', async () => {
     const result = await build({
-      entryPoints: [rootPath('src/ai/session/bindModel.ts')],
+      entryPoints: [rootPath('src/bridge/bindModel.ts')],
       bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent', metafile: true,
     });
     const nodeInputs = Object.values(result.metafile.inputs).flatMap(i => i.imports.map(e => e.path)).filter(p => /^node:|^(path|fs|crypto|os)$/.test(p));
