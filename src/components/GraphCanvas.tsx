@@ -1863,9 +1863,10 @@ export function GraphCanvas({
     return (flowNodeLookup.byId.get(trace.selectedNodeId)?.data as CustomNodeData | undefined)?.label || trace.selectedNodeId;
   }, [trace.selectedNodeId, flowNodeLookup]);
 
+  /** Listed from the nodes `graphSchemaColors` colours, so every listed schema has a colour. */
   const legendSchemas = useMemo(
-    () => deriveLegendSchemas(localNodes, graphMode, trace.mode, renderedSchemas),
-    [graphMode, trace.mode, localNodes, renderedSchemas],
+    () => deriveLegendSchemas(flowNodes, graphMode, trace.mode, renderedSchemas),
+    [graphMode, trace.mode, flowNodes, renderedSchemas],
   );
 
   /**

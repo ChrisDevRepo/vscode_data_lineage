@@ -5,7 +5,7 @@ import { getSchemaColor, type SchemaColorMap } from '../utils/schemaColors';
 /**
  * Minimal structural shape of a rendered node the legend derivations read. Overview schema clusters
  * ({@link SchemaNodeData}) and object nodes ({@link CustomNodeData}) both satisfy it, so callers
- * pass `localNodes` directly.
+ * pass the rendered `flowNodes` directly.
  */
 export interface LegendNode {
   /** React Flow node type — `'schemaNode'` for overview clusters, object type otherwise. */
