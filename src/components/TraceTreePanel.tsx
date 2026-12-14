@@ -4,7 +4,7 @@ import type { TraceTree, TraceTreeGroup, TraceTreeLevel, TraceTreeSide } from '.
 import type { ObjectType } from '../engine/types';
 import { TYPE_COLORS } from '../utils/schemaColors';
 import { SidePanel } from './SidePanel';
-import { TRACE_ICON } from './TracedFilterBanner';
+import { TraceIcon } from './ui/TraceIcon';
 import { Tooltip } from './ui/Tooltip';
 
 /** Display metadata for one tree row, resolved from the canvas node lists. @internal */
@@ -534,9 +534,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
       <div className="ln-trace-tree-collapsed" data-testid="trace-tree-collapsed">
         <Tooltip content="Show trace navigator" placement="right" asChild>
           <button type="button" aria-label="Show trace navigator" onClick={onToggleCollapse} className="ln-btn-icon w-7 h-7 flex items-center justify-center rounded-sm">
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d={TRACE_ICON} />
-            </svg>
+            <TraceIcon strokeWidth={1.5} />
           </button>
         </Tooltip>
       </div>

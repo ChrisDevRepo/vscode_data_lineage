@@ -4,6 +4,7 @@ import { SHORTCUT_KEYS, SHORTCUT_DESCRIPTIONS, ESC_PRIORITY, type AppShortcutId 
 import { ShortcutContext, useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
 import { CloseIcon } from './ui/CloseIcon';
 import { Tooltip } from './ui/Tooltip';
+import { TRACE_ICON } from './ui/TraceIcon';
 
 /** Trusted host UI. Hosts own link destinations, authorization and settings actions. */
 export interface HelpContent {
@@ -122,7 +123,7 @@ function TabOverview({ content, bookmarksEnabled }: { content: HelpContent; book
               (bookmarksEnabled ? ' Save filter states as named bookmarks.' : '')}
           />
           <FeatureCard
-            icon="M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672Zm-7.518-.267A8.25 8.25 0 1 1 20.25 10.5M8.288 14.212A5.25 5.25 0 1 1 17.25 10.5"
+            icon={TRACE_ICON}
             title="Trace & Path"
             desc="Trace upstream/downstream dependencies or find the shortest path between two nodes."
           />

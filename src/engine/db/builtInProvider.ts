@@ -63,9 +63,6 @@ const CONNECT_TIMEOUT_MS = 30 * MS_PER_SECOND;
 /** Progress text while an idle Azure SQL database resumes (source: CONNECT_RETRY_WINDOW_MS). */
 const WAKING_LABEL = 'Waking up the database. An idle Azure SQL database can take about a minute to resume.';
 
-/** Engine editions that run in a Microsoft cloud service. */
-const CLOUD_ENGINE_EDITIONS: ReadonlySet<number> = new Set([5, 6, 8, 11, 12]);
-
 /** The part of `tedious` column metadata that decides how a value is rendered. */
 interface CellMetadata {
   type: { name: string };
@@ -264,20 +261,9 @@ class BuiltInSession implements DbSession {
     const sql = await yamlQuerySql(this.loadQueries, 'platform-info');
     if (!sql) throw new Error("The DMV queries YAML defines no 'platform-info' query, so server details are unavailable.");
     const result = await this.executeSimpleQuery(sql);
-    const row = result.rows[0];
-    const cell = (name: string): string => {
-      const at = result.columnInfo.findIndex((c) => c.columnName.toLowerCase() === name);
-      return at >= 0 && row && !row[at].isNull ? row[at].displayValue : '';
-    };
-    const engineEditionId = Number.parseInt(cell('engine_edition'), 10) || 0;
-    return {
-      serverMajorVersion: Number.parseInt(cell('major_version'), 10) || 0,
-      serverMinorVersion: 0,
-      serverVersion: '',
-      engineEditionId,
-      isCloud: CLOUD_ENGINE_EDITIONS.has(engineEditionId),
-      serverEdition: cell('edition'),
-    };
+    const at = result.columnInfo.findIndex((c) => c.columnName.toLowerCase() === 'engine_edition');
+    const cell = result.rows[0]?.[at];
+    return { engineEditionId: (cell && !cell.isNull ? Number.parseInt(cell.displayValue, 10) : 0) || 0 };
   }
 
   async dispose(): Promise<void> {

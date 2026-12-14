@@ -33,15 +33,7 @@ export interface SimpleExecuteResult {
   rows: DbCellValue[][];
 }
 
-/** Server version and edition metadata. */
+/** Server metadata the engine reads: the SQL engine edition identifier. */
 export interface IServerInfo {
-  serverMajorVersion: number;
-  serverMinorVersion: number;
-  serverVersion: string;
-  /** SQL engine edition identifier. */
   engineEditionId: number;
-  /** Whether the server runs in a cloud environment. */
-  isCloud: boolean;
-  /** Edition name reported by the server. */
-  serverEdition: string;
 }

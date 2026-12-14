@@ -37,7 +37,8 @@ import { parseSectionBadge } from './AiNodeAnnotations';
 import { deriveLegendSchemas, deriveLegendColorMap } from './legendDerivation';
 import { ErrorBoundary } from './ErrorBoundary';
 import { InlineTraceControls } from './InlineTraceControls';
-import { TracedFilterBanner, TRACE_ICON } from './TracedFilterBanner';
+import { TracedFilterBanner } from './TracedFilterBanner';
+import { TRACE_ICON } from './ui/TraceIcon';
 import { ModeBanner } from './ModeBanner';
 import { PathFinderBar } from './PathFinderBar';
 import { TRACE_NAVIGATOR_WIDTH, TraceTreePanel } from './TraceTreePanel';
@@ -1804,7 +1805,8 @@ export function GraphCanvas({
   ), [listedTrace.selectedNodeId, listedTrace.tracedNodeIds, listedTrace.manualPrunedNodeIds, modelGraph]);
 
   const showTraceNavigator = (trace.mode === 'applied' || trace.mode === 'filtered' || trace.mode === 'path-applied')
-    && !!trace.selectedNodeId && !!traceTree && !!onToggleTraceTreeCollapsed;
+    && !!trace.selectedNodeId && !!traceTree && !!onToggleTraceTreeCollapsed
+    && !!onResetTrace && !!onAddTraceNeighbors && !!onShrinkTraceLevel && !!setFocusTargets;
   const isTraceNavigatorOpen = showTraceNavigator && !isDetailSearchOpen && !analysisMode && !isTraceTreeCollapsed;
   const fitPadding = isTraceNavigatorOpen ? TRACE_NAVIGATOR_FIT_PADDING : FIT_VIEW_PADDING;
   fitPaddingRef.current = fitPadding;
@@ -2019,7 +2021,7 @@ export function GraphCanvas({
       )}
 
       {/* Traced Filter Banner - shown during applied or filtered (immediate) mode */}
-      {(trace.mode === 'applied' || trace.mode === 'filtered') && trace.selectedNodeId && (
+      {(trace.mode === 'applied' || trace.mode === 'filtered') && trace.selectedNodeId && onToggleFullModel && (
         <TracedFilterBanner
           startNodeName={selectedNodeLabel ?? trace.selectedNodeId}
           upstreamLevels={trace.upstreamLevels}
@@ -2031,7 +2033,7 @@ export function GraphCanvas({
           onReset={() => onResetAll()}
           onSaveAsBookmark={onSaveTraceBookmark ? handleSaveTraceAsBookmark : undefined}
           useFullModel={useFullModel ?? false}
-          onToggleFullModel={onToggleFullModel ?? (() => {})}
+          onToggleFullModel={onToggleFullModel}
           filteredOutCount={filteredOutCount ?? 0}
         />
       )}
@@ -2222,7 +2224,7 @@ export function GraphCanvas({
                             zoomToNode(nodeId);
                           }}
                       />
-                    ) : showTraceNavigator && traceTree && trace.selectedNodeId && onToggleTraceTreeCollapsed ? (
+                    ) : showTraceNavigator && traceTree && trace.selectedNodeId ? (
                       <TraceTreePanel
                         tree={traceTree}
                         originName={selectedNodeLabel ?? trace.selectedNodeId}
@@ -2234,12 +2236,12 @@ export function GraphCanvas({
                         onFocusNode={selectTreeNode}
                         onShowWhole={handleTraceShowWhole}
                         focusTargetIds={focusTargetIds ?? NO_FOCUS_TARGETS}
-                        onFocusTargets={setFocusTargets ?? (() => false)}
+                        onFocusTargets={setFocusTargets}
                         onStageIds={isFocusPaths ? trace.tracedNodeIds : null}
                         editCounts={traceEditCounts}
-                        onResetTrace={onResetTrace ?? (() => {})}
-                        onGrowLevel={onAddTraceNeighbors ?? (() => {})}
-                        onShrinkLevel={onShrinkTraceLevel ?? (() => {})}
+                        onResetTrace={onResetTrace}
+                        onGrowLevel={onAddTraceNeighbors}
+                        onShrinkLevel={onShrinkTraceLevel}
                         growableNodeIds={growableTraceNodeIds}
                         levelEditsEnabled={canEditTraceScope}
                       />
@@ -2300,7 +2302,7 @@ export function GraphCanvas({
       </div>
       </ErrorBoundary>
 
-      {infoBarNodeId && model && (
+      {infoBarNodeId && model && onCloseInfoBar && (
         <NodeInfoBar
           identifierCaseSensitive={model?.identifierCaseSensitive}
           nodeId={infoBarNodeId}
@@ -2308,7 +2310,7 @@ export function GraphCanvas({
           neighborIndex={model.neighborIndex}
           visibleNodeIds={visibleNodeIds}
           parseStats={model.parseStats}
-          onClose={onCloseInfoBar || (() => {})}
+          onClose={onCloseInfoBar}
         />
       )}
     </div>
