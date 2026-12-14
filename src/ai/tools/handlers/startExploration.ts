@@ -21,7 +21,7 @@ import {
   mentionedCtObjects,
   resolveCanonicalQuestion,
 } from '../../interaction/rules/startExplorationRules';
-import { bindCtStartClaim, currentCtStartBinding, matchesCtStartColumns, type CtStartBinding } from '../../interaction/rules/ctStartBinding';
+import { bindCtStartClaim, currentCtStartBinding, type CtStartBinding } from '../../interaction/rules/ctStartBinding';
 import { resolveModelNodeId } from '../../support/inputNormalization';
 import type { ToolResult } from '../registry';
 import { getModelNodeMap, type ToolServices } from './toolServices';
@@ -133,17 +133,18 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   // spans keep the proven prior origin, and a failed claim replaces it with no authority.
   const claim = isRefining && binding?.refinementText !== undefined && data.startObjectSpans?.length
     ? bindCtStartClaim(binding, sess, binding.refinementText, data.startObjectSpans) : binding;
-  const enforceBinding = claim !== undefined && (refineAnalysisMode === 'ct' || claim.columns !== null);
-  const boundStart = (path: 'origin' | 'analysisMode' | 'targetColumns', variant: 'ct_start_origin' | 'ct_start_mode' | 'ct_start_columns', expected: string): ToolResult =>
+  const enforceBinding = claim !== undefined && refineAnalysisMode === 'ct';
+  const boundStart = (path: 'origin' | 'analysisMode', variant: 'ct_start_origin' | 'ct_start_mode', expected: string): ToolResult =>
     s.logAndReturn('lineage_start_exploration', makeRejection({
       fault: { code: REJECTION_CODES.invalidInput, path: [path], variant, facts: { target: expected }, typed: false },
     }), loggedInput);
   if (enforceBinding) {
+    // No column trace was routed or designated: the ct pick is the defect, bb the default.
+    if (currentCtStartBinding(claim, sess) && claim.origin === null && claim.ctEntry === false) return boundStart('analysisMode', 'ct_start_mode', 'bb');
     if (!currentCtStartBinding(claim, sess) || claim.origin === null) {
       const result = s.logAndReturn('lineage_start_exploration', { clarification: CT_START_CLARIFICATION }, loggedInput);
       return { ...result, control: { kind: 'refusal', text: CT_START_CLARIFICATION } };
     }
-    if (refineAnalysisMode !== 'ct') return boundStart('analysisMode', 'ct_start_mode', 'ct');
     if (resolveModelNodeId(refineOrigin, getModelNodeMap(m), m.identifierCaseSensitive) !== claim.origin) {
       return boundStart('origin', 'ct_start_origin', claim.origin);
     }
@@ -207,10 +208,6 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const initResult = engine.init(proposalInit);
 
   if ('code' in initResult) return s.logAndReturn('lineage_start_exploration', initResult, loggedInput);
-  if (enforceBinding && claim.origin !== null && claim.columns !== null &&
-    !matchesCtStartColumns(sess, claim.origin, claim.columns, engine.currentTargetColumns ?? [])) {
-    return boundStart('targetColumns', 'ct_start_columns', claim.columns.join(', '));
-  }
   const classification = data.classification ?? sess.pendingExploration!.classification;
   engine.classification = classification;
   const summary = engine.getScopeSummary();

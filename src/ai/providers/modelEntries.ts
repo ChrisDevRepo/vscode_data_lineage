@@ -160,12 +160,7 @@ const NamedEntrySchema = EntryBase.extend({
   provider: z.enum(NAMED_PROVIDER_IDS),
   url: z.string().min(1).optional(),
   auth: z.enum(ENTRY_AUTHS).optional(),
-  /**
-   * The thinking levels the picker offers, as the provider's model listing reported them; absent:
-   * the provider's documented list, empty: none.
-   */
-  efforts: z.array(z.string().min(1)).optional(),
-  /** The thinking level used until the picker chooses one; absent: the provider's own default. */
+  /** The thinking level sent with each request; absent: the provider's own default. */
   effort: z.string().min(1).optional(),
 }).superRefine((entry, ctx) => {
   if (entry.provider === 'azure' && !entry.url) {
@@ -182,9 +177,6 @@ const NamedEntrySchema = EntryBase.extend({
     } else if (entry.url !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['url'], message: 'Sign in requires the provider endpoint. Remove url.' });
     }
-  }
-  if (entry.effort !== undefined && entry.efforts && !entry.efforts.includes(entry.effort)) {
-    ctx.addIssue({ code: 'custom', path: ['effort'], message: 'effort must be one of efforts' });
   }
 });
 
@@ -207,20 +199,6 @@ export function isFoundrySignIn(entry: ModelEntry): entry is NamedModelEntry & {
 /** Whether the entry signs in under a ChatGPT plan, whose requests follow the plan-usage rules. */
 export function isChatGptSignIn(entry: ModelEntry): boolean {
   return isNamedEntry(entry) && entry.auth === 'sign-in' && signInAccountOf(entry.provider) === 'chatgpt';
-}
-
-/**
- * The thinking levels every model that takes the option accepts; a model listing or the entry's
- * `efforts` narrows or widens them.
- */
-const COMMON_EFFORTS: readonly string[] = ['low', 'medium', 'high'];
-
-/**
- * The thinking levels the chat picker offers for an entry: its `efforts`, else the provider's
- * documented levels. Empty for a generic entry, whose level is its own `requestBody`.
- */
-export function effortLevels(entry: ModelEntry): readonly string[] {
-  return isNamedEntry(entry) ? entry.efforts ?? COMMON_EFFORTS : [];
 }
 
 /** An entry that failed validation, named so the user can find it; `issues` never echo a value. */

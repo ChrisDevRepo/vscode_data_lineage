@@ -45,7 +45,7 @@ describe('chat frames from the webview', () => {
     ['a refine with blank text', { type: 'chat.gate', turnId: 't', gateId: 'g', decision: 'refine', text: '  ' }],
     ['a cancel without turnId', { type: 'chat.cancel' }],
     ['a model command the host does not offer', { type: 'chat.modelCommand', command: 'workbench.action.reloadWindow' }],
-    ['an effort pick (the level is a requestBody key of the entry)', { type: 'chat.selectEffort', effort: 'high' }],
+    ['an effort pick (the level is set in the entry, not in the chat)', { type: 'chat.selectEffort', modelId: 'cloud', effort: 'high' }],
   ])('rejects %s', (_name, msg) => {
     expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(false);
   });
@@ -70,6 +70,11 @@ describe('chat frames to the webview', () => {
     }
     expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A' })).success).toBe(false);
     expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group: 'other' })).success).toBe(false);
+  });
+
+  it('carries no thinking levels on a picker model', () => {
+    const state = { type: 'chat.state', provider: 'api-key', models: [{ id: 'a', name: 'A', group: 'anthropic', efforts: ['low'], effort: 'low' }], selectedModelId: 'a', busy: false, followups: [] };
+    expect(ExtensionToWebviewMsgSchema.parse(state)).toEqual({ ...state, models: [{ id: 'a', name: 'A', group: 'anthropic' }] });
   });
 
   it('requires the state followups and keeps the ones sent', () => {

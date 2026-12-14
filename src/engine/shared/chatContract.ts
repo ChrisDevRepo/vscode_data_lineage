@@ -67,10 +67,6 @@ const ChatModelSchema = z.object({
   id: z.string(),
   name: z.string(),
   group: ChatModelGroupSchema,
-  /** Thinking levels the picker offers for this model; absent: no level switch. */
-  efforts: z.array(z.string()).optional(),
-  /** The thinking level in use. */
-  effort: z.string().optional(),
 });
 
 /** One turn event; `turnId` is `<session id>:<request id>` and rides every turn message. */
@@ -137,7 +133,6 @@ export const ChatToExtensionMsgSchemas = [
    */
   z.object({ type: z.literal('chat.modelCommand'), command: z.enum(['add', 'manage', 'manage-vscode']) }),
   z.object({ type: z.literal('chat.selectModel'), modelId: ChatIdSchema }),
-  z.object({ type: z.literal('chat.selectEffort'), modelId: ChatIdSchema, effort: ChatIdSchema }),
   z.object({ type: z.literal('chat.ready') }),
 ] as const;
 

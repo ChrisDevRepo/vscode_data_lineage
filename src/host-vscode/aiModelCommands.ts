@@ -80,7 +80,6 @@ interface WizardState {
   apiType?: 'chat-completions' | 'responses';
   maxInputTokens?: number;
   maxOutputTokens?: number;
-  efforts?: readonly string[];
   /** Limits the selected named model did not supply, including ones the user has entered. */
   limitsToAsk?: ReadonlyArray<(typeof MODEL_LIMIT_FIELDS)[number]>;
   /** The provider's model list, loaded once the credential is known. */
@@ -182,7 +181,7 @@ function profileLimits(lane: NamedProviderId, model: string, url: string): Pick<
   // The placeholder limits and key only build the chat object whose `profile` is read; nothing
   // is sent.
   const draft: NamedModelEntry = { id: 'profile', name: 'profile', provider: lane, model, ...(url ? { url } : {}), maxInputTokens: 1, maxOutputTokens: 1 };
-  const { maxInputTokens, maxOutputTokens } = NAMED_PROVIDERS[lane].create(draft, { kind: 'api-key', apiKey: 'unused' }, undefined, false).profile;
+  const { maxInputTokens, maxOutputTokens } = NAMED_PROVIDERS[lane].create(draft, { kind: 'api-key', apiKey: 'unused' }, false).profile;
   return { maxInputTokens, maxOutputTokens };
 }
 
@@ -333,13 +332,13 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         if (typeof answer === 'symbol' || answer === undefined) return outcome(answer);
         const listed = typeof answer === 'object' ? answer.listed : undefined;
         state.model = (listed?.id ?? answer as string).trim();
-        // A new model has other limits and levels than the old one: they are read again, and
-        // asked when unknown.
+        // A new model has other limits than the old one: they are read again, and asked when
+        // unknown.
         state.limitsToAsk = undefined;
         if (state.lane !== 'openai-compatible' && (adding || modelChanged())) {
           const listedLimits = listed?.maxInputTokens !== undefined && listed.maxOutputTokens !== undefined;
           const profile = listedLimits ? undefined : profileLimits(state.lane, state.model, state.url);
-          Object.assign(state, { efforts: listed?.efforts, maxInputTokens: listed?.maxInputTokens ?? profile?.maxInputTokens, maxOutputTokens: listed?.maxOutputTokens ?? profile?.maxOutputTokens });
+          Object.assign(state, { maxInputTokens: listed?.maxInputTokens ?? profile?.maxInputTokens, maxOutputTokens: listed?.maxOutputTokens ?? profile?.maxOutputTokens });
           state.limitsToAsk = MODEL_LIMIT_FIELDS.filter((field) => state[field] === undefined);
           logger.debug(`Add AI Model: limits from ${listedLimits ? 'the listing' : 'the model profile'}; ${state.limitsToAsk.length ? 'a limit is still missing and is asked' : 'complete'}`);
           if (listed) state.name = listed.name;
@@ -394,11 +393,11 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         ? { url: state.url, model: state.model, apiType: state.apiType, maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens }
         : {
           provider: state.lane, model: state.model, ...(state.url ? { url: state.url } : {}), ...(state.auth === 'sign-in' ? { auth: 'sign-in' } : {}),
-          maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens, ...(state.efforts ? { efforts: state.efforts } : {}),
+          maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens,
         };
-    // The levels of the old model do not describe the new one.
-    const { efforts: _efforts, effort: _effort, ...withoutLevels } = stored ?? {};
-    const candidate = { ...(existing && modelChanged() ? withoutLevels : stored), id, name: state.name, ...fields };
+    // The level of the old model does not describe the new one.
+    const { effort: _effort, ...withoutLevel } = stored ?? {};
+    const candidate = { ...(existing && modelChanged() ? withoutLevel : stored), id, name: state.name, ...fields };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);
     if (!entry) throw new Error(`Invalid AI model: ${invalid.flatMap((item) => item.issues).join('; ')}`);
     // An edit keeps the saved key only for the host it was saved for; the key of another host is

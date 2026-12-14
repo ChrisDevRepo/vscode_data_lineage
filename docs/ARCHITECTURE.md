@@ -14,7 +14,7 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   model (Language Model API; a live model the chat lists, never an `ai.models` entry), which needs no
   key; a named provider in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`), spoken to through
   its own LangChain class (`ChatOpenAI` on the Responses API, for Azure on its v1 route, and `ChatAnthropic`) with
-  a thinking level selected beside the model picker; and any other OpenAI-compatible endpoint (Chat Completions or
+  the entry's thinking level (`effort`); and any other OpenAI-compatible endpoint (Chat Completions or
   Responses) whose entry settings go to the endpoint as written. A key is kept in VS Code secret
   storage under the entry id, never in settings, logs or the webview. Azure AI Foundry also
   accepts a Microsoft Entra credential. The VS Code host binds the account to the entry’s

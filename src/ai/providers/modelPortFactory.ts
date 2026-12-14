@@ -50,10 +50,6 @@ export interface ModelPortSources {
    */
   readonly token?: (entry: NamedModelEntry) => Promise<string>;
   /**
-   * The thinking level the chat picked for the entry; `undefined` leaves the entry's own `effort`.
-   */
-  readonly effort?: (entryId: string) => string | undefined;
-  /**
    * The `vscode-lm` lane: the chat a live selection id resolves to right now; the host injects it.
    * Absent on a host with no language-model catalog.
    */
@@ -66,9 +62,9 @@ export interface ModelPortSources {
  * An `entryId` with the live-model prefix names a language model VS Code lists, which needs no
  * entry and sends no `modelOptions`.
  *
- * @throws `ModelPortError` `invalid_request` when no valid entry is selected or the picked thinking
- * level is not one it offers, `no_permission` when the entry has no stored key or the host no
- * sign-in, `model_not_found` when no language model matches a live selection.
+ * @throws `ModelPortError` `invalid_request` when no valid entry is selected, `no_permission` when
+ * the entry has no stored key or the host no sign-in, `model_not_found` when no language model
+ * matches a live selection.
  */
 export async function createConfiguredModelPort(
   sources: ModelPortSources,
@@ -99,7 +95,7 @@ export async function createConfiguredModelPort(
     const background = asyncSynthesis === true && authorizeSynthesis && pause
       ? { authorize: () => authorizeSynthesis(model), pause, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
       : undefined;
-    return createNamedModelPort(model, credential, sources.effort?.(model.id), portOptions, {
+    return createNamedModelPort(model, credential, portOptions, {
       submissionRetries, background,
     });
   };

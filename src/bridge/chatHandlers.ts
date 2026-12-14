@@ -15,7 +15,7 @@ import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import {
-  effortLevels, isChatGptSignIn, isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry,
+  isChatGptSignIn, isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LineageRuntime, LineageRuntimeRunInput, SegmentResult, TurnSegment } from '../ai/runtime/lineageRuntime';
@@ -46,10 +46,6 @@ interface ModelChoice {
   readonly group: ChatModelGroup;
   /** The input window the turn budget is sized from; an API entry's own, else the model's. */
   readonly maxInputTokens: number;
-  /** The thinking levels the picker offers for a named provider's entry. */
-  readonly efforts?: readonly string[];
-  /** The level the next turn uses: the user's pick for this model, else the entry's default. */
-  readonly effort?: string;
 }
 
 /**
@@ -120,7 +116,7 @@ export interface ChatHostDeps {
   readonly turnSettings: () => TurnSettings;
   /**
    * Runs the host's guided model command the view asked for: Add AI Model, or the Manage AI Models
-   * menu. Omit for a read-only catalog. Model and effort selection remain available.
+   * menu. Omit for a read-only catalog. Model selection remains available.
    */
   readonly runModelCommand?: (command: Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command']) => PromiseLike<unknown>;
   readonly logger: Logger;
@@ -293,16 +289,6 @@ export class ChatController {
         if (!this.deps.runModelCommand) return;
         Promise.resolve(this.deps.runModelCommand(msg.command)).catch((error: unknown) => logger.error('Chat model command', error));
         return;
-      case 'chat.selectEffort':
-        if (!this.choices().find((candidate) => candidate.id === msg.modelId)?.efforts?.includes(msg.effort)) {
-          logger.debug(`[Chat] thinking level rejected — entry ${msg.modelId} does not offer ${msg.effort}`);
-          return;
-        }
-        logger.info(`[Chat] thinking level changed ${this.deps.picks.effortOf(msg.modelId) ?? 'default'} -> ${msg.effort}`);
-        logger.debug(`[Chat] thinking level of entry ${msg.modelId} set to ${msg.effort}`);
-        this.deps.picks.selectEffort(msg.modelId, msg.effort);
-        this.refresh();
-        return;
       case 'chat.selectModel':
         if (!this.choices().some((candidate) => candidate.id === msg.modelId)) {
           logger.debug(`[Chat] model selection rejected — unknown entry ${msg.modelId}`);
@@ -455,7 +441,7 @@ export class ChatController {
       if (entry.id !== expected) {
         throw new ModelPortError('invalid_request', 'The selected model changed. Check the model picker and send again.');
       }
-      turnLogger.debug(`[Chat] turn model=${entry.id}${entry.effort !== undefined ? ` effort=${entry.effort}` : ''}`);
+      turnLogger.debug(`[Chat] turn model=${entry.id}`);
       const trace = this.deps.traceWriter?.isEnabled() ? this.deps.traceWriter : undefined;
       const sources = this.portSources(entry, segment ? undefined : turn);
       const port = await (this.deps.createPort ?? createConfiguredModelPort)(sources, {
@@ -606,22 +592,15 @@ export class ChatController {
     // `shown` is the level the picker text names; `tag` tells a same-named model apart
     // (`Name [tag]`).
     const offered = [
-      ...(mode === 'vscode-lm' ? [] : entries.map((entry) => {
-        const efforts = effortLevels(entry);
-        const picked = this.deps.picks.effortOf(entry.id);
-        const effort = picked !== undefined && efforts.includes(picked) ? picked : 'effort' in entry ? entry.effort : undefined;
-        return {
-          id: entry.id,
-          name: entry.name,
-          group: entryGroup(entry),
-          maxInputTokens: entry.maxInputTokens,
-          // A generic entry carries its level in `requestBody`; a named provider's is switched
-          // here.
-          shown: 'requestBody' in entry ? thinkingLevel(entry.requestBody) : effort,
-          tag: entry.id,
-          ...(efforts.length > 0 ? { efforts, ...(effort !== undefined ? { effort } : {}) } : {}),
-        };
-      })),
+      ...(mode === 'vscode-lm' ? [] : entries.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        group: entryGroup(entry),
+        maxInputTokens: entry.maxInputTokens,
+        // A generic entry carries its level in `requestBody`, a named provider's in `effort`.
+        shown: isNamedEntry(entry) ? entry.effort : thinkingLevel(entry.requestBody),
+        tag: entry.id,
+      }))),
       ...(catalog ?? []).map(({ selectionId, id, name, vendor, maxInputTokens }) => ({
         id: selectionId,
         name,
@@ -639,10 +618,9 @@ export class ChatController {
     }).sort((a, b) => CHAT_MODEL_GROUPS.indexOf(a.group) - CHAT_MODEL_GROUPS.indexOf(b.group) || a.name.localeCompare(b.name, 'en'));
   }
 
-  /** The sources of a turn on `choice`: entries and keys, the sign-in token and the level. */
+  /** The sources of a turn on `choice`: entries and keys, and the sign-in token. */
   private portSources(choice: ModelChoice, turn?: ActiveTurn): ModelPortSources {
-    const sources = { ...this.deps.modelSources(), readOnlyCatalog: !this.deps.runModelCommand,
-      effort: () => choice.effort };
+    const sources = { ...this.deps.modelSources(), readOnlyCatalog: !this.deps.runModelCommand };
     const authorize = sources.authorizeSynthesis;
     if (!turn || sources.asyncSynthesis !== true || !authorize) return sources;
     const selected = (catalog: ModelPortSources) =>
@@ -650,13 +628,11 @@ export class ChatController {
     const original = selected(sources);
     if (!original || !isNamedEntry(original)) return sources;
     const binding = canonicalJson(original);
-    const effort = this.deps.picks.effortOf(choice.id);
     const currentModel = () => {
       const catalog = this.deps.modelSources();
       return catalog.asyncSynthesis === true && catalog.provider === 'api-key'
         && catalog.authorizeSynthesis === authorize && turn.owner.ownsCatalog()
         && (this.deps.picks.get().model ?? this.implicitModelId) === choice.id
-        && this.deps.picks.effortOf(choice.id) === effort
         && canonicalJson(selected(catalog)) === binding;
     };
     turn.currentModel = currentModel;
@@ -692,7 +668,7 @@ export class ChatController {
       type: 'chat.state',
       provider,
       ...(!this.deps.runModelCommand && { readOnlyCatalog: true }),
-      models: choices.map(({ id, label, group, efforts, effort }) => ({ id, name: label, group, ...(efforts ? { efforts: [...efforts], ...(effort !== undefined ? { effort } : {}) } : {}) })),
+      models: choices.map(({ id, label, group }) => ({ id, name: label, group })),
       selectedModelId: selected?.id ?? '',
       busy: this.turn !== undefined,
       turnId: this.turn?.turnId,
