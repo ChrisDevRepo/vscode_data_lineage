@@ -8,7 +8,7 @@ import { ChatController, formatInputCapacity, type ChatHostDeps } from '../../..
 import { ModelPickStore } from '../../../src/bridge/modelPickStore';
 import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
 import { vscodeLmLane } from '../../../src/host-vscode/vscodeLmLane';
-import type { ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
+import type { HostToChatMsg } from '../../../src/engine/shared/chatContract';
 
 const base = { maxOutputTokens: 8_000 };
 const named = (extra: object) => ({ id: 'son', name: 'Sonnet', provider: 'anthropic', model: 'claude-sonnet', maxInputTokens: 200_000, ...base, ...extra });
@@ -19,7 +19,7 @@ const live = (extra: Partial<LmModelInfo>): LmModelInfo => ({
 
 /** The picker list the host sends for `models` (api-key mode) or `catalog` (vscode-lm mode). */
 async function picker(opts: { models?: unknown[]; catalog?: LmModelInfo[]; efforts?: Record<string, string> }) {
-  const posted: ChatToWebviewMsg[] = [];
+  const posted: HostToChatMsg[] = [];
   const memento = new Map<string, unknown>([['k', { efforts: opts.efforts }]]);
   const logger = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
   const session = { getDiscoveryTranscript: () => [], phase: { kind: 'idle' }, previewOfferAvailable: () => false, smOfferAvailable: () => false };

@@ -5,7 +5,7 @@ import type { TableStatsState } from '../components/TableDetailPanel';
 import type { StatsMode } from '../engine/profilingEngine';
 import { TableDetailPanel } from '../components/TableDetailPanel';
 import { MonacoSqlView } from './MonacoSqlView';
-import { BRIDGE_PROTOCOL_VERSION, ExtensionToDetailMsgSchema, parseRejectionLogs, validateBridgeFrame, type DetailConfig } from '../engine/shared/bridgeContract';
+import { BRIDGE_PROTOCOL_VERSION, HostToDetailMsgSchema, parseRejectionLogs, validateBridgeFrame, type DetailConfig } from '../engine/shared/bridgeContract';
 
 /** Represents the complete state of the detail panel for a specific node. */
 interface DetailState {
@@ -44,7 +44,7 @@ export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors
 
   useEffect(() => {
     function handler(data: unknown) {
-      const frame = validateBridgeFrame(ExtensionToDetailMsgSchema, data);
+      const frame = validateBridgeFrame(HostToDetailMsgSchema, data);
       if (!frame.ok) {
         if (frame.reason === 'version') {
           host.post({

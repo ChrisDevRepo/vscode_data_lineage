@@ -17,7 +17,7 @@ import { vscodeLmLane } from '../../src/host-vscode/vscodeLmLane';
 import type { ProviderModelPortOptions, ProviderModelPort } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
 import { followupButtons, runTraceRequest } from '../../src/bridge/followupButtons';
-import { MainPanelToExtensionMsgSchema } from '../../src/engine/shared/bridgeContract';
+import { UiToHostMsgSchema } from '../../src/engine/shared/bridgeContract';
 import { readStoredRun, type StoredAiRun } from '../../src/ai/session/runStore';
 import { BuiltInConnectionSchema } from '../../src/engine/db/connectionSettings';
 import { openBuiltInSession } from '../../src/engine/db/builtInProvider';
@@ -92,7 +92,7 @@ export function parseOptions(kind: string, args: readonly string[]) {
     if (flag === '--followup') followups.push(value);
     if (flag === '--cards') cards = z.enum(['open', 'closed']).parse(value);
     if (flag === '--ui-state') {
-      const message = MainPanelToExtensionMsgSchema.parse({ type: 'filter-changed', uiState: fixture(value) });
+      const message = UiToHostMsgSchema.parse({ type: 'filter-changed', uiState: fixture(value) });
       if (message.type === 'filter-changed') uiState = message.uiState;
     }
     if (flag === '--stored-run') {

@@ -20,8 +20,8 @@ import type {
 } from '../../../src/engine/projectStore';
 import type { FilterState } from '../../../src/engine/types';
 import {
-  ExtensionToWebviewMsgSchema,
-  MainPanelToExtensionMsgSchema,
+  HostToUiMsgSchema,
+  UiToHostMsgSchema,
   StoredConnectionInfoSchema,
 } from '../../../src/engine/shared/bridgeContract';
 import { stripSensitiveFields } from '../../../src/engine/connectionManager';
@@ -370,7 +370,7 @@ describe('stored connection provider fields', () => {
 describe('project bridge contract', () => {
   it('preserves the complete current project shape in projects-list messages', () => {
     const project = createProject('AW', dacpacConn);
-    const parsed = ExtensionToWebviewMsgSchema.parse({
+    const parsed = HostToUiMsgSchema.parse({
       type: 'projects-list',
       projects: [project],
       lastOpenedId: project.id,
@@ -384,7 +384,7 @@ describe('project bridge contract', () => {
 
   it('rejects save-project messages containing unknown connection fields', () => {
     const project = createProject('Unsafe', dacpacConn);
-    const parsed = MainPanelToExtensionMsgSchema.safeParse({
+    const parsed = UiToHostMsgSchema.safeParse({
       type: 'save-project',
       project: { ...project, connection: { ...project.connection, password: 'secret' } },
     });
@@ -393,13 +393,13 @@ describe('project bridge contract', () => {
   });
 
   it('accepts a dacpac project in a save-project message', () => {
-    const parsed = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-project', project: createProject('AW', dacpacConn) });
+    const parsed = UiToHostMsgSchema.safeParse({ type: 'save-project', project: createProject('AW', dacpacConn) });
 
     expect(parsed.success).toBe(true);
   });
 
   it('rejects a database connection in a save-project message: the host alone writes connection records', () => {
-    const parsed = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-project', project: createProject('Live', dbConn) });
+    const parsed = UiToHostMsgSchema.safeParse({ type: 'save-project', project: createProject('Live', dbConn) });
 
     expect(parsed.success).toBe(false);
   });
@@ -430,7 +430,7 @@ describe('bookmark view-shape fields', () => {
       showExpandedSchemaClusters: false,
     });
 
-    const saved = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-view', projectId: 'p1', profile });
+    const saved = UiToHostMsgSchema.safeParse({ type: 'save-view', projectId: 'p1', profile });
     expect(saved.success).toBe(true);
 
     const project = createProject('AW', dacpacConn);
@@ -442,7 +442,7 @@ describe('bookmark view-shape fields', () => {
     const reloaded = migrateProjectStore(JSON.parse(JSON.stringify(store)));
     expect(reloaded.projects[0].filterProfiles?.[0]).toEqual(profile);
 
-    const outbound = ExtensionToWebviewMsgSchema.safeParse({
+    const outbound = HostToUiMsgSchema.safeParse({
       type: 'projects-list',
       projects: reloaded.projects,
       lastOpenedId: reloaded.lastOpenedId,
@@ -461,7 +461,7 @@ describe('bookmark view-shape fields', () => {
     expect(restored).not.toHaveProperty('expandedSchemaView');
     expect(restored).not.toHaveProperty('showExpandedSchemaClusters');
 
-    const resaved = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-view', projectId: project.id, profile: restored });
+    const resaved = UiToHostMsgSchema.safeParse({ type: 'save-view', projectId: project.id, profile: restored });
     expect(resaved.success).toBe(true);
   });
 });

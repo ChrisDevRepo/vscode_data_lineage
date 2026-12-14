@@ -38,7 +38,7 @@ import { runAnalysis } from '../engine/graphAnalysis';
 import { scopeModelForVisualize } from '../engine/modelFilters';
 import { useWebviewDiagnostics } from '../hooks/useWebviewDiagnostics';
 import { reconcileAiView, reconcileSavedView, migrateSavedView, annotatedNodeIdsFromAiMetadata } from './aiViewReconcile';
-import { BRIDGE_PROTOCOL_VERSION, ExtensionToWebviewMsgSchema, parseRejectionLogs, validateBridgeFrame } from '../engine/shared/bridgeContract';
+import { BRIDGE_PROTOCOL_VERSION, HostToUiMsgSchema, parseRejectionLogs, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { escapeRegexLiteral } from '../utils/sql';
 import type { Project, FilterProfile, SerializedFilterState, DacpacConnection, AIViewMetadata } from '../engine/projectStore';
 import { createProject, addFilterProfileTo, deleteFilterProfileFrom, serializeFilter, deserializeFilter } from '../engine/projectStore';
@@ -1280,7 +1280,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
 
   useEffect(() => {
     const handler = (data: unknown) => {
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
+      const frame = validateBridgeFrame(HostToUiMsgSchema, data);
       if (!frame.ok) {
         if (frame.reason === 'version') {
           host.post({

@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import {
   COLUMN_TRANSFORM_CLASSES,
   COLUMN_TRANSFORM_DIRECTION,
-  ExtensionToWebviewMsgSchema,
+  HostToUiMsgSchema,
   ProjectReadSchema,
   type FilterProfile,
 } from '../../../src/engine/shared/bridgeContract';
@@ -47,7 +47,7 @@ describe('AIViewMetadata.nodeVerdicts', () => {
         ],
       },
     };
-    const parsed = ExtensionToWebviewMsgSchema.safeParse(msg);
+    const parsed = HostToUiMsgSchema.safeParse(msg);
     expect(parsed.success).toBe(true);
     expect(parsed.success && parsed.data.type === 'ai-view-preview' && parsed.data.aiMetadata.nodeVerdicts)
       .toEqual(msg.aiMetadata.nodeVerdicts);
@@ -63,7 +63,7 @@ describe('AIViewMetadata.nodeVerdicts', () => {
         nodeVerdicts: [{ nodeId: '[dbo].[FactSales]', verdict: 'contracted' }],
       },
     };
-    expect(ExtensionToWebviewMsgSchema.safeParse(msg).success).toBe(false);
+    expect(HostToUiMsgSchema.safeParse(msg).success).toBe(false);
   });
 
   it('keeps a persisted project whose nodeVerdicts entries carry an unrecognised field', () => {
@@ -148,7 +148,7 @@ describe('AIViewMetadata.columnAspect edge transforms', () => {
   });
 
   it('round-trips a multi-select classification through the strict write schema', () => {
-    const parsed = ExtensionToWebviewMsgSchema.safeParse(
+    const parsed = HostToUiMsgSchema.safeParse(
       preview([{ ...edge, transforms: ['aggregate', 'compute', 'filter'] }]),
     );
     expect(parsed.success).toBe(true);
@@ -158,7 +158,7 @@ describe('AIViewMetadata.columnAspect edge transforms', () => {
   });
 
   it('accepts an edge that carries no transforms at all', () => {
-    const parsed = ExtensionToWebviewMsgSchema.safeParse(preview([edge]));
+    const parsed = HostToUiMsgSchema.safeParse(preview([edge]));
     expect(parsed.success).toBe(true);
     expect(parsed.success && parsed.data.type === 'ai-view-preview'
       && parsed.data.aiMetadata.columnAspect?.edges[0]?.transforms)
@@ -166,7 +166,7 @@ describe('AIViewMetadata.columnAspect edge transforms', () => {
   });
 
   it('rejects an unrecognised transform value on the strict write schema', () => {
-    expect(ExtensionToWebviewMsgSchema.safeParse(
+    expect(HostToUiMsgSchema.safeParse(
       preview([{ ...edge, transforms: ['derive'] }]),
     ).success).toBe(false);
   });

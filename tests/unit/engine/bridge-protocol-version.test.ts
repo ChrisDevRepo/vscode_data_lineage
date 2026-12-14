@@ -14,8 +14,8 @@ import { describe, expect, it } from 'vitest';
 import { postToDetail, postToWebview } from '../../../src/host-vscode/bridgeHost';
 import {
   BRIDGE_PROTOCOL_VERSION,
-  ExtensionToDetailMsgSchema,
-  ExtensionToWebviewMsgSchema,
+  HostToDetailMsgSchema,
+  HostToUiMsgSchema,
   type BridgeEnvelope,
   validateBridgeFrame,
 } from '../../../src/engine/shared/bridgeContract';
@@ -58,7 +58,7 @@ describe('bridge protocol envelope', () => {
     await postToWebview(panel as never, { type: 'last-dacpac-gone' }, silentLogger);
     const frame = sent[0];
 
-    const parsed = ExtensionToWebviewMsgSchema.safeParse(frame);
+    const parsed = HostToUiMsgSchema.safeParse(frame);
     expect(parsed.success).toBe(true);
     expect(parsed.success && parsed.data).toEqual({ type: 'last-dacpac-gone' });
     expect((frame as BridgeEnvelope).protocolVersion).toBe(BRIDGE_PROTOCOL_VERSION);
@@ -68,7 +68,7 @@ describe('bridge protocol envelope', () => {
     const { sent, panel } = fakePanel();
     await postToDetail(panel as never, { type: 'table-stats-error', objectRef: { schema: 'dbo', objectName: 'a' }, message: 'boom' }, silentLogger);
 
-    const parsed = ExtensionToDetailMsgSchema.safeParse(sent[0]);
+    const parsed = HostToDetailMsgSchema.safeParse(sent[0]);
     expect(parsed.success && parsed.data).toEqual({ type: 'table-stats-error', objectRef: { schema: 'dbo', objectName: 'a' }, message: 'boom' });
   });
 
@@ -91,21 +91,21 @@ describe('bridge protocol envelope', () => {
   });
 
   it('validateBridgeFrame accepts a stamped frame and names the reason for a rejected one', () => {
-    const ok = validateBridgeFrame(ExtensionToWebviewMsgSchema, { type: 'detail-closed', protocolVersion: BRIDGE_PROTOCOL_VERSION });
+    const ok = validateBridgeFrame(HostToUiMsgSchema, { type: 'detail-closed', protocolVersion: BRIDGE_PROTOCOL_VERSION });
     expect(ok.ok).toBe(true);
-    const skew = validateBridgeFrame(ExtensionToWebviewMsgSchema, { type: 'detail-closed', protocolVersion: BRIDGE_PROTOCOL_VERSION + 1 });
+    const skew = validateBridgeFrame(HostToUiMsgSchema, { type: 'detail-closed', protocolVersion: BRIDGE_PROTOCOL_VERSION + 1 });
     expect(skew).toMatchObject({ ok: false, reason: 'version', msgType: 'detail-closed' });
-    expect(validateBridgeFrame(ExtensionToWebviewMsgSchema, { type: 'not-a-message' })).toMatchObject({ ok: false, reason: 'parse' });
+    expect(validateBridgeFrame(HostToUiMsgSchema, { type: 'not-a-message' })).toMatchObject({ ok: false, reason: 'parse' });
   });
 
   it('accepts a focus-object request only with both schema and name', () => {
     const frame = { type: 'focus-object', schema: 'Sales', name: 'Customer', protocolVersion: BRIDGE_PROTOCOL_VERSION };
-    expect(validateBridgeFrame(ExtensionToWebviewMsgSchema, frame)).toMatchObject({ ok: true, data: { type: 'focus-object', schema: 'Sales', name: 'Customer' } });
-    expect(validateBridgeFrame(ExtensionToWebviewMsgSchema, { ...frame, name: undefined })).toMatchObject({ ok: false, reason: 'parse' });
+    expect(validateBridgeFrame(HostToUiMsgSchema, frame)).toMatchObject({ ok: true, data: { type: 'focus-object', schema: 'Sales', name: 'Customer' } });
+    expect(validateBridgeFrame(HostToUiMsgSchema, { ...frame, name: undefined })).toMatchObject({ ok: false, reason: 'parse' });
   });
 
   it('accepts a payload-free reload-source request', () => {
-    expect(validateBridgeFrame(ExtensionToWebviewMsgSchema, { type: 'reload-source', protocolVersion: BRIDGE_PROTOCOL_VERSION })).toMatchObject({ ok: true, data: { type: 'reload-source' } });
+    expect(validateBridgeFrame(HostToUiMsgSchema, { type: 'reload-source', protocolVersion: BRIDGE_PROTOCOL_VERSION })).toMatchObject({ ok: true, data: { type: 'reload-source' } });
   });
 
   it('routes every webview receive site through validateBridgeFrame — one home for the check', () => {

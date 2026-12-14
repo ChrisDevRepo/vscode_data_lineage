@@ -1,12 +1,12 @@
-import { BASE_MODEL_GROUPS, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../../engine/shared/chatContract';
+import { BASE_MODEL_GROUPS, type ChatToHostMsg, type HostToChatMsg, type TurnEvent } from '../../engine/shared/chatContract';
 
-type HostMessage<T extends ChatToWebviewMsg['type']> = Extract<ChatToWebviewMsg, { type: T }>;
+type HostMessage<T extends HostToChatMsg['type']> = Extract<HostToChatMsg, { type: T }>;
 type ChatStateFrame = HostMessage<'chat.state'>;
 type ChatModelOption = ChatStateFrame['models'][number];
 type ChatFollowup = ChatStateFrame['followups'][number];
 type ChatHistoryMessage = HostMessage<'chat.history'>['messages'][number];
 export type GateFullPlan = NonNullable<Extract<TurnEvent, { type: 'gate' }>['fullPlan']>;
-export type GateDecision = Extract<ChatToExtensionMsg, { type: 'chat.gate' }>['decision'];
+export type GateDecision = Extract<ChatToHostMsg, { type: 'chat.gate' }>['decision'];
 
 /** One renderable piece of a chat message. */
 export type ChatPart =

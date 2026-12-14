@@ -7,7 +7,7 @@ import {
   type ProjectStore,
 } from '../../engine/projectStore';
 import { buildStoredRun, clearStoredRun, writeStoredRun } from '../../ai/session/runStore';
-import { ProjectSchema, type MainPanelToExtensionMsg, type Project } from '../../engine/shared/bridgeContract';
+import { ProjectSchema, type UiToHostMsg, type Project } from '../../engine/shared/bridgeContract';
 import { errorMessage } from '../../utils/errorMessage';
 
 /** Key of the project store in the host's global state. */
@@ -53,7 +53,7 @@ type ProjectMessage = 'save-project' | 'delete-project' | 'request-projects' | '
 export function createProjectHandlers(
   { getSession }: HandlerState,
   { host, channel, store }: HandlerPorts,
-): Pick<MessageHandlers<MainPanelToExtensionMsg>, ProjectMessage> {
+): Pick<MessageHandlers<UiToHostMsg>, ProjectMessage> {
   const bridgeLogger = Logger.create(channel, 'Bridge');
 
   /** Clears a filter view's stored AI run record, logging rather than throwing on failure. */

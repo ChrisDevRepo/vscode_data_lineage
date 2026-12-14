@@ -10,8 +10,8 @@ import type { LineageNode } from '../engine/types';
 import type { ProjectStore } from '../engine/projectStore';
 import {
   BRIDGE_PROTOCOL_VERSION,
-  type ExtensionToDetailMsg,
-  type ExtensionToWebviewMsg,
+  type HostToDetailMsg,
+  type HostToUiMsg,
   type StoredConnectionInfo,
 } from '../engine/shared/bridgeContract';
 import type { ChatController } from './chatHandlers';
@@ -24,7 +24,7 @@ import type { ChatController } from './chatHandlers';
  */
 export interface BridgeHost {
   /** Sends a type-safe message from the extension host to the webview. */
-  postMessage(msg: ExtensionToWebviewMsg): PromiseLike<boolean>;
+  postMessage(msg: HostToUiMsg): PromiseLike<boolean>;
   /** Retrieves the extension's workspace configuration. */
   getConfiguration(): SettingReader;
   /** Accesses the extension's global persistent state storage. */
@@ -142,7 +142,7 @@ export interface DetailPanel {
   reveal(): void;
   dispose(): void;
   /** Validated send; the host logs and notifies a dropped frame. */
-  post(msg: ExtensionToDetailMsg, logger: Logger): PromiseLike<boolean>;
+  post(msg: HostToDetailMsg, logger: Logger): PromiseLike<boolean>;
 }
 
 /** A DACPAC file as the handlers see it: where it is, and its bytes. */

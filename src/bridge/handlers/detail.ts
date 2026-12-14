@@ -9,15 +9,15 @@ import { quoteIdentifier } from '../../utils/sql';
 import { errorMessage } from '../../utils/errorMessage';
 import { answerTableStats, type TableStatsRequest } from '../tableStats';
 import {
-  DetailPanelToExtensionMsgSchema,
-  type DetailPanelToExtensionMsg,
-  type MainPanelToExtensionMsg,
+  DetailToHostMsgSchema,
+  type DetailToHostMsg,
+  type UiToHostMsg,
 } from '../../engine/shared/bridgeContract';
 
 type DetailMessage = 'show-detail' | 'update-detail';
 
 /** The messages the detail panel hands back to the main panel's handlers. */
-type Forwarded = Pick<MessageHandlers<MainPanelToExtensionMsg>, 'log' | 'error' | 'show-warning'>;
+type Forwarded = Pick<MessageHandlers<UiToHostMsg>, 'log' | 'error' | 'show-warning'>;
 
 /** A connect the user cancelled; the reply carries its text and no error line. */
 const CONNECT_CANCELLED = new Error('Connection cancelled.');
@@ -32,7 +32,7 @@ export function createDetailHandlers(
   state: HandlerState,
   ports: HandlerPorts,
   forward: Forwarded,
-): Pick<MessageHandlers<MainPanelToExtensionMsg>, DetailMessage> {
+): Pick<MessageHandlers<UiToHostMsg>, DetailMessage> {
   const { host, channel } = ports;
   const { getSession } = state;
   const bridgeLogger = Logger.create(channel, 'Bridge');
@@ -106,7 +106,7 @@ export function createDetailHandlers(
   }
 
   /** Runs one validated message of the detail panel. */
-  async function handleDetailMessage(m: DetailPanelToExtensionMsg, initialFindQuery: string | undefined) {
+  async function handleDetailMessage(m: DetailToHostMsg, initialFindQuery: string | undefined) {
     const panel = state.detailPanel;
     if (m.type === 'detail-ready') {
       if (state.lastDetailNode && panel) {
@@ -145,7 +145,7 @@ export function createDetailHandlers(
         const panel = requireCapability(ports.detail, 'a detail panel').open(
           msg.node ? `Detail: ${msg.node.name}` : 'Detail',
           (raw) => dispatch(
-            DetailPanelToExtensionMsgSchema, 'detail-panel', raw, bridgeLogger,
+            DetailToHostMsgSchema, 'detail-panel', raw, bridgeLogger,
             (m) => handleDetailMessage(m, msg.findQuery),
             (err) => bridgeLogger.error('Detail panel handler threw unexpectedly', err),
           ),

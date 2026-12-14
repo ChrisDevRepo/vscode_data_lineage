@@ -17,8 +17,8 @@ import { createProject, updateProject, type ProjectStore } from '../../engine/pr
 import { bindModelToSession } from '../bindModel';
 import {
   LOAD_RESULT_TYPES,
-  type ExtensionToWebviewMsg,
-  type MainPanelToExtensionMsg,
+  type HostToUiMsg,
+  type UiToHostMsg,
   type StoredConnectionInfo,
 } from '../../engine/shared/bridgeContract';
 import { buildExtensionConfig, readDeclaredNumericSetting } from '../../configCore';
@@ -148,7 +148,7 @@ type LoadMessage =
 export function createLoadHandlers(
   state: HandlerState,
   ports: HandlerPorts,
-): Pick<MessageHandlers<MainPanelToExtensionMsg>, LoadMessage> {
+): Pick<MessageHandlers<UiToHostMsg>, LoadMessage> {
   const { host, channel, store } = ports;
   // A request needing an omitted group is refused on arrival, not when the handlers are built.
   const db = () => requireCapability(ports.db, 'database access');
@@ -231,9 +231,9 @@ export function createLoadHandlers(
       state.current = mine;
       const scoped: BridgeHost = {
         ...host,
-        postMessage: (out: ExtensionToWebviewMsg) => {
+        postMessage: (out: HostToUiMsg) => {
           if (!loadId || !(LOAD_RESULT_TYPES as readonly string[]).includes(out.type)) return host.postMessage(out);
-          return source.signal.aborted ? Promise.resolve(false) : host.postMessage({ ...out, loadId } as ExtensionToWebviewMsg);
+          return source.signal.aborted ? Promise.resolve(false) : host.postMessage({ ...out, loadId } as HostToUiMsg);
         },
         withProgress: <R,>(title: string, task: (signal: AbortSignal) => PromiseLike<R>) => {
           const isRetry = ended;

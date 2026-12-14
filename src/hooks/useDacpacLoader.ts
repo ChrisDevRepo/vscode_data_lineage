@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useHost } from '../contexts/HostContext';
 import { mergeConfig, type DatabaseModel, type SchemaInfo, type SchemaPreview, type ExtensionConfig } from '../engine/types';
-import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
+import { HostToUiMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
 
 /** Status notification shown during project loading or processing. */
 type StatusMessage = {
@@ -143,7 +143,7 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
   useEffect(() => {
     if (!enabled) return;
     const handler = (data: unknown) => {
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
+      const frame = validateBridgeFrame(HostToUiMsgSchema, data);
       // `App` listens to the same frames and reports an invalid one; reporting it here too would
       // show two toasts.
       if (!frame.ok) return;

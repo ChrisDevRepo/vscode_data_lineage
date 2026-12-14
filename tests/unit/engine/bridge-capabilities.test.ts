@@ -5,19 +5,19 @@ import { createDetailHandlers } from '../../../src/bridge/handlers/detail';
 import { createLoadHandlers } from '../../../src/bridge/handlers/load';
 import { createSettingsHandlers } from '../../../src/bridge/handlers/settings';
 import type { HandlerPorts, HandlerState } from '../../../src/bridge/host';
-import type { ExtensionToWebviewMsg } from '../../../src/engine/shared/bridgeContract';
+import type { HostToUiMsg } from '../../../src/engine/shared/bridgeContract';
 import type { SettingReader } from '../../../src/configCore';
 import type { LogChannel } from '../../../src/utils/log';
 
 const channel: LogChannel = { info() {}, debug() {}, warn() {}, error() {}, show() {} };
 
 function setup(extra: Partial<HandlerPorts> = {}) {
-  const posted: ExtensionToWebviewMsg[] = [];
+  const posted: HostToUiMsg[] = [];
   const toasts: string[] = [];
   // Only the core members: no database, DACPAC, detail, report, panel, file or link capability.
   const ports = {
     host: {
-      postMessage: (msg: ExtensionToWebviewMsg) => { posted.push(msg); return Promise.resolve(true); },
+      postMessage: (msg: HostToUiMsg) => { posted.push(msg); return Promise.resolve(true); },
       getConfiguration: () => ({ get: ((_key: string, fallback?: unknown) => fallback) as SettingReader['get'] }),
       getGlobalState: () => ({ get: () => undefined, update: () => Promise.resolve() }),
     },

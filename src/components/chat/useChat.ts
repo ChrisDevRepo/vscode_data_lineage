@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useReducer } from 'react';
 import { useHost } from '../../contexts/HostContext';
-import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../../engine/shared/bridgeContract';
-import type { ChatToExtensionMsg } from '../../engine/shared/chatContract';
+import { HostToUiMsgSchema, validateBridgeFrame } from '../../engine/shared/bridgeContract';
+import type { ChatToHostMsg } from '../../engine/shared/chatContract';
 import { useWebviewDiagnostics } from '../../hooks/useWebviewDiagnostics';
 import { chatReducer, initialChatState, type ChatState, type GateDecision } from './chatStore';
 
 /** A guided model command the view can ask the host to run. */
-type ModelCommand = Extract<ChatToExtensionMsg, { type: 'chat.modelCommand' }>['command'];
+type ModelCommand = Extract<ChatToHostMsg, { type: 'chat.modelCommand' }>['command'];
 
 /**
  * What a chat view does with the transcript: every action posts to the host and updates local
@@ -36,7 +36,7 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
     const handler = (data: unknown): void => {
       const type = (data as { type?: unknown } | null)?.type;
       if (typeof type !== 'string' || !type.startsWith('chat.')) return;
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
+      const frame = validateBridgeFrame(HostToUiMsgSchema, data);
       if (!frame.ok) {
         webLog('Bridge', 'debug', `Rejected host frame ${frame.msgType}`);
         return;

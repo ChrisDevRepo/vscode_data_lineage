@@ -11,8 +11,8 @@ import { dispatch } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
 import type { HandlerPorts } from '../bridge/host';
 import {
-  MainPanelToExtensionMsgSchema,
-  type MainPanelToExtensionMsg,
+  UiToHostMsgSchema,
+  type UiToHostMsg,
 } from '../engine/shared/bridgeContract';
 
 let activePreview: ReturnType<typeof toResultPanel>;
@@ -138,13 +138,13 @@ export function openPanel(
   });
 
   panel.webview.onDidReceiveMessage((rawMsg) => dispatch(
-    MainPanelToExtensionMsgSchema,
+    UiToHostMsgSchema,
     'webview',
     rawMsg,
     bridgeLogger,
     (msg) => {
       if (msg.type === 'view-render-result' && msg.previewId && !preview.receive(msg)) return;
-      return (handlers[msg.type] as (m: MainPanelToExtensionMsg) => Promise<void> | void)(msg);
+      return (handlers[msg.type] as (m: UiToHostMsg) => Promise<void> | void)(msg);
     },
     (err, msg) => notifyErrorOnce(
       bridgeLogger,
