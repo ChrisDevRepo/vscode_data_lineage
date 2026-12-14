@@ -1,3 +1,4 @@
+import sonarjs from 'eslint-plugin-sonarjs';
 import tsdoc from 'eslint-plugin-tsdoc';
 import tseslint from 'typescript-eslint';
 
@@ -58,9 +59,16 @@ export default tseslint.config(
     files: ['**/*.{ts,tsx}'],
     languageOptions: { parser: tseslint.parser },
     // Loaded without rules so existing `eslint-disable @typescript-eslint/...` comments resolve.
-    plugins: { tsdoc, '@typescript-eslint': tseslint.plugin },
+    plugins: { tsdoc, sonarjs, '@typescript-eslint': tseslint.plugin },
     rules: {
       'tsdoc/syntax': 'error',
+      // Dead code and swallowed errors the 2026-12-14 cleanup review fixed by hand in several places.
+      'no-empty': ['error', { allowEmptyCatch: false }],
+      'sonarjs/no-dead-store': 'error',
+      'sonarjs/no-unused-collection': 'error',
+      'sonarjs/no-redundant-jump': 'error',
+      'sonarjs/no-identical-conditions': 'error',
+      'sonarjs/no-all-duplicated-branches': 'error',
       // Deprecated; swap to @stylistic/max-len with ESLint 11. `code` is set high so only comments are judged.
       'max-len': [
         'error',

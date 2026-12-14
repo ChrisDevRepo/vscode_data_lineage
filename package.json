@@ -753,6 +753,7 @@
     "@vscode/vsce": "4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "10.15.0",
+    "eslint-plugin-sonarjs": "4.2.3",
     "eslint-plugin-tsdoc": "0.5.4",
     "jsdom": "^31.0.1",
     "knip": "6.44.0",

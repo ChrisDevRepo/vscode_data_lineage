@@ -136,6 +136,7 @@ export function safeStringifyForLog(value: unknown, max = LOG_TRUNC_JSON): strin
     });
     if (serialized !== undefined) return trunc(sanitizeForLog(serialized), max);
   } catch {
+    // Serialization threw: fall back to String(value) below.
   }
 
   try {
