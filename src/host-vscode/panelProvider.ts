@@ -6,6 +6,7 @@ import { getUri } from './getUri';
 import { webviewHtml } from './webviewHtml';
 import { createBridgeHost, postToWebview, toResultPanel } from './bridgeHost';
 import { createMessageHandlers, type ReportDocumentRef } from './handlers';
+import { createReloadGuard } from './reloadGuard';
 import { dispatch } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
 import type { HandlerPorts } from '../bridge/host';
@@ -22,6 +23,8 @@ let activeTriggerDemo: (() => Promise<void>) | undefined;
  * session.
  */
 const reportDocumentRef: ReportDocumentRef = {};
+/** Outlives every panel too: a reload replaces the panel that asked for it. */
+const reloadGuard = createReloadGuard();
 
 /** Retrieves the currently active lineage webview panel, if one exists. */
 export function getActivePanel() { return activePanel; }
@@ -123,6 +126,7 @@ export function openPanel(
     outputChannel,
     persistence,
     loadDemo,
+    reloadGuard,
     reportDocumentRef,
     chat,
   );

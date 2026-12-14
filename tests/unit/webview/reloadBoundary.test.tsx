@@ -69,4 +69,12 @@ describe('reload on a render error', () => {
     await loadPage();
     expect(post.mock.calls.filter(([message]) => message.type === 'error')).toHaveLength(2);
   });
+
+  it('shows the error when the host leaves the page alive after the reload request', async () => {
+    const page = await loadPage();
+    expect(page.textContent).toBe('Recovering');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(page.textContent).toContain('render exploded');
+    expect(reloads()).toBe(1);
+  });
 });

@@ -20,6 +20,7 @@ import { errorMessage } from '../utils/errorMessage';
 import { createDbEnv } from './connectionCommands';
 import { connectionFailure, reportConnectionError } from './connectionErrors';
 import { isTransientConnectionError } from '../engine/db/connectionErrorKind';
+import { withReloadGuard, type ReloadGuard } from './reloadGuard';
 
 declare const __BUILD_TIMESTAMP__: string;
 
@@ -144,6 +145,7 @@ export function createMessageHandlers(
   outputChannel: vscode.LogOutputChannel,
   persistence: Pick<HandlerPorts, 'store' | 'migrate'>,
   loadDemoFlag: boolean,
+  reloadGuard: ReloadGuard,
   reportDocumentRef: ReportDocumentRef = {},
   chat?: ChatController,
 ): MessageHandlerBundle {
@@ -209,7 +211,8 @@ export function createMessageHandlers(
     },
     panel: {
       openSettings: () => { vscode.commands.executeCommand('workbench.action.openSettings', 'dataLineageViz'); },
-      reload: () => { vscode.commands.executeCommand('dataLineageViz.open', { replace: true }); },
+      reload: () => reloadGuard.reload(() => { vscode.commands.executeCommand('dataLineageViz.open', { replace: true }); }),
+      canReload: reloadGuard.available,
       setModelLoaded: (loaded) => { void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', loaded); },
     },
   };
@@ -219,7 +222,7 @@ export function createMessageHandlers(
     ...createLoadHandlers(state, ports),
     ...createProjectHandlers(state, ports),
     ...createDetailHandlers(state, ports, settings),
-    ...settings,
+    ...withReloadGuard(settings, reloadGuard),
   };
 
   return {

@@ -36,6 +36,7 @@ import { Legend } from './Legend';
 import { parseSectionBadge } from './AiNodeAnnotations';
 import { deriveLegendSchemas, deriveLegendColorMap } from './legendDerivation';
 import { ReloadBoundary } from './ReloadBoundary';
+import { RenderStateReporter } from './RenderStateReporter';
 import { InlineTraceControls } from './InlineTraceControls';
 import { TracedFilterBanner } from './TracedFilterBanner';
 import { TRACE_ICON } from './ui/TraceIcon';
@@ -1922,10 +1923,6 @@ export function GraphCanvas({
     };
   }, [graphErrorContext, highlightedNodeId, traceControlsByNode, trace]);
 
-  useEffect(() => {
-    if (renderStateMessage) host.post(renderStateMessage);
-  }, [renderStateMessage, host]);
-
   return (
     <div className="flex flex-col h-full">
       <Toolbar
@@ -2102,6 +2099,7 @@ export function GraphCanvas({
         }
       >
       <div className="flex-1 flex flex-row overflow-hidden min-h-0">
+        <RenderStateReporter message={renderStateMessage} />
         <div className="flex-1 relative overflow-hidden min-w-0">
         {renderLimitNotice}
         {isRebuilding && (
