@@ -1023,7 +1023,7 @@ const PresentResultSectionSchema = z.object({
 }).strict();
 
 /** The held entry a list item replaces, by zero-based index; null when it names none. */
-const HeldIndexSchema = z.number().int().nullable().describe('Held entry this replaces, else null.');
+const HeldIndexSchema = z.number().int().nullable().describe('Index a rejection authorized, else null.');
 
 /**
  * One `present_result` highlight group: with an `index` it replaces the held group there. Whether

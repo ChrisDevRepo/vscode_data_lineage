@@ -124,6 +124,9 @@ export const UNKNOWN_ID_TEXT = {
   hint: 'Use lineage_search_objects to resolve canonical IDs.',
 } as const;
 
+/** Spec 07:14: the refusal of an object edit of a column trace preview, and the unlink's reason. */
+export const OBJECTS_FIXED_TEXT = 'Adding or removing objects in a column trace preview is not supported.';
+
 /** The reason of a section kept by label that the committed report has no body for. */
 const keepTexts = { reason: 'sections[] asks to keep text for a label the committed report has no body for.' };
 
@@ -236,7 +239,7 @@ export const ISSUES = {
       column_source: (_p, f) => `This node must be one of ${f.offered}.`,
       no_column_source: 'This hop serves no column source.',
       index_once: (_p, f) => `${f.entry} index is duplicated. Send each index once.`,
-      index_unheld: { reason: 'This index names no held entry to replace.', hint: (_p, f) => (f.offered ? `Send one of ${f.offered}, or null.` : 'Send null.') },
+      index_unheld: { reason: 'No rejection authorized this index.', hint: (_p, f) => (f.offered ? `Send one of ${f.offered}, or null.` : 'Send null.') },
       index_mixed: { reason: 'Entries mix an index and null.', hint: 'Send an index on every entry to replace those entries, or null on every entry to replace the list.' },
       duplicate_label: { reason: DUPLICATE_LABEL, hint: ONE_PER_LABEL },
       duplicate_label_held: {
@@ -581,6 +584,8 @@ export const ISSUES = {
     category: 'value',
     label: 'a node without both a section link and a note',
     step: 'Give each node named above one grounded /notes entry, and link it in the /sections entry that documents it.',
+    // The unlink of a fixed object: its note is held, so only the section that held it is resent.
+    texts: { fixed_object: { step: 'Resend the section that held each node named above with its id; the note stays.' } },
   },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
@@ -614,7 +619,7 @@ export const ISSUES = {
       messages: { reason: (_p, f) => passThrough(f.reason), hint: (_p, f) => passThrough(f.hint) },
       unknown_id: UNKNOWN_ID_TEXT.reason,
       unknown_add: { reason: UNKNOWN_ID_TEXT.reason, hint: UNKNOWN_ID_TEXT.hint },
-      objects_fixed: 'Adding or removing objects in a column trace preview is not supported.',
+      objects_fixed: OBJECTS_FIXED_TEXT,
       keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
       keep_label: { ...keepTexts, hint: (_p, f) => `Use a label from the committed report: ${f.committed}.` },
       remove_section: {

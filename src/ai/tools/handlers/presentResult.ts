@@ -40,7 +40,7 @@ import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normali
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { closeUnclosedFences, logNormalizations, normalizePresentResultNodeIds, resolveModelNodeId } from '../../support/inputNormalization';
-import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
+import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, OBJECTS_FIXED_TEXT, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { isRecord } from '../../../utils/isRecord';
 import type { ToolResult } from '../registry';
@@ -59,7 +59,7 @@ const COVERAGE_GAPS = {
 } as const;
 
 function nodeCoverageFault(
-  missing: string[], gap: keyof typeof COVERAGE_GAPS, notesHeld = true,
+  missing: string[], gap: keyof typeof COVERAGE_GAPS, notesHeld = true, objectsFixed = false,
 ): PresentResultViolation[] {
   if (missing.length === 0) return [];
   const { what, fix, path, fields } = COVERAGE_GAPS[gap];
@@ -68,11 +68,11 @@ function nodeCoverageFault(
     : `For each one: ${fix}`;
   return [{
     field: 'sections',
-    messages: [`/sections or /notes: node(s) with ${what}: ${quoteIds(missing)}.`, correction],
+    messages: [...(objectsFixed ? [OBJECTS_FIXED_TEXT] : []), `/sections or /notes: node(s) with ${what}: ${quoteIds(missing)}.`, correction],
     repairFields: fields,
     paths: [path],
     entryIds: missing,
-    faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: missing }],
+    faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: missing, ...(objectsFixed ? { variant: 'fixed_object' } : {}) }],
   }];
 }
 
@@ -229,7 +229,7 @@ function unknownEvidenceViolation(scan: EvidenceScan, blocks: ReadonlyMap<string
       field,
       messages: [EVIDENCE_ID_TEXT.fault(paths.map(path => jsonPointer(path.split('.'))).join(', '), ids.length > 0)],
       repairFields: [field],
-      paths: [field],
+      paths,
       entryIds: [...new Set(own.map(({ id }) => id))],
       faults: paths.map(path => ({ path, code: REJECTION_CODES.evidenceIdUnknown, stated: true as const, ...(ids.length > 0 ? { values: [ids[0]!] } : {}) })),
       ...(ids.length > 0 ? { checks: paths.map(path => ({ path, accepts: capped.ids, ...(capped.omitted > 0 ? { omitted: capped.omitted } : {}) })) } : {}),
@@ -663,7 +663,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     const entries = { sections: new Set<string>(), notes: new Set<string>(), highlight_groups: new Set<number>(), texts: new Set<'title' | 'intro' | 'closing'>() };
     for (const path of paths) {
       if (path === 'title' || path === 'intro' || path === 'closing') entries.texts.add(path);
-      const [, field, at] = /^(sections|notes|highlight_groups)\.(\d+)(?:\.node_ids?(?:\.\d+)?)?$/.exec(path) ?? [];
+      const [, field, at] = /^(sections|notes|highlight_groups)\.(\d+)(?:\.node_ids?(?:\.\d+)?|\.text)?$/.exec(path) ?? [];
       const index = Number(at);
       if (field === 'highlight_groups') entries.highlight_groups.add(index);
       if (field === 'sections' && listed.sections?.[index]) entries.sections.add(sectionKey(listed.sections[index]!));
@@ -856,6 +856,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     id => schemaKey(id, model.identifierCaseSensitive),
   ));
   const externalViolations: PresentResultViolation[] = [...graphEditViolations, ...scan.malformed];
+  const coverageFrom = externalViolations.length;
   const ctNodesMissingBoth = [...ctChainIds].filter(id => !linkedIds.has(id) && !notedIds.has(id));
   if (ctNodesMissingBoth.length > 0) {
     externalViolations.push({
@@ -892,8 +893,17 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   externalViolations.push(
     ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && !notedIds.has(id)), 'both'),
     ...missingNoteCoverage(unnamedIds, linkedIds, notedIds),
-    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), 'section'),
+    // No graph edit is served in a column trace follow-up: an unlinked node is a fixed object.
+    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), 'section', true, isAmendment && !graphEdits),
   );
+  // A section the last rejection did not hold (it failed a check) and this call does not send is
+  // the cause of the coverage gap: the first coverage line states it.
+  const sentKeys = new Set((presentInput.sections ?? []).map(sectionKey));
+  const unheld = (heldAuthorization?.sectionOrder ?? []).filter(key => !sentKeys.has(key));
+  const firstGap = externalViolations[coverageFrom];
+  if (unheld.length > 0 && firstGap) {
+    externalViolations[coverageFrom] = { ...firstGap, messages: [...firstGap.messages, `Section(s) not held because a check failed: ${quoteIds(unheld)}. For each one: send it again or leave it out.`] };
+  }
   externalViolations.push(...unknownEvidenceViolation(scan, evidenceBlocks));
 
   let smSnapshot: SmState | null | undefined;
@@ -944,7 +954,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           )
           : {};
         const { highlightLabelIndexes } = narrowLeaves;
-        const failedEntries = nodeIdFaultEntries(paths, { sections: sectionsAtCall, notes: notesAtCall });
+        // A text its repair authorizes by index stays held; any other failed text is resent.
+        const failedEntries = nodeIdFaultEntries(narrowLeaves.sectionTextLeaves ? paths.filter(path => !path.endsWith('.text')) : paths, { sections: sectionsAtCall, notes: notesAtCall });
         const draft = heldDraft(failedEntries);
         const sectionTextLeaves = heldLeaves(narrowLeaves.sectionTextLeaves, sectionsAtCall, draft);
         sess.presentResultRepairDraft.hold(draft, {
