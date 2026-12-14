@@ -12,7 +12,7 @@ import { Logger, trunc, sanitizeForLog, LOG_TRUNC_JSON, LOG_TRUNC_REJECTION, typ
 import {
   getContext, searchObjects, getObjectDetail,
   runAnalysis, searchDdl, getScopeBundle,
-  getNeighborColumns, getTrace, getPath, getGraphPreviewScope, edgesAmong,
+  getNeighborColumns, getPath, getGraphPreviewScope, edgesAmong,
 } from '../tools/tools';
 import {
   parseToolInput,
@@ -24,7 +24,6 @@ import {
   SearchDdlInputSchema,
   GetContextInputSchema,
   GetScreenStateInputSchema,
-  GetTraceInputSchema,
   GetPathInputSchema,
   CreateGraphPreviewInputSchema,
 } from '../tools/toolSchemas';
@@ -255,16 +254,6 @@ class ToolHandler implements ToolServices {
     return this.logAndReturn('lineage_search_objects', searchObjects(this.requireModel(), offered, query, schemas, this.getSession().filter, msg => this.logger.debug(msg)), input);
   }
 
-  public getTrace(input: unknown) {
-    const parsed = parseToolInput(GetTraceInputSchema, input);
-    if (!parsed.ok) return this.logAndReturn('lineage_get_trace', parsed.error, input);
-    const sess = this.getSession();
-    const trace = getTrace(this.requireModel(), sess.filter, parsed.data);
-    const { upstream_levels: up, downstream_levels: down } = parsed.data;
-    if ('nodes' in trace) this.storeScopeWhenDiscovering(sess, trace, up !== 0 && down === 0 ? 'upstream' : up === 0 && down !== 0 ? 'downstream' : 'bidirectional');
-    return this.logAndReturn('lineage_get_trace', trace, input);
-  }
-
   public getPath(input: unknown) {
     const parsed = parseToolInput(GetPathInputSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_get_path', parsed.error, input);
@@ -460,7 +449,6 @@ export function buildAiToolRegistry(
     lineage_detect_graph_patterns: (input) => handler.runAnalysis(input),
     lineage_search_ddl: worker === false ? undefined : (input) => handler.searchDdl(input, worker),
     lineage_get_neighbor_columns: (input) => handler.getNeighborColumns(input),
-    lineage_get_trace: (input) => handler.getTrace(input),
     lineage_get_path: (input) => handler.getPath(input),
     lineage_create_graph_preview: (input) => handler.createGraphPreview(input),
   } satisfies Record<ToolName, ToolExecutor | undefined>;

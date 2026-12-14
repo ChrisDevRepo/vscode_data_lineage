@@ -35,12 +35,12 @@ const start = (schema: unknown) => served('lineage_start_exploration', schema);
 
 describe('served tool list per stage', () => {
   it.each<[string, () => number, number, boolean]>([
-    ['discovery with the preview tool', () => servedTokens({ kind: 'discover' }), 2052, false],
-    ['discovery without the preview tool', () => servedTokens({ kind: 'discover', preview: false }), 1472, false],
+    ['discovery with the preview tool', () => servedTokens({ kind: 'discover' }), 1870, false],
+    ['discovery without the preview tool', () => servedTokens({ kind: 'discover', preview: false }), 1290, false],
     ['entry, fresh proposal', () => servedTokens({ kind: 'sm_entry' }, start(StartExplorationFreshProviderInputSchema)), 1322, true],
     ['entry, refine', () => servedTokens({ kind: 'sm_entry' }, start(StartExplorationRefineProviderInputSchema)), 1513, true],
     ['synthesis', () => servedTokens({ kind: 'synthesis' }, served('lineage_present_result', presentResultSchemaForPhase('synthesis'))), 727, false],
-    ['completed', () => servedTokens({ kind: 'completed' }, start(StartExplorationHandoffProviderInputSchema)), 2514, false],
+    ['completed', () => servedTokens({ kind: 'completed' }, start(StartExplorationHandoffProviderInputSchema)), 2330, false],
   ])('%s serves at most its baseline tokens', (_name, tokens, base, mustShrink) => {
     const size = tokens();
     expect(size).toBeLessThanOrEqual(base);

@@ -18,7 +18,6 @@ import {
   DetectGraphPatternsInputSchema,
   SearchDdlInputSchema,
   GetNeighborColumnsInputSchema,
-  GetTraceInputSchema,
   GetPathInputSchema,
   CreateGraphPreviewInputSchema,
 } from './toolSchemas';
@@ -71,7 +70,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_get_scope_bundle', inputSchema: GetScopeBundleModelSchema, effect: 'scope_store',
-    modelDescription: 'Graph-scope retrieval for multi-object lineage questions. In `nodes[]`, the origin carries `in` (upstream neighbors) and `out` (downstream neighbors), each with edge verb `e`; every node carries `uh`/`dh`, its hop distance upstream/downstream from the origin on the side(s) it was reached (the origin is 0 on both; a node reached on both sides carries both) — read this instead of re-deriving reach from edge order. `edges` are positional [source, target, type]. Keep lineage_get_object_detail for one object.',
+    modelDescription: 'Graph-scope retrieval for multi-object lineage questions: the graph view\'s trace by level from `origin`, within the user filter (the whole model when the origin is outside it), each object marked `in_user_filter`. In `nodes[]`, the origin carries `in` (upstream neighbors) and `out` (downstream neighbors) over every edge type, each with edge verb `e`; every node carries `uh`/`dh`, its hop distance upstream/downstream from the origin on the side(s) it was reached (the origin is 0 on both; a node reached on both sides carries both) — read this instead of re-deriving reach from edge order. `edges` are the walked edges, positional [source, target, type]. Keep lineage_get_object_detail for one object.',
     progressLabel: 'Gathering object dependencies…',
   },
   {
@@ -119,12 +118,8 @@ export const TOOL_DEFS = [
     progressLabel: 'Reading screen state…',
   },
   {
-    name: 'lineage_get_trace', inputSchema: GetTraceInputSchema, effect: 'read',
-    modelDescription: 'The graph view\'s trace from one object, within the user filter (the whole model when the object is outside it). Each object in `nodes` carries `up`/`down`, the level it was reached at on each side (the origin is 0), and `in_user_filter`; `edges` are positional [source, target, type]. Use lineage_get_path for the route between two objects.',
-  },
-  {
     name: 'lineage_get_path', inputSchema: GetPathInputSchema, effect: 'read',
-    modelDescription: 'The graph view\'s Find Path on the whole model: the shortest directed path between `start` and `end`, tried in both directions. `nodes` in path order with `in_user_filter`, `edges` positional [source, target, type]; `found: false` when neither direction connects them. Use lineage_get_trace for everything around one object.',
+    modelDescription: 'The graph view\'s Find Path on the whole model: the shortest directed path between `start` and `end`, tried in both directions. `nodes` in path order with `in_user_filter`, `edges` positional [source, target, type]; `found: false` when neither direction connects them. Use lineage_get_scope_bundle for everything around one object.',
   },
   {
     name: 'lineage_create_graph_preview', inputSchema: CreateGraphPreviewInputSchema, effect: 'preview_commit',

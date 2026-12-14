@@ -36,7 +36,7 @@ const PROVIDERS = Object.keys(ENTRIES) as Provider[];
 const schema = z.object({ a: z.string() });
 const tools = [
   { name: 'lineage_present_result', description: 'Present.', inputSchema: z.object({ sections: z.array(z.string()).optional() }) },
-  { name: 'lineage_get_trace', description: 'Read.', inputSchema: z.object({ id: z.string() }) },
+  { name: 'lineage_get_path', description: 'Read.', inputSchema: z.object({ id: z.string() }) },
 ];
 
 type Body = Record<string, any>;

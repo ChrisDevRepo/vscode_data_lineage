@@ -6,7 +6,6 @@
  * This file owns RETRIEVAL ONLY. Payload formatting lives in aiPresenter.ts; input normalization in
  * inputNormalization.ts.
  */
-import { bfsFromNode } from 'graphology-traversal';
 import type Graph from 'graphology';
 import { z } from 'zod';
 import {
@@ -32,7 +31,7 @@ import {
   presentNode, presentColumn, presentColumnCompact, presentFkCompact,
   presentSchema, presentNeighbor, presentFilter, presentForeignKeys,
 } from '../support/aiPresenter';
-import { type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInput, type GetTraceInput, WHOLE_CHAIN_DEPTH } from './toolSchemas';
+import { type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInput, WHOLE_CHAIN_DEPTH } from './toolSchemas';
 
 
 import {
@@ -408,12 +407,13 @@ export function getObjectDetail(
 }
 
 /**
- * A bounded BFS scope in one call, optionally with all DDL, so the AI can answer multi-object
- * lineage asks without chaining per-node detail calls. With `include_ddl` the discovery scope
- * budget guard is enforced before the payload is materialized; without it no body is attached and
- * the reply still carries the DDL estimate. The walk and the count stay within the user filter, or
- * run on the whole model when the origin is outside it (as {@link getTrace}); each object is marked
- * `in_user_filter`.
+ * The graph view's trace by level (`traceNodeWithLevels`) in one call, optionally with all DDL, so
+ * the AI can answer multi-object lineage asks without chaining per-node detail calls. The scope
+ * must fit the discovery node cap; with `include_ddl` the DDL budget is enforced too, before the
+ * payload is materialized, and without it no body is attached and the reply still carries the DDL
+ * estimate. The walk and the count stay within the user filter, or run on the whole model when the
+ * origin is outside it; each object is marked `in_user_filter`. With `include_dml` false the walk
+ * drops the write, delete and exec edges first.
  *
  * @param graph - The whole model's graph.
  * @param activeFilter - The user's filter, or null when none is set.
@@ -454,36 +454,16 @@ export function getScopeBundle(
     return makeRejection({ code, faults: ['upstream_depth', 'downstream_depth'].map(field => ({ code, variant: 'scope' as const, path: [field], typed: false })) });
   }
 
-  const walkGraph = activeFilter ? resolveBfsGraph(origin, false, buildBareGraph(visibleModel(model, activeFilter)), graph).bfsGraph! : graph;
-  const scopeIds = new Set<string>([origin]);
+  const full = input.include_dml ? graph : buildBareGraph(walkedModel(model, false));
+  const walkGraph = activeFilter
+    ? resolveBfsGraph(origin, false, buildBareGraph(walkedModel(visibleModel(model, activeFilter), input.include_dml)), full).bfsGraph!
+    : full;
+  const levels = (depth: number) => (depth === WHOLE_CHAIN_DEPTH ? TRACE_ALL_LEVELS : depth);
+  const [upstreamLevels, downstreamLevels] = direction === 'upstream' ? [singleDepth, 0] : direction === 'downstream' ? [0, singleDepth] : [upstreamDepth!, downstreamDepth!];
   const upstreamDistance = new Map<string, number>();
   const downstreamDistance = new Map<string, number>();
-  let nodeBudgetExceeded = false;
-  const walkWithCap = (
-    mode: 'inbound' | 'outbound' | 'directed',
-    depthIntent: number,
-    distance?: Map<string, number>,
-  ): void => {
-    const maxDepth = depthIntent === WHOLE_CHAIN_DEPTH ? Number.POSITIVE_INFINITY : depthIntent;
-    if (maxDepth <= 0) return;
-    bfsFromNode(walkGraph, origin, (key, _attr, depth) => {
-      if (nodeBudgetExceeded || depth > maxDepth) return true;
-      const id = String(key);
-      scopeIds.add(id);
-      distance?.set(id, depth);
-      if (checkScopeTokens(budget, scopeIds.size, 0, 0)) nodeBudgetExceeded = true;
-      return false;
-    }, { mode });
-  };
-
-  if (direction === 'upstream') {
-    walkWithCap('inbound', singleDepth, upstreamDistance);
-  } else if (direction === 'downstream') {
-    walkWithCap('outbound', singleDepth, downstreamDistance);
-  } else {
-    walkWithCap('inbound', upstreamDepth!, upstreamDistance);
-    walkWithCap('outbound', downstreamDepth!, downstreamDistance);
-  }
+  const { nodeIds, edgeIds } = traceNodeWithLevels(walkGraph, origin, levels(upstreamLevels), levels(downstreamLevels),
+    (id, side, level) => (side === 'upstream' ? upstreamDistance : downstreamDistance).set(id, level));
 
   // A follow-up edits its presented result; a first trace is offered the scope as a proposal.
   const overBudgetScope = (nodes: number, tokens: number, bytes: number) => (followUp
@@ -492,31 +472,27 @@ export function getScopeBundle(
       scope_proposal: { origin: originNode.id, direction, depth: singleDepth, upstream_depth: upstreamDepth, downstream_depth: downstreamDepth },
     }));
 
-  if (nodeBudgetExceeded) {
-    const admission = overBudgetScope(scopeIds.size, 0, 0);
-    if (admission) return admission;
-  }
+  const overCap = overBudgetScope(nodeIds.size, 0, 0);
+  if (overCap) return overCap;
 
   let ddlChars = 0;
   let ddlTokens = 0;
-  for (const id of scopeIds) {
+  for (const id of nodeIds) {
     const ddl = getNodeDdl(id, nodeMap, store);
     if (!ddl) continue;
     ddlChars += ddl.length;
     ddlTokens += countTokens(ddl, budget.tokenMargin.value);
   }
   if (includeDdl) {
-    const admission = overBudgetScope(scopeIds.size, ddlTokens, ddlChars);
+    const admission = overBudgetScope(nodeIds.size, ddlTokens, ddlChars);
     if (admission) return admission;
   }
 
-  const edges = model.edges
-    .filter(e => scopeIds.has(e.source) && scopeIds.has(e.target))
-    .map(e => [e.source, e.target, edgeApiType(e, nodeMap.get(e.source)?.type ?? '')] as [string, string, string]);
+  const edges = edgeRows(model, walkGraph, edgeIds);
 
   const edgeTypeMap = getModelEdgeTypeMap(model);
   const admits = activeFilter ? userFilterAdmits(model, activeFilter) : null;
-  const nodes = [...scopeIds]
+  const nodes = [...nodeIds]
     .map(id => nodeMap.get(id))
     .filter((n): n is LineageNode => !!n)
     .map(n => {
@@ -602,28 +578,6 @@ function resolveGraphIds(model: DatabaseModel, raw: readonly string[], pointers:
   const unknown = pointers.filter((_, index) => !resolved[index]);
   if (unknown.length > 0) return makeRejection({ code: REJECTION_CODES.notFound, faults: unknown.map(pointer => ({ code: REJECTION_CODES.notFound, path: pointer.slice(1).split('/'), typed: false })) });
   return resolved as string[];
-}
-
-/**
- * The graph view's trace by level (`traceNodeWithLevels`) on its inputs: the user-filtered graph,
- * or the full model when the origin is filtered out (`resolveBfsGraph`). Each node carries the
- * level it was reached at upstream (`up`) and downstream (`down`); the origin is 0 on each side
- * walked.
- */
-export function getTrace(model: DatabaseModel, activeFilter: SerializedFilterState | null, input: GetTraceInput) {
-  const ids = resolveGraphIds(model, [input.origin], ['/origin']);
-  if (!Array.isArray(ids)) return ids;
-  const [origin] = ids;
-  const levels = (value: number) => (value === WHOLE_CHAIN_DEPTH ? TRACE_ALL_LEVELS : value);
-  const filtered = buildBareGraph(walkedModel(visibleModel(model, activeFilter), input.include_dml));
-  const { bfsGraph } = resolveBfsGraph(origin, false, filtered, buildBareGraph(walkedModel(model, input.include_dml)));
-  const reached = { upstream: new Map<string, number>(), downstream: new Map<string, number>() };
-  const { nodeIds, edgeIds } = traceNodeWithLevels(bfsGraph!, origin, levels(input.upstream_levels), levels(input.downstream_levels), (id, side, level) => reached[side].set(id, level));
-  return {
-    origin,
-    nodes: graphNodeRows(model, activeFilter, nodeIds, id => ({ up: reached.upstream.get(id), down: reached.downstream.get(id) })),
-    edges: edgeRows(model, bfsGraph!, edgeIds),
-  };
 }
 
 /**
