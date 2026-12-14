@@ -42,7 +42,7 @@ describe('a host that omits capability groups', () => {
     ['open-settings', 'opening settings', { type: 'open-settings' }],
     ['open-external', 'opening a link', { type: 'open-external', url: 'https://example.com' }],
     ['export-file', 'saving files', { type: 'export-file', defaultName: 'a.txt', data: 'x' }],
-    ['ai-open-in-editor', 'opening a report', { type: 'ai-open-in-editor', markdown: '# r' }],
+    ['ai-report', 'opening a report', { type: 'ai-report', markdown: '# r' }],
   ] as const)('refuses %s', async (type, name, msg) => {
     const { ports, state } = setup();
     const handlers = createSettingsHandlers(state, ports) as Record<string, (m: unknown) => Promise<void>>;
