@@ -14,6 +14,7 @@ import { isDarkTheme, isHighContrastTheme, onThemeKindChange } from '../../../sr
 
 const SRC = join(__dirname, '../../../src');
 const CSS = readFileSync(join(SRC, 'index.css'), 'utf8');
+const VSCODE_THEME_CSS = readFileSync(join(SRC, 'host-vscode/webview/theme.css'), 'utf8');
 
 const NEUTRAL = [
   { theme: 'light', dark: false, contrast: false, monaco: 'vs' },
@@ -81,6 +82,29 @@ describe('neutral theme attributes read by core', () => {
     expect(selectors.some((selector) => inner.matches(selector))).toBe(false);
     expect(CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
     inner.remove();
+  });
+
+  it.each(['ln-ai-description-overlay', 'react-flow__minimap', 'ln-tooltip', 'ln-popover', 'ln-btn-secondary', 'ln-dropdown'])(
+    'core draws a contrast border on .%s under the contrast themes only',
+    (cls) => {
+      const selectors = [...CSS.matchAll(/^(body\[data-ln-theme\^="contrast-"\][^{]*)\{/gm)]
+        .flatMap((rule) => rule[1].split(/,\s*(?=body)/))
+        .map((selector) => selector.trim().replace(':hover:not(:disabled)', ''));
+      const inner = document.createElement('div');
+      inner.className = cls;
+      document.body.append(inner);
+      const drawn = (theme: string) => {
+        document.body.setAttribute('data-ln-theme', theme);
+        return selectors.some((selector) => inner.matches(selector));
+      };
+      expect([drawn('contrast-dark'), drawn('contrast-light'), drawn('dark'), drawn('light')])
+        .toEqual([true, true, false, false]);
+      inner.remove();
+    },
+  );
+
+  it('keeps the component rules in core and only the VS Code variable mapping in the adapter stylesheet', () => {
+    expect(VSCODE_THEME_CSS).not.toMatch(/vscode-high-contrast[^{]*\.(ln-|react-flow)/);
   });
 
   it('keeps every vscode theme attribute and class out of src outside src/host-vscode', () => {

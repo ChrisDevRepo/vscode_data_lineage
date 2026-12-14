@@ -159,6 +159,8 @@ export interface AppProps {
   /** Why chat is off while `chatEnabled` is false; the dock's pane shows it. */
   chatUnavailableReason?: string;
   helpContent?: HelpContent;
+  /** The logo the start screens show. */
+  logoUri?: string;
   /** Searches bodies for the active source. Column search always uses the model. */
   searchSqlBodies?: SearchSqlBodies;
   /**
@@ -209,7 +211,7 @@ export function App(props: AppProps) {
   return <Application {...props} />;
 }
 
-function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, searchSqlBodies, reportAction }:
+function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, logoUri, searchSqlBodies, reportAction }:
   AppProps & { loaded?: LoadedWorkbenchProps }) {
   const host = useHost();
   const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
@@ -1595,6 +1597,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
   if (view === 'start') {
     return (
       <StartScreen
+        logoUri={logoUri}
         projects={projects}
         lastOpenedId={lastOpenedId}
         initialShowProjects={lastWizardView === 'projects'}
@@ -1614,6 +1617,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
   if (view === 'create') {
     return (
       <CreateFlow
+        logoUri={logoUri}
         loader={dacpacLoader}
         initialProjectName={lastLoad?.kind === 'create' ? lastLoad.name : ''}
         notice={createNotice}

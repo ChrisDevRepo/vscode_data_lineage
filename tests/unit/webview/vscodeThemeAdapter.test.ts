@@ -3,7 +3,7 @@
  * The VS Code webview adapter mirrors `data-vscode-theme-kind` and `body.vscode-reduce-motion` to
  * the neutral attributes core reads.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mirrorVsCodeTheme } from '../../../src/host-vscode/webview/themeAttributes';
 
 const VSCODE_KINDS: Record<string, string> = {
@@ -45,6 +45,17 @@ describe('VS Code theme adapter', () => {
   it('leaves the neutral attribute unset when VS Code names no theme kind', () => {
     const stop = mirrorVsCodeTheme();
     expect(document.body.hasAttribute('data-ln-theme')).toBe(false);
+    stop();
+  });
+
+  it('writes data-ln-theme only when its value changes, so a body class change does not refire theme readers', async () => {
+    document.body.setAttribute('data-vscode-theme-kind', 'vscode-dark');
+    const stop = mirrorVsCodeTheme();
+    const write = vi.spyOn(document.body, 'setAttribute');
+    document.body.classList.add('unrelated');
+    await Promise.resolve();
+    expect(write).not.toHaveBeenCalledWith('data-ln-theme', expect.anything());
+    write.mockRestore();
     stop();
   });
 });

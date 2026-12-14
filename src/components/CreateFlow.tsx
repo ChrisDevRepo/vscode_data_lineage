@@ -11,6 +11,7 @@ interface CreateFlowProps {
   loader: DacpacLoaderState;
   initialProjectName: string;
   notice: string | null;
+  logoUri?: string;
   maxNodes: number;
   onBack: () => void;
   onVisualize: (projectName: string, connection: DacpacConnection | null, schemas: Set<string>) => void;
@@ -20,7 +21,7 @@ type Source = 'dacpac' | 'database';
 
 /** Adapts the editor's source pickers and project creation to catalog onboarding. */
 export const CreateFlow = memo(function CreateFlow({
-  loader, initialProjectName, notice, maxNodes, onBack, onVisualize,
+  loader, initialProjectName, notice, logoUri, maxNodes, onBack, onVisualize,
 }: CreateFlowProps) {
   const [projectName, setProjectName] = useState(initialProjectName);
   const projectNameInputId = useId();
@@ -64,7 +65,7 @@ export const CreateFlow = memo(function CreateFlow({
       busy={loader.isLoading}
       status={preview ? null : loader.status}
       notice={notice}
-      logoUri={window.LOGO_URI}
+      logoUri={logoUri}
       maxNodes={maxNodes}
       loadLabel="Visualize"
       emptyMessage={loader.status?.text ?? 'No schemas found — the file may be empty or damaged.'}

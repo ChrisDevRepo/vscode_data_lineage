@@ -35,7 +35,7 @@ import { ColumnTraceEdge, type ColumnTraceEdgeData } from './ColumnTraceEdge';
 import { Legend } from './Legend';
 import { parseSectionBadge } from './AiNodeAnnotations';
 import { deriveLegendSchemas, deriveLegendColorMap } from './legendDerivation';
-import { ErrorBoundary } from './ErrorBoundary';
+import { ReloadBoundary } from './ReloadBoundary';
 import { InlineTraceControls } from './InlineTraceControls';
 import { TracedFilterBanner } from './TracedFilterBanner';
 import { TRACE_ICON } from './ui/TraceIcon';
@@ -2092,13 +2092,10 @@ export function GraphCanvas({
         />
       )}
 
-      <ErrorBoundary
+      <ReloadBoundary
         resetKey={`${graphErrorResetKey ?? ''}|col:${columnViewActive}`}
         context={graphErrorContext}
-        onError={() => {
-          setTimeout(() => host.post({ type: 'reload' }), 800);
-        }}
-        fallback={
+        recovering={
           <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--ln-fg-muted)' }}>
             The graph view hit an error and is reloading…
           </div>
@@ -2302,7 +2299,7 @@ export function GraphCanvas({
         )}
         </div>
       </div>
-      </ErrorBoundary>
+      </ReloadBoundary>
 
       {infoBarNodeId && model && onCloseInfoBar && (
         <NodeInfoBar

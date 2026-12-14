@@ -3,6 +3,10 @@
    host-neutral tokens and rules; a different host supplies its own file in place of this one. */
 
 :root {
+  /* The borders core draws in the contrast themes (`index.css` reads them under `data-ln-theme^="contrast-"`). */
+  --ln-contrast-border: var(--vscode-contrastBorder);
+  --ln-contrast-active-border: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+
   /* Background colors */
   --ln-bg: var(--vscode-editor-background, #ffffff);
   --ln-bg-secondary: var(--vscode-sideBar-background, #f3f4f6);
@@ -240,43 +244,6 @@ body[data-vscode-theme-kind="vscode-light"] {
   --ln-node-border: #939393;
   --ln-edge-color-base: #7c8ba1;
   --ln-edge-color: var(--ln-edge-color-base);
-}
-
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-ai-description-overlay,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-ai-description-overlay {
-  border-color: var(--vscode-contrastBorder);
-}
-
-body[data-vscode-theme-kind="vscode-high-contrast"] .react-flow__minimap,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
-  border: 2px solid var(--vscode-contrastBorder);
-}
-
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-tooltip,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-tooltip {
-  border-color: var(--vscode-contrastBorder);
-}
-
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-popover,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-popover {
-  border-color: var(--vscode-contrastBorder);
-}
-
-/* High contrast: the secondary button has no fill, so it gets its boundary from the contrast border, and
-   every button kind shows hover through the contrast active border (VS Code HC convention). */
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-btn-secondary,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-btn-secondary {
-  border-color: var(--vscode-contrastBorder);
-}
-
-body[data-vscode-theme-kind="vscode-high-contrast"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn-ghost, .ln-btn-icon):hover:not(:disabled),
-body[data-vscode-theme-kind="vscode-high-contrast-light"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn-ghost, .ln-btn-icon):hover:not(:disabled) {
-  border-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
-}
-
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-dropdown,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
-  border-color: var(--vscode-contrastBorder);
 }
 
 body[data-vscode-theme-kind="vscode-dark"],

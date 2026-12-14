@@ -12,6 +12,7 @@ interface StartScreenProps {
   projects: Project[];
   lastOpenedId: string | null;
   initialShowProjects?: boolean;
+  logoUri?: string;
   loadingProjectId: string | null;
   startMessage: string | null;
   onCreateNew: () => void;
@@ -104,6 +105,7 @@ export const StartScreen = memo(function StartScreen({
   projects,
   lastOpenedId,
   initialShowProjects = false,
+  logoUri,
   loadingProjectId,
   startMessage,
   onCreateNew,
@@ -143,7 +145,7 @@ export const StartScreen = memo(function StartScreen({
 
   if (showProjects) {
     return (
-      <WizardPanel footer={footer} logoUri={window.LOGO_URI}>
+      <WizardPanel footer={footer} logoUri={logoUri}>
         <div className="flex items-center gap-2">
           <Tooltip content="Back" className="ln-tooltip--wizard">
             <button
@@ -264,7 +266,7 @@ export const StartScreen = memo(function StartScreen({
   }
 
   return (
-    <WizardPanel footer={footer} logoUri={window.LOGO_URI}>
+    <WizardPanel footer={footer} logoUri={logoUri}>
       {startMessage && (
         <StatusMessage text={startMessage} type="error" />
       )}
