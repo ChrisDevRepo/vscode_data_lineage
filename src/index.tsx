@@ -6,11 +6,14 @@ import { getHost, setHost } from './contexts/HostContext';
 import { errorMessage } from './utils/errorMessage';
 import { webLog } from './utils/webLog';
 import { createVsCodeTransport } from './host-vscode/webview/transport';
+import { mirrorVsCodeTheme } from './host-vscode/webview/themeAttributes';
 
 z.config({ jitless: true });
 
 // The one place the host transport is chosen; other modules use `getHost` or `useHost`.
 setHost(createVsCodeTransport());
+// The webview lives as long as the page, so the mirror is never stopped.
+mirrorVsCodeTheme();
 
 const root = document.getElementById('root');
 if (!root) {

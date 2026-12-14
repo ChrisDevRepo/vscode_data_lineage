@@ -160,8 +160,8 @@
   }
 }
 
-/* Variants the chat components declare; no graph component uses `dark:` or `data-open`. `dark:` follows the VS Code theme kind, not the OS; Tailwind reads variants only from this stylesheet, so its theme-kind selector stays here. */
-@custom-variant dark (&:is(body[data-vscode-theme-kind="vscode-dark"] *, body[data-vscode-theme-kind="vscode-high-contrast"] *));
+/* Variants the chat components declare; no graph component uses `dark:` or `data-open`. `dark:` follows the host's `data-ln-theme` on the body, not the OS; Tailwind reads variants only from this stylesheet, so its theme selector stays here. */
+@custom-variant dark (&:is(body[data-ln-theme="dark"] *, body[data-ln-theme="contrast-dark"] *));
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
 
@@ -184,17 +184,17 @@ body {
   font-family: var(--ln-font-body);
 }
 
-/* `workbench.reduceMotion` — VS Code sets this class on the body (a host-provided class, so it stays here). Transitions here are
-   decorative and are dropped; the loading spinner keeps its animation, because a frozen
-   spinner reads as a hung view rather than as reduced motion. */
-body.vscode-reduce-motion *,
-body.vscode-reduce-motion *::before,
-body.vscode-reduce-motion *::after {
+/* A host that wants reduced motion sets `data-ln-reduce-motion` on the body (VS Code's `workbench.reduceMotion` reaches it through
+   the adapter in `src/host-vscode/`). Transitions here are decorative and are dropped; the loading spinner keeps its animation,
+   because a frozen spinner reads as a hung view rather than as reduced motion. */
+body[data-ln-reduce-motion] *,
+body[data-ln-reduce-motion] *::before,
+body[data-ln-reduce-motion] *::after {
   transition: none !important;
 }
 
-/* The same rule for the OS preference, which VS Code does not mirror into the class above: a user
-   who asked the system for reduced motion gets it whether or not `workbench.reduceMotion` is set. */
+/* The same rule for the OS preference: a user who asked the system for reduced motion gets it whether or not the host sets
+   the attribute above. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

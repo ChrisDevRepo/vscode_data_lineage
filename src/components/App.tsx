@@ -5,6 +5,7 @@ import { CreateFlow } from './CreateFlow';
 import { VisualizingScreen, type LoadingPhase } from './VisualizingScreen';
 import { GraphCanvas } from './GraphCanvas';
 import type { SearchSqlBodies } from './DetailSearchSidebar';
+import type { ReportAction } from './AiDescriptionOverlay';
 import { HelpModal, type HelpContent } from './HelpModal';
 import { ChatDock, ChatDockStateContext } from './ChatDock';
 import { NodeContextMenu, SchemaContextMenu } from './NodeContextMenu';
@@ -160,6 +161,11 @@ export interface AppProps {
   helpContent?: HelpContent;
   /** Searches bodies for the active source. Column search always uses the model. */
   searchSqlBodies?: SearchSqlBodies;
+  /**
+   * The AI report's action: `{ label }` renames the default "Open in editor"; `false` omits it
+   * and posts nothing. A host that does not handle `ai-report` passes `false`.
+   */
+  reportAction?: ReportAction | false;
 }
 
 /** A validated model and settings snapshot. Change revision when replacing the snapshot. */
@@ -190,7 +196,7 @@ export function LoadedWorkbench(props: LoadedWorkbenchProps) {
           <div ref={root} tabIndex={-1} className="h-full min-h-0">
             <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
               loaded={props} chatEnabled={props.chatEnabled} chatUnavailableReason={props.chatUnavailableReason}
-              searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent} />
+              searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent} reportAction={props.reportAction} />
           </div>
         </ChatDockStateContext.Provider>
       </ShortcutRoot.Provider>
@@ -203,7 +209,7 @@ export function App(props: AppProps) {
   return <Application {...props} />;
 }
 
-function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, searchSqlBodies }:
+function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, searchSqlBodies, reportAction }:
   AppProps & { loaded?: LoadedWorkbenchProps }) {
   const host = useHost();
   const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
@@ -1686,6 +1692,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
         onCloseInfoBar={() => setInfoBarNodeId(null)}
         isDetailSearchOpen={isDetailSearchOpen}
         searchSqlBodies={searchSqlBodies}
+        reportAction={reportAction}
         onToggleDetailSearch={() => setIsDetailSearchOpen(prev => !prev)}
         isTraceTreeCollapsed={isTraceTreeCollapsed}
         onToggleTraceTreeCollapsed={() => setIsTraceTreeCollapsed(prev => !prev)}

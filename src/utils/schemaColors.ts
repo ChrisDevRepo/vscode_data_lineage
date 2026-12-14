@@ -1,6 +1,6 @@
 import type { ObjectType } from '../engine/types';
 import { schemaKey } from './sql';
-import { getThemeKind } from './themeKind';
+import { isDarkTheme } from './themeKind';
 
 /** Icons per SQL object type, for lists and labels. */
 export const TYPE_COLORS: Record<ObjectType, { icon: string }> = {
@@ -315,12 +315,3 @@ export const AI_COLOR_GLOW: Record<string, { glow: string; shadow: string }> = {
   or: { glow: 'var(--ln-ai-or-glow)', shadow: 'var(--ln-ai-or-shadow)' },
   gy: { glow: 'var(--ln-ai-gy-glow)', shadow: 'var(--ln-ai-gy-shadow)' },
 };
-
-/**
- * True for a dark or high-contrast VS Code theme, read from `data-vscode-theme-kind` on the body.
- */
-function isDarkTheme(): boolean {
-  if (typeof document === 'undefined' || !document.body) return false;
-  const kind = getThemeKind();
-  return kind === 'vscode-dark' || kind === 'vscode-high-contrast';
-}

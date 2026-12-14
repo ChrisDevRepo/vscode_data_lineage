@@ -33,10 +33,10 @@ const ObjectTypeSchema = z.enum(OBJECT_TYPES);
 export const MAX_ID_LIST_LENGTH = 500;
 
 /**
- * Upper bound, in characters, on the AI report markdown the webview hands back for "Open in
- * editor". The `ai-open-in-editor` payload is otherwise the one unbounded string the webview can
- * post (no field cap composes into a total); a report is one model turn's prose, so a larger
- * payload is a malformed or hostile frame.
+ * Upper bound, in characters, on the AI report markdown the webview hands back for the host's
+ * report action ("Open in editor" in VS Code). The `ai-report` payload is otherwise the one
+ * unbounded string the webview can post (no field cap composes into a total); a report is one
+ * model turn's prose, so a larger payload is a malformed or hostile frame.
  * @internal
  */
 export const AI_REPORT_MARKDOWN_MAX_CHARS = 200_000;
@@ -840,7 +840,7 @@ export const MainPanelToExtensionMsgSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('open-external'), url: z.string().url().refine(u => u.startsWith('http://') || u.startsWith('https://'), { message: 'Only HTTP/HTTPS URLs are allowed' }) }),
   z.object({ type: z.literal('open-settings') }),
   z.object({ type: z.literal('export-file'), defaultName: z.string(), data: z.string().max(EXPORT_FILE_MAX_CHARS) }),
-  z.object({ type: z.literal('ai-open-in-editor'), markdown: z.string().max(AI_REPORT_MARKDOWN_MAX_CHARS) }),
+  z.object({ type: z.literal('ai-report'), markdown: z.string().max(AI_REPORT_MARKDOWN_MAX_CHARS) }),
   WebviewLogMessageSchema,
   WebviewErrorMessageSchema,
   WebviewWarningMessageSchema,

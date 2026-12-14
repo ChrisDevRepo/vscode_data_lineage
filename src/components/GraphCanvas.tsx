@@ -83,7 +83,7 @@ import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSi
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
-import type { AiReportSection, AiDockPosition } from './AiDescriptionOverlay';
+import type { AiReportSection, AiDockPosition, ReportAction } from './AiDescriptionOverlay';
 import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { errorMessage } from '../utils/errorMessage';
 import { useWebviewDiagnostics } from '../hooks/useWebviewDiagnostics';
@@ -577,6 +577,8 @@ interface GraphCanvasProps {
   isDetailSearchOpen?: boolean;
   onToggleDetailSearch?: () => void;
   searchSqlBodies?: SearchSqlBodies;
+  /** The AI report's action; `false` omits it. Passed to the report column. */
+  reportAction?: ReportAction | false;
   /** Whether the trace navigator is collapsed to its reopen button. */
   isTraceTreeCollapsed?: boolean;
   onToggleTraceTreeCollapsed?: () => void;
@@ -763,6 +765,7 @@ export function GraphCanvas({
   isDetailSearchOpen,
   onToggleDetailSearch,
   searchSqlBodies,
+  reportAction,
   isTraceTreeCollapsed,
   onToggleTraceTreeCollapsed,
   traceScopeGraph,
@@ -2293,6 +2296,7 @@ export function GraphCanvas({
               dockPosition={dockPosition}
               onDockPositionChange={setDockPosition}
               onPanelResize={handleAiPanelResize}
+              reportAction={reportAction}
             />
           </Suspense>
         )}
