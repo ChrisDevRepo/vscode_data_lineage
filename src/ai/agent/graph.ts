@@ -623,7 +623,7 @@ export function buildAgentGraph(
       }
       if (held) sess.cancelPendingExploration();
       // Bind after the cancel: a pre-cancel revision would stale-refuse this valid slash start.
-      if (slash.trigger === 'slash_trace') ctStartBinding = { ...turnCtStartBinding(sess, sess.currentTurnPrompt), origin: resolvedOrigin, columns: slash.targetColumns };
+      if (slash.trigger === 'slash_trace') ctStartBinding = { ...turnCtStartBinding(sess, sess.currentTurnPrompt), origin: resolvedOrigin };
       return { ctx, messages, entry: slash.entry, executionTrigger: slash.trigger, targetColumns: slash.targetColumns, resolvedOrigin, phase: 'detect_entry' };
     }
 
@@ -713,7 +713,7 @@ export function buildAgentGraph(
       return { ctx, messages, entry: 'discovery', executionTrigger: 'free_text', targetColumns: null, resolvedOrigin: null, toolAttempt: null, phase: 'detect_entry' };
     }
 
-    ctStartBinding = bindCtStartClaim({ ...turnBinding, columns: entry.targetColumns }, deps.getSession(),
+    ctStartBinding = bindCtStartClaim({ ...turnBinding, ctEntry: entry.entry === 'column_trace' }, deps.getSession(),
       state.prompt, entry.startObjectSpans);
     const { origin } = ctStartBinding;
     if (entry.entry === 'column_trace' && origin === null) {
@@ -874,7 +874,6 @@ export function buildAgentGraph(
       ...turnCtStartBinding(sess, sess.currentTurnPrompt),
       origin: refine.origin !== undefined ? resolveCtExplicitOrigin(sess, refine.origin)
         : priorEvidence?.model === sess.model ? priorEvidence.origin : null,
-      columns: refine.targetColumns ?? null,
       refinementText: refine.origin === undefined ? refine.instruction : undefined,
     };
     deps.sink.status('scoping', 'Refining scope...');
