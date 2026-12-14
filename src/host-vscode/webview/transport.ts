@@ -1,9 +1,9 @@
 import type { HostTransport } from '../../ports';
-import type { WebviewToExtensionMsg } from '../../engine/shared/bridgeContract';
+import type { UiOrDetailToHostMsg } from '../../engine/shared/bridgeContract';
 
 /** The handle `acquireVsCodeApi()` returns; `postMessage` takes the bridge's outbound union. */
 interface VsCodeAPI {
-  postMessage: (message: WebviewToExtensionMsg) => void;
+  postMessage: (message: UiOrDetailToHostMsg) => void;
   getState: () => Record<string, unknown> | undefined;
   setState: (state: Record<string, unknown>) => void;
 }

@@ -6,7 +6,7 @@
  */
 import type { ModelPickStore } from './modelPickStore';
 import { stripFocusNodeLinks } from '../engine/shared/bridgeContract';
-import { ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatToExtensionMsg, type ChatToWebviewMsg, type TurnEvent } from '../engine/shared/chatContract';
+import { ChatIdSchema, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE, type ChatFollowup, type ChatToHostMsg, type HostToChatMsg, type TurnEvent } from '../engine/shared/chatContract';
 import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { canonicalJson } from '../ai/support/canonicalJson';
 import { isClearCommand } from '../ai/agent/slashCommands';
@@ -80,7 +80,7 @@ function pickerLabel(name: string, effort: string | undefined, maxInputTokens: n
 /** The chat surface: the docked pane of the graph webview. */
 export interface ChatView {
   /** Sends a frame to the view's webview. */
-  post(msg: ChatToWebviewMsg): void;
+  post(msg: HostToChatMsg): void;
 }
 
 /** What the controller needs from the host. */
@@ -199,7 +199,7 @@ export class ChatController {
    * A pause leaves the composer busy. Rejected handoffs throw without ending the turn.
    */
   public async runSegment(
-    message: Extract<ChatToExtensionMsg, { type: 'chat.send' }>,
+    message: Extract<ChatToHostMsg, { type: 'chat.send' }>,
     segment: TurnSegment,
   ): Promise<SegmentResult> {
     if (!this.view || this.ready || this.turn || !this.deps.runtime.runSegment) {
@@ -211,7 +211,7 @@ export class ChatController {
   }
 
   /** Handles one validated frame from the view. */
-  public async receive(msg: ChatToExtensionMsg): Promise<void> {
+  public async receive(msg: ChatToHostMsg): Promise<void> {
     const { logger } = this.deps;
     if (this.ready === 'segment' && msg.type !== 'chat.cancel') return;
     switch (msg.type) {
@@ -327,7 +327,7 @@ export class ChatController {
     sink.status('synthesizing', 'Preparing your summary…');
   }
 
-  private decideGate(msg: Extract<ChatToExtensionMsg, { type: 'chat.gate' }>): void {
+  private decideGate(msg: Extract<ChatToHostMsg, { type: 'chat.gate' }>): void {
     const turn = this.turn;
     if (turn?.turnId !== msg.turnId || turn.pendingGateId !== msg.gateId
       || !this.ownsTurn(turn) || turn.abort.signal.aborted) {
@@ -557,7 +557,7 @@ export class ChatController {
     this.post({ type: 'chat.event', turnId: turn.turnId, event: { type: 'text', delta } });
   }
 
-  private post(msg: ChatToWebviewMsg): void {
+  private post(msg: HostToChatMsg): void {
     if (this.ready) this.view?.post(msg);
   }
 
@@ -654,7 +654,7 @@ export class ChatController {
     return this.turn || !this.sessionFollowups ? [] : followupButtons(this.deps.getSession());
   }
 
-  private stateMsg(acceptedFollowup?: string, choices = this.choices()): Extract<ChatToWebviewMsg, { type: 'chat.state' }> {
+  private stateMsg(acceptedFollowup?: string, choices = this.choices()): Extract<HostToChatMsg, { type: 'chat.state' }> {
     const { picks, modelSources } = this.deps;
     const { provider, lanes = [] } = modelSources();
     const live = liveLaneOf(lanes, provider);

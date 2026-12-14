@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';
 import { createSettingsHandlers } from '../../../src/bridge/handlers/settings';
 import type { HandlerPorts, HandlerState } from '../../../src/bridge/host';
-import type { ExtensionToWebviewMsg } from '../../../src/engine/shared/bridgeContract';
+import type { HostToUiMsg } from '../../../src/engine/shared/bridgeContract';
 import type { SettingReader } from '../../../src/configCore';
 import { createReloadGuard, withReloadGuard } from '../../../src/host-vscode/reloadGuard';
 import type { LogChannel } from '../../../src/utils/log';
@@ -24,7 +24,7 @@ function adapter() {
   const toasts: string[] = [];
   const ports = {
     host: {
-      postMessage: (_msg: ExtensionToWebviewMsg) => Promise.resolve(true),
+      postMessage: (_msg: HostToUiMsg) => Promise.resolve(true),
       getConfiguration: () => ({ get: ((_key: string, fallback?: unknown) => fallback) as SettingReader['get'] }),
       getGlobalState: () => ({ get: () => undefined, update: () => Promise.resolve() }),
     },

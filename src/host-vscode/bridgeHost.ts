@@ -4,10 +4,10 @@ import { Logger } from '../utils/log';
 import { notifyErrorOnce } from './notices';
 import { postValidated, type BridgeHost, type DropNotice, type WebviewPostTarget } from '../bridge/host';
 import {
-  ExtensionToDetailMsgSchema,
-  ExtensionToWebviewMsgSchema,
-  type ExtensionToDetailMsg,
-  type ExtensionToWebviewMsg,
+  HostToDetailMsgSchema,
+  HostToUiMsgSchema,
+  type HostToDetailMsg,
+  type HostToUiMsg,
 } from '../engine/shared/bridgeContract';
 
 /** A dropped frame raises one error toast per session, keyed on the label and message type. */
@@ -22,11 +22,11 @@ const dropNotice: DropNotice = (logger, operation, message, key) =>
  */
 export function postToWebview(
   panel: WebviewPostTarget,
-  msg: ExtensionToWebviewMsg,
+  msg: HostToUiMsg,
   logger: Logger,
   notifyDrop = true,
 ): PromiseLike<boolean> {
-  return postValidated(panel, ExtensionToWebviewMsgSchema, msg, 'postToWebview', logger, notifyDrop ? dropNotice : undefined);
+  return postValidated(panel, HostToUiMsgSchema, msg, 'postToWebview', logger, notifyDrop ? dropNotice : undefined);
 }
 
 /**
@@ -41,8 +41,8 @@ export function toResultPanel(panel: (WebviewPostTarget & { reveal(): void }) | 
 }
 
 /** Validated send to the **detail-panel** webview; same contract as {@link postToWebview}. */
-export function postToDetail(panel: vscode.WebviewPanel, msg: ExtensionToDetailMsg, logger: Logger): PromiseLike<boolean> {
-  return postValidated(panel, ExtensionToDetailMsgSchema, msg, 'postToDetail', logger, dropNotice);
+export function postToDetail(panel: vscode.WebviewPanel, msg: HostToDetailMsg, logger: Logger): PromiseLike<boolean> {
+  return postValidated(panel, HostToDetailMsgSchema, msg, 'postToDetail', logger, dropNotice);
 }
 
 /**

@@ -11,7 +11,7 @@ import { chatgptLane } from '../../../src/ai/providers/chatgptLane';
 import { parseModelEntries } from '../../../src/ai/providers/modelEntries';
 import type { ModelLane } from '../../../src/ai/providers/modelLanes';
 import { createConfiguredModelPort } from '../../../src/ai/providers/modelPortFactory';
-import { BASE_MODEL_GROUPS, type ChatToWebviewMsg } from '../../../src/engine/shared/chatContract';
+import { BASE_MODEL_GROUPS, type HostToChatMsg } from '../../../src/engine/shared/chatContract';
 import { vscodeLmLane } from '../../../src/host-vscode/vscodeLmLane';
 import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
 import { readTurnSettings } from '../../../src/configCore';
@@ -24,7 +24,7 @@ const live = { selectionId: 'lm:copilot/m1', id: 'm1', name: 'Model One', vendor
 const vscodeLanes = (): ModelLane[] => [vscodeLmLane(() => [live]), chatgptLane(async () => 'token')];
 
 async function host(opts: { lanes?: ModelLane[]; models?: unknown[]; provider?: string }) {
-  const posted: ChatToWebviewMsg[] = [];
+  const posted: HostToChatMsg[] = [];
   const runModelCommand = vi.fn(async (_command: string) => undefined);
   const memento = new Map<string, unknown>();
   const logger = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };

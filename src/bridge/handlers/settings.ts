@@ -14,11 +14,11 @@ import { formatRenderConnectivity } from '../../engine/renderConnectivity';
 import { redactSecrets } from '../../utils/redact';
 import {
   stripFocusNodeLinks,
-  type MainPanelToExtensionMsg,
+  type UiToHostMsg,
   type RenderStateSnapshot,
   type ScreenStateExtras,
 } from '../../engine/shared/bridgeContract';
-import type { ChatToExtensionMsg } from '../../engine/shared/chatContract';
+import type { ChatToHostMsg } from '../../engine/shared/chatContract';
 
 /** Maximum number of recent webview errors retained for diagnostics. */
 const MAX_LAST_ERRORS = 10;
@@ -189,13 +189,13 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
 type SettingsMessage =
   | 'filter-changed' | 'render-state' | 'rebuild' | 'reload' | 'open-external' | 'open-settings' | 'export-file'
   | 'ai-report' | 'log' | 'error' | 'show-warning' | 'view-render-result'
-  | Extract<MainPanelToExtensionMsg['type'], `chat.${string}`>;
+  | Extract<UiToHostMsg['type'], `chat.${string}`>;
 
 /** The handlers of the webview's own reports and requests: state, logs, errors, files and chat. */
 export function createSettingsHandlers(
   state: HandlerState,
   ports: HandlerPorts,
-): Pick<MessageHandlers<MainPanelToExtensionMsg>, SettingsMessage> {
+): Pick<MessageHandlers<UiToHostMsg>, SettingsMessage> {
   const { host, channel } = ports;
   const { getSession } = state;
   const bridgeLogger = Logger.create(channel, 'Bridge');
@@ -203,7 +203,7 @@ export function createSettingsHandlers(
   const notices = createNotices(ports.notifier);
 
   /** A chat frame reaches the controller; without one (AI disabled) it is logged and dropped. */
-  const chatFrame = (msg: ChatToExtensionMsg): Promise<void> | void => {
+  const chatFrame = (msg: ChatToHostMsg): Promise<void> | void => {
     if (ports.chat) return ports.chat.receive(msg);
     bridgeLogger.warn(`Chat frame "${msg.type}" rejected — the AI assistant is not running`);
   };

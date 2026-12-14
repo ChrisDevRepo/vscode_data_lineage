@@ -1,9 +1,9 @@
-import type { ExtensionToWebviewMsg, MainPanelToExtensionMsg } from '../engine/shared/bridgeContract';
+import type { HostToUiMsg, UiToHostMsg } from '../engine/shared/bridgeContract';
 import type { Logger } from '../utils/log';
 
-type Preview = Extract<ExtensionToWebviewMsg, { type: 'ai-view-preview' }>;
-type Clear = Extract<ExtensionToWebviewMsg, { type: 'ai-view-clear' }>;
-type Receipt = Extract<MainPanelToExtensionMsg, { type: 'view-render-result' }>;
+type Preview = Extract<HostToUiMsg, { type: 'ai-view-preview' }>;
+type Clear = Extract<HostToUiMsg, { type: 'ai-view-clear' }>;
+type Receipt = Extract<UiToHostMsg, { type: 'view-render-result' }>;
 type Post = (message: Preview | Clear, logger: Logger) => PromiseLike<boolean>;
 
 /** One mounted view owns one channel. A transport acceptance alone cannot prove rendering. */

@@ -10,16 +10,16 @@ import { sqlErrorNumber } from '../engine/db/dbSession';
 import type { profileTable } from '../engine/profilingEngine';
 import { projectObject, type NodeSnapshotStore } from '../engine/shared/objectDetail';
 import type {
-  DetailPanelToExtensionMsg, ExtensionToDetailMsg, TableStats,
+  DetailToHostMsg, HostToDetailMsg, TableStats,
 } from '../engine/shared/bridgeContract';
 import { errorMessage } from '../utils/errorMessage';
 import type { Logger } from '../utils/log';
 import { redactSecrets } from '../utils/redact';
 import { schemaKey } from '../utils/sql';
 
-export type TableStatsRequest = Extract<DetailPanelToExtensionMsg, { type: 'table-stats-request' }>;
+export type TableStatsRequest = Extract<DetailToHostMsg, { type: 'table-stats-request' }>;
 export type TableStatsReply = Extract<
-  ExtensionToDetailMsg, { type: 'table-stats-result' | 'table-stats-error' }
+  HostToDetailMsg, { type: 'table-stats-result' | 'table-stats-error' }
 >;
 /** The object to profile, and the limits, as `profileTable` takes them. */
 type TableStatsTarget = Parameters<typeof profileTable>[1];

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { type AiSession } from '../ai/session/session';
 import { Logger, OUTPUT_POINTER } from '../utils/log';
-import type { MainPanelToExtensionMsg } from '../engine/shared/bridgeContract';
+import type { UiToHostMsg } from '../engine/shared/bridgeContract';
 import type { MessageHandlers } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
 import type { DacpacFile, HandlerPorts, HandlerState } from '../bridge/host';
@@ -34,7 +34,7 @@ export interface ReportDocumentRef {
 /** Message handlers with their cleanup logic. */
 export interface MessageHandlerBundle {
   /** Map of message types to their per-variant handler functions. */
-  handlers: MessageHandlers<MainPanelToExtensionMsg>;
+  handlers: MessageHandlers<UiToHostMsg>;
   /** Releases resources (e.g. database connections) when the panel is disposed. */
   cleanup: () => Promise<void>;
   /** Function to programmatically trigger the demo load when the panel is already active. */
@@ -219,7 +219,7 @@ export function createMessageHandlers(
   };
 
   const settings = createSettingsHandlers(state, ports);
-  const handlers: MessageHandlers<MainPanelToExtensionMsg> = {
+  const handlers: MessageHandlers<UiToHostMsg> = {
     ...createLoadHandlers(state, ports),
     ...createProjectHandlers(state, ports),
     ...createDetailHandlers(state, ports, settings),

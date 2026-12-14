@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
 /**
- * Chat contract: the messages between the extension host and the chat view (the docked pane in
- * the graph webview). The frames join the two main-panel unions in `bridgeContract.ts`.
+ * Chat contract: the messages between the host and the chat view (the docked pane in
+ * the graph UI). The frames join the two main-panel unions in `bridgeContract.ts`.
  */
 
 /** The shape of a model command id; the host accepts only the ones it declared. */
@@ -128,12 +128,12 @@ const ChatHistoryMsgSchema = z.object({
   messages: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string() })),
 });
 
-/** Host→webview chat frames, joined into `ExtensionToWebviewMsgSchema`. */
-export const ChatToWebviewMsgSchemas = [ChatEventMsgSchema, ChatStateMsgSchema, ChatHistoryMsgSchema] as const;
+/** Host→UI chat frames, joined into `HostToUiMsgSchema`. */
+export const HostToChatMsgSchemas = [ChatEventMsgSchema, ChatStateMsgSchema, ChatHistoryMsgSchema] as const;
 
-/** Webview→host chat frames, joined into `MainPanelToExtensionMsgSchema`; a refine decision
+/** UI→host chat frames, joined into `UiToHostMsgSchema`; a refine decision
  * carries the change as `text`. */
-export const ChatToExtensionMsgSchemas = [
+export const ChatToHostMsgSchemas = [
   // The model shown when the user sent the request. Older clients omit it.
   z.object({ type: z.literal('chat.send'), text: z.string().min(1), modelId: ChatIdSchema.optional() }),
   z.object({ type: z.literal('chat.followup'), offerId: ChatIdSchema, modelId: ChatIdSchema.optional() }),
@@ -158,8 +158,8 @@ export const ChatToExtensionMsgSchemas = [
   z.object({ type: z.literal('chat.ready') }),
 ] as const;
 
-/** Chat frames sent from the chat view to the extension host. */
-export type ChatToExtensionMsg = z.infer<(typeof ChatToExtensionMsgSchemas)[number]>;
+/** Chat frames sent from the chat view to the host. */
+export type ChatToHostMsg = z.infer<(typeof ChatToHostMsgSchemas)[number]>;
 
-/** Chat frames sent from the extension host to a chat view. */
-export type ChatToWebviewMsg = z.infer<(typeof ChatToWebviewMsgSchemas)[number]>;
+/** Chat frames sent from the host to a chat view. */
+export type HostToChatMsg = z.infer<(typeof HostToChatMsgSchemas)[number]>;

@@ -1,4 +1,4 @@
-import type { WebviewToExtensionMsg } from './engine/shared/bridgeContract';
+import type { UiOrDetailToHostMsg } from './engine/shared/bridgeContract';
 
 /**
  * Where a host runs its code; the host states it, the core never probes for it. `browser`: no Node
@@ -33,7 +33,7 @@ export interface SecretStore {
  * persist view state across reloads. The host adapter implements it; core never names the host.
  */
 export interface HostTransport {
-  post(message: WebviewToExtensionMsg): void;
+  post(message: UiOrDetailToHostMsg): void;
   subscribe(handler: (data: unknown) => void): () => void;
   getState(): Record<string, unknown> | undefined;
   setState(state: Record<string, unknown>): void;

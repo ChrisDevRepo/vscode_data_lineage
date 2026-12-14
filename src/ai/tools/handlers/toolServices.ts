@@ -11,13 +11,13 @@ import type { DatabaseModel, LineageNode } from '../../../engine/types';
 import type { StoredRunReader } from '../../session/runStore';
 import type { ModelPort } from '../../model/modelPort';
 import type { TurnTokenBudget } from '../../support/tokenBudget';
-import type { ExtensionToWebviewMsg } from '../../../engine/shared/bridgeContract';
+import type { HostToUiMsg } from '../../../engine/shared/bridgeContract';
 import type { ToolName } from '../toolDefs';
 import type { ToolResult } from '../registry';
 import type { PreviewDelivery } from '../../support/chatAnswer';
 
 /** The one webview message a tool handler may hand to the host for delivery. */
-export type AiViewPreviewMessage = Extract<ExtensionToWebviewMsg, { type: 'ai-view-preview' }>;
+export type AiViewPreviewMessage = Extract<HostToUiMsg, { type: 'ai-view-preview' }>;
 
 /** Host capabilities available to mutating lineage-tool handlers. */
 export interface ToolServices {

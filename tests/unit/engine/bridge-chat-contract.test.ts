@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  ExtensionToWebviewMsgSchema,
-  MainPanelToExtensionMsgSchema,
+  HostToUiMsgSchema,
+  UiToHostMsgSchema,
 } from '../../../src/engine/shared/bridgeContract';
 
 /** The groups of a host that registers lanes: the base ones and a lane's, in order. */
@@ -26,7 +26,7 @@ describe('chat frames from the webview', () => {
     { type: 'chat.modelCommand', command: 'manage-vscode' },
     { type: 'chat.ready' },
   ])('accepts %j', (msg) => {
-    expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(true);
+    expect(UiToHostMsgSchema.safeParse(msg).success).toBe(true);
   });
 
   it('accepts long text in a prompt and a gate refinement', () => {
@@ -35,7 +35,7 @@ describe('chat frames from the webview', () => {
       { type: 'chat.send', text },
       { type: 'chat.gate', turnId: 's:r', gateId: 'g', decision: 'refine', text },
     ]) {
-      expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(true);
+      expect(UiToHostMsgSchema.safeParse(msg).success).toBe(true);
     }
   });
 
@@ -51,7 +51,7 @@ describe('chat frames from the webview', () => {
     ['a model command the host does not offer', { type: 'chat.modelCommand', command: 'workbench.action.reloadWindow' }],
     ['an effort pick (the level is set in the entry, not in the chat)', { type: 'chat.selectEffort', modelId: 'cloud', effort: 'high' }],
   ])('rejects %s', (_name, msg) => {
-    expect(MainPanelToExtensionMsgSchema.safeParse(msg).success).toBe(false);
+    expect(UiToHostMsgSchema.safeParse(msg).success).toBe(false);
   });
 });
 
@@ -63,35 +63,35 @@ describe('chat frames to the webview', () => {
       { type: 'chat.state', provider: 'api-key', groups: GROUPS, models: [{ id: 'a', name: 'A (low)', group: 'api-key' }], selectedModelId: 'a', busy: false, followups: [] },
       { type: 'chat.history', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] },
     ];
-    for (const frame of frames) expect(ExtensionToWebviewMsgSchema.safeParse(frame).success).toBe(true);
-    expect(ExtensionToWebviewMsgSchema.safeParse({ type: 'chat.event', turnId: 't', event: { type: 'bogus' } }).success).toBe(false);
+    for (const frame of frames) expect(HostToUiMsgSchema.safeParse(frame).success).toBe(true);
+    expect(HostToUiMsgSchema.safeParse({ type: 'chat.event', turnId: 't', event: { type: 'bogus' } }).success).toBe(false);
   });
 
   it('requires a known group on every picker model', () => {
     const state = (model: object) => ({ type: 'chat.state', provider: 'vscode-lm', groups: GROUPS, models: [model], selectedModelId: 'a', busy: false, followups: [] });
     for (const group of GROUP_IDS) {
-      expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group })).success).toBe(true);
+      expect(HostToUiMsgSchema.safeParse(state({ id: 'a', name: 'A', group })).success).toBe(true);
     }
-    expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A' })).success).toBe(false);
-    expect(ExtensionToWebviewMsgSchema.safeParse(state({ id: 'a', name: 'A', group: 'other' })).success).toBe(false);
+    expect(HostToUiMsgSchema.safeParse(state({ id: 'a', name: 'A' })).success).toBe(false);
+    expect(HostToUiMsgSchema.safeParse(state({ id: 'a', name: 'A', group: 'other' })).success).toBe(false);
   });
 
   it('takes a model group only from the groups the frame registers', () => {
     const state = (group: string) => ({ type: 'chat.state', provider: 'api-key', groups: [{ id: 'api-key', heading: 'Other endpoints', order: 60 }], models: [{ id: 'a', name: 'A', group }], selectedModelId: 'a', busy: false, followups: [] });
-    expect(ExtensionToWebviewMsgSchema.safeParse(state('api-key')).success).toBe(true);
-    expect(ExtensionToWebviewMsgSchema.safeParse(state('copilot')).success).toBe(false);
+    expect(HostToUiMsgSchema.safeParse(state('api-key')).success).toBe(true);
+    expect(HostToUiMsgSchema.safeParse(state('copilot')).success).toBe(false);
   });
 
   it('carries no thinking levels on a picker model', () => {
     const state = { type: 'chat.state', provider: 'api-key', groups: GROUPS, models: [{ id: 'a', name: 'A', group: 'anthropic', efforts: ['low'], effort: 'low' }], selectedModelId: 'a', busy: false, followups: [] };
-    expect(ExtensionToWebviewMsgSchema.parse(state)).toEqual({ ...state, models: [{ id: 'a', name: 'A', group: 'anthropic' }] });
+    expect(HostToUiMsgSchema.parse(state)).toEqual({ ...state, models: [{ id: 'a', name: 'A', group: 'anthropic' }] });
   });
 
   it('requires the state followups and keeps the ones sent', () => {
     const state = { type: 'chat.state', provider: 'vscode-lm', groups: GROUPS, models: [], selectedModelId: '', busy: false };
-    expect(ExtensionToWebviewMsgSchema.safeParse(state).success).toBe(false);
+    expect(HostToUiMsgSchema.safeParse(state).success).toBe(false);
     const followups = [{ label: 'Start deeper hop-by-hop analysis', prompt: 'Run trace', offerId: 's:1' }];
-    expect(ExtensionToWebviewMsgSchema.parse({ ...state, followups })).toMatchObject({ followups });
-    expect(ExtensionToWebviewMsgSchema.safeParse({ ...state, followups: [{ label: 'x' }] }).success).toBe(false);
+    expect(HostToUiMsgSchema.parse({ ...state, followups })).toMatchObject({ followups });
+    expect(HostToUiMsgSchema.safeParse({ ...state, followups: [{ label: 'x' }] }).success).toBe(false);
   });
 });

@@ -85,7 +85,7 @@ import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engin
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
 import type { AiReportSection, AiDockPosition, ReportAction } from './AiDescriptionOverlay';
-import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
+import { HostToUiMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
 import { errorMessage } from '../utils/errorMessage';
 import { useWebviewDiagnostics } from '../hooks/useWebviewDiagnostics';
 
@@ -1304,7 +1304,7 @@ export function GraphCanvas({
   /** Host `focus-object` requests (the Search Objects quick pick) take the Quick Jump path. */
   useEffect(() => host.subscribe((data) => {
     if ((data as { type?: unknown } | null)?.type !== 'focus-object') return;
-    const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, data);
+    const frame = validateBridgeFrame(HostToUiMsgSchema, data);
     if (frame.ok && frame.data.type === 'focus-object') handleExecuteSearch(frame.data.name, frame.data.schema);
   }), [host, handleExecuteSearch]);
 
