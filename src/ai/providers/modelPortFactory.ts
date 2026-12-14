@@ -10,7 +10,7 @@ import { ProviderModelPort, type ProviderModelPortOptions } from '../model/provi
 import { apiKeySecretName, isFoundrySignIn, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type NamedModelEntry } from './modelEntries';
 import { liveLaneOf, signInLaneOf, type ModelLane, type SignInRequest } from './modelLanes';
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
-import { NAMED_PROVIDERS, createNamedModelPort, type AnthropicMessages, type AzureCredential, type Credential } from './namedProviders';
+import { NAMED_PROVIDERS, createNamedModelPort, type HostFetch, type AzureCredential, type Credential } from './namedProviders';
 import type { BackgroundAccess } from './backgroundSynthesis';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
@@ -56,8 +56,11 @@ export interface ModelPortSources {
   readonly models: unknown;
   /** When set, only the authorized Azure deployment can run. Stored keys are never read. */
   readonly azureCredential?: AzureCredential;
-  /** Submit one authorized Messages request through the host without exposing a provider key. */
-  readonly anthropicMessages?: AnthropicMessages;
+  /**
+   * Send every request of a named entry through the host, which holds the provider key and
+   * endpoint. Without it the core uses the entry's stored key.
+   */
+  readonly hostFetch?: HostFetch;
   /** Resolve the Microsoft account binding only for an Azure sign-in entry. */
   readonly foundryCredential?: (entry: NamedModelEntry) => Promise<AzureCredential>;
   readonly secrets?: Pick<SecretStore, 'get'>;
@@ -108,6 +111,8 @@ export async function createConfiguredModelPort(
       submissionRetries, background, environment: sources.environment, signIn, defaultEffort: sources.reasoningEffort, capabilities,
     });
   };
+  const withCapabilities = async (model: NamedModelEntry, credential: Credential) =>
+    named(model, credential, undefined, await NAMED_PROVIDERS[model.provider].capabilities?.(model, credential, options.logger));
   if (azureCredential || isFoundrySignIn(entry)) {
     if (entry.provider !== 'azure') throw new ModelPortError('no_permission', 'An Azure deployment is required.');
     let binding = azureCredential;
@@ -121,8 +126,8 @@ export async function createConfiguredModelPort(
     if (!binding) throw new ModelPortError('no_permission', 'Azure sign-in is unavailable.');
     return named(entry, { kind: 'azure-token', binding });
   }
-  if (entry.provider === 'anthropic' && sources.anthropicMessages) {
-    return named(entry, { kind: 'anthropic-messages', send: sources.anthropicMessages });
+  if (isNamedEntry(entry) && sources.hostFetch) {
+    return withCapabilities(entry, { kind: 'host', send: sources.hostFetch });
   }
   // Browser pages and workers must never request stored API keys or subscription tokens.
   if (sources.environment !== 'node') {
@@ -143,6 +148,6 @@ export async function createConfiguredModelPort(
     );
   }
   return isNamedEntry(entry)
-    ? named(entry, { kind: 'api-key', apiKey }, undefined, await NAMED_PROVIDERS[entry.provider].capabilities?.(entry, apiKey, options.logger))
+    ? withCapabilities(entry, { kind: 'api-key', apiKey })
     : createProviderModelPort(entry, apiKey, portOptions, submissionRetries);
 }

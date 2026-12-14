@@ -16,15 +16,13 @@
  * entry streams every call.
  */
 import type { Logger } from '../../utils/log';
-import Anthropic from '@anthropic-ai/sdk';
+import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
 import type { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
-import { isRecord } from '../../utils/isRecord';
-import { parseJson } from '../support/inputNormalization';
 import { ModelPortError } from '../model/modelPort';
 import {
   ProviderModelPort,
@@ -44,19 +42,23 @@ import {
 export type { AzureCredential } from './foundryAuth';
 
 /**
- * The host authorizes the viewer and model, authenticates one Messages POST and returns the
- * response unchanged. It must supply version and beta headers and disable redirects and retries.
+ * The host sends one request the core built (method, URL, headers, body and cancellation travel
+ * inside the standard `Request`) and returns the provider's `Response` unchanged. It authorizes the
+ * viewer and model and adds the credentials and endpoint; the core passes only the routes of the
+ * entry's provider ({@link NamedProvider.routes}). It must not follow redirects or retry. It takes
+ * the origin from its own record of the entry and uses only the path of `request.url`.
  */
-export type AnthropicMessages = (
-  entry: NamedModelEntry, body: unknown, signal?: AbortSignal,
-) => Promise<Response>;
+export type HostFetch = (entry: NamedModelEntry, request: Request) => Promise<Response>;
 
 /** Credentials or a host-owned submission capability for a named model. */
 export type Credential =
   | { readonly kind: 'api-key'; readonly apiKey: string }
   | { readonly kind: 'token'; readonly getToken: () => Promise<string> }
-  | { readonly kind: 'anthropic-messages'; readonly send: AnthropicMessages }
+  | { readonly kind: 'host'; readonly send: HostFetch }
   | { readonly kind: 'azure-token'; readonly binding: AzureCredential };
+
+/** A credential the core holds itself: a host-routed entry lists no models. */
+export type OwnCredential = Exclude<Credential, { readonly kind: 'host' }>;
 
 /** One model a provider's listing offers. */
 export interface ListedModel {
@@ -91,7 +93,9 @@ export interface NamedProvider {
    * The model's capabilities as the provider's API reports them, for a provider that does; `null`
    * when it reports none or the lookup fails.
    */
-  capabilities?(entry: NamedModelEntry, apiKey: string, logger?: Logger): Promise<ModelCapabilities | null>;
+  capabilities?(entry: NamedModelEntry, credential: Credential, logger?: Logger): Promise<ModelCapabilities | null>;
+  /** The `METHOD /path` requests (from the base URL) a host may be sent for `entry`; no others. */
+  routes(entry: NamedModelEntry): readonly string[];
   /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
   /**
@@ -121,7 +125,7 @@ export interface NamedProvider {
    * The models the provider's API lists; absent where it offers none (Azure: type the deployment
    * name).
    */
-  listModels?(credential: Credential, url?: string, options?: ListOptions): Promise<readonly ListedModel[]>;
+  listModels?(credential: OwnCredential, url?: string, options?: ListOptions): Promise<readonly ListedModel[]>;
 }
 
 /** What a listing reports to: the caller's cancellation and the two logs. */
@@ -157,6 +161,9 @@ function apiKeyOf(credential: Credential, subject: string): string {
   return credential.apiKey;
 }
 
+/** A host-routed client holds a placeholder key (the SDKs need one); the guard never sends it. */
+const keyOf = (credential: Credential, subject: string) => (credential.kind === 'host' ? 'host-routed' : apiKeyOf(credential, subject));
+
 /** The base URL as the SDKs join their paths to it. */
 export const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
 
@@ -178,8 +185,8 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, streaming:
   return createChatOpenAi({
     model: entry.model,
     // A function is asked for the token on every request: it rotates.
-    apiKey: credential.kind === 'token' ? credential.getToken : apiKeyOf(credential, 'OpenAI'),
-    configuration: { baseURL: withoutTrailingSlash(entry.url ?? OPENAI_BASE_URL) },
+    apiKey: credential.kind === 'token' ? credential.getToken : keyOf(credential, 'OpenAI'),
+    configuration: endpoint(entry, credential, OPENAI_BASE_URL),
     useResponsesApi: true,
     maxTokens: entry.maxOutputTokens,
     // A signed-in entry's own rules (zero data retention, no output cap) override the defaults.
@@ -187,6 +194,36 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, streaming:
     streaming,
     ...NAMED_PROVIDERS.openai.effort(effortOf(entry, policy)),
   }, policy);
+}
+
+/**
+ * The `fetch` of a client the host sends for: only the entry's provider routes reach it, without
+ * credential headers.
+ * @internal test seam: the route check is called without a client.
+ */
+export function hostedFetch(entry: NamedModelEntry, send: HostFetch, baseURL: string): typeof fetch {
+  const routes = NAMED_PROVIDERS[entry.provider].routes(entry);
+  return async (input, init) => {
+    const request = new Request(input, init);
+    if (!request.url.startsWith(baseURL) || !routes.includes(`${request.method} ${request.url.slice(baseURL.length)}`)) {
+      throw new Error('Unexpected request.');
+    }
+    request.headers.delete('authorization');
+    return send(entry, request);
+  };
+}
+
+/** The client options of a host-routed entry: the host as `fetch`, the endpoint its own. */
+const hostOptions = (entry: NamedModelEntry, send: HostFetch, baseURL: string) => (
+  { baseURL, fetch: hostedFetch(entry, send, baseURL), dangerouslyAllowBrowser: true }
+);
+
+/** The client options of an entry's endpoint; a host-routed entry keeps the provider's `base`. */
+function endpoint(entry: NamedModelEntry, credential: Credential, base: string) {
+  const baseURL = withoutTrailingSlash(entry.url ?? base);
+  if (credential.kind !== 'host') return { baseURL };
+  if (baseURL !== base) throw new ModelPortError('no_permission', 'A custom endpoint is not authorized.');
+  return hostOptions(entry, credential.send, baseURL);
 }
 
 /** Discard Azure denial bodies and headers before the SDK turns them into provider diagnostics. */
@@ -207,7 +244,7 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
   const interactive = isFoundrySignIn(entry);
   const delegatedResource = !!delegated && isFoundryEndpoint(entry.url ?? '')
     && isFoundryEndpoint(delegated.resource);
-  if ((interactive || policy?.environment !== 'node') && !delegatedResource) {
+  if (credential.kind !== 'host' && (interactive || policy?.environment !== 'node') && !delegatedResource) {
     throw new ModelPortError('no_permission', 'Azure sign-in requires an authorized resource.');
   }
   const origin = (url: string) => {
@@ -225,8 +262,8 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
     model: entry.model,
     apiKey: token ? () => token().catch(() => {
       throw new ModelPortError('no_permission', 'Azure credential unavailable.');
-    }) : apiKeyOf(credential, `Model entry "${entry.id}"`),
-    configuration: {
+    }) : keyOf(credential, `Model entry "${entry.id}"`),
+    configuration: credential.kind === 'host' ? hostOptions(entry, credential.send, `${endpoint}${AZURE_V1_PATH}`) : {
       baseURL: `${endpoint}${AZURE_V1_PATH}`,
       fetch: azureFetch(delegated),
       dangerouslyAllowBrowser: delegatedResource && policy?.environment === 'browser',
@@ -239,39 +276,21 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
   }, policy);
 }
 
-function hostedMessages(
-  { url, ...entry }: NamedModelEntry, send: AnthropicMessages,
-): Pick<ChatAnthropicInput, 'apiKey' | 'createClient'> {
-  if (url !== undefined && url !== ANTHROPIC_BASE_URL && url !== `${ANTHROPIC_BASE_URL}/`) {
-    throw new ModelPortError('no_permission', 'A custom Messages endpoint is not authorized.');
-  }
-  // Explicit empty keys prevent ambient credential lookup in both LangChain and the SDK.
-  return {
-    apiKey: '',
-    createClient: () => new Anthropic({
-      baseURL: ANTHROPIC_BASE_URL, apiKey: '', webhookKey: null,
-      defaultHeaders: { authorization: null }, dangerouslyAllowBrowser: true,
-      timeout: NO_REQUEST_TIMEOUT, ...SINGLE_SUBMISSION,
-      fetch: async (target, init) => {
-        if (String(target) !== `${ANTHROPIC_BASE_URL}/v1/messages` || init?.method !== 'POST'
-          || typeof init.body !== 'string') throw new Error('Unexpected Messages request.');
-        const body = parseJson(init.body);
-        if (!isRecord(body)) throw new Error('Invalid Messages body.');
-        return send(entry, body, init.signal ?? undefined);
-      },
-    }),
-  };
+/** The Anthropic SDK client of an endpoint, for the chat class (its `options`) and the lookup. */
+function anthropicClient(apiKey: string, connection: ReturnType<typeof endpoint>, options: ClientOptions = {}): Anthropic {
+  return new Anthropic({ ...options, apiKey, webhookKey: null, ...connection });
 }
 
 function createAnthropic(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel {
-  const hosted = credential.kind === 'anthropic-messages';
-  const retries = hosted ? 0 : policy?.submissionRetries;
+  const retries = policy?.submissionRetries;
+  // Eagerly: a refused endpoint fails the port, not its first request.
+  const connection = endpoint(entry, credential, ANTHROPIC_BASE_URL);
+  const apiKey = keyOf(credential, `Model entry "${entry.id}"`);
   const level = NAMED_PROVIDERS.anthropic.effort(effortOf(entry, policy), policy?.capabilities);
   return new ChatAnthropic({
     model: entry.model,
-    ...(hosted ? hostedMessages(entry, credential.send)
-      : { apiKey: apiKeyOf(credential, `Model entry "${entry.id}"`) }),
-    anthropicApiUrl: withoutTrailingSlash(entry.url ?? ANTHROPIC_BASE_URL),
+    apiKey,
+    createClient: (options) => anthropicClient(apiKey, connection, options),
     maxTokens: entry.maxOutputTokens,
     streaming,
     ...(retries === undefined ? { maxRetries: 2 } : submissionPolicy(retries)),
@@ -294,7 +313,7 @@ const positiveInt = (value: number | null | undefined) => (value && value > 0 ? 
  */
 export function logged(
   provider: NamedProviderId,
-  list: (credential: Credential, url: string | undefined, signal: AbortSignal | undefined) => Promise<readonly ListedModel[]>,
+  list: (credential: OwnCredential, url: string | undefined, signal: AbortSignal | undefined) => Promise<readonly ListedModel[]>,
 ): NonNullable<NamedProvider['listModels']> {
   return async (credential, url, { signal, logger } = {}) => {
     try {
@@ -318,12 +337,12 @@ const modelCapabilities = new Map<string, ModelCapabilities | null>();
  * level, and the port's warning says so. The request gives up after {@link LOOKUP_TIMEOUT_MS}, so
  * it holds a turn at most 10 s; the debug line names only the status.
  */
-async function capabilitiesOf(entry: NamedModelEntry, apiKey: string, logger?: Logger): Promise<ModelCapabilities | null> {
+async function capabilitiesOf(entry: NamedModelEntry, credential: Credential, logger?: Logger): Promise<ModelCapabilities | null> {
   const known = modelCapabilities.get(entry.model);
   if (known !== undefined) return known;
+  const client = anthropicClient(keyOf(credential, 'Anthropic'), endpoint(entry, credential, ANTHROPIC_BASE_URL));
   try {
-    const client = new Anthropic({ apiKey, baseURL: withoutTrailingSlash(entry.url ?? ANTHROPIC_BASE_URL), maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS });
-    const { capabilities } = await client.models.retrieve(entry.model);
+    const { capabilities } = await client.models.retrieve(entry.model, {}, { maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS });
     modelCapabilities.set(entry.model, capabilities);
     return capabilities;
   } catch (error) {
@@ -367,6 +386,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   azure: {
     api: 'ChatOpenAI/responses/azure-v1',
     create: createAzure,
+    routes: () => ['POST /responses'],
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
@@ -376,6 +396,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   openai: {
     api: 'ChatOpenAI/responses',
     create: createOpenAi,
+    routes: () => ['POST /responses'],
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
@@ -386,6 +407,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   anthropic: {
     api: 'ChatAnthropic/messages',
     create: createAnthropic,
+    routes: ({ model }) => ['POST /v1/messages', `GET /v1/models/${encodeURIComponent(model)}`],
     // The entry's effort is adaptive thinking. A later call in the turn changes the
     // prompt and tools, so a thinking block signed earlier is another conversation:
     // drop that block and continue. The beta header is what makes the drop legal.
@@ -417,7 +439,9 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
 /**
  * `entry` as a provider chat: the provider's own class, as is, at the level it sends.
  */
-function createNamedChat(entry: NamedModelEntry, credential: Credential, policy: InferencePolicy, logger?: Logger): ProviderChat {
+function createNamedChat(entry: NamedModelEntry, credential: Credential, inference: InferencePolicy, logger?: Logger): ProviderChat {
+  // A host sends each submission once, and polls no background status.
+  const policy = credential.kind === 'host' ? { ...inference, submissionRetries: 0, background: undefined } : inference;
   const provider = NAMED_PROVIDERS[entry.provider];
   const { signIn } = policy;
   const auth = credential.kind === 'azure-token' ? credential.kind : entry.auth ?? 'api-key';
