@@ -863,7 +863,7 @@ export const UiToHostMsgSchema = z.discriminatedUnion('type', [
   ...ProjectShellToHostMsgSchema.options,
 ]);
 
-/** The messages the loaded workbench posts. */
+/** The messages the loaded workbench posts. @public */
 export type WorkbenchToHostMsg = z.infer<typeof WorkbenchToHostMsgSchema>;
 
 /** Messages sent from the main lineage-graph UI to the host. */

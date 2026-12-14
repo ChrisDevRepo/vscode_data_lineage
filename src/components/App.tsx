@@ -172,7 +172,7 @@ export interface AppProps {
   reportAction?: ReportAction | false;
 }
 
-/** A validated model and settings snapshot. Change revision when replacing the snapshot. */
+/** A validated model and settings snapshot. Change revision when replacing the snapshot. @public */
 export interface LoadedWorkbenchProps extends AppProps {
   host: HostTransport;
   /** Opaque viewer/session key. Change it on authorization or account changes. */
@@ -189,7 +189,7 @@ export interface LoadedWorkbenchProps extends AppProps {
   reloading?: boolean;
 }
 
-/** Mounts one graph revision without starting project discovery or the source wizard. */
+/** Mounts one graph revision without starting project discovery or the source wizard. @public */
 export function LoadedWorkbench(props: LoadedWorkbenchProps) {
   const root = useRef<HTMLDivElement>(null);
   const [dockState] = useState<Record<string, unknown>>({});

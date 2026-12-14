@@ -321,6 +321,8 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
  * The live `model` as a provider chat, sent no model options. A Copilot Auto request whose last
  * message is a tool result ends with a User {@link COPILOT_AUTO_ROUTING_TEXT}, sent and traced like
  * any message.
+ *
+ * @internal Exported for tests.
  */
 export function createVscodeLmChat(model: vscode.LanguageModelChat): ProviderChat {
   const { selectionId, name, vendor, family, version } = toInfo(model);
