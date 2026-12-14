@@ -2,10 +2,10 @@ import * as path from 'path';
 import * as os from 'os';
 import { type AiSession } from '../../ai/session/session';
 import {
-  Logger, trunc, sanitizeForLog, safeStringifyForLog, LOG_TRUNC_JSON, OUTPUT_POINTER,
+  Logger, trunc, sanitizeForLog, safeStringifyForLog, LOG_TRUNC_JSON,
 } from '../../utils/log';
 import { createNotices, isFirstToast } from '../../utils/notifications';
-import type { HandlerPorts, HandlerState } from '../host';
+import { requireCapability, type HandlerPorts, type HandlerState } from '../host';
 import type { MessageHandlers } from '../dispatch';
 import { buildExtensionConfig } from '../../configCore';
 import { formatScreenStateSections } from '../debugDumpScreenState';
@@ -234,12 +234,12 @@ export function createSettingsHandlers(
       const config = buildExtensionConfig(host.getConfiguration());
       host.postMessage({ type: 'rebuild-config', config });
     },
-    'reload': () => ports.reload(),
+    'reload': () => requireCapability(ports.panel, 'reloading the panel').reload(),
     'open-external': async (msg) => {
       bridgeLogger.debug(`Opening external URL: ${msg.url}`);
-      await host.openExternal(msg.url);
+      await requireCapability(host.openExternal, 'opening a link').call(host, msg.url);
     },
-    'open-settings': () => ports.openSettings(),
+    'open-settings': () => requireCapability(ports.panel, 'opening settings').openSettings(),
     /**
      * Saves a webview-composed export under a name the user confirms in the save dialog.
      * `defaultName` is webview-supplied, so only its base name pre-fills the dialog; separators or
@@ -249,13 +249,14 @@ export function createSettingsHandlers(
     'export-file': async (msg) => {
       const defaultName = path.basename(msg.defaultName);
       bridgeLogger.debug(`Exporting file: ${defaultName}`);
-      const saved = await host.showSaveDialog({ defaultPath: defaultName });
+      const files = requireCapability(host.files, 'saving files');
+      const saved = await files.showSaveDialog({ defaultPath: defaultName });
       if (saved) {
-        await host.writeFile(saved, Buffer.from(msg.data, 'utf-8'));
-        ports.revealFile(saved);
+        await files.writeFile(saved, Buffer.from(msg.data, 'utf-8'));
+        ports.report?.reveal(saved);
       }
     },
-    'ai-report': async (msg) => ports.openReport(stripFocusNodeLinks(msg.markdown)),
+    'ai-report': async (msg) => requireCapability(ports.report, 'opening a report').open(stripFocusNodeLinks(msg.markdown)),
     'log': (msg) => {
       const level = msg.level ?? 'debug';
       const logger = Logger.create(channel, msg.category);
@@ -282,9 +283,10 @@ export function createSettingsHandlers(
         context: msg.context,
       });
 
+      const pointer = ports.diagnosticsPointer ? ` — ${ports.diagnosticsPointer}` : '';
       const userMessage = source === 'error-boundary'
-        ? `Data Lineage hit an error and is reloading the view — ${OUTPUT_POINTER}.`
-        : `Data Lineage encountered an unexpected error — ${OUTPUT_POINTER}.`;
+        ? `Data Lineage hit an error and is reloading the view${pointer}.`
+        : `Data Lineage encountered an unexpected error${pointer}.`;
 
       bridgeLogger.error(`Webview ${sanitizeForLog(source)} — messageType=error; source=${sanitizeForLog(source)}; component=${componentLine}`, err);
       bridgeLogger.debug(`Webview ${sanitizeForLog(source)} error notification="${userMessage}" context=${contextLine}`);

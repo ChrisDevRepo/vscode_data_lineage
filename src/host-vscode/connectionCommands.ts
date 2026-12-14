@@ -8,7 +8,8 @@ import * as vscode from 'vscode';
 import { Logger, type LogChannel } from '../utils/log';
 import { readDeclaredNumericSetting } from '../configCore';
 import { openBuiltInSession, type BuiltInEnv } from '../engine/db/builtInProvider';
-import { builtInTarget, CONNECTION_ERROR_LABELS, describeConnectionError, isSignInCancelled } from './connectionErrors';
+import { builtInTarget, CONNECTION_ERROR_LABELS, describeConnectionError } from './connectionErrors';
+import { isSignInCancelled } from '../engine/db/connectionErrorKind';
 import { connectionPickItem, deleteBuiltInConnection, readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
 import { acquireSqlToken, defaultTenantId, listTenants, pickAccount } from './entraSignIn';
 import {
@@ -319,7 +320,11 @@ async function promptForPassword(connection: BuiltInConnection): Promise<{ passw
 /** The VS Code services the built-in connection uses: secret store, settings, prompts, sign-in. */
 export function createDbEnv(secrets: vscode.SecretStorage, outputChannel: LogChannel, loadQueries: BuiltInEnv['loadQueries']): BuiltInEnv {
   const queryTimeoutSeconds = () => readDeclaredNumericSetting(vscode.workspace.getConfiguration('dataLineageViz'), 'dmvQueryTimeout');
-  return { secrets, outputChannel, loadQueries, queryTimeoutSeconds, promptPassword: promptForPassword, acquireSqlToken };
+  return {
+    secrets, outputChannel, loadQueries, queryTimeoutSeconds,
+    timeoutAdvice: 'Increase dataLineageViz.dmvQueryTimeout if needed.',
+    promptPassword: promptForPassword, acquireSqlToken,
+  };
 }
 
 /**

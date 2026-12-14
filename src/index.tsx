@@ -23,5 +23,6 @@ void mountWebview(root, {
   detail: window.__DETAIL_MODE__ === true,
   chatEnabled: window.AI_CHAT_ENABLED,
   logoUri: window.LOGO_URI,
+  settingsName: 'VS Code settings',
   loadHelpContent: async () => (await import('./host-vscode/webview/help')).createHelpContent(host, window.LOGO_URI),
 });

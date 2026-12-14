@@ -1,5 +1,5 @@
 import { Logger } from '../../utils/log';
-import type { HandlerPorts, HandlerState, DetailPanel } from '../host';
+import { requireCapability, type HandlerPorts, type HandlerState, type DetailPanel } from '../host';
 import { dispatch, type MessageHandlers } from '../dispatch';
 import { DEFAULT_CONFIG, type LineageNode } from '../../engine/types';
 import type { DbSession } from '../../engine/db/dbSession';
@@ -33,7 +33,7 @@ export function createDetailHandlers(
   ports: HandlerPorts,
   forward: Forwarded,
 ): Pick<MessageHandlers<MainPanelToExtensionMsg>, DetailMessage> {
-  const { host, channel, db } = ports;
+  const { host, channel } = ports;
   const { getSession } = state;
   const bridgeLogger = Logger.create(channel, 'Bridge');
 
@@ -76,7 +76,8 @@ export function createDetailHandlers(
     let session: DbSession | undefined;
     try {
       const reply = await answerTableStats(request, { model: sess.model, columnStore: sess.columnStore }, async (target, limits) => {
-        session = await db.connect(state.lastConnectionInfo);
+        // Taken after the setting gate: a host without the group answers `table-stats-error`.
+        session = await requireCapability(ports.db, 'database access').connect(state.lastConnectionInfo);
         if (!session) throw CONNECT_CANCELLED;
         return profileTable(session, target, limits, channel);
       }, {
@@ -84,8 +85,9 @@ export function createDetailHandlers(
         settingName: (key) => `dataLineageViz.${key}`,
         failure: (err, objectRef) => {
           if (err === CONNECT_CANCELLED) return CONNECT_CANCELLED.message;
-          const failure = db.failure(err, session);
-          return failure ? db.report(failure, logger, {
+          const { db } = ports;
+          const failure = db?.failure(err, session);
+          return db && failure ? db.report(failure, logger, {
             grant: `SELECT ON ${quoteIdentifier(objectRef.schema)}.${quoteIdentifier(objectRef.objectName)}`,
             queryOperation: session ? 'Table profiling' : undefined,
           }).message : undefined;
@@ -140,7 +142,7 @@ export function createDetailHandlers(
       state.lastDetailNode = msg.node ?? null;
 
       if (!state.detailPanel) {
-        const panel = ports.openDetail(
+        const panel = requireCapability(ports.detail, 'a detail panel').open(
           msg.node ? `Detail: ${msg.node.name}` : 'Detail',
           (raw) => dispatch(
             DetailPanelToExtensionMsgSchema, 'detail-panel', raw, bridgeLogger,

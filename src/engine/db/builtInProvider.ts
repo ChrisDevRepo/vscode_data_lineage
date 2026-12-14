@@ -20,6 +20,8 @@ export interface BuiltInEnv {
   loadQueries: () => Promise<DmvQuery[]>;
   /** Seconds a query may run when its caller sets none, read per query. */
   queryTimeoutSeconds: () => number;
+  /** The host's words on raising the query limit, appended to a timeout message. */
+  timeoutAdvice?: string;
   /** Asks for a SQL login password once, and whether to keep it; `undefined` when cancelled. */
   promptPassword: (connection: BuiltInConnection) => Promise<{ password: string; save: boolean } | undefined>;
   /** Signs in with a Microsoft account and returns the access token for the connection. */
@@ -203,6 +205,7 @@ class BuiltInSession implements DbSession {
     private readonly logger: Logger,
     private readonly loadQueries: () => Promise<DmvQuery[]>,
     private readonly queryTimeoutSeconds: () => number,
+    readonly timeoutAdvice?: string,
   ) {
     connection.on('error', (err: Error) => {
       this.failure = err;
@@ -224,7 +227,7 @@ class BuiltInSession implements DbSession {
     if (this.failure) return Promise.reject(new Error(`The connection to ${this.label} was lost: ${this.failure.message}`));
     const timeoutMs = options?.timeoutMs ?? this.queryTimeoutSeconds() * MS_PER_SECOND;
     const timeoutMessage = options?.timeoutMessage
-      ?? `Query timed out after ${timeoutMs / MS_PER_SECOND}s. Increase dataLineageViz.dmvQueryTimeout if needed.`;
+      ?? `Query timed out after ${timeoutMs / MS_PER_SECOND}s.${this.timeoutAdvice ? ` ${this.timeoutAdvice}` : ''}`;
 
     return new Promise<SimpleExecuteResult>((resolve, reject) => {
       let timedOut = false;
@@ -371,7 +374,7 @@ export async function openBuiltInSession(
     provider: 'builtIn',
     connectionId: connection.id,
   });
-  const session = new BuiltInSession(raw, lib, connectionInfo, label, logger, env.loadQueries, env.queryTimeoutSeconds);
+  const session = new BuiltInSession(raw, lib, connectionInfo, label, logger, env.loadQueries, env.queryTimeoutSeconds, env.timeoutAdvice);
 
   options.onConnecting?.(AZURE_SQL_HOST.test(address.host) ? WAKING_LABEL : `Connecting to ${address.host}…`);
   logger.debug(`Connecting (${connection.authenticationType})`);

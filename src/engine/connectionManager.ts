@@ -110,9 +110,9 @@ function withQueryTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: st
   ]);
 }
 
-/** Error text when a DMV query outlives `dataLineageViz.dmvQueryTimeout`. */
-function dmvTimeoutMessage(name: string, queryTimeoutMs: number): string {
-  return `DMV query "${name}" timed out after ${queryTimeoutMs / 1000}s. Increase dataLineageViz.dmvQueryTimeout if needed.`;
+/** Error text when a DMV query outlives its limit; `advice` is the host's words on raising it. */
+function dmvTimeoutMessage(name: string, queryTimeoutMs: number, advice?: string): string {
+  return `DMV query "${name}" timed out after ${queryTimeoutMs / 1000}s.${advice ? ` ${advice}` : ''}`;
 }
 
 /**
@@ -154,7 +154,7 @@ async function runDmvQueries(
     logger.debug(`Executing ${query.name} (${step}/${total}) — SQL: ${trunc(sanitizeForLog(sql), 300)}`);
 
     const start = Date.now();
-    const result = await runTimed(session, sql, queryTimeoutMs, dmvTimeoutMessage(query.name, queryTimeoutMs ?? 0));
+    const result = await runTimed(session, sql, queryTimeoutMs, dmvTimeoutMessage(query.name, queryTimeoutMs ?? 0, session.timeoutAdvice));
     const elapsed = ((Date.now() - start) / 1000).toFixed(1);
 
     logger.debug(`Query '${query.name}' — ${result.rowCount} rows (${elapsed}s)`);

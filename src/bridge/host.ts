@@ -18,30 +18,47 @@ import type { ChatController } from './chatHandlers';
 
 /**
  * Abstract extension-webview bridge. Decouples bridge logic from the host's API so it can be unit
- * tested in pure Node.js.
+ * tested in pure Node.js. A host supplies the three core members and any of the optional
+ * capabilities it has; a request that needs a missing one is refused (see
+ * {@link requireCapability}), so a host stubs nothing it lacks.
  */
 export interface BridgeHost {
   /** Sends a type-safe message from the extension host to the webview. */
   postMessage(msg: ExtensionToWebviewMsg): PromiseLike<boolean>;
-  /** Opens a URL in the user's default external browser. */
-  openExternal(url: string): PromiseLike<boolean>;
-  /** Asks the user for one file; resolves its URI string, or `undefined` when cancelled. */
-  showOpenDialog(options: { title: string; filters: Record<string, string[]> }): PromiseLike<string | undefined>;
-  /** Asks where to save a file; resolves the chosen URI string, or `undefined` when cancelled. */
-  showSaveDialog(options: { defaultPath: string }): PromiseLike<string | undefined>;
-  /** Reads the contents of the file at a URI string. */
-  readFile(uri: string): PromiseLike<Uint8Array>;
-  /** Writes data to the file at a URI string. */
-  writeFile(uri: string, content: Uint8Array): PromiseLike<void>;
-  /**
-   * Runs `task` under a cancellable progress notification titled `title`; the signal aborts when
-   * the user cancels.
-   */
-  withProgress<R>(title: string, task: (signal: AbortSignal) => PromiseLike<R>): PromiseLike<R>;
   /** Retrieves the extension's workspace configuration. */
   getConfiguration(): SettingReader;
   /** Accesses the extension's global persistent state storage. */
   getGlobalState(): KeyValueStore;
+  /** Opens a URL in the user's default external browser. */
+  openExternal?(url: string): PromiseLike<boolean>;
+  /**
+   * Runs `task` under a cancellable progress notification titled `title`; the signal aborts when
+   * the user cancels.
+   */
+  withProgress?<R>(title: string, task: (signal: AbortSignal) => PromiseLike<R>): PromiseLike<R>;
+  /** Dialogs and file access by URI string. */
+  files?: {
+    /** Asks the user for one file; resolves its URI string, or `undefined` when cancelled. */
+    showOpenDialog(options: { title: string; filters: Record<string, string[]> }): PromiseLike<string | undefined>;
+    /** Asks where to save a file; resolves the chosen URI string, or `undefined` when cancelled. */
+    showSaveDialog(options: { defaultPath: string }): PromiseLike<string | undefined>;
+    /** Reads the contents of the file at a URI string. */
+    readFile(uri: string): PromiseLike<Uint8Array>;
+    /** Writes data to the file at a URI string. */
+    writeFile(uri: string, content: Uint8Array): PromiseLike<void>;
+  };
+}
+
+/**
+ * Returns a capability the host supplies, or throws so the handler refuses the request: the
+ * receiving host says it cannot do this, instead of a handler calling a stub.
+ *
+ * @param name - What the request needs, in words for the refusal.
+ * @throws When the host omitted the capability.
+ */
+export function requireCapability<T>(capability: T | undefined, name: string): T {
+  if (capability === undefined) throw new Error(`This host does not support ${name}.`);
+  return capability;
 }
 
 /** The minimum a send target must expose, so a panel and a bare view share one send path. */
@@ -152,7 +169,10 @@ export interface HandlerState {
   readonly getSession: () => AiSession;
 }
 
-/** What the handlers need from their host; one adapter implements it per host. */
+/**
+ * What the handlers need from their host; one adapter implements it per host. The first five
+ * members are core; each other group is optional, and the handlers of an omitted group refuse.
+ */
 export interface HandlerPorts {
   readonly host: BridgeHost;
   readonly channel: LogChannel;
@@ -163,8 +183,13 @@ export interface HandlerPorts {
   /** Whether the panel opens on the demo model. */
   readonly loadDemo: boolean;
   readonly chat?: ChatController;
+  /**
+   * Where user-visible error text sends the reader for details, e.g. `see the log for details`;
+   * follows a dash. Absent: the text names no place.
+   */
+  readonly diagnosticsPointer?: string;
   /** Live database access. */
-  readonly db: {
+  readonly db?: {
     connect(info?: StoredConnectionInfo, signal?: AbortSignal, onConnecting?: (label: string) => void): Promise<DbSession | undefined>;
     /** The failure behind `err`, or `undefined` when `err` is not a connection failure. */
     failure(err: unknown, session?: DbSession): ConnectionFailure | undefined;
@@ -186,20 +211,29 @@ export interface HandlerPorts {
     loadQueries(): Promise<DmvQuery[]>;
   };
   /** DACPAC files: the open dialog, a project's file and the bundled demo. */
-  readonly dacpacs: {
+  readonly dacpacs?: {
     pick(): Promise<DacpacFile | undefined>;
     file(path: string): DacpacFile;
     demo(): DacpacFile;
     isNotFound(err: unknown): boolean;
   };
-  /** Opens the detail panel; `onMessage` gets its raw frames, `onClosed` runs when it closes. */
-  openDetail(title: string, onMessage: (raw: unknown) => Promise<void>, onClosed: () => void): DetailPanel;
-  /** Shows the AI report markdown in the host's editor and preview. */
-  openReport(markdown: string): Promise<void>;
-  revealFile(uri: string): void;
-  openSettings(): void;
-  /** Reloads the panel. */
-  reload(): void;
-  /** Tells the host whether a model is loaded. */
-  setModelLoaded(loaded: boolean): void;
+  /** The detail panel. */
+  readonly detail?: {
+    /** Opens it; `onMessage` gets its raw frames, `onClosed` runs when it closes. */
+    open(title: string, onMessage: (raw: unknown) => Promise<void>, onClosed: () => void): DetailPanel;
+  };
+  /** AI reports and saved files shown outside the panel. */
+  readonly report?: {
+    /** Shows the AI report markdown in the host's editor and preview. */
+    open(markdown: string): Promise<void>;
+    reveal(uri: string): void;
+  };
+  /** Controls of the panel itself. */
+  readonly panel?: {
+    openSettings(): void;
+    /** Reloads the panel. */
+    reload(): void;
+    /** Tells the host whether a model is loaded. */
+    setModelLoaded(loaded: boolean): void;
+  };
 }
