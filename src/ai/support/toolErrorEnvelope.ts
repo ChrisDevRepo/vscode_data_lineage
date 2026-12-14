@@ -124,7 +124,7 @@ export const UNKNOWN_ID_TEXT = {
   hint: 'Use lineage_search_objects to resolve canonical IDs.',
 } as const;
 
-/** Spec 07:14: the refusal of an object edit of a column trace preview, and the unlink's reason. */
+/** The refusal of an object edit of a column trace preview, and the unlink's reason. */
 export const OBJECTS_FIXED_TEXT = 'Adding or removing objects in a column trace preview is not supported.';
 
 /** The reason of a section kept by label that the committed report has no body for. */
