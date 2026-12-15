@@ -7,7 +7,7 @@
  * the tool result. {@link readToolError} reads that shape back. Provider-pure.
  */
 import { z } from 'zod';
-import { schemaBranches, toParseJsonSchema, type JsonSchemaShape } from '../tools/jsonSchema';
+import { acceptsNull, declaredTypes, jsonSchemaNodeAt, listBranch, objectBranch, propertiesOf, schemaBranches, unwrapNullable, type JsonSchemaShape } from '../tools/jsonSchema';
 import { locateJsonTextFault, parseJson } from './inputNormalization';
 import { REJECTION_CODES } from './rejectionCodes';
 import { sectionField } from '../session/classification';
@@ -1417,13 +1417,12 @@ function coversPath(checked: string, path: string): boolean {
  * describes.
  */
 function hasStructure(node: JsonSchemaShape): boolean {
-  const list = listBranch(node);
-  return objectBranch(node) !== undefined || (list?.items !== undefined && objectBranch(list.items) !== undefined);
+  return objectBranch(node) !== undefined || objectBranch(listBranch(node)?.items) !== undefined;
 }
 
 /** The description of a node, else the list's own for an entry of it (an entry carries none). */
 function describedBy(served: z.ZodType | undefined, segments: readonly PropertyKey[]): string | undefined {
-  const own = (at: readonly PropertyKey[]) => schemaBranches(jsonSchemaNodeAt(served, at) ?? {}).map(variant => variant.description).find(Boolean)?.trim();
+  const own = (at: readonly PropertyKey[]) => schemaBranches(jsonSchemaNodeAt(served, at)).map(variant => variant.description).find(Boolean)?.trim();
   return own(segments) ?? (typeof segments.at(-1) === 'number' ? own(segments.slice(0, -1)) : undefined);
 }
 
@@ -1547,10 +1546,10 @@ function mergeIndexed(entries: ReadonlyArray<readonly [string, string]>): Array<
  * a served `sections` list.
  */
 function answerHomes(root: JsonSchemaShape | undefined): string[] {
-  const properties = propertiesOf(root ?? {});
+  const properties = propertiesOf(root);
   const sections = (['business', 'technical'] as const).map(sectionField).filter(field => Object.hasOwn(properties, field)).map(field => jsonPointer([field]));
   if (sections.length > 0) return sections;
-  const entries = listBranch(properties?.sections ?? {})?.items;
+  const entries = listBranch(properties.sections)?.items;
   return entries && Object.hasOwn(propertiesOf(entries), 'text') ? ['/sections/*/text'] : [];
 }
 
@@ -1709,19 +1708,12 @@ function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType):
   if (!node) return error;
   const free = error.values?.filter(value => !error.taken?.includes(value));
   const value = error.code === 'enum' ? (free?.length === 1 ? free[0] : undefined) : exampleOf(node);
-  const noArgument = segments.length === 0 && Object.keys(objectBranch(node)?.properties ?? {}).length === 0;
+  const noArgument = segments.length === 0 && Object.keys(propertiesOf(node)).length === 0;
   if (value === undefined || (!noArgument && isRemoval(value)) || holdsPlaceholder(value)) return error;
   if (segments.length === 0) return schema.safeParse(value).success ? { ...error, example: { path, value } } : error;
-  if (input === null || typeof input !== 'object') return error;
-  const repaired = structuredClone(input) as Record<PropertyKey, unknown>;
-  let at: Record<PropertyKey, unknown> = repaired;
-  for (const [index, segment] of segments.entries()) {
-    if (index === segments.length - 1) at[segment] = value;
-    else {
-      if (at[segment] === null || typeof at[segment] !== 'object') at[segment] = typeof segments[index + 1] === 'number' ? [] : {};
-      at = at[segment] as Record<PropertyKey, unknown>;
-    }
-  }
+  if (!isObject(input)) return error;
+  const repaired = structuredClone(input);
+  setAtPath(repaired, segments, value);
   const after = schema.safeParse(repaired);
   const still = !after.success && after.error.issues.some(issue => { const at = issue.path.join('.'); return at === path || at.startsWith(`${path}.`); });
   return still ? error : { ...error, example: { path, value } };
@@ -1759,7 +1751,7 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   // has its own step.
   if (fault.example) {
     const at = schemaPath(fault.example.path);
-    const listed = schemaBranches(jsonSchemaNodeAt(served, at) ?? {}).some(branch => branch.enum?.includes(fault.example!.value as never) || (branch.const !== undefined && branch.const === fault.example!.value))
+    const listed = schemaBranches(jsonSchemaNodeAt(served, at)).some(branch => branch.enum?.includes(fault.example!.value as never) || (branch.const !== undefined && branch.const === fault.example!.value))
       || fault.values?.includes(String(fault.example!.value)) || checks.some(check => check.path === fault.example!.path && check.accepts?.includes(String(fault.example!.value)));
     return exampleLine(at, fault.example.value, !SCHEMA_ISSUE_CODES.has(fault.code) || listed);
   }
@@ -1777,7 +1769,7 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   if (own !== undefined) return exampleLine(segments, own, true);
   // An accepted ID can illustrate a list of strings. An object entry needs its own shape.
   const entry = checks.find(check => check.path === `${path}.0`)?.accepts?.[0];
-  if (entry !== undefined && servedType(listBranch(jsonSchemaNodeAt(served, segments) ?? {})?.items) === 'string') return exampleLine(segments, [entry], true);
+  if (entry !== undefined && servedType(listBranch(jsonSchemaNodeAt(served, segments))?.items) === 'string') return exampleLine(segments, [entry], true);
   const rule = ROWS[code]?.example;
   return rule ? exampleLine([...segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1), ...schemaPath(rule.field)], rule.value, true) : undefined;
 }
@@ -1933,7 +1925,7 @@ function leaveOut(path: string, root: JsonSchemaShape, schema: (() => z.ZodType 
     const target = ids ?? entryPath;
     const owner = jsonSchemaNodeAt(served, ids ?? entryPath.slice(0, -1));
     // A list with a minimum length keeps its entries: one left out could empty it.
-    if ((owner ? listBranch(owner)?.minItems ?? 0 : 0) > 0) return { required: jsonPointer(target) };
+    if ((listBranch(owner)?.minItems ?? 0) > 0) return { required: jsonPointer(target) };
     return { item: ids ? `${jsonPointer(ids)}/*` : jsonPointer(entryPath) };
   }
   const field = jsonPointer(segments.slice(0, 1));
@@ -2300,8 +2292,7 @@ function wildcardIndexes(pointer: string): string {
 
 /** Whether the served schema's field `field` is a list. */
 function isServedList(schema: () => z.ZodType | undefined, field: string): boolean {
-  const node = jsonSchemaNodeAt(schema(), [field]);
-  return node !== undefined && listBranch(node) !== undefined;
+  return listBranch(jsonSchemaNodeAt(schema(), [field])) !== undefined;
 }
 
 /**
@@ -2331,10 +2322,9 @@ function ancestorHome(served: z.ZodType | undefined, at: readonly PropertyKey[],
 
 /** Whether any object of the node, at any depth, defines `key`. */
 function definesKey(node: JsonSchemaShape, key: string): boolean {
-  const object = objectBranch(node);
-  const list = listBranch(node);
-  return (object !== undefined && (Object.hasOwn(object.properties!, key) || Object.values(object.properties!).some(field => definesKey(field, key))))
-    || (list !== undefined && definesKey(list.items!, key));
+  const fields = propertiesOf(node);
+  const items = listBranch(node)?.items;
+  return Object.hasOwn(fields, key) || Object.values(fields).some(field => definesKey(field, key)) || (items !== undefined && definesKey(items, key));
 }
 
 /** Whether a received value is text that opens an object or array, where the schema needs one. */
@@ -2417,8 +2407,7 @@ function emptyForm(node: JsonSchemaShape | undefined): unknown {
   if (!node) return undefined;
   if (acceptsNull(node)) return null;
   if (schemaBranches(node).some(variant => variant.enum || variant.const !== undefined)) return undefined;
-  const types = schemaBranches(node).flatMap(variant => [variant.type ?? []].flat());
-  if (types.includes('string')) return '';
+  if (declaredTypes(node).has('string')) return '';
   return listBranch(node) ? [] : undefined;
 }
 
@@ -2443,45 +2432,8 @@ export function owedFields(schema: () => z.ZodType | undefined): string[] {
 
 /** Whether top-level `field` is a list without parse-schema `minItems`: `[]` is valid. */
 function acceptsEmptyList(schema: () => z.ZodType | undefined, field: string): boolean {
-  const node = jsonSchemaNodeAt(schema(), [field]);
-  const list = node && listBranch(node);
+  const list = listBranch(jsonSchemaNodeAt(schema(), [field]));
   return list !== undefined && !list.minItems;
-}
-
-/** The parse JSON Schema node (bounds kept) at `path` in `schema`; `undefined` off-schema. */
-function jsonSchemaNodeAt(schema: z.ZodType | undefined, path: readonly PropertyKey[]): JsonSchemaShape | undefined {
-  if (!schema) return undefined;
-  let node = toParseJsonSchema(schema) as JsonSchemaShape;
-  for (const key of path) {
-    const next: JsonSchemaShape | undefined = schemaBranches(node)
-      .map((variant) => (typeof key === 'number' ? variant.items : variant.properties?.[String(key)]))
-      .find((candidate) => candidate !== undefined);
-    if (!next) return undefined;
-    node = next;
-  }
-  return node;
-}
-
-/** The branch of a node that is an object with properties; `undefined` for any other node. */
-const objectBranch = (node: JsonSchemaShape): JsonSchemaShape | undefined => schemaBranches(node).find(variant => variant.properties);
-
-/** The branch of a node that is a list; `undefined` for any other node. */
-const listBranch = (node: JsonSchemaShape): JsonSchemaShape | undefined => schemaBranches(node).find(variant => variant.items);
-
-/** The properties of a node's object branch; empty for a missing node or any other node. */
-const propertiesOf = (node: JsonSchemaShape | undefined): Record<string, JsonSchemaShape> => (node && objectBranch(node)?.properties) ?? {};
-
-/** Whether a node accepts `null`: its own type or one of its branches. */
-function acceptsNull(node: JsonSchemaShape): boolean {
-  return schemaBranches(node).some(variant => [variant.type ?? []].flat().includes('null'));
-}
-
-/** Non-null branch of a nullable node (`anyOf: [X, {type: 'null'}]`); any other node unchanged. */
-function unwrapNullable(node: JsonSchemaShape): JsonSchemaShape {
-  const branches = node.anyOf;
-  if (!branches) return node;
-  const nonNull = branches.filter((branch) => branch.type !== 'null');
-  return nonNull.length === 1 && nonNull.length < branches.length ? nonNull[0]! : node;
 }
 
 /**
@@ -2508,7 +2460,7 @@ function objectKeyHint(error: z.ZodError, input: unknown, schema: z.ZodType | un
       const lists = Object.keys(properties).filter(list => Object.hasOwn(propertiesOf(listBranch(properties[list]!)?.items), key));
       const sent = lists.map(list => resolveAtPath(input, [...issue.path, list]));
       const carrier = sent.findIndex(entries => Array.isArray(entries) && entries.length > 0
-        && entries.every(entry => typeof entry === 'object' && entry !== null && Object.hasOwn(entry, key)));
+        && entries.every(entry => isObject(entry) && Object.hasOwn(entry, key)));
       if (carrier < 0) {
         object.homes.set(key, new Set(lists.map(list => jsonPointer([...issue.path, list]))));
         continue;
@@ -2707,14 +2659,32 @@ function quoteKey(key: string): string {
   return key.length > KEY_ECHO_MAX_CHARS ? `a ${key.length}-character key` : `"${key}"`;
 }
 
+/** Whether a value is an object or a list. */
+const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
+
 /** Walks `input` down one Zod issue path; `undefined` when the path leaves the object graph. */
 function resolveAtPath(input: unknown, path: readonly PropertyKey[]): unknown {
   let value: unknown = input;
   for (const key of path) {
-    if (value === null || typeof value !== 'object') return undefined;
-    value = (value as Record<PropertyKey, unknown>)[key as keyof object];
+    if (!isObject(value)) return undefined;
+    value = (value as Record<PropertyKey, unknown>)[key];
   }
   return value;
+}
+
+/**
+ * Sets `value` at `path` of `root`, creating the object or list (the next segment an index) a
+ * missing or scalar step holds.
+ */
+export function setAtPath(root: object, path: readonly PropertyKey[], value: unknown): void {
+  let at = root as Record<PropertyKey, unknown>;
+  path.forEach((segment, index) => {
+    if (index === path.length - 1) at[segment] = value;
+    else {
+      if (!isObject(at[segment])) at[segment] = /^\d+$/.test(String(path[index + 1])) ? [] : {};
+      at = at[segment] as Record<PropertyKey, unknown>;
+    }
+  });
 }
 
 /**

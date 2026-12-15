@@ -33,7 +33,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError, NavigationCheckpointSchema } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, makeRejection, routeText, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
+import { combineToolRejections, makeRejection, routeText, setAtPath, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -534,11 +534,7 @@ export class NavigationEngine {
       const local = callIndexes.indexOf(Number(at));
       if (local < 0 || field.length === 0) return false;
       const repaired = structuredClone(flow);
-      let target: Record<string, unknown> = repaired[local] as unknown as Record<string, unknown>;
-      for (const [index, key] of field.entries()) {
-        if (index === field.length - 1) target[key] = structuredClone(route.example!.value);
-        else target = (target[key] ??= /^\d+$/.test(field[index + 1]!) ? [] : {}) as Record<string, unknown>;
-      }
+      setAtPath(repaired, [local, ...field], structuredClone(route.example!.value));
       return !check(repaired).invalidRoutes.some(({ kind, path }) => path === route.path || (path?.startsWith(`column_flow.${at}.`) && !first.has(`${kind} ${path}`)));
     };
     return { ...validated, invalidRoutes: validated.invalidRoutes.map(route => (route.example && !clears(route) ? (({ example: _dropped, ...rest }) => rest)(route) : route)) };

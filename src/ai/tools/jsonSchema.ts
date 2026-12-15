@@ -45,7 +45,11 @@ export function toModelJsonSchema(schema: z.ZodType): JsonSchemaNode {
   return convert(schema, modelJsonSchemaCache, dropStrictUnsupportedBounds);
 }
 
-/** The unprojected fragment: the served schema plus the value bounds the Zod parse enforces. */
+/**
+ * The unprojected fragment: the served schema plus the value bounds the Zod parse enforces.
+ *
+ * @internal
+ */
 export function toParseJsonSchema(schema: z.ZodType): JsonSchemaNode {
   return convert(schema, parseJsonSchemaCache);
 }
@@ -77,4 +81,40 @@ export interface JsonSchemaShape {
 export function schemaBranches(node: JsonSchemaShape | undefined): JsonSchemaShape[] {
   if (!node) return [];
   return [node, ...(node.anyOf ?? []).flatMap(schemaBranches), ...(node.oneOf ?? []).flatMap(schemaBranches)];
+}
+
+/** The branch of a node that is an object with properties; `undefined` for any other node. */
+export const objectBranch = (node: JsonSchemaShape | undefined): JsonSchemaShape | undefined => schemaBranches(node).find(variant => variant.properties);
+
+/** The branch of a node that is a list; `undefined` for any other node. */
+export const listBranch = (node: JsonSchemaShape | undefined): JsonSchemaShape | undefined => schemaBranches(node).find(variant => variant.items);
+
+/** The properties of a node's object branch; empty for a missing node or any other node. */
+export const propertiesOf = (node: JsonSchemaShape | undefined): Record<string, JsonSchemaShape> => objectBranch(node)?.properties ?? {};
+
+/** The JSON types a node and its branches declare. */
+export const declaredTypes = (node: JsonSchemaShape | undefined): Set<string> =>
+  new Set(schemaBranches(node).flatMap(variant => [variant.type ?? []].flat()));
+
+/** Whether a node accepts `null`: its own type or one of its branches. */
+export const acceptsNull = (node: JsonSchemaShape | undefined): boolean => declaredTypes(node).has('null');
+
+/** Non-null branch of a nullable node (`anyOf: [X, {type: 'null'}]`); any other node unchanged. */
+export function unwrapNullable(node: JsonSchemaShape): JsonSchemaShape {
+  const branches = node.anyOf;
+  if (!branches) return node;
+  const nonNull = branches.filter((branch) => branch.type !== 'null');
+  return nonNull.length === 1 && nonNull.length < branches.length ? nonNull[0]! : node;
+}
+
+/** The parse JSON Schema node (bounds kept) at `path` in `schema`; `undefined` off-schema. */
+export function jsonSchemaNodeAt(schema: z.ZodType | undefined, path: readonly PropertyKey[]): JsonSchemaShape | undefined {
+  if (!schema) return undefined;
+  let node = toParseJsonSchema(schema) as JsonSchemaShape;
+  for (const key of path) {
+    const next = schemaBranches(node).map(variant => (typeof key === 'number' ? variant.items : variant.properties?.[String(key)])).find(candidate => candidate !== undefined);
+    if (!next) return undefined;
+    node = next;
+  }
+  return node;
 }

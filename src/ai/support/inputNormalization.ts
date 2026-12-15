@@ -8,7 +8,7 @@ import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { isRecord } from '../../utils/isRecord';
 import { sanitizeForLog } from '../../utils/log';
-import { schemaBranches, type JsonSchemaShape } from '../tools/jsonSchema';
+import { declaredTypes, listBranch, schemaBranches, type JsonSchemaShape } from '../tools/jsonSchema';
 import type { SubmitFindingsHopColumns } from '../tools/toolSchemas';
 
 /**
@@ -291,10 +291,6 @@ export interface StringifiedArgumentsResult {
   readonly paths: string[];
 }
 
-function declaredTypes(schema: JsonSchemaShape | undefined): Set<string> {
-  return new Set(schemaBranches(schema).flatMap((node) => (node.type === undefined ? [] : [node.type].flat())));
-}
-
 /** Parses a JSON text with the platform parser; `undefined` when the text is not valid JSON. */
 export function parseJson(text: string): unknown {
   try {
@@ -395,7 +391,7 @@ function coerce(value: unknown, schema: JsonSchemaShape | undefined, path: strin
     return value;
   }
   if (Array.isArray(value)) {
-    const items = schemaBranches(schema).find((node) => node.items)?.items;
+    const items = listBranch(schema)?.items;
     return items ? value.map((item, index) => coerce(item, items, `${path}.${index}`, paths)) : value;
   }
   if (isRecord(value)) {
