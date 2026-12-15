@@ -50,7 +50,6 @@ import type { SmState } from '../../sm/navigationSnapshotSchema';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import { isCancellationOutcome } from '../../support/cancellation';
 import { RepairDraftStore } from '../../support/repairDraftStore';
-import { toModelJsonSchema } from '../jsonSchema';
 
 const COVERAGE_GAPS = {
   both: { what: 'neither a section link nor a note', fix: 'add one grounded /notes entry and link the id in /sections/*/node_ids.', path: 'notes', fields: ['sections', 'notes'] },
@@ -447,7 +446,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     let resend: Resend | undefined;
     if (held && authorization) {
       // A key the served schema lacks is no field to send.
-      const served = new Set(Object.keys((toModelJsonSchema(schema) as { properties?: object }).properties ?? {}));
+      const served = new Set(Object.keys(schema.shape));
       const failedKeySet = new Set(failedPaths.map(path => path.split('.')[0]).filter(key => served.has(key)));
       const retryFields = repair
         ? authorization.fields

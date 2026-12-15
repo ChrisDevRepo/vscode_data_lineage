@@ -8,8 +8,6 @@ import type { SecretStore } from '../../ports';
 import type { Logger } from '../../utils/log';
 import type { StoredConnectionInfo } from '../shared/bridgeContract';
 
-export type { SecretStore };
-
 /** Secret-store key prefix; the connection id is appended. */
 const PASSWORD_SECRET_PREFIX = 'dataLineageViz.database.password.';
 

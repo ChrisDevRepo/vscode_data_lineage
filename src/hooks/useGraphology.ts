@@ -57,7 +57,7 @@ interface UseGraphologyReturn {
   renderedSchemas: string[];
   /**
    * Rebuilds the graph from the model for the current filter and configuration. Returns the node
-   * count, or `-1` when the schema selection's object count exceeds `dataLineageViz.maxNodes`:
+   * count, or `-1` when the schema selection's object count exceeds the `maxNodes` setting:
    * nothing is built and the prior render state stays.
    *
    * @param skipLayout - Skip the full Dagre layout because the caller renders Schema View.

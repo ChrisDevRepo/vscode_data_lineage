@@ -64,7 +64,7 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(StructuredOutputError);
     expect((error as StructuredOutputError).code).toBe('invalid_structured_output');
-    expect((error as StructuredOutputError).reason).toContain('`"}}`');
+    expect((error as StructuredOutputError).rejection.reason).toContain('`"}}`');
   });
 
   it('assertToolPairingWellFormed rejects an AIMessage with duplicate tool_calls[].id or duplicate ToolMessages', () => {

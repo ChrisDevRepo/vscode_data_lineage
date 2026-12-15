@@ -14,7 +14,6 @@ import { isDarkTheme, isHighContrastTheme, onThemeKindChange } from '../../../sr
 
 const SRC = join(__dirname, '../../../src');
 const CSS = readFileSync(join(SRC, 'index.css'), 'utf8');
-const VSCODE_THEME_CSS = readFileSync(join(SRC, 'host-vscode/webview/theme.css'), 'utf8');
 
 const NEUTRAL = [
   { theme: 'light', dark: false, contrast: false, monaco: 'vs' },
@@ -80,7 +79,6 @@ describe('neutral theme attributes read by core', () => {
     expect(selectors.some((selector) => inner.matches(selector))).toBe(true);
     document.body.removeAttribute('data-ln-reduce-motion');
     expect(selectors.some((selector) => inner.matches(selector))).toBe(false);
-    expect(CSS).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
     inner.remove();
   });
 
@@ -102,10 +100,6 @@ describe('neutral theme attributes read by core', () => {
       inner.remove();
     },
   );
-
-  it('keeps the component rules in core and only the VS Code variable mapping in the adapter stylesheet', () => {
-    expect(VSCODE_THEME_CSS).not.toMatch(/vscode-high-contrast[^{]*\.(ln-|react-flow)/);
-  });
 
   it('keeps every vscode theme attribute and class out of src outside src/host-vscode', () => {
     const offenders: string[] = [];

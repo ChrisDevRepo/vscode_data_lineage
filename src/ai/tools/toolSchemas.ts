@@ -8,7 +8,7 @@ import { foreignQualifiedColumns, matchDeclaredColumns } from '../support/graphU
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { declaredNumericDefault } from '../../configCore';
 import { jsonPointer, rowIssue, rejectionFromZodError, type CheckFact, type ToolRejection } from '../support/toolErrorEnvelope';
-import { DEFAULT_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
 import type { HeldSubmissionParts, HopFinding, HopFindingHeld, HopSubmission } from '../sm/smTypes';
@@ -174,14 +174,6 @@ export const StartExplorationFreshProviderInputSchema = z.object({
   }
 });
 
-/**
- * What a served start schema parses to: the fresh fields, each null or absent on a refine, and the
- * refine's revision.
- */
-export type StartExplorationCall = {
-  readonly [K in keyof z.output<typeof StartExplorationFreshProviderInputSchema>]?: z.output<typeof StartExplorationFreshProviderInputSchema>[K] | null;
-} & { readonly proposalRevision?: number; readonly startObjectSpans?: z.output<typeof StartObjectSpansSchema> };
-
 /** Enforces the qualified column trace arguments already resolved from the user's command. */
 export function columnTraceCommandStartSchema(origin: string, columns: readonly string[], declaredColumns: readonly string[], identifierCaseSensitive?: boolean) {
   const resolvedOrigin = new Map([[origin, null]]);
@@ -237,7 +229,7 @@ export const GetScopeBundleModelSchema = z.object({
     'Downstream levels: a positive integer, -1 for the whole chain, or 0 to exclude downstream. Use the smallest depth that answers the question: 1 for direct neighbours; -1 only for a whole-chain or path question.',
   ),
   include_ddl: ScopeIncludeDdlSchema,
-  include_dml: IncludeDmlSchema,
+  include_dml: IncludeDmlSchema.describe('true for full lineage, including writers of stored data. For readers only use false, excluding writes, deletes and execs.'),
 }).strict();
 
 export type GetScopeBundleInput = z.infer<typeof GetScopeBundleModelSchema>;
@@ -342,8 +334,8 @@ const SECTION_FIELDS = {
 const pruneNeighborsDescription = (unnamed: string): string =>
   'Name each `can_prune: true` neighbor this node\'s SQL shows is off the path. A named neighbor is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
   + unnamed;
-const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An open neighbor named nowhere here is kept and visited.');
-const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('A `can_prune: true` neighbor named nowhere here is kept: over a read or write relation it must be an `upstream_columns` node or receive a column this `column_flow` maps; a neighbor the focus reaches only by EXEC is object lineage and is kept without a column.');
+const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('Unlisted prunable neighbors are kept and visited.');
+const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An unlisted prunable read/write neighbor must supply an `upstream_columns` column or receive a mapped column. Unlisted EXEC-only neighbors stay without columns.');
 
 /**
  * Single source for the neighbor id describe text of `prune_neighbors[].id` and
@@ -361,7 +353,7 @@ export const PruneNeighborSchema = z.object({
  * none.
  */
 const questionsDescription = (clause: string): string =>
-  `A question is optional. Ask an open neighbor only what its SQL must answer${clause}. No question to a pruned neighbor.`;
+  `Optional: ask a kept, eligible neighbor only what its SQL must answer${clause}.`;
 const QUESTIONS_DESCRIPTION = questionsDescription('');
 const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column continuation');
 
@@ -382,9 +374,9 @@ const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
 const COLUMN_FLOW_NOTE_MAX = 200;
 
 const ColumnRefSchema = z.object({
-  node: ModelNodeIdSchema.describe('The neighbor that supplies the source column.'),
+  node: ModelNodeIdSchema.describe('ID of the node supplying this column. For scalar calls, use the input column\'s source, never a columnless function.'),
   col: z.string().describe('The source column on that neighbor.'),
-  transforms: z.array(ColumnTransformClassSchema).describe(DEFAULT_OUTPUT_DEFINITIONS.column_transform_classes),
+  transforms: z.array(ColumnTransformClassSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes),
   note: z.string().max(COLUMN_FLOW_NOTE_MAX).nullable().describe(
     'The deciding expression, at most ~12 words.',
   ),
@@ -396,13 +388,13 @@ const ColumnFlowWritesToObject = z.object({
 }).strict();
 
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
-const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure, the column named in that entry\'s writes_to.';
+const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure write, the column named in that entry\'s writes_to.';
 
 const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the written value comes from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; false otherwise.';
 
 const ColumnFlowEntrySchema = z.object({
   out_col: z.string().describe(OUT_COL_DESCRIPTION),
-  upstream_columns: z.array(ColumnRefSchema).describe(DEFAULT_OUTPUT_DEFINITIONS.upstream_column_kinds),
+  upstream_columns: z.array(ColumnRefSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.upstream_column_kinds),
   writes_to: ColumnFlowWritesToObject.nullable().describe('The in-scope table and column the procedure\'s SQL writes this output to; null when it writes none, and on any other object.'),
   returns_to: ColumnFlowWritesToObject.nullable().describe('The caller output from caller_output_targets this scalar-return task supplies; null on any other hop.'),
   source_outside_scope: z.boolean().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
@@ -429,7 +421,7 @@ const HOP_VERDICT_DESCRIPTION =
   + 'passthrough: on the path, handing values on unchanged (a stored table, SELECT *, a synonym). '
   + 'The focus stays.';
 
-const COLUMN_FLOW_DESCRIPTION = 'One entry per output column a tracked column reaches at this node: a copy and a calculation from one input are two entries; [] when none.';
+const COLUMN_FLOW_DESCRIPTION = 'List each copied or calculated output reached by a tracked column separately. For procedures, set writes_to for every in-scope write. Without a write, map only outputs named on the procedure by the incoming task. Describe other result sets in the section. [] when none.';
 
 const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).nullable().describe(COLUMN_FLOW_DESCRIPTION);
 
@@ -616,7 +608,7 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
  * `caller_output_targets` by the route check (`bad_return_target`).
  */
 export function hopColumnFlowSchema(
-  hop: SubmitFindingsHopColumns | undefined, definitions = DEFAULT_OUTPUT_DEFINITIONS,
+  hop: SubmitFindingsHopColumns | undefined, definitions = BUNDLED_OUTPUT_DEFINITIONS,
 ) {
   const sources = hop?.columnSourceNodeIds;
   const offered = sources?.filter(id => !hop?.outOfScopeNodeIds?.includes(id)) ?? [];
@@ -690,11 +682,11 @@ export function submitFindingsSchemaForMode(
   freshSubmission = false,
   hop?: SubmitFindingsHopColumns,
   heldFailed: readonly string[] | null = null,
-  definitions: OutputDefinitions = DEFAULT_OUTPUT_DEFINITIONS,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): z.ZodType<FlatSubmitFindings> {
   const ctHop = mode === 'ct' ? hop : undefined;
-  const wording = mode === 'ct' ? definitions : DEFAULT_OUTPUT_DEFINITIONS;
-  if (!classification && !ctHop && freshSubmission && wording === DEFAULT_OUTPUT_DEFINITIONS) {
+  const wording = mode === 'ct' ? definitions : BUNDLED_OUTPUT_DEFINITIONS;
+  if (!classification && !ctHop && freshSubmission && wording === BUNDLED_OUTPUT_DEFINITIONS) {
     return mode === 'ct' ? SubmitFindingsCtInputSchema : SubmitFindingsBbInputSchema;
   }
   const cacheKey = JSON.stringify([mode, classification, freshSubmission, heldFailed, ctHop]);
@@ -711,7 +703,7 @@ export function submitFindingsSchemaForMode(
     return cached;
   }
   let narrowed = (mode === 'ct' ? HopFindingCtBaseSchema : HopFindingBaseSchema) as typeof HopFindingCtBaseSchema;
-  if (ctHop || wording !== DEFAULT_OUTPUT_DEFINITIONS) {
+  if (ctHop || wording !== BUNDLED_OUTPUT_DEFINITIONS) {
     narrowed = narrowed.extend({
       column_flow: hopColumnFlowSchema(ctHop, wording).nullable().describe(COLUMN_FLOW_DESCRIPTION),
       questions: ctQuestions(hopQuestionSchema(mode, ctHop)),

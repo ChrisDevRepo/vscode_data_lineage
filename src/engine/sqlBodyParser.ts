@@ -727,7 +727,6 @@ export function parseSqlBody(
 
   for (const rule of activeRules) {
     if (rule.category === 'preprocessing' && rule.name !== 'clean_sql' && rule.replacement !== undefined) {
-      rule.regex.lastIndex = 0;
       clean = clean.replace(rule.regex, rule.replacement);
     }
   }

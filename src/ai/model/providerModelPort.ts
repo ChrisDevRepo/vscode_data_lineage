@@ -188,8 +188,6 @@ export const ENTRY_KEY = 'entryId';
 
 /** What a port reports to: logs, wire capture and the turn's token budget. */
 export interface ProviderModelPortOptions {
-  /** Wait for a user action on the same live turn after a status read fails repeatedly. */
-  readonly pauseSynthesis?: (signal?: AbortSignal) => Promise<void>;
   /**
    * Output-channel logger: debug lines per call, and a provider's failure
    * ({@link providerErrorLine}) at error level; the failure also reaches the trace and the chat.

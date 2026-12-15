@@ -6,6 +6,7 @@
 - AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration.
 - API-key access to your own AI models (`dataLineageViz.ai.provider` set to `api-key`) from Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint.
 - Setting for the default thinking level of Azure, OpenAI and Anthropic models.
+- Version 3 AI output templates now let you customize wording for chat replies, discovery summaries, capture recipes and final reports.
 
 ### Removed
 - The chat panel replaces the deprecated `@lineage` participant and its `#` tools. Eligible Copilot models use VS Code’s existing sign-in.
@@ -15,6 +16,7 @@
 - Column traces show join and filter columns as indirect sources.
 - AI follow-ups that name a border table bring in its next-level objects.
 - AI runs saved by an older build show no run memory.
+- Four-part linked-server names keep the server in their external node.
 - With `ai.enabled` off, the chat tab stays collapsed and says that AI chat is turned off when opened.
 
 ### Fixed

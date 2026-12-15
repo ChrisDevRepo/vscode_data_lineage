@@ -8,7 +8,7 @@
  * Navigation-mode prompts live in `smPrompts.ts` (Universal Markdown blocks).
  */
 
-import { DEFAULT_OUTPUT_DEFINITIONS, type OutputDefinitions } from './outputDefinitions';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from './outputDefinitions';
 import { escapeDelimitedJson, escapePromptText } from '../support/text';
 import { ADD_NODE_IDS_REVEALS } from '../tools/presentResult';
 import { OBJECTS_FIXED_TEXT } from '../support/toolErrorEnvelope';
@@ -32,6 +32,8 @@ type PresentationStage = 'synthesis' | 'completed';
  * imports this module and re-exports it as `StagePromptContext`, the name callers use.
  */
 export interface GeneralPromptContext {
+  /** Immutable wording of the turn, defaulting to the bundle for standalone callers. */
+  readonly definitions?: OutputDefinitions;
   /** Human-readable database platform string from the loaded model. */
   readonly dbPlatform: string;
   /** Schema names currently active in the user's filter. */
@@ -58,13 +60,15 @@ export interface GeneralPromptContext {
  * The rendering rule lives here because it holds in every phase and matters most in discovery: a
  * model not told a diagram already exists will draw one, a second lineage graph no engine produced.
  * It stays tool-agnostic because `lineage_present_result` is unavailable in discovery. The base
- * carries no phase label and stays byte-identical across stages as the shared cacheable prefix.
+ * carries no phase label. Its bytes match across stages with the same grounding context,
+ * including optional screen state.
  *
  * @param ctx - Grounding context (one object so call sites can pass their `StagePromptContext`
  *   through).
  */
 export function buildGeneralSystemPrompt(ctx: GeneralPromptContext): string {
   const { dbPlatform, filterSchemas, totalSchemaCount, visibleNodes, totalNodes, filterHides, screen } = ctx;
+  const definitions = ctx.definitions ?? BUNDLED_OUTPUT_DEFINITIONS;
   const isFiltered = filterSchemas.length < totalSchemaCount;
   const schemasLine = isFiltered
     ? `- Schemas: ${filterSchemas.join(', ') || 'None'} (${filterSchemas.length} of ${totalSchemaCount} schemas)`
@@ -73,8 +77,8 @@ export function buildGeneralSystemPrompt(ctx: GeneralPromptContext): string {
   return [
     '# Data Lineage Assistant',
     '',
-    'You are the data-lineage assistant. Users see SQL object dependencies as a graph.',
-    'Use only object ids, columns and relationships that tools returned. Describe lineage in tables, lists and prose. You read the lineage graph only and execute nothing: a request for query results, row values, or running a statement gets a short decline, never an exploration.',
+    definitions.general_system_role,
+    `Use only object ids, columns and relationships that tools returned. ${definitions.general_lineage_format} You read the lineage graph only and execute nothing: ${definitions.general_data_request_decline}`,
     'When calling tools, match the served schema types precisely.',
     '',
     '## Context',
@@ -120,8 +124,7 @@ export function buildScreenStateSlot(screen: string): string[] {
 }
 
 /**
- * Builds the phase-specific TS protocol block (non-YAML); the single phase-first entrypoint for
- * static prompt content. YAML template guidance is injected separately by `resolveStagePrompt`.
+ * Builds the phase-specific protocol with the wording resolved for the current turn.
  *
  * @param analysisMode - Hop or session analysis mode. Synthesis composes CT as the BB protocol plus
  *   a column rider; the active protocol adds the CT scope rule for out-of-scope neighbors (its
@@ -135,21 +138,13 @@ export function buildPhasePrompt(
   analysisMode: 'bb' | 'ct' = 'bb',
   filterHidesObjects = false,
   capturedSql = true,
-  definitions: OutputDefinitions = DEFAULT_OUTPUT_DEFINITIONS,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): string {
-  if (phase === 'discover') return buildDiscoveryPrompt(filterHidesObjects);
+  if (phase === 'discover') return buildDiscoveryPrompt(filterHidesObjects, definitions);
   if (phase === 'active') return buildActivePhasePrompt(definitions);
   if (phase === 'synthesis') return buildSynthesisPrompt(analysisMode, capturedSql, definitions);
-  return buildFollowUpPrompt(analysisMode);
+  return buildFollowUpPrompt(analysisMode, definitions);
 }
-
-/** Markdown formatting rules for follow-up chat replies (discovery's are in YAML). */
-const CHAT_MARKDOWN_FORMAT = [
-  'User-facing chat text: Markdown only, no arbitrary HTML.',
-  'Use short headings and bullets when they improve scanning; avoid wall-of-text paragraphs.',
-  'SQL always goes in fenced ```sql blocks.',
-  'Use tables only for comparisons, risks, or compact column summaries where row/column layout adds clarity.',
-].join(' ');
 
 /**
  * Prompt for the Discovery/Idle phase. Role and grounding come from
@@ -169,10 +164,10 @@ const CHAT_MARKDOWN_FORMAT = [
  * @param filterHidesObjects - The view's filters hide an object: adds how a question about one is
  *   answered. Discovery only, so a trace request at SM entry still reaches the proposal.
  */
-function buildDiscoveryPrompt(filterHidesObjects: boolean): string {
+function buildDiscoveryPrompt(filterHidesObjects: boolean, definitions: OutputDefinitions): string {
   return [
     '## Task: answer in chat',
-    'If the question does not refer to a database object, directly or through the conversation, briefly decline and offer to help with lineage.',
+    definitions.discovery_unrelated_question,
     'Facts about this database come from what the read tools returned in this conversation. Reply directly without tools to greetings or when those facts already answer the question; otherwise choose the tool whose description matches the question. A column trace naming columns on more than one object gets a short reply asking which object to trace first. For lineage — sources, consumers, neighbours — one `lineage_get_scope_bundle` call scoped to the question: `include_ddl: true` only when the question asks about their logic. When an AI bookmark is applied on screen, a question about it is answered from the stored run (`lineage_get_screen_state`).',
     ...(filterHidesObjects ? ['A question about a hidden object is answered as outside the current filters, asking whether to include it or widen to the full database.'] : []),
   ].join('\n');
@@ -210,34 +205,29 @@ function buildActivePhasePrompt(definitions: OutputDefinitions): string {
  * survives; follow-up has no archive in the window, so re-deriving via `lineage_get_object_detail`
  * owns it. The heading rule ships to both stages.
  *
- * @param evidence - Sentence naming the stage's evidence surface for `sections[].text`; omitted by
- *   stages whose own block names it. First parameter because existing callers pass it positionally.
- * @param mode - Which stage receives the contract; selects the depth line. Defaults to
- *   `'synthesis'`.
+ * @param mode - Which stage receives the contract and its depth instruction.
  * @param capturedSql - Whether `detail_slots` carries a captured SQL block; without one the
  *   synthesis depth line omits the clause that cites a block by its id.
  */
 function buildPresentationDetailContract(
-  evidence?: string,
-  mode: PresentationStage = 'synthesis',
+  definitions: OutputDefinitions,
+  mode: PresentationStage,
   capturedSql = true,
 ): string {
-  const headingRule =
-    '- Inside a section body use bold labels, never `#` headings; the engine owns the title, the section headings and the object headers.';
+  const headingRule = `- ${definitions.presentation_section_headings}`;
   const depthRules = mode === 'completed'
     ? [
-      '- Depth is the follow-up ask, not an archive lift. Keep exact node IDs, parameter names, and formulas intact in text you do author.',
+      `- ${definitions.completed_report_depth}`,
       headingRule,
     ]
     : [
-      `- \`sections[].text\` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees.${capturedSql ? ' Where a captured SQL block supports an item in this report, keep it at the item\'s end by its id.' : ''}`,
-      '- Preserve captured evidence-supported warnings; do not create new ⚠️ callouts from defaults, normal behavior, unresolved gaps or SQL comments during synthesis.',
-      '- Resolve node-local gaps against the completed archive: a fact established by another analyzed node is no longer an unresolved gap in the final report.',
+      `- ${definitions.synthesis_report_depth}${capturedSql ? ' ' + definitions.synthesis_report_sql_reference : ''}`,
+      `- ${definitions.synthesis_preserve_warnings}`,
+      `- ${definitions.synthesis_resolve_gaps}`,
       headingRule,
     ];
   return [
     '## Presentation contract',
-    ...(evidence ? [`- ${evidence}`] : []),
     '- Every node of the result is linked in a section and has a note.',
     ...depthRules,
   ].join('\n');
@@ -273,7 +263,7 @@ function buildSynthesisPrompt(
     '',
     evidence,
     '',
-    '- `sections[]`: the answer, grouped by what best answers the question (`suggested_sections` is a starting point) — regroup freely. Link the nodes each section documents, raw source and target tables included.',
+    `- ${definitions.synthesis_section_grouping}`,
     '- `highlight_groups[]`, `notes[]`, `summary`, `title`, `intro`, `closing`: follow their named output-template instructions.',
     '- Every node with a `detail_slots[]` entry appears in a section (`sections[].node_ids`); a highlight group or a note does not cover it.',
     ...(isCt
@@ -285,16 +275,16 @@ function buildSynthesisPrompt(
       ]
       : []),
     '- Id fields take only ids from `result.scope.node_ids`; name any other object in section text.',
-    '- When business and technical were both captured, state each fact once, under the angle whose question it answers.',
+    `- ${definitions.synthesis_keep_distinct_angles}`,
     // definitions.calculation_grounding (shared)
     `- ${definitions.calculation_grounding}`,
-    '- Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.',
+    `- ${definitions.synthesis_markdown}`,
     ...(capturedSql
       ? ['- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.']
       : []),
-    '- A hop\'s text and `outside scope` in the flow facts show where objects lie outside the filter context. One that may be important for the question gets a `notes[]` entry on the node it hangs off: it was not traced further because it is outside the filter context.',
+    `- ${definitions.synthesis_outside_scope_notes}`,
     '',
-    buildPresentationDetailContract(undefined, 'synthesis', capturedSql),
+    buildPresentationDetailContract(definitions, 'synthesis', capturedSql),
   ].join('\n');
 }
 
@@ -313,7 +303,7 @@ function buildSynthesisPrompt(
  * archive in the window, the completed depth does not lift captured warnings, formulas or
  * predicates.
  */
-function buildFollowUpPrompt(analysisMode: 'bb' | 'ct'): string {
+function buildFollowUpPrompt(analysisMode: 'bb' | 'ct', definitions: OutputDefinitions): string {
   return [
     '# Follow-Up Protocol',
     'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels and recalls what the run found per object. Quote a node fact from those findings; re-derive it with `lineage_get_object_detail` only when they do not state it, mark it stale or the user disputes it. You can walk the loaded graph or refine the visualization without starting over.',
@@ -330,9 +320,9 @@ function buildFollowUpPrompt(analysisMode: 'bb' | 'ct'): string {
     '',
     '## Chat response format',
     '',
-    CHAT_MARKDOWN_FORMAT,
+    definitions.completed_chat_format,
     '',
-    buildPresentationDetailContract(undefined, 'completed'),
+    buildPresentationDetailContract(definitions, 'completed'),
   ].join('\n');
 }
 
@@ -418,10 +408,11 @@ interface DiscoveryPillContext {
 export function expandShowGraphPreviewPrompt(prompt: string, ctx: DiscoveryPillContext): string {
   if (prompt !== SHOW_GRAPH_PREVIEW_TRIGGER) return prompt;
   if (!ctx.lastDiscoveryOrigin || !ctx.lastDiscoveryQuestion) return prompt;
+  const question = escapeDelimitedJson(ctx.lastDiscoveryQuestion);
   return [
     PREVIEW_REQUEST_MARKER,
-    `Show a bounded lineage graph preview for ${ctx.lastDiscoveryOrigin}.`,
-    `Preserve the direction and depth requested in this original question: ${JSON.stringify(ctx.lastDiscoveryQuestion)}.`,
+    `Show a bounded lineage graph preview for ${escapePromptText(ctx.lastDiscoveryOrigin)}.`,
+    `Preserve the direction and depth requested in this original question: ${question}.`,
   ].join(' ');
 }
 
@@ -446,38 +437,27 @@ export function buildRunTracePrompt(question: string, answer: string): string {
 }
 
 /**
- * System prompt for the discovery-summary composition round. The memo it produces rides every later
- * hop's stable prefix as established fact, so grounding and formatting instructions belong at the
- * system layer like every other stage.
- */
-export const DISCOVERY_SUMMARY_COMPOSE_SYSTEM_PROMPT = [
-  'Compose one internal memo for your later lineage hops.',
-  'Every clause must come from the supplied <original_question> and <discovery_answer>, because later hops treat this memo as established fact.',
-  'Plain prose only: no headings, bullets, or diagrams.',
-].join('\n');
-
-/**
  * One-shot prompt for the proposal-build discovery-summary composition round (once per shown SM
  * proposal).
  *
- * @param contractSummary - One-line digest of the proposed gate parameters.
+ * @param contractSummary - Plain-text digest of the proposed gate parameters.
  */
 export function buildDiscoverySummaryComposePrompt(
   question: string,
   answer: string,
   contractSummary: string,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): string {
   return [
-    'Compose a 2–4 sentence discovery summary for this pending SM exploration proposal; it will ride in every hop\'s stable prefix as `<discovery_summary>`.',
-    'Reply with text only this turn. Output the memo as a single paragraph, 2–4 sentences total.',
+    definitions.discovery_summary_shape,
     '',
     '## Composition contract',
     '',
-    'Include: (1) the user\'s original question, close to verbatim; (2) the headline finding from the discovery answer; (3) any user-stated semantic constraint the structural fields cannot capture.',
+    definitions.discovery_summary_content,
     '',
     '## Pending SM contract (do not re-state)',
     '',
-    contractSummary,
+    escapePromptText(contractSummary),
     '',
     '## Discovery context',
     '',
@@ -596,6 +576,7 @@ type CurrentTaskForPrompt = Pick<InvestigationTask, 'kind' | 'question' | 'trave
  *   or derived outputs still record in `column_flow`.
  * @param lead - Text served first in the block, before the questions it refers to (the self-prune
  *   decision of a hop that offers `lineage_prune_current`, 06).
+ * @param procedure - Whether this hop permits `writes_to` on procedure outputs.
  * @returns The block; a task with a blank question renders no element, and the result is empty when
  *   no element would render.
  */
@@ -605,6 +586,7 @@ export function buildCurrentTaskBlock(
   columnLineageQuestions?: string[],
   narrowOutCol = false,
   lead = '',
+  procedure = false,
 ): string {
   if (currentTasks.length === 0) return '';
   const lines = ['<current_task>', ...(lead ? lead.split('\n').map(line => `  ${line}`) : [])];
@@ -615,9 +597,12 @@ export function buildCurrentTaskBlock(
     lines.push(`  <${tag}>${escapePromptText(question)}</${tag}>`);
   }
   if (columnTraceColumns && columnTraceColumns.length > 0) {
+    const incoming = procedure
+      ? 'For procedure writes, set `writes_to` to the in-scope destination. Never include that same node and column in `upstream_columns`, even as a filter or join key.'
+      : 'These are the incoming column tasks.';
     const instruction = narrowOutCol
-      ? 'These are the incoming column tasks. Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated column analysis in the section fields.'
-      : 'These are the incoming column tasks. Record their in-scope contributors and resolved outputs in `column_flow`, including downstream renames proved by the SQL; keep out-of-scope sources and unrelated column analysis in the section fields.';
+      ? incoming + ' Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated column analysis in the section fields.'
+      : 'Trace each incoming column through the SQL to every eligible output it feeds, including downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep out-of-scope sources and unrelated analysis in the section fields.';
     lines.push(
       `  <column_trace>`,
       `    Active columns: [${columnTraceColumns.map(escapePromptText).join(', ')}]`,

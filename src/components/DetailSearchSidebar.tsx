@@ -5,6 +5,7 @@ import {
   compileSearchRegex, mergeBodyAndColumnHits, scanBodyMatches, searchColumns,
   type BodyScanShape, type SearchableNode,
 } from '../utils/modelSearch';
+import { useWebviewDiagnostics } from '../hooks/useWebviewDiagnostics';
 import { errorMessage } from '../utils/errorMessage';
 import { escapeRegexLiteral } from '../utils/sql';
 import { partitionByVisibility } from '../utils/partitionByVisibility';
@@ -197,6 +198,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
   collapsedSchemaNodeIds,
   searchSqlBodies,
 }: DetailSearchSidebarProps) {
+  const { webLog } = useWebviewDiagnostics();
   const [input, setInput] = useState('');
   const deferredInput = useDeferredValue(input);
   const term = (searchSqlBodies ? input : deferredInput).trim();
@@ -220,10 +222,13 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
         const matches = await pendingRequest.search(pendingRequest.query, signal);
         if (signal.aborted) return;
         const nodesById = new Map(pendingRequest.nodes.map(node => [node.id, node]));
+        const dropped: string[] = [];
         const hits = matches.flatMap(({ nodeId, snippet }) => {
           const node = nodesById.get(nodeId);
+          if (!node) dropped.push(nodeId);
           return node ? [{ node, snippet }] : [];
         });
+        if (dropped.length > 0) webLog('Detail', 'debug', `Search dropped ${dropped.length} hit(s) not in the model: ${dropped.join(', ')}`);
         setHostResult({ request: pendingRequest, status: 'ready', hits });
       } catch (error) {
         if (!signal.aborted) {
@@ -234,7 +239,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
 
     void run(request);
     return () => controller.abort();
-  }, [request]);
+  }, [request, webLog]);
 
   const columnResults = useMemo(() => searchColumns(allNodes, term), [allNodes, term]);
   const results = useMemo<SearchResult[]>(() => {

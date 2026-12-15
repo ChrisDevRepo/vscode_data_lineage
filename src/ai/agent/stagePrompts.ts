@@ -66,6 +66,7 @@ function resolveStage(
     isCtMode,
     render,
     sess.outputSections,
+    sess.outputDefinitions,
   );
 }
 
@@ -110,7 +111,7 @@ export interface StageSystemInstruction {
 export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
   const stage = resolveDiscoveryPrompt(sess.outputTemplates);
   return {
-    system: assemblePhaseSystem('discover', ctx, [stage.prompt]),
+    system: assemblePhaseSystem('discover', { ...ctx, definitions: sess.outputDefinitions }, [stage.prompt]),
     templateKeys: stage.shippedKeys,
     memorySections: [],
     classificationGatedKeys: classificationGatedKeys(stage),
@@ -127,8 +128,9 @@ export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptConte
  * same-mode hops; a mode change is a real contract change and earns its miss.
  */
 export function buildActiveInstruction(sess: AiSession, ctx: StagePromptContext, hopMode: 'bb' | 'ct'): StageSystemInstruction {
-  const engine = sess.stateMachine as NavigationEngine;
   const classification = sess.requireLockedClassification();
+  const engine = sess.stateMachine;
+  if (!engine) throw new Error('Active instruction requires an exploration engine.');
   const isCtMode = hopMode === 'ct';
   const smProtocol = buildSmProtocol({
     targetColumns: isCtMode ? engine.columnAspect?.target_columns : undefined,
@@ -205,14 +207,16 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
       }
     }
   }
+  const hopColumns = isCtMode ? engine.hopSubmitColumns : undefined;
   const currentTask = buildCurrentTaskBlock(
     questions,
     isCtMode ? engine.columnAspect?.active_columns : undefined,
     engine.pendingLineageQuestions,
-    Boolean(engine.hopSubmitColumns?.outCols),
+    Boolean(hopColumns?.outCols),
     canPrune
       ? 'First decide whether this object\'s SQL is part of the lineage the question asks for (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.'
       : '',
+    hopColumns?.writesTo,
   );
   const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
@@ -225,7 +229,7 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
       isCtMode ? 'ct' : 'bb',
       classification,
       freshSubmission,
-      isCtMode ? engine.hopSubmitColumns : undefined,
+      hopColumns,
       engine.heldFailed ?? null,
       sess.outputDefinitions,
     );
@@ -266,7 +270,7 @@ export function buildSynthesisInstruction(
   ctx: StagePromptContext,
   result?: ReturnType<NavigationEngine['getResult']>,
 ): StageSystemInstruction {
-  const engine = sess.stateMachine as NavigationEngine | null;
+  const engine = sess.stateMachine;
   const stage = resolveStage(sess, 'synthesis', sess.requireLockedClassification());
   const stableContext = buildStableContextBlocks(sess, engine);
   const analysisMode: 'bb' | 'ct' = engine?.currentAnalysisMode ?? 'bb';

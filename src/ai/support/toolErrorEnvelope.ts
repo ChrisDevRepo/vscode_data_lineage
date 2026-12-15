@@ -2202,7 +2202,7 @@ function fieldsToCorrect(issuePaths: readonly string[], schema: () => z.ZodType 
  * the list itself replaces every entry. The clause of a call with no failed list is `undefined`.
  * @internal
  */
-export const WHOLE_LIST_RESEND = {
+const WHOLE_LIST_RESEND = {
   entry: 'a failed list is sent whole, the unflagged entries as first sent',
   list: 'a failed list is sent whole, every entry corrected',
 } as const;

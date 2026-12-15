@@ -24,23 +24,28 @@ export const NAME_TOKEN = new RegExp(
   'gu',
 );
 
-interface CtMentionCatalog {
+interface MentionCatalog {
   readonly nodes: ReadonlyArray<{ id: string; name: string; type: string }>;
   readonly identifierCaseSensitive?: boolean;
 }
 
+/** Only tables and views are eligible column-trace mentions. */
+export function mentionedCtObjects(prompt: string, model: MentionCatalog): ReadonlySet<string> {
+  return mentionedObjects(prompt, model, 'ct');
+}
+
 /**
  * Finds all possible catalog identities named in the current text. Qualified spellings use the
- * loaded catalog, while bare names retain every matching table or view. An empty inventory rules
- * out a named start. A mention by itself grants no start or exclusion role.
+ * loaded catalog, while bare names retain every matching object. A mention by itself grants
+ * no start or exclusion role.
  */
-export function mentionedCtObjects(prompt: string, model: CtMentionCatalog): ReadonlySet<string> {
+export function mentionedObjects(prompt: string, model: MentionCatalog, mode: 'ct' | 'discovery'): ReadonlySet<string> {
   const caseSensitive = model.identifierCaseSensitive;
   const key = (name: string) => schemaKey(name, caseSensitive);
   const byName = new Map<string, string[]>();
   const byQualifiedName = new Map<string, string>();
   for (const node of model.nodes) {
-    if (node.type !== 'table' && node.type !== 'view') continue;
+    if (mode === 'ct' && node.type !== 'table' && node.type !== 'view') continue;
     const name = key(node.name);
     const ids = byName.get(name);
     if (ids) ids.push(node.id);

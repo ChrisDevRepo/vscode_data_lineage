@@ -144,8 +144,6 @@ shared_capture:
     keeps the first line of its statement, omitted lines become `-- ...`, never
     a whole statement or column list, and the deciding lines end in a short
     `-- ` recap comment.
-    Distinguish input rows from surviving rows at each cardinality-changing step.
-
     Where it eases scanning, use bullets for parallel facts, `name` — effect for switches and parameters, tables for shared attributes; Steps is a numbered list, and identifiers and literals go in backticks.
   example: ""
 
@@ -157,7 +155,7 @@ business_capture:
   instruction: |
     What the node does to the meaning of the data.
     1. Purpose: the domain role and the decision it serves.
-    2. Rules and branches: each declared value of a mode, status or strategy switch and what it changes; a commented-out branch is declared, not active. Explain calculations within the rule they implement, with their formula, business meaning, terms and consequences; add SQL only under the SQL snippet rule.
+    2. Rules and branches: each declared value of a mode, status or strategy switch and what it changes; a commented-out branch is declared, not active.
     3. Grain: for conditional eligibility, evaluate the complete predicate with the declared defaults and with each override separately, and qualify survival claims by that condition. A warning-only check does not override a later row-eligibility filter.
     4. Calculation logic: what happens to the data the question asks about as it moves through the supplied SQL, from one CTE, temp table or statement to the next.
     5. Steps: explain the logical data transformations and status transitions in order. This business section stands alone even when a technical section is also requested.
@@ -182,7 +180,7 @@ technical_capture:
   instruction: |
     The mechanics, and which rows survive them.
     1. Purpose: the execution role.
-    2. Rules and branches: each switch value and the statement it runs. Explain calculations within the rule they implement, with their formula, branch behavior and consequences; add SQL only under the SQL snippet rule.
+    2. Rules and branches: each switch value and the statement it runs.
     3. Join shape and grain: JOIN and WHERE predicates and join hints.
     4. Steps: the SQL statements and logical data changes, in order. This technical section stands alone even when a business section is also requested.
     5. Loading: `reload`, `append`, `upsert`, `historization`, `purge` or `orchestration`; none for a view or function.
@@ -199,7 +197,7 @@ technical_capture:
 structural_callouts:
   stages: [active]
   instruction: |
-    A ⚠️ is optional: use it only when the supplied SQL proves specific row or value loss, duplication or overwrite, or supplied schema or business evidence proves a violated requirement. Quote the deciding expression and any evidence of the requirement. For a no-transaction failure window, require at least two ordered writes to persistent data: the first changes persistent state and a later persistent write is needed to complete the same operation. Temporary objects, variables, reads, calculations, and steps before a single persistent write do not create that failure window. State filters, literals, defaults, join hints, grouping and row grain as SQL facts unless supplied evidence proves an adverse effect. Do not create a callout merely because evidence for a requested dimension is unavailable; state its absence once in factual prose.
+    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. State missing evidence once in prose.
   example: >
     ⚠️ Rows silently dropped — `WHERE o.BranchId = b.BranchId` on nullable
     `BranchId` in `vwLoans`: a loan with no branch never reaches `FactCircA`.
@@ -213,7 +211,7 @@ structural_callouts:
 column_trace_capture:
   stages: [active]
   instruction: |
-    Resolve this hop's Active columns from the SQL and record their in-scope relations in `column_flow`.
+    Map Active columns and their in-scope SQL sources in column_flow. Explain each effect on these columns once, briefly. Reserve Gaps for missing evidence that changes the answer at this hop.
 
 # Per-angle section assembly (business / technical / both) is governed by
 # buildSynthesisPrompt() in src/ai/prompting/prompts.ts. No separate per-angle templates
@@ -260,7 +258,7 @@ loading_pattern:
     semantics; there is no incremental-load fallback.
 
 # ── definitions ────────────────────────────────────────────────────────────────
-# Meanings and which details belong. Each key is marked shared, bb, or ct.
+# Wording used in prompts and tool schemas. Each key is marked shared, bb, or ct.
 definitions:
   evidence_grounding:
     scope: shared
@@ -273,7 +271,7 @@ definitions:
     text: "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead."
   column_transform_classes:
     scope: ct
-    text: "Classify this source column’s own role for out_col, end to end; send [] when SQL does not determine it. pass_through: out_col takes this column’s value unchanged. compute: input of the expression that yields out_col, including a CASE condition operand. aggregate: argument of the aggregate that yields out_col. combine: join, grouping, partition or ordering key. filter: predicate selecting contributing rows. Grouping, partition and ordering keys are not aggregate value inputs; display-only sorting contributes no role. A column that is no input of the expression or aggregate that yields out_col takes only combine or filter, even when an expression or aggregate changes it first."
+    text: "Classify end to end for out_col ([] if SQL unclear). Direct: pass_through unchanged value, compute expression operand including CASE conditions, aggregate value argument. Columns used only to shape rows stay indirect even after computation or aggregation. Use combine for join, grouping, partition or ordering keys and filter for predicates selecting contributing rows. Ignore display-only sorting."
     sides:
       pass_through: DIRECT
       compute: DIRECT
@@ -282,4 +280,88 @@ definitions:
       filter: INDIRECT
   upstream_column_kinds:
     scope: ct
-    text: "List each source column that determines out_col, of two kinds. Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, caller-bound value inputs). Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. Exclude unused expressions. The entry’s own writes_to column is never a source, even when a predicate compares incoming rows with its existing values; state that comparison in the section fields. Every other join or filter column stays listed. Resolve parameters and computed aliases to their source columns. [] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope."
+    text: "List every in-scope source of out_col. Include all value inputs and row conditions. Resolve parameters, computed aliases and caller bindings. Exclude unused expressions and this entry’s writes_to column even in comparisons (describe in section fields). Keep every other join/filter column. [] only without in-scope sources."
+  general_system_role:
+    scope: shared
+    text: You are the data-lineage assistant. Users see SQL object dependencies as a graph.
+  general_lineage_format:
+    scope: shared
+    text: Describe lineage in tables, lists and prose.
+  general_data_request_decline:
+    scope: shared
+    text: a request for query results, row values, or running a statement gets a short decline, never an exploration.
+  discovery_unrelated_question:
+    scope: shared
+    text: If the question does not refer to a database object, directly or through the conversation, briefly decline and offer to help with lineage.
+  completed_chat_format:
+    scope: shared
+    text: >-
+      User-facing chat text: Markdown only, no arbitrary HTML.
+      Use short headings and bullets when they improve scanning; avoid wall-of-text paragraphs.
+      SQL always goes in fenced ```sql blocks.
+      Use tables only for comparisons, risks, or compact column summaries where row/column layout adds clarity.
+  presentation_section_headings:
+    scope: shared
+    text: 'Inside a section body use bold labels, never `#` headings; the engine owns the title, the section headings and the object headers.'
+  completed_report_depth:
+    scope: shared
+    text: Depth is the follow-up ask, not an archive lift. Keep exact node IDs, parameter names, and formulas intact in text you do author.
+  synthesis_report_depth:
+    scope: shared
+    text: '`sections[].text` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees.'
+  synthesis_report_sql_reference:
+    scope: shared
+    text: Where a captured SQL block supports an item in this report, keep it at the item's end by its id.
+  synthesis_preserve_warnings:
+    scope: shared
+    text: Preserve captured evidence-supported warnings; do not create new ⚠️ callouts from defaults, normal behavior, unresolved gaps or SQL comments during synthesis.
+  synthesis_resolve_gaps:
+    scope: shared
+    text: 'Resolve node-local gaps against the completed archive: a fact established by another analyzed node is no longer an unresolved gap in the final report.'
+  synthesis_section_grouping:
+    scope: shared
+    text: '`sections[]`: the answer, grouped by what best answers the question (`suggested_sections` is a starting point) — regroup freely. Link the nodes each section documents, raw source and target tables included.'
+  synthesis_keep_distinct_angles:
+    scope: shared
+    text: When business and technical were both captured, state each fact once, under the angle whose question it answers.
+  synthesis_markdown:
+    scope: shared
+    text: 'Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.'
+  synthesis_outside_scope_notes:
+    scope: shared
+    text: 'A hop''s text and `outside scope` in the flow facts show where objects lie outside the filter context. One that may be important for the question gets a `notes[]` entry on the node it hangs off: it was not traced further because it is outside the filter context.'
+  discovery_summary_system:
+    scope: shared
+    text: |-
+      Compose one internal memo for your later lineage hops.
+      Every clause must come from the supplied <original_question> and <discovery_answer>, because later hops treat this memo as established fact.
+      Plain prose only: no headings, bullets, or diagrams.
+  discovery_summary_shape:
+    scope: shared
+    text: |-
+      Compose a 2–4 sentence discovery summary for this pending SM exploration proposal; it will ride in every hop's stable prefix as `<discovery_summary>`.
+      Reply with text only this turn. Output the memo as a single paragraph, 2–4 sentences total.
+  discovery_summary_content:
+    scope: shared
+    text: 'Include: (1) the user''s original question, close to verbatim; (2) the headline finding from the discovery answer; (3) any user-stated semantic constraint the structural fields cannot capture.'
+  passthrough_capture:
+    scope: shared
+    text: contributes to it, capture the rules, calculations, and thresholds it uses to produce these values, not only which columns feed the downstream node.
+  passthrough_ct_grounding:
+    scope: ct
+    text: Ground that in the traced column.
+  synthesis_evidence_order:
+    scope: shared
+    text: 'Length follows the captured evidence, not the question: every kept node keeps its rules, predicates and formulas. Sections run in graph order — terminal sources, then each transform, then the origin and what reads it.'
+  synthesis_ct_non_value_nodes:
+    scope: ct
+    text: 'A chain node that does not carry, persist or terminate the traced column gets one line on what it does to the rows: join, filter, predicate or set operation.'
+  synthesis_kept_node_facts:
+    scope: shared
+    text: 'Kept nodes without a detail slot (engine flow facts). Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer''s or reader''s captured SQL — and give it a `sections[].node_ids` entry and a `notes[].node_id` entry:'
+  capture_recipe:
+    scope: shared
+    text: |-
+      Cover applicable items in their section strings using Markdown without headings. For each ⚠️ quote the deciding `bb_ddl` expression in a short ```sql fence. Other SQL follows the snippet rule. Skip absent items. Mark material unknowns `not established from the available SQL`.
+
+      Explain each supported calculation and dependent intermediate once within its natural rule or transformation step, including inputs, affected rows, meaning and consequences. Preserve every term and branch. In every angle, use a LaTeX `$$ … $$` block on its own lines or a LaTeX `$ … $` formula in a table with its meaning. Short formulas may sit inline. Renames need no equation. In JSON, double every backslash (e.g. \\frac, \\lvert) and indent with spaces. Distinguish input, intermediate and final row grain. Later filters or deletes can empty a partition.

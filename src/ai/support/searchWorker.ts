@@ -14,5 +14,5 @@ export function startSearchWorker(
   worker.once('message', events.result);
   worker.once('error', error => events.failed(error.message));
   worker.once('exit', code => events.failed(`Search worker exited before producing a result (code ${code}).`));
-  return () => { void worker.terminate().catch(() => {}); };
+  return () => { void worker.terminate(); };
 }

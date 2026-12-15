@@ -14,8 +14,9 @@ import { contributes } from '../package.json';
  * (`{ instruction?: string, ...extra }`); `catchall` rejects any other scalar.
  *
  * `schemaVersion` is coerced to a number (`"1"` → `1`), since hand-authored YAML may quote it and
- * the `extension.ts` gate compares it with strict `!==`; a `number | string` union would always
- * fail that and silently disable the overlay. A capture recipe's optional `sections` is read by
+ * the `schemaVersion` gate in `resolveAiOutputTemplates` (`ai/prompting/outputTemplates.ts`)
+ * compares it with strict `!==`; a `number | string` union would always fail that and silently
+ * disable the overlay. A capture recipe's optional `sections` is read by
  * {@link readAiOutputSections}, which validates per key so a malformed list costs only that list.
  */
 const OutputDefinitionSchema = z.object({
@@ -145,7 +146,9 @@ const groups = contributes.configuration.map(({ id, title, properties }) => ({
 }));
 // Only hosts with segmented turns offer this control. Local turns have no time limit.
 const continuationInterval = 'ai.automaticContinuationInterval';
-groups.find(group => group.settings.some(setting => setting.key === 'ai.enabled'))!.settings.push({
+const continuationGroup = groups.find(group => group.settings.some(setting => setting.key === 'ai.enabled'));
+if (!continuationGroup) throw new Error(`The manifest declares no group with dataLineageViz.ai.enabled to hold ${continuationInterval}.`);
+continuationGroup.settings.push({
   key: continuationInterval, section: 'Analysis', advanced: true,
   label: 'Automatic continuation interval', type: 'integer', minimum: 0, default: 0,
   markdownDescription: 'Seconds before continuing the same analysis at the next safe boundary. Set to 0 for no limit.',

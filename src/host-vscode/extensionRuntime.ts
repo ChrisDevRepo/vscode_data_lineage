@@ -22,15 +22,18 @@ import { MANAGE_VSCODE_COMMAND, vscodeLmLane } from './vscodeLmLane';
 import { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { fileTraceSink } from '../ai/observability/fileTraceSink';
 import { migrateFromWorkspaceState } from './migration';
+import { vscodeSettingName } from './settingName';
 import { loadRules } from '../engine/sqlBodyParser';
 import { buildExtensionConfig, normalizeSetting, parseParseRulesYaml, readTurnSettings } from '../configCore';
 import { EMPTY_TEMPLATE_SET, resolveAiOutputTemplates } from '../ai/prompting/outputTemplates';
 import { resolveWorkspacePath, persistAbsolutePath } from './paths';
 import { ModelPickStore } from '../bridge/modelPickStore';
-import { PROJECT_STORE_KEY } from '../bridge/handlers/projects';
 import type { HandlerPorts } from '../bridge/host';
 
 declare const __BUILD_TIMESTAMP__: string;
+
+/** Key of the project store in the extension's global state. */
+const PROJECT_STORE_KEY = 'dataLineageViz.projectStore';
 
 /** globalState key of the model and thinking-level picks the user made in the chat panel. */
 const LAST_MODEL_KEY = 'dataLineageViz.ai.lastModel';
@@ -92,7 +95,11 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       load: () => migrateProjectStore(context.globalState.get(PROJECT_STORE_KEY), reportDroppedProjects),
       save: async (store) => { await context.globalState.update(PROJECT_STORE_KEY, store); },
     },
-    migrate: async () => { await migrateFromWorkspaceState(context, PROJECT_STORE_KEY, outputChannel, reportDroppedProjects); },
+    migrate: async () => {
+      if (context.globalState.get(PROJECT_STORE_KEY) !== undefined) return;
+      projectLogger.info('No project store found, triggering migration');
+      await migrateFromWorkspaceState(context, PROJECT_STORE_KEY, outputChannel, reportDroppedProjects);
+    },
   };
   const traceWriter = new AiTraceWriter(fileTraceSink, (error, firstFailure) => {
     const message = `[AI] trace writer failed: ${error instanceof Error ? error.name : 'Error'}`;
@@ -178,7 +185,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         },
         picks: new ModelPickStore(context.globalState, LAST_MODEL_KEY, (error) => aiLogger.error('Chat last model pick', error)),
         turnSettings: () => readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz')),
-        settingName: (key) => `dataLineageViz.${key}`,
+        settingName: vscodeSettingName,
         runModelCommand: (command) => vscode.commands.executeCommand(MODEL_COMMAND_IDS[command]!),
         logger: aiLogger,
         notifier: vscodeNotifier,

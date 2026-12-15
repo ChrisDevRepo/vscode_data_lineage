@@ -15,19 +15,6 @@ const SEARCH_EXECUTION_DEADLINE_MS = 1000;
 /** Startup watchdog: a worker that never reports `online` is terminated instead of hanging. */
 const SEARCH_WORKER_STARTUP_TIMEOUT_MS = 5000;
 
-function completeReply(reply: RegexSearchReply): boolean {
-  if (reply?.ok === false) return typeof reply.error === 'string';
-  if (reply?.ok !== true || !Array.isArray(reply.scan?.matches) || !Array.isArray(reply.scan.oversized)) return false;
-  const { matches, total, objects } = reply.scan;
-  if (matches.length !== total) return false;
-  const ids = new Set<string>();
-  for (const match of matches) {
-    if (!match?.node?.id) return false;
-    ids.add(match.node.id);
-  }
-  return ids.size === objects;
-}
-
 /**
  * Execute a native-regexp search in isolation. Startup and execution have separate deadlines.
  * Cancellation, timeout and worker failure terminate the job without partial results.
@@ -62,10 +49,7 @@ export function executeIsolatedRegexSearch(job: RegexSearchJob, signal?: AbortSi
           timer = setTimeout(() => finish(new RegexSearchExecutionError('deadline',
             'Regular expression search exceeded its execution deadline.')), SEARCH_EXECUTION_DEADLINE_MS);
         },
-        result(reply) {
-          if (completeReply(reply)) finish(undefined, reply);
-          else failed('Incomplete search worker result.');
-        },
+        result: reply => finish(undefined, reply),
         failed,
       });
     } catch (error) {

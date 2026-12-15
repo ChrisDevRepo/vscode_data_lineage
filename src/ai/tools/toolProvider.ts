@@ -6,7 +6,6 @@
  * serialization.
  */
 import type Graph from 'graphology';
-import { NavigationEngine } from '../sm/smBase';
 import { type AiSession } from '../session/session';
 import { Logger, trunc, sanitizeForLog, LOG_TRUNC_JSON, LOG_TRUNC_REJECTION, type LogChannel } from '../../utils/log';
 import {
@@ -209,7 +208,7 @@ class ToolHandler implements ToolServices {
     const model = this.requireModel();
     const getDdl = (id: string) => sess.columnStore.getDdl(id);
     const liveRun = sess.phase.kind === 'completed'
-      ? buildLiveRun(sess.presentationArtifact, sess.retainableReportSections())
+      ? buildLiveRun(sess.presentationArtifact)
       : undefined;
     const previewIds = sess.resultGraph?.nodeIds;
     const { target, ids } = parsed.data;
@@ -357,7 +356,7 @@ class ToolHandler implements ToolServices {
    */
   public getNeighborColumns(input: unknown) {
     const sess = this.getSession();
-    const engine = sess.stateMachine as NavigationEngine | null;
+    const engine = sess.stateMachine;
     if (!engine) {
       return this.logAndReturn('lineage_get_neighbor_columns', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
     }

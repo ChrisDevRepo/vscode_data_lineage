@@ -17,7 +17,7 @@ npm run gate         # every deterministic check; run before reporting a change 
 npm run package      # create the VSIX
 ```
 
-The gate includes `npm run lint` (errors only).
+The gate runs typecheck, `npm run lint`, knip and `typecheck:harness` before the tests.
 
 ## Map
 

@@ -1,5 +1,4 @@
 import * as path from 'path';
-import * as os from 'os';
 import { type AiSession } from '../../ai/session/session';
 import {
   Logger, trunc, sanitizeForLog, safeStringifyForLog, LOG_TRUNC_JSON,
@@ -61,6 +60,8 @@ export interface DebugDumpEnv {
   readonly buildStamp: string;
   readonly hostName: string;
   readonly hostVersion: string;
+  /** The operating system the host runs on, e.g. `Linux 6.1 (x64)`. */
+  readonly platform: string;
   /** How to open the full state machine dump, if the host offers one. */
   readonly stateMachineDumpHint?: string;
   /** The settings the host includes; a throw is reported inside the dump. */
@@ -87,7 +88,7 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
   add(`  Version:      ${env.version}`);
   add(`  Build Stamp:  ${env.buildStamp}`);
   add(`  ${`${env.hostName}:`.padEnd(14)}${env.hostVersion}`);
-  add(`  OS:           ${os.type()} ${os.release()} (${os.arch()})`);
+  add(`  OS:           ${env.platform}`);
   add('');
 
   add('DATA SOURCE');
@@ -193,6 +194,26 @@ type SettingsMessage =
   | 'ai-report' | 'log' | 'error' | 'show-warning' | 'view-render-result'
   | Extract<UiToHostMsg['type'], `chat.${string}`>;
 
+/** The validated `filter-changed` ui-state buffer. */
+export type FilterChangedState = Extract<UiToHostMsg, { type: 'filter-changed' }>['uiState'];
+
+/**
+ * Lifts a `filter-changed` buffer onto the session: the buffer itself, the typed filter, graph mode
+ * and render-limit fields, and the sync time.
+ *
+ * @returns Whether the node count or the render-limit flag differs from the previous buffer.
+ */
+export function applyFilterChanged(sess: AiSession, uiState: FilterChangedState): boolean {
+  const prevCount = (sess.uiState as { filteredCount?: number } | null)?.filteredCount;
+  const prevHit = sess.renderLimitHit;
+  sess.uiState = uiState;
+  sess.filter = uiState.filter;
+  sess.graphMode = uiState.graphMode;
+  sess.renderLimitHit = uiState.renderLimitHit;
+  getUiDiagnostics(sess).lastUiSyncAt = Date.now();
+  return prevCount !== uiState.filteredCount || prevHit !== uiState.renderLimitHit;
+}
+
 /** The handlers of the webview's own reports and requests: state, logs, errors, files and chat. */
 export function createSettingsHandlers(
   state: HandlerState,
@@ -212,16 +233,8 @@ export function createSettingsHandlers(
 
   return {
     'filter-changed': (msg) => {
-      const sess = getSession();
       const { uiState } = msg;
-      const prevCount = (sess.uiState as { filteredCount?: number } | null)?.filteredCount;
-      const prevHit = sess.renderLimitHit;
-      sess.uiState = uiState;
-      sess.filter = uiState.filter;
-      sess.graphMode = uiState.graphMode;
-      sess.renderLimitHit = uiState.renderLimitHit;
-      getUiDiagnostics(sess).lastUiSyncAt = Date.now();
-      if (prevCount !== uiState.filteredCount || prevHit !== uiState.renderLimitHit) {
+      if (applyFilterChanged(getSession(), uiState)) {
         filterLogger.debug(`State sync — ${uiState.filteredCount} nodes, renderLimitHit=${uiState.renderLimitHit}`);
       }
     },

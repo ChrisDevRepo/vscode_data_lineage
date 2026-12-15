@@ -8,15 +8,14 @@ import { webviewHtml } from './webviewHtml';
 import { createBridgeHost, postToWebview, toResultPanel } from './bridgeHost';
 import { createMessageHandlers, type ReportDocumentRef } from './handlers';
 import { createReloadGuard } from './reloadGuard';
-import { dispatch } from '../bridge/dispatch';
+import { dispatch, routeUiMessage } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
 import type { HandlerPorts } from '../bridge/host';
 import {
   UiToHostMsgSchema,
-  type UiToHostMsg,
 } from '../engine/shared/bridgeContract';
 
-let activePreview: ReturnType<typeof toResultPanel>;
+let activePreview: ReturnType<typeof toResultPanel> | undefined;
 let activePanel: vscode.WebviewPanel | undefined;
 let activeTriggerDemo: (() => Promise<void>) | undefined;
 /**
@@ -91,7 +90,7 @@ export function openPanel(
   );
 
   activePanel = panel;
-  const preview = toResultPanel(panel)!;
+  const preview = toResultPanel(panel);
   activePreview = preview;
   panel.webview.html = getWebviewHtml(panel.webview, context.extensionUri, loadDemo, chat !== undefined);
 
@@ -143,10 +142,7 @@ export function openPanel(
     'webview',
     rawMsg,
     bridgeLogger,
-    (msg) => {
-      if (msg.type === 'view-render-result' && msg.previewId && !preview.receive(msg)) return;
-      return (handlers[msg.type] as (m: UiToHostMsg) => Promise<void> | void)(msg);
-    },
+    (msg) => routeUiMessage(handlers, preview, msg),
     (err, msg) => notifyErrorOnce(
       bridgeLogger,
       `Handler '${msg.type}' threw unexpectedly`,

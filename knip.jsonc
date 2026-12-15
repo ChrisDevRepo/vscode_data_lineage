@@ -25,9 +25,6 @@
     // run-headless.mjs compiles tests/harness with tsc and requires the compiled cli/shim.
     "tests/harness/cli.ts",
     "tests/harness/vscodeHostShim.ts",
-    // Imported by external consumers (@ext alias / createRequire), which knip cannot trace.
-    "tests/harness/scriptedModelPort.ts",
-    "src/ai/runtime/turnCheckpoint.ts",
   ],
   "project": [
     "src/**/*.{ts,tsx,css}",

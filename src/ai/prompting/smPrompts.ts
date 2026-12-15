@@ -4,6 +4,7 @@
  */
 
 import { buildColumnAspectPrompt } from '../prompting/prompts';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from './outputDefinitions';
 import { escapePromptText } from '../support/text';
 import { assignEvidenceIds, requiredCtChainNodeIds, requiredDetailSlotIds } from '../tools/presentResult';
 import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
@@ -21,10 +22,17 @@ import { isIndirectEdge, isIndirectOnly } from '../../engine/shared/bridgeContra
  * @param questioned - False when the forwarded question has no text; the suffix is then the whole
  *   sub-question, names the original question and has no leading newline.
  */
-export function buildPassthroughReAnchor(passthroughId: string, focusId: string, tracedColumn: boolean, questioned = true): string {
+export function buildPassthroughReAnchor(
+  passthroughId: string,
+  focusId: string,
+  tracedColumn: boolean,
+  questioned = true,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
+): string {
   const anchor = questioned ? `re-anchor this question to ${focusId}` : `continue the original question at ${focusId}`;
-  const reAnchor = `${questioned ? '\n' : ''}(Forwarded through ${passthroughId}; ${anchor}. If ${focusId} contributes to it, capture the rules, calculations, and thresholds it uses to produce these values, not only which columns feed the downstream node.`;
-  return tracedColumn ? `${reAnchor} Ground that in the traced column.)` : `${reAnchor})`;
+  const capture = `If ${focusId} ${definitions.passthrough_capture}`;
+  const grounding = tracedColumn ? ` ${definitions.passthrough_ct_grounding}` : '';
+  return `${questioned ? '\n' : ''}(Forwarded through ${passthroughId}; ${anchor}. ${capture}${grounding})`;
 }
 
 /**
@@ -76,11 +84,11 @@ export function buildSmProtocol({ targetColumns }: { targetColumns?: string[] })
  * user question at the highest-attention slot, plus the one rule that belongs beside the evidence
  * (depth follows what was captured). The field skeleton lives once, in the synthesis system block.
  */
-function buildSynthesisReminder(question: string): string {
+function buildSynthesisReminder(question: string, definitions: OutputDefinitions): string {
   return [
     '## Answer this question',
     `"${escapePromptText(question)}"`,
-    'Length follows the captured evidence, not the question: every kept node keeps its rules, predicates and formulas. Sections run in graph order — terminal sources, then each transform, then the origin and what reads it.',
+    definitions.synthesis_evidence_order,
   ].join('\n');
 }
 
@@ -226,6 +234,7 @@ export function buildCtSynthesisBlock(
   edges: ColumnEdge[],
   nodeEdges: ReadonlyArray<[string, string, string]> = [],
   presentedNodeIds: ReadonlySet<string> | null = null,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): string {
   const lines = ['## Column Trace Chain'];
   if (edges.length === 0) {
@@ -250,7 +259,7 @@ export function buildCtSynthesisBlock(
   const direction = computeDirectionGroups(originNodeId, directionEdges);
   lines.push(...buildDirectionLines(originNodeId, direction));
   lines.push('');
-  lines.push('A chain node that does not carry, persist or terminate the traced column gets one line on what it does to the rows: join, filter, predicate or set operation.');
+  lines.push(definitions.synthesis_ct_non_value_nodes);
   lines.push('');
   lines.push('## Flow roles');
   lines.push(...buildFlowRoleHighlightLines(originNodeId, direction.sources, presentedNodeIds,
@@ -329,7 +338,9 @@ function renderFlowFactsFragment(facts: NodeFlowFacts | undefined, outsideWriter
  *
  * @returns A markdown bullet list, or an empty string when every kept node is slotted.
  */
-function buildPassthroughFlowFacts(result: SmResult, identifierCaseSensitive = false): string {
+function buildPassthroughFlowFacts(
+  result: SmResult, identifierCaseSensitive: boolean, definitions: OutputDefinitions,
+): string {
   const lc = (s: string): string => schemaKey(s, identifierCaseSensitive);
   const slottedIds = new Set(result.detail_slots.map(s => lc(s.nodeId)));
   const prunedIds = new Set(result.node_states.filter(s => s.action === 'prune').map(s => lc(s.nodeId)));
@@ -355,7 +366,7 @@ function buildPassthroughFlowFacts(result: SmResult, identifierCaseSensitive = f
   const undispositioned = qualifying.filter(n => !stateById.has(n.id));
 
   return [
-    'Kept nodes without a detail slot (engine flow facts). Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer\'s or reader\'s captured SQL — and give it a `sections[].node_ids` entry and a `notes[].node_id` entry:',
+    definitions.synthesis_kept_node_facts,
     ...dispositioned.map(renderLine),
     ...(undispositioned.length > 0
       ? [
@@ -443,6 +454,7 @@ export function buildSmCompletionEnvelope(
   result: SmResult,
   userQuestion: string,
   identifierCaseSensitive = false,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): SmCompletionEnvelope {
   const presentedNodeIds = result.fullNodes.map(node => node.id);
   const presented = new Set(presentedNodeIds);
@@ -451,11 +463,11 @@ export function buildSmCompletionEnvelope(
   const directColumnEdges = result.columnAspect?.edges.filter(edge => !isIndirectEdge(edge)) ?? [];
   const highlights = highlightIds(result, presented);
   const flowBlock = directColumnEdges.length > 0
-    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights)
+    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights, definitions)
     : result.edges.length > 0
       ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights)
       : '';
-  const passthroughFacts = buildPassthroughFlowFacts(result, identifierCaseSensitive);
+  const passthroughFacts = buildPassthroughFlowFacts(result, identifierCaseSensitive, definitions);
   const passthroughBlock = passthroughFacts ? '\n' + passthroughFacts : '';
   const formulaFacts = buildCapturedFormulaFacts(result, identifierCaseSensitive);
   const formulaBlock = formulaFacts ? '\n' + formulaFacts : '';
@@ -476,7 +488,8 @@ export function buildSmCompletionEnvelope(
         .map(({ source, viaNodeId, atHop, ...state }) => state),
       detail_slots: assignEvidenceIds(result.detail_slots).slots.map(({ reason_for_visit, ...slot }) => slot),
     },
-    synthesis_reminder: buildSynthesisReminder(userQuestion) + flowBlock + passthroughBlock + formulaBlock + mustLinkBlock + mustCoverBlock,
+    synthesis_reminder: buildSynthesisReminder(userQuestion, definitions) + flowBlock +
+      passthroughBlock + formulaBlock + mustLinkBlock + mustCoverBlock,
   };
   return envelope;
 }

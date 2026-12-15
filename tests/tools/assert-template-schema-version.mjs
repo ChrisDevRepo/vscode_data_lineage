@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { isCi, SKIP_EXIT_CODE } from './gate-status.mjs';
-import { structureDiff, templateStructure } from './templateStructure.mjs';
+import { outputDefinitionsJson, structureDiff, templateStructure } from './templateStructure.mjs';
 
 const ASSET = 'assets/aiOutputTemplates.yaml';
+const DEFINITIONS = 'src/ai/prompting/outputDefinitions.generated.json';
 const TYPES = 'src/ai/session/types.ts';
 const VERSION_RE = /AI_TEMPLATE_SCHEMA_VERSION\s*=\s*(\d+)/;
 const YAML_VERSION_RE = /^schemaVersion:\s*(\d+)\s*$/m;
@@ -56,6 +57,16 @@ const readVersion = (text, re, label) => {
 };
 
 const currentAsset = normalize(readFileSync(ASSET, 'utf8'));
+const generatedDefinitions = outputDefinitionsJson(currentAsset);
+if (process.argv.includes('--write-definitions')) {
+  writeFileSync(DEFINITIONS, generatedDefinitions);
+  process.exit(0);
+}
+if (normalize(readFileSync(DEFINITIONS, 'utf8')) !== generatedDefinitions) {
+  console.error(`FAIL  ${DEFINITIONS} differs from ${ASSET}. Run ` +
+    'node tests/tools/assert-template-schema-version.mjs --write-definitions.');
+  process.exit(1);
+}
 const currentTypes = normalize(readFileSync(TYPES, 'utf8'));
 
 const constantVersion = readVersion(currentTypes, VERSION_RE, 'AI_TEMPLATE_SCHEMA_VERSION');

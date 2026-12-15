@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  addFilterProfile,
+  addFilterProfileTo,
   createProject,
   migrateProjectStore,
   serializeFilter,
@@ -439,11 +439,11 @@ describe('bookmark view-shape fields', () => {
     expect(saved.success).toBe(true);
 
     const project = createProject('AW', dacpacConn);
-    const store = addFilterProfile(
-      { schemaVersion: 1, projects: [project], lastOpenedId: project.id },
-      project.id,
-      profile,
-    );
+    const store = {
+      schemaVersion: 1 as const,
+      projects: addFilterProfileTo([project], project.id, profile),
+      lastOpenedId: project.id,
+    };
     const reloaded = migrateProjectStore(JSON.parse(JSON.stringify(store)));
     expect(reloaded.projects[0].filterProfiles?.[0]).toEqual(profile);
 

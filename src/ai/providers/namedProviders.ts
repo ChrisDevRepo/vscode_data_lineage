@@ -381,7 +381,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
         },
         clientOptions: { defaultHeaders: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } },
       } : {}),
-      ...(capabilities?.effort.supported && (capabilities.effort as unknown as Record<string, { supported: boolean } | null>)[level]?.supported
+      ...(capabilities?.effort.supported && capabilities.effort[level as AnthropicEffort]?.supported
         ? { outputConfig: { effort: level as AnthropicEffort } } : {}),
     }),
     capabilities: capabilitiesOf,

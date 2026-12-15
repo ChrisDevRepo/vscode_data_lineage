@@ -4,12 +4,11 @@ import { Logger, trunc, LOG_TRUNC_LIST, type LogChannel } from '../../utils/log'
 import { createNotices } from '../../utils/notifications';
 import { requireCapability, type BridgeHost, type HandlerPorts, type HandlerState } from '../host';
 import type { MessageHandlers } from '../dispatch';
-import { postProjectsList, PROJECT_STORE_KEY } from './projects';
+import { postProjectsList } from './projects';
 import { type DatabaseModel, DEFAULT_CONFIG } from '../../engine/types';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../../engine/dacpacExtractor';
 import { checkObjectLimit, formatObjectLimitMessage } from '../../engine/modelFilters';
 import type { DbSession } from '../../engine/db/dbSession';
-import { usesMssqlExtension } from '../../engine/db/mssqlRetiring';
 import { redactSecrets } from '../../utils/redact';
 import { errorMessage } from '../../utils/errorMessage';
 import { importDatabase, previewDatabase } from '../../engine/databaseImport';
@@ -71,7 +70,7 @@ function isDacpacTooLarge(bytes: number, host: BridgeHost, logger: Logger): bool
 }
 
 /**
- * Refuses a built model that exceeds `dataLineageViz.maxNodes`: the shared `checkObjectLimit` gate
+ * Refuses a built model that exceeds the `maxNodes` setting: the shared `checkObjectLimit` gate
  * for every load path. With a webview bridge the refusal is posted as a `db-error`, shown inline,
  * and the loader leaves its loading state at once instead of timing out. Given a `notifyError`
  * instead (the command path, no webview) it is the toast that function raises.
@@ -140,6 +139,11 @@ function logModelParseStats(model: DatabaseModel, channel: LogChannel, getSessio
       logger.debug(`  Unrelated: ${sp.unrelated.join(', ')}`);
     }
   }
+}
+
+/** Whether two stored connection records hold the same fields. */
+function sameConnection(a: StoredConnectionInfo, b: StoredConnectionInfo): boolean {
+  return (Object.keys({ ...a, ...b }) as (keyof StoredConnectionInfo)[]).every((key) => a[key] === b[key]);
 }
 
 type LoadMessage =
@@ -386,10 +390,7 @@ export function createLoadHandlers(
         });
         return;
       }
-      if (ports.migrate && host.getGlobalState().get(PROJECT_STORE_KEY) === undefined) {
-        bridgeLogger.info('No project store found, triggering migration');
-        await ports.migrate();
-      }
+      await ports.migrate?.();
       const config = buildExtensionConfig(host.getConfiguration());
       const projects = store.load();
       const sess = getSession();
@@ -493,7 +494,6 @@ export function createLoadHandlers(
         }
       } else if (project.connection.type === 'database') {
         const dbConn = project.connection;
-        const wasLegacy = usesMssqlExtension(dbConn.connectionInfo);
         const storeReconnected = async (session: DbSession) => {
           if (live().aborted) return;
           const updatedStore = updateProject(projects, {
@@ -509,7 +509,9 @@ export function createLoadHandlers(
           const schemas = dbConn.schemas;
           if (!schemas || schemas.length === 0) {
             await runDbPhase1Host(host, session);
-            if (wasLegacy) await storeReconnected(session);
+            // A reconnect that opened a different record than the saved one (a host that migrates a
+            // retired connection) is stored, so the next load reconnects directly.
+            if (!sameConnection(dbConn.connectionInfo, session.connectionInfo)) await storeReconnected(session);
           } else {
             await runDbPhase2Host(host, session, schemas, dbConn.sourceName, unlessCancelled(live, (m) => {
               setCurrentModel(m, true, { id: project.id, name: project.name });

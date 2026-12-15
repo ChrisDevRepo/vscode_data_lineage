@@ -214,7 +214,7 @@ function renderPlanMd(
   classification?: ClassificationValue,
 ): string {
   const lines: string[] = [];
-  const direction = summary.direction === 'bidirectional' ? 'bidirectional' : summary.direction;
+  const { direction } = summary;
   const columns = summary.targetColumns?.length
     ? ` — columns: [${summary.targetColumns.join(', ')}]`
     : '';
@@ -306,13 +306,13 @@ export function renderScopeCardMd(
   const lines: string[] = [planHeading(proposal.revision), ''];
 
   const { upstream, downstream } = summary.depthIntent;
+  const sides = summary.direction === 'bidirectional' ? ['upstream', 'downstream'] as const : [summary.direction];
   const sidesEqual = upstream.levels === downstream.levels && upstream.exactness === downstream.exactness;
   const depth = summary.direction === 'bidirectional' && sidesEqual
     ? `${depthValue(upstream.levels, upstream.exactness === 'exact')} each way`
-    : (summary.direction === 'bidirectional' ? ['upstream', 'downstream'] as const : [summary.direction])
-      .map(side => `${depthValue(summary.depthIntent[side].levels, summary.depthIntent[side].exactness === 'exact')} ${side}`)
+    : sides.map(side => `${depthValue(summary.depthIntent[side].levels, summary.depthIntent[side].exactness === 'exact')} ${side}`)
       .join(' · ');
-  const shown = summary.direction === 'bidirectional' ? [upstream, downstream] : [summary.depthIntent[summary.direction]];
+  const shown = sides.map(side => summary.depthIntent[side]);
   const approximate = shown.some(side => side.exactness === 'approximate' && typeof side.levels === 'number' && side.levels > 0);
   lines.push(`- **Depth:** ${depth}${approximate ? ' (≈ is not a limit)' : ''}`);
   lines.push(`- **Scope:** ≈${plural(summary.hopCount, 'hop')} · ≈${plural(summary.scopeCount, 'node')}`);

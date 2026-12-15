@@ -17,7 +17,7 @@ import { REJECTION_CODES } from '../support/rejectionCodes';
 
 /** Immutable request identity and input for one lineage turn. */
 interface LineageRuntimeRequest {
-  /** Request identifier; must be unique among this session's currently active turns. */
+  /** Request identifier, used in log and trace correlation. */
   readonly id: string;
   /** Prompt sent to the model for this turn. */
   readonly prompt: string;
@@ -68,8 +68,6 @@ export interface LineageRuntimeDeps {
     turn: { readonly turnId: string; readonly requestId: string },
   ) => IToolRegistry;
   readonly logger?: Logger;
-  /** Optional per-turn model-step cap forwarded to the agent runtime. */
-  readonly maxRounds?: number;
   /** Receives content-free events per turn independently of file tracing. */
   readonly observer?: (event: LineageLifecycleEvent) => void;
   /** Optional trace writer receiving this runtime's lifecycle and tool records. */
@@ -96,7 +94,7 @@ export class LineageRuntime {
     return observeTurn(this.deps.observer, input, turn => {
       const session = this.deps.getSession();
       return session.withOutputTemplates(() => this.runTurn(session, turn));
-    });
+    }, undefined, this.deps.logger);
   }
 
   /** Run until completion, approval, or a host-selected boundary between committed findings. */
@@ -105,7 +103,8 @@ export class LineageRuntime {
     const session = this.deps.getSession();
     const binding = sha256(canonicalJson([segment.binding, input.request, input.model.identity, session.filter]));
     return observeTurn(this.deps.observer, input, turn =>
-      session.withOutputTemplates(() => this.runTurn(session, turn, { ...segment, binding })), sha256(segment.threadId));
+      session.withOutputTemplates(() => this.runTurn(session, turn, { ...segment, binding })), sha256(segment.threadId),
+      this.deps.logger);
   }
 
   private runTurn(session: AiSession, input: ObservedTurn): Promise<LineageRuntimeResult>;
@@ -174,7 +173,6 @@ export class LineageRuntime {
       registry: instrumentedRegistry,
       sink: input.sink,
       signal: input.signal,
-      maxRounds: this.deps.maxRounds,
       environment: this.deps.environment,
       priorMessages: session.getDiscoveryHistory(),
       logger: this.deps.logger?.forTurn(requestKey, input.request.id),

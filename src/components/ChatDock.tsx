@@ -3,6 +3,7 @@ import {
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from 'react';
 import { useHost } from '../contexts/HostContext';
+import { panelBorderBox } from './AiDescriptionOverlay';
 
 /** Host state keys holding the chat pane's width and open flag, beside other keys. */
 const CHAT_WIDTH_STATE_KEY = 'chatDockWidth';
@@ -59,14 +60,7 @@ export interface ChatDockProps {
  */
 export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps) {
   const chat = enabled === true;
-  return (
-    <DockedChat chat={chat} reason={unavailableReason ?? CHAT_UNAVAILABLE}>
-      {children}
-    </DockedChat>
-  );
-}
-
-function DockedChat({ chat, reason, children }: { chat: boolean; reason: string; children: ReactNode }) {
+  const reason = unavailableReason ?? CHAT_UNAVAILABLE;
   const host = useHost();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const dock = useContext(ChatDockStateContext);
@@ -98,16 +92,12 @@ function DockedChat({ chat, reason, children }: { chat: boolean; reason: string;
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
-    const sync = (entry?: ResizeObserverEntry) => {
-      // Prefer the element's border box: contentRect shrinks by padding-right when the pane opens.
-      const measured = entry
-        ? (entry.borderBoxSize?.[0]?.inlineSize || entry.contentRect?.width || el.clientWidth)
-        : el.clientWidth;
+    const sync = (measured: number) => {
       setContainerWidth(prev => (prev === measured ? prev : measured));
     };
-    sync();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => { sync(entry); });
+    sync(el.clientWidth);
+    // The element's border box: contentRect shrinks by padding-right when the pane opens.
+    const observer = new ResizeObserver(([entry]) => { if (entry) sync(panelBorderBox(entry).width); });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);

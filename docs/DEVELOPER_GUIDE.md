@@ -37,6 +37,8 @@ stub (`stubs/langsmith/`) through npm `overrides`. If the bundle fails with
 `Could not resolve "langsmith"`, run `node scripts/repair-langsmith-stub.mjs`.
 `postinstall` runs it as well.
 
+`postinstall` also runs `patch-package` for `patches/@langchain+openai+1.8.6.patch`. Remove the patch, the `patch-package` step and its devDependency once a stable `@langchain/openai` release carries langchainjs PR #12403.
+
 ## Build
 
 | Command | What it does |
@@ -300,9 +302,16 @@ To keep a file out of the VSIX, edit three places, because `vsce` ignores
 
 ### Change the AI output templates
 
-See [`AI_PROMPTS.md`](AI_PROMPTS.md). After a change to
-`assets/aiOutputTemplates.yaml`, run `npm run gate`; it checks the template
-schema version.
+Edit [`assets/aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml) for
+shipped wording. See [`AI_PROMPTS.md`](AI_PROMPTS.md) for workspace overlays.
+After editing `definitions`, regenerate the bundled fallback from the repository root.
+
+```sh
+node tests/tools/assert-template-schema-version.mjs --write-definitions
+```
+
+Include the generated `src/ai/prompting/outputDefinitions.generated.json` in
+the change. `npm run gate` checks the generated fallback and the template schema version.
 
 ### Add a setting or command
 

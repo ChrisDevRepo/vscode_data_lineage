@@ -1,12 +1,12 @@
 import { parseAiOutputTemplatesYaml, readAiOutputSections, REQUIRED_AI_TEMPLATE_KEYS } from '../../configCore';
 import { AI_TEMPLATE_SCHEMA_VERSION, EMPTY_AI_TEMPLATES, type AiOutputTemplateSet } from '../session/types';
-import { DEFAULT_OUTPUT_DEFINITIONS, OUTPUT_DEFINITION_KEYS, type OutputDefinitionKey } from './outputDefinitions';
+import { BUNDLED_OUTPUT_DEFINITIONS, OUTPUT_DEFINITION_KEYS, type OutputDefinitionKey } from './outputDefinitions';
 
 /** Default set for a host that could not read the bundled templates. */
 export const EMPTY_TEMPLATE_SET: AiOutputTemplateSet = Object.freeze({
   templates: Object.freeze({ ...EMPTY_AI_TEMPLATES }),
   sections: Object.freeze({}),
-  definitions: DEFAULT_OUTPUT_DEFINITIONS,
+  definitions: BUNDLED_OUTPUT_DEFINITIONS,
 });
 
 interface SkippedItem {
