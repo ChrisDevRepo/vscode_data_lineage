@@ -429,8 +429,8 @@ export function isTerminalReply(stop: ToolAttemptResult['stop']): boolean {
  * Appends one attempt's counters and transcript delta, never retiring an earlier rejection: the
  * transcript is append-only, so a repaired tool's earlier failed attempt stays where it happened.
  *
- * @param terminalTool - The step's terminal tool; a reply leaving it rejected counts toward the
- *   reply limit even when the same reply carried an accepted read.
+ * @param terminalTools - One tool or a set of tools that end the step. A rejected terminal
+ *   call counts toward the reply limit even when the same reply includes an accepted read.
  * @returns Updated state carrying the backend-fault or no-progress stop.
  */
 export function recordToolAttempt(

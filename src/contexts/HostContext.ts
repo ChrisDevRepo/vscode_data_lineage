@@ -1,22 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { HostTransport } from '../ports';
 
-/** Stands in until the bootstrap installs a transport (code outside React): sends nothing. */
-let host: HostTransport = {
-  post: () => undefined,
-  subscribe: () => () => undefined,
-  getState: () => undefined,
-  setState: () => undefined,
-};
-
-/** The one transport, for code outside React (module scope, logging). */
-export const getHost = (): HostTransport => host;
-
-/** Installs the transport for code outside React; only the shared bootstrap calls it. */
-export const setHost = (transport: HostTransport): void => {
-  host = transport;
-};
-
 /**
  * A provider scopes a graph or detail subtree to its own host transport.
  */

@@ -24,6 +24,7 @@
 - Saved connections, column traces and AI analysis.
 - Chat hop counter, docked report buttons, Detail Search in function bodies and in view and table-function columns.
 - Graph refresh keeps the pending approval card. A webview reload cancels the interrupted chat turn.
+- Stopping a chat turn marks its pending approval card as cancelled.
 
 ### Dependencies
 - Security updates: dompurify, minimatch, tedious.

@@ -129,4 +129,3 @@ export function evaluateParallelStartRule(
   if (priorStartRoundId === null || priorStartRoundId !== currentRoundId) return null;
   return makeRejection({ fault: { code: REJECTION_CODES.parallelCallForbidden } });
 }
-

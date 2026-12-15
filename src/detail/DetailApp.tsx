@@ -107,7 +107,6 @@ export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors
       schema: node.schema,
       objectName: node.name,
       mode,
-      columns: node.columns ?? [],
     });
     setStatsState({ phase: 'loading', mode });
   }

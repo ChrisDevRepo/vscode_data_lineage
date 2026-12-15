@@ -531,7 +531,7 @@ export function mergeBodyAndColumnHits<T extends { node: { id: string }; snippet
 }
 
 /**
- * Characters of lead-in kept before the match when a line is windowed to {@link SIDEBAR_LINE_CAP}.
+ * Characters of lead-in kept before a match in a windowed snippet.
  */
 const SIDEBAR_WINDOW_LEAD = 10;
 

@@ -35,7 +35,7 @@ declare const __BUILD_TIMESTAMP__: string;
 /** Key of the project store in the extension's global state. */
 const PROJECT_STORE_KEY = 'dataLineageViz.projectStore';
 
-/** globalState key of the model and thinking-level picks the user made in the chat panel. */
+/** Global state key for the model selected in chat. */
 const LAST_MODEL_KEY = 'dataLineageViz.ai.lastModel';
 
 /**

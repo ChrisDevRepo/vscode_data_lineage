@@ -128,7 +128,7 @@ export type OpenAiModelEntry = z.output<typeof OpenAiEntrySchema>;
 const NamedEntrySchema = EntryBase.extend({
   provider: z.enum(NAMED_PROVIDER_IDS),
   url: z.string().min(1).optional(),
-  /** The thinking level sent with each request; absent: the provider's own default. */
+  /** Requested thinking level. Defaults to the host setting or medium. */
   effort: z.string().min(1).optional(),
 }).superRefine((entry, ctx) => checkUrl(entry.url, ctx));
 

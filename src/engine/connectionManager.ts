@@ -85,7 +85,7 @@ export function parseDmvQueriesYaml(text: string) {
  */
 export function parseBuiltInDmvConfig(text: string): DmvQueriesConfig {
   const { version, queries } = parseDmvQueriesYaml(text);
-  if (!queries || !Array.isArray(queries)) {
+  if (!queries) {
     throw new Error('Built-in dmvQueries.yaml is invalid — missing "queries" array');
   }
   if (version === undefined) {

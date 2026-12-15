@@ -95,7 +95,11 @@ function applyEvent(state: ChatState, turnId: string, event: TurnEvent, replaces
     case 'error':
       return updateTurn(state, turnId, parts => [...withoutStatus(parts), { type: 'error', message: event.message }]);
     case 'terminal': {
-      const settled = updateTurn(state, turnId, withoutStatus);
+      // Stop cancels the pending gate in the runtime without a local gate decision.
+      const settled = updateTurn(state, turnId, parts => withoutStatus(parts).map(part =>
+        event.status === 'cancelled' && part.type === 'gate' && part.decision === undefined
+          ? { ...part, decision: 'cancel' }
+          : part));
       return settled.turnId === undefined || settled.turnId === turnId
         ? { ...settled, turnId: undefined }
         : settled;

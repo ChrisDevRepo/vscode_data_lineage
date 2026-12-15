@@ -65,7 +65,7 @@ describe('a host that omits capability groups', () => {
       edges: [], schemas: [], neighborIndex: {}, catalog: {},
     };
     await createDetailHandlers(state, withPanel, { log: vi.fn(), error: vi.fn(), 'show-warning': vi.fn() })['show-detail']({ type: 'show-detail' });
-    await onMessage!({ type: 'table-stats-request', schema: 's', objectName: 't', mode: 'standard', columns: [] });
+    await onMessage!({ type: 'table-stats-request', schema: 's', objectName: 't', mode: 'standard' });
     expect(posted).toEqual([expect.objectContaining({
       type: 'table-stats-error', objectRef: { schema: 's', objectName: 't' }, message: 'This host does not support database access.',
     })]);
@@ -87,7 +87,7 @@ describe('a host that omits capability groups', () => {
       edges: [], schemas: [], neighborIndex: {}, catalog: {},
     };
     await createDetailHandlers(state, withPanel, { log: vi.fn(), error: vi.fn(), 'show-warning': vi.fn() })['show-detail']({ type: 'show-detail' });
-    await onMessage!({ type: 'table-stats-request', schema: 's', objectName: 't', mode: 'standard', columns: [] });
+    await onMessage!({ type: 'table-stats-request', schema: 's', objectName: 't', mode: 'standard' });
     expect(posted).toEqual([expect.objectContaining({ type: 'table-stats-error', message: `Table profiling is disabled by ${named}.` })]);
   });
 

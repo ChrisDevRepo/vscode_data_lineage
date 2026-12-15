@@ -15,7 +15,7 @@ import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope'
  * The executable `RegisteredTool` pairs this shape with a handler at registration.
  */
 export interface ToolDefinition {
-  /** `snake_case` `verb_noun`, `lineage_`-prefixed, ≤64 chars. */
+  /** Built-in tools use `lineage_<verb>_<noun>` in snake_case, at most 32 characters. */
   readonly name: string;
   /** The single Zod source for this tool's model-facing JSON Schema AND runtime validation. */
   readonly inputSchema: z.ZodType;

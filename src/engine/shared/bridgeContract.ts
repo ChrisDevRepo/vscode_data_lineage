@@ -594,7 +594,7 @@ export const ProjectReadSchema = z.object({
  * message shape changes in a way an older peer bundle would misread; a stale UI then fails
  * loudly at the receive site instead of silently mis-rendering.
  */
-export const BRIDGE_PROTOCOL_VERSION = 2;
+export const BRIDGE_PROTOCOL_VERSION = 3;
 
 /** Envelope shape read at receive sites before the payload union is parsed. */
 export type BridgeEnvelope = { protocolVersion?: unknown };
@@ -871,7 +871,12 @@ export type UiToHostMsg = z.infer<typeof UiToHostMsgSchema>;
 /** Zod schema for messages from the detail-panel UI to the host. */
 export const DetailToHostMsgSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('detail-ready'), findQuery: z.string().optional() }),
-  z.object({ type: z.literal('table-stats-request'), schema: z.string().min(1), objectName: z.string().min(1), mode: z.enum(['quick', 'standard']), columns: z.array(ColumnDefSchema) }),
+  z.object({
+    type: z.literal('table-stats-request'),
+    schema: z.string().min(1),
+    objectName: z.string().min(1),
+    mode: z.enum(['quick', 'standard']),
+  }),
   z.object({ type: z.literal('close-detail') }),
   WebviewLogMessageSchema,
   WebviewErrorMessageSchema,

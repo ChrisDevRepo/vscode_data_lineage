@@ -230,8 +230,11 @@ export function createMessageHandlers(
   return {
     handlers,
     cleanup: async () => {
-      state.detailPanel?.dispose();
-      dmvQueries.dispose();
+      try {
+        state.detailPanel?.dispose();
+      } finally {
+        dmvQueries.dispose();
+      }
     },
     triggerDemoLoad: async () => handlers['load-demo']({ type: 'load-demo' }),
   };

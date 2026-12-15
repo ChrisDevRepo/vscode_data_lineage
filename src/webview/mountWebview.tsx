@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { HostContext, setHost } from '../contexts/HostContext';
+import { HostContext } from '../contexts/HostContext';
 import type { AppProps } from '../components/App';
 import type { HelpContent } from '../components/HelpModal';
 import { ShortcutContext } from '../hooks/useKeyboardShortcut';
@@ -83,7 +83,6 @@ function listenForPageErrors(host: HostTransport): void {
  */
 export async function mountWebview(root: HTMLElement, options: WebviewOptions): Promise<void> {
   const { host, detail, shortcuts = DEFAULT_SHORTCUTS, loadHelpContent, ...appProps } = options;
-  setHost(host);
 
   if (detail) {
     try {

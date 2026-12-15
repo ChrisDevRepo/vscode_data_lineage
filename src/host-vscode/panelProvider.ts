@@ -134,7 +134,7 @@ export function openPanel(
   activeTriggerDemo = triggerDemoLoad;
 
   panel.onDidDispose(() => {
-    cleanup().catch(err => bridgeLogger.warn(`Cleanup failed — next session may reuse stale state: ${err}`));
+    cleanup().catch(err => bridgeLogger.error('Panel cleanup', err));
   });
 
   panel.webview.onDidReceiveMessage((rawMsg) => dispatch(
