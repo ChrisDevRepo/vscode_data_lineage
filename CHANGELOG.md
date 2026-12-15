@@ -25,6 +25,10 @@
 - Chat hop counter, docked report buttons, Detail Search in function bodies and in view and table-function columns.
 - Graph refresh keeps the pending approval card. A webview reload cancels the interrupted chat turn.
 - Stopping a chat turn marks its pending approval card as cancelled.
+- Saved AI model keys are bound to their model entry, provider and configured endpoint. Use **Update AI Model Key** to re-enter keys saved by older builds or set a key after changing an endpoint.
+- Stored procedure lineage identifies delete-only targets and uses binding evidence to resolve writes to same-named objects in different schemas.
+- Table statistics use the connection of the database shown in the graph, including while another database is being previewed.
+- Closing the graph cancels pending loads so they cannot update a newly opened graph.
 
 ### Dependencies
 - Security updates: dompurify, minimatch, tedious.
