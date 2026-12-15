@@ -473,8 +473,8 @@ export const ISSUES = {
   prune_inapplicable: {
     ...ROUTE_FAULT,
     label: 'not open to a prune',
-    correction: 'A prune takes an unvisited neighbor of the focus inside the approved scope.',
-    step: 'In /prune_neighbors, name only a neighbor `<hop_context>` marks `can_prune: true`.',
+    correction: 'Name only a neighbor `<hop_context>` marks `can_prune: true`.',
+    step: 'Leave that neighbor out of /prune_neighbors; it needs no outcome.',
     texts: {
       origin: 'the origin; it stays in every answer.',
       not_neighbor: 'not a neighbor of the focus.',
