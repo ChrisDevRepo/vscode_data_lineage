@@ -237,7 +237,7 @@ export const GetScopeBundleModelSchema = z.object({
     'Downstream levels: a positive integer, -1 for the whole chain, or 0 to exclude downstream. Use the smallest depth that answers the question: 1 for direct neighbours; -1 only for a whole-chain or path question.',
   ),
   include_ddl: ScopeIncludeDdlSchema,
-  include_dml: IncludeDmlSchema,
+  include_dml: IncludeDmlSchema.describe('true for full lineage, including writers of stored data. For readers only use false, excluding writes, deletes and execs.'),
 }).strict();
 
 export type GetScopeBundleInput = z.infer<typeof GetScopeBundleModelSchema>;

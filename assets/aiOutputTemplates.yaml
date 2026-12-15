@@ -211,7 +211,7 @@ structural_callouts:
 column_trace_capture:
   stages: [active]
   instruction: |
-    Resolve this hop's Active columns from the SQL and record their in-scope relations in `column_flow`.
+    Map Active columns and their in-scope SQL sources in column_flow. Explain each effect on these columns once, briefly. Reserve Gaps for missing evidence that changes the answer at this hop.
 
 # Per-angle section assembly (business / technical / both) is governed by
 # buildSynthesisPrompt() in src/ai/prompting/prompts.ts. No separate per-angle templates
@@ -271,7 +271,7 @@ definitions:
     text: "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead."
   column_transform_classes:
     scope: ct
-    text: "Classify this source column’s own role for out_col, end to end; send [] when SQL does not determine it. pass_through: out_col takes this column’s value unchanged. compute: input of the expression that yields out_col, including a CASE condition operand. aggregate: argument of the aggregate that yields out_col. combine: join, grouping, partition or ordering key. filter: predicate selecting contributing rows. Grouping, partition and ordering keys are not aggregate value inputs; display-only sorting contributes no role. A column that is no input of the expression or aggregate that yields out_col takes only combine or filter, even when an expression or aggregate changes it first."
+    text: "Classify end to end for out_col ([] if SQL unclear). Direct: pass_through unchanged value, compute expression operand including CASE conditions, aggregate value argument. Columns used only to shape rows stay indirect even after computation or aggregation. Use combine for join, grouping, partition or ordering keys and filter for predicates selecting contributing rows. Ignore display-only sorting."
     sides:
       pass_through: DIRECT
       compute: DIRECT
@@ -280,7 +280,7 @@ definitions:
       filter: INDIRECT
   upstream_column_kinds:
     scope: ct
-    text: "List each source column that determines out_col, of two kinds. Direct: its value flows into out_col (operands of its expression, an aggregate’s argument, caller-bound value inputs). Indirect: it only joins, filters, groups, partitions or orders rows; list it with transforms combine or filter. Exclude unused expressions. The entry’s own writes_to column is never a source, even when a predicate compares incoming rows with its existing values; state that comparison in the section fields. Every other join or filter column stays listed. Resolve parameters and computed aliases to their source columns. [] only when out_col has no in-scope source: no column computes it, or its source lies outside the approved scope."
+    text: "List every in-scope source of out_col. Include all value inputs and row conditions. Resolve parameters, computed aliases and caller bindings. Exclude unused expressions and this entry’s writes_to column even in comparisons (describe in section fields). Keep every other join/filter column. [] only without in-scope sources."
   general_system_role:
     scope: shared
     text: You are the data-lineage assistant. Users see SQL object dependencies as a graph.
