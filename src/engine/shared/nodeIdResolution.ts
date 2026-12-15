@@ -42,7 +42,7 @@ export function resolveModelNodeId(raw: string, nodeMap: Map<string, unknown>, i
 }
 
 /** Legacy short key used only to resolve saved external-file references. */
-function externalFileId(url: string): string {
+export function legacyExternalFileId(url: string): string {
   let hash = 0;
   for (let i = 0; i < url.length; i++) {
     hash = (hash << 5) - hash + url.charCodeAt(i);
@@ -72,8 +72,9 @@ export function createSavedReferenceResolver(
   };
   for (const node of model.nodes) {
     own(ids, node.id, node.id);
-    if (node.externalType === 'file' && node.externalUrl !== undefined) {
-      own(ids, externalFileId(node.externalUrl), node.id);
+    if (node.externalType === 'file') {
+      if (node.externalUrl !== undefined) own(ids, legacyExternalFileId(node.externalUrl), node.id);
+      for (const alias of node.externalFileIdAliases ?? []) own(ids, alias, node.id);
     }
   }
   for (const schema of model.schemas) {

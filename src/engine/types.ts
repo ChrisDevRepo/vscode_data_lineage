@@ -29,7 +29,7 @@ export const SCRIPT_TYPES: ReadonlySet<ObjectType> = new Set<ObjectType>(['view'
 export interface LineageNode {
   /**
    * Unique identifier: `[schema].[name]` (local), `[db].[schema].[name]` (cross-DB), or
-   * `[__ext__].[hash]` (file; the hash is the SHA-256 hex of the URL).
+   * `[__ext__].[hash]` (file; the hash is the SHA-256 hex of the sanitized URL).
    */
   id: string;
   /** SQL schema name (e.g., "dbo", "SalesLT"). Empty for virtual nodes. */
@@ -51,8 +51,10 @@ export interface LineageNode {
   fks?: ForeignKeyInfo[];
   /** Sub-classification for external objects. */
   externalType?: 'et' | 'file' | 'db';
-  /** Full URL for file-based virtual nodes, shown in UI tooltips. */
+  /** Sanitized URL for file-based virtual nodes, shown in UI tooltips. */
   externalUrl?: string;
+  /** Older IDs of the file's original URL spellings, for saved views. */
+  externalFileIdAliases?: string[];
   /** Database name for cross-database virtual nodes, shown in UI tooltips. */
   externalDatabase?: string;
   /**

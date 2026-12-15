@@ -132,6 +132,8 @@ const ForeignKeyInfoSchema = z.object({
   onDelete: z.string(),
 });
 
+const ExternalFileIdSchema = z.string().regex(/^\[__ext__\]\.\[(?:[0-9a-f]{8}|[0-9a-f]{64})\]$/);
+
 /**
  * Strict IPC boundary schema for lineage nodes. Declares every `LineageNode` field: Zod strips
  * undeclared keys, so a field missing here is silently dropped from every model the host sends
@@ -150,9 +152,14 @@ const LineageNodeSchema = z.object({
   fks: z.array(ForeignKeyInfoSchema).optional(),
   externalType: z.enum(['et', 'file', 'db']).optional(),
   externalUrl: z.string().optional(),
+  externalFileIdAliases: z.array(ExternalFileIdSchema).optional(),
   externalDatabase: z.string().optional(),
   definitionUnreadable: z.boolean().optional(),
-});
+}).refine(
+  node => node.externalFileIdAliases === undefined
+    || (node.type === 'external' && node.externalType === 'file'),
+  { path: ['externalFileIdAliases'], message: 'File ID aliases require an external file node' },
+);
 
 /** Zod schema of a directed dependency or execution relationship between two lineage nodes. */
 export const LineageEdgeSchema = z.object({

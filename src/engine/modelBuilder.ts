@@ -25,6 +25,7 @@ import { redactSecrets } from '../utils/redact';
 import { SYSTEM_SCHEMAS, XML_METHODS, CLR_TYPE_METHODS } from './shared/sqlMetadata';
 import { normalizeName } from './shared/sqlIdentifier';
 import { computeSchemas } from './shared/modelSchemas';
+import { legacyExternalFileId } from './shared/nodeIdResolution';
 
 export { normalizeName };
 
@@ -671,11 +672,11 @@ function buildNodesAndEdges(
 }
 
 /**
- * Stable virtual node ID of a URL: SHA-256 over its UTF-16 code units, so distinct URLs never share
- * an ID and an unpaired surrogate stays distinct (UTF-8 would turn it into U+FFFD).
+ * File ID with SHA-256 over the URL's UTF-16 code units, preserving unpaired surrogates.
  */
-function hashUrl(url: string): string {
-  return createHash('sha256').update(url, 'utf16le').digest('hex');
+function externalFileId(url: string): string {
+  const hash = createHash('sha256').update(url, 'utf16le').digest('hex');
+  return `[__ext__].[${hash}]`;
 }
 
 const SENSITIVE_QUERY_PARAM = /^(?:sig|sas|sv|token|access_token|api[-_]?key|key|secret|password|pwd|auth|authorization|credential)$/i;
@@ -773,29 +774,34 @@ function createVirtualNodes(
 ): void {
   const { nodeIds, nodeMap, edges, edgeKeys, currentDatabase, mutationsByNode } = ctx;
 
-  const fileNodeMap = new Map<string, string>();
-  const nodeSnapshot = [...nodes];
-  for (const node of nodeSnapshot) {
+  const files = new Map<string, { id: string; aliases?: Set<string> }>();
+  for (const node of nodes) {
     if (!externalRefsEnabled || !node.bodyScript) continue;
     const refs = extractExternalRefs(node.bodyScript);
     for (const ref of refs) {
       const safeUrl = sanitizeExternalUrl(ref.url);
-      let virtualId = fileNodeMap.get(safeUrl);
-      if (!virtualId) {
-        const hash = hashUrl(safeUrl);
-        virtualId = `[__ext__].[${hash}]`;
-        fileNodeMap.set(safeUrl, virtualId);
-        if (!nodeIds.has(virtualId)) {
-          nodeIds.add(virtualId);
-          nodes.push({
-            id: virtualId, schema: '', name: lastUrlSegment(safeUrl),
-            fullName: virtualId, type: 'external', externalType: 'file',
-            externalUrl: safeUrl,
-          });
-        }
+      let file = files.get(safeUrl);
+      if (!file) {
+        file = { id: externalFileId(safeUrl) };
+        files.set(safeUrl, file);
       }
-      addEdge(edges, edgeKeys, virtualId, node.id, 'body');
+      if (safeUrl !== ref.url) {
+        const aliases = (file.aliases ??= new Set());
+        aliases.add(externalFileId(ref.url));
+        aliases.add(legacyExternalFileId(ref.url));
+      }
+      addEdge(edges, edgeKeys, file.id, node.id, 'body');
     }
+  }
+  for (const [url, { id, aliases }] of files) {
+    if (nodeIds.has(id)) continue;
+    nodeIds.add(id);
+    nodes.push({
+      id, schema: '', name: lastUrlSegment(url),
+      fullName: id, type: 'external', externalType: 'file',
+      externalUrl: url,
+      ...(aliases && { externalFileIdAliases: [...aliases] }),
+    });
   }
 
   const link = (sourceId: string, ref: string, useMutation: boolean): void => {
