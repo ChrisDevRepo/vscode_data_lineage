@@ -8,15 +8,23 @@ import { Logger, trunc, sanitizeForLog, type LogChannel } from '../utils/log';
 import { StoredConnectionInfoSchema, type StoredConnectionInfo } from './shared/bridgeContract';
 import type { DbSession } from './db/dbSession';
 
+/** The query names each phase needs to complete a database import. */
+export const REQUIRED_DMV_QUERIES = {
+  schemaPreview: 'schema-preview',
+  nodes: 'nodes',
+  columns: 'columns',
+  dependencies: 'dependencies',
+} as const;
+
 /** A Dynamic Management View (DMV) query used to extract metadata from SQL Server. */
 export interface DmvQuery {
   /**
    * The unique name/key of the query.
    *
    * Two classes, because they fail differently. Required ('schema-preview', 'nodes', 'columns',
-   * 'dependencies') are in the loader's `KNOWN_NAMES` and warn when a custom YAML omits them, since
+   * 'dependencies') warn when a custom YAML omits them, since
    * the import cannot complete without them. Optional ('all-objects', 'platform-info',
-   * 'constraints') are absent from that list and degrade silently by design: omitting 'all-objects'
+   * 'constraints') degrade silently by design: omitting 'all-objects'
    * leaves cross-schema references unclassified, 'platform-info' leaves the platform unknown,
    * 'constraints' drops constraint enrichment.
    */

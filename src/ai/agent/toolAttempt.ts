@@ -60,7 +60,7 @@ import {
 } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { toolCallNotationFault } from '../support/toolCallNotation';
-import { sensitiveTraceReason } from '../providers/traceSecurity';
+import { sensitiveTraceReason, type RuntimeSecurity } from '../providers/traceSecurity';
 import { modelToolDefinitions, toolResult, type EntryTask, type IToolRegistry, type RegisteredTool, type ToolCallContext, type ToolControl, type ToolResult } from '../tools/registry';
 import type { PendingGate } from '../session/sessionPhase';
 import type { ConverseInstructionPlan, InstructionPhase } from './instructionPlan';
@@ -116,11 +116,13 @@ function serializedJson(value: unknown): string | undefined {
 }
 
 /** Clones a safe JSON value into retry state or replaces it atomically with a size-only stub. */
-function boundStructuredValue(value: unknown, maxBytes: number): unknown | OmittedStructuredValue {
+function boundStructuredValue(
+  value: unknown, maxBytes: number, configuredSecrets: RuntimeSecurity['configuredSecrets'],
+): unknown | OmittedStructuredValue {
   const serialized = serializedJson(value);
   if (serialized === undefined) return { omitted: true, bytes: 0 };
   const bytes = new TextEncoder().encode(serialized).byteLength;
-  if (bytes > maxBytes || sensitiveTraceReason(value)) return { omitted: true, bytes };
+  if (bytes > maxBytes || sensitiveTraceReason(value, configuredSecrets?.())) return { omitted: true, bytes };
   return JSON.parse(serialized) as unknown;
 }
 
@@ -262,6 +264,7 @@ type NotationRejectionHandler = (
 
 /** Provider-neutral ingredients for one graph- or smoke-owned generation and dispatch batch. */
 interface ToolGenerationAttemptInput {
+  readonly configuredSecrets?: RuntimeSecurity['configuredSecrets'];
   /** Fresh graph-compiled message projection for this attempt. */
   readonly messages: readonly ModelMessage[];
   /** Phase system instruction, kept separate where the provider supports it. */
@@ -326,6 +329,7 @@ export type SyntheticRejectionTrace = (rejection: {
 
 /** Graph-owned state and diagnostics supplied when executing a compiled plan. */
 interface ToolAttemptExecutionOptions {
+  readonly configuredSecrets?: RuntimeSecurity['configuredSecrets'];
   /**
    * Existing cumulative counters and transcript for this logical phase or hop; its transcript is
    * served after the plan's messages.
@@ -638,6 +642,7 @@ function recordToolOutcome(
   rejections: ToolAttemptRejection[],
   trace?: SyntheticRejectionTrace,
   priorState?: ToolPhaseAttemptState,
+  configuredSecrets?: RuntimeSecurity['configuredSecrets'],
 ): RecordedToolOutcome {
   const outcome = { callId: call.callId, toolName: call.toolName, ...data } as ToolOutcome;
   if (outcome.status === 'executed') {
@@ -668,7 +673,7 @@ function recordToolOutcome(
     calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status });
     const artifact = { ...recorded, ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}), ...(outcome.correction.errors ? { errors: outcome.correction.errors } : {}), ...(outcome.correction.held ? { held: outcome.correction.held } : {}), ...(outcome.correction.heldDraft ? { heldDraft: outcome.correction.heldDraft } : {}) };
     // Only the copy the phase state retains is bounded; the feedback renders from the whole detail.
-    const rejection: ToolAttemptRejection = { ...recorded, ...(outcome.detail !== undefined ? { detail: boundStructuredValue(outcome.detail, MAX_REJECTION_DETAIL_BYTES) } : {}), faultLines: renderFaults(artifact, call.schema, { pattern: true }) };
+    const rejection: ToolAttemptRejection = { ...recorded, ...(outcome.detail !== undefined ? { detail: boundStructuredValue(outcome.detail, MAX_REJECTION_DETAIL_BYTES, configuredSecrets) } : {}), faultLines: renderFaults(artifact, call.schema, { pattern: true }) };
     rejections.push(rejection);
     trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.code });
     return { resultText: renderRejection(artifact, call, feedbackLevel(priorState), previousReplyRejections(priorState), outcome.correction.unsent), status: 'error', rejection, artifact };
@@ -764,6 +769,7 @@ export async function executeToolAttempt(
     phase: plan.frame.phase,
     instructionContext: plan.context,
     logger: options.logger,
+    configuredSecrets: options.configuredSecrets,
     traceSyntheticRejection: options.traceSyntheticRejection,
     presentResultRepairDraftContext: options.presentResultRepairDraftContext,
     onToolCallNotation: options.onToolCallNotation,
@@ -787,7 +793,7 @@ interface SynthesizedRejectionSpec {
    * The generation's own `AIMessage` exactly as the model port returned it — text and provider
    * stream parts — appended to the transcript unchanged as the synthesized assistant turn.
    */
-  readonly attempted: AIMessage;
+  readonly attempted?: AIMessage;
 }
 
 /**
@@ -860,8 +866,6 @@ function emitSynthesizedRejection(
   rejections.push(rejection);
   logSyntheticRejection(input, 'graph_attempt', { toolName: rejection.toolName, callId: 'none' }, rejection.code, rejection.reason, undefined);
   input.traceSyntheticRejection?.({ toolName: rejection.toolName, code: rejection.code });
-  const hasAttemptedTurn = spec.attempted.text.trim().length > 0
-    || Boolean(spec.attempted.additional_kwargs?.reasoning || spec.attempted.additional_kwargs?.reasoning_content);
   // Behind a pending call rejection a text-only reply is the nudge to call: the pending fault's
   // tool result stays in the transcript and the nudge takes no level.
   const prior = spec.code !== REJECTION_CODES.emptyGeneration && callRejectionPending(input.priorState) ? undefined : input.priorState;
@@ -871,7 +875,7 @@ function emitSynthesizedRejection(
     feedbackLevel(prior),
     previousReplyRejections(prior),
   ));
-  return hasAttemptedTurn ? [spec.attempted, note] : [note];
+  return spec.attempted ? [spec.attempted, note] : [note];
 }
 
 /**
@@ -947,7 +951,10 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
     data: ToolOutcomeData,
     opts?: { readonly trace?: SyntheticRejectionTrace; readonly priorState?: ToolPhaseAttemptState },
   ): RecordedToolOutcome => {
-    const outcome = recordToolOutcome(recordCall, data, calls, observations, rejections, opts?.trace, opts?.priorState);
+    const outcome = recordToolOutcome(
+      recordCall, data, calls, observations, rejections, opts?.trace, opts?.priorState,
+      input.configuredSecrets,
+    );
     toolMessages.push(modelToolResultMessage(recordCall.callId, recordCall.toolName, outcome.resultText, outcome.status, outcome.artifact));
     return outcome;
   };
@@ -1178,12 +1185,17 @@ async function executeToolGenerationAttempt(
     messages.push(...(carried ? [generated.message, ...toolMessages] : [modelUserMessage(correctionsOf(generated.toolCalls, toolMessages))]));
   }
 
+  const attempted = generated.toolCalls.length === 0 && (generated.text.trim().length > 0
+    || generated.hasProviderState
+    || generated.message.contentBlocks.some((block) => block.type === 'reasoning'))
+    ? generated.message : undefined;
+
   if (nudgedTool !== undefined) {
     const synthesized = emitSynthesizedRejection(input, rejections, {
       toolName: nudgedTool,
       fields: nudgeFields(input.registry, nudgedTool),
       code: generated.text.trim().length === 0 ? REJECTION_CODES.emptyGeneration : REJECTION_CODES.missingRequiredToolCall,
-      attempted: generated.message,
+      attempted,
     }, alreadyRead);
     messages.push(...synthesized);
   }
@@ -1196,7 +1208,7 @@ async function executeToolGenerationAttempt(
       toolName: 'lineage_answer',
       code: REJECTION_CODES.emptyGeneration,
       variant: 'answer',
-      attempted: generated.message,
+      attempted,
     }, alreadyRead);
     messages.push(...synthesized);
   }

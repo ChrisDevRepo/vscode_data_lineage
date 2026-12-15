@@ -256,6 +256,8 @@ export type ToolGenerationResult =
        * call's outcome).
        */
       readonly message: AIMessage;
+      /** The message carries replayable provider state outside its standard content blocks. */
+      readonly hasProviderState?: true;
       readonly content: readonly ToolGenerationContent[];
       readonly text: string;
       readonly toolCalls: readonly GeneratedToolCall[];

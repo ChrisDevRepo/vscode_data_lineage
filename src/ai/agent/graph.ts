@@ -1,3 +1,4 @@
+import type { RuntimeSecurity } from '../providers/traceSecurity';
 import type { LifecycleReporter } from '../observability/lineageLifecycle';
 import { AIMessage, RemoveMessage } from '@langchain/core/messages';
 import { type BaseCheckpointSaver, END, REMOVE_ALL_MESSAGES, START, MemorySaver, StateGraph, interrupt } from '@langchain/langgraph';
@@ -202,6 +203,7 @@ const AGENT_NODES = {
 
 /** Dependencies required to build the agent graph. */
 export interface AgentGraphDeps {
+  readonly security?: RuntimeSecurity;
   readonly reportLifecycle?: LifecycleReporter;
   readonly hopProgress?: { binding: string; save: SaveCommittedHop };
   readonly segment?: {
@@ -496,6 +498,7 @@ export function buildAgentGraph(
   ): Promise<ToolAttemptResult> => {
     return executeToolAttempt(deps.model, plan, {
       priorState,
+      configuredSecrets: deps.security?.configuredSecrets,
       logger: deps.logger,
       traceSyntheticRejection: deps.traceSyntheticRejection,
       presentResultRepairDraftContext: () => heldDraftForRepair(deps.getSession().presentResultRepairDraft),

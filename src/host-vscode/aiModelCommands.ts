@@ -12,7 +12,7 @@ import { modelUserMessage } from '../ai/model/modelPort';
 import { providerErrorLine, toPortError } from '../ai/model/providerModelPort';
 import {
   apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseModelEntries, providerLabel,
-  type ModelEntry, type NamedModelEntry, type NamedProviderId,
+  type ModelEntry, type NamedProviderId,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
 import { NAMED_PROVIDERS, type ListedModel } from '../ai/providers/namedProviders';
@@ -124,28 +124,6 @@ function testConnection(entry: ModelEntry, apiKey: string, logger: Logger): Then
   });
 }
 
-const AZURE_ORIGIN_FORMS = 'https://<resource>.openai.azure.com or https://<resource>.services.ai.azure.com';
-
-/**
- * Why a typed Azure endpoint cannot be used; `undefined` when it is a resource origin. A pasted
- * Foundry project endpoint or Target URI carries a path (or query) the client would build its
- * route on, so it is refused with the expected form named, not cut down.
- */
-function azureEndpointFault(value: string): string | undefined {
-  const url = URL.canParse(value) ? new URL(value) : undefined;
-  if (url && (url.pathname !== '/' || url.search || url.hash)) return `must be the resource origin, ${AZURE_ORIGIN_FORMS}, without a path, query or fragment`;
-  return baseUrlFault(value);
-}
-
-/** The limits LangChain's profile knows for a named provider's model; absent when it knows none. */
-function profileLimits(lane: NamedProviderId, model: string, url: string): Pick<ListedModel, 'maxInputTokens' | 'maxOutputTokens'> {
-  // The placeholder limits and key only build the chat object whose `profile` is read; nothing
-  // is sent.
-  const draft: NamedModelEntry = { id: 'profile', name: 'profile', provider: lane, model, ...(url ? { url } : {}), maxInputTokens: 1, maxOutputTokens: 1 };
-  const { maxInputTokens, maxOutputTokens } = NAMED_PROVIDERS[lane].create(draft, { kind: 'api-key', apiKey: 'unused' }, false, { environment: 'node' }).profile;
-  return { maxInputTokens, maxOutputTokens };
-}
-
 /**
  * Loads the model list of a named provider with the credential the wizard holds. Azure has none
  * (the user types the deployment name). A failure is shown and the user types the model name
@@ -153,10 +131,11 @@ function profileLimits(lane: NamedProviderId, model: string, url: string): Pick<
  */
 async function loadListing(state: WizardState, logger: Logger): Promise<readonly ListedModel[] | undefined> {
   const { lane } = state;
-  if (lane === 'openai-compatible' || lane === 'azure') return undefined;
+  const listModels = lane === 'openai-compatible' ? undefined : NAMED_PROVIDERS[lane].listModels;
+  if (!listModels) return undefined;
   try {
     const listed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Loading models…' }, async () => (
-      NAMED_PROVIDERS[lane].listModels?.({ kind: 'api-key', apiKey: state.key! }, state.url || undefined, { logger })
+      listModels({ kind: 'api-key', apiKey: state.key! }, state.url || undefined, { logger })
     ));
     if (listed) logger.info(`Listed ${lane} models: ${listed.length}`);
     return listed;
@@ -192,6 +171,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     : { lane: 'openai-compatible', url: '', model: '', name: '' };
   const adding = existing === undefined;
   const generic = () => state.lane === 'openai-compatible';
+  const provider = () => state.lane === 'openai-compatible' ? undefined : NAMED_PROVIDERS[state.lane];
   /** A named entry's model changed in Edit; a generic entry keeps its stored limits. */
   const modelChanged = () => existing !== undefined && !generic() && state.model !== existing.model;
 
@@ -221,13 +201,13 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
 
   const steps: WizardStep[] = [
     {
-      applies: () => state.lane === 'azure' || generic(),
+      applies: () => provider()?.endpoint !== undefined || generic(),
       run: async (step, totalSteps) => {
         const answer = await askInput({
           step, totalSteps, canGoBack: step > 1, value: state.url,
-          prompt: generic() ? 'Base URL of the OpenAI-compatible API, e.g. https://host/v1/' : `Origin of the Azure resource: ${AZURE_ORIGIN_FORMS}`,
+          prompt: provider()?.endpoint?.prompt ?? 'Base URL of the OpenAI-compatible API, e.g. https://host/v1/',
           validate: (v) => {
-            const fault = v.trim() ? (generic() ? baseUrlFault : azureEndpointFault)(v.trim()) : 'is required';
+            const fault = v.trim() ? (provider()?.endpoint?.fault ?? baseUrlFault)(v.trim()) : 'is required';
             return fault ? `The ${generic() ? 'base URL' : 'endpoint'} ${fault}.` : undefined;
           },
         });
@@ -248,7 +228,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
           })
           : await askInput({
             step, totalSteps, canGoBack: step > 1, value: state.model,
-            prompt: state.lane === 'azure' ? 'Name of the model deployment in Azure AI Foundry' : 'Model name the endpoint expects, e.g. gpt-5',
+            prompt: provider()?.modelPrompt ?? 'Model name the endpoint expects, e.g. gpt-5',
             validate: required('A model name'),
           });
         if (typeof answer === 'symbol' || answer === undefined) return outcome(answer);
@@ -259,7 +239,13 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         state.limitsToAsk = undefined;
         if (state.lane !== 'openai-compatible' && (adding || modelChanged())) {
           const listedLimits = listed?.maxInputTokens !== undefined && listed.maxOutputTokens !== undefined;
-          const profile = listedLimits ? undefined : profileLimits(state.lane, state.model, state.url);
+          const key = listedLimits ? undefined : state.key ?? (
+            existing && state.url === (existing.url ?? '')
+              ? await secrets.get(apiKeySecretName(existing)) : undefined
+          );
+          const profile = key === undefined ? undefined : provider()?.profileLimits(
+            state.model, { kind: 'api-key', apiKey: key },
+          );
           Object.assign(state, { maxInputTokens: listed?.maxInputTokens ?? profile?.maxInputTokens, maxOutputTokens: listed?.maxOutputTokens ?? profile?.maxOutputTokens });
           state.limitsToAsk = MODEL_LIMIT_FIELDS.filter((field) => state[field] === undefined);
           logger.debug(`Add AI Model: limits from ${listedLimits ? 'the listing' : 'the model profile'}; ${state.limitsToAsk.length ? 'a limit is still missing and is asked' : 'complete'}`);
@@ -307,7 +293,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const stored = models.find((entry) => rawId(entry) === id) as Record<string, unknown> | undefined;
     const fields = existing
       ? {
-        model: state.model, ...(state.lane === 'azure' || generic() ? { url: state.url } : {}),
+        model: state.model, ...(provider()?.endpoint !== undefined || generic() ? { url: state.url } : {}),
         ...(modelChanged() ? { maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens } : {}),
       }
       : generic()

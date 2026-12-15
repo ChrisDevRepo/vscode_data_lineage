@@ -50,7 +50,7 @@ describe('agent runtime gate wait', () => {
 
 describe('stored credentials by environment', () => {
   const sources = (environment: HostEnvironment) => ({
-    provider: 'api-key' as const, environment, models: [{ ...BASE, provider: 'anthropic' }], secrets: { get: vi.fn(async () => 'sk-test') },
+    provider: 'api-key' as const, environment, models: [{ ...BASE, provider: 'openai' }], secrets: { get: vi.fn(async () => 'sk-test') },
   });
 
   it('refuses a stored key on a browser host', async () => {
@@ -59,13 +59,15 @@ describe('stored credentials by environment', () => {
   });
 
   it('reads the stored key on the node environment', async () => {
-    const port = await createConfiguredModelPort(sources('node'), { entryId: 'e', budget });
+    const configured = sources('node');
+    const port = await createConfiguredModelPort(configured, { entryId: 'e', budget });
     expect(port.identity).toMatchObject({ id: 'e' });
+    expect(configured.secrets.get).toHaveBeenCalledOnce();
   });
 
   it('refuses a host that does not state its environment, so a browser host cannot omit it', async () => {
     // @ts-expect-error `environment` is required: an omitted value must not read as `node`.
-    const omitted: ModelPortSources = { provider: 'api-key', models: [{ ...BASE, provider: 'anthropic' }], secrets: { get: vi.fn(async () => 'sk-test') } };
+    const omitted: ModelPortSources = { provider: 'api-key', models: [{ ...BASE, provider: 'openai' }], secrets: { get: vi.fn(async () => 'sk-test') } };
     await expect(createConfiguredModelPort(omitted, { entryId: 'e', budget })).rejects.toMatchObject({ code: 'no_permission' });
   });
 });

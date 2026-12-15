@@ -17,7 +17,7 @@ import type { Logger } from '../../utils/log';
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
-import type { ChatOpenAI } from '@langchain/openai';
+import { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
@@ -31,9 +31,9 @@ import {
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
 import type { HostEnvironment } from '../../ports';
-import type { NamedModelEntry, NamedProviderId } from './modelEntries';
+import { azureEndpoint, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import {
-  checkFinish, checkResponsesStream, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState,
+  checkFinish, checkResponsesStream, createChatOpenAi, hasOpenAiReasoning, NO_REQUEST_TIMEOUT, ownProviderState,
   SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
 } from './openAiTransport';
 
@@ -65,6 +65,12 @@ type NamedChatModel = ReturnType<typeof createChatOpenAi> | ChatAnthropic;
 
 /** The class options, wire format and capabilities of a named provider. */
 interface NamedProvider {
+  /** Settings for a resource endpoint the user supplies. */
+  readonly endpoint?: typeof azureEndpoint;
+  /** Prompt for a provider that identifies models by deployment. */
+  readonly modelPrompt?: string;
+  /** Local library profile limits, looked up without a request to the provider. */
+  profileLimits(model: string, credential: ApiKeyCredential): Pick<ListedModel, 'maxInputTokens' | 'maxOutputTokens'>;
   /**
    * The chat model of `entry`, at its `effort` level (absent: the host's `defaultEffort`, else
    * `DEFAULT_EFFORT`). `streaming`
@@ -78,13 +84,15 @@ interface NamedProvider {
   effort(level: string, capabilities?: ModelCapabilities | null): Partial<ChatOpenAI & ChatAnthropicInput>;
   /**
    * The model's capabilities as the provider's API reports them, for a provider that does; `null`
-   * when it reports none or the lookup fails.
+   * when it reports none. A failed lookup rejects with a port error.
    */
   capabilities?(
     entry: NamedModelEntry, credential: Credential, session: object, logger?: Logger,
   ): Promise<ModelCapabilities | null>;
   /** The `METHOD /path` requests (from the base URL) a host may be sent for `entry`; no others. */
   routes(entry: NamedModelEntry): readonly string[];
+  /** Whether provider-specific error wording indicates a rejected strict tool schema. */
+  readonly strictSchemaRefused?: (message: string) => boolean;
   /** Native call options for function tools; `strict` makes their arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
   /**
@@ -296,7 +304,7 @@ const sessionCapabilities = new WeakMap<object, Map<HostFetch | string, Capabili
 
 /**
  * Read Anthropic model capabilities once per authorized provider route and chat session.
- * A failed lookup expires immediately and leaves the thinking level unset. The request gives up
+ * A failed lookup expires immediately and prevents submission. The request gives up
  * after {@link LOOKUP_TIMEOUT_MS} and the debug line names only the status.
  */
 function capabilitiesOf(
@@ -323,7 +331,7 @@ function capabilitiesOf(
       const status = error instanceof Anthropic.APIConnectionTimeoutError ? 'timeout'
         : error instanceof Anthropic.APIError ? error.status ?? 'error' : 'error';
       logger?.debug(`model-capabilities lookup failed model=${entry.model} status=${status}`);
-      return null;
+      throw toPortError(error, undefined);
     },
   );
   lookups.set(route, pending);
@@ -359,11 +367,18 @@ async function listOpenAi(credential: ApiKeyCredential, url: string | undefined,
   return models;
 }
 
+const openAiProfileLimits: NamedProvider['profileLimits'] = (model, { apiKey }) => (
+  new ChatOpenAI({ model, apiKey }).profile
+);
+
 /** The named providers, keyed by the entry's `provider`. */
 export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> = {
   azure: {
     api: 'ChatOpenAI/responses/azure-v1',
     create: createAzure,
+    endpoint: azureEndpoint,
+    modelPrompt: 'Name of the model deployment in Azure AI Foundry',
+    profileLimits: openAiProfileLimits,
     routes: () => ['POST /responses'],
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     // Azure requires sequential function calls with strict tool schemas.
@@ -375,6 +390,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   openai: {
     api: 'ChatOpenAI/responses',
     create: createOpenAi,
+    profileLimits: openAiProfileLimits,
     routes: () => ['POST /responses'],
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
@@ -386,6 +402,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   anthropic: {
     api: 'ChatAnthropic/messages',
     create: createAnthropic,
+    profileLimits: (model, { apiKey }) => new ChatAnthropic({ model, apiKey }).profile,
     routes: ({ model }) => ['POST /v1/messages', `GET /v1/models/${encodeURIComponent(model)}`],
     // The entry's effort is adaptive thinking. A later call in the turn changes the
     // prompt and tools, so a thinking block signed earlier is another conversation:
@@ -404,6 +421,9 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
         ? { outputConfig: { effort: level as AnthropicEffort } } : {}),
     }),
     capabilities: capabilitiesOf,
+    strictSchemaRefused: (message) => (
+      /compiled grammar is too large|reduce the number of strict tools/i.test(message)
+    ),
     forcedToolChoice: false,
     message: (message) => cacheSystemPrefix(asNativeToolError(message)),
     callOptions: { strict: true },
@@ -453,6 +473,8 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
       toolChoice: mode.forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),
     check: checkFinish,
+    hasProviderState: provider.responses ? hasOpenAiReasoning : undefined,
+    strictSchemaRefused: provider.strictSchemaRefused,
     finishStream: provider.responses ? checkResponsesStream : undefined,
   };
 }

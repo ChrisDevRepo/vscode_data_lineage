@@ -1,8 +1,7 @@
 import * as path from 'path';
-import { type AiSession } from '../../ai/session/session';
-import { Logger, trunc, LOG_TRUNC_LIST, type LogChannel } from '../../utils/log';
+import { Logger, trunc, LOG_TRUNC_LIST } from '../../utils/log';
 import { createNotices } from '../../utils/notifications';
-import { requireCapability, type BridgeHost, type HandlerPorts, type HandlerState } from '../host';
+import { requireCapability, type BridgeHost, type DacpacFile, type HandlerPorts, type HandlerState } from '../host';
 import type { MessageHandlers } from '../dispatch';
 import { postProjectsList } from './projects';
 import { type DatabaseModel, DEFAULT_CONFIG } from '../../engine/types';
@@ -12,7 +11,7 @@ import type { DbSession } from '../../engine/db/dbSession';
 import { redactSecrets } from '../../utils/redact';
 import { errorMessage } from '../../utils/errorMessage';
 import { importDatabase, previewDatabase } from '../../engine/databaseImport';
-import { createProject, updateProject, type ProjectStore } from '../../engine/projectStore';
+import { createProject, updateProject } from '../../engine/projectStore';
 import { bindModelToSession } from '../bindModel';
 import {
   LOAD_RESULT_TYPES,
@@ -22,124 +21,83 @@ import {
 } from '../../engine/shared/bridgeContract';
 import { buildExtensionConfig, readDeclaredNumericSetting } from '../../configCore';
 
-/**
- * Installs a freshly built model as the session's current one, without posting to a webview, so a
- * command-driven load leaves the session as a bridge-driven load does. The desktop-only source
- * label (a file name or server/database) is derived here; {@link bindModelToSession} does the rest.
- *
- * @param store - Consulted for the source label; read only when `project` is set.
- */
-export function applyModelToSession(
-  sess: AiSession,
-  model: DatabaseModel,
-  isDb: boolean,
-  project?: { id: string; name: string } | null,
-  store?: ProjectStore | null,
-  connectionInfo?: StoredConnectionInfo,
-): void {
-  const conn = project ? store?.projects.find((p) => p.id === project.id)?.connection : undefined;
-  const database = connectionInfo ?? (conn?.type === 'database' ? conn.connectionInfo : undefined);
-  const sourceLabel = isDb
-    ? (database ? `database (${database.server} / ${database.database})` : 'database')
-    : (conn?.type === 'dacpac' ? `dacpac (${path.basename(conn.path)})` : 'dacpac');
-  bindModelToSession(sess, model, { isDb, sourceLabel, projectId: project?.id, connectionInfo });
-  if (project) sess.projectName = project.name;
-}
-
 const MAX_DACPAC_BYTES = 50 * 1024 * 1024; // 50 MB
 
 /** Notices for a failure the webview already shows inline via `db-error`: they only log. */
 const inlineNotices = createNotices({ info: () => {}, warning: () => {}, error: () => {} });
 
-/**
- * Refuses a dacpac over {@link MAX_DACPAC_BYTES}. Like {@link isModelOverLimit}, the refusal is
- * posted as a `db-error`, so the loader shows it inline and leaves its loading state instead of
- * spinning to its timeout.
- */
-function isDacpacTooLarge(bytes: number, host: BridgeHost, logger: Logger): boolean {
+type ReportLoadError = (
+  operation: string, message: string, error: Error, context: Record<string, unknown>,
+) => void;
+
+const throwLoadError: ReportLoadError = (_operation, message, cause) => {
+  throw new Error(message, { cause });
+};
+
+
+function isDacpacTooLarge(bytes: number, report: ReportLoadError): boolean {
   if (bytes <= MAX_DACPAC_BYTES) return false;
   const mb = (bytes / 1024 / 1024).toFixed(1);
   const message = `Dacpac too large (${mb} MB). Max supported is ${MAX_DACPAC_BYTES / 1024 / 1024} MB.`;
-  inlineNotices.notifyError(
-    logger,
+  report(
     'Validate dacpac size',
     message,
     new Error(`DACPAC size ${bytes} exceeds ${MAX_DACPAC_BYTES}`),
     { bytes, maxBytes: MAX_DACPAC_BYTES },
   );
-  host.postMessage({ type: 'db-error', message });
   return true;
 }
 
-/**
- * Refuses a built model that exceeds the `maxNodes` setting: the shared `checkObjectLimit` gate
- * for every load path. With a webview bridge the refusal is posted as a `db-error`, shown inline,
- * and the loader leaves its loading state at once instead of timing out. Given a `notifyError`
- * instead (the command path, no webview) it is the toast that function raises.
- */
-export function isModelOverLimit(
+async function readDacpac(
+  read: () => PromiseLike<Uint8Array>, report: ReportLoadError, signal?: AbortSignal,
+): Promise<Uint8Array | undefined> {
+  const data = await read();
+  if (!signal?.aborted && !isDacpacTooLarge(data.byteLength, report)) return data;
+}
+
+function isModelOverLimit(
   model: DatabaseModel,
   maxNodes: number,
-  logger: Logger,
-  via: BridgeHost | typeof inlineNotices.notifyError,
+  report: ReportLoadError,
   settingName?: (key: string) => string,
 ): boolean {
   const check = checkObjectLimit(model, maxNodes);
   if (check.ok) return false;
   const message = formatObjectLimitMessage(check.count, check.limit, settingName);
-  const [notifyError, host] = typeof via === 'function' ? [via, undefined] : [inlineNotices.notifyError, via];
-  notifyError(
-    logger,
+  report(
     'Validate object count',
     message,
     new Error(`Model object count ${check.count} exceeds maxNodes ${check.limit}`),
     { count: check.count, limit: check.limit },
   );
-  host?.postMessage({ type: 'db-error', message });
   return true;
 }
 
-/** Logs a summary of the SQL parsing results and stores it in the session. */
-function logModelParseStats(model: DatabaseModel, channel: LogChannel, sess: AiSession) {
-  const stats = model.parseStats;
-  if (!stats) return;
-  const logger = Logger.create(channel, 'Parse');
-  sess.parseStats = {
-    resolvedEdges: stats.resolvedEdges,
-    parsedRefs: stats.parsedRefs,
-    droppedRefs: stats.droppedRefs.length,
-  };
-  const spCount = stats.spDetails.length;
-  logger.info(`Phase 2 Result: Construction Complete — ${model.nodes.length} objects, ${model.edges.length} edges, ${model.schemas.length} schemas`);
-  logger.info(`Phase 2 Result: Parsing Complete — ${spCount} objects scripted, ${stats.parsedRefs} refs found, ${stats.resolvedEdges} refs resolved`);
-  if (stats.droppedRefs.length > 0) {
-    logger.info(`Phase 2 Result: Dropped — ${stats.droppedRefs.length} refs unrelated (aliases/built-ins)`);
-  }
+interface DacpacLoadOptions {
+  readonly externalRefsEnabled?: boolean;
+  readonly maxNodes?: number;
+  readonly logger?: Logger;
+  readonly report?: ReportLoadError;
+  readonly settingName?: (key: string) => string;
+  readonly signal?: AbortSignal;
+}
 
-  if (stats.unreadableDefinitions?.length) {
-    logger.warn(`Definition not readable (encrypted or no VIEW DEFINITION permission) — ${stats.unreadableDefinitions.length} object(s) loaded without edges`);
-    logger.debug(`Definitions not readable: ${stats.unreadableDefinitions.join(', ')}`);
-  }
-
-  for (const [label, names] of Object.entries(stats.unsupported ?? {})) {
-    if (!names.length) continue;
-    const text = `${label} not fully supported — loaded with the references the parser captures`;
-    logger.warn(`${text}: ${names.length} module(s), named in the debug log`);
-    logger.debug(`${text}: ${trunc(names, LOG_TRUNC_LIST)}`);
-  }
-
-  if (spCount === 0) {
-    logger.debug('No scripted objects (procedures/views) with valid definitions found for parsing.');
-  }
-
-  for (const sp of stats.spDetails) {
-    const inRefs = sp.inRefs?.length ? ` In:[${sp.inRefs.join(', ')}]` : '';
-    const outRefs = sp.outRefs?.length ? ` Out:[${sp.outRefs.join(', ')}]` : '';
-    logger.debug(`Parsed ${sp.name} — ${sp.inCount + sp.outCount} refs${inRefs}${outRefs}`);
-    if (sp.unrelated && sp.unrelated.length > 0) {
-      logger.debug(`  Unrelated: ${sp.unrelated.join(', ')}`);
-    }
-  }
+/** Reads and validates a full DACPAC load, throwing limit errors when no sink is supplied. */
+export function loadDacpacModel(read: () => PromiseLike<Uint8Array>): Promise<DatabaseModel>;
+export function loadDacpacModel(
+  read: () => PromiseLike<Uint8Array>, options: DacpacLoadOptions,
+): Promise<DatabaseModel | undefined>;
+export async function loadDacpacModel(
+  read: () => PromiseLike<Uint8Array>,
+  options: DacpacLoadOptions = {},
+): Promise<DatabaseModel | undefined> {
+  const { externalRefsEnabled, maxNodes, logger, report = throwLoadError, settingName, signal } = options;
+  const data = await readDacpac(read, report, signal);
+  if (!data || signal?.aborted) return;
+  const model = await extractDacpac(data, logger, { externalRefsEnabled });
+  if (signal?.aborted || (maxNodes !== undefined
+    && isModelOverLimit(model, maxNodes, report, settingName))) return;
+  return model;
 }
 
 /** Whether two stored connection records hold the same fields. */
@@ -163,6 +121,15 @@ export function createLoadHandlers(
   const bridgeLogger = Logger.create(channel, 'Bridge');
   const dacpacLogger = Logger.create(channel, 'Dacpac');
   const notices = createNotices(ports.notifier);
+  const inlineError = (host: BridgeHost, logger: Logger): ReportLoadError => (operation, message, error, context) => {
+    inlineNotices.notifyError(logger, operation, message, error, context);
+    host.postMessage({ type: 'db-error', message });
+  };
+
+  async function previewDacpac(file: DacpacFile, host: BridgeHost, signal: AbortSignal) {
+    const data = await readDacpac(() => file.read(), inlineError(host, dacpacLogger), signal);
+    if (data && !signal.aborted) return extractSchemaPreview(data);
+  }
 
   type DacpacPreview = NonNullable<HandlerState['cachedDacpac']>;
   /**
@@ -182,25 +149,27 @@ export function createLoadHandlers(
       externalRefsEnabled: config.externalRefs.enabled,
       identifierCaseSensitive: dacpac.identifierCaseSensitive,
     });
-    if (isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
+    if (isModelOverLimit(model, config.maxNodes, inlineError(host, logger), ports.settingName)) return;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);
     setCurrentModel(model, project);
     host.postMessage({ type: 'dacpac-model', model, config, sourceName, projectId: project?.id });
   }
 
-  /**
-   * Installs a newly loaded model. The detail panel shows a node of the old model, so it is
-   * cleared; a DACPAC model drops the previous database connection, so table statistics cannot
-   * reach the database it came from.
-   */
+  /** Binds the new model and clears any detail or connection state it supersedes. */
   function setCurrentModel(
-    m: DatabaseModel,
+    model: DatabaseModel,
     project?: { id: string; name: string } | null,
     connectionInfo?: StoredConnectionInfo,
   ): void {
     const sess = getSession();
-    applyModelToSession(sess, m, Boolean(connectionInfo), project, project ? store.load() : null, connectionInfo);
-    logModelParseStats(m, channel, sess);
+    const conn = project && store.load()?.projects.find(p => p.id === project.id)?.connection;
+    const sourceLabel = connectionInfo
+      ? `database (${connectionInfo.server} / ${connectionInfo.database})`
+      : conn?.type === 'dacpac' ? `dacpac (${path.basename(conn.path)})` : 'dacpac';
+    bindModelToSession(sess, model, {
+      isDb: Boolean(connectionInfo), sourceLabel, projectId: project?.id, connectionInfo,
+    }, Logger.create(channel, 'Parse'));
+    if (project) sess.projectName = project.name;
     ports.panel?.setModelLoaded(true);
     if (!connectionInfo) state.previewConnectionInfo = undefined;
     state.lastDetailNode = null;
@@ -285,13 +254,16 @@ export function createLoadHandlers(
     try {
       const demo = dacpacs().demo();
       dacpacLogger.debug(`Loading demo dacpac from: ${demo.path}`);
-      const data = await demo.read();
-      if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
       const logger = Logger.create(channel, 'Parse');
-      const model = await extractDacpac(data, logger, {
+      const model = await loadDacpacModel(() => demo.read(), {
         externalRefsEnabled: config.externalRefs.enabled,
+        maxNodes: config.maxNodes,
+        logger,
+        report: inlineError(host, logger),
+        settingName: ports.settingName,
+        signal: live(),
       });
-      if (live().aborted || isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
+      if (!model || live().aborted) return;
       setCurrentModel(model);
       getSession().projectName = 'Demo';
       dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
@@ -338,7 +310,7 @@ export function createLoadHandlers(
       (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); },
     );
     const logger = Logger.create(channel, 'Parse');
-    if (signal.aborted || isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
+    if (signal.aborted || isModelOverLimit(model, config.maxNodes, inlineError(host, logger), ports.settingName)) return;
 
     onModelBuilt(model);
     host.postMessage({ type: 'db-model', model, config, sourceName, projectId });
@@ -429,11 +401,9 @@ export function createLoadHandlers(
         filePath = file.path;
         bridgeLogger.info('Dacpac selected');
         bridgeLogger.debug(`Selected dacpac: ${filePath}`);
-        const data = await file.read();
-        if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
         const config = buildExtensionConfig(host.getConfiguration());
-        const extracted = await extractSchemaPreview(data);
-        if (live().aborted) return;
+        const extracted = await previewDacpac(file, host, live());
+        if (!extracted || live().aborted) return;
         const { preview } = extracted;
         state.cachedDacpac = extracted;
         host.postMessage({
@@ -468,10 +438,8 @@ export function createLoadHandlers(
         try {
           const file = dacpacs().file(project.connection.path);
           bridgeLogger.debug(`Reading dacpac file: ${file.path}`);
-          const data = await file.read();
-          if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
-          const extracted = await extractSchemaPreview(data);
-          if (live().aborted) return;
+          const extracted = await previewDacpac(file, host, live());
+          if (!extracted || live().aborted) return;
 
           const refreshed = { ...project, updatedAt: new Date().toISOString() };
           const updatedStore = updateProject(store.load(), refreshed);

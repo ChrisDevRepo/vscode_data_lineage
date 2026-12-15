@@ -249,6 +249,12 @@ export function checkResponsesStream(message: AIMessageChunk): void {
   }
 }
 
+/** Whether OpenAI-compatible metadata carries replayable reasoning outside content blocks. */
+export function hasOpenAiReasoning(message: AIMessage): boolean {
+  const { reasoning, reasoning_content: reasoningContent } = message.additional_kwargs;
+  return Boolean(reasoning || reasoningContent);
+}
+
 /**
  * `entry` as a provider chat: `ChatOpenAI` as is, with the entry's request mapping; the thinking
  * level is a `requestBody` key like any other.
@@ -286,6 +292,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retrie
       };
     },
     check: checkFinish,
+    hasProviderState: hasOpenAiReasoning,
     finishStream: entry.apiType === 'responses' ? checkResponsesStream : undefined,
   };
 }

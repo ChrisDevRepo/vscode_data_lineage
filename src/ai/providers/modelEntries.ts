@@ -65,6 +65,21 @@ export function baseUrlFault(value: string): string | undefined {
   return undefined;
 }
 
+const AZURE_ORIGIN_FORMS =
+  'https://<resource>.openai.azure.com or https://<resource>.services.ai.azure.com';
+
+/** Azure settings shared by the entry parser and the model picker. */
+export const azureEndpoint = {
+  prompt: `Origin of the Azure resource: ${AZURE_ORIGIN_FORMS}`,
+  fault(value: string): string | undefined {
+    const url = URL.canParse(value) ? new URL(value) : undefined;
+    if (url && (url.pathname !== '/' || url.search || url.hash)) {
+      return `must be the resource origin, ${AZURE_ORIGIN_FORMS}, without a path, query or fragment`;
+    }
+    return baseUrlFault(value);
+  },
+};
+
 /** Stable configured entry id. */
 const EntryIdSchema = z.string().min(1).max(128).refine((id) => !id.startsWith(LIVE_MODEL_ID_PREFIX), `id must not start with "${LIVE_MODEL_ID_PREFIX}"`);
 const EntryNameSchema = z.string().min(1).max(MAX_ENTRY_NAME_LENGTH);
@@ -82,8 +97,8 @@ const EntryBase = z.strictObject({
 });
 
 /** Adds the issue of a `url` that cannot serve as the client's `baseURL`. */
-function checkUrl(url: string | undefined, ctx: z.RefinementCtx): void {
-  const fault = url === undefined ? undefined : baseUrlFault(url);
+function checkUrl(url: string | undefined, ctx: z.RefinementCtx, validate = baseUrlFault): void {
+  const fault = url === undefined ? undefined : validate(url);
   if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
 }
 
@@ -130,7 +145,9 @@ const NamedEntrySchema = EntryBase.extend({
   url: z.string().min(1).optional(),
   /** Requested thinking level. Defaults to the host setting or medium. */
   effort: z.string().min(1).optional(),
-}).superRefine((entry, ctx) => checkUrl(entry.url, ctx));
+}).superRefine((entry, ctx) => (
+  checkUrl(entry.url, ctx, entry.provider === 'azure' ? azureEndpoint.fault : baseUrlFault)
+));
 
 /** A valid named-provider entry. */
 export type NamedModelEntry = z.output<typeof NamedEntrySchema>;

@@ -1,12 +1,12 @@
 /** The VS Code side of a database connection: DMV query loading and caching, session opening. */
 
 import * as vscode from 'vscode';
-import { resolveWorkspacePath, persistAbsolutePath } from './paths';
-import { errorMessage } from '../utils/errorMessage';
+import { resolveWorkspacePath } from './paths';
 import { Logger, type LogChannel } from '../utils/log';
 import { clearOnceToasts } from '../utils/notifications';
-import { notifyWarningOnce, vscodeNotifier, warnBuiltInFallback } from './notices';
-import { isDmvQuery, parseBuiltInDmvConfig, parseDmvQueriesYaml, type DmvQuery, type DmvQueriesConfig } from '../engine/connectionManager';
+import { vscodeNotifier } from './notices';
+import { vscodeConfigLoader } from './configFiles';
+import type { DmvQuery } from '../engine/connectionManager';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { DbConnectionError, type DbSession } from '../engine/db/dbSession';
 import { usesMssqlExtension } from '../engine/db/mssqlRetiring';
@@ -16,103 +16,9 @@ import { runAddConnectionFlow } from './connectionCommands';
 import { builtInTarget, type ConnectionErrorHooks } from './connectionErrors';
 import { connectionPickItem, readBuiltInConnections } from './connectionStore';
 
-/**
- * Loads DMV queries from the custom path in workspace configuration, falling back to the built-in
- * defaults.
- *
- * @param extensionUri - Base URI of the extension for resolving built-in assets.
- */
-export async function loadDmvQueries(
-  outputChannel: LogChannel,
-  extensionUri: vscode.Uri,
-): Promise<DmvQuery[]> {
-  const logger = Logger.create(outputChannel, 'Config');
-  const cfg = vscode.workspace.getConfiguration('dataLineageViz');
-  const customPath = cfg.get<string>('dmvQueriesFile', '');
-
-  if (customPath) {
-    const resolved = resolveWorkspacePath(customPath);
-    if (resolved) {
-      logger.debug(`Reading DMV queries custom: ${resolved}`);
-      try {
-        const data = await vscode.workspace.fs.readFile(vscode.Uri.file(resolved));
-        const parsed = parseDmvQueriesYaml(new TextDecoder().decode(data));
-
-        const builtInConfig = await loadBuiltInDmvConfig(outputChannel, extensionUri);
-        if (parsed.version !== builtInConfig.version) {
-          notifyWarningOnce(
-            logger,
-            'Load custom DMV queries',
-            `Custom DMV queries declare version ${String(parsed.version ?? 'missing')} but this release ships ` +
-            `version ${builtInConfig.version} — the query contract changed. Re-scaffold via ` +
-            `"Data Lineage: Create DMV Queries" and re-apply your edits; using built-in defaults until then.`,
-            {
-              customVersion: parsed.version ?? null,
-              expectedVersion: builtInConfig.version,
-              path: resolved,
-              setting: 'dmvQueriesFile',
-              fallback: 'built-in defaults',
-            },
-          );
-          return builtInConfig.queries;
-        }
-
-        if (parsed.queries) {
-          let skipped = 0;
-          const valid = parsed.queries.filter((q, i): q is DmvQuery => {
-            if (isDmvQuery(q)) return true;
-            logger.debug(`Skipped DMV query[${i}]: 'name' and 'sql' must be non-empty strings`);
-            skipped++;
-            return false;
-          });
-          if (valid.length > 0) {
-            const KNOWN_NAMES = ['schema-preview', 'nodes', 'columns', 'dependencies'];
-            const loadedNames = new Set(valid.map(q => q.name));
-            const missingNames = KNOWN_NAMES.filter(n => !loadedNames.has(n));
-            if (missingNames.length > 0) {
-              notifyWarningOnce(
-                logger,
-                'Load custom DMV queries',
-                `Custom DMV queries missing: ${missingNames.join(', ')}. DB import may fail.`,
-                { missingNames, path: resolved, setting: 'dmvQueriesFile' },
-              );
-            }
-            await persistAbsolutePath('dmvQueriesFile', customPath, resolved);
-            logger[skipped > 0 ? 'warn' : 'info'](`Applied DMV queries: ${valid.length} loaded from custom, ${skipped} skipped`);
-            return valid;
-          }
-        }
-        notifyWarningOnce(
-          logger,
-          'Load custom DMV queries',
-          'Custom DMV queries invalid — using built-in defaults.',
-          { reason: 'missing or invalid queries array', path: resolved, setting: 'dmvQueriesFile', fallback: 'built-in defaults' },
-        );
-      } catch (err) {
-        warnBuiltInFallback(
-          logger,
-          'Load custom DMV queries',
-          'Failed to load custom DMV queries — using built-in defaults. Check Output channel.',
-          'dmvQueriesFile',
-          resolved,
-          errorMessage(err),
-        );
-      }
-    } else {
-      warnBuiltInFallback(
-        logger,
-        'Load custom DMV queries',
-        `Cannot resolve DMV queries path "${customPath}" — using built-in defaults.`,
-        'dmvQueriesFile',
-        customPath,
-        'cannot resolve path',
-      );
-    }
-  }
-
-  const builtIn = await loadBuiltInDmvConfig(outputChannel, extensionUri);
-  logger.info(`Applied DMV queries: ${builtIn.queries.length} loaded from built-in, 0 skipped`);
-  return builtIn.queries;
+/** Loads the configured import queries through VS Code's filesystem. */
+export function loadDmvQueries(outputChannel: LogChannel, extensionUri: vscode.Uri): Promise<DmvQuery[]> {
+  return vscodeConfigLoader(extensionUri, Logger.create(outputChannel, 'Config')).loadDmvQueries();
 }
 
 const DMV_QUERIES_FILE_SETTING = 'dataLineageViz.dmvQueriesFile';
@@ -166,24 +72,6 @@ export function createDmvQueryCache(load: () => Promise<DmvQuery[]>): DmvQueryCa
       cached = undefined;
     },
   };
-}
-
-/**
- * Reads and validates the built-in `assets/dmvQueries.yaml` and returns the whole config: the
- * custom-file path needs the shipped `version` (the contract a custom file is validated against),
- * not only the queries.
- *
- * @throws If the built-in file is missing, has no `queries` array, or declares no `version`.
- */
-async function loadBuiltInDmvConfig(
-  outputChannel: LogChannel,
-  extensionUri: vscode.Uri,
-): Promise<DmvQueriesConfig> {
-  const logger = Logger.create(outputChannel, 'Config');
-  const yamlUri = vscode.Uri.joinPath(extensionUri, 'assets', 'dmvQueries.yaml');
-  logger.debug(`Reading DMV queries built-in: ${yamlUri.fsPath}`);
-  const data = await vscode.workspace.fs.readFile(yamlUri);
-  return parseBuiltInDmvConfig(new TextDecoder().decode(data));
 }
 
 const MANAGE_ITEMS = [

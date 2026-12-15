@@ -174,6 +174,10 @@ export interface ProviderChat {
     toolChoice: string | undefined,
     mode: ProviderRequestMode,
   ): ProviderRequest;
+  /** Whether the message carries replayable state outside its standard content blocks. */
+  readonly hasProviderState?: (message: AIMessage) => boolean;
+  /** Whether provider-specific error wording indicates a rejected strict tool schema. */
+  readonly strictSchemaRefused?: (message: string) => boolean;
   /** Throws the {@link ModelPortError} of a chunk that ends generation as a provider failure. */
   check?(chunk: AIMessageChunk): void;
   /** Validates the protocol's terminal status after a streamed reply's chunks have joined. */
@@ -306,6 +310,7 @@ export class ProviderModelPort implements ModelPort {
       return {
         status: 'completed',
         message,
+        ...(this.chat.hasProviderState?.(message) ? { hasProviderState: true } : {}),
         content,
         text,
         toolCalls,
@@ -559,7 +564,7 @@ export class ProviderModelPort implements ModelPort {
       const refused = !cancelled && !received && strict && carriedStrict && isRecord(cause)
         && cause.status === 400
         && (providerCode === 'invalid_json_schema' || providerCode === 'invalid_function_parameters'
-          || isStrictGrammarRefusal(failure.message));
+          || this.chat.strictSchemaRefused?.(failure.message));
       if (!cancelled && !refused) {
         this.options.logger?.error(providerErrorLine(this.identity.vendor, failure, this.identity.id), undefined);
         const finish = message.response_metadata.finish_reason;
@@ -820,17 +825,6 @@ export function toPortError(error: unknown, signal: AbortSignal | undefined, cod
 function providerCodeOf(failure: ModelPortError): string | undefined {
   const cause = isRecord(failure.cause) ? failure.cause : {};
   return [cause.code, cause.errorCode, cause.type].find((value): value is string => typeof value === 'string' && value !== '');
-}
-
-/**
- * A provider refuses the compiled grammar of an over-large set of strict tools (Anthropic: "The
- * compiled grammar is too large … reduce the number of strict tools", a 400 with no
- * schema-specific code). It is a strict refusal like a schema rejection: the one lenient resend
- * drops `strict`, so the tools are no longer grammar-bound and the request fits; the boundary Zod
- * schemas still validate every tool argument, so correctness is unchanged.
- */
-function isStrictGrammarRefusal(message: string): boolean {
-  return /compiled grammar is too large|reduce the number of strict tools/i.test(message);
 }
 
 function providerCodeForLog(failure: ModelPortError): string {

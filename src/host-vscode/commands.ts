@@ -7,7 +7,8 @@ import { Logger } from '../utils/log';
 import { notifyError, notifyWarning, notifyInfo } from './notices';
 import { searchCatalog } from '../utils/modelSearch';
 import { buildExtensionConfig } from '../configCore';
-import { applyModelToSession, isModelOverLimit } from '../bridge/handlers/load';
+import { loadDacpacModel } from '../bridge/handlers/load';
+import { bindModelToSession } from '../bridge/bindModel';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { registerConnectionCommands } from './connectionCommands';
 import { loadDmvQueries } from './dbHost';
@@ -207,17 +208,18 @@ export function registerCommands(
     vscode.commands.registerCommand('dataLineageViz.openExternalProject', async (uri: vscode.Uri) => {
       configLogger.debug(`Forcing project load from: ${uri.fsPath}`);
       try {
-        const { extractDacpac } = await import('../engine/dacpacExtractor');
-
-        const buffer = await vscode.workspace.fs.readFile(uri);
         const config = buildExtensionConfig(vscode.workspace.getConfiguration('dataLineageViz'));
-        const model = await extractDacpac(buffer, undefined, {
+        const parseLogger = Logger.create(outputChannel, 'Parse');
+        const model = await loadDacpacModel(() => vscode.workspace.fs.readFile(uri), {
           externalRefsEnabled: config.externalRefs.enabled,
+          maxNodes: config.maxNodes,
+          logger: parseLogger,
+          report: notifyError.bind(undefined, parseLogger),
+          settingName: vscodeSettingName,
         });
-        if (isModelOverLimit(model, config.maxNodes, configLogger, notifyError, vscodeSettingName)) return;
+        if (!model) return;
         const sess = getSession();
-
-        applyModelToSession(sess, model, false, null);
+        bindModelToSession(sess, model, { isDb: false, sourceLabel: 'dacpac' }, parseLogger);
         void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', true);
         sess.projectName = path.basename(uri.fsPath, '.dacpac');
 

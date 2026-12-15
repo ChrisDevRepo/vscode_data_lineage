@@ -3,7 +3,7 @@
 import type { SimpleExecuteResult } from '../types/database';
 import { errorMessage } from '../utils/errorMessage';
 import { Logger, type LogChannel } from '../utils/log';
-import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, type DmvQuery } from './connectionManager';
+import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, REQUIRED_DMV_QUERIES, type DmvQuery } from './connectionManager';
 import { sqlErrorNumber, type DbSession } from './db/dbSession';
 import { buildModelFromDmv, buildSchemaPreview, validateQueryResult, type DmvResults } from './dmvExtractor';
 import type { DatabaseModel, SchemaPreview } from './types';
@@ -77,14 +77,15 @@ export async function previewDatabase(
   channel: LogChannel,
 ): Promise<SchemaPreview> {
   const logger = Logger.create(channel, 'DB');
-  const previewQuery = queries.find(q => q.name === 'schema-preview');
-  if (!previewQuery) throw new Error('Missing schema-preview query');
+  const name = REQUIRED_DMV_QUERIES.schemaPreview;
+  const previewQuery = queries.find(q => q.name === name);
+  if (!previewQuery) throw new Error(`Missing ${name} query`);
   logger.debug('Running schema preview query');
   const resultMap = await executeDmvQueries(session, [previewQuery], channel, undefined, timeoutMs);
-  const result = resultMap.get('schema-preview');
+  const result = resultMap.get(name);
   if (!result) throw new Error('No schema preview result');
   const preview = buildSchemaPreview(
-    requireMetadata('schema-preview', result),
+    requireMetadata(name, result),
     await loadDatabasePlatform(session, queries, channel, timeoutMs),
   );
   logger.info(`Phase 1 Complete — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
@@ -132,15 +133,15 @@ export async function importDatabase(
   const resultMap = await executeDmvQueriesFiltered(session, queries, schemas, channel, (step, total, label) => {
     onProgress(step + leadSteps, total + leadSteps, label);
   }, timeoutMs);
-  const requireResult = (name: 'nodes' | 'columns' | 'dependencies'): SimpleExecuteResult => {
+  const requireResult = (name: string): SimpleExecuteResult => {
     const result = resultMap.get(name);
     if (!result) throw new Error(`No '${name}' result from Phase 2 DMV queries`);
     return requireMetadata(name, result);
   };
   const dmvResults: DmvResults = {
-    nodes: requireResult('nodes'),
-    columns: requireResult('columns'),
-    dependencies: requireResult('dependencies'),
+    nodes: requireResult(REQUIRED_DMV_QUERIES.nodes),
+    columns: requireResult(REQUIRED_DMV_QUERIES.columns),
+    dependencies: requireResult(REQUIRED_DMV_QUERIES.dependencies),
     constraints: optionalMetadata('constraints', resultMap.get('constraints'), logger),
     allObjects: allObjectsResult,
     platformInfo,

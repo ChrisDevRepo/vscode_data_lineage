@@ -59,15 +59,48 @@ function normalizedKey(key: string): string {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/-/g, '_');
 }
 
-function configuredSecrets(): string[] {
-  return Object.entries(globalThis.process?.env ?? {})
-    .filter(([key, value]) => SECRET_ENV_KEY.test(normalizedKey(key)) && typeof value === 'string' && value.length >= 8)
-    .map(([, value]) => value as string);
+const EXTERNAL_TRACING_FLAGS = [
+  'LANGSMITH_TRACING',
+  'LANGSMITH_TRACING_V2',
+  'LANGCHAIN_TRACING',
+  'LANGCHAIN_TRACING_V2',
+] as const;
+
+/** Host security hooks evaluated at the point of use so changes take effect during a session. */
+export interface RuntimeSecurity {
+  readonly configuredSecrets?: () => readonly string[];
+  readonly assertExternalTracingDisabled?: () => void;
+}
+
+/** Applies the runtime's security policy to a host-owned environment reader. */
+export function runtimeSecurityFromEnvironment(
+  read: () => Readonly<Record<string, string | undefined>>,
+): RuntimeSecurity {
+  return {
+    configuredSecrets: () => Object.entries(read()).flatMap(([key, value]) => (
+      value !== undefined && value.length >= 8 && SECRET_ENV_KEY.test(normalizedKey(key))
+        ? [value] : []
+    )),
+    assertExternalTracingDisabled() {
+      const environment = read();
+      const enabled = EXTERNAL_TRACING_FLAGS.filter((name) => {
+        const value = environment[name];
+        return value !== undefined
+          && (name === 'LANGCHAIN_TRACING' || value.toLowerCase() === 'true');
+      });
+      if (enabled.length > 0) {
+        throw new Error(
+          `External LangChain tracing is not supported by Data Lineage; unset ${enabled.join(', ')}.`,
+        );
+      }
+    },
+  };
 }
 
 /** Returns a stable refusal reason without returning or serializing the sensitive value. */
-export function sensitiveTraceReason(value: unknown): 'forbidden_key' | 'secret_value' | undefined {
-  const secrets = configuredSecrets();
+export function sensitiveTraceReason(
+  value: unknown, secrets: readonly string[] = [],
+): 'forbidden_key' | 'secret_value' | undefined {
   const seen = new WeakSet<object>();
   const visit = (item: unknown): 'forbidden_key' | 'secret_value' | undefined => {
     if (typeof item === 'string') {

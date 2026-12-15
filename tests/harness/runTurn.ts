@@ -1,4 +1,5 @@
 /** Runs the production runtime with a simulated gate policy and writes ignored diagnostic files. */
+import { runtimeSecurityFromEnvironment } from '../../src/ai/providers/traceSecurity';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -130,6 +131,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
 
   const runtime = new LineageRuntime({
     environment: 'node',
+    security: runtimeSecurityFromEnvironment(() => process.env),
     getSession: () => options.session,
     createRegistry: (model, signal) => buildAiToolRegistry(
       () => options.session,

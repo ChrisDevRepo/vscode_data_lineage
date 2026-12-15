@@ -69,36 +69,11 @@ export interface AgentRuntimeDeps extends AgentGraphDeps {
   readonly environment: HostEnvironment;
 }
 
-/**
- * Environment flags that make LangChain construct a LangSmith tracer. The AI runtime has no
- * external telemetry integration, so failing closed keeps that boundary explicit without declaring
- * LangSmith as a dependency or mutating process-wide environment variables shared with the
- * extension host.
- */
-const EXTERNAL_TRACING_FLAGS = [
-  'LANGSMITH_TRACING',
-  'LANGSMITH_TRACING_V2',
-  'LANGCHAIN_TRACING',
-  'LANGCHAIN_TRACING_V2',
-] as const;
-
-function assertExternalTracingDisabled(): void {
-  const enabled = EXTERNAL_TRACING_FLAGS.filter((name) => {
-    const value = globalThis.process?.env?.[name];
-    if (value === undefined) return false;
-    return name === 'LANGCHAIN_TRACING' || value.toLowerCase() === 'true';
-  });
-  if (enabled.length > 0) {
-    throw new Error(
-      `External LangChain tracing is not supported by Data Lineage; unset ${enabled.join(', ')}.`,
-    );
-  }
-}
-
 /** Production LangGraph runtime facade used by the host. */
 export class AgentRuntime {
   private readonly segment?: TurnSegment;
   private readonly waitInGraph: boolean;
+  private readonly security: AgentRuntimeDeps['security'];
   private readonly threadId: string;
   private readonly getSession: () => AiSession;
   private readonly sink: TurnEventSink;
@@ -122,6 +97,7 @@ export class AgentRuntime {
 
   constructor(deps: AgentRuntimeDeps) {
     this.segment = deps.segment;
+    this.security = deps.security;
     this.threadId = deps.threadId;
     this.getSession = deps.getSession;
     this.sink = deps.sink;
@@ -177,7 +153,7 @@ export class AgentRuntime {
         : { prompt, executionTrigger });
 
       for (;;) {
-        assertExternalTracingDisabled();
+        this.security?.assertExternalTracingDisabled?.();
         // An in-place approval cannot resize this invocation after scoping or refinement.
         const scope = this.waitInGraph ? session.model?.nodes.length
           : session.pendingExploration?.summary.scopeCount ?? session.stateMachine?.scopeSize;

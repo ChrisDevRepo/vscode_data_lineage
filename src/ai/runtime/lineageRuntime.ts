@@ -1,3 +1,4 @@
+import type { RuntimeSecurity } from '../providers/traceSecurity';
 import { canonicalJson } from '../support/canonicalJson';
 import { observeTurn, type LineageLifecycleEvent, type ObservedTurn } from '../observability/lineageLifecycle';
 import { sha256 } from '../support/sha256';
@@ -76,6 +77,7 @@ export interface LineageRuntimeDeps {
   readonly capturePreviewClear?: () => (() => void) | undefined;
   /** Where the host runs. */
   readonly environment: HostEnvironment;
+  readonly security?: RuntimeSecurity;
 }
 
 /**
@@ -174,6 +176,7 @@ export class LineageRuntime {
       sink: input.sink,
       signal: input.signal,
       environment: this.deps.environment,
+      security: this.deps.security,
       priorMessages: session.getDiscoveryHistory(),
       logger: this.deps.logger?.forTurn(requestKey, input.request.id),
       traceSyntheticRejection,

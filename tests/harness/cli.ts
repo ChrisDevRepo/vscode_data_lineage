@@ -5,7 +5,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type * as vscode from 'vscode';
 import { z } from 'zod';
 import { sanitizeProviderErrorDiagnostic } from '../../src/ai/support/text';
 import { AiTraceWriter } from '../../src/ai/observability/aiTraceWriter';
@@ -22,14 +21,13 @@ import { UiToHostMsgSchema } from '../../src/engine/shared/bridgeContract';
 import { readStoredRun, type StoredAiRun } from '../../src/ai/session/runStore';
 import { BuiltInConnectionSchema } from '../../src/engine/db/connectionSettings';
 import { openBuiltInSession } from '../../src/engine/db/builtInProvider';
-import { loadDmvQueries } from '../../src/host-vscode/dbHost';
 import { DEFAULT_CONFIG } from '../../src/engine/types';
 import { importDatabase, previewDatabase } from '../../src/engine/databaseImport';
 import { createHeadlessLogger } from './headlessLogger';
 import { GateRoundSchema, type GateRoundPolicy } from './gatePolicy';
 import { runHarnessTurn, type HarnessTurnOptions } from './runTurn';
-import { createHarnessSession, repoPath } from './sessionFactory';
-import { setShimLogSink, Uri } from './vscodeHostShim';
+import { createHarnessSession, loadHarnessDatabaseConfig, repoPath } from './sessionFactory';
+import { setShimLogSink } from './vscodeHostShim';
 
 const DEFAULT_PROMPT = 'Summarize the loaded database and its main dependencies.';
 const HELP = `Optional testing toolset (no scoring):
@@ -240,25 +238,24 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
   let traceWriter: AiTraceWriter | undefined;
   try {
     if (db) {
-      const outputChannel = logger as unknown as vscode.LogOutputChannel;
-      const queries = await loadDmvQueries(outputChannel, Uri.file(repoPath()) as vscode.Uri);
+      const queries = await loadHarnessDatabaseConfig(logger);
       const session = await openBuiltInSession(db, {
-        outputChannel, loadQueries: async () => queries,
+        outputChannel: logger, loadQueries: async () => queries,
         queryTimeoutSeconds: () => DEFAULT_CONFIG.dmvQueryTimeout,
         promptPassword: async () => undefined,
         acquireSqlToken: async () => { throw new Error('The headless harness has no Microsoft sign-in.'); },
-        secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} } as unknown as vscode.SecretStorage,
+        secrets: { get: async () => undefined, store: async () => {}, delete: async () => {} },
       }, { password: process.env.DB_TEST_PASSWORD, signal: controller.signal });
       if (!session) throw new Error('Database connection cancelled.');
       if (controller.signal.aborted) { await session.dispose(); throw new Error('Database connection cancelled.'); }
       const closeOnAbort = () => { void session.dispose().catch(() => logger.error('Database session cleanup failed.')); };
       controller.signal.addEventListener('abort', closeOnAbort, { once: true });
       try {
-        const preview = await previewDatabase(session, { queries, timeoutMs: options.timeoutMs }, outputChannel);
+        const preview = await previewDatabase(session, { queries, timeoutMs: options.timeoutMs }, logger);
         if (!preview.totalObjects) throw new Error('No visible test objects; check metadata permissions.');
         const model = await importDatabase(session, {
           schemas: preview.schemas.map(s => s.name), queries, timeoutMs: options.timeoutMs, externalRefs: true, database: db.database,
-        }, outputChannel, () => {});
+        }, logger, () => {});
         if (!model.nodes.length) throw new Error('Metadata import returned no objects.');
         result.runtime = controller.signal.aborted ? 'cancelled' : 'ok';
         result.objects = model.nodes.length;

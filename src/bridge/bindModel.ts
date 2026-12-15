@@ -1,3 +1,4 @@
+import { type Logger, LOG_TRUNC_LIST, trunc } from '../utils/log';
 import type { DatabaseModel } from '../engine/types';
 import { populateColumnStore } from '../engine/columnStore';
 import { buildBareGraph } from '../ai/support/graphUtils';
@@ -22,7 +23,7 @@ export interface ModelBinding {
  * cleared and the source labels set. Imports no Node module, so a browser host calls it directly.
  * Deriving the label from a path or connection stays with the host.
  */
-export function bindModelToSession(session: AiSession, model: DatabaseModel, binding: ModelBinding): void {
+export function bindModelToSession(session: AiSession, model: DatabaseModel, binding: ModelBinding, parseLogger?: Logger): void {
   session.columnStore.clear();
   session.clearDiscoveryTranscript(); // a new model invalidates prior-turn chat memory
   populateColumnStore(model, session.columnStore);
@@ -32,4 +33,47 @@ export function bindModelToSession(session: AiSession, model: DatabaseModel, bin
   session.modelConnectionInfo = binding.isDb ? binding.connectionInfo : undefined;
   session.currentProjectId = binding.projectId ?? null;
   session.sourceLabel = binding.sourceLabel;
+  recordParseStats(model, session, parseLogger);
+}
+
+/** Logs a summary of the SQL parsing results and stores it in the session. */
+function recordParseStats(model: DatabaseModel, sess: AiSession, logger?: Logger) {
+  const stats = model.parseStats;
+  sess.parseStats = stats ? {
+    resolvedEdges: stats.resolvedEdges,
+    parsedRefs: stats.parsedRefs,
+    droppedRefs: stats.droppedRefs.length,
+  } : null;
+  if (!stats || !logger) return;
+  const spCount = stats.spDetails.length;
+  logger.info(`Phase 2 Result: Construction Complete — ${model.nodes.length} objects, ${model.edges.length} edges, ${model.schemas.length} schemas`);
+  logger.info(`Phase 2 Result: Parsing Complete — ${spCount} objects scripted, ${stats.parsedRefs} refs found, ${stats.resolvedEdges} refs resolved`);
+  if (stats.droppedRefs.length > 0) {
+    logger.info(`Phase 2 Result: Dropped — ${stats.droppedRefs.length} refs unrelated (aliases/built-ins)`);
+  }
+
+  if (stats.unreadableDefinitions?.length) {
+    logger.warn(`Definition not readable (encrypted or no VIEW DEFINITION permission) — ${stats.unreadableDefinitions.length} object(s) loaded without edges`);
+    logger.debug(`Definitions not readable: ${stats.unreadableDefinitions.join(', ')}`);
+  }
+
+  for (const [label, names] of Object.entries(stats.unsupported ?? {})) {
+    if (!names.length) continue;
+    const text = `${label} not fully supported — loaded with the references the parser captures`;
+    logger.warn(`${text}: ${names.length} module(s), named in the debug log`);
+    logger.debug(`${text}: ${trunc(names, LOG_TRUNC_LIST)}`);
+  }
+
+  if (spCount === 0) {
+    logger.debug('No scripted objects (procedures/views) with valid definitions found for parsing.');
+  }
+
+  for (const sp of stats.spDetails) {
+    const inRefs = sp.inRefs?.length ? ` In:[${sp.inRefs.join(', ')}]` : '';
+    const outRefs = sp.outRefs?.length ? ` Out:[${sp.outRefs.join(', ')}]` : '';
+    logger.debug(`Parsed ${sp.name} — ${sp.inCount + sp.outCount} refs${inRefs}${outRefs}`);
+    if (sp.unrelated && sp.unrelated.length > 0) {
+      logger.debug(`  Unrelated: ${sp.unrelated.join(', ')}`);
+    }
+  }
 }

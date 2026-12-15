@@ -1,19 +1,30 @@
 /** Loads public DACPAC data and production parse rules/templates into a headless session. */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseParseRulesYaml } from '../../src/configCore';
-import { extractDacpac } from '../../src/engine/dacpacExtractor';
-import { populateColumnStore } from '../../src/engine/columnStore';
-import { loadRules } from '../../src/engine/sqlBodyParser';
-import { buildBareGraph } from '../../src/ai/support/graphUtils';
+import { createConfigLoader } from '../../src/configLoader';
+import { Logger, type LogChannel } from '../../src/utils/log';
+import { loadDacpacModel } from '../../src/bridge/handlers/load';
+import { bindModelToSession } from '../../src/bridge/bindModel';
 import { AiSession } from '../../src/ai/session/session';
-import { resolveAiOutputTemplates } from '../../src/ai/prompting/outputTemplates';
 import { type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
 import { shippedTurnBudget } from './turnBudget';
 
 /** Repository root: launchers run with the repository as their working directory. */
 export function repoPath(...segments: string[]): string {
   return join(process.cwd(), ...segments);
+}
+
+function bundled(name: string) {
+  const path = repoPath('assets', name);
+  return { path, read: () => readFile(path, 'utf8') };
+}
+
+const files = createConfigLoader({ bundled });
+
+/** Installs the shipped parser rules and reads the import queries for the headless runtime. */
+export async function loadHarnessDatabaseConfig(channel: LogChannel) {
+  await files.loadParseRules();
+  return createConfigLoader({ bundled }, Logger.create(channel, 'Config')).loadDmvQueries();
 }
 
 /** Inputs for one headless session; every path defaults to the tracked fixture/asset. */
@@ -50,15 +61,12 @@ export async function createHarnessSession(options: HarnessSessionOptions): Prom
 
   // Rules FIRST: `parseSqlBody` recovers far fewer dependencies without them, so a graph built
   // before this call is merely smaller rather than wrong — the hardest kind of defect to notice.
-  loadRules(parseParseRulesYaml(await readFile(repoPath('assets', 'defaultParseRules.yaml'), 'utf8')));
-  const buffer = await readFile(dacpacPath);
-  const model = await extractDacpac(buffer);
+  await files.loadParseRules();
+  const model = await loadDacpacModel(() => readFile(dacpacPath));
 
   const session = new AiSession();
-  session.templateSet = resolveAiOutputTemplates(await readFile(repoPath('assets', 'aiOutputTemplates.yaml'), 'utf8')).value;
-  populateColumnStore(model, session.columnStore);
-  session.model = model;
-  session.graph = buildBareGraph(model);
+  session.templateSet = await files.loadAiOutputTemplates();
+  bindModelToSession(session, model, { isDb: false, sourceLabel: 'dacpac' });
   const budget = shippedTurnBudget(options.contextWindow);
   return { session, budget };
 }

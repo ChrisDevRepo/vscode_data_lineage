@@ -1,3 +1,4 @@
+import { runtimeSecurityFromEnvironment } from '../../../src/ai/providers/traceSecurity';
 import http from 'node:http';
 import https from 'node:https';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,6 +56,7 @@ describe('AgentRuntime LangSmith egress boundary', () => {
       model: { identity: { name: 'Test model' } } as never,
       maxRounds: 10,
       environment: 'node',
+      security: runtimeSecurityFromEnvironment(() => process.env),
       registry: {} as never,
       sink,
     });
