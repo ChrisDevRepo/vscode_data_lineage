@@ -62,7 +62,7 @@ const nodeMap = new Map([[origin.id, origin]]);
 /** The o200k token count of the definition the bundle measures. */
 const o200kTokens = new Tiktoken(o200kBase).encode(getNodeDdl(origin.id, nodeMap)!).length;
 const bundle = (budget: TurnTokenBudget, include_ddl = false) =>
-  getScopeBundle(model, graph, null, { origin: origin.id, direction: 'downstream', depth: 1, include_ddl, include_dml: true }, budget, false) as {
+  getScopeBundle(model, graph, null, { origin: origin.id, upstream_depth: 0, downstream_depth: 1, include_ddl, include_dml: true }, budget, false) as {
     include_ddl?: boolean;
     code?: string;
     scope: { estimated_ddl_chars: number; estimated_ddl_tokens: number };

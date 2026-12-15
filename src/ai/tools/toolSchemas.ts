@@ -224,41 +224,9 @@ const IncludeDmlSchema = z.boolean().describe('false drops the write, delete and
 const ScopeIncludeDdlSchema = z.boolean().describe('`true` attaches the SQL bodies of the scope\'s nodes, refused over the discovery budget.');
 
 /**
- * Parameters of the `get_scope_bundle` discovery tool; both the model-facing and the dispatcher
- * schema, one flat object. Symmetric-vs-asymmetric discrimination is owned by the `superRefine`
- * below, at the one Zod boundary.
- */
-export const GetScopeBundleInputSchema = z.object({
-  origin: ScopeOriginSchema,
-  direction: z.enum(['upstream', 'downstream', 'bidirectional']).optional().describe('Direction of dependencies to include; defaults to bidirectional.'),
-  depth: ScopeDepthSchema.optional().describe('Optional symmetric hop depth, or -1 for the whole reachable chain. Omit to use the backend default of 3.'),
-  upstream_depth: ScopeDepthSchema.optional().describe('Optional upstream hop depth for an asymmetric bidirectional scope.'),
-  downstream_depth: ScopeDepthSchema.optional().describe('Optional downstream hop depth for an asymmetric bidirectional scope.'),
-  include_ddl: ScopeIncludeDdlSchema,
-  include_dml: IncludeDmlSchema,
-}).strict().superRefine((input, ctx) => {
-  const direction = input.direction ?? 'bidirectional';
-  if (direction === 'bidirectional') {
-    const symmetric = input.depth !== undefined;
-    const asymmetric = input.upstream_depth !== undefined && input.downstream_depth !== undefined;
-    if (symmetric && (input.upstream_depth !== undefined || input.downstream_depth !== undefined)) {
-      ctx.addIssue(rowIssue('invalid', 'depth_both', ['depth']));
-    }
-    if (!symmetric && !asymmetric && (input.upstream_depth !== undefined || input.downstream_depth !== undefined)) {
-      ctx.addIssue(rowIssue('invalid', 'depth_pair', ['upstream_depth']));
-    }
-  } else if (input.upstream_depth !== undefined || input.downstream_depth !== undefined) {
-    ctx.addIssue(rowIssue('invalid', 'depth_direction', ['direction']));
-  }
-});
-
-export type GetScopeBundleInput = z.infer<typeof GetScopeBundleInputSchema>;
-
-/**
- * Model-facing projection of `lineage_get_scope_bundle`, sent on every model call. Narrower than
- * {@link GetScopeBundleInputSchema}: no symmetric `depth` or `direction`, only
- * `upstream_depth`/`downstream_depth`, both required, so every call resolves to a bidirectional
- * scope with independent depths. The dispatcher still owns the full contract for non-model callers.
+ * Parameters of `lineage_get_scope_bundle`: the schema the model is served and the dispatcher
+ * parses. `upstream_depth` and `downstream_depth` are both required (no default), so every call
+ * is a bidirectional scope with independent depths.
  */
 export const GetScopeBundleModelSchema = z.object({
   origin: ScopeOriginSchema,
@@ -271,6 +239,8 @@ export const GetScopeBundleModelSchema = z.object({
   include_ddl: ScopeIncludeDdlSchema,
   include_dml: IncludeDmlSchema,
 }).strict();
+
+export type GetScopeBundleInput = z.infer<typeof GetScopeBundleModelSchema>;
 
 /**
  * The escape letter and the name of the C0 control characters a JSON escape (`\b`, `\t`, `\f`,

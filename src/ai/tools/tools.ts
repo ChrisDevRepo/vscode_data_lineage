@@ -442,14 +442,10 @@ export function getScopeBundle(
     return makeRejection({ fault: { code: REJECTION_CODES.notFound, variant: 'origin', path: ['origin'], typed: false } });
   }
 
-  const direction = input.direction ?? 'bidirectional';
   const includeDdl = input.include_ddl;
-  const symmetricDepth = input.depth ?? 3;
-  const upstreamDepth = direction === 'bidirectional' ? (input.upstream_depth ?? symmetricDepth) : undefined;
-  const downstreamDepth = direction === 'bidirectional' ? (input.downstream_depth ?? symmetricDepth) : undefined;
-  const singleDepth = input.depth ?? 3;
+  const { upstream_depth: upstreamDepth, downstream_depth: downstreamDepth } = input;
 
-  if (direction === 'bidirectional' && upstreamDepth === 0 && downstreamDepth === 0) {
+  if (upstreamDepth === 0 && downstreamDepth === 0) {
     const code = REJECTION_CODES.asymmetricDepthBothZero;
     return makeRejection({ code, faults: ['upstream_depth', 'downstream_depth'].map(field => ({ code, variant: 'scope' as const, path: [field], typed: false })) });
   }
@@ -459,17 +455,16 @@ export function getScopeBundle(
     ? resolveBfsGraph(origin, false, buildBareGraph(walkedModel(visibleModel(model, activeFilter), input.include_dml)), full).bfsGraph!
     : full;
   const levels = (depth: number) => (depth === WHOLE_CHAIN_DEPTH ? TRACE_ALL_LEVELS : depth);
-  const [upstreamLevels, downstreamLevels] = direction === 'upstream' ? [singleDepth, 0] : direction === 'downstream' ? [0, singleDepth] : [upstreamDepth!, downstreamDepth!];
   const upstreamDistance = new Map<string, number>();
   const downstreamDistance = new Map<string, number>();
-  const { nodeIds, edgeIds } = traceNodeWithLevels(walkGraph, origin, levels(upstreamLevels), levels(downstreamLevels),
+  const { nodeIds, edgeIds } = traceNodeWithLevels(walkGraph, origin, levels(upstreamDepth), levels(downstreamDepth),
     (id, side, level) => (side === 'upstream' ? upstreamDistance : downstreamDistance).set(id, level));
 
   // A follow-up edits its presented result; a first trace is offered the scope as a proposal.
   const overBudgetScope = (nodes: number, tokens: number, bytes: number) => (followUp
     ? checkScopeTokens(budget, nodes, tokens, bytes, { variant: 'follow_up' })
     : checkScopeTokens(budget, nodes, tokens, bytes, {}, {
-      scope_proposal: { origin: originNode.id, direction, depth: singleDepth, upstream_depth: upstreamDepth, downstream_depth: downstreamDepth },
+      scope_proposal: { origin: originNode.id, upstream_depth: upstreamDepth, downstream_depth: downstreamDepth },
     }));
 
   const overCap = overBudgetScope(nodeIds.size, 0, 0);
@@ -517,10 +512,9 @@ export function getScopeBundle(
 
   return {
     origin: originNode.id,
-    direction,
-    depth: direction === 'bidirectional' ? undefined : singleDepth,
-    upstream_depth: direction === 'bidirectional' ? (upstreamDepth ?? null) : undefined,
-    downstream_depth: direction === 'bidirectional' ? (downstreamDepth ?? null) : undefined,
+    direction: 'bidirectional',
+    upstream_depth: upstreamDepth,
+    downstream_depth: downstreamDepth,
     include_ddl: includeDdl,
     scope: {
       nodes: nodes.length,

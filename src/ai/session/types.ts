@@ -14,7 +14,6 @@ export interface DiscoveryScopeArtifact {
   readonly roundId: number;
   /** Canonical id of the node the BFS walked from. */
   readonly origin: string;
-  readonly direction: 'upstream' | 'downstream' | 'bidirectional';
   /** Ids of every node in the scope, origin included. */
   readonly nodeIds: readonly string[];
   /** Tuple representation of the scope's edges: [sourceNodeId, targetNodeId, edgeType]. */

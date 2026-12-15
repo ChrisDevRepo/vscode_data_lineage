@@ -16,7 +16,7 @@ import {
 } from '../tools/tools';
 import {
   parseToolInput,
-  GetScopeBundleInputSchema,
+  GetScopeBundleModelSchema,
   GetNeighborColumnsInputSchema,
   SearchObjectsInputSchema,
   GetObjectDetailInputSchema,
@@ -295,19 +295,18 @@ class ToolHandler implements ToolServices {
   private storeScopeWhenDiscovering(
     sess: AiSession,
     scope: { origin: string; nodes: ReadonlyArray<{ id: string }>; edges: Array<[string, string, string]> },
-    direction: 'upstream' | 'downstream' | 'bidirectional',
   ): void {
     if (this.deriveLmStage(sess).kind !== 'discover') return;
-    sess.storeDiscoveryScope({ roundId: sess.currentRoundId, origin: scope.origin, direction, nodeIds: scope.nodes.map(node => node.id), edges: scope.edges });
+    sess.storeDiscoveryScope({ roundId: sess.currentRoundId, origin: scope.origin, nodeIds: scope.nodes.map(node => node.id), edges: scope.edges });
   }
 
   public getScopeBundle(input: unknown): ToolResult {
-    const parsed = parseToolInput(GetScopeBundleInputSchema, input);
+    const parsed = parseToolInput(GetScopeBundleModelSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
     const sess = this.getSession();
     const followUp = this.deriveLmStage(sess).kind === 'completed';
     const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, followUp, sess.columnStore, msg => this.logger.debug(msg));
-    if ('nodes' in bundle) this.storeScopeWhenDiscovering(sess, bundle, bundle.direction);
+    if ('nodes' in bundle) this.storeScopeWhenDiscovering(sess, bundle);
     const result = this.logAndReturn('lineage_get_scope_bundle', bundle, input);
     // An over-budget scope is too large to answer inline: a discovery turn walks it hop by hop; a
     // follow-up is refused instead.
