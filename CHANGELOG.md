@@ -29,6 +29,10 @@
 - Stored procedure lineage identifies delete-only targets and uses binding evidence to resolve writes to same-named objects in different schemas.
 - Table statistics use the connection of the database shown in the graph, including while another database is being previewed.
 - Closing the graph cancels pending loads so they cannot update a newly opened graph.
+- Database previews and imports report invalid required metadata before building the graph.
+- Saved views resolve external files after their URLs are normalized.
+- AI chat avoids retrying completed responses. Anthropic model capabilities are checked for each authorized chat session.
+- AI exploration gives a more specific correction when a broad analysis is mistakenly started as a column trace.
 
 ### Dependencies
 - Security updates: dompurify, minimatch, tedious.
