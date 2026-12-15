@@ -396,10 +396,10 @@ body[data-ln-reduce-motion] *::after {
 }
 /* The composer's border is the input boundary (3:1 against the pane, WCAG 1.4.11); the template's
    own 10 % foreground tint is about 1.1:1. */
-.ln-chat-dock-pane [data-slot="aui_composer-shell"]:not([data-dragging="true"]) {
+.ln-chat-dock-pane [data-slot="aui_composer-shell"] {
   border-color: var(--ln-input-border);
 }
-.ln-chat-dock-pane [data-slot="aui_composer-shell"]:not([data-dragging="true"]):focus-within {
+.ln-chat-dock-pane [data-slot="aui_composer-shell"]:focus-within {
   border-color: var(--ln-focus-border);
 }
 /* The working dot pulses between full and half opacity; at half the foreground drops below 3:1 on

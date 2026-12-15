@@ -32,8 +32,6 @@ export interface ChatState {
    */
   ready: boolean;
   readOnlyCatalog?: boolean;
-  /** The host's active transport mode. */
-  provider: string;
   /** Set while a host lane lists live models in place of the configured ones. */
   live?: ChatStateFrame['live'];
   /** The picker's groups as the host registers them; each model names one. */
@@ -50,7 +48,7 @@ export type ChatAction =
   | { type: 'send'; text: string }
   | { type: 'clear-followups' }
   | { type: 'host-event'; turnId: string; event: TurnEvent; replacesAnalysis?: boolean }
-  | { type: 'host-state'; readOnlyCatalog?: boolean; provider: string; live?: ChatStateFrame['live']; groups: ChatStateFrame['groups']; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
+  | { type: 'host-state'; readOnlyCatalog?: boolean; live?: ChatStateFrame['live']; groups: ChatStateFrame['groups']; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
   | { type: 'host-history'; messages: ChatHistoryMessage[] }
   | { type: 'gate-decided'; turnId: string; gateId: string; decision: GateDecision };
 
@@ -58,7 +56,6 @@ export const initialChatState: ChatState = {
   messages: [],
   turnId: undefined,
   ready: false,
-  provider: 'api-key',
   groups: BASE_MODEL_GROUPS,
   models: [],
   selectedModelId: '',
@@ -126,7 +123,6 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'host-state':
       return {
         ...(action.acceptedFollowup === undefined ? state : appendUserMessage(state, action.acceptedFollowup)),
-        provider: action.provider,
         live: action.live,
         groups: action.groups,
         readOnlyCatalog: action.readOnlyCatalog,

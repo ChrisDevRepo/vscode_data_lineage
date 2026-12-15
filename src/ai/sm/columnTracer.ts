@@ -275,7 +275,7 @@ export class ColumnTracer {
    * @returns Validation result: any error, invalid routes, staged edges and the accepted entry
    *   sides when separate downstream obligations were supplied.
    */
-  validateColumnFlow(context: ColumnFlowContext): { error?: { error: string; hint: string }; invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
+  validateColumnFlow(context: ColumnFlowContext): { invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
     const {
       focusId, finding, nodeMap, model, store, log, removedSet, traceDirection, incomingRefs, contributorIds, callIndexes,
       returnTargets = [], callerTargets = [], incomingDownstreamRefs = [], roots = [],

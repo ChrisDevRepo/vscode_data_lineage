@@ -20,7 +20,7 @@ export interface ToolDefinition {
   /** The single Zod source for this tool's model-facing JSON Schema AND runtime validation. */
   readonly inputSchema: z.ZodType;
   /** Detailed model-facing selection guidance. */
-  readonly modelDescription?: string;
+  readonly modelDescription: string;
   /**
    * Whether invoking the tool reads state or commits a lifecycle transition. Anything except
    * `'read'` runs through the write-serializing effect queue; `'scope_store'` exists because the
@@ -210,13 +210,12 @@ export function resolveRegistrySchemas(
 }
 
 /**
- * The registry's tools as the model port takes them: name, selection guidance (the name when none)
- * and input schema.
+ * The registry's tools as the model port takes them: name, selection guidance and input schema.
  */
 export function modelToolDefinitions(registry: IToolRegistry): ModelToolDefinition[] {
   return registry.getTools().map((tool) => ({
     name: tool.name,
-    description: tool.modelDescription || tool.name,
+    description: tool.modelDescription,
     inputSchema: tool.inputSchema,
   }));
 }

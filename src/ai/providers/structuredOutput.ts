@@ -2,7 +2,10 @@
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import type { ToolRejection } from '../support/toolErrorEnvelope';
 
-/** Synthetic tool every provider is offered for a forced structured-output call. */
+/**
+ * Synthetic tool a `functionCalling` lane is offered for a forced structured-output call; a
+ * `jsonSchema` lane answers in reply text.
+ */
 export const STRUCTURED_OUTPUT_TOOL = 'structured_output';
 
 /** Model-facing description attached to the synthetic structured-output tool. */
@@ -19,8 +22,6 @@ export type StructuredOutputErrorCode =
 
 /** Bounded semantic failure returned to LangGraph without retaining raw provider output. */
 export class StructuredOutputError extends Error {
-  public readonly reason: string;
-
   constructor(
     /** The rejection the feedback ladder renders, as for a tool call. */
     public readonly rejection: ToolRejection,
@@ -28,7 +29,6 @@ export class StructuredOutputError extends Error {
     public readonly code: StructuredOutputErrorCode,
   ) {
     super(`Structured output was rejected: ${rejection.reason}.`);
-    this.reason = rejection.reason;
     this.name = 'StructuredOutputError';
   }
 }

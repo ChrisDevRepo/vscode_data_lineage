@@ -177,7 +177,7 @@ interface ProfilingTarget {
  * @param engineEdition - SQL Server engine edition for platform-specific sampling.
  * @param target - Facts about the profiled object.
  * @param rowCount - Known total row count.
- * @param sampleThreshold - Row count above which sampling applies; negative disables sampling.
+ * @param sampleThreshold - Row count above which sampling applies.
  * @param sampleSize - Target row count for the sample.
  * @internal
  */
@@ -188,12 +188,12 @@ export function planProfilingSample(
   sampleThreshold: number,
   sampleSize: number,
 ): ProfilingSample {
-  if (engineEdition === ENGINE_EDITION_FABRIC && sampleThreshold >= 0) {
+  if (engineEdition === ENGINE_EDITION_FABRIC) {
     // The probe stops one row beyond the threshold. It cannot provide a sample percentage.
     const sampled = rowCount > sampleThreshold;
     return { kind: 'bounded', rows: sampled ? sampleSize : sampleThreshold + 1, sampled };
   }
-  if (!(rowCount > sampleThreshold && sampleThreshold >= 0)) return { kind: 'none' };
+  if (rowCount <= sampleThreshold) return { kind: 'none' };
   const percent = computeSamplePercent(sampleSize, rowCount);
   const tablesampleValid = target.type === 'table' && !target.memoryOptimized
     && engineEdition !== ENGINE_EDITION_SYNAPSE_DEDICATED;

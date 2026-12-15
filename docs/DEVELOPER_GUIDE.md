@@ -37,6 +37,8 @@ stub (`stubs/langsmith/`) through npm `overrides`. If the bundle fails with
 `Could not resolve "langsmith"`, run `node scripts/repair-langsmith-stub.mjs`.
 `postinstall` runs it as well.
 
+`postinstall` also runs `patch-package` for `patches/@langchain+openai+1.8.6.patch`. Remove the patch, the `patch-package` step and its devDependency once a stable `@langchain/openai` release carries langchainjs PR #12403.
+
 ## Build
 
 | Command | What it does |

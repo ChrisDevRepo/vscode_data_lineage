@@ -13,6 +13,7 @@ import { registerConnectionCommands } from './connectionCommands';
 import { loadDmvQueries } from './dbHost';
 import { registerAiModelCommands } from './aiModelCommands';
 import { errorMessage } from '../utils/errorMessage';
+import { vscodeSettingName } from './settingName';
 
 /** Registers all user-facing and internal commands; returns their disposables. */
 export function registerCommands(
@@ -213,7 +214,7 @@ export function registerCommands(
         const model = await extractDacpac(buffer, undefined, {
           externalRefsEnabled: config.externalRefs.enabled,
         });
-        if (isModelOverLimit(model, config.maxNodes, configLogger, notifyError, key => `dataLineageViz.${key}`)) return;
+        if (isModelOverLimit(model, config.maxNodes, configLogger, notifyError, vscodeSettingName)) return;
         const sess = getSession();
 
         applyModelToSession(sess, model, false, null);

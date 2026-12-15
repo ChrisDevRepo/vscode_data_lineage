@@ -19,6 +19,7 @@ import {
 } from '../engine/db/connectionSettings';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
 import { errorMessage } from '../utils/errorMessage';
+import { vscodeSettingName } from './settingName';
 
 const WIZARD_TITLE = 'Add Database Connection';
 
@@ -323,7 +324,7 @@ export function createDbEnv(secrets: vscode.SecretStorage, outputChannel: LogCha
   return {
     secrets, outputChannel, loadQueries, queryTimeoutSeconds,
     timeoutAdvice: 'Increase dataLineageViz.dmvQueryTimeout if needed.',
-    settingName: (key) => `dataLineageViz.${key}`,
+    settingName: vscodeSettingName,
     promptPassword: promptForPassword, acquireSqlToken,
   };
 }

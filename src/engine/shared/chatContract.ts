@@ -134,7 +134,7 @@ export const HostToChatMsgSchemas = [ChatEventMsgSchema, ChatStateMsgSchema, Cha
 /** UI→host chat frames, joined into `UiToHostMsgSchema`; a refine decision
  * carries the change as `text`. */
 export const ChatToHostMsgSchemas = [
-  // The model shown when the user sent the request. Older clients omit it.
+  // The model shown when the user sent the request.
   z.object({ type: z.literal('chat.send'), text: z.string().min(1), modelId: ChatIdSchema.optional() }),
   z.object({ type: z.literal('chat.followup'), offerId: ChatIdSchema, modelId: ChatIdSchema.optional() }),
   z.object({ type: z.literal('chat.cancel'), turnId: ChatIdSchema }),

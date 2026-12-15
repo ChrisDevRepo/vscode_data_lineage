@@ -12,7 +12,7 @@ import type { SmState } from '../sm/navigationSnapshotSchema';
 import { sanitizeForLog, trunc, type Logger } from '../../utils/log';
 import type { FilterProfile } from '../../engine/shared/bridgeContract';
 import type { KeyValueStore } from '../../ports';
-import type { PresentationArtifact, ResultGraph } from './types';
+import type { PresentationArtifact } from './types';
 
 /** Committed report section header persisted with an AI run: label and linked node ids, no body. */
 interface StoredAiRunSection {
@@ -71,7 +71,7 @@ const StoredAiRunSchema = z.object({
   origin: z.string().nullable().catch(null),
   ddlHashes: z.record(z.string(), z.string()).catch(() => ({})),
   snapshot: NavigationSnapshotSchema,
-  sections: z.array(StoredAiRunSectionSchema).optional().catch(undefined),
+  sections: z.array(StoredAiRunSectionSchema).optional(),
 }).passthrough();
 
 /**
@@ -103,21 +103,12 @@ export function hashDdl(ddl: string | undefined): string {
     : UNKNOWN_DDL_HASH;
 }
 
-function toStoredSections(
-  sections: ReadonlyArray<{ readonly label: string; readonly node_ids?: readonly string[] }> | undefined,
-): StoredAiRunSection[] | undefined {
-  return sections
-    ? sections.map(sec => ({ label: sec.label, node_ids: [...(sec.node_ids ?? [])] }))
-    : undefined;
-}
-
 function toStoredRun(
   runId: string,
   checkpoint: SmState,
   ddlHashes: Record<string, string>,
-  rawSections: Parameters<typeof toStoredSections>[0],
+  sections: PresentationArtifact['sections'],
 ): StoredAiRun {
-  const sections = toStoredSections(rawSections);
   return {
     schemaVersion: 2,
     runId,
@@ -157,13 +148,10 @@ export function buildStoredRun(
  * so no hashes are recorded and no object reads as stale. `undefined` when the presentation carries
  * no run or checkpoint.
  */
-export function buildLiveRun(
-  artifact: PresentationArtifact | null,
-  fallbackSections?: ResultGraph['sections'] | null,
-): StoredAiRun | undefined {
+export function buildLiveRun(artifact: PresentationArtifact | null): StoredAiRun | undefined {
   const checkpoint = artifact?.checkpoint;
   if (!artifact?.runId || !checkpoint) return undefined;
-  return toStoredRun(artifact.runId, checkpoint, {}, artifact.sections ?? fallbackSections ?? undefined);
+  return toStoredRun(artifact.runId, checkpoint, {}, artifact.sections);
 }
 
 /**

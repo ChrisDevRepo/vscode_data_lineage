@@ -174,14 +174,6 @@ export const StartExplorationFreshProviderInputSchema = z.object({
   }
 });
 
-/**
- * What a served start schema parses to: the fresh fields, each null or absent on a refine, and the
- * refine's revision.
- */
-export type StartExplorationCall = {
-  readonly [K in keyof z.output<typeof StartExplorationFreshProviderInputSchema>]?: z.output<typeof StartExplorationFreshProviderInputSchema>[K] | null;
-} & { readonly proposalRevision?: number; readonly startObjectSpans?: z.output<typeof StartObjectSpansSchema> };
-
 /** Enforces the qualified column trace arguments already resolved from the user's command. */
 export function columnTraceCommandStartSchema(origin: string, columns: readonly string[], declaredColumns: readonly string[], identifierCaseSensitive?: boolean) {
   const resolvedOrigin = new Map([[origin, null]]);

@@ -16,6 +16,7 @@
 - Column traces show join and filter columns as indirect sources.
 - AI follow-ups that name a border table bring in its next-level objects.
 - AI runs saved by an older build show no run memory.
+- Four-part linked-server names keep the server in their external node.
 - With `ai.enabled` off, the chat tab stays collapsed and says that AI chat is turned off when opened.
 
 ### Fixed

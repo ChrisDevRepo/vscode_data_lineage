@@ -108,7 +108,7 @@ export function rejectSubmitFindingsNotation(
  */
 export function executeSubmitFindings(input: unknown, s: ToolServices, servedSchema: z.ZodType): ToolResult {
   const sess = s.getSession();
-  const engine = sess.stateMachine as NavigationEngine | null;
+  const engine = sess.stateMachine;
   if (!engine) return s.logAndReturn('lineage_submit_findings', makeRejection({ fault: { code: REJECTION_CODES.noActiveSession } }), input);
 
   const model = s.requireModel();

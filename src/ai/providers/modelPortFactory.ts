@@ -59,6 +59,16 @@ export interface ModelPortSources {
 }
 
 /**
+ * What {@link createConfiguredModelPort} takes: the port's options, the selected entry and the
+ * pause hook.
+ */
+export type ConfiguredModelPortOptions = ProviderModelPortOptions & {
+  readonly entryId: string;
+  /** Wait for a user action on the same live turn after a status read fails repeatedly. */
+  readonly pauseSynthesis?: (signal?: AbortSignal) => Promise<void>;
+};
+
+/**
  * Builds the port for `entryId`, the model the chat picker selected.
  *
  * An `entryId` with the live-model prefix names a model the active live lane lists, which needs no
@@ -70,7 +80,7 @@ export interface ModelPortSources {
  */
 export async function createConfiguredModelPort(
   sources: ModelPortSources,
-  options: ProviderModelPortOptions & { readonly entryId: string },
+  options: ConfiguredModelPortOptions,
 ): Promise<ProviderModelPort> {
   const { asyncSynthesis, authorizeSynthesis } = sources;
   const lanes = sources.lanes ?? [];
@@ -80,7 +90,7 @@ export async function createConfiguredModelPort(
   const submissionRetries = policy.data?.submissionRetries;
   const canEditCatalog = sources.readOnlyCatalog === false;
   const missingModel = canEditCatalog ? live?.emptyNotice ?? NO_MODEL_MESSAGE : NO_AVAILABLE_MODELS;
-  const { entryId, ...portOptions } = options;
+  const { entryId, pauseSynthesis, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (!live) throw new ModelPortError('invalid_request', missingModel);
     const chat = live.chat(entryId);
@@ -97,9 +107,8 @@ export async function createConfiguredModelPort(
   }
   const named = async (model: NamedModelEntry, credential: Credential) => {
     const capabilities = await NAMED_PROVIDERS[model.provider].capabilities?.(model, credential, options.logger);
-    const pause = options.pauseSynthesis;
-    const background = asyncSynthesis === true && authorizeSynthesis && pause
-      ? { authorize: () => authorizeSynthesis(model), pause, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
+    const background = asyncSynthesis === true && authorizeSynthesis && pauseSynthesis
+      ? { authorize: () => authorizeSynthesis(model), pause: pauseSynthesis, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
       : undefined;
     return createNamedModelPort(model, credential, portOptions, {
       submissionRetries, background, environment: sources.environment, defaultEffort: sources.reasoningEffort, capabilities,

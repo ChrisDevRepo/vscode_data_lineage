@@ -7,7 +7,8 @@ import type { Connection } from 'tedious';
 import type { DbCellValue, IDbColumn, IServerInfo, SimpleExecuteResult } from '../../types/database';
 import { Logger, type LogChannel } from '../../utils/log';
 import { StoredConnectionInfoSchema, type StoredConnectionInfo } from '../shared/bridgeContract';
-import { readSavedPassword, savePassword, describeConnection, resolveServerAddress, AZURE_SQL_HOST, type BuiltInConnection, type SecretStore } from './connectionSettings';
+import { readSavedPassword, savePassword, describeConnection, resolveServerAddress, AZURE_SQL_HOST, type BuiltInConnection } from './connectionSettings';
+import type { SecretStore } from '../../ports';
 import { redactSecrets } from '../../utils/redact';
 import type { DbQueryOptions, DbSession } from './dbSession';
 import type { DmvQuery } from '../connectionManager';
@@ -191,6 +192,18 @@ async function yamlQuerySql(loadQueries: () => Promise<DmvQuery[]>, name: string
   return (await loadQueries()).find((q) => q.name === name)?.sql;
 }
 
+/**
+ * Reads the engine edition id from the first row of the `platform-info` result.
+ * @throws When the column is missing or its first cell is NULL or not an integer.
+ * @internal
+ */
+export function engineEditionOf(result: SimpleExecuteResult): number {
+  const at = result.columnInfo.findIndex((c) => c.columnName.toLowerCase() === 'engine_edition');
+  const cell = at < 0 ? undefined : result.rows[0]?.[at];
+  if (!cell || cell.isNull || !/^\d+$/.test(cell.displayValue)) throw new Error('platform-info returned no engine_edition');
+  return Number(cell.displayValue);
+}
+
 /** A `tedious` connection wrapped as a {@link DbSession}. */
 class BuiltInSession implements DbSession {
   readonly provider = 'builtIn' as const;
@@ -265,10 +278,7 @@ class BuiltInSession implements DbSession {
   async getServerInfo(): Promise<IServerInfo> {
     const sql = await yamlQuerySql(this.loadQueries, 'platform-info');
     if (!sql) throw new Error("The DMV queries YAML defines no 'platform-info' query, so server details are unavailable.");
-    const result = await this.executeSimpleQuery(sql);
-    const at = result.columnInfo.findIndex((c) => c.columnName.toLowerCase() === 'engine_edition');
-    const cell = result.rows[0]?.[at];
-    return { engineEditionId: (cell && !cell.isNull ? Number.parseInt(cell.displayValue, 10) : 0) || 0 };
+    return { engineEditionId: engineEditionOf(await this.executeSimpleQuery(sql)) };
   }
 
   async dispose(): Promise<void> {

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
+import * as os from 'os';
 import { type AiSession } from '../ai/session/session';
 import { Logger } from '../utils/log';
 import { OUTPUT_POINTER } from './outputChannel';
@@ -22,6 +23,7 @@ import { createDbEnv } from './connectionCommands';
 import { connectionFailure, reportConnectionError } from './connectionErrors';
 import { isTransientConnectionError } from '../engine/db/connectionErrorKind';
 import { withReloadGuard, type ReloadGuard } from './reloadGuard';
+import { vscodeSettingName } from './settingName';
 
 declare const __BUILD_TIMESTAMP__: string;
 
@@ -165,7 +167,7 @@ export function createMessageHandlers(
     loadDemo: loadDemoFlag,
     chat,
     diagnosticsPointer: OUTPUT_POINTER,
-    settingName: (key) => `dataLineageViz.${key}`,
+    settingName: vscodeSettingName,
     db: {
       connect: (...args) => connectDatabase(dbEnv, ...args),
       failure: connectionFailure,
@@ -258,6 +260,7 @@ export function buildDebugDump(context: vscode.ExtensionContext, getSession: () 
     buildStamp,
     hostName: 'VS Code',
     hostVersion: vscode.version,
+    platform: `${os.type()} ${os.release()} (${os.arch()})`,
     stateMachineDumpHint: 'use Data Lineage: Dump AI State Machine',
     settings: () => {
       const cfg = vscode.workspace.getConfiguration('dataLineageViz');

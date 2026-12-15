@@ -5,6 +5,7 @@ import { ClassificationSchema } from '../session/classification';
 import { InitSnapshotSchema, NavigationCheckpointSchema } from '../sm/navigationSnapshotSchema';
 import type { ScopeSummary } from '../sm/smTypes';
 import { PendingGateSchema } from '../session/sessionPhase';
+import type { AiSession } from '../session/session';
 
 const id = z.string().min(1);
 const count = z.int().nonnegative();
@@ -64,7 +65,7 @@ export type SaveCommittedHop = (
 const handoff = z.discriminatedUnion('kind', [
   z.strictObject({ ...common, kind: z.literal('gate'), proposal, ctOrigin: id.optional() }),
   z.strictObject({ ...common, ...CommittedHopSchema.shape }),
-]);
+]) satisfies z.ZodType<ReturnType<AiSession['turnCheckpoint']>>;
 const versions = z.record(z.string(), z.union([z.number(), z.string()]));
 const pausedTuple = z.object({
   config: z.object({ configurable: z.object({
@@ -97,7 +98,10 @@ function readPause(value: unknown, threadId: string) {
   return tuple;
 }
 
-/** Export only the latest root pause. The host must protect these sensitive bytes at rest. */
+/**
+ * Export only the latest root pause. The host must protect these sensitive bytes at rest.
+ * @public Host and fork API (docs/DEVELOPER_GUIDE.md); the repo's own callers are tests.
+ */
 export async function exportPausedCheckpoint(
   saver: MemorySaver, threadId: string, checkpointId: string,
 ): Promise<Uint8Array> {
@@ -112,6 +116,7 @@ export async function exportPausedCheckpoint(
 /**
  * Restore a trusted host's authenticated export. Authenticate before calling because the native
  * serializer revives message classes. The host still authorizes and claims the revision on resume.
+ * @public Host and fork API (docs/DEVELOPER_GUIDE.md); the repo's own callers are tests.
  */
 export async function importPausedCheckpoint(
   bytes: Uint8Array, threadId: string,

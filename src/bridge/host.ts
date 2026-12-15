@@ -62,7 +62,10 @@ export interface WebviewPostTarget {
   readonly webview: { postMessage(message: unknown): PromiseLike<boolean> };
 }
 
-/** Raises the toast for a dropped frame, once per session and key. */
+/**
+ * Raises the toast for a dropped frame, once per session and key. `message` has no final period,
+ * so the host can append where to look.
+ */
 export type DropNotice = (logger: Logger, operation: string, message: string, key: string) => void;
 
 /**
@@ -97,7 +100,7 @@ export function postValidated<S extends z.ZodTypeAny>(
       logger.error(operation, undefined);
       return Promise.resolve(false);
     }
-    const message = `Data Lineage dropped an internal "${type}" message that failed validation — the view may be incomplete. See the Data Lineage output channel for detail.`;
+    const message = `Data Lineage dropped an internal "${type}" message that failed validation — the view may be incomplete`;
     onDrop(logger, operation, message, `${label}(${type})`);
     return Promise.resolve(false);
   }
@@ -176,7 +179,10 @@ export interface HandlerPorts {
   readonly store: { load(): ProjectStore; save(store: ProjectStore): Promise<void> };
   /** Whether the panel opens on the demo model. */
   readonly loadDemo: boolean;
-  /** Moves the project store of an older version into place when a host has legacy state. */
+  /**
+   * Called on every `ready`: moves the project store of an older version into place when the host
+   * has legacy state; a host with none returns at once.
+   */
   readonly migrate?: () => Promise<void>;
   readonly chat?: ChatController;
   /**

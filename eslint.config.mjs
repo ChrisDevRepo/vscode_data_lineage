@@ -12,8 +12,8 @@ const HOST_ADAPTER = {
   message: 'Only the webview bootstrap picks the host adapter; core reaches it through a port.',
 };
 const WEBVIEW_COMPONENTS = {
-  regex: String.raw`(?:^|\u002F)components(?:\u002F|$)`,
-  message: 'The engine stays independent of the webview; move the shared type or helper out of src/components.',
+  regex: String.raw`(?:^|\u002F)(?:components|hooks)(?:\u002F|$)`,
+  message: 'The engine stays independent of the webview; move the shared type or helper out of src/components and src/hooks.',
 };
 
 function restrictImports(patterns) {
@@ -62,7 +62,7 @@ export default tseslint.config(
     plugins: { tsdoc, sonarjs, '@typescript-eslint': tseslint.plugin },
     rules: {
       'tsdoc/syntax': 'error',
-      // Dead code and swallowed errors the 2026-12-14 cleanup review fixed by hand in several places.
+      // Dead stores, unused collections and empty catches are errors.
       'no-empty': ['error', { allowEmptyCatch: false }],
       'sonarjs/no-dead-store': 'error',
       'sonarjs/no-unused-collection': 'error',

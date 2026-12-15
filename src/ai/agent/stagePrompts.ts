@@ -128,8 +128,9 @@ export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptConte
  * same-mode hops; a mode change is a real contract change and earns its miss.
  */
 export function buildActiveInstruction(sess: AiSession, ctx: StagePromptContext, hopMode: 'bb' | 'ct'): StageSystemInstruction {
-  const engine = sess.stateMachine as NavigationEngine;
   const classification = sess.requireLockedClassification();
+  const engine = sess.stateMachine;
+  if (!engine) throw new Error('Active instruction requires an exploration engine.');
   const isCtMode = hopMode === 'ct';
   const smProtocol = buildSmProtocol({
     targetColumns: isCtMode ? engine.columnAspect?.target_columns : undefined,
@@ -267,7 +268,7 @@ export function buildSynthesisInstruction(
   ctx: StagePromptContext,
   result?: ReturnType<NavigationEngine['getResult']>,
 ): StageSystemInstruction {
-  const engine = sess.stateMachine as NavigationEngine | null;
+  const engine = sess.stateMachine;
   const stage = resolveStage(sess, 'synthesis', sess.requireLockedClassification());
   const stableContext = buildStableContextBlocks(sess, engine);
   const analysisMode: 'bb' | 'ct' = engine?.currentAnalysisMode ?? 'bb';

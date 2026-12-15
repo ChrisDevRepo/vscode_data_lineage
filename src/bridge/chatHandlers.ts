@@ -12,11 +12,14 @@ import { canonicalJson } from '../ai/support/canonicalJson';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
 import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
-import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { isNamedEntry, parseModelEntries, thinkingLevel } from '../ai/providers/modelEntries';
 import { laneCommands, liveLaneOf, pickerGroups, type ModelLane } from '../ai/providers/modelLanes';
-import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
+import {
+  createConfiguredModelPort,
+  type ConfiguredModelPortOptions,
+  type ModelPortSources,
+} from '../ai/providers/modelPortFactory';
 import type { LineageRuntime, LineageRuntimeRunInput, SegmentResult, TurnSegment } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink, type ChatDiagnostics } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
@@ -101,7 +104,7 @@ export interface ChatHostDeps {
    */
   readonly createPort?: (
     sources: ModelPortSources,
-    options: ProviderModelPortOptions & { readonly entryId?: string },
+    options: ConfiguredModelPortOptions,
   ) => Promise<ModelPort>;
 }
 
@@ -477,7 +480,7 @@ export class ChatController {
     } finally {
       this.flushText(turn);
       if (sink.terminalStatus === 'error' && this.ownsTurn(turn)) {
-        // The error line stands alone in the Output channel: the stop's fields (source, code,
+        // The error line stands alone in the log: the stop's fields (source, code,
         // phase, tool, field paths, the redacted external message of a provider or network stop)
         // and the model entry. The message the chat shows can name catalog objects, so it and the
         // sanitized cause chain go to debug; a provider's own failure line comes from the port.
@@ -568,7 +571,7 @@ export class ChatController {
       createNotices(this.deps.notifier).notifyWarningOnce(
         this.deps.logger,
         'Chat model entries',
-        `Data Lineage: ai.models entry ${invalid.map((entry) => `"${entry.name}"`).join(', ')} is invalid and is not offered.`,
+        `Data Lineage: ${this.deps.settingName?.('ai.models') ?? 'ai.models'} entry ${invalid.map((entry) => `"${entry.name}"`).join(', ')} is invalid and is not offered.`,
       );
     }
     // `shown` is the level the picker text names; `tag` tells a same-named model apart

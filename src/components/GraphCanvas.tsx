@@ -833,7 +833,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
     );
   }, [fitView]);
   const [dockPosition, setDockPositionState] = useState<AiDockPosition>(() => {
-    const saved = (host.getState() as Record<string, unknown> | undefined)?.[AI_DOCK_STATE_KEY];
+    const saved = (host.getState())?.[AI_DOCK_STATE_KEY];
     return saved === 'left' || saved === 'bottom' ? saved : 'right';
   });
   /** The report panel's measured size on the current dock edge; null until it reports there. */

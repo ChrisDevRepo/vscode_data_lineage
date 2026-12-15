@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { mountWebview } from './webview/mountWebview';
 import { createVsCodeTransport } from './host-vscode/webview/transport';
 import { mirrorVsCodeTheme } from './host-vscode/webview/themeAttributes';
+import { vscodeSettingName } from './host-vscode/settingName';
 
 z.config({ jitless: true });
 
@@ -24,7 +25,7 @@ void mountWebview(root, {
   chatEnabled: window.AI_CHAT_ENABLED,
   logoUri: window.LOGO_URI,
   settingsName: 'VS Code settings',
-  settingName: key => `dataLineageViz.${key}`,
+  settingName: vscodeSettingName,
   loadHelpContent: async () => (await import('./host-vscode/webview/help'))
     .createHelpContent(host, window.LOGO_URI, window.AI_CHAT_ENABLED === true),
 });

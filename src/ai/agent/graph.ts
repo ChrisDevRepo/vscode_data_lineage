@@ -51,6 +51,7 @@ import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
 import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
 import { getModelNodeMap } from '../tools/handlers/toolServices';
 import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, type Logger } from '../../utils/log';
+import { isCancellationOutcome } from '../support/cancellation';
 import { escapeDelimitedJson, escapeMarkdownText, escapePromptText, truncAtWordBoundary, describeTurnStop, hopProgressBlock, sanitizeProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../support/text';
 import {
   buildActiveHopInstruction,
@@ -501,7 +502,7 @@ export function buildAgentGraph(
       onToolCallNotation: {
         lineage_submit_findings: (call, schema) => {
           const sess = deps.getSession();
-          const engine = sess.stateMachine as NavigationEngine | null;
+          const engine = sess.stateMachine;
           if (!engine) return null;
           return rejectSubmitFindingsNotation(call, schema, engine, sess.model ? getModelNodeMap(sess.model) : undefined);
         },
@@ -578,7 +579,7 @@ export function buildAgentGraph(
       const terminal: AgentStateUpdate = { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
       return { terminal, nextAttempt: priorAttempt };
     }
-    const nextAttempt = recordAttempt(priorAttempt, result, phaseLabel, startedAt);
+    const nextAttempt = recordAttempt(priorAttempt, result, phaseLabel, startedAt, plan.input.stepEndingTools);
     const terminal = attemptFailure(result, nextAttempt, ...failure);
     if (!terminal && result.stop === 'continue') emitRepairProgress(phaseLabel, failure[0], priorAttempt, nextAttempt);
     return terminal ? { terminal, nextAttempt } : { result, nextAttempt };
@@ -665,7 +666,7 @@ export function buildAgentGraph(
         if (!(error instanceof StructuredOutputError)) throw error;
         deps.reportLifecycle?.({ type: 'classification-rejected', category: 'answer_format' });
         deps.logger?.debug(
-          `[Gate] typed-reply classification failed, proposal stays pending — revision=${held.revision} code=${error.code} reason=${sanitizeForLog(error.reason)}`,
+          `[Gate] typed-reply classification failed, proposal stays pending — revision=${held.revision} code=${error.code} reason=${sanitizeForLog(error.rejection.reason)}`,
         );
         deps.sink.stream(UNREAD_GATE_REPLY);
         return { ctx, messages, outcome: 'ok', toolAttempt: null, phase: 'done' };
@@ -796,7 +797,7 @@ export function buildAgentGraph(
       ? columnTraceCommandStartSchema(commandOrigin, targetColumns, traceStartColumnNames(sess, commandOrigin), sess.model?.identifierCaseSensitive)
       : undefined;
     const startedAt = Date.now();
-    const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(compileInstructionPlan({
+    const plan = compileInstructionPlan({
         kind: 'converse',
         stage: { kind: 'sm_entry' },
         registry: deps.registry,
@@ -811,10 +812,11 @@ export function buildAgentGraph(
         proseGate: 'buffer-until-tool',
         // The budget reroute promises one approval card: a text-only reply is repaired toward it.
         ...(requiredTerminalTool ? { requiredTerminalTool } : {}),
-    }), priorAttempt));
+    });
+    const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(plan, priorAttempt));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
-    const nextAttempt = recordAttempt(priorAttempt, res, 'sm_entry', startedAt, requiredTerminalTool);
+    const nextAttempt = recordAttempt(priorAttempt, res, 'sm_entry', startedAt, plan.input.stepEndingTools);
     if (res.stop === 'error') {
       return { ...fail(res.turnStop), toolAttempt: nextAttempt };
     }
@@ -896,7 +898,7 @@ export function buildAgentGraph(
       modelUserMessage(buildGateRefinePrompt(scopeMd, refine, proposal.revision)),
     ];
     const refineStartedAt = Date.now();
-    const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(compileInstructionPlan({
+    const plan = compileInstructionPlan({
       kind: 'converse',
       stage: { kind: 'sm_entry' },
       registry: deps.registry,
@@ -909,10 +911,11 @@ export function buildAgentGraph(
       signal: deps.signal,
       controls: ['gate', 'refusal'],
       proseGate: 'buffer-until-tool',
-    }), priorAttempt));
+    });
+    const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(plan, priorAttempt));
 
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
-    const nextAttempt = recordAttempt(priorAttempt, res, 'gate_refine', refineStartedAt);
+    const nextAttempt = recordAttempt(priorAttempt, res, 'gate_refine', refineStartedAt, plan.input.stepEndingTools);
     if (res.stop === 'error') {
       deps.logger?.warn(`Scope refinement failed — ${turnStopLogFields(res.turnStop)}, proposal kept pending`);
       return keepPendingGate(res.turnStop);
@@ -963,7 +966,7 @@ export function buildAgentGraph(
       return fail({ source: 'internal', code: 'activation_rejected', phase: 'gate_approve' });
     }
     deps.clearPreview?.();
-    const engine = activation.engine as NavigationEngine;
+    const engine = activation.engine;
     if (cachedDiscoverySummary) engine.setDiscoverySummary(cachedDiscoverySummary);
     return {
       messages: [new RemoveMessage({ id: REMOVE_ALL_MESSAGES }), modelUserMessage(buildActiveContinuationAnchor())],
@@ -988,7 +991,7 @@ export function buildAgentGraph(
 
   const activeCoordinatorNode = (state: AgentStateType): AgentStateUpdate => {
     const sess = deps.getSession();
-    const engine = sess.stateMachine as NavigationEngine | null;
+    const engine = sess.stateMachine;
     if (!engine) return fail('Active phase started without an exploration engine.');
 
     if (state.handoff?.kind === 'hop') interrupt({ completed: state.activeHopCount });
@@ -1012,7 +1015,7 @@ export function buildAgentGraph(
 
   const activeWorkerNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
     const sess = deps.getSession();
-    const engine = sess.stateMachine as NavigationEngine | null;
+    const engine = sess.stateMachine;
     if (!engine) return fail('Active phase started without an exploration engine.');
     if (deps.signal?.aborted) return { outcome: 'cancelled', phase: 'done' };
 
@@ -1146,6 +1149,7 @@ export function buildAgentGraph(
           const checkpoint = CommittedHopSchema.parse(handoff ?? sess.turnCheckpoint(hopProgress.binding));
           await hopProgress.save({ completed, checkpoint }, deps.signal);
         } catch (error) {
+          if (isCancellationOutcome(error, deps.signal)) return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
           deps.logger?.debug(`progress save failed — ${trunc(sanitizeForLog(error instanceof Error ? error.message : String(error)), LOG_TRUNC_REJECTION)}`);
           return fail({ source: 'internal', code: 'progress_save_failed', phase: 'active',
             detail: 'Could not save analysis progress.' });
@@ -1185,7 +1189,7 @@ export function buildAgentGraph(
 
   const synthesisNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
     const sess = deps.getSession();
-    const engine = sess.stateMachine as NavigationEngine | null;
+    const engine = sess.stateMachine;
     if (!engine) return fail('Synthesis requires a completed exploration engine.');
     if (state.handoff?.kind === 'hop') {
       interrupt({ completed: state.activeHopCount });

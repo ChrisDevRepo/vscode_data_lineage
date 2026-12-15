@@ -24,7 +24,7 @@ const MAX_RECENT_NOTICES = 5;
 const MAX_RECENT_FAULT_LINES = 3;
 
 /** One ring entry: an engine notice names its node; a fault line of a rejected call names none. */
-export type RecentRejection = { nodeId?: string; reason: string; atHop: number };
+type RecentRejection = { nodeId?: string; reason: string; atHop: number };
 
 
 /**

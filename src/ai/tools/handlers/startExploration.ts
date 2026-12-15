@@ -10,7 +10,7 @@ import { DEFAULT_EXPLORATION_QUESTION, type DepthIntent } from '../../sm/smTypes
 import { depthSidesDiffer, directionFromDepth, type DepthSideValue } from '../../../engine/shared/explorationDepthContract';
 import { sanitizeForLog, trunc } from '../../../utils/log';
 import { schemaKey } from '../../../utils/sql';
-import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationCall, type StartExplorationHandoffProviderInputSchema } from '../toolSchemas';
+import { parseToolInput, WHOLE_CHAIN_DEPTH, type StartExplorationFreshProviderInputSchema, type StartExplorationHandoffProviderInputSchema, type StartExplorationRefineProviderInputSchema } from '../toolSchemas';
 import { PendingGateSchema } from '../../session/sessionPhase';
 import { renderScopeSummaryMd } from '../../prompting/scopeSummaryRenderer';
 import { redactMissionBriefForLog } from '../../support/missionBriefDiagnostics';
@@ -75,13 +75,15 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
 
   const parsed = parseToolInput(servedSchema, input);
   if (!parsed.ok) return s.logAndReturn('lineage_start_exploration', parsed.error, loggedInput);
-  const data = parsed.data as StartExplorationCall;
+  // The served schema is the fresh or the refine one; a refine call alone carries its revision.
+  const data = parsed.data as z.output<typeof StartExplorationFreshProviderInputSchema> | z.output<typeof StartExplorationRefineProviderInputSchema>;
+  const isRefineCall = 'proposalRevision' in data;
   if (data.mission_brief) {
     s.logger.debug(`[Mission] provenance=tool_payload len=${data.mission_brief.length}`);
   }
 
   const revision = sess.pendingExploration?.revision;
-  if (isRefining && data.proposalRevision !== revision) {
+  if (isRefining && (!isRefineCall || data.proposalRevision !== revision)) {
     return s.logAndReturn('lineage_start_exploration', makeRejection({
       fault: { code: REJECTION_CODES.staleProposalRevision, variant: 'stale', path: ['proposalRevision'], facts: { revision }, typed: false },
       reasonGroup: 'plain',
@@ -124,7 +126,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const excludeNodeIds = exclusions(data.excludeNodeIds, pendingInit?.excludeNodeIds, engine.getGuiExcludedNodeIds(), identifierKey);
   const passNodeIds = listOr(data.passNodeIds, pendingInit?.passNodeIds);
   const scopeNotes = listOr(data.scopeNotes, pendingInit?.scopeNotes);
-  const refineOrigin = isRefining ? (data.origin ?? pendingInit?.origin ?? '') : (data.origin ?? '');
+  const refineOrigin = isRefineCall ? (data.origin ?? pendingInit!.origin) : data.origin;
   const canonicalRefineQuestion = resolveCanonicalQuestion({
     lastDiscoveryQuestion: sess.lastDiscoveryQuestion,
     currentTurnPrompt: sess.currentTurnPrompt,
@@ -134,7 +136,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const refineAnalysisMode = data.analysisMode ?? pendingInit?.analysisMode;
   // A refine's new span claim is anchored to the change instruction's own verbatim text; empty
   // spans keep the proven prior origin, and a failed claim replaces it with no authority.
-  const claim = isRefining && binding?.refinementText !== undefined && data.startObjectSpans?.length
+  const claim = isRefining && isRefineCall && binding?.refinementText !== undefined && data.startObjectSpans.length
     ? bindCtStartClaim(binding, sess, binding.refinementText, data.startObjectSpans) : binding;
   const enforceBinding = claim !== undefined && refineAnalysisMode === 'ct';
   const boundStart = (path: 'origin' | 'analysisMode', variant: 'ct_start_origin' | 'ct_start_mode', expected: string): ToolResult =>
@@ -174,7 +176,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const sameDepthIntent = (a?: DepthIntent, b?: DepthIntent): boolean =>
     !!a && !!b && !depthSidesDiffer(a.upstream, b.upstream) && !depthSidesDiffer(a.downstream, b.downstream);
   const refineScopeChanged = isRefining && (
-    identifierKey(refineOrigin) !== identifierKey(pendingInit?.origin ?? '')
+    identifierKey(refineOrigin) !== identifierKey(pendingInit!.origin)
     || refineAnalysisMode !== pendingInit?.analysisMode
     || !sameStringSet(refineTargetColumns, pendingInit?.targetColumns)
     || !sameDepthIntent(depthIntent, pendingInit?.depthIntent)

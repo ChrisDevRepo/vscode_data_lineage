@@ -41,7 +41,7 @@ import { combineToolRejections, makeRejection, routeText, setAtPath, type CheckF
  * them. A union stays strict: stripped, its first option would admit an item meant for another.
  */
 function stripSurplusKeys<T>(schema: ZodType<T>): ZodType<T> {
-  return schema instanceof z.ZodObject ? schema.strip() as unknown as ZodType<T> : schema;
+  return schema instanceof z.ZodObject ? schema.strip() as ZodType<T> : schema;
 }
 
 /**
@@ -599,7 +599,7 @@ export class NavigationEngine {
     pruneNeighbors: ReadonlyArray<{ readonly id: string; readonly index: number }>,
     questions: ReadonlyArray<{
       readonly nodeId: string;
-      readonly question?: string;
+      readonly question: string;
       readonly caller_context?: ScalarReturnTarget | null;
       readonly index: number;
     }>,
@@ -710,7 +710,7 @@ export class NavigationEngine {
         callerContext = { ...target, callerTaskId: callerTask.id, ddlHash: sha256(ddl) };
       }
       requested.add(nid);
-      routeRequests.push({ nodeId: nid, question: q.question ?? '', ...(callerContext ? { callerContext } : {}) });
+      routeRequests.push({ nodeId: nid, question: q.question, ...(callerContext ? { callerContext } : {}) });
     }
 
     return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, routeRequests, requested };

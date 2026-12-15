@@ -34,9 +34,8 @@ export const MAX_ID_LIST_LENGTH = 500;
 
 /**
  * Upper bound, in characters, on the AI report markdown the UI hands back for the host's
- * report action. The `ai-report` payload is otherwise the one
- * unbounded string the UI can post (no field cap composes into a total); a report is one
- * model turn's prose, so a larger payload is a malformed or hostile frame.
+ * report action. A report is one model turn's prose, so a larger payload is a malformed or
+ * hostile frame.
  * @internal
  */
 export const AI_REPORT_MARKDOWN_MAX_CHARS = 200_000;

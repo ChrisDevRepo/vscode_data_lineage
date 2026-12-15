@@ -7,6 +7,7 @@ import type { AiTraceWriter } from '../../src/ai/observability/aiTraceWriter';
 import { LineageRuntime, type LineageRuntimeRunInput } from '../../src/ai/runtime/lineageRuntime';
 import { TurnEventSink, type TurnEvent } from '../../src/ai/runtime/turnEventSink';
 import type { AiSession } from '../../src/ai/session/session';
+import { applyFilterChanged, type FilterChangedState } from '../../src/bridge/handlers/settings';
 import type { StoredAiRun } from '../../src/ai/session/runStore';
 import type { NavigationEngine } from '../../src/ai/sm/smBase';
 import { buildAiToolRegistry } from '../../src/ai/tools/toolProvider';
@@ -15,30 +16,11 @@ import { Logger } from '../../src/utils/log';
 import {
   answerExpectation,
   approvalWorkload,
-  gateRound,
   type ApprovalWorkload,
   type GateExpectationReceipt,
   type GateRoundPolicy,
 } from './gatePolicy';
 import type { HeadlessLogChannel } from './headlessLogger';
-
-/**
- * Reads `uiState.screenState.bookmark.id` out of the `uiState` option.
- *
- * @remarks
- * The buffer is an opaque passthrough by contract (see `AiSession.uiState`), so every step is
- * defensive rather than typed — a foreign or malformed shape resolves to `undefined` instead of
- * throwing, matching how the production presenter itself treats the same buffer.
- */
-function bookmarkIdFromUiState(uiState: unknown): string | undefined {
-  if (typeof uiState !== 'object' || uiState === null) return undefined;
-  const screenState = (uiState as Record<string, unknown>).screenState;
-  if (typeof screenState !== 'object' || screenState === null) return undefined;
-  const bookmark = (screenState as Record<string, unknown>).bookmark;
-  if (typeof bookmark !== 'object' || bookmark === null) return undefined;
-  const id = (bookmark as Record<string, unknown>).id;
-  return typeof id === 'string' ? id : undefined;
-}
 
 /** The answer of a run with no `--gate` list: every card is approved. */
 const APPROVE: GateRoundPolicy = { kind: 'approve' };
@@ -73,14 +55,10 @@ export interface HarnessTurnOptions extends Omit<LineageRuntimeRunInput['request
   /** Session trace sink; when present the runtime writes lifecycle and tool records to it. */
   readonly traceWriter?: AiTraceWriter;
   /**
-   * The `uiState` option, assigned to `session.uiState` verbatim before the turn.
-   *
-   * @remarks
-   * A top-level `renderState` key is additionally lifted onto `session.renderState`, and a
-   * top-level `filter` key onto `session.filter` — mirroring the two extra webview messages a real
-   * screen posts alongside `filter-changed`.
+   * The `filter-changed` buffer of the screen the user has open, applied to the session before the
+   * turn by the bridge's own `applyFilterChanged` (the `filter-changed` handler's body).
    */
-  readonly uiState?: unknown;
+  readonly uiState?: FilterChangedState;
   /**
    * Parsed `--stored-run` buffer. Resolved by `lineage_get_screen_state` only for the bookmark id
    * found at `uiState.screenState.bookmark.id`, matching how a real save keys one run per bookmark.
@@ -137,14 +115,8 @@ function writeArtifact(
  */
 export async function runHarnessTurn(options: HarnessTurnOptions): Promise<HarnessTurnResult> {
   mkdirSync(options.runDir, { recursive: true });
-  if (options.uiState !== undefined) {
-    options.session.uiState = options.uiState;
-    const buffer = options.uiState as Record<string, unknown>;
-    if ('renderState' in buffer) options.session.renderState = buffer.renderState;
-    if ('filter' in buffer) options.session.filter = buffer.filter as AiSession['filter'];
-    if (buffer.graphMode === 'full' || buffer.graphMode === 'overview') options.session.graphMode = buffer.graphMode;
-  }
-  const bookmarkId = bookmarkIdFromUiState(options.uiState);
+  if (options.uiState !== undefined) applyFilterChanged(options.session, options.uiState);
+  const bookmarkId = options.uiState?.screenState?.bookmark?.id;
   const storedRun = options.storedRun;
   const requestId = options.requestId ?? randomUUID();
   const events: TurnEvent[] = [];
@@ -208,7 +180,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
   /** Answers a card with the next declared round: a missed `expect` is recorded, never refused. */
   async function answerCard(event: GateEvent): Promise<void> {
     const policyIndex = (options.gateOffset ?? 0) + gates.length;
-    const round = options.gate === undefined ? APPROVE : gateRound(options.gate, policyIndex);
+    const round = options.gate === undefined ? APPROVE : options.gate[policyIndex];
     if (!round) {
       // `hold` ends the turn with the card open, as a user who leaves it: the caller sees
       // `unansweredCard`.

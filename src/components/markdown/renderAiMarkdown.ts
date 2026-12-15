@@ -99,17 +99,12 @@ const SANITIZE_CONFIG = {
   ALLOWED_URI_REGEXP: /^(?:https?:|#focus-node:)/i,
 };
 
-let purifier: DOMPurifyInstance | null = null;
-let keepSectionIds = true;
-
 /**
- * The renderer's own sanitizer instance, created on first use. Its id hook keeps only numbered
- * section ids when enabled; a private instance keeps that hook off the shared `DOMPurify` other
- * code uses.
+ * Builds a private sanitizer instance (it keeps this hook off the shared `DOMPurify` other code
+ * uses). Its id hook keeps only numbered section ids when `keepSectionIds`, else strips every id.
  */
-function aiPurifier(): DOMPurifyInstance {
-  if (purifier) return purifier;
-  purifier = DOMPurify(window);
+function createPurifier(keepSectionIds: boolean): DOMPurifyInstance {
+  const purifier = DOMPurify(window);
   purifier.addHook('afterSanitizeAttributes', (node) => {
     if (!(node instanceof Element)) return;
     if (node.tagName === 'A') {
@@ -123,16 +118,16 @@ function aiPurifier(): DOMPurifyInstance {
   return purifier;
 }
 
+/** The two sanitizers, created on first use: one keeps numbered section ids, one strips all ids. */
+const purifiers: Partial<Record<'keep' | 'strip', DOMPurifyInstance>> = {};
+
 /**
  * Renders an engine-assembled AI description to sanitized HTML. Math uses `$…$` and `$$…$$`,
  * with surrounding-character guards that exclude prose amounts. Unparseable expressions display
  * as source text.
  */
 export function renderAiMarkdown(description: string, options?: { sectionIds?: boolean }): string {
-  keepSectionIds = options?.sectionIds !== false;
-  try {
-    return aiPurifier().sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
-  } finally {
-    keepSectionIds = true;
-  }
+  const mode = options?.sectionIds === false ? 'strip' : 'keep';
+  const purifier = purifiers[mode] ??= createPurifier(mode === 'keep');
+  return purifier.sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
 }

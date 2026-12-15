@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { PreviewChannel } from '../bridge/previewChannel';
 import { Logger } from '../utils/log';
 import { notifyErrorOnce } from './notices';
+import { OUTPUT_POINTER } from './outputChannel';
 import { postValidated, type BridgeHost, type DropNotice, type WebviewPostTarget } from '../bridge/host';
 import {
   HostToDetailMsgSchema,
@@ -12,7 +13,7 @@ import {
 
 /** A dropped frame raises one error toast per session, keyed on the label and message type. */
 const dropNotice: DropNotice = (logger, operation, message, key) =>
-  notifyErrorOnce(logger, operation, message, undefined, undefined, key);
+  notifyErrorOnce(logger, operation, `${message} — ${OUTPUT_POINTER}.`, undefined, undefined, key);
 
 /**
  * Sends a validated message to the main lineage webview.
@@ -33,8 +34,8 @@ export function postToWebview(
  * The panel as the AI tools use it: reveal it, and send one validated preview. A dropped frame is
  * only a log line, so the AI host's failed-render notice is the one user-visible notice.
  */
-export function toResultPanel(panel: (WebviewPostTarget & { reveal(): void }) | undefined) {
-  return panel && new PreviewChannel(
+export function toResultPanel(panel: WebviewPostTarget & { reveal(): void }) {
+  return new PreviewChannel(
     (message, logger) => postToWebview(panel, message, logger, false),
     () => panel.reveal(),
   );

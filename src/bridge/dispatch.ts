@@ -1,6 +1,8 @@
 import type { z } from 'zod';
 import type { Logger } from '../utils/log';
 import { logRejectedFrame } from './host';
+import type { UiToHostMsg } from '../engine/shared/bridgeContract';
+import type { PreviewChannel } from './previewChannel';
 
 /** Handler per message type, with `msg` narrowed to the matching variant of `M`. */
 export type MessageHandlers<M extends { type: string }> = {
@@ -35,4 +37,18 @@ export async function dispatch<M extends { type: string }>(
   } catch (err) {
     onError(err, msg);
   }
+}
+
+/**
+ * Runs the handler of a validated main-panel frame. A `view-render-result` receipt carrying a
+ * `previewId` goes to the mount's `preview` channel first; a receipt it does not accept is dropped,
+ * so a stale mount never reaches the handler.
+ */
+export function routeUiMessage(
+  handlers: MessageHandlers<UiToHostMsg>,
+  preview: Pick<PreviewChannel, 'receive'>,
+  msg: UiToHostMsg,
+): Promise<void> | void {
+  if (msg.type === 'view-render-result' && msg.previewId && !preview.receive(msg)) return;
+  return (handlers[msg.type] as (m: UiToHostMsg) => Promise<void> | void)(msg);
 }

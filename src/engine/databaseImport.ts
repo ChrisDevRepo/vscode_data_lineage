@@ -1,6 +1,7 @@
 /** Database import service: a session in, a schema preview or a lineage model out; no host. */
 
 import type { SimpleExecuteResult } from '../types/database';
+import { errorMessage } from '../utils/errorMessage';
 import { Logger, type LogChannel } from '../utils/log';
 import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, type DmvQuery } from './connectionManager';
 import { sqlErrorNumber, type DbSession } from './db/dbSession';
@@ -38,6 +39,7 @@ async function loadDatabasePlatform(
       const number = sqlErrorNumber(err);
       const reason = number === undefined ? '' : ` (SQL error ${number})`;
       logger.warn(`Platform query failed${reason} — platform will be explicit unknown`);
+      if (number === undefined) logger.debug(`Platform query failed — ${errorMessage(err)}`);
     }
   } else {
     logger.debug('Custom DMV configuration has no platform-info query — platform will be explicit unknown');
@@ -103,7 +105,7 @@ export async function importDatabase(
       const number = sqlErrorNumber(err);
       const reason = number === undefined ? '' : ` (SQL error ${number})`;
       logger.warn(`Object catalog unavailable${reason} — cross-schema references stay unresolved`);
-      if (number === undefined) logger.debug(`Object catalog query failed — ${err instanceof Error ? err.message : String(err)}`);
+      if (number === undefined) logger.debug(`Object catalog query failed — ${errorMessage(err)}`);
     }
   }
   const resultMap = await executeDmvQueriesFiltered(session, queries, schemas, channel, (step, total, label) => {

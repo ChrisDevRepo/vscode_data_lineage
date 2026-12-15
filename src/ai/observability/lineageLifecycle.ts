@@ -2,6 +2,8 @@ import type { InstructionPhase } from '../agent/instructionPlan';
 import type { LineageRuntimeResult, LineageRuntimeRunInput, SegmentResult } from '../runtime/lineageRuntime';
 import type { TurnStop } from '../support/text';
 import type { RejectionChatGroup } from '../tools/toolProvider';
+import { errorMessage } from '../../utils/errorMessage';
+import type { Logger } from '../../utils/log';
 
 type LifecycleFact =
   | { type: 'dispatch'; kind: 'structured' | 'tools' | 'text'; strict: boolean }
@@ -36,15 +38,18 @@ export async function observeTurn<T extends SegmentResult>(
   input: LineageRuntimeRunInput,
   run: (turn: ObservedTurn) => Promise<T>,
   segmentId?: string,
+  log?: Pick<Logger, 'debug'>,
 ): Promise<T> {
   if (!observer) return run(input);
   const turnId = segmentId ?? crypto.randomUUID();
   const report: LifecycleReporter = fact => {
     if (!observer) return;
+    // An observer that throws or rejects cannot change the run; log it and drop it.
+    const dropped = (error: unknown) => log?.debug(`[Lifecycle] observer failed — type=${fact.type} error=${errorMessage(error)}`);
     try {
-      void Promise.resolve(observer({ ...fact, turnId })).catch(() => {});
-    } catch {
-      // Synchronous and asynchronous observer failures cannot change the run.
+      void Promise.resolve(observer({ ...fact, turnId })).catch(dropped);
+    } catch (error) {
+      dropped(error);
     }
   };
   const { model } = input;

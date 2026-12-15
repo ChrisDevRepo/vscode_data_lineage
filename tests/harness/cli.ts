@@ -17,6 +17,7 @@ import { vscodeLmLane } from '../../src/host-vscode/vscodeLmLane';
 import type { ProviderModelPortOptions, ProviderModelPort } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
 import { followupButtons, runTraceRequest } from '../../src/bridge/followupButtons';
+import type { FilterChangedState } from '../../src/bridge/handlers/settings';
 import { UiToHostMsgSchema } from '../../src/engine/shared/bridgeContract';
 import { readStoredRun, type StoredAiRun } from '../../src/ai/session/runStore';
 import { BuiltInConnectionSchema } from '../../src/engine/db/connectionSettings';
@@ -72,7 +73,7 @@ export function parseOptions(kind: string, args: readonly string[]) {
   let gate: GateRoundPolicy[] | undefined;
   let cards: 'open' | 'closed' = 'closed';
   const followups: string[] = [];
-  let uiState: unknown;
+  let uiState: FilterChangedState | undefined;
   let storedRun: StoredAiRun | undefined;
   const fixture = (path: string): unknown => JSON.parse(readFileSync(resolve(path), 'utf8'));
   for (let i = 0; i < args.length; i++) {
@@ -141,7 +142,8 @@ export function databaseConfig(env: NodeJS.ProcessEnv) {
 
 /**
  * The model entry the AI_TEST_* variables describe, read by the product's own entry schema (the
- * same validation `ai.models` gets). Faults name the variable, never a value.
+ * same validation `ai.models` gets). Faults name the entry field (the AI_TEST_* variable of the
+ * same name), never a value.
  */
 export function aiTestEntry(env: NodeJS.ProcessEnv): ModelEntry {
   const text = (key: string) => env[key]?.trim() || undefined;
@@ -150,8 +152,6 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): ModelEntry {
   const missing = [...wire, 'AI_TEST_MODEL', 'AI_TEST_MAX_INPUT_TOKENS', 'AI_TEST_MAX_OUTPUT_TOKENS'].filter(key => !text(key));
   if (missing.length) throw new Error(`Set ${missing.join(', ')} for the headless AI run (npm run test:ai:headless).`);
   if (!text('AI_TEST_API_KEY')) throw new Error('Set AI_TEST_API_KEY for the headless AI run (npm run test:ai:headless).');
-  if (provider && text('AI_TEST_API_TYPE')) throw new Error('AI_TEST_API_TYPE does not apply to a named provider (AI_TEST_PROVIDER).');
-  if (!provider && text('AI_TEST_EFFORT')) throw new Error('AI_TEST_EFFORT needs AI_TEST_PROVIDER; a generic entry sets its level in AI_TEST_REQUEST_BODY.');
   const forced = text('AI_TEST_FORCED_TOOL_CHOICE');
   if (forced !== undefined && forced !== 'true' && forced !== 'false') throw new Error('AI_TEST_FORCED_TOOL_CHOICE must be true or false.');
   let requestBody: unknown;
@@ -163,7 +163,9 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): ModelEntry {
   const { entries, invalid } = parseModelEntries([{
     id: 'headless', name: 'Headless', model: text('AI_TEST_MODEL'),
     ...(text('AI_TEST_ENDPOINT') ? { url: text('AI_TEST_ENDPOINT') } : {}),
-    ...(provider ? { provider, ...(text('AI_TEST_EFFORT') ? { effort: text('AI_TEST_EFFORT') } : {}) } : { apiType: text('AI_TEST_API_TYPE') }),
+    ...(provider ? { provider } : {}),
+    ...(text('AI_TEST_API_TYPE') ? { apiType: text('AI_TEST_API_TYPE') } : {}),
+    ...(text('AI_TEST_EFFORT') ? { effort: text('AI_TEST_EFFORT') } : {}),
     maxInputTokens: Number(text('AI_TEST_MAX_INPUT_TOKENS')), maxOutputTokens: Number(text('AI_TEST_MAX_OUTPUT_TOKENS')),
     ...(forced === undefined ? {} : { forcedToolChoice: forced === 'true' }),
     ...(requestBody === undefined ? {} : { requestBody }),

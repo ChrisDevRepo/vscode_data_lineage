@@ -192,16 +192,6 @@ export function deleteFilterProfileFrom(projects: Project[], projectId: string, 
   });
 }
 
-/** Adds or replaces (matched by ID) a filter profile of one project; returns a new store. */
-export function addFilterProfile(store: ProjectStore, projectId: string, profile: FilterProfile): ProjectStore {
-  return { ...store, projects: addFilterProfileTo(store.projects, projectId, profile) };
-}
-
-/** Removes a filter profile from a project; returns a new store. */
-export function deleteFilterProfile(store: ProjectStore, projectId: string, profileId: string): ProjectStore {
-  return { ...store, projects: deleteFilterProfileFrom(store.projects, projectId, profileId) };
-}
-
 /** Converts a live FilterState containing Sets into a JSON-serializable SerializedFilterState. */
 export function serializeFilter(filter: FilterState): SerializedFilterState {
   return {

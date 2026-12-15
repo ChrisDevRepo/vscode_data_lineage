@@ -3,15 +3,12 @@ import type { BridgeHost, HandlerPorts, HandlerState } from '../host';
 import { summarizeZodError } from '../host';
 import type { MessageHandlers } from '../dispatch';
 import {
-  addFilterProfile, deleteFilterProfile, deleteProject, updateProject,
+  addFilterProfileTo, deleteFilterProfileFrom, deleteProject, updateProject,
   type ProjectStore,
 } from '../../engine/projectStore';
 import { buildStoredRun, clearStoredRun, writeStoredRun } from '../../ai/session/runStore';
 import { ProjectSchema, type UiToHostMsg, type Project } from '../../engine/shared/bridgeContract';
 import { errorMessage } from '../../utils/errorMessage';
-
-/** Key of the project store in the host's global state. */
-export const PROJECT_STORE_KEY = 'dataLineageViz.projectStore';
 
 /**
  * Splits a project list into records the webview contract accepts and those it rejects. The send
@@ -95,7 +92,8 @@ export function createProjectHandlers(
     },
     'save-view': async (msg) => {
       bridgeLogger.debug(`Saving filter view: "${msg.profile.name}" (projectId: ${msg.projectId})`);
-      const updated = addFilterProfile(store.load(), msg.projectId, msg.profile);
+      const current = store.load();
+      const updated = { ...current, projects: addFilterProfileTo(current.projects, msg.projectId, msg.profile) };
       await store.save(updated);
       bridgeLogger.info('Saved filter view');
       postProjectsList(host, updated, bridgeLogger);
@@ -118,7 +116,8 @@ export function createProjectHandlers(
     },
     'delete-view': async (msg) => {
       bridgeLogger.debug(`Deleting filter view: ${msg.profileId}`);
-      const updated = deleteFilterProfile(store.load(), msg.projectId, msg.profileId);
+      const current = store.load();
+      const updated = { ...current, projects: deleteFilterProfileFrom(current.projects, msg.projectId, msg.profileId) };
       await store.save(updated);
       postProjectsList(host, updated, bridgeLogger);
       await clearStoredRunLogged(msg.profileId);

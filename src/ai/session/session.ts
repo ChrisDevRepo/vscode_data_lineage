@@ -262,8 +262,9 @@ export class AiSession {
   public lastDiscoveryQuestion: string | null = null;
 
   /**
-   * Verbatim prompt of the current turn, set at run start by the agent runtime. Host-seeded marker
-   * prompts (trace re-entry) are not stored; those flows use {@link lastDiscoveryQuestion}.
+   * Verbatim prompt of the current turn, set at run start by the agent runtime. A
+   * `run_trace` trigger or the preview marker prompt is not stored; those flows use
+   * {@link lastDiscoveryQuestion}.
    * Read by `start_exploration` to anchor the canonical question to user-authored text for direct
    * free-text entry, not the model's paraphrase.
    */
@@ -520,11 +521,6 @@ export class AiSession {
       }
     }
     for (const observation of observations) {
-      const toolName = observation.toolName ? trunc(sanitizeForLog(observation.toolName), 64) : '(missing)';
-      if (!observation.toolName) {
-        logger?.debug(`[Discovery] evidence observation dropped — tool=${toolName} reason=missing_tool_name`);
-        continue;
-      }
       this.discoveryEvidence.push({ toolName: observation.toolName, result: observation.data });
       while (this.discoveryEvidence.length > MAX_DISCOVERY_EVIDENCE_OBSERVATIONS) {
         const evicted = this.discoveryEvidence.shift();
@@ -607,7 +603,7 @@ export class AiSession {
     if (this.pendingExploration) {
       const { ctStartEvidence, ...proposal } = this.pendingExploration;
       if (ctStartEvidence && ctStartEvidence.model !== this.model) throw new Error('Stale proposal catalog.');
-      return { ...common, kind: 'gate' as const, proposal, ctOrigin: ctStartEvidence?.origin };
+      return { ...common, kind: 'gate' as const, proposal, ...(ctStartEvidence ? { ctOrigin: ctStartEvidence.origin } : {}) };
     }
     if (!this.stateMachine || !this.explorationRunId) throw new Error('Missing approved exploration.');
     return { ...common, kind: 'hop' as const, engine: this.stateMachine.toCheckpoint(),
