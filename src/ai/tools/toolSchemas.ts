@@ -342,8 +342,8 @@ const SECTION_FIELDS = {
 const pruneNeighborsDescription = (unnamed: string): string =>
   'Name each `can_prune: true` neighbor this node\'s SQL shows is off the path. A named neighbor is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
   + unnamed;
-const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An open neighbor named nowhere here is kept and visited.');
-const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('A `can_prune: true` neighbor named nowhere here is kept: over a read or write relation it must be an `upstream_columns` node or receive a column this `column_flow` maps; a neighbor the focus reaches only by EXEC is object lineage and is kept without a column.');
+const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('Unlisted prunable neighbors are kept and visited.');
+const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An unlisted prunable read/write neighbor must supply an `upstream_columns` column or receive a mapped column. Unlisted EXEC-only neighbors stay without columns.');
 
 /**
  * Single source for the neighbor id describe text of `prune_neighbors[].id` and
@@ -361,7 +361,7 @@ export const PruneNeighborSchema = z.object({
  * none.
  */
 const questionsDescription = (clause: string): string =>
-  `A question is optional. Ask an open neighbor only what its SQL must answer${clause}. No question to a pruned neighbor.`;
+  `Optional: ask a kept, eligible neighbor only what its SQL must answer${clause}.`;
 const QUESTIONS_DESCRIPTION = questionsDescription('');
 const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column continuation');
 
