@@ -96,7 +96,7 @@ function ChatComposer({ children }: PropsWithChildren) {
       >
         <ComposerPrimitive.Input
           placeholder="Send a message..."
-          className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
+          className="aui-composer-input caret-primary max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
           rows={1}
           autoFocus={false}
           enterKeyHint="send"

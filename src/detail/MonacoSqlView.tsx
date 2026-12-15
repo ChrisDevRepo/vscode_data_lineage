@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import Editor, { loader } from '@monaco-editor/react';
+import Editor, { loader, type BeforeMount } from '@monaco-editor/react';
 import * as monacoEditor from 'monaco-editor/editor/editor.api';
 import 'monaco-editor/languages/definitions/sql/register';
 import 'monaco-editor/features/folding/register';
 import type * as Monaco from 'monaco-editor';
 import type { LineageNode } from '../engine/types';
-import { getMonacoTheme } from './monacoTheme';
+import { getMonacoTheme, sqlThemes } from './monacoTheme';
 import { onThemeKindChange } from '../utils/themeKind';
 
 /** Configures the React loader with the core editor and SQL tokenizer only. */
 loader.config({ monaco: monacoEditor });
+
+/** Initialize Monaco's theme service only when the SQL editor mounts. */
+const defineSqlThemes: BeforeMount = ({ editor }) => {
+  for (const theme of Object.values(sqlThemes)) {
+    editor.defineTheme(`ln-sql-${theme.base}`, theme);
+  }
+};
 
 interface MonacoSqlViewProps {
   /** The SQL lineage node containing the DDL script to display. */
@@ -103,9 +110,10 @@ export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
 
       <div style={{ flex: 1, minHeight: 0 }}>
         <Editor
+          beforeMount={defineSqlThemes}
           language="sql"
           value={sql}
-          theme={monacoTheme}
+          theme={`ln-sql-${monacoTheme}`}
           options={{
             readOnly: true,
             minimap: { enabled: false },

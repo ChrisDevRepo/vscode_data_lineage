@@ -632,10 +632,9 @@ body[data-ln-reduce-motion] *::after {
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--ln-fg-muted);
+  color: var(--ln-fg);
   padding: 2px 5px;
   border-radius: 3px;
-  opacity: 0.7;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -644,13 +643,8 @@ body[data-ln-reduce-motion] *::after {
   cursor: default;
   opacity: 0.35;
 }
-.ln-ai-description-action:hover {
-  opacity: 1;
+.ln-ai-description-action:hover:not(:disabled) {
   background: var(--ln-hover-bg);
-}
-.ln-ai-description-action:disabled:hover {
-  background: none;
-  opacity: 0.35;
 }
 
 /* Dock dropdown — one trigger showing the current edge; the menu lists all three positions */
@@ -1245,8 +1239,10 @@ body[data-ln-reduce-motion] *::after {
   border-color: var(--ln-focus-border);
   box-shadow: 0 0 0 1px var(--ln-focus-border);
 }
-.ln-input::placeholder {
+.ln-input::placeholder,
+.aui-composer-input::placeholder {
   color: var(--ln-input-placeholder);
+  opacity: 1;
 }
 
 /* Checkboxes */
