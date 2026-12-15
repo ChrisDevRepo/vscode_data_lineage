@@ -597,7 +597,7 @@ export function buildCurrentTaskBlock(
   if (columnTraceColumns && columnTraceColumns.length > 0) {
     const instruction = narrowOutCol
       ? 'These are the incoming column tasks. Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated column analysis in the section fields.'
-      : 'These are the incoming column tasks. Record their in-scope contributors and resolved outputs in `column_flow`, including downstream renames proved by the SQL; keep out-of-scope sources and unrelated column analysis in the section fields.';
+      : 'Trace each incoming column through the SQL to every eligible output it feeds, including downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep out-of-scope sources and unrelated analysis in the section fields.';
     lines.push(
       `  <column_trace>`,
       `    Active columns: [${columnTraceColumns.map(escapePromptText).join(', ')}]`,

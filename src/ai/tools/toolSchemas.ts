@@ -396,7 +396,7 @@ const ColumnFlowWritesToObject = z.object({
 }).strict();
 
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
-const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure, the column named in that entry\'s writes_to.';
+const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure write, the column named in that entry\'s writes_to.';
 
 const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the written value comes from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; false otherwise.';
 
@@ -429,7 +429,7 @@ const HOP_VERDICT_DESCRIPTION =
   + 'passthrough: on the path, handing values on unchanged (a stored table, SELECT *, a synonym). '
   + 'The focus stays.';
 
-const COLUMN_FLOW_DESCRIPTION = 'One entry per output column a tracked column reaches at this node: a copy and a calculation from one input are two entries; [] when none.';
+const COLUMN_FLOW_DESCRIPTION = 'List each copied or calculated output reached by a tracked column separately. For procedures, map writes and outputs explicitly named on the procedure by the incoming task. Describe other result sets in the section. [] when none.';
 
 const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).nullable().describe(COLUMN_FLOW_DESCRIPTION);
 
