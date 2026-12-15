@@ -74,7 +74,7 @@
 - The schema legend's expanded list scrolls inside the canvas so every schema is reachable; **Show less** stays visible below the list, and scrolling the list no longer zooms the graph.
 - Column traces follow only the columns whose value produces the traced column; join, filter, group and order columns are explained, not traced.
 
-## [1.2.3] - 2026-10-01
+## [1.2.3] - 2026-10-04
 
 ### Fixed
 - Parameterized functions imported from DACPACs now retain their parameters and return types when the signature is stored inside the function implementation.
@@ -116,7 +116,7 @@
 ### Known issues
 - Microsoft is retiring the mssql connection-sharing API, so the SQL Server extension shows a retirement notice when Data Lineage connects. A built-in SQL driver will replace it in a coming release.
 
-## [1.2.0] - 2026-09-21
+## [1.2.0] - 2026-09-23
 
 ### Added
 - **Detail view** (Objects / Detail switch on AI previews and AI bookmarks): column-level findings of an AI analysis, rendered on the same objects; procedures and scalar functions render as compact hubs. The column-flow tooltip on objects is removed.
