@@ -41,9 +41,8 @@ const START_TOKEN_MARGIN = 1.2;
 const CALIBRATION_MIN_TOKENS = 5_000;
 
 /**
- * Provider input below this share of the request's message tokens (`o200k_base`, without the
- * tools): the provider dropped part of it. A provider counts its own rendering of the tools, which
- * the tools' JSON overstates.
+ * Provider input below this share of the request's `o200k_base` count: the provider dropped part of
+ * it.
  */
 const TRUNCATION_SHARE = 0.9;
 
@@ -62,12 +61,10 @@ export class TokenMargin {
 
   /**
    * Records one request's provider-reported input against its `o200k_base` count.
-   * @param toolTokens - The part of `requestTokens` the tools' JSON takes.
-   * @returns `true` when the provider counted under {@link TRUNCATION_SHARE} of the request's
-   *   message tokens.
+   * @returns `true` when the provider counted under {@link TRUNCATION_SHARE} of the request.
    */
-  public observe(inputTokens: number, requestTokens: number, toolTokens: number): boolean {
-    if (inputTokens < (requestTokens - toolTokens) * TRUNCATION_SHARE) return true;
+  public observe(inputTokens: number, requestTokens: number): boolean {
+    if (inputTokens < requestTokens * TRUNCATION_SHARE) return true;
     if (requestTokens >= CALIBRATION_MIN_TOKENS) this.calibrated = Math.max(this.calibrated ?? 0, inputTokens / requestTokens);
     return false;
   }

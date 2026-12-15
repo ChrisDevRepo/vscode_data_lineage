@@ -9,11 +9,11 @@ import { shippedTurnBudget } from '../../harness/turnBudget';
 import type { WireRecord } from '../../../src/ai/observability/wireLog';
 
 /**
- * Pins prompt caching on the named Anthropic lane: the request carries no top-level `cache_control`
- * (automatic caching would write a tail no later hop reads) and marks the system block as the one
- * breakpoint, and the reply's `cache_read_input_tokens` reach the usage line as cached tokens and
- * its `cache_creation_input_tokens` as cache-write tokens. Anthropic itemizes no thinking tokens
- * (they sit inside `output_tokens`), so no reasoning count is reported.
+ * Pins prompt caching on the named Anthropic lane: the request carries the library's
+ * `cache_control` call option as Anthropic's top-level `cache_control` parameter (automatic caching
+ * of the static system and tools prefix), and the reply's `cache_read_input_tokens` reach the usage
+ * line as cached tokens and its `cache_creation_input_tokens` as cache-write tokens. Anthropic
+ * itemizes no thinking tokens (they sit inside `output_tokens`), so no reasoning count is reported.
  */
 const entry = { id: 'claude', name: 'Claude', provider: 'anthropic', model: 'claude-haiku-4-5', maxOutputTokens: 1024 } as NamedModelEntry;
 
@@ -33,7 +33,7 @@ const reply = (streamed: boolean) => streamed ? new Response([
 afterEach(() => vi.unstubAllGlobals());
 
 describe('named Anthropic prompt caching', () => {
-  it.each([false, true])('sends no top-level cache_control and reports cache reads and writes (streamed: %s)', async (streamed) => {
+  it.each([false, true])('sends the top-level cache_control and reports cache reads and writes (streamed: %s)', async (streamed) => {
     const bodies: Record<string, unknown>[] = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: { body?: string }) => {
       bodies.push(JSON.parse(init?.body ?? '{}'));
@@ -42,12 +42,11 @@ describe('named Anthropic prompt caching', () => {
     const lines: string[] = [];
     const records: WireRecord[] = [];
     const port = createNamedModelPort(entry, { kind: 'api-key', apiKey: 'test-key' }, { budget: shippedTurnBudget(0), wireLog: (record) => records.push(record), logger: Logger.create({ info() {}, debug: (line) => lines.push(line), warn() {}, error() {}, show() {} }, 'AI') }, { environment: 'node' });
-    const result = await port.generateToolTurn({ system: 'Stable system instruction.', messages: [new HumanMessage('Analyze.')], tools: [], phase: 'test', ...(streamed ? { onTextDelta: () => undefined } : {}) });
+    const result = await port.generateToolTurn({ messages: [], tools: [], phase: 'test', ...(streamed ? { onTextDelta: () => undefined } : {}) });
     expect(result.status).toBe('completed');
     expect(bodies).toHaveLength(1);
     expect(bodies[0]!.stream).toBe(streamed);
-    expect(bodies[0]).not.toHaveProperty('cache_control');
-    expect(bodies[0]!.system).toEqual([{ type: 'text', text: 'Stable system instruction.', cache_control: { type: 'ephemeral' } }]);
+    expect(bodies[0]!.cache_control).toEqual({ type: 'ephemeral' });
     expect(lines.find((line) => line.startsWith('[AI] usage'))).toContain('cached_tokens=700 cache_write_tokens=300');
     const usageRecord = records.find((record) => record.type === 'generation')?.usage;
     expect(usageRecord).toMatchObject({ cachedTokens: 700, cacheWriteTokens: 300 });

@@ -138,12 +138,6 @@ interface ProviderRequestMode {
   readonly streamed: boolean;
   readonly structured: boolean;
   readonly forced: boolean;
-  /**
-   * Identifies the request's cacheable prefix: a hash of the phase, the system text and the served
-   * tool names. Equal for every hop and run of one prefix; a provider that groups cache reuse by a
-   * key sends it.
-   */
-  readonly prefixKey: string;
   readonly strict: boolean;
 }
 
@@ -467,13 +461,7 @@ export class ProviderModelPort implements ModelPort {
         sentMessages,
         tools,
         structured?.name ?? (tools.length > 0 || requiresTool ? toToolChoice(choice) : undefined),
-        {
-          phase, streamed: onTextDelta !== undefined, structured: structured !== undefined,
-          forced: structured !== undefined || requiresTool, strict,
-          prefixKey: systemPromptHash(JSON.stringify([
-            phase ?? '', systemPromptHash(system ?? ''), structured ? [structured.name] : tools.map((tool) => tool.function.name),
-          ])),
-        },
+        { phase, streamed: onTextDelta !== undefined, structured: structured !== undefined, forced: structured !== undefined || requiresTool, strict },
       );
       const configured: StructuredOutputOptions = this.chat.structuredOutput ?? { method: 'functionCalling' };
       const structuredOutput: StructuredOutputOptions = strict ? configured : { method: configured.method };
@@ -548,7 +536,7 @@ export class ProviderModelPort implements ModelPort {
         throw incompleteReplyError(finishReason, this.chat.wire?.maxOutputTokens);
       }
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
-        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens, toolTokens);
+        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens);
       if (truncated) {
         this.options.logger?.debug(
           `input-truncated phase=${phase ?? 'unknown'} call=${generation}`

@@ -86,7 +86,7 @@ describe('scope bundle DDL token estimate', () => {
 /** A session margin calibrated to `ratio` by one request large enough to count. */
 function marginOf(ratio: number): TokenMargin {
   const margin = new TokenMargin();
-  margin.observe(5_000 * ratio, 5_000, 0);
+  margin.observe(5_000 * ratio, 5_000);
   return margin;
 }
 

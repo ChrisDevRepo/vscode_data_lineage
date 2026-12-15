@@ -108,11 +108,6 @@ export interface NamedProvider {
    * (400 on its current models, thinking or not): a forced call goes as `auto`.
    */
   readonly forcedToolChoice: boolean;
-  /**
-   * The request carries the class call option `promptCacheKey`, one value per cacheable prefix, so
-   * the provider groups the reuse of a prefix shared across hops and runs.
-   */
-  readonly promptCacheKey?: true;
   /** Maps each message of a request to the form the provider's class takes; absent, as is. */
   readonly message?: (message: BaseMessage) => BaseMessage;
   /**
@@ -187,10 +182,10 @@ const asNativeToolError = (message: BaseMessage): BaseMessage => (
 );
 
 /**
- * The system instruction as the request's one cache breakpoint. Anthropic caches tools, then
- * system, then messages up to a breakpoint, so this entry holds the prefix every hop of a stage
- * shares; no top-level `cache_control` is sent, whose tail entry the next hop never matches (its
- * last messages differ).
+ * The system instruction as a cache breakpoint. The automatic top-level `cache_control` writes one
+ * entry at the end of each request, which the next hop never matches (its last messages differ);
+ * Anthropic caches tools, then system, then messages up to a breakpoint, so this one entry holds
+ * the prefix every hop of a stage shares.
  */
 const cacheSystemPrefix = (message: BaseMessage): BaseMessage => (
   SystemMessage.isInstance(message) && typeof message.content === 'string'
@@ -407,7 +402,6 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
-    promptCacheKey: true,
     responses: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
   },
@@ -418,7 +412,6 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
     callOptions: { strict: true },
     forcedToolChoice: true,
-    promptCacheKey: true,
     responses: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
     listModels: logged('openai', listOpenAi),
@@ -446,7 +439,10 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     capabilities: capabilitiesOf,
     forcedToolChoice: false,
     message: (message) => cacheSystemPrefix(asNativeToolError(message)),
-    callOptions: { strict: true },
+    // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
+    // caches the request up to its last block for the next request that repeats it; the system
+    // block's own breakpoint (cacheSystemPrefix) caches the tools and system prefix every hop shares.
+    callOptions: { cache_control: { type: 'ephemeral' }, strict: true },
     structuredOutput: { method: 'jsonSchema' },
     listModels: logged('anthropic', listAnthropic),
   },
@@ -487,10 +483,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
       model: mode.streamed || (mode.structured && provider.responses) ? streamed
         : mode.phase === 'synthesis' && tools.length > 0 ? synthesis : plain,
       messages: ownProviderState(messages, entry.id).map(signIn?.message ?? provider.message ?? ((message) => message)),
-      options: {
-        ...(mode.strict ? provider.callOptions : lenientOptions),
-        ...(provider.promptCacheKey ? { promptCacheKey: mode.prefixKey } : {}),
-      },
+      options: mode.strict ? provider.callOptions : lenientOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: mode.forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),
