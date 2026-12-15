@@ -14,6 +14,7 @@ import type { SerializedFilterState } from '../../engine/projectStore';
 import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
 import { buildNodeMap, foreignQualifiedColumns, getNodeColumns, getNodeDdl, matchDeclaredColumns } from '../support/graphUtils';
 import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor } from '../prompting/smPrompts';
+import type { OutputDefinitions } from '../prompting/outputDefinitions';
 import { edgeApiType, presentColumnCompact } from '../support/aiPresenter';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
 import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
@@ -365,6 +366,7 @@ export class NavigationEngine {
    * different node's.
    */
   protected _pendingLineageQuestions: string[] = [];
+  private readonly outputDefinitions?: () => OutputDefinitions;
   /** The source policy used by this active engine and the state dump it writes. */
   get identifierCaseSensitive(): boolean { return this.model.identifierCaseSensitive === true; }
 
@@ -384,10 +386,12 @@ export class NavigationEngine {
     config: {
       activeFilter?: SerializedFilterState | null;
       memory?: AiMemoryManager;
+      outputDefinitions?: () => OutputDefinitions;
     },
     store?: ColumnStore | null,
   ) {
     this.model = model;
+    this.outputDefinitions = config.outputDefinitions;
     this._agenda = new AgendaManager(model.identifierCaseSensitive, (nodeId, columns) => {
       this.log?.debug(`[Agenda] ordinary carry kept as a separate task beside a scalar return node=${nodeId} columns=[${columns.join(', ')}]`);
     });
@@ -3150,7 +3154,10 @@ export class NavigationEngine {
       const reAnchor = deleteOnly && !startTable
         ? buildDeleteOnlyRelevanceCheck(targetId, nid, carried ?? [])
         : forwardsReAnchor
-          ? buildPassthroughReAnchor(targetId, nid, tracks && Boolean(carried?.length), question.trim().length > 0)
+          ? buildPassthroughReAnchor(
+            targetId, nid, tracks && Boolean(carried?.length), question.trim().length > 0,
+            this.outputDefinitions?.(),
+          )
           : '';
       if (!continues) {
         this.log?.debug(`[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);

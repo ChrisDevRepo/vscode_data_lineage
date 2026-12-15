@@ -71,8 +71,13 @@ does not change them.
 | Part | What it holds |
 | --- | --- |
 | report | The `instruction` keys in this file: what the answer writes at each step. |
-| definitions | Meanings and which details belong. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` is accepted as legacy metadata. The extension fixes each class's direction. |
+| definitions | Tool field descriptions and wording for chat replies, discovery summaries, capture recipes and final reports. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` is accepted as legacy metadata. The extension fixes each class's direction. |
 | protocol | Routing, tool choice, the JSON message, rejection and repair. Those stay in code and are not in this file. |
+
+To customize wording under `definitions`, copy the entry from the built-in
+file and edit its `text`. For example, `completed_chat_format` controls the
+formatting guidance for chat after an exploration. Definitions omitted from
+your overlay inherit the built-in text, including new version 3 entries.
 
 If a report `instruction` or definition `text` is empty or contains only
 whitespace, the loader warns and keeps the built-in value. Make each

@@ -8,7 +8,8 @@
 import type { ModelPort } from '../../model/modelPort';
 import { modelUserMessage } from '../../model/modelPort';
 import { compileInstructionPlan, executeInstructionPlan, explorationFacts } from '../../agent/instructionPlan';
-import { buildDiscoverySummaryComposePrompt, DISCOVERY_SUMMARY_COMPOSE_SYSTEM_PROMPT } from '../../prompting/prompts';
+import { buildDiscoverySummaryComposePrompt } from '../../prompting/prompts';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../../prompting/outputDefinitions';
 import type { NavigationEngine } from '../../sm/smBase';
 import type { ClassificationValue } from '../../session/classification';
 import type { Logger } from '../../../utils/log';
@@ -34,6 +35,7 @@ export async function composeDiscoverySummaryText(
   lastDiscoveryAnswer: string,
   classification: ClassificationValue,
   engine: NavigationEngine,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): Promise<string | undefined> {
   try {
     const scope = engine.getScopeSummary();
@@ -55,12 +57,14 @@ export async function composeDiscoverySummaryText(
     const memo = await executeInstructionPlan(model, compileInstructionPlan({
       kind: 'text',
       phase: 'compose',
-      system: DISCOVERY_SUMMARY_COMPOSE_SYSTEM_PROMPT,
+      system: definitions.discovery_summary_system,
       facts: explorationFacts(analysisMode, targetColumns, {
         classification,
         memorySections: ['discovery_question', 'discovery_answer', 'approved_contract'],
       }),
-      messages: [modelUserMessage(buildDiscoverySummaryComposePrompt(lastDiscoveryQuestion, lastDiscoveryAnswer, contractSummary))],
+      messages: [modelUserMessage(buildDiscoverySummaryComposePrompt(
+        lastDiscoveryQuestion, lastDiscoveryAnswer, contractSummary, definitions,
+      ))],
       signal,
     }));
     if (!memo) {

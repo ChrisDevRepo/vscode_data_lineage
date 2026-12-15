@@ -1,5 +1,5 @@
 import { canonicalJson } from '../support/canonicalJson';
-import { DEFAULT_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type Graph from 'graphology';
 import {
@@ -348,7 +348,7 @@ export class AiSession {
     this.templateSet = {
       templates: templates ?? { ...EMPTY_AI_TEMPLATES },
       sections: sections ?? EMPTY_AI_SECTIONS,
-      definitions: DEFAULT_OUTPUT_DEFINITIONS,
+      definitions: BUNDLED_OUTPUT_DEFINITIONS,
     };
   }
 

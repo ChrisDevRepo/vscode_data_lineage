@@ -3,6 +3,18 @@ import { load } from 'js-yaml';
 /** Top-level scalar that is the contract version itself, never part of the structure. */
 const VERSION_KEY = 'schemaVersion';
 
+/** Produces the no-file fallback from the definitions text that the overlay loader reads. */
+export function outputDefinitionsJson(text) {
+  const { definitions } = load(text);
+  const wording = Object.fromEntries(Object.entries(definitions).map(([key, { text: value }]) => {
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new Error(`The built-in definition ${key} needs non-blank text.`);
+    }
+    return [key, value.trim()];
+  }));
+  return `${JSON.stringify(wording, null, 2)}\n`;
+}
+
 /** Value type as the structure sees it — collections by kind, scalars by primitive. */
 function valueType(value) {
   if (value === null || value === undefined) return 'null';

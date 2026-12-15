@@ -8,7 +8,7 @@ import { foreignQualifiedColumns, matchDeclaredColumns } from '../support/graphU
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { declaredNumericDefault } from '../../configCore';
 import { jsonPointer, rowIssue, rejectionFromZodError, type CheckFact, type ToolRejection } from '../support/toolErrorEnvelope';
-import { DEFAULT_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
 import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
 import { extractRawSectionAngles } from '../interaction/rules/submitFindingsRules';
 import type { HeldSubmissionParts, HopFinding, HopFindingHeld, HopSubmission } from '../sm/smTypes';
@@ -384,7 +384,7 @@ const COLUMN_FLOW_NOTE_MAX = 200;
 const ColumnRefSchema = z.object({
   node: ModelNodeIdSchema.describe('The neighbor that supplies the source column.'),
   col: z.string().describe('The source column on that neighbor.'),
-  transforms: z.array(ColumnTransformClassSchema).describe(DEFAULT_OUTPUT_DEFINITIONS.column_transform_classes),
+  transforms: z.array(ColumnTransformClassSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes),
   note: z.string().max(COLUMN_FLOW_NOTE_MAX).nullable().describe(
     'The deciding expression, at most ~12 words.',
   ),
@@ -402,7 +402,7 @@ const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the written value comes from
 
 const ColumnFlowEntrySchema = z.object({
   out_col: z.string().describe(OUT_COL_DESCRIPTION),
-  upstream_columns: z.array(ColumnRefSchema).describe(DEFAULT_OUTPUT_DEFINITIONS.upstream_column_kinds),
+  upstream_columns: z.array(ColumnRefSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.upstream_column_kinds),
   writes_to: ColumnFlowWritesToObject.nullable().describe('The in-scope table and column the procedure\'s SQL writes this output to; null when it writes none, and on any other object.'),
   returns_to: ColumnFlowWritesToObject.nullable().describe('The caller output from caller_output_targets this scalar-return task supplies; null on any other hop.'),
   source_outside_scope: z.boolean().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
@@ -616,7 +616,7 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
  * `caller_output_targets` by the route check (`bad_return_target`).
  */
 export function hopColumnFlowSchema(
-  hop: SubmitFindingsHopColumns | undefined, definitions = DEFAULT_OUTPUT_DEFINITIONS,
+  hop: SubmitFindingsHopColumns | undefined, definitions = BUNDLED_OUTPUT_DEFINITIONS,
 ) {
   const sources = hop?.columnSourceNodeIds;
   const offered = sources?.filter(id => !hop?.outOfScopeNodeIds?.includes(id)) ?? [];
@@ -690,11 +690,11 @@ export function submitFindingsSchemaForMode(
   freshSubmission = false,
   hop?: SubmitFindingsHopColumns,
   heldFailed: readonly string[] | null = null,
-  definitions: OutputDefinitions = DEFAULT_OUTPUT_DEFINITIONS,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): z.ZodType<FlatSubmitFindings> {
   const ctHop = mode === 'ct' ? hop : undefined;
-  const wording = mode === 'ct' ? definitions : DEFAULT_OUTPUT_DEFINITIONS;
-  if (!classification && !ctHop && freshSubmission && wording === DEFAULT_OUTPUT_DEFINITIONS) {
+  const wording = mode === 'ct' ? definitions : BUNDLED_OUTPUT_DEFINITIONS;
+  if (!classification && !ctHop && freshSubmission && wording === BUNDLED_OUTPUT_DEFINITIONS) {
     return mode === 'ct' ? SubmitFindingsCtInputSchema : SubmitFindingsBbInputSchema;
   }
   const cacheKey = JSON.stringify([mode, classification, freshSubmission, heldFailed, ctHop]);
@@ -711,7 +711,7 @@ export function submitFindingsSchemaForMode(
     return cached;
   }
   let narrowed = (mode === 'ct' ? HopFindingCtBaseSchema : HopFindingBaseSchema) as typeof HopFindingCtBaseSchema;
-  if (ctHop || wording !== DEFAULT_OUTPUT_DEFINITIONS) {
+  if (ctHop || wording !== BUNDLED_OUTPUT_DEFINITIONS) {
     narrowed = narrowed.extend({
       column_flow: hopColumnFlowSchema(ctHop, wording).nullable().describe(COLUMN_FLOW_DESCRIPTION),
       questions: ctQuestions(hopQuestionSchema(mode, ctHop)),

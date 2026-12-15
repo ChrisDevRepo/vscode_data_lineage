@@ -20,7 +20,6 @@ import type { SerializedFilterState } from '../../engine/projectStore';
 import type { AiGateRefine } from '../../engine/shared/bridgeContract';
 import { appliedBookmarkNodeIds, describeScreen } from '../tools/screenStatePresenter';
 import { escapePromptText } from '../support/text';
-import type { OutputDefinitions } from './outputDefinitions';
 import type { EntryTask } from '../tools/registry';
 
 /**
@@ -30,7 +29,6 @@ import type { EntryTask } from '../tools/registry';
  * `capturedSql`.
  */
 export type StagePromptContext = GeneralPromptContext & {
-  readonly definitions?: OutputDefinitions;
   /**
    * Synthesis only: whether `detail_slots` carries a captured SQL block, set by the caller that
    * holds the captured slots. `false` drops the sentences that cite a block by its id; absent means

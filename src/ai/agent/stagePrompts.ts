@@ -66,6 +66,7 @@ function resolveStage(
     isCtMode,
     render,
     sess.outputSections,
+    sess.outputDefinitions,
   );
 }
 
@@ -110,7 +111,7 @@ export interface StageSystemInstruction {
 export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
   const stage = resolveDiscoveryPrompt(sess.outputTemplates);
   return {
-    system: assemblePhaseSystem('discover', ctx, [stage.prompt]),
+    system: assemblePhaseSystem('discover', { ...ctx, definitions: sess.outputDefinitions }, [stage.prompt]),
     templateKeys: stage.shippedKeys,
     memorySections: [],
     classificationGatedKeys: classificationGatedKeys(stage),

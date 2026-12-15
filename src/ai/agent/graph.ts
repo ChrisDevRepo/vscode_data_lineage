@@ -240,7 +240,10 @@ export interface AgentGraphDeps {
 /** Construct a fresh engine against the current authorized catalog for approval or resumption. */
 export function createNavigationEngine(session: AiSession, logger?: Logger, activeFilter = session.filter) {
   if (!session.model || !session.graph) throw new Error('Missing exploration catalog.');
-  return new NavigationEngine(session.model, session.graph, logger, { activeFilter }, session.columnStore);
+  return new NavigationEngine(session.model, session.graph, logger, {
+    activeFilter,
+    outputDefinitions: () => session.outputDefinitions,
+  }, session.columnStore);
 }
 
 /** Deduplicate qualified trace origins by catalog identity, including distinct unknown names. */
@@ -281,8 +284,13 @@ export function buildAgentGraph(
   deps: AgentGraphDeps,
   waitForGateDecision?: (gate: PendingGate) => Promise<GateDecision>,
 ): AgentGraph {
-  const getCtx = (state: AgentStateType): StagePromptContext =>
-    state.ctx ?? deriveStagePromptContext(deps.getSession().model, deps.getSession().filter, deps.getSession().uiState);
+  const getCtx = (state: AgentStateType): StagePromptContext => {
+    const session = deps.getSession();
+    return {
+      ...(state.ctx ?? deriveStagePromptContext(session.model, session.filter, session.uiState)),
+      definitions: session.outputDefinitions,
+    };
+  };
 
   let discoveryInstructionCache: StageSystemInstruction | null = null;
   const getDiscoveryInstructionCached = (state: AgentStateType): StageSystemInstruction => {
@@ -1192,6 +1200,7 @@ export function buildAgentGraph(
       result,
       sess.memory.getUserQuestion(),
       engine.identifierCaseSensitive,
+      sess.outputDefinitions,
     );
     const envelopeJson = JSON.stringify(envelope);
     deps.logger?.debug(

@@ -107,7 +107,10 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
     ? structuredClone(sess.pendingExploration!.activeFilter)
     : sess.filter;
 
-  const engine = new NavigationEngine(m, g, s.logger, { activeFilter }, sess.columnStore);
+  const engine = new NavigationEngine(m, g, s.logger, {
+    activeFilter,
+    outputDefinitions: () => sess.outputDefinitions,
+  }, sess.columnStore);
 
   const pendingInit = sess.pendingExploration?.init;
   const listOr = (sent: readonly string[] | null | undefined, fallback: readonly string[] = []): string[] => [...(sent ?? fallback)];
@@ -253,6 +256,7 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
         sess.lastDiscoveryAnswer,
         classification,
         engine,
+        sess.outputDefinitions,
       );
       if (discoverySummary) {
         sess.attachDiscoverySummary(proposalRevision, discoverySummary);

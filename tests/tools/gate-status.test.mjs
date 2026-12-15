@@ -11,7 +11,8 @@ import { isCi, SKIP_EXIT_CODE, stepOutcome } from './gate-status.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = join(repoRoot, 'tests', 'tools', 'assert-template-schema-version.mjs');
-const TRACKED = ['assets/aiOutputTemplates.yaml', 'src/ai/session/types.ts'];
+const DEFINITIONS = 'src/ai/prompting/outputDefinitions.generated.json';
+const TRACKED = ['assets/aiOutputTemplates.yaml', 'src/ai/session/types.ts', DEFINITIONS];
 
 test('step outcome distinguishes pass, skip and failure', () => {
   assert.equal(stepOutcome(0), 'PASS');
@@ -29,7 +30,7 @@ test('CI detection follows the conventional CI variable', () => {
   assert.equal(isCi({ CI: '1' }), true);
 });
 
-/** A throwaway repository holding the two files the template-version check reads, with no remote or tags. */
+/** A throwaway repository holding the template-version inputs, with no remote or tags. */
 function withRepo(run) {
   const dir = mkdtempSync(join(tmpdir(), 'dlv-gate-'));
   try {
@@ -64,6 +65,13 @@ test('without a release tag or origin/main the check fails under CI', () => with
   const run = runCheck(dir, 'true');
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /^FAIL .*fetch/);
+}));
+
+test('a stale generated fallback fails before checking the release baseline', () => withRepo((dir) => {
+  writeFileSync(join(dir, DEFINITIONS), '{}\n');
+  const run = runCheck(dir);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /--write-definitions/);
 }));
 
 test('with origin/main present the comparison runs and passes', () => withRepo((dir, git) => {
