@@ -182,13 +182,13 @@ function buildDiscoveryPrompt(filterHidesObjects: boolean, definitions: OutputDe
 function buildActivePhasePrompt(definitions: OutputDefinitions): string {
   return [
     '# Active hop',
-    'Analyze `focus_node` in `<hop_context>` using its `bb_ddl` when supplied. Ask about a neighbor\'s SQL at its own hop. `<short_term_memory>` summarizes neighbors and does not establish local facts.',
+    'This hop reads one SQL object, `focus_node` in `<hop_context>`. Read its `bb_ddl`, where present. Neighbors carry no SQL; a question about a neighbor\'s logic belongs to its own hop. `<short_term_memory>` is neighbor summaries only, not evidence for this one.',
     // definitions.evidence_grounding (shared): which claims the evidence supports.
     definitions.evidence_grounding,
     '',
-    'Use earlier rejections and notices in `<recent_rejections>` to guide the next call.',
+    '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
-    'Skip decisions on `already_visited` or `already_removed` neighbors. Questions require `in_approved_scope: true` and no `out_of_direction`. Mention relevant out-of-scope neighbors in the section fields.',
+    'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; `questions` takes only an unvisited neighbor with `in_approved_scope: true` and no `out_of_direction`. A neighbor with `in_approved_scope: false` lies outside the filter context and is not traced; if it may be important for the user\'s question, say so in the section fields.',
   ].join('\n');
 }
 
