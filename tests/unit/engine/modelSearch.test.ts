@@ -322,6 +322,15 @@ describe('model search', () => {
   });
 });
 
+function procedureMatches(bodyScript: string, pattern: string) {
+  const compiled = compileSearchRegex(pattern);
+  if (!compiled.ok) throw new Error(`${pattern} must compile`);
+  return bodyRows(
+    [{ id: 'dbo.p', name: 'p', schema: 'dbo', type: 'procedure', bodyScript }],
+    compiled.regex,
+  );
+}
+
 /**
  * A match inside a SQL comment is marked.
  *
@@ -332,12 +341,7 @@ describe('model search', () => {
 describe('model search — commented matches', () => {
   /** Runs `pattern` over one body and returns `[line, commented]` for every hit, in order. */
   function hits(bodyScript: string, pattern: string): [number, boolean][] {
-    const compiled = compileSearchRegex(pattern);
-    if (!compiled.ok) throw new Error(`${pattern} must compile`);
-    const body: SearchableNode[] = [{
-      id: 'dbo.p', name: 'p', schema: 'dbo', type: 'procedure', bodyScript,
-    }];
-    return bodyRows(body, compiled.regex).map(h => [h.line, h.commented === true]);
+    return procedureMatches(bodyScript, pattern).map(h => [h.line, h.commented === true]);
   }
 
   it('marks a hit inside a block comment and leaves a live hit unmarked', () => {
@@ -356,13 +360,8 @@ describe('model search — commented matches', () => {
   });
 
   it('marks a hit the 3-line context window cannot explain', () => {
-    const compiled = compileSearchRegex('DELETE');
-    if (!compiled.ok) throw new Error('DELETE must compile');
     const lines = ['/* OLD DEDUP APPROACH (pre v2.0)', 'a', 'b', 'c', 'd', 'e', 'DELETE d1', 'f', '*/'];
-    const [match] = bodyRows(
-      [{ id: 'dbo.p', name: 'p', schema: 'dbo', type: 'procedure', bodyScript: lines.join('\n') }],
-      compiled.regex,
-    );
+    const [match] = procedureMatches(lines.join('\n'), 'DELETE');
     expect(match.snippet, 'no delimiter is visible in the reported context').not.toContain('/*');
     expect(match.commented, 'and the marker says so anyway').toBe(true);
   });
@@ -419,12 +418,7 @@ describe('model search — commented matches', () => {
   });
 
   it('leaves a live match byte-identical to the shape before the marker existed', () => {
-    const compiled = compileSearchRegex('Target');
-    if (!compiled.ok) throw new Error('Target must compile');
-    const [live] = bodyRows(
-      [{ id: 'dbo.p', name: 'p', schema: 'dbo', type: 'procedure', bodyScript: 'SELECT Target' }],
-      compiled.regex,
-    );
+    const [live] = procedureMatches('SELECT Target', 'Target');
     expect(Object.keys(live), 'no key is added to a live hit').toEqual(['node', 'line', 'text', 'snippet']);
     expect('commented' in live, 'the field is omitted, not false').toBe(false);
   });
@@ -440,12 +434,7 @@ describe('model search — commented matches', () => {
 describe('model search — enclosing predicate', () => {
   /** Runs `pattern` over a body and returns `[line, enclosingPredicate]` for each hit, in order. */
   function hits(bodyScript: string, pattern: string): [number, string | undefined][] {
-    const compiled = compileSearchRegex(pattern);
-    if (!compiled.ok) throw new Error(`${pattern} must compile`);
-    const body: SearchableNode[] = [{
-      id: 'dbo.p', name: 'p', schema: 'dbo', type: 'procedure', bodyScript,
-    }];
-    return bodyRows(body, compiled.regex).map(h => [h.line, h.enclosingPredicate]);
+    return procedureMatches(bodyScript, pattern).map(h => [h.line, h.enclosingPredicate]);
   }
 
   it('ignores block keywords inside string literals', () => {
@@ -570,12 +559,7 @@ describe('model search — enclosing predicate', () => {
   });
 
   it('leaves a hit with no governing block byte-identical to the shape before the field existed', () => {
-    const compiled = compileSearchRegex('Target');
-    if (!compiled.ok) throw new Error('Target must compile');
-    const [live] = bodyRows(
-      [{ id: 'dbo.p', name: 'p', schema: 'dbo', type: 'procedure', bodyScript: 'SELECT Target' }],
-      compiled.regex,
-    );
+    const [live] = procedureMatches('SELECT Target', 'Target');
     expect('enclosingPredicate' in live, 'the field is omitted, not undefined-but-present').toBe(false);
   });
 });

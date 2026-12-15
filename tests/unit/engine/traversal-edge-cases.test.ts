@@ -1,20 +1,7 @@
-/**
- * Covers the graph shapes the traversal core has never been given.
- *
- * Every existing traversal test runs on a DAG: a chain, a star, a diamond with equal arms.
- * Nothing anywhere hands `traceNodeWithLevels`, `bfsReachable` or `findShortestPathOrdered`
- * a cycle, a self-loop, an asymmetric diamond, or a missing origin — so the termination and
- * dedup behaviour those functions rely on is assumed, never asserted. A regression that made
- * any of them revisit a node would hang the extension rather than fail a test.
- *
- * `bfsDepthMap` is included because no test called it at all; it reaches production only
- * through the AI report builder.
- */
-
 import Graph from 'graphology';
 import { describe, expect, it } from 'vitest';
 import { buildGraphologyGraph } from '../../../src/engine/graphBuilder';
-import { traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
+import { findShortestPathOrdered, traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
 import type { DatabaseModel } from '../../../src/engine/types';
 import {
   bfsDepthMap,
@@ -22,7 +9,6 @@ import {
   directNeighborIds,
   analyzeRemoval,
 } from '../../../src/engine/graphGuards';
-import { findShortestPathOrdered } from '../../../src/engine/shared/lineageTrace';
 import { makeGraph, modelOf } from '../helpers/testUtils';
 import { buildModel } from '../../../src/engine/modelBuilder';
 
@@ -122,12 +108,11 @@ describe('traceNodeWithLevels — depth boundary', () => {
     expect(traced(chain(), 'A', 0, level)).toEqual(expected);
   });
 
-  it('follows both arms of an asymmetric diamond to the convergence node', () => {
-    expect(traced(asymmetricDiamond(), 'A', 0, Infinity)).toEqual(['A', 'B', 'C', 'C2', 'D']);
-  });
-
-  it('admits the convergence node at its shortest depth, not its longest', () => {
-    expect(traced(asymmetricDiamond(), 'A', 0, 2)).toEqual(['A', 'B', 'C', 'C2', 'D']);
+  it.each([
+    ['follows both arms of an asymmetric diamond to the convergence node', Infinity],
+    ['admits the convergence node at its shortest depth, not its longest', 2],
+  ] as const)('%s', (_name, down) => {
+    expect(traced(asymmetricDiamond(), 'A', 0, down)).toEqual(['A', 'B', 'C', 'C2', 'D']);
   });
 });
 
@@ -169,12 +154,11 @@ describe('bfsReachable — cycles and self-reference', () => {
     expect([...bfsReachable(graph, 'A', NONE)].sort()).toEqual(['A', 'B']);
   });
 
-  it('returns an empty set for a start node that is not present', () => {
-    expect(bfsReachable(threeCycle(), 'absent', NONE)).toEqual(new Set());
-  });
-
-  it('returns an empty set for an empty graph', () => {
-    expect(bfsReachable(emptyGraph(), 'A', NONE)).toEqual(new Set());
+  it.each([
+    ['returns an empty set for a start node that is not present', threeCycle, 'absent'],
+    ['returns an empty set for an empty graph', emptyGraph, 'A'],
+  ] as const)('%s', (_name, graph, origin) => {
+    expect(bfsReachable(graph(), origin, NONE)).toEqual(new Set());
   });
 });
 
@@ -200,12 +184,6 @@ describe('findShortestPathOrdered — cycles and self-reference', () => {
 
 
 describe('bfsDepthMap', () => {
-  it('assigns hop distance along a chain', () => {
-    expect([...bfsDepthMap([['A', 'B', 'body'], ['B', 'C', 'body']], 'A')]).toEqual([
-      ['A', 0], ['B', 1], ['C', 2],
-    ]);
-  });
-
   it('records the minimum distance when two paths reach the same node', () => {
     const edges: ReadonlyArray<readonly [string, string, string]> = [
       ['A', 'B', 'body'], ['B', 'D', 'body'],
@@ -214,37 +192,44 @@ describe('bfsDepthMap', () => {
     expect(bfsDepthMap(edges, 'A').get('D')).toBe(2);
   });
 
-  it('terminates on a cycle instead of revisiting the origin', () => {
-    const edges: ReadonlyArray<readonly [string, string, string]> = [
-      ['A', 'B', 'body'], ['B', 'C', 'body'], ['C', 'A', 'body'],
-    ];
+  it.each([
+    ['assigns hop distance along a chain', [['A', 'B', 'body'], ['B', 'C', 'body']]],
+    [
+      'terminates on a cycle instead of revisiting the origin',
+      [['A', 'B', 'body'], ['B', 'C', 'body'], ['C', 'A', 'body']],
+    ],
+  ] as const)('%s', (_name, edges) => {
     expect([...bfsDepthMap(edges, 'A')]).toEqual([['A', 0], ['B', 1], ['C', 2]]);
   });
 
-  it('terminates on a self-loop', () => {
-    expect([...bfsDepthMap([['X', 'X', 'body']], 'X')]).toEqual([['X', 0]]);
+  it.each([
+    ['terminates on a self-loop', [['X', 'X', 'body']], 'X'],
+    ['returns the origin alone when it has no outgoing edges', [['B', 'C', 'body']], 'A'],
+    ['returns the origin alone for an empty edge list', [], 'A'],
+  ] as const)('%s', (_name, edges, origin) => {
+    expect([...bfsDepthMap(edges, origin)]).toEqual([[origin, 0]]);
   });
 
   it('follows edges only forwards, excluding what the origin cannot reach', () => {
     expect([...bfsDepthMap([['A', 'B', 'body'], ['Z', 'A', 'body']], 'A').keys()]).toEqual(['A', 'B']);
   });
-
-  it('returns the origin alone when it has no outgoing edges', () => {
-    expect([...bfsDepthMap([['B', 'C', 'body']], 'A')]).toEqual([['A', 0]]);
-  });
-
-  it('returns the origin alone for an empty edge list', () => {
-    expect([...bfsDepthMap([], 'A')]).toEqual([['A', 0]]);
-  });
 });
 
 describe('analyzeRemoval — cycles', () => {
-  it('cuts nothing when the removed node sits on a cycle that still reaches the origin', () => {
-    expect( analyzeRemoval(threeCycle(), {originId:'A',scope:new Set(threeCycle().nodes()),removedBefore:NONE,removedAfter:new Set(['B']),visited:new Set(),sides:['downstream','upstream']}).cutIds).toEqual([]);
-  });
-
-  it('terminates on a two-node cycle and cuts nothing beyond the removed node', () => {
-    expect( analyzeRemoval(twoCycle(), {originId:'A',scope:new Set(twoCycle().nodes()),removedBefore:NONE,removedAfter:new Set(['B']),visited:new Set(),sides:['downstream','upstream']}).cutIds).toEqual([]);
+  it.each([
+    ['cuts nothing when the removed node sits on a cycle that still reaches the origin', threeCycle],
+    ['terminates on a two-node cycle and cuts nothing beyond the removed node', twoCycle],
+  ] as const)('%s', (_name, cycle) => {
+    const graph = cycle();
+    const { cutIds } = analyzeRemoval(graph, {
+      originId: 'A',
+      scope: new Set(graph.nodes()),
+      removedBefore: NONE,
+      removedAfter: new Set(['B']),
+      visited: new Set(),
+      sides: ['downstream', 'upstream'],
+    });
+    expect(cutIds).toEqual([]);
   });
 });
 

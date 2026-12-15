@@ -3,6 +3,7 @@
  */
 
 import { readFileSync } from 'fs';
+import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered, parseDspPlatform } from '../../../src/engine/dacpacExtractor';
 import { loadParseRules, testPath, loadAdventureWorksModel } from '../helpers/testUtils';
@@ -10,14 +11,18 @@ import { loadParseRules, testPath, loadAdventureWorksModel } from '../helpers/te
 describe('DACPAC Extractor', () => {
   loadParseRules();
 
+function packModelXml(xml: string): Promise<Uint8Array> {
+  const zip = new JSZip();
+  zip.file('model.xml', xml);
+  return zip.generateAsync({ type: 'uint8array' });
+}
+
 /**
  * Builds a minimal in-memory dacpac with a single procedure referencing an external file
  * (OPENROWSET).
  */
-async function makeExternalRefDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
-  const zip = new JSZip();
-  zip.file('model.xml', `<?xml version="1.0"?>
+function makeExternalRefDacpac(): Promise<Uint8Array> {
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlProcedure" Name="[dbo].[LoadExternal]">
@@ -25,8 +30,6 @@ async function makeExternalRefDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  const bytes = await zip.generateAsync({ type: 'uint8array' });
-  return bytes;
 }
 
 
@@ -61,8 +64,6 @@ async function testExtraction() {
 
   expect(Object.keys(model.catalog).length >= model.nodes.length, 'Catalog populated').toBe(true);
   expect(Object.keys(model.neighborIndex).length > 0, 'NeighborIndex populated').toBe(true);
-
-  return model;
 }
 
 
@@ -101,7 +102,8 @@ async function testNamedProcedureEdges() {
 }
 
 
-function testEdgeIntegrity(model: Awaited<ReturnType<typeof extractDacpac>>) {
+async function testEdgeIntegrity() {
+  const model = await loadAdventureWorksModel();
 
   const nodeIds = new Set(model.nodes.map(n => n.id));
 
@@ -227,8 +229,6 @@ async function testNumericEntitySecurity() {
 
 
 async function testImportErrorHandling() {
-  const JSZip = (await import('jszip')).default;
-
   try {
     await extractDacpac(new TextEncoder().encode('this is not a zip file'));
     expect(false, 'Non-ZIP should throw').toBe(true);
@@ -443,16 +443,14 @@ async function testPhase1Phase2Bridge() {
  * Builds an in-memory dacpac whose single table exercises entity-encoded names, `IsMax` types and a
  * `sys`-qualified CLR type.
  */
-async function makeNameAndTypeDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
-  const zip = new JSZip();
+function makeNameAndTypeDacpac(): Promise<Uint8Array> {
   const column = (name: string, type: string, props = '') => `
         <Entry><Element Type="SqlSimpleColumn" Name="[my schema].[r&amp;d &lt;t&gt;].[${name}]">
           <Relationship Name="TypeSpecifier"><Entry><Element Type="SqlTypeSpecifier">${props}
             <Relationship Name="Type"><Entry><References ExternalSource="BuiltIns" Name="${type}" /></Entry></Relationship>
           </Element></Entry></Relationship>
         </Element></Entry>`;
-  zip.file('model.xml', `<?xml version="1.0"?>
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlTable" Name="[my schema].[r&amp;d &lt;t&gt;]">
@@ -461,7 +459,6 @@ async function makeNameAndTypeDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  return zip.generateAsync({ type: 'uint8array' });
 }
 
 async function testNamesAndTypesRoundTrip() {
@@ -559,10 +556,8 @@ async function testCrossSchemaCatalogUnderFilter() {
  * character reference, and a double-escaped `&amp;lt;`, plus a CDATA body whose literal
  * entity-like text must be served verbatim.
  */
-async function makeEntityDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
-  const zip = new JSZip();
-  zip.file('model.xml', `<?xml version="1.0"?>
+function makeEntityDacpac(): Promise<Uint8Array> {
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlProcedure" Name="[dbo].[spHeader]">
@@ -580,7 +575,6 @@ async function makeEntityDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  return zip.generateAsync({ type: 'uint8array' });
 }
 
 async function testPredefinedEntityDecoding() {
@@ -619,12 +613,10 @@ function computedColumnXml(owner: string, name: string, script: string | undefin
  * Builds a dacpac with a table whose computed columns are bare references or expressions, and a
  * view whose columns (no ExpressionScript, as DacFx emits them) each read one table column.
  */
-async function makeComputedColumnDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
-  const zip = new JSZip();
+function makeComputedColumnDacpac(): Promise<Uint8Array> {
   const t = '[dbo].[OrderLine]';
   const v = '[dbo].[vOrderLine]';
-  zip.file('model.xml', `<?xml version="1.0"?>
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlTable" Name="${t}">
@@ -648,7 +640,6 @@ async function makeComputedColumnDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  return zip.generateAsync({ type: 'uint8array' });
 }
 
 async function testComputedColumnTypeBorrowing() {
@@ -665,14 +656,10 @@ async function testComputedColumnTypeBorrowing() {
   expect(typeOf('vOrderLine', 'PriceText'), 'view expression column does not borrow').toBe('—');
 }
 
-  it('extracts the AdventureWorks model', async () => { await testExtraction(); });
+  it('extracts the AdventureWorks model', testExtraction);
   it('gives a computed column a type only when its expression is a bare column reference', testComputedColumnTypeBorrowing);
-  it('derives the expected edges for named AdventureWorks procedures', async () => {
-    await testNamedProcedureEdges();
-  });
-  it('preserves edge integrity', async () => {
-    await testEdgeIntegrity(await loadAdventureWorksModel());
-  });
+  it('derives the expected edges for named AdventureWorks procedures', testNamedProcedureEdges);
+  it('preserves edge integrity', testEdgeIntegrity);
   it('extracts Fabric DACPACs', testFabricDacpac);
   it('handles numeric XML entities safely', testNumericEntitySecurity);
   it('decodes predefined XML entities in served text, never inside CDATA', testPredefinedEntityDecoding);

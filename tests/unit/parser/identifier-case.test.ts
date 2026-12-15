@@ -35,11 +35,27 @@ import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../.
 import { filterBySchemas } from '../../../src/engine/modelFilters';
 import { buildModelFromDmv, buildSchemaPreview } from '../../../src/engine/dmvExtractor';
 import type { SimpleExecuteResult } from '../../../src/types/database';
-import { loadParseRules } from '../helpers/testUtils';
+import { dmvColumnNames, loadParseRules, makeDmvResult } from '../helpers/testUtils';
 loadParseRules();
-function rows(names:string[], values:string[][]):SimpleExecuteResult{return {columnInfo:names.map(columnName=>({columnName,dataType:'string',dataTypeName:'varchar'})),rowCount:values.length,rows:values.map(row=>row.map(displayValue=>({displayValue,isNull:displayValue===''}))) };}
-function dmv(style?:string,collation='Latin1_General_100_CS_AS',platformInfo?:SimpleExecuteResult){
- return buildModelFromDmv({nodes:rows(['schema_name','object_name','type_code','body_script'],[['dbo','CaseTab','U',''],['dbo','casetab','U','']]),columns:rows(['schema_name','table_name','ordinal','column_name','type_name','max_length','precision','scale','is_nullable','is_identity','is_computed'],[['dbo','CaseTab','1','Upper','int','4','10','0','0','0','0'],['dbo','casetab','1','lower','int','4','10','0','0','0','0']]),dependencies:rows(['referencing_schema','referencing_name','referenced_schema','referenced_name'],[]),...(platformInfo?{platformInfo}:style===undefined?{}:{platformInfo:rows(['identifier_collation','identifier_comparison_style'],[[collation,style]])})});
+function catalogMetadata(values: (string | null)[][]): SimpleExecuteResult {
+  return makeDmvResult(['identifier_collation', 'identifier_comparison_style'], values);
+}
+
+function dmv(style?: string, collation = 'Latin1_General_100_CS_AS', platformInfo?: SimpleExecuteResult) {
+  const metadata = platformInfo ?? (style === undefined
+    ? undefined
+    : catalogMetadata([[collation === '' ? null : collation, style === '' ? null : style]]));
+  return buildModelFromDmv({
+    nodes: makeDmvResult(dmvColumnNames.nodes, [
+      ['dbo', 'CaseTab', 'U', null], ['dbo', 'casetab', 'U', null],
+    ]),
+    columns: makeDmvResult(dmvColumnNames.columns, [
+      ['dbo', 'CaseTab', '1', 'Upper', 'int', '4', '10', '0', '0', '0', '0'],
+      ['dbo', 'casetab', '1', 'lower', 'int', '4', '10', '0', '0', '0', '0'],
+    ]),
+    dependencies: makeDmvResult(dmvColumnNames.dependencies, []),
+    ...(metadata === undefined ? {} : { platformInfo: metadata }),
+  });
 }
 it('DMV requires checked catalog comparison metadata, preserving CS metadata ownership',()=>{
  const cs=dmv('196608');expect(cs.identifierCaseSensitive).toBe(true);expect(cs.nodes.map(n=>n.id)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]']);expect(cs.nodes.map(n=>n.columns?.map(c=>c.name))).toEqual([['Upper'],['lower']]);
@@ -63,13 +79,17 @@ it('SQL parser and body-only dependency resolution retain checked CS object spel
  expect(model.edges.map(e=>[e.source,e.target])).toEqual([['[dbo].[CaseTab]','[dbo].[Reader]'],['[dbo].[casetab]','[dbo].[Reader]']]);
 });
 
-it('DMV schema preview separates CS schema twins only with checked catalog metadata',()=>{
- const result=rows(['schema_name','type_code','object_count'],[['Sales','U','1'],['sales','U','2']]);
- expect(buildSchemaPreview(result).schemas).toHaveLength(1);
- const platform=rows(['identifier_collation','identifier_comparison_style'],[['Latin1_General_100_CS_AS','196608']]);
- expect(buildSchemaPreview(result,platform).schemas.map(s=>s.name)).toEqual(['sales','Sales']);
- expect(buildSchemaPreview(result,platform).identifierCaseSensitive).toBe(true);
- expect(buildSchemaPreview(result).identifierCaseSensitive).not.toBe(true);
+it('DMV schema preview separates CS schema twins only with checked catalog metadata', () => {
+  const result = makeDmvResult(['schema_name', 'type_code', 'object_count'], [
+    ['Sales', 'U', '1'], ['sales', 'U', '2'],
+  ]);
+  const legacyPreview = buildSchemaPreview(result);
+  const platform = catalogMetadata([['Latin1_General_100_CS_AS', '196608']]);
+  const checkedPreview = buildSchemaPreview(result, platform);
+  expect(legacyPreview.schemas).toHaveLength(1);
+  expect(checkedPreview.schemas.map(s => s.name)).toEqual(['sales', 'Sales']);
+  expect(checkedPreview.identifierCaseSensitive).toBe(true);
+  expect(legacyPreview.identifierCaseSensitive).not.toBe(true);
 });
 it('CS procedure metadata does not turn the read twin into a write through case-insensitive fallback',()=>{
  const model=buildModel([...twins.slice(0,2),{fullName:'[dbo].[Writer]',type:'procedure',bodyScript:'insert into dbo.CaseTab (Upper) select lower from dbo.casetab'}],[{sourceName:'[dbo].[Writer]',targetName:'[dbo].[CaseTab]'},{sourceName:'[dbo].[Writer]',targetName:'[dbo].[casetab]'}],twins,undefined,true,undefined,true);
@@ -333,21 +353,21 @@ describe('identifier comparison follows checked catalog metadata', () => {
   it.each(['196608', '196609', 'garbled'])(
     'keeps schema, table, function and column twins separate only with checked CS metadata %s', (style) => {
       const model = buildModelFromDmv({
-        platformInfo: rows(['identifier_collation', 'identifier_comparison_style'], [['Latin1_General_100_CS_AS', style]]),
-        nodes: rows(['schema_name', 'object_name', 'type_code', 'body_script'], [
-          ['Sales', 'Source', 'U', ''], ['sales', 'source', 'U', ''],
+        platformInfo: catalogMetadata([['Latin1_General_100_CS_AS', style]]),
+        nodes: makeDmvResult(dmvColumnNames.nodes, [
+          ['Sales', 'Source', 'U', null], ['sales', 'source', 'U', null],
           ['Sales', 'Read', 'IF', 'CREATE FUNCTION Sales.Read() RETURNS TABLE AS RETURN SELECT Value FROM Sales.Source'],
           ['sales', 'read', 'IF', 'CREATE FUNCTION sales.read() RETURNS TABLE AS RETURN SELECT value FROM sales.source'],
           ['dbo', 'Writer', 'P', 'INSERT INTO Sales.Source (Value) SELECT Value FROM Sales.Read() UNION ALL SELECT value FROM sales.read()'],
         ]),
-        columns: rows(['schema_name', 'table_name', 'ordinal', 'column_name', 'type_name', 'max_length', 'precision', 'scale', 'is_nullable', 'is_identity', 'is_computed'], [
+        columns: makeDmvResult(dmvColumnNames.columns, [
           ['Sales', 'Source', '1', 'Value', 'int', '4', '10', '0', '0', '0', '0'],
           ['Sales', 'Source', '2', 'value', 'money', '8', '19', '4', '0', '0', '0'],
           ['sales', 'source', '1', 'value', 'varchar', '20', '0', '0', '0', '0', '0'],
           ['Sales', 'Read', '1', 'Value', 'int', '4', '10', '0', '0', '0', '0'],
           ['sales', 'read', '1', 'value', 'varchar', '20', '0', '0', '0', '0', '0', '0'],
         ]),
-        dependencies: rows(['referencing_schema', 'referencing_name', 'referenced_schema', 'referenced_name'], []),
+        dependencies: makeDmvResult(dmvColumnNames.dependencies, []),
       });
       const cs = style === '196608';
       const key = (name: string) => normalizeName(name, cs);
@@ -365,23 +385,27 @@ describe('identifier comparison follows checked catalog metadata', () => {
 
   it.each(['-1', '1.5', 'NaN', '196608 trailing', '4294967296', '9007199254740993'])(
     'keeps legacy CI for invalid DMV comparison style %s', (style) => {
-      expect(dmv(style).identifierCaseSensitive).not.toBe(true);
-      expect(dmv(style).nodes).toHaveLength(1);
+      const model = dmv(style);
+      expect(model.identifierCaseSensitive).not.toBe(true);
+      expect(model.nodes).toHaveLength(1);
     },
   );
 
   it('does not infer catalog comparison from server or data collation fields', () => {
-    const platform = rows(['database_collation', 'server_collation'], [['Latin1_General_100_CS_AS', 'Latin1_General_100_CS_AS']]);
+    const platform = makeDmvResult(['database_collation', 'server_collation'], [['Latin1_General_100_CS_AS', 'Latin1_General_100_CS_AS']]);
     expect(dmv(undefined, undefined, platform).nodes).toHaveLength(1);
     expect(dmv('0', 'Latin1_General_100_BIN2').nodes).toHaveLength(2);
     expect(dmv('196609', 'Latin1_General_100_CS_AS').nodes).toHaveLength(1);
   });
 
   it('keeps CI when the effective catalog metadata is absent or contradictory', () => {
+    const result = makeDmvResult(['schema_name', 'type_code', 'object_count'], [
+      ['Sales', 'U', '1'], ['sales', 'U', '1'],
+    ]);
     for (const values of [[], [['Latin1_General_100_CS_AS', '196608'], ['Latin1_General_100_CI_AS', '196609']]]) {
-      const platform = rows(['identifier_collation', 'identifier_comparison_style'], values);
+      const platform = catalogMetadata(values);
       expect(dmv(undefined, undefined, platform).nodes).toHaveLength(1);
-      expect(buildSchemaPreview(rows(['schema_name', 'type_code', 'object_count'], [['Sales', 'U', '1'], ['sales', 'U', '1']]), platform).schemas).toHaveLength(1);
+      expect(buildSchemaPreview(result, platform).schemas).toHaveLength(1);
     }
   });
 

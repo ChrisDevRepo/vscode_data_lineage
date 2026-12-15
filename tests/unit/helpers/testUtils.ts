@@ -14,6 +14,7 @@ import type { RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
 import { extractDacpac } from '../../../src/engine/dacpacExtractor';
 import { computeSchemas } from '../../../src/engine/shared/modelSchemas';
 import type { DatabaseModel } from '../../../src/engine/types';
+import type { SimpleExecuteResult } from '../../../src/types/database';
 
 // ─── Directory resolution ────────────────────────────────────────────────────
 
@@ -49,6 +50,27 @@ export async function loadAdventureWorksModel(): Promise<DatabaseModel> {
 export function loadParseRules() {
   const rulesYaml = readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8');
   loadRules(yaml.load(rulesYaml) as RawParseRulesConfig);
+}
+
+export const dmvColumnNames = {
+  nodes: ['schema_name', 'object_name', 'type_code', 'body_script'],
+  columns: [
+    'schema_name', 'table_name', 'ordinal', 'column_name', 'type_name', 'max_length',
+    'precision', 'scale', 'is_nullable', 'is_identity', 'is_computed',
+  ],
+  dependencies: ['referencing_schema', 'referencing_name', 'referenced_schema', 'referenced_name'],
+} as const;
+
+/** Build DMV results with explicit SQL NULL cells and literal display values. */
+export function makeDmvResult(
+  names: readonly string[], values: (string | null)[][],
+): SimpleExecuteResult {
+  const columnInfo = names.map(columnName => ({ columnName, dataType: 'string', dataTypeName: 'varchar' }));
+  const rows = values.map(row => row.map(value => ({
+    displayValue: value ?? '',
+    isNull: value === null,
+  })));
+  return { rowCount: rows.length, columnInfo, rows };
 }
 
 // ─── Graph Helper ───────────────────────────────────────────────────────────
