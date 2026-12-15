@@ -164,6 +164,7 @@ function mapEngineMetadata(engineEdition: number, majorVersion: number, edition:
 /** Column requirements for various DMV queries to ensure data integrity. */
 const REQUIRED_COLUMNS: Record<string, string[]> = {
   'schema-preview': ['schema_name', 'type_code', 'object_count'],
+  'all-objects': ['schema_name', 'object_name', 'type_code'],
   nodes: ['schema_name', 'object_name', 'type_code', 'body_script'],
   columns: [
     'schema_name', 'table_name', 'ordinal', 'column_name',

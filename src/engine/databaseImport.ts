@@ -11,6 +11,24 @@ import type { DatabaseModel, SchemaPreview } from './types';
 /** The probe must not inherit the bulk-query budget; an unreachable server would stall it. */
 const PLATFORM_PROBE_TIMEOUT_MS = 10_000;
 
+function requireMetadata(name: string, result: SimpleExecuteResult): SimpleExecuteResult {
+  const missing = validateQueryResult(name, result);
+  if (missing.length) throw new Error(`Invalid '${name}' metadata: missing columns ${missing.join(', ')}`);
+  return result;
+}
+
+function optionalMetadata(
+  name: string, result: SimpleExecuteResult | undefined, logger: Logger,
+): SimpleExecuteResult | undefined {
+  if (!result) return undefined;
+  const missing = validateQueryResult(name, result);
+  if (missing.length) {
+    logger.warn(`Ignoring '${name}' metadata: missing columns ${missing.join(', ')}`);
+    return undefined;
+  }
+  return result;
+}
+
 /**
  * Probes the platform; a failed or unusable probe yields `undefined` (explicit unknown platform),
  * never a guessed default. `getServerInfo` is no fallback: it sends the same query.
@@ -51,7 +69,7 @@ async function loadDatabasePlatform(
  * Phase 1: lists the schemas of the connected database with their object counts, so the caller can
  * pick which to import.
  *
- * @throws When `queries` has no `schema-preview` or the query returns no result.
+ * @throws When `schema-preview` is missing, fails, or returns invalid metadata.
  */
 export async function previewDatabase(
   session: DbSession,
@@ -65,7 +83,10 @@ export async function previewDatabase(
   const resultMap = await executeDmvQueries(session, [previewQuery], channel, undefined, timeoutMs);
   const result = resultMap.get('schema-preview');
   if (!result) throw new Error('No schema preview result');
-  const preview = buildSchemaPreview(result, await loadDatabasePlatform(session, queries, channel, timeoutMs));
+  const preview = buildSchemaPreview(
+    requireMetadata('schema-preview', result),
+    await loadDatabasePlatform(session, queries, channel, timeoutMs),
+  );
   logger.info(`Phase 1 Complete — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
   return preview;
 }
@@ -74,7 +95,7 @@ export async function previewDatabase(
  * Phase 2: runs the schema-filtered queries for `schemas` and builds the lineage model.
  *
  * @param onProgress - Called before each step; the total counts the platform probe and catalog.
- * @throws When a required query (`nodes`, `columns`, `dependencies`) fails or returns no result.
+ * @throws When required metadata (`nodes`, `columns`, `dependencies`) is missing or invalid.
  */
 export async function importDatabase(
   session: DbSession,
@@ -100,7 +121,7 @@ export async function importDatabase(
     onProgress(2, totalSteps, 'Loading object catalog');
     try {
       const catalogMap = await executeDmvQueries(session, [allObjectsQuery], channel, undefined, timeoutMs);
-      allObjectsResult = catalogMap.get('all-objects');
+      allObjectsResult = optionalMetadata('all-objects', catalogMap.get('all-objects'), logger);
     } catch (err) {
       const number = sqlErrorNumber(err);
       const reason = number === undefined ? '' : ` (SQL error ${number})`;
@@ -114,13 +135,13 @@ export async function importDatabase(
   const requireResult = (name: 'nodes' | 'columns' | 'dependencies'): SimpleExecuteResult => {
     const result = resultMap.get(name);
     if (!result) throw new Error(`No '${name}' result from Phase 2 DMV queries`);
-    return result;
+    return requireMetadata(name, result);
   };
   const dmvResults: DmvResults = {
     nodes: requireResult('nodes'),
     columns: requireResult('columns'),
     dependencies: requireResult('dependencies'),
-    constraints: resultMap.get('constraints'),
+    constraints: optionalMetadata('constraints', resultMap.get('constraints'), logger),
     allObjects: allObjectsResult,
     platformInfo,
   };

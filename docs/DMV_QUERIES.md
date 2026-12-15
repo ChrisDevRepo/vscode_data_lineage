@@ -109,7 +109,15 @@ ignores the wizard's schema selection (a warning is logged).
 
 ## Expected columns — the contract
 
-A query is expected to return the columns below. Import matches column names case-insensitively. Table statistics also match `engine_edition` in `platform-info` case-insensitively. Extra columns are ignored. Only `platform-info` during import is checked for its columns before use. For the other queries, a missing column can give empty or incomplete results, so test a custom query on a small database first.
+The preview and import match column names case-insensitively and accept extra
+columns. A result can contain zero rows as long as it includes the required
+column headers. Table statistics also match `engine_edition` case-insensitively.
+
+Missing required columns in `schema-preview`, `nodes`, `columns`, or
+`dependencies` stop the preview or import with an error that names the query and
+missing columns. An absent optional query is allowed. Malformed `all-objects`
+or `constraints` results are skipped with a warning. A missing or unusable
+`platform-info` result leaves the database platform unknown.
 
 ### `schema-preview` — schema object counts (Phase 1)
 
