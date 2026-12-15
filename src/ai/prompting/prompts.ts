@@ -461,14 +461,11 @@ export const DISCOVERY_SUMMARY_COMPOSE_SYSTEM_PROMPT = [
  * proposal).
  *
  * @param contractSummary - One-line digest of the proposed gate parameters.
- * @param rejectReason - Zod issue text from a rejected prior reply; appends the reject-with-hint
- *   retry block. Omitted on the first attempt.
  */
 export function buildDiscoverySummaryComposePrompt(
   question: string,
   answer: string,
   contractSummary: string,
-  rejectReason?: string,
 ): string {
   return [
     'Compose a 2–4 sentence discovery summary for this pending SM exploration proposal; it will ride in every hop\'s stable prefix as `<discovery_summary>`.',
@@ -489,9 +486,6 @@ export function buildDiscoverySummaryComposePrompt(
     '<discovery_answer>',
     escapePromptText(answer),
     '</discovery_answer>',
-    ...(rejectReason
-      ? ['', '## Retry — previous reply rejected', '', `Reason: ${rejectReason}`]
-      : []),
   ].join('\n');
 }
 
