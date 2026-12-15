@@ -50,8 +50,8 @@ export interface ModelPortSources {
    * `ai.reasoningEffort`; absent: `medium`. A live-model lane and a generic entry never get it.
    */
   readonly reasoningEffort?: string;
-  /** The raw `dataLineageViz.ai.models` value. */
-  readonly models: unknown;
+  /** The raw configured model list, omitted when the host only lists live models. */
+  readonly models?: unknown;
   /**
    * Send every request of a named entry through the host, which holds the provider key and
    * endpoint. Without it the core uses the entry's stored key.

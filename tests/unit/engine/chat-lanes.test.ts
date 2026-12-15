@@ -4,6 +4,7 @@
  * its groups and command. The turn's budget carries the host's setting names to the port.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { AIMessageChunk, HumanMessage } from '@langchain/core/messages';
 import { ChatController, type ChatHostDeps } from '../../../src/bridge/chatHandlers';
 import { ModelPickStore } from '../../../src/bridge/modelPickStore';
 import type { ModelLane } from '../../../src/ai/providers/modelLanes';
@@ -13,6 +14,7 @@ import { vscodeLmLane } from '../../../src/host-vscode/vscodeLmLane';
 import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
 import { readTurnSettings } from '../../../src/configCore';
 import { shippedTurnBudget } from '../../harness/turnBudget';
+import { scriptedChat } from '../ai-core/helpers/scriptedChat';
 
 const entry = (extra: object) => ({ id: 'e', name: 'E', provider: 'openai', model: 'm', maxInputTokens: 100_000, maxOutputTokens: 8_000, ...extra });
 const live = { selectionId: 'lm:copilot/m1', id: 'm1', name: 'Model One', vendor: 'copilot', family: 'f', version: '1', maxInputTokens: 1000, model: {} } as unknown as LmModelInfo;
@@ -65,10 +67,31 @@ describe('a host with the base lanes only', () => {
     expect(state.models).toEqual([]);
   });
 
-  it('refuses a live selection at the port', async () => {
-    const sources = { provider: 'api-key', environment: 'node' as const, models: [openai] };
-    await expect(createConfiguredModelPort(sources, { entryId: 'lm:copilot/m1', budget: shippedTurnBudget(1000) }))
+  it('resolves a live selection only when the host registers its lane', async () => {
+    const identity = { id: 'm1', name: 'Model One', vendor: 'custom', family: 'f', version: '1' };
+    const response = new AIMessageChunk({ content: 'Ready.', response_metadata: { finish_reason: 'stop' } });
+    const chat = scriptedChat([response], identity);
+    const entryId = 'lm:custom/m1';
+    const lane: ModelLane = {
+      id: 'custom', groups: [{ id: 'private-models', heading: 'Private models', order: 10 }],
+      live: {
+        catalog: () => [{ ...identity, selectionId: entryId, maxInputTokens: 1000 }],
+        group: () => 'private-models',
+        chat: (id) => id === entryId ? { ...chat, wire: { lane: lane.id } } : undefined,
+        label: 'Private models', emptyNotice: 'No private models are available.',
+      },
+    };
+    const wireLog = vi.fn();
+    const options = { entryId, budget: shippedTurnBudget(1000), wireLog };
+    await expect(createConfiguredModelPort({ provider: 'api-key', environment: 'node', models: [openai] }, options))
       .rejects.toMatchObject({ code: 'invalid_request' });
+
+    const port = await createConfiguredModelPort({ provider: lane.id, environment: 'browser', lanes: [lane] }, options);
+    expect(port.identity).toEqual(identity);
+    const { state } = await host({ lanes: [lane], provider: lane.id });
+    expect(state.models).toEqual([{ id: entryId, name: 'Model One (1K input)', group: 'private-models' }]);
+    await port.generateToolTurn({ messages: [new HumanMessage('Hello')], tools: [], toolChoice: 'none', phase: 'test' });
+    expect(wireLog).toHaveBeenCalledWith(expect.objectContaining({ type: 'wire-request', lane: 'custom' }));
   });
 });
 

@@ -283,7 +283,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         const requestId = randomUUID();
         const portOptions: ProviderModelPortOptions = { requestId, budget, traceVerbose: options.verbose, wireLog: record => { void traceWriter!.write(record); } };
         const port = lmInfo
-          ? await createConfiguredModelPort({ provider: 'vscode-lm', environment: 'node', lanes: [vscodeLmLane(() => lm)], models: [], secrets: { get: async () => undefined } }, { ...portOptions, entryId: lmInfo.selectionId })
+          ? await createConfiguredModelPort({ provider: 'vscode-lm', environment: 'node', lanes: [vscodeLmLane(() => lm)] }, { ...portOptions, entryId: lmInfo.selectionId })
           : await createAiTestPort(entry!, process.env.AI_TEST_API_KEY!.trim(), portOptions);
         const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.uiState === undefined ? {} : { uiState: options.uiState }), ...(options.storedRun ? { storedRun: options.storedRun } : {}), ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
         answeredCards += turn.gates.length;

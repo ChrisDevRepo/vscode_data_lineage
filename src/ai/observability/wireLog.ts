@@ -9,6 +9,7 @@
  */
 import { sha256 } from '../support/sha256';
 import type { ProviderErrorDiagnostic } from '../support/text';
+import type { ModelLane } from '../providers/modelLanes';
 
 /** One message part, shaped exactly as it sits on the wire. */
 export type WirePart =
@@ -49,9 +50,6 @@ export interface TokenUsage {
   readonly cacheWriteTokens?: number;
 }
 
-/** Where a request goes: the VS Code language model API or a user-keyed endpoint. */
-type WireLane = 'vscode-lm' | 'api-key';
-
 /** The model behind a request, as far as the transport knows it; an absent field is unknown. */
 export interface WireModelFacts {
   readonly vendor: string;
@@ -61,7 +59,8 @@ export interface WireModelFacts {
    */
   readonly family: string;
   readonly version: string;
-  readonly lane?: WireLane;
+  /** Id of the model lane that sends the request. */
+  readonly lane?: ModelLane['id'];
   /** Thinking level the request carries (the entry's effort, else the setting's). */
   readonly reasoningEffort?: string;
   /** Output cap the entry sets (`maxOutputTokens`). */
