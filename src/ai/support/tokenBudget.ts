@@ -144,9 +144,8 @@ export type DiscoveryBudgetRejection = ToolRejection & {
 
 
 /**
- * The smallest input window a Copilot subscription model may report and still be offered: a low
- * boundary that keeps mini models out (`hiddenReason`, `vscodeLmTransport.ts`). It applies only
- * when the window is known (a window of 0 stays offered) and never to a BYOK or `ai.models` model.
+ * The smallest input window a Copilot subscription model may report and still be offered.
+ * Applies only to subscription models with known input windows. A window of zero means unknown.
  * A request too large for a model is not refused here: the provider's error passes through.
  */
 export const MIN_OFFERED_WINDOW_TOKENS = 32_000;

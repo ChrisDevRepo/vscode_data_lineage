@@ -33,8 +33,8 @@ export class ModelPickStore {
   }
 
   /**
-   * Deletes the saved model when it is no longer offered. While `liveUnknown` (the VS Code model
-   * list has not loaded), a live model is kept, as only the offered entries can be judged.
+   * Deletes missing saved selections. While `liveUnknown`, the live catalog has not loaded and
+   * the live selection stays saved.
    */
   prune(offered: readonly { readonly id: string }[], liveUnknown: boolean): void {
     const { model } = this.get();

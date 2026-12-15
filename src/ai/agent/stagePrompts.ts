@@ -1,8 +1,7 @@
 /**
- * Per-stage prompt and finding assembly for the agent graph's discovery and active nodes. Pure (no
- * `deps`, no graph state, VS Code-free): composes the worker system prompts and hop message from
- * session + engine state, split out of `graph.ts` so that file holds only LangGraph control flow
- * and these renderers are unit-testable. All SM output formatting flows through the shared YAML
+ * Per-stage prompt and finding assembly for the agent graph's discovery and active nodes.
+ * Composes the worker system prompts and hop message from session and engine state, keeping
+ * rendering outside LangGraph control flow. All SM output formatting flows through the shared YAML
  * `templateRenderer` / `buildSmProtocol`; these builders only sequence blocks, never inline
  * output-format prose.
  */

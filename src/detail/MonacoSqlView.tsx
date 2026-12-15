@@ -18,7 +18,7 @@ interface MonacoSqlViewProps {
   findQuery?: string;
 }
 
-/** Renders read-only SQL with VS Code theme synchronization and search decorations. */
+/** Renders read-only SQL with theme synchronization and search decorations. */
 export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const decorationsRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);

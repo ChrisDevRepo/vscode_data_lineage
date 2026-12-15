@@ -1,4 +1,4 @@
-/** AI `present_result` contract: types, validation, deterministic markdown; no VS Code imports. */
+/** AI `present_result` contract: types, validation and deterministic markdown. */
 import {
   normalizePresentSectionLabel,
   PRESENT_RESULT_DEFINED_FIELDS,

@@ -1,7 +1,6 @@
 /**
- * Projects internal lineage models into compact model-facing payloads. No VS Code dependencies or
- * domain decisions; tool handlers share these projections so field naming and compaction stay
- * consistent.
+ * Projects internal lineage models into compact model-facing payloads with consistent field names
+ * across tool handlers.
  */
 import { columnFacts } from '../../engine/shared/columnFacts';
 import type { LineageEdge, LineageNode, ColumnDef, SchemaInfo, NeighborIndex, ForeignKeyInfo } from '../../engine/types';

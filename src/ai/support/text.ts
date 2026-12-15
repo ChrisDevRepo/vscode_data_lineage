@@ -1,7 +1,6 @@
 /**
- * Pure string helpers shared by the VS Code-free AI core, the provider adapters and the host
- * runners. Provider-error paths sanitize here, on the `utils/redact.ts` owner, before logging or
- * emitting.
+ * Pure string helpers for the AI core, provider adapters and host runners. Provider-error paths
+ * use `utils/redact.ts` before logging or emitting.
  */
 
 import { isRecord } from '../../utils/isRecord';
@@ -177,10 +176,8 @@ const CHROMIUM_TRANSPORT_ERRORS = new Set([
  * first allowlisted `net::ERR_*` token (later ones are checked when an earlier one is a generic
  * wrapper such as `net::ERR_FAILED`), or `undefined`.
  *
- * A code is derived from prose only at a boundary where the raw error is still available (here and
- * `isModelUnavailable` in vscodeLmTransport.ts); everything downstream,
- * {@link isTransportProviderError} above all, classifies on `code` alone, so "never match on
- * message text" holds where the decision is made.
+ * Derives a code from prose at the boundary where the raw error is available. Downstream
+ * classifiers such as {@link isTransportProviderError} use the code alone.
  */
 function chromiumNetworkCode(message: string): string | undefined {
   for (const match of message.matchAll(/\bnet::ERR_[A-Z0-9_]+/g)) {

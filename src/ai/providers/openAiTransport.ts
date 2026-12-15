@@ -1,9 +1,8 @@
 /**
  * The generic OpenAI-compatible lane: a user-entered endpoint spoken to by `@langchain/openai`'s
  * standard `ChatOpenAI` client over Chat Completions or Responses (`namedProviders.ts` owns Azure,
- * OpenAI and Anthropic). The client uses the host's `globalThis.fetch` (VS Code patches it for
- * proxy support; the plain client wraps it with `validatedFetch` to reject non-JSON bodies), so no
- * agent is injected; the retry is the SDK's and no request timeout is set (see `createChatModel`).
+ * OpenAI and Anthropic). The client uses the host's `globalThis.fetch`. Plain requests wrap it in
+ * `validatedFetch` to reject non-JSON bodies. The SDK owns retries.
  * The key reaches only the client's `Authorization` header.
  */
 import { classifyRateLimitError } from '@langchain/core/utils/async_caller';

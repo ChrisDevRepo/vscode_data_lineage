@@ -4,8 +4,7 @@
  *
  * @remarks
  * Model-layer reads with no tool-layer dependency, so the navigation engine, the prompting layer
- * and the tools all reach them without importing across a layer boundary. Pure: no `vscode`, no
- * registry, no presentation.
+ * and the tools all reach them without importing across a layer boundary.
  */
 import Graph from 'graphology';
 import type {

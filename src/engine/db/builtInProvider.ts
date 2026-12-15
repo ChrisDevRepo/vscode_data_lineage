@@ -12,7 +12,7 @@ import { redactSecrets } from '../../utils/redact';
 import type { DbQueryOptions, DbSession } from './dbSession';
 import type { DmvQuery } from '../connectionManager';
 
-/** Everything the provider needs from the extension host. */
+/** Host services the provider needs to open a connection. */
 export interface BuiltInEnv {
   secrets: SecretStore;
   outputChannel: LogChannel;
@@ -308,8 +308,8 @@ async function resolveAuthentication(
 
 /**
  * Opens a built-in session for a saved connection. SQL login reads the password from the secret
- * store and prompts once when none is saved; Entra ID signs in with VS Code's Microsoft account in
- * the saved directory, or the one {@link BuiltInEnv.acquireSqlToken} chooses. Neither credential is
+ * store and prompts once when none is saved. Entra ID requests a token from the host for the saved
+ * directory, or the one {@link BuiltInEnv.acquireSqlToken} chooses. Neither credential is
  * logged or persisted in a settings file. The connection declares `ApplicationIntent=ReadOnly`, so
  * availability-group and read scale-out routing may serve it from a readable secondary. The server
  * may carry a `tcp:` prefix or a `host\instance` name; an explicit port takes precedence over the

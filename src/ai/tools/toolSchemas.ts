@@ -1,4 +1,4 @@
-/** Zod input schemas and lightweight runtime validation for the AI tools; no VS Code imports. */
+/** Zod input schemas and runtime validation for the AI tools. */
 import { z } from 'zod';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
 import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
@@ -1132,7 +1132,7 @@ export type PresentResultRepairField = typeof PRESENT_RESULT_REPAIR_FIELDS[numbe
  * Model-facing `lineage_submit_findings` input of the tool catalog: the CT shape, which holds every
  * BB field. Instruction-plan compilation serves the hop's own schema
  * (`submitFindingsSchemaForMode`) and the handler validates against that same contract. Source of
- * `TOOL_DEFS`; the tool is dispatched internally and not registered with VS Code.
+ * `TOOL_DEFS` for this internally dispatched tool.
  */
 export const SubmitFindingsModelSchema = HopFindingCtBaseSchema;
 

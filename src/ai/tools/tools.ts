@@ -1,6 +1,5 @@
 /**
- * AI tool pure functions — zero VS Code imports.
- * Retrieval functions invoked through the shared tool registry.
+ * Pure retrieval functions invoked through the shared AI tool registry.
  * CT and BB lifecycle tools are handled by `NavigationEngine` through `toolProvider.ts`.
  *
  * This file owns RETRIEVAL ONLY. Payload formatting lives in aiPresenter.ts; input normalization in

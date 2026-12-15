@@ -14,13 +14,13 @@ export interface Notifier {
   error(message: string): unknown;
 }
 
-/** Persistent key-value storage; a VS Code `Memento` satisfies it. */
+/** Persistent key-value storage. */
 export interface KeyValueStore {
   get(key: string): unknown;
   update(key: string, value: unknown): PromiseLike<void>;
 }
 
-/** Secret storage for credentials; `vscode.SecretStorage` satisfies it. */
+/** Secret storage for credentials. */
 export interface SecretStore {
   get(key: string): PromiseLike<string | undefined>;
   store(key: string, value: string): PromiseLike<void>;

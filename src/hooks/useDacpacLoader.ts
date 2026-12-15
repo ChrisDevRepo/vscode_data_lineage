@@ -47,7 +47,7 @@ export interface DacpacLoaderState {
   isDemo: boolean;
   /** The saved project the last `dacpac-model` named as its source; null when it named none. */
   projectId: string | null;
-  /** Triggers the VS Code file picker to open a .dacpac. */
+  /** Opens the host's file picker for a .dacpac. */
   openFile: () => void;
   /** Resets the internal loader state to the starting screen. */
   resetToStart: () => void;

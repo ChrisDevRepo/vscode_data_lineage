@@ -36,8 +36,8 @@ export function fitItems(widths: readonly number[], available: number, gap: numb
 }
 
 /**
- * Splits `items` into those that fit in the bar and those that go into the "…" menu, as VS Code's
- * toolbars do. The bar holds fixed parts (`data-bar-fixed`, a search box counts for its
+ * Splits `items` into those that fit in the bar and those that go into the "…" menu.
+ * The bar holds fixed parts (`data-bar-fixed`, a search box counts for its
  * `data-bar-min` width) and the items (`data-bar-item`); an item's width is read while it is in the
  * bar and remembered while it is in the menu. Until every item has been measured, all stay in the
  * bar.

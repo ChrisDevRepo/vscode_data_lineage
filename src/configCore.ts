@@ -1,9 +1,6 @@
 /**
- * Pure config parsing for extension startup: YAML config files and the manifest settings of
- * `dataLineageViz.*` settings.
- *
- * No `vscode` import: `src/host-vscode/extension.ts` is the host wrapper that performs the
- * `vscode.workspace.fs` read plus logging and notification around these functions.
+ * Parses YAML config files and reads `dataLineageViz.*` settings against the manifest.
+ * The host reads files and handles logging and notifications.
  */
 import type { ExtensionConfig } from './engine/types';
 import * as yaml from 'js-yaml';
@@ -188,8 +185,8 @@ export function settingGroups(supportedKeys: ReadonlySet<string>, overrides: Rea
 
 /**
  * Holds a numeric `dataLineageViz.*` setting to its declaration: rounded for `integer`,
- * then clamped to `minimum`/`maximum`. VS Code only flags a fractional or out-of-range value in the
- * Settings UI and still returns it from `get`, so it is enforced where settings are read.
+ * then clamped to `minimum`/`maximum`. The settings reader enforces these bounds because the host
+ * can return a fractional or out-of-range value.
  *
  * @param key - Setting key without the `dataLineageViz.` prefix, e.g. `renderLimit`.
  * @param value - The configured value; `undefined` passes through.
@@ -210,10 +207,7 @@ export function declaredNumericDefault(key: string): number {
   return value;
 }
 
-/**
- * Minimal reader surface of a `vscode.WorkspaceConfiguration`, structural so this module stays
- * host-free.
- */
+/** Reads the configuration values supplied by the host. */
 export interface SettingReader {
   get<T>(key: string): T | undefined;
   get<T>(key: string, fallback: T): T;

@@ -1,7 +1,6 @@
 /**
- * Shared graph-integrity guards: pure graph algorithms for scope edits (graph + sets as parameters,
- * no SM- or view-specific coupling, no VS Code imports, no side effects; safe to bundle in the
- * extension host and the webview). Single source of truth for prune validation (orphan, cascade and
+ * Shared graph-integrity guards: pure graph algorithms for scope edits, used by the navigation
+ * engine and webview. Single source of truth for prune validation (orphan, cascade and
  * disconnect guards), node reference validation (reject hallucinated names), bridge node injection
  * (reconnect orphan noted nodes in the result graph) and direct-neighbor lookup (an add must target
  * an adjacent node). All BFS is O(V+E), fast for 10K+ node graphs.

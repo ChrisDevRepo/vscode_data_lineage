@@ -1,9 +1,7 @@
 /**
  * Shared provider-neutral tool registry and dispatch seam. `IToolRegistry` is the single dispatch
  * surface and authoritative list of the AI tool catalog: the host builds one, binds each entry's
- * `execute` to its handler and serves its tools to the agent loop, so no
- * parallel array can drift. VS Code-free and Map-backed, so it is unit-testable and usable from a
- * model transport or a LangGraph node.
+ * `execute` to its handler and serves its tools to the agent loop from the same registry.
  */
 import type { CtStartBinding, StartObjectSpan } from '../interaction/rules/ctStartBinding';
 import type { z } from 'zod';
@@ -12,8 +10,8 @@ import type { PendingGate } from '../session/sessionPhase';
 import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
- * The VS Code-free registry shape for a tool. Canonical entries come from the richer `ToolContract`
- * catalog in `toolDefs.ts`; lightweight third-party/test entries may omit presentation metadata.
+ * The registry shape for a tool. Canonical entries come from the `ToolContract` catalog in
+ * `toolDefs.ts`. Third-party and test entries may omit presentation metadata.
  * The executable `RegisteredTool` pairs this shape with a handler at registration.
  */
 export interface ToolDefinition {

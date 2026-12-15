@@ -34,7 +34,7 @@ export const MAX_ID_LIST_LENGTH = 500;
 
 /**
  * Upper bound, in characters, on the AI report markdown the UI hands back for the host's
- * report action ("Open in editor" in VS Code). The `ai-report` payload is otherwise the one
+ * report action. The `ai-report` payload is otherwise the one
  * unbounded string the UI can post (no field cap composes into a total); a report is one
  * model turn's prose, so a larger payload is a malformed or hostile frame.
  * @internal
@@ -891,7 +891,7 @@ export type DetailToHostMsg = z.infer<typeof DetailToHostMsgSchema>;
  */
 export type UiOrDetailToHostMsg = UiToHostMsg | DetailToHostMsg;
 
-/** Settings the detail panel reads, synchronized from VS Code settings and the active session. */
+/** Settings the detail panel reads, synchronized from host settings and the active session. */
 const DetailConfigSchema = z.object({
   isDbMode: z.boolean(),
   statsEnabled: z.boolean(),

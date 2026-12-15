@@ -36,9 +36,7 @@ function lineStateColor(state: ColumnLineState | undefined): string {
 }
 
 /**
- * Row hover/focus transition. Not conditioned on reduced motion here: `index.css` drops every
- * transition under VS Code's `workbench.reduceMotion` class and the OS `prefers-reduced-motion`
- * query, so a second check could only disagree.
+ * Row hover and focus transition. `index.css` handles both host and OS reduced-motion preferences.
  */
 const ROW_TRANSITION = 'background-color 120ms ease, opacity 120ms ease';
 

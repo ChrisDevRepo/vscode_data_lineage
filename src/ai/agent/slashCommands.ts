@@ -2,8 +2,7 @@
  * Deterministic slash-command routing for the entry detector. `/trace` and `/search` are the user
  * *stating* intent (command parsing, not language guessing), so the runtime routes them without a
  * model classifier; free-prose intent is exclusively the structured entry detector's decision and
- * regex or keyword matching over natural language never selects a route. VS Code-free; imported
- * only by the agent runtime.
+ * regex or keyword matching over natural language never selects a route.
  */
 import { stripBrackets } from '../../utils/sql';
 import type { AgentEntryRoute, AgentExecutionTrigger } from './state';

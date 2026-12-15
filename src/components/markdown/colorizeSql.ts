@@ -18,7 +18,7 @@ const ROLE_COLOURS = {
   comment: '#070707',
 } as const;
 
-/** The built-in Monaco theme each VS Code theme kind starts from, mapped to its SQL theme. */
+/** Maps Monaco base themes to their SQL themes. */
 const SQL_THEMES = {
   vs: 'ln-sql-vs',
   'vs-dark': 'ln-sql-vs-dark',
@@ -28,7 +28,7 @@ const SQL_THEMES = {
 
 let defined = false;
 
-/** The SQL theme of the current VS Code theme kind, defined with Monaco on first use. */
+/** The SQL theme matching the active host theme, defined with Monaco on first use. */
 function sqlTheme(): string {
   if (!defined) {
     defined = true;
@@ -55,8 +55,8 @@ const SQL_BLOCK_ATTRIBUTE = 'data-lang';
 
 /**
  * Colors every SQL block under `root` that `renderAiMarkdown` marked, with the Monaco SQL tokenizer
- * the detail view uses and the current VS Code theme. A block is colored once: its mark is removed
- * first.
+ * the detail view uses and the active host theme. Removing the mark first lets each block be
+ * colored once.
  */
 export async function colorizeSqlBlocks(root: ParentNode): Promise<void> {
   const theme = sqlTheme();

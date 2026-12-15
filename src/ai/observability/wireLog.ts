@@ -2,10 +2,9 @@
  * Full-fidelity capture of what the language model receives and returns, plus sanitized provider
  * diagnostics for requests that fail before a response exists. Every record carries schema, table
  * and column names and SQL, so the sink exists only after the user enables AI trace logging for the
- * current extension-host session; that opt-in and the owner-only file are the privacy control.
+ * current host session. The opt-in and the owner-only file are the privacy control.
  * `wire-request` always carries its messages (the prompts) and its `body` (the steering fields,
- * never the HTTP body); only the verbatim system text (`system`) waits for the verbose switch. Free
- * of `vscode` imports so every model port emits the same records.
+ * never the HTTP body). The verbatim system text (`system`) requires the verbose switch.
  */
 import { sha256 } from '../support/sha256';
 import type { ProviderErrorDiagnostic } from '../support/text';
@@ -128,8 +127,7 @@ export type WireEvent =
         readonly input: unknown;
       }>;
       /**
-       * The provider's stop reason; on vscode-lm the chat model's own stream end (`stop` or
-       * `tool_calls`).
+       * The provider's stop reason, or the chat model's stream end when the provider omits it.
        */
       readonly finishReason?: string;
       readonly usage?: TokenUsage;

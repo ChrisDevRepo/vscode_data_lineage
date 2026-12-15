@@ -124,9 +124,9 @@ function aiPurifier(): DOMPurifyInstance {
 }
 
 /**
- * Renders an engine-assembled AI description to sanitized HTML. Math follows VS Code's chat rules:
- * `$…$` and `$$…$$`, with prose amounts excluded by surrounding-character guards; a KaTeX
- * expression that fails to parse degrades to its source text rather than throwing.
+ * Renders an engine-assembled AI description to sanitized HTML. Math uses `$…$` and `$$…$$`,
+ * with surrounding-character guards that exclude prose amounts. Unparseable expressions display
+ * as source text.
  */
 export function renderAiMarkdown(description: string, options?: { sectionIds?: boolean }): string {
   keepSectionIds = options?.sectionIds !== false;

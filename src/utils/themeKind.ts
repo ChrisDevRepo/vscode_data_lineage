@@ -1,8 +1,6 @@
 /**
  * Body attribute a host sets to the active theme: `light`, `dark`, `contrast-light` or
- * `contrast-dark`. Core reads the theme only through this file; the VS Code adapter in
- * `src/host-vscode/webview/themeAttributes.ts` maps its attributes to it, and another host sets it
- * directly.
+ * `contrast-dark`. This module reads that attribute for the shared UI.
  */
 const THEME_ATTRIBUTE = 'data-ln-theme';
 

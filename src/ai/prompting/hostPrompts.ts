@@ -4,7 +4,7 @@
  * `./prompts` ({@link buildGeneralSystemPrompt} + {@link buildPhasePrompt}) so grounding
  * rules, routing and phase protocol stay single-sourced and no chat surface builds its own prompt.
  * Omits the YAML stage template and SM-protocol blocks needed for `active`/`synthesis` formatting;
- * `agent/stagePrompts.ts` layers those in. VS Code-free.
+ * `agent/stagePrompts.ts` layers those in.
  */
 
 import {

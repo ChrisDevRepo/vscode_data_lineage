@@ -161,7 +161,7 @@ export interface AppProps {
   helpContent?: HelpContent;
   /** The logo the start screens show. */
   logoUri?: string;
-  /** The host's name for its settings in the render-limit notice, e.g. `VS Code settings`. */
+  /** The host's name for its settings in the render-limit notice. */
   settingsName?: string;
   /** The host's name for a setting key in the object-limit text; absent: the bare key. */
   settingName?: (key: string) => string;

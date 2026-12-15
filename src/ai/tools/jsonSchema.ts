@@ -2,10 +2,9 @@
  * Zod → model-facing JSON Schema conversion. Zod 4's `z.toJSONSchema` is the single projection
  * source: runtime declarations keep descriptions, strict-object `additionalProperties:false`,
  * integer semantics and enums. The served view drops the value bounds the OpenAI, Azure and
- * Anthropic strict subsets reject, through the documented `override` hook; the Zod parse keeps
- * enforcing them and the rejection text reads them from {@link toParseJsonSchema}. Only the
- * top-level dialect marker is removed, because VS Code expects a schema fragment, not a standalone
- * document. No VS Code imports; unit-testable in the `ai` project.
+ * Anthropic strict subsets reject through the `override` hook. The Zod parse still enforces them,
+ * and rejection text reads them from {@link toParseJsonSchema}. Tool parameters take fragments
+ * without a top-level dialect marker.
  */
 import { z } from 'zod';
 

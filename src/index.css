@@ -130,8 +130,8 @@
 /* #region Chat (assistant-ui) theme */
 
 /* The shipped chat components (src/components/chat/vendor) use shadcn's colour names. They exist
-   nowhere else in the app, so one global @theme maps each to a --ln-* token, which follows the VS Code
-   theme. Utilities of this block therefore look the same in every view. */
+   nowhere else in the app, so one global @theme maps each to a --ln-* theme token. These utilities
+   look the same in every view. */
 @theme {
   --color-background: var(--ln-bg);
   --color-foreground: var(--ln-fg);
@@ -184,9 +184,8 @@ body {
   font-family: var(--ln-font-body);
 }
 
-/* A host that wants reduced motion sets `data-ln-reduce-motion` on the body (VS Code's `workbench.reduceMotion` reaches it through
-   the adapter in `src/host-vscode/`). Transitions here are decorative and are dropped; the loading spinner keeps its animation,
-   because a frozen spinner reads as a hung view rather than as reduced motion. */
+/* A host enables reduced motion with `data-ln-reduce-motion` on the body. The spinner keeps its
+   animation to distinguish loading from an unresponsive view. */
 body[data-ln-reduce-motion] *,
 body[data-ln-reduce-motion] *::before,
 body[data-ln-reduce-motion] *::after {
@@ -294,8 +293,8 @@ body[data-ln-reduce-motion] *::after {
 /* #region Chat dock */
 
 /* Tailwind's own palette and fonts are used by the graph too (`font-mono`, `shadow-lg`, ...), so they
-   are redefined only inside the chat pane: the same utility resolves to a --ln-* token or a VS Code
-   font there and stays Tailwind's everywhere else. white and black are the on-scrim pair (inverse of
+   are redefined only inside the chat pane. Chat utilities resolve to --ln-* theme tokens, while
+   the graph keeps Tailwind's defaults. white and black are the on-scrim pair (inverse of
    the theme), blue the live indicator, amber and red the warning and error tints. Radix renders the
    popover, tooltip and dialog into `document.body`, outside the pane, so the shipped components'
    `data-slot` hooks carry the same remap. */
@@ -788,7 +787,7 @@ body[data-ln-reduce-motion] *::after {
   overflow-wrap: normal;
   overflow-x: auto;
 }
-/* Display math renders as its own centred block, matching VS Code chat. */
+/* Display math renders as its own centred block. */
 .ln-ai-description-md .katex-display {
   margin: 8px 0;
   overflow-x: auto;

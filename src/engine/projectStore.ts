@@ -1,7 +1,6 @@
 /**
- * Project store: named sessions with connection, schema selection and saved filter views. Pure
- * module (no VS Code imports), stored in `context.globalState` under `dataLineageViz.projectStore`;
- * `schemaVersion` enables forward-compatible migrations.
+ * Project store for connections, schema selections and saved filter views. The host persists the
+ * store and `schemaVersion` enables forward-compatible migrations.
  */
 
 import type { FilterState } from './types';
@@ -66,9 +65,7 @@ const MAX_REPORTED_ISSUE_PATHS = 10;
  * An unreadable saved view inside a readable project is skipped alone and counted in
  * `droppedViews`.
  *
- * Free of VS Code imports: discarded records surface through the optional `onDropped` callback (at
- * most once per call, only when something was discarded), so the host owns logging and notification
- * and the engine stays testable.
+ * If any records were discarded, `onDropped` runs once so the host can report the loss.
  */
 export function migrateProjectStore(
   raw: unknown,

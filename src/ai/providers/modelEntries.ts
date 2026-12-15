@@ -2,10 +2,8 @@
  * The `dataLineageViz.ai.models` entry list: one entry per endpoint, either a named provider
  * (`azure`, `openai`, `anthropic`; see `namedProviders.ts`) or, with no `provider` or
  * `openai-compatible`, an OpenAI-compatible endpoint whose settings go to the endpoint as written.
- * VS Code language models are never entries; they come live from `vscode.lm`. Field names follow
- * VS Code's own custom-endpoint model entry. Keys never live in an entry; they sit in SecretStorage
- * under {@link apiKeySecretName}. No `vscode` import, so tests and the headless lane read entries
- * the way the extension does.
+ * A live lane supplies its own catalog. Stored model keys live in the host's secret store under
+ * {@link apiKeySecretName}.
  */
 import { z } from 'zod';
 import { isRecord } from '../../utils/isRecord';
@@ -40,7 +38,7 @@ const PORT_OWNED_BODY_KEYS: readonly string[] = [
   'max_tokens', 'max_completion_tokens', 'max_output_tokens',
 ];
 
-/** Prefix of the id a live VS Code language model is offered under; no id may start with it. */
+/** Prefix reserved for live models and excluded from configured entry ids. */
 export const LIVE_MODEL_ID_PREFIX = 'lm:';
 
 /** Header names that carry a credential; a key never belongs in a settings file. */
@@ -67,7 +65,7 @@ export function baseUrlFault(value: string): string | undefined {
   return undefined;
 }
 
-/** Stable identifier, also naming the SecretStorage entry of a key; never the live-model prefix. */
+/** Stable configured entry id that also identifies its secret store record. */
 const EntryIdSchema = z.string().min(1).max(128).refine((id) => !id.startsWith(LIVE_MODEL_ID_PREFIX), `id must not start with "${LIVE_MODEL_ID_PREFIX}"`);
 const EntryNameSchema = z.string().min(1).max(MAX_ENTRY_NAME_LENGTH);
 
@@ -168,7 +166,7 @@ export function thinkingLevel(requestBody: Readonly<Record<string, unknown>> | u
   return typeof level === 'string' || typeof level === 'number' ? String(level) : undefined;
 }
 
-/** SecretStorage key of an entry's API key. */
+/** Secret store key of an entry's API key. */
 export function apiKeySecretName(entryId: string): string {
   return `dataLineageViz.ai.apiKey.${entryId}`;
 }

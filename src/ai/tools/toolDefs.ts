@@ -1,7 +1,6 @@
 /**
  * The AI tool catalog: one entry per lineage tool, pairing the model-facing name with its single
- * Zod input schema. The authoritative **VS Code-free** list that drives `buildAiToolRegistry`,
- * which binds each handler.
+ * Zod input schema. `buildAiToolRegistry` binds each entry to its handler.
  */
 import type { z } from 'zod';
 import type { ToolDefinition } from './registry';

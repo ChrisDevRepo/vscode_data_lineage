@@ -4,8 +4,7 @@
  * result before the next turn, but only with an opaque transport error (HTTP 400
  * `unexpected tool_use_id` / `tool_use ids were found without tool_result`) deep in the provider
  * stack; asserting both at the send chokepoint turns either into a diagnosable internal error with
- * a compact structural snapshot. Pure and vscode-free; the
- * snapshot carries roles and tail-truncated call ids only, never message content.
+ * a compact structural snapshot limited to roles and tail-truncated call ids.
  */
 import { AIMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 

@@ -32,9 +32,8 @@ type RuntimeLifecycleRecord =
     }
   | {
       /**
-       * First record in every trace file: what produced it. The headless harness and the extension
-       * host write the same schema to the same filename pattern, so only this record says whether a
-       * file came from a live VS Code session (valid production evidence) or a test run.
+       * First record in every trace file. Identifies whether a session or the headless harness
+       * produced the file, since they share the schema and filename pattern.
        */
       readonly type: 'trace-open';
       readonly origin: TraceOrigin;

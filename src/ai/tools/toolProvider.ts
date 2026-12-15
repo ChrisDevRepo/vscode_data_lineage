@@ -113,8 +113,7 @@ export function classifyRejectionCode(code: string): RejectionChatGroup {
 }
 
 /**
- * Private handler for AI tool execution. Owns the shared VS Code host services and thin read-tool
- * handlers; mutating tool behavior goes through the {@link ToolServices} seam.
+ * Binds read-tool handlers and supplies shared services to mutating tools via {@link ToolServices}.
  */
 class ToolHandler implements ToolServices {
   public readonly logger: Logger;

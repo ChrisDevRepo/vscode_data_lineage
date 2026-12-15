@@ -1,8 +1,5 @@
 /**
- * Canonical node-id resolution shared by the extension host, the AI subsystem and the webview.
- * Lives under `src/engine/shared/`, the VS Code-free surface both bundles may import, because the
- * webview's AI-view reconciler needs it and the Vite build must not reach into extension-host-only
- * `src/ai/**`. `src/ai/support/inputNormalization.ts` re-exports it.
+ * Canonical node-id resolution shared by the engine, AI tools and webview.
  */
 import { normalizeName } from './sqlIdentifier';
 import { quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';

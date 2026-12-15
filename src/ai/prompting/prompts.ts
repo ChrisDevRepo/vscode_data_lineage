@@ -4,7 +4,7 @@
  * @remarks
  * The only consumer is `hostPrompts.ts`, which composes {@link buildGeneralSystemPrompt} and
  * {@link buildPhasePrompt} into the per-stage system prompts the LangGraph runtime uses for both
- * chat surfaces. Kept surface-neutral (no `vscode` import) so it stays a pure string builder.
+ * chat surfaces.
  * Navigation-mode prompts live in `smPrompts.ts` (Universal Markdown blocks).
  */
 

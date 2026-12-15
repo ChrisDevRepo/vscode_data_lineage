@@ -179,7 +179,7 @@ export function filterAfterAiPreviewDiscard(filter: FilterState): FilterState {
 }
 
 /**
- * The filter the extension host treats as the user's selection. While the AI preview is shown or an
+ * The filter the host treats as the user's selection. While the AI preview is shown or an
  * advanced bookmark is applied it is the selection saved in the view snapshot on entry: the view
  * is displayed with a widened filter (every schema and type, plus the allowlist), which is not
  * what the user selected and not a limit on what the AI may read. Prompt context, tools and
@@ -229,8 +229,7 @@ export function serializeExpandedSchemas(expandedSchemas: ReadonlySet<string> | 
  * filters or the render-limit setting, and the notice never switches views, shrinks a trace or
  * offers a button.
  *
- * @param settingsName - The host's name for its settings, e.g. `VS Code settings`; `settings` when
- *   the host gives none.
+ * @param settingsName - The host's name for its settings. Defaults to `settings`.
  */
 export function renderLimitNotice(settingsName = 'settings'): string {
   return `Reduce filter scope or adjust ${settingsName}.`;

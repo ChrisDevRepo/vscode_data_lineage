@@ -1,9 +1,5 @@
 /**
- * Isolated-node filtering and the user-filter visibility rule, shared by the extension host, the AI
- * subsystem and the webview. Lives under `src/engine/shared/`, the VS Code-free surface both
- * bundles may import, because `src/ai/tools/tools.ts` needs it without opening a new
- * `src/ai -> src/engine` coupling the architecture gates forbid. `src/engine/modelFilters.ts`
- * re-exports it.
+ * Isolated-node filtering and user-filter visibility rules for the engine, AI tools and webview.
  */
 import { OBJECT_TYPES, type DatabaseModel, type LineageNode, type ObjectType } from '../types';
 import { computeSchemas } from './modelSchemas';

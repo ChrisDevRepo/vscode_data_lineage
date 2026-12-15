@@ -57,7 +57,7 @@ function countObjectsByType(objs: ExtractedObject[]): Record<'table' | 'view' | 
  * Accepts `Uint8Array` so callers pass `readFile` output directly: Node pools small reads, so
  * `.buffer` of a small dacpac is a 64KB pool shared with later allocations, not the file's bytes.
  *
- * @param options - Runtime extraction settings from VS Code configuration.
+ * @param options - Runtime extraction settings from the host.
  * @throws If the buffer is not a valid ZIP archive or `model.xml` is missing or corrupted; the
  *   archive error is the `cause`.
  */
@@ -104,7 +104,7 @@ export async function extractSchemaPreview(
  * Phase 2 full extraction filtered to a set of schemas, using the pre-parsed elements from Phase 1.
  *
  * @param dspName - Source DSP name from the DACPAC metadata.
- * @param options - Runtime extraction settings from VS Code configuration.
+ * @param options - Runtime extraction settings from the host.
  * @returns A DatabaseModel containing only the filtered objects.
  */
 export function extractDacpacFiltered(

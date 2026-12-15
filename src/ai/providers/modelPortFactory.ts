@@ -1,8 +1,6 @@
 /**
- * The model port for one `ai.models` entry or live VS Code language model: reads the entry list,
- * the selected entry and, for an API entry, its key from SecretStorage, and returns the port the
- * turn runs on. Failures are port errors whose text names the entry id only, never a key, URL or
- * header.
+ * Creates the port for a configured model or a live model. For a locally keyed entry, it reads
+ * the key from the host's secret store. Port errors identify the entry by id.
  */
 import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
@@ -21,7 +19,7 @@ const retryPolicy = z.strictObject({
   statusReadRetries: retryCount,
 }).optional();
 
-/** Where the entry list and the keys live; the VS Code API fits it. */
+/** What the host supplies to resolve a model selection and its transport. */
 export interface ModelPortSources {
   /** Retry limits after the initial attempt. Omit a limit to keep its transport default. */
   readonly retryPolicy?: Readonly<z.infer<typeof retryPolicy>>;

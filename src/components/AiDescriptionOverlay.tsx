@@ -24,8 +24,7 @@ export function panelBorderBox(entry: ResizeObserverEntry): { width: number; hei
 }
 
 /**
- * Dock choices in menu order. One dropdown, not three buttons: the trigger's icon already shows the
- * current edge, and the menu matches VS Code's "Move Panel To" shape.
+ * Dock choices in menu order. The trigger icon shows the current edge.
  */
 const DOCK_CHOICES: ReadonlyArray<{ position: AiDockPosition; label: string }> = [
   { position: 'left', label: 'Dock left' },
@@ -51,8 +50,8 @@ const COLLAPSE_GLYPH: Readonly<Record<AiDockPosition, string>> = {
 };
 
 /**
- * Panel-dock icon: a frame with the docked edge filled, modelled on VS Code's `layout-panel-left` /
- * `layout-panel` / `layout-panel-right` codicons.
+ * Panel-dock icon adapted from the `layout-panel-left`, `layout-panel` and `layout-panel-right`
+ * Codicons.
  */
 function DockIcon({ position }: { position: AiDockPosition }) {
   return (
@@ -112,9 +111,8 @@ const DEFAULT_REPORT_ACTION: ReportAction = { label: 'Open in editor' };
  * The AI report column: a pane docked to the chosen edge for AI-generated descriptions and logic
  * summaries.
  *
- * Renders GFM and KaTeX through the same `marked` extension VS Code uses for chat, so a description
- * looks identical in both. Collapsed, it shrinks to a rail on its dock edge instead of
- * disappearing. Section chips navigate the document and, via `onFocusSection`, highlight that
+ * Renders GFM and KaTeX. Collapsed, it shrinks to a rail on its dock edge. Section chips navigate
+ * the document and, via `onFocusSection`, highlight that
  * section's nodes while the rest dim.
  */
 export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
