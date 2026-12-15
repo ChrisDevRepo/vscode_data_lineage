@@ -201,9 +201,7 @@ export const ISSUES = {
     label: 'required field',
     texts: {
       verdict: (_p, f) => `required${f.verdict ? ` with verdict ${f.verdict}` : ''}.`,
-      // The hint names its field: another fault's hint (a backslash repair) may precede it
-      // in the same line.
-      empty: { reason: 'required: it is empty, and nothing is held or committed to keep.', hint: pointer => `Send a value for ${pointer}.` },
+      empty: { reason: 'required: it is empty, and nothing is held or committed to keep.', hint: 'Send its value.' },
     },
   },
   enum: {
@@ -1478,8 +1476,7 @@ function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | 
     if (fault.code !== 'unknown_key') {
       if (!node) continue;
       const pointer = jsonPointer(segments);
-      // A field taken only as null has no object shape to state; its description says when.
-      if (hasStructure(node) && fault.types?.[0] !== 'null') shapes.set(pointer, shapeOf(node, segments.length === 0 ? 1 : Infinity));
+      if (hasStructure(node)) shapes.set(pointer, shapeOf(node, segments.length === 0 ? 1 : Infinity));
       else if (!fields.some(field => field.pointer === pointer)) fields.push({ pointer, node, faults: faults.filter(other => other.path === fault.path), inherited: describedBy(served, segments) });
       continue;
     }
@@ -1611,12 +1608,9 @@ function stepTerminal(terminal: NonNullable<FeedbackContext['terminal']>): strin
   return required.length > 0 ? [`This step ends with ${terminal.tool}; it requires ${fields}.`] : [];
 }
 
-/**
- * A fault among allowed `values`, or one that accepts only `null`: the field is a choice, whose
- * description tells when each applies.
- */
+/** A fault among allowed `values`: the field is a choice, whose description tells them apart. */
 function isChoice(faults: readonly LevelFault[]): boolean {
-  return faults.some(fault => fault.values !== undefined || fault.types?.[0] === 'null');
+  return faults.some(fault => fault.values !== undefined);
 }
 
 /** The served description of a node, else the one it inherits. */
@@ -1884,9 +1878,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     case 'json_text':
       return as('Send', ', not as text');
     case 'type':
-      // A field taken only as null: its object branch's type word would send the model the wrong
-      // way; the entry stays.
-      return fault.types?.[0] === 'null' ? `Send null for ${pointer}; the rest of its entry stays.` : as('Send');
+      return as('Send');
     case 'missing':
       return as('Add');
     case 'size':
