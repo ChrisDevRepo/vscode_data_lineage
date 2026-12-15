@@ -441,7 +441,8 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     message: (message) => cacheSystemPrefix(asNativeToolError(message)),
     // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
     // caches the request up to its last block for the next request that repeats it; the system
-    // block's own breakpoint (cacheSystemPrefix) caches the tools and system prefix every hop shares.
+    // block's own breakpoint (cacheSystemPrefix) caches the tools and system prefix every hop
+    // shares.
     callOptions: { cache_control: { type: 'ephemeral' }, strict: true },
     structuredOutput: { method: 'jsonSchema' },
     listModels: logged('anthropic', listAnthropic),
