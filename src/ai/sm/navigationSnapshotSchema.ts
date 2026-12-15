@@ -28,9 +28,10 @@ const NonEmptyString = z.string().min(1);
 const NonNegativeInt = z.number().int().nonnegative();
 const NonEmptyStrings = z.array(NonEmptyString).min(1);
 const NonEmptyStringTuple = z.tuple([NonEmptyString], NonEmptyString);
+const DepthLevelsSchema = z.union([NonNegativeInt, z.literal('all')]);
 
 const DepthSideValueSchema = z.object({
-  levels: z.union([z.number().int().nonnegative(), z.literal('all')]),
+  levels: DepthLevelsSchema,
   exactness: z.enum(['exact', 'approximate']),
 }).strict();
 
@@ -248,6 +249,42 @@ export const NavigationSnapshotSchema = z.object({
   ctDeclaredRouteIds: z.array(NonEmptyString).optional(),
   renderDroppedNodeIds: z.array(NonEmptyString).optional(),
 }).strict();
+
+const StoredDepthIntentSchema = z.union([
+  DepthIntentSchema,
+  z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('explicit'), levels: z.number().int().positive() }),
+    z.strictObject({ kind: z.literal('full_frontier') }),
+    z.strictObject({
+      kind: z.literal('asymmetric'),
+      upstream: DepthLevelsSchema.nullable(),
+      downstream: DepthLevelsSchema.nullable(),
+    }),
+    z.strictObject({ kind: z.literal('default_start') }),
+  ]).transform(intent => {
+    // Omitted sides used the original start default of three approximate levels.
+    const side = (levels: number | 'all' | null): z.output<typeof DepthSideValueSchema> =>
+      levels === null ? { levels: 3, exactness: 'approximate' } : { levels, exactness: 'exact' };
+    if (intent.kind === 'asymmetric') return { upstream: side(intent.upstream), downstream: side(intent.downstream) };
+    const levels = intent.kind === 'explicit' ? intent.levels : intent.kind === 'full_frontier' ? 'all' : null;
+    const depth = side(levels);
+    return { upstream: depth, downstream: depth };
+  }),
+]);
+
+/** Read the portion of a version-1 stored run used for bookmark recall. */
+export const LegacyRunSnapshotSchema = NavigationSnapshotSchema
+  .pick({ snapshotVersion: true, identifierCaseSensitive: true, scopeNodeIds: true })
+  .extend({
+    nodeStates: z.array(NodeStateSchema.strip()),
+    memory: z.object({ detailSlots: z.record(z.string(), DetailSlotSchema.strip()) }),
+    engineInternals: EngineInternalsSchema.pick({ depthLimits: true }).extend({
+      initSnapshot: z.discriminatedUnion('analysisMode', [
+        InitSnapshotSchema.options[0].extend({ depthIntent: StoredDepthIntentSchema }),
+        InitSnapshotSchema.options[1].extend({ depthIntent: StoredDepthIntentSchema }),
+      ]).nullable(),
+    }).strip(),
+  }).strip();
 
 /** A resumable walk requires the continuation fields omitted from historical run records. */
 export const NavigationCheckpointSchema = NavigationSnapshotSchema.required({ identifierCaseSensitive: true }).extend({

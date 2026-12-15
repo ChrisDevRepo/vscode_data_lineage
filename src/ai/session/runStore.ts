@@ -7,7 +7,7 @@
  */
 import { sha256 } from '../support/sha256';
 import { z } from 'zod';
-import { NavigationSnapshotSchema } from '../sm/navigationSnapshotSchema';
+import { LegacyRunSnapshotSchema, NavigationSnapshotSchema } from '../sm/navigationSnapshotSchema';
 import type { SmState } from '../sm/navigationSnapshotSchema';
 import { sanitizeForLog, trunc, type Logger } from '../../utils/log';
 import type { FilterProfile } from '../../engine/shared/bridgeContract';
@@ -20,10 +20,7 @@ interface StoredAiRunSection {
   readonly node_ids: readonly string[];
 }
 
-/** Persisted checkpoint of one presented AI run, written on bookmark save and read back. */
-export interface StoredAiRun {
-  /** Fail-closed contract version of this record. */
-  readonly schemaVersion: 2;
+interface StoredAiRunMetadata {
   /** Identifier of the run that authored the presented view. */
   readonly runId: string;
   /** ISO timestamp of the save that produced this record. */
@@ -32,11 +29,17 @@ export interface StoredAiRun {
   readonly origin: string | null;
   /** DDL content hashes of the scope nodes at save time, keyed by node id. */
   readonly ddlHashes: Readonly<Record<string, string>>;
-  /** Engine checkpoint the run ended on. */
-  readonly snapshot: SmState;
   /** Committed report section labels and linked node ids (no bodies), absent on older records. */
   readonly sections?: readonly StoredAiRunSection[];
 }
+
+type CurrentStoredAiRun = StoredAiRunMetadata & { readonly schemaVersion: 2; readonly snapshot: SmState };
+
+/** One presented AI run loaded for bookmark recall. */
+export type StoredAiRun = CurrentStoredAiRun | (StoredAiRunMetadata & {
+  readonly schemaVersion: 1;
+  readonly snapshot: z.output<typeof LegacyRunSnapshotSchema>;
+});
 
 /** Resolves the stored run for one saved bookmark id, or `undefined` when none was persisted. */
 export type StoredRunReader = (bookmarkId: string) => StoredAiRun | undefined;
@@ -52,32 +55,27 @@ export function aiRunStorageKey(bookmarkId: string): string {
 /** Stored hash for a scope node whose DDL was unavailable at save time; never counts as stale. */
 export const UNKNOWN_DDL_HASH = 'unknown';
 
-/**
- * Read contract for one persisted run record: tolerant where the record can degrade, strict where
- * it cannot. A top-level key from a newer build is carried through, not treated as corruption; an
- * unreadable `origin` or `ddlHashes` costs only the staleness annotation. The snapshot is validated
- * by the navigation snapshot schema, so a damaged record answers "no run memory" instead of
- * reaching the presenter half-shaped.
- */
 const StoredAiRunSectionSchema = z.object({
   label: z.string(),
   node_ids: z.array(z.string()),
 }).strict();
 
-const StoredAiRunSchema = z.object({
-  schemaVersion: z.literal(2),
+/** Keep recall available when origin or staleness metadata is unreadable. */
+const StoredAiRunMetadataSchema = z.object({
   runId: z.string().min(1),
   savedAt: z.string(),
   origin: z.string().nullable().catch(null),
   ddlHashes: z.record(z.string(), z.string()).catch(() => ({})),
-  snapshot: NavigationSnapshotSchema,
   sections: z.array(StoredAiRunSectionSchema).optional(),
 }).passthrough();
 
+const StoredAiRunSchema = z.discriminatedUnion('schemaVersion', [
+  StoredAiRunMetadataSchema.extend({ schemaVersion: z.literal(1), snapshot: LegacyRunSnapshotSchema }),
+  StoredAiRunMetadataSchema.extend({ schemaVersion: z.literal(2), snapshot: NavigationSnapshotSchema }),
+]);
+
 /**
- * Reads the run record filed under one bookmark key. Fail-closed on the contract: a record of
- * another `schemaVersion`, or whose snapshot is not a navigation checkpoint, reads as absent, so a
- * consumer never meets an unknown shape.
+ * Reads the versioned run record filed under one bookmark key for recall.
  *
  * @param log - Optional logger; a rejected record is reported once at debug.
  * @returns The stored run, or `undefined` when none is persisted or the record fails validation.
@@ -108,7 +106,7 @@ function toStoredRun(
   checkpoint: SmState,
   ddlHashes: Record<string, string>,
   sections: PresentationArtifact['sections'],
-): StoredAiRun {
+): CurrentStoredAiRun {
   return {
     schemaVersion: 2,
     runId,
@@ -131,7 +129,7 @@ export function buildStoredRun(
   profile: FilterProfile,
   artifact: PresentationArtifact | null,
   getDdl: (id: string) => string | undefined,
-): StoredAiRun | null {
+): CurrentStoredAiRun | null {
   if (profile.source !== 'ai') return null;
   const runId = profile.aiMetadata?.runId;
   if (typeof runId !== 'string' || !artifact || runId !== artifact.runId) return null;
@@ -148,7 +146,7 @@ export function buildStoredRun(
  * so no hashes are recorded and no object reads as stale. `undefined` when the presentation carries
  * no run or checkpoint.
  */
-export function buildLiveRun(artifact: PresentationArtifact | null): StoredAiRun | undefined {
+export function buildLiveRun(artifact: PresentationArtifact | null): CurrentStoredAiRun | undefined {
   const checkpoint = artifact?.checkpoint;
   if (!artifact?.runId || !checkpoint) return undefined;
   return toStoredRun(artifact.runId, checkpoint, {}, artifact.sections);
@@ -162,7 +160,7 @@ export function buildLiveRun(artifact: PresentationArtifact | null): StoredAiRun
 export async function writeStoredRun(
   store: Pick<KeyValueStore, 'update'>,
   bookmarkId: string,
-  run: StoredAiRun,
+  run: CurrentStoredAiRun,
 ): Promise<void> {
   await store.update(aiRunStorageKey(bookmarkId), run);
 }

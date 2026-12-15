@@ -3348,10 +3348,11 @@ export class NavigationEngine {
     }
     const originWrites = this.originWrittenCarrierIds();
     const focusWrites = this.writtenCarrierIds(focusId);
-    return ids.map(nid => {
+    return ids.map((nid): HopNeighborDisclosure => {
       const n = this.nodeMap.get(nid)!;
       const relations = edgesByNeighbor.get(nid);
-      const additionalEdges = relations?.edges.filter(edge => edge !== relations.primary);
+      if (!relations) throw new Error('Hop neighbor has no model edge');
+      const additionalEdges = relations.edges.filter(edge => edge !== relations.primary);
       // A table has no hop of its own, so this line is the only place its column facts reach the
       // model: the table the focus writes in BB and CT, a folded (visited) one in CT.
       const table = !SCRIPT_TYPES.has(n.type);
@@ -3363,21 +3364,18 @@ export class NavigationEngine {
       const attributedColumns = this.tracer
         ? this.tracer.determineActiveColumnsForCandidate(nid, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
         : [];
-      const neighbor: HopNeighborDisclosure = {
+      return {
         id: nid, s: n.schema, n: n.name, t: n.type,
-        edge_direction: relations?.primary.edge_direction!,
-        edge_type: relations?.primary.edge_type ?? 'read',
-        ...(additionalEdges?.length ? { additional_edges: additionalEdges } : {}),
+        ...relations.primary,
+        ...(additionalEdges.length ? { additional_edges: additionalEdges } : {}),
         ...(cols?.length ? { cols } : {}),
         ...this.neighborCapabilities(focusId, nid),
         ...(this.visited.has(nid) ? { already_visited: true } : {}),
         ...(this.removedSet.has(nid) ? { already_removed: true } : {}),
         ...(attributedColumns.length ? { attributed_columns: attributedColumns } : {}),
         ...(this.isOutOfDirection(focusId, nid) ? { out_of_direction: true } : {}),
+        in_approved_scope: this.isInApprovedScope(focusId, nid, originWrites),
       };
-
-      neighbor.in_approved_scope = this.isInApprovedScope(focusId, nid, originWrites);
-      return neighbor;
     });
   }
 
