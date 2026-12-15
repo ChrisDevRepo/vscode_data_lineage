@@ -222,8 +222,7 @@ and reject cancelled or stale turns.
 
 ## Test
 
-Unit tests use [Vitest](https://vitest.dev/) with a stub for the VS Code API.
-No VS Code window opens.
+Run `npm run test:core` after `npm ci`. [Vitest](https://vitest.dev/) stubs the VS Code API, so no window opens.
 
 | Command | Covers |
 |---------|--------|
@@ -243,17 +242,17 @@ the runtime tests, the build and integration type check, and the
 package-content and LangSmith-absence checks. Run it before you push. CI runs it
 on pull requests.
 
-Optional checks run only when you start them:
+### Optional smoke tests
 
-| Command | Needs |
-|---------|-------|
-| `npm run test:edh` | A real VS Code host, downloaded on first run (needs network and a display). Runs the `bare-environment` and `kill-switch` lanes. `npm run test:bare-environment` runs one lane. |
-| `npm run test:ai:headless` | A model provider configured in `.env`. |
-| `npm run test:db:smoke` | A disposable database configured in `.env`. |
-| `npm run test:gui:host`, `npm run test:gui:smoke` | Playwright against an isolated VS Code window. |
+| Command | Setup and scope |
+|---------|-----------------|
+| `npm run test:edh` | Runs `bare-environment` and `kill-switch` in VS Code. Requires a display and a first-run download. Append `-- --label bare-environment` to run only the first test suite. |
+| `npm run test:ai:headless` | Configure a model provider in `.env`. Append `-- --help` for prompt and follow-up options. |
+| `npm run test:db:smoke` | Configure a disposable demo database in `.env`. |
+| `npm run test:gui:host` | Run `npm run build` first. Leave the isolated VS Code host running and start `npm run test:gui:smoke` in a second terminal. Playwright opens the demo and checks that the graph appears. |
 
 Copy [`.env.example`](../.env.example) to `.env` for the optional settings.
-`.env` is ignored by git. Use a disposable demo database only.
+Git ignores `.env`.
 
 A green parser run does not prove the output is unchanged if the SQL you
 changed has no test case. Add a focused case in `tests/unit/parser/`, then

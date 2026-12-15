@@ -59,20 +59,14 @@ function entryGroup(entry: ModelEntry, lanes: readonly ModelLane[]): string {
 const COMPACT_TOKENS = new Intl.NumberFormat('en', { notation: 'compact' });
 
 /**
- * An input window as the picker writes it, in compact notation (921790 gives `922K`, 1000000 gives
- * `1M`); `undefined` for a window that is not positive, which is unknown.
- */
-export function formatInputCapacity(tokens: number): string | undefined {
-  return Number.isFinite(tokens) && tokens > 0 ? COMPACT_TOKENS.format(tokens) : undefined;
-}
-
-/**
  * The picker text of a model: `name`, then its known thinking level and input capacity in
  * brackets (`Sonnet (Medium · 200K input)`). The window is the input window, not the model's
  * total context. An unknown value is left out, and with none known there are no brackets.
  */
 function pickerLabel(name: string, effort: string | undefined, maxInputTokens: number): string {
-  const capacity = formatInputCapacity(maxInputTokens);
+  const capacity = Number.isFinite(maxInputTokens) && maxInputTokens > 0
+    ? COMPACT_TOKENS.format(maxInputTokens)
+    : undefined;
   const known = [effort && effort.charAt(0).toUpperCase() + effort.slice(1), capacity && `${capacity} input`].filter(Boolean);
   return known.length > 0 ? `${name} (${known.join(' · ')})` : name;
 }
