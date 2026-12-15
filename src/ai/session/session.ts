@@ -8,6 +8,7 @@ import {
   type ModelMessage,
 } from '../model/modelPort';
 import type { DatabaseModel } from '../../engine/types';
+import type { StoredConnectionInfo } from '../../engine/shared/bridgeContract';
 import { getGlobalSingleton } from '../../utils/globalSingleton';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import { ColumnStore } from '../../engine/columnStore';
@@ -142,6 +143,8 @@ export class AiSession {
   public currentProjectId: string | null = null;
   /** Indicates if the session is connected to a live database (enables Stats). */
   public isDbSession = false;
+  /** Reconnect information for the installed model, if the source is a live database. */
+  public modelConnectionInfo?: StoredConnectionInfo;
   /** Cache for column-level metadata and profiling results. */
   public columnStore: ColumnStore;
 

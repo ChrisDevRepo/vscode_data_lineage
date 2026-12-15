@@ -28,7 +28,7 @@ function setup(extra: Partial<HandlerPorts> = {}) {
   } satisfies HandlerPorts;
   const session = new AiSession();
   const state: HandlerState = {
-    current: undefined, cachedDacpac: null, lastConnectionInfo: undefined, detailPanel: undefined,
+    current: undefined, cachedDacpac: null, detailPanel: undefined,
     lastDetailNode: null, getSession: () => session,
   };
   return { ports, state, posted, toasts };

@@ -161,7 +161,8 @@ export interface HandlerState {
   /** The one load the webview still waits for; starting another cancels it. */
   current: { id?: string; cancel(): void } | undefined;
   cachedDacpac: Awaited<ReturnType<typeof extractSchemaPreview>> | null;
-  lastConnectionInfo: StoredConnectionInfo | undefined;
+  /** Source selected by the database schema preview. */
+  previewConnectionInfo?: StoredConnectionInfo;
   detailPanel: DetailPanel | undefined;
   /** The node the detail panel shows, or `null`. */
   lastDetailNode: LineageNode | null;
@@ -179,6 +180,8 @@ export interface HandlerPorts {
   readonly store: { load(): ProjectStore; save(store: ProjectStore): Promise<void> };
   /** Whether the panel opens on the demo model. */
   readonly loadDemo: boolean;
+  /** Aborts outstanding loads and reconnect retries when the host closes the bridge. */
+  readonly lifetime?: AbortSignal;
   /**
    * Called on every `ready`: moves the project store of an older version into place when the host
    * has legacy state; a host with none returns at once.

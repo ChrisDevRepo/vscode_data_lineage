@@ -35,12 +35,14 @@ export function applyModelToSession(
   isDb: boolean,
   project?: { id: string; name: string } | null,
   store?: ProjectStore | null,
+  connectionInfo?: StoredConnectionInfo,
 ): void {
   const conn = project ? store?.projects.find((p) => p.id === project.id)?.connection : undefined;
+  const database = connectionInfo ?? (conn?.type === 'database' ? conn.connectionInfo : undefined);
   const sourceLabel = isDb
-    ? (conn?.type === 'database' ? `database (${conn.connectionInfo.server} / ${conn.connectionInfo.database})` : 'database')
+    ? (database ? `database (${database.server} / ${database.database})` : 'database')
     : (conn?.type === 'dacpac' ? `dacpac (${path.basename(conn.path)})` : 'dacpac');
-  bindModelToSession(sess, model, { isDb, sourceLabel, projectId: project?.id });
+  bindModelToSession(sess, model, { isDb, sourceLabel, projectId: project?.id, connectionInfo });
   if (project) sess.projectName = project.name;
 }
 
@@ -98,11 +100,10 @@ export function isModelOverLimit(
 }
 
 /** Logs a summary of the SQL parsing results and stores it in the session. */
-function logModelParseStats(model: DatabaseModel, channel: LogChannel, getSession: () => AiSession) {
+function logModelParseStats(model: DatabaseModel, channel: LogChannel, sess: AiSession) {
   const stats = model.parseStats;
   if (!stats) return;
   const logger = Logger.create(channel, 'Parse');
-  const sess = getSession();
   sess.parseStats = {
     resolvedEdges: stats.resolvedEdges,
     parsedRefs: stats.parsedRefs,
@@ -154,7 +155,7 @@ export function createLoadHandlers(
   state: HandlerState,
   ports: HandlerPorts,
 ): Pick<MessageHandlers<UiToHostMsg>, LoadMessage> {
-  const { host, channel, store } = ports;
+  const { host, channel, store, lifetime } = ports;
   // A request needing an omitted group is refused on arrival, not when the handlers are built.
   const db = () => requireCapability(ports.db, 'database access');
   const dacpacs = () => requireCapability(ports.dacpacs, 'DACPAC files');
@@ -183,8 +184,7 @@ export function createLoadHandlers(
     });
     if (isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);
-    setCurrentModel(model, false, project);
-    logModelParseStats(model, channel, getSession);
+    setCurrentModel(model, project);
     host.postMessage({ type: 'dacpac-model', model, config, sourceName, projectId: project?.id });
   }
 
@@ -193,10 +193,16 @@ export function createLoadHandlers(
    * cleared; a DACPAC model drops the previous database connection, so table statistics cannot
    * reach the database it came from.
    */
-  function setCurrentModel(m: DatabaseModel, isDb: boolean, project?: { id: string; name: string } | null): void {
-    applyModelToSession(getSession(), m, isDb, project, project ? store.load() : null);
+  function setCurrentModel(
+    m: DatabaseModel,
+    project?: { id: string; name: string } | null,
+    connectionInfo?: StoredConnectionInfo,
+  ): void {
+    const sess = getSession();
+    applyModelToSession(sess, m, Boolean(connectionInfo), project, project ? store.load() : null, connectionInfo);
+    logModelParseStats(m, channel, sess);
     ports.panel?.setModelLoaded(true);
-    if (!isDb) state.lastConnectionInfo = undefined;
+    if (!connectionInfo) state.previewConnectionInfo = undefined;
     state.lastDetailNode = null;
     if (state.detailPanel) {
       state.detailPanel.setTitle('Detail');
@@ -227,8 +233,11 @@ export function createLoadHandlers(
     body: (host: BridgeHost, live: () => AbortSignal, msg: M) => Promise<void> | void,
   ): (msg: M) => Promise<void> {
     return async (msg) => {
+      if (lifetime?.aborted) return;
       const { loadId } = msg;
       let source = new AbortController();
+      const withLifetime = () => lifetime ? AbortSignal.any([source.signal, lifetime]) : source.signal;
+      let signal = withLifetime();
       let ended = false;
       let retrying = false;
       const mine = { id: loadId, cancel: () => source.abort() };
@@ -237,20 +246,22 @@ export function createLoadHandlers(
       const scoped: BridgeHost = {
         ...host,
         postMessage: (out: HostToUiMsg) => {
+          if (signal.aborted) return Promise.resolve(false);
           if (!loadId || !(LOAD_RESULT_TYPES as readonly string[]).includes(out.type)) return host.postMessage(out);
-          return source.signal.aborted ? Promise.resolve(false) : host.postMessage({ ...out, loadId } as HostToUiMsg);
+          return host.postMessage({ ...out, loadId } as HostToUiMsg);
         },
         withProgress: <R,>(title: string, task: (signal: AbortSignal) => PromiseLike<R>) => {
           const isRetry = ended;
           if (isRetry) {
-            if (state.current !== mine || retrying) {
-              bridgeLogger.info('Retry skipped — a newer load replaced this one or a retry is running');
+            if (signal.aborted || retrying) {
+              bridgeLogger.info('Retry skipped — the load ended or a retry is running');
               return Promise.resolve(undefined as R);
             }
             retrying = true;
             source = new AbortController();
+            signal = withLifetime();
           }
-          const mySignal = source.signal;
+          const mySignal = signal;
           // `call` drops the method's generic, so the result is typed back to `R`.
           return requireCapability(host.withProgress, 'progress notifications').call(host, title, async (progressSignal) => {
             try {
@@ -262,34 +273,31 @@ export function createLoadHandlers(
         },
       };
       try {
-        await body(scoped, () => source.signal, msg);
+        await body(scoped, () => signal, msg);
       } finally {
         ended = true;
       }
     };
   }
 
-  /** Runs `fn` only while the load is live, so a cancelled load leaves no model in the session. */
-  const unlessCancelled = (live: () => AbortSignal, fn: (model: DatabaseModel) => void) =>
-    (model: DatabaseModel): void => { if (!live().aborted) fn(model); };
-
-  async function handleLoadDemo(host: BridgeHost, onModelBuilt?: (model: DatabaseModel) => void) {
+  const loadDemo = loadHandler(async (host, live) => {
     const config = buildExtensionConfig(host.getConfiguration());
     try {
       const demo = dacpacs().demo();
       dacpacLogger.debug(`Loading demo dacpac from: ${demo.path}`);
       const data = await demo.read();
-      if (isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
+      if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
       const logger = Logger.create(channel, 'Parse');
       const model = await extractDacpac(data, logger, {
         externalRefsEnabled: config.externalRefs.enabled,
       });
-      if (isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
-      onModelBuilt?.(model);
-      logModelParseStats(model, channel, getSession);
+      if (live().aborted || isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
+      setCurrentModel(model);
+      getSession().projectName = 'Demo';
       dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
       host.postMessage({ type: 'dacpac-model', model, config, sourceName: 'AdventureWorks (Demo)', autoVisualize: true, isDemo: true });
     } catch (err) {
+      if (live().aborted) return;
       const msg = redactSecrets(errorMessage(err));
       inlineNotices.notifyError(
         dacpacLogger,
@@ -300,7 +308,7 @@ export function createLoadHandlers(
       );
       host.postMessage({ type: 'db-error', message: `Failed to load demo — ${msg}` });
     }
-  }
+  });
 
   /** Loads the DMV queries and reads the per-query budget in ms; the first step of both phases. */
   async function dmvInputs(host: BridgeHost) {
@@ -309,14 +317,19 @@ export function createLoadHandlers(
     return { queries, timeoutMs: seconds * 1000 };
   }
 
-  async function runDbPhase1Host(host: BridgeHost, session: DbSession) {
-    const preview = await previewDatabase(session, await dmvInputs(host), channel);
+  async function runDbPhase1Host(host: BridgeHost, session: DbSession, signal: AbortSignal) {
+    const inputs = await dmvInputs(host);
+    if (signal.aborted) return;
+    const preview = await previewDatabase(session, inputs, channel);
+    if (signal.aborted) return;
+    state.previewConnectionInfo = session.connectionInfo;
     const config = buildExtensionConfig(host.getConfiguration());
     host.postMessage({ type: 'db-schema-preview', preview, config, sourceName: `${session.connectionInfo.server} / ${session.connectionInfo.database}` });
   }
 
-  async function runDbPhase2Host(host: BridgeHost, session: DbSession, schemas: string[], sourceName: string, onModelBuilt?: (model: DatabaseModel) => void, projectId?: string) {
+  async function runDbPhase2Host(host: BridgeHost, session: DbSession, signal: AbortSignal, schemas: string[], sourceName: string, onModelBuilt: (model: DatabaseModel) => void, projectId?: string) {
     const { queries, timeoutMs } = await dmvInputs(host);
+    if (signal.aborted) return;
     const config = buildExtensionConfig(host.getConfiguration());
     const model = await importDatabase(
       session,
@@ -325,10 +338,9 @@ export function createLoadHandlers(
       (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); },
     );
     const logger = Logger.create(channel, 'Parse');
-    if (isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
+    if (signal.aborted || isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
 
-    onModelBuilt?.(model);
-    logModelParseStats(model, channel, getSession);
+    onModelBuilt(model);
     host.postMessage({ type: 'db-model', model, config, sourceName, projectId });
   }
 
@@ -350,11 +362,12 @@ export function createLoadHandlers(
         session = await connectFn(undefined, signal, onConnecting);
         if (session && !signal.aborted) {
           await phaseFn(session, signal);
-        } else {
-          dbLogger.info(`${title} cancelled or failed to connect`);
-          host.postMessage({ type: 'db-cancelled' });
+          if (!signal.aborted) return;
         }
+        dbLogger.info(`${title} cancelled or failed to connect`);
+        host.postMessage({ type: 'db-cancelled' });
       } catch (err) {
+        if (lifetime?.aborted) return;
         const failure = db().failure(err, session);
         if (failure) {
           const { target } = failure;
@@ -384,13 +397,12 @@ export function createLoadHandlers(
     'ready': async () => {
       bridgeLogger.info('Webview ready');
       if (ports.loadDemo) {
-        await handleLoadDemo(host, (m) => {
-          setCurrentModel(m, false, null);
-          getSession().projectName = 'Demo';
-        });
+        await loadDemo({});
         return;
       }
+      const current = state.current;
       await ports.migrate?.();
+      if (lifetime?.aborted) return;
       const config = buildExtensionConfig(host.getConfiguration());
       const projects = store.load();
       const sess = getSession();
@@ -398,7 +410,7 @@ export function createLoadHandlers(
       // Every `ready` (first, or after a webview reload) re-syncs the session's model: a load a
       // command installed before the webview could receive it, or a post lost across a reload, is
       // delivered here.
-      if (sess.model) {
+      if (sess.model && state.current === current) {
         bridgeLogger.info('Restoring the session model');
         bridgeLogger.debug(`Restoring session for project: ${sess.projectName}`);
         host.postMessage({ type: 'dacpac-model', model: sess.model, config, sourceName: sess.projectName ?? 'Project', autoVisualize: true, projectId: sess.currentProjectId ?? undefined });
@@ -458,17 +470,18 @@ export function createLoadHandlers(
           bridgeLogger.debug(`Reading dacpac file: ${file.path}`);
           const data = await file.read();
           if (live().aborted || isDacpacTooLarge(data.byteLength, host, dacpacLogger)) return;
+          const extracted = await extractSchemaPreview(data);
+          if (live().aborted) return;
 
           const refreshed = { ...project, updatedAt: new Date().toISOString() };
-          const updatedStore = updateProject(projects, refreshed);
+          const updatedStore = updateProject(store.load(), refreshed);
           await store.save(updatedStore);
+          if (live().aborted) return;
           postProjectsList(host, updatedStore, bridgeLogger);
 
           const config = buildExtensionConfig(host.getConfiguration());
           const schemas = project.connection.schemas;
 
-          const extracted = await extractSchemaPreview(data);
-          if (live().aborted) return;
           if (schemas && schemas.length > 0) {
             bridgeLogger.debug(`Extracting filtered dacpac for schemas: ${trunc(schemas, LOG_TRUNC_LIST)}`);
             const name = project.connection.displayName;
@@ -481,6 +494,7 @@ export function createLoadHandlers(
             dacpacLogger.info(`Schema preview — ${preview.schemas.length} schemas, ${preview.totalObjects} objects`);
           }
         } catch (err) {
+          if (live().aborted) return;
           if (dacpacs().isNotFound(err)) {
             bridgeLogger.warn('Dacpac file not found');
             bridgeLogger.debug(`Dacpac file not found: ${project.connection.path}`);
@@ -494,39 +508,33 @@ export function createLoadHandlers(
         }
       } else if (project.connection.type === 'database') {
         const dbConn = project.connection;
-        const storeReconnected = async (session: DbSession) => {
-          if (live().aborted) return;
-          const updatedStore = updateProject(projects, {
+        const storeReconnected = async (session: DbSession, signal: AbortSignal) => {
+          if (signal.aborted) return;
+          const updatedStore = updateProject(store.load(), {
             ...project,
             connection: { ...dbConn, connectionInfo: session.connectionInfo },
             updatedAt: new Date().toISOString(),
           });
           await store.save(updatedStore);
-          postProjectsList(host, updatedStore, bridgeLogger);
+          if (!signal.aborted) postProjectsList(host, updatedStore, bridgeLogger);
         };
-        await withDbProgressHost(host, 'Loading project', (patch, signal, onConnecting) => db().connect({ ...dbConn.connectionInfo, ...patch }, signal, onConnecting), async (session) => {
-          state.lastConnectionInfo = session.connectionInfo;
+        await withDbProgressHost(host, 'Loading project', (patch, signal, onConnecting) => db().connect({ ...dbConn.connectionInfo, ...patch }, signal, onConnecting), async (session, signal) => {
           const schemas = dbConn.schemas;
           if (!schemas || schemas.length === 0) {
-            await runDbPhase1Host(host, session);
+            await runDbPhase1Host(host, session, signal);
             // A reconnect that opened a different record than the saved one (a host that migrates a
             // retired connection) is stored, so the next load reconnects directly.
-            if (!sameConnection(dbConn.connectionInfo, session.connectionInfo)) await storeReconnected(session);
+            if (!sameConnection(dbConn.connectionInfo, session.connectionInfo)) await storeReconnected(session, signal);
           } else {
-            await runDbPhase2Host(host, session, schemas, dbConn.sourceName, unlessCancelled(live, (m) => {
-              setCurrentModel(m, true, { id: project.id, name: project.name });
-            }), project.id);
-            await storeReconnected(session);
+            await runDbPhase2Host(host, session, signal, schemas, dbConn.sourceName, (m) => {
+              setCurrentModel(m, { id: project.id, name: project.name }, session.connectionInfo);
+            }, project.id);
+            await storeReconnected(session, signal);
           }
         });
       }
     }),
-    'load-demo': loadHandler(async (host, live) => {
-      await handleLoadDemo(host, unlessCancelled(live, (m) => {
-        setCurrentModel(m, false, null);
-        getSession().projectName = 'Demo';
-      }));
-    }),
+    'load-demo': loadDemo,
     'dacpac-visualize': loadHandler(async (host, _live, msg) => {
       if (!state.cachedDacpac) {
         bridgeLogger.error('Dacpac visualize', { code: 'session-expired' });
@@ -544,14 +552,15 @@ export function createLoadHandlers(
         host.postMessage({ type: 'db-error', message: `Could not build the lineage model: ${reason}` });
       }
     }),
-    'db-visualize': loadHandler(async (host, live, msg) => {
+    'db-visualize': loadHandler(async (host, _live, msg) => {
+      const { previewConnectionInfo } = state;
       return withDbProgressHost(host, 'Loading selected schemas', async (patch, signal, onConnecting) => {
-        if (!state.lastConnectionInfo) {
+        if (!previewConnectionInfo) {
           bridgeLogger.error('Database visualize', { code: 'no-connection-info' });
           host.postMessage({ type: 'db-error', message: 'No stored connection info. Please reconnect.' });
           return undefined;
         }
-        return db().connect({ ...state.lastConnectionInfo, ...patch }, signal, onConnecting);
+        return db().connect({ ...previewConnectionInfo, ...patch }, signal, onConnecting);
       }, async (conn, signal) => {
         const sourceName = `${conn.connectionInfo.server} / ${conn.connectionInfo.database}`;
         let pendingProject: ReturnType<typeof createProject> | null = null;
@@ -575,28 +584,25 @@ export function createLoadHandlers(
           }
         }
 
-        await runDbPhase2Host(host, conn, msg.schemas, sourceName, unlessCancelled(live, (m) => {
+        await runDbPhase2Host(host, conn, signal, msg.schemas, sourceName, (m) => {
           if (pendingProject) {
-            setCurrentModel(m, true, { id: pendingProject.id, name: pendingProject.name });
-            getSession().sourceLabel = `database (${sourceName})`;
+            setCurrentModel(m, { id: pendingProject.id, name: pendingProject.name }, conn.connectionInfo);
           } else {
-            setCurrentModel(m, true, null);
+            setCurrentModel(m, null, conn.connectionInfo);
             getSession().projectName = sourceName;
           }
-        }), pendingProject?.id);
+        }, pendingProject?.id);
 
         if (pendingProject && !signal.aborted) {
           const updated = updateProject(store.load(), pendingProject);
           await store.save(updated);
-          postProjectsList(host, updated, bridgeLogger);
+          if (!signal.aborted) postProjectsList(host, updated, bridgeLogger);
         }
       });
     }),
     'db-connect': loadHandler((host) => {
-      return withDbProgressHost(host, 'Connecting', (_patch, signal, onConnecting) => db().connect(undefined, signal, onConnecting), (conn) => {
-        state.lastConnectionInfo = conn.connectionInfo;
-        return runDbPhase1Host(host, conn);
-      });
+      return withDbProgressHost(host, 'Connecting', (_patch, signal, onConnecting) => db().connect(undefined, signal, onConnecting),
+        (conn, signal) => runDbPhase1Host(host, conn, signal));
     }),
     'cancel-load': (msg) => {
       bridgeLogger.debug('Load cancel requested');

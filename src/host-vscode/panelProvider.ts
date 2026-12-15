@@ -101,24 +101,6 @@ export function openPanel(
 
   const chatView = chat?.attachView({ post: (msg) => { void postToWebview(panel, msg, bridgeLogger); } });
 
-  panel.onDidDispose(() => {
-    bridgeLogger.info('Panel disposed');
-    preview.dispose();
-    activePreview = undefined;
-    chatView?.dispose();
-    activePanel = undefined;
-    activeTriggerDemo = undefined;
-    while (panelDisposables.length > 0) panelDisposables.pop()?.dispose();
-
-    // The chat controller owns the exploration state (its view dispose above resets the session).
-    const sess = getSession();
-    sess.model = null;
-    sess.graph = null;
-    sess.columnStore.clear();
-    sess.clearDiscoveryTranscript();
-    void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', false);
-  });
-
   const { handlers, cleanup, triggerDemoLoad } = createMessageHandlers(
     host,
     context,
@@ -134,7 +116,23 @@ export function openPanel(
   activeTriggerDemo = triggerDemoLoad;
 
   panel.onDidDispose(() => {
+    bridgeLogger.info('Panel disposed');
     cleanup().catch(err => bridgeLogger.error('Panel cleanup', err));
+    preview.dispose();
+    activePreview = undefined;
+    chatView?.dispose();
+    activePanel = undefined;
+    activeTriggerDemo = undefined;
+    while (panelDisposables.length > 0) panelDisposables.pop()?.dispose();
+
+    // The chat controller owns the exploration state (its view dispose above resets the session).
+    const sess = getSession();
+    sess.model = null;
+    sess.graph = null;
+    sess.modelConnectionInfo = undefined;
+    sess.columnStore.clear();
+    sess.clearDiscoveryTranscript();
+    void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', false);
   });
 
   panel.webview.onDidReceiveMessage((rawMsg) => dispatch(

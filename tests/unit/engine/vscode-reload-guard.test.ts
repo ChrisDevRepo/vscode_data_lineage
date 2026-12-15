@@ -41,7 +41,7 @@ function adapter() {
   } satisfies HandlerPorts;
   const session = new AiSession();
   const state: HandlerState = {
-    current: undefined, cachedDacpac: null, lastConnectionInfo: undefined, detailPanel: undefined,
+    current: undefined, cachedDacpac: null, detailPanel: undefined,
     lastDetailNode: null, getSession: () => session,
   };
   const handlers = withReloadGuard(createSettingsHandlers(state, ports), guard);

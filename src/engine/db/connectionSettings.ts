@@ -175,6 +175,24 @@ function storedAuthKind(authenticationType: string | undefined): BuiltInConnecti
 /** Port SQL Server listens on when none is given; a named instance has none. */
 const DEFAULT_SQL_PORT = 1433;
 
+/** Whether two live connections identify the same SQL Server endpoint and database. */
+export function sameDatabaseEndpoint(a: StoredConnectionInfo, b: StoredConnectionInfo): boolean {
+  if (a.database !== b.database) return false;
+  const endpoint = (info: StoredConnectionInfo) => {
+    const parsed = parseServerInput(info.server);
+    const { host, instanceName } = resolveServerAddress(parsed?.server ?? info.server);
+    const port = info.port ?? parsed?.port;
+    return {
+      host: host.toLowerCase(),
+      instance: port === undefined ? instanceName?.toLowerCase() : undefined,
+      port: port ?? (instanceName ? undefined : DEFAULT_SQL_PORT),
+    };
+  };
+  const left = endpoint(a);
+  const right = endpoint(b);
+  return left.host === right.host && left.instance === right.instance && left.port === right.port;
+}
+
 /**
  * Finds the saved built-in connection that reopens a stored project. A saved `connectionId` wins.
  * Otherwise: same server (`tcp:` prefix ignored) and effective port (a `host,port` string is split

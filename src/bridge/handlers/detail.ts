@@ -3,6 +3,7 @@ import { requireCapability, type HandlerPorts, type HandlerState, type DetailPan
 import { dispatch, type MessageHandlers } from '../dispatch';
 import { DEFAULT_CONFIG, type LineageNode } from '../../engine/types';
 import type { DbSession } from '../../engine/db/dbSession';
+import { sameDatabaseEndpoint } from '../../engine/db/connectionSettings';
 import { profileTable } from '../../engine/profilingEngine';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { quoteIdentifier } from '../../utils/sql';
@@ -72,13 +73,18 @@ export function createDetailHandlers(
   /** Answers one request on a fresh connection of the built-in host, which it closes afterwards. */
   async function handleTableStatsRequest(panel: DetailPanel, request: TableStatsRequest): Promise<void> {
     const logger = Logger.create(channel, 'Stats');
-    const sess = getSession();
+    const { model, columnStore, modelConnectionInfo: connectionInfo } = getSession();
     let session: DbSession | undefined;
     try {
-      const reply = await answerTableStats(request, { model: sess.model, columnStore: sess.columnStore }, async (target, limits) => {
+      const reply = await answerTableStats(request, { model, columnStore }, async (target, limits) => {
         // Taken after the setting gate: a host without the group answers `table-stats-error`.
-        session = await requireCapability(ports.db, 'database access').connect(state.lastConnectionInfo);
+        const db = requireCapability(ports.db, 'database access');
+        if (!connectionInfo) throw new Error('The loaded database has no connection information.');
+        session = await db.connect(connectionInfo);
         if (!session) throw CONNECT_CANCELLED;
+        if (!sameDatabaseEndpoint(connectionInfo, session.connectionInfo)) {
+          throw new Error('The connection does not match the database that supplied the displayed graph.');
+        }
         return profileTable(session, target, limits, channel);
       }, {
         settings: () => host.getConfiguration(),
@@ -94,7 +100,7 @@ export function createDetailHandlers(
         },
         logger,
       });
-      void panel.post(reply, logger);
+      if (state.detailPanel === panel && getSession().model === model) void panel.post(reply, logger);
     } finally {
       if (session) {
         await session.dispose().catch((err: unknown) => {

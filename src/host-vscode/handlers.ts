@@ -153,18 +153,20 @@ export function createMessageHandlers(
   chat?: ChatController,
 ): MessageHandlerBundle {
   const bridgeLogger = Logger.create(outputChannel, 'Bridge');
+  const lifetime = new AbortController();
   const dmvQueries = createDmvQueryCache(() => loadDmvQueries(outputChannel, context.extensionUri));
   const dbEnv = createDbEnv(context.secrets, outputChannel, dmvQueries.get);
 
   const dacpacFile = (uri: vscode.Uri, readFrom = uri.toString()): DacpacFile => ({ path: uri.fsPath, read: () => host.files.readFile(readFrom) });
 
-  const state: HandlerState = { current: undefined, cachedDacpac: null, lastConnectionInfo: undefined, detailPanel: undefined, lastDetailNode: null, getSession };
+  const state: HandlerState = { current: undefined, cachedDacpac: null, detailPanel: undefined, lastDetailNode: null, getSession };
   const ports: HandlerPorts = {
     host,
     channel: outputChannel,
     notifier: vscodeNotifier,
     ...persistence,
     loadDemo: loadDemoFlag,
+    lifetime: lifetime.signal,
     chat,
     diagnosticsPointer: OUTPUT_POINTER,
     settingName: vscodeSettingName,
@@ -230,6 +232,7 @@ export function createMessageHandlers(
   return {
     handlers,
     cleanup: async () => {
+      lifetime.abort();
       try {
         state.detailPanel?.dispose();
       } finally {
