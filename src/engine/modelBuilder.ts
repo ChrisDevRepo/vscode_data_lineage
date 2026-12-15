@@ -174,43 +174,58 @@ function isSchemaQualified(name: string): boolean {
 
 /** Whether a reference points to a known system schema (e.g. sys, INFORMATION_SCHEMA). */
 function isSystemRef(name: string, ctx?: EdgeContext): boolean {
-  if (ctx?.identifierCaseSensitive && (ctx.nodeIds.has(name) || ctx.allNodeIds.has(name))) return false;
+  if (ctx?.identifierCaseSensitive && (ctx.nodeIds.has(name) || ctx.allObjectTypes.has(name))) return false;
   const schema = stripBrackets(splitSqlName(name)[0] ?? '').toLowerCase();
   return SYSTEM_SCHEMAS.has(schema);
 }
 
-/** Compares a three-part reference database with known current-database metadata. */
-function isCurrentDatabase(db: string, currentDatabase: string | undefined): boolean {
-  return !!currentDatabase && stripBrackets(db).toLowerCase() === stripBrackets(currentDatabase).toLowerCase();
+type ParsedBody = ReturnType<typeof parseSqlBody>;
+type MutationKind = ParsedBody['mutations'][number]['kind'];
+
+/** An explicit current-database qualifier names the same object as its two-part name. */
+function referenceId(parts: string[], ctx: EdgeContext): string {
+  const { currentDatabase, identifierCaseSensitive } = ctx;
+  const current = parts.length === 3 && currentDatabase
+    && parts[0].toLowerCase() === stripBrackets(currentDatabase).toLowerCase();
+  return normalizeName(
+    (current ? parts.slice(1) : parts).map(part => part && quoteIdentifier(part)).join('.'),
+    identifierCaseSensitive,
+  );
 }
 
-/**
- * Classifies how a script mutates a specific object from the parsed mutation statements, never the
- * body text; used to infer flow direction for SPs.
- *
- * @param target - `[schema, object]` of a local object, or the full parts of a cross-database one.
- * @returns `'delete'` when every matching mutation is a DELETE or TRUNCATE (rows removed, no column
- *   data supplied); `'write'` when any is an INSERT, UPDATE or MERGE; otherwise `'read'`.
- */
-function classifyMutation(
-  mutations: ReturnType<typeof parseSqlBody>['mutations'],
-  target: string[],
-  currentDatabase: string | undefined,
-  identifierCaseSensitive: boolean,
-): 'write' | 'delete' | 'read' {
-  const same = (a: string, b: string) => schemaKey(a, identifierCaseSensitive) === schemaKey(b, identifierCaseSensitive);
-  let deleted = false;
-  for (const { parts, kind } of mutations) {
-    const matches = target.length === 2
-      ? parts.length === 1 ? same(parts[0], target[1])
-        : parts.length === 2 ? parts.every((part, i) => same(part, target[i]))
-        : parts.length === 3 && isCurrentDatabase(parts[0], currentDatabase) && parts.slice(1).every((part, i) => same(part, target[i]))
-      : parts.length === target.length && parts.every((part, i) => same(part, target[i]));
-    if (!matches) continue;
-    if (kind === 'write') return 'write';
-    deleted = true;
+/** Binds each mutation once and combines the verbs before any edge can be deduplicated. */
+function bindMutations(
+  parsed: ParsedBody,
+  dependencies: ReadonlySet<string>,
+  ctx: EdgeContext,
+): Map<string, MutationKind> {
+  const mutations = new Map<string, MutationKind>();
+  const record = (id: string, kind: MutationKind): void => {
+    if (mutations.get(id) !== 'write') mutations.set(id, kind);
+  };
+  const unqualified: ParsedBody['mutations'] = [];
+  for (const { parts, kind } of parsed.mutations) {
+    if (parts.length === 1) unqualified.push({ parts, kind });
+    else record(referenceId(parts, ctx), kind);
   }
-  return deleted ? 'delete' : 'read';
+  for (const ref of [...parsed.targets, ...parsed.crossDbTargets]) {
+    const id = referenceId(splitSqlName(ref).map(stripBrackets), ctx);
+    if (!mutations.has(id)) mutations.set(id, 'write');
+  }
+  if (unqualified.length > 0) {
+    const qualifiedIds = new Set([
+      ...mutations.keys(), ...parsed.sources,
+      ...parsed.crossDbSources.map(ref => referenceId(splitSqlName(ref).map(stripBrackets), ctx)),
+    ]);
+    for (const { parts: [name], kind } of unqualified) {
+      const candidates = ctx.mutationCandidates.get(schemaKey(name, ctx.identifierCaseSensitive)) ?? [];
+      // Among same-named objects, metadata can identify a target left unexplained by the body.
+      const inferred = candidates.filter(id => dependencies.has(id)
+        && (candidates.length === 1 || !qualifiedIds.has(id)));
+      if (inferred.length === 1) record(inferred[0], kind);
+    }
+  }
+  return mutations;
 }
 
 /**
@@ -257,24 +272,6 @@ function buildNodeList(objects: ExtractedObject[], identifierCaseSensitive: bool
   return { nodes, nodeIds };
 }
 
-/** Builds the full cross-schema catalog for Phase 2 dependency resolution. */
-function buildFullCatalog(allObjects: ExtractedObject[] | undefined, identifierCaseSensitive: boolean): {
-  allNodeIds: Set<string>;
-  allObjectMeta: Map<string, { schema: string; name: string; type: ObjectType }>;
-} {
-  const allNodeIds = new Set<string>();
-  const allObjectMeta = new Map<string, { schema: string; name: string; type: ObjectType }>();
-  if (allObjects) {
-    for (const obj of allObjects) {
-      const id = normalizeName(obj.fullName, identifierCaseSensitive);
-      allNodeIds.add(id);
-      const { schema, objectName } = parseName(obj.fullName);
-      allObjectMeta.set(id, { schema, name: objectName, type: obj.type });
-    }
-  }
-  return { allNodeIds, allObjectMeta };
-}
-
 /** Dependencies grouped by visibility and resolution status. */
 interface GroupedDeps {
   /** Resolved local dependencies. */
@@ -293,7 +290,7 @@ interface GroupedDeps {
 function groupDependencies(
   deps: ExtractedDependency[],
   nodeIds: Set<string>,
-  allNodeIds: Set<string>,
+  allObjectTypes: ReadonlyMap<string, ObjectType>,
   identifierCaseSensitive: boolean,
 ): GroupedDeps {
   const depsPerSource = new Map<string, string[]>();
@@ -319,7 +316,7 @@ function groupDependencies(
     if (sourceId === targetId) continue;
 
     if (!nodeIds.has(sourceId)) {
-      if (allNodeIds.has(sourceId) && nodeIds.has(targetId)) {
+      if (allObjectTypes.has(sourceId) && nodeIds.has(targetId)) {
         inboundNeighborPairs.push({ source: targetId, target: sourceId });
       }
       continue;
@@ -328,7 +325,7 @@ function groupDependencies(
     if (nodeIds.has(targetId)) {
       if (!depsPerSource.has(sourceId)) depsPerSource.set(sourceId, []);
       depsPerSource.get(sourceId)!.push(targetId);
-    } else if (allNodeIds.has(targetId)) {
+    } else if (allObjectTypes.has(targetId)) {
       if (!crossSchemaDepsForNode.has(sourceId)) crossSchemaDepsForNode.set(sourceId, []);
       crossSchemaDepsForNode.get(sourceId)!.push(targetId);
     } else {
@@ -346,14 +343,14 @@ function groupDependencies(
 interface EdgeContext {
   identifierCaseSensitive: boolean;
   currentDatabase?: string;
-  /** Parsed mutations of every procedure body, by node id. */
-  mutationsByNode: Map<string, ReturnType<typeof parseSqlBody>['mutations']>;
+  /** Bound mutations of every procedure body, by node id. */
+  mutationsByNode: Map<string, Map<string, MutationKind>>;
+  /** Catalog objects eligible to bind an unqualified mutation, indexed by object name. */
+  mutationCandidates: Map<string, string[]>;
   /** IDs of all nodes in the current filtered scope. */
   nodeIds: Set<string>;
-  /** IDs of all nodes in the database catalog. */
-  allNodeIds: Set<string>;
-  /** Metadata lookup for nodes in the full catalog. */
-  allObjectMeta: Map<string, { schema: string; name: string; type: ObjectType }>;
+  /** Type lookup for nodes in the full catalog. */
+  allObjectTypes: Map<string, ObjectType>;
   /** Lookup map for nodes in the current filtered scope. */
   nodeMap: Map<string, LineageNode>;
   edges: LineageEdge[];
@@ -364,7 +361,7 @@ interface EdgeContext {
   neighborPairs: Array<{ source: string; target: string }>;
   grouped: GroupedDeps;
   /** Tracked cross-DB references discovered during regex analysis. */
-  crossDbRegexRefs: Map<string, { sources: string[]; targets: string[] }>;
+  crossDbSources: Map<string, string[]>;
   /** Optional sample-mode parse-rule trace; bounded by `budget` to avoid log flood. */
   parseTrace?: ParseTraceCtx;
 }
@@ -416,13 +413,13 @@ class UnresolvedRefs {
 }
 
 /**
- * Resolves regex-parsed references into graph edges or neighbor index pairs.
+ * Resolves local body references into graph edges or neighbor index pairs.
  *
  * @param outRefs - Collection for successful resolutions.
  * @param unrelated - Collection for unresolvable drops.
  * @returns The number of successfully resolved edges.
  */
-function processRegexRefs(
+function processBodyRefs(
   refs: string[],
   sourceId: string,
   direction: 'in' | 'out',
@@ -430,6 +427,7 @@ function processRegexRefs(
   ctx: EdgeContext,
   outRefs: string[],
   unrelated: UnresolvedRefs,
+  mutations?: ReadonlyMap<string, MutationKind>,
 ): number {
   let count = 0;
   for (const dep of refs) {
@@ -441,14 +439,14 @@ function processRegexRefs(
         if (direction === 'in') {
           addEdge(ctx.edges, ctx.edgeKeys, dep, sourceId, edgeType);
         } else {
-          addEdge(ctx.edges, ctx.edgeKeys, sourceId, dep, edgeType);
+          addEdge(ctx.edges, ctx.edgeKeys, sourceId, dep, edgeType, mutations?.get(dep) === 'delete');
         }
         ctx.stats.resolvedEdges++;
         count++;
         const n = ctx.nodeMap.get(dep);
         const label = n ? `${n.schema}.${n.name}` : dep;
         outRefs.push(edgeType === 'exec' ? label + ' (exec)' : label);
-      } else if (ctx.allNodeIds.has(dep)) {
+      } else if (ctx.allObjectTypes.has(dep)) {
         if (direction === 'in') {
           ctx.neighborPairs.push({ source: dep, target: sourceId });
         } else {
@@ -463,7 +461,7 @@ function processRegexRefs(
 }
 
 /** Parses a module body and records each construct that is not fully supported. */
-function parseNode(node: LineageNode, ctx: EdgeContext): ReturnType<typeof parseSqlBody> {
+function parseNode(node: LineageNode, ctx: EdgeContext): ParsedBody {
   const parsed = parseSqlBody(node.bodyScript!, makeParseTraceCallback(node, ctx), ctx.identifierCaseSensitive);
   for (const label of parsed.unsupported) ((ctx.stats.unsupported ??= {})[label] ??= []).push(node.fullName);
   return parsed;
@@ -488,9 +486,7 @@ function processNonSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContex
 
     spInRefs.push(...parsed.crossDbSources);
 
-    if (parsed.crossDbSources.length > 0 || parsed.crossDbTargets.length > 0) {
-      ctx.crossDbRegexRefs.set(sourceId, { sources: parsed.crossDbSources, targets: parsed.crossDbTargets });
-    }
+    if (parsed.crossDbSources.length > 0) ctx.crossDbSources.set(sourceId, parsed.crossDbSources);
     const xmlDepIds = new Set(xmlDeps);
 
     for (const dep of parsed.sources) {
@@ -503,7 +499,7 @@ function processNonSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContex
         ctx.stats.resolvedEdges++;
         const n = ctx.nodeMap.get(dep);
         spInRefs.push(n ? `${n.schema}.${n.name}` : dep);
-      } else if (ctx.allNodeIds.has(dep)) {
+      } else if (ctx.allObjectTypes.has(dep)) {
         ctx.neighborPairs.push({ source: dep, target: sourceId });
       } else {
         const parts = splitSqlName(dep);
@@ -532,70 +528,59 @@ function processNonSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContex
 function processSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext): void {
   const sourceId = node.id;
   const parsed = parseNode(node, ctx);
-  ctx.mutationsByNode.set(sourceId, parsed.mutations);
+  const crossSchemaDeps = ctx.grouped.crossSchemaDepsForNode.get(sourceId) ?? [];
+  const qualifiedDeps = ctx.grouped.crossDbMetaDeps.get(sourceId) ?? [];
+  const dependencies = new Set([
+    ...xmlDeps, ...crossSchemaDeps,
+    ...qualifiedDeps.map(ref => referenceId(splitSqlName(ref).map(stripBrackets), ctx)),
+  ]);
+  const mutations = bindMutations(parsed, dependencies, ctx);
+  ctx.mutationsByNode.set(sourceId, mutations);
   const spLabel = `${node.schema}.${node.name}`;
   const spInRefs: string[] = [];
   const spOutRefs: string[] = [];
   const unrelated = new UnresolvedRefs();
 
-  if (parsed.crossDbSources.length > 0 || parsed.crossDbTargets.length > 0) {
-    ctx.crossDbRegexRefs.set(sourceId, { sources: parsed.crossDbSources, targets: parsed.crossDbTargets });
-  }
+  if (parsed.crossDbSources.length > 0) ctx.crossDbSources.set(sourceId, parsed.crossDbSources);
 
-  const outboundIds = new Set<string>();
-  for (const dep of parsed.targets) {
-    if (isSchemaQualified(dep) && !isSystemRef(dep, ctx)) outboundIds.add(dep);
-  }
-  for (const dep of parsed.execCalls) {
-    if (isSchemaQualified(dep) && !isSystemRef(dep, ctx)) outboundIds.add(dep);
-  }
+  const targets = new Set([...parsed.targets, ...mutations.keys()]
+    .filter(id => splitSqlName(id).length === 2));
+  const outboundIds = new Set([...parsed.targets, ...parsed.execCalls].filter(dep =>
+    isSchemaQualified(dep) && !isSystemRef(dep, ctx)));
 
   for (const depId of xmlDeps) {
-    if (!outboundIds.has(depId)) {
-      const depNode = ctx.nodeMap.get(depId);
-      if (depNode?.type === 'procedure') {
-        addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'exec');
-      } else if (
-        (depNode?.type === 'table' || depNode?.type === 'external') &&
-        node.bodyScript
-      ) {
-        const mutation = classifyMutation(parsed.mutations, [depNode.schema, depNode.name], ctx.currentDatabase, ctx.identifierCaseSensitive);
-        if (mutation === 'read') addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, 'body');
-        else addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'body', mutation === 'delete');
-      } else {
-        addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, 'body');
-      }
+    if (outboundIds.has(depId)) continue;
+    const mutation = mutations.get(depId);
+    if (ctx.nodeMap.get(depId)?.type === 'procedure') {
+      addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'exec');
+    } else if (mutation) {
+      addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'body', mutation === 'delete');
+    } else {
+      addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, 'body');
     }
+    targets.delete(depId);
   }
-  for (const csDepId of ctx.grouped.crossSchemaDepsForNode.get(sourceId) ?? []) {
-    if (!outboundIds.has(csDepId)) {
-      const meta = ctx.allObjectMeta.get(csDepId);
-      if (meta?.type === 'procedure') {
-        ctx.neighborPairs.push({ source: sourceId, target: csDepId });
-      } else if (
-        (meta?.type === 'table' || meta?.type === 'external') &&
-        node.bodyScript &&
-        classifyMutation(parsed.mutations, [meta.schema, meta.name], ctx.currentDatabase, ctx.identifierCaseSensitive) !== 'read'
-      ) {
-        ctx.neighborPairs.push({ source: sourceId, target: csDepId });
-      } else {
-        ctx.neighborPairs.push({ source: csDepId, target: sourceId });
-      }
-    }
+  for (const depId of crossSchemaDeps) {
+    if (outboundIds.has(depId)) continue;
+    if (ctx.allObjectTypes.get(depId) === 'procedure' || mutations.has(depId)) {
+      ctx.neighborPairs.push({ source: sourceId, target: depId });
+    } else ctx.neighborPairs.push({ source: depId, target: sourceId });
+    targets.delete(depId);
   }
 
   for (const rawName of ctx.grouped.unresolvableDepsForNode.get(sourceId) ?? []) {
     unrelated.add(normalizeName(rawName, ctx.identifierCaseSensitive), rawName, false, true);
   }
 
-  const spIn = processRegexRefs(parsed.sources, sourceId, 'in', 'body', ctx, spInRefs, unrelated) + parsed.crossDbSources.length;
+  const spIn = processBodyRefs(parsed.sources, sourceId, 'in', 'body', ctx, spInRefs, unrelated) + parsed.crossDbSources.length;
+  const qualifiedTargets = [...mutations.keys()].filter(id => splitSqlName(id).length >= 3);
   const spOut =
-    processRegexRefs(parsed.targets, sourceId, 'out', 'body', ctx, spOutRefs, unrelated) +
-    processRegexRefs(parsed.execCalls, sourceId, 'out', 'exec', ctx, spOutRefs, unrelated) +
-    parsed.crossDbTargets.length;
+    processBodyRefs([...targets], sourceId, 'out', 'body', ctx, spOutRefs, unrelated, mutations) +
+    processBodyRefs(parsed.execCalls, sourceId, 'out', 'exec', ctx, spOutRefs, unrelated) +
+    qualifiedTargets.length;
 
   for (const r of parsed.crossDbSources) spInRefs.push(r);
-  for (const r of parsed.crossDbTargets) spOutRefs.push(r);
+  for (const r of qualifiedTargets) spOutRefs.push(r);
   const spUnrelated = unrelated.flush(spLabel, ctx.stats);
 
   ctx.stats.spDetails.push({
@@ -622,22 +607,38 @@ function buildNodesAndEdges(
   identifierCaseSensitive: boolean = false,
 ): { nodes: LineageNode[]; edges: LineageEdge[]; stats: ParseStats; neighborPairs: Array<{ source: string; target: string }> } {
   const { nodes, nodeIds } = buildNodeList(objects, identifierCaseSensitive);
-  const { allNodeIds, allObjectMeta } = buildFullCatalog(allObjects, identifierCaseSensitive);
-  const grouped = groupDependencies(deps, nodeIds, allNodeIds, identifierCaseSensitive);
+  const allObjectTypes = new Map((allObjects ?? []).map(obj => [
+    normalizeName(obj.fullName, identifierCaseSensitive), obj.type,
+  ]));
+  const grouped = groupDependencies(deps, nodeIds, allObjectTypes, identifierCaseSensitive);
 
   const edges: LineageEdge[] = [];
   const edgeKeys = new Set<string>();
   const stats: ParseStats = { parsedRefs: 0, resolvedEdges: 0, droppedRefs: [], spDetails: [] };
   const neighborPairs: Array<{ source: string; target: string }> = [...grouped.inboundNeighborPairs];
   const nodeMap = new Map(nodes.map(n => [n.id, n]));
-  const crossDbRegexRefs = new Map<string, { sources: string[]; targets: string[] }>();
+  const mutationCandidates = new Map<string, string[]>();
+  const objectTypes = new Map([...allObjectTypes, ...nodes.map(node => [node.id, node.type] as const)]);
+  for (const [id, type] of objectTypes) {
+    if (type !== 'table' && type !== 'external' && type !== 'view') continue;
+    const parts = splitSqlName(id);
+    if (parts.length !== 2) continue;
+    const name = stripBrackets(parts[1]);
+    const candidates = mutationCandidates.get(name);
+    if (candidates) candidates.push(id);
+    else mutationCandidates.set(name, [id]);
+  }
 
   const parseTrace: ParseTraceCtx | undefined = logger
     ? { budget: PARSE_TRACE_BUDGET, logger }
     : undefined;
   const traceStartBudget = parseTrace?.budget ?? 0;
 
-  const ctx: EdgeContext = { identifierCaseSensitive, currentDatabase, mutationsByNode: new Map(), nodeIds, allNodeIds, allObjectMeta, nodeMap, edges, edgeKeys, stats, neighborPairs, grouped, crossDbRegexRefs, parseTrace };
+  const ctx: EdgeContext = {
+    identifierCaseSensitive, currentDatabase, mutationsByNode: new Map(), mutationCandidates,
+    nodeIds, allObjectTypes, nodeMap, edges, edgeKeys, stats, neighborPairs, grouped,
+    crossDbSources: new Map(), parseTrace,
+  };
 
   let scriptedCount = 0;
 
@@ -664,7 +665,7 @@ function buildNodesAndEdges(
     logger!.debug(`Parse trace sample limit reached (${traceStartBudget} bodies) — see [Parse] aggregate stats for full counts`);
   }
 
-  createVirtualNodes(nodes, nodeIds, edges, edgeKeys, crossDbRegexRefs, grouped.crossDbMetaDeps, ctx.mutationsByNode, currentDatabase, identifierCaseSensitive, externalRefsEnabled);
+  createVirtualNodes(nodes, ctx, externalRefsEnabled);
 
   return { nodes, edges, stats, neighborPairs };
 }
@@ -763,25 +764,14 @@ function lastUrlSegment(url: string, maxLen = 40): string {
  * must honor `dataLineageViz.maxNodes` checks the assembled model afterward with
  * {@link checkObjectLimit} in `modelFilters.ts`.
  *
- * @param crossDbRegexRefs - Database- or server-qualified references found by regex.
- * @param crossDbMetaDeps - Database- or server-qualified references found in model metadata.
- * @param mutationsByNode - Parsed mutations per procedure, deciding the edge direction.
- * @param externalRefsEnabled - When false, only references to the current database become local
- *   edges.
+ * @param externalRefsEnabled - Whether to emit virtual nodes for files and remote references.
  */
 function createVirtualNodes(
   nodes: LineageNode[],
-  nodeIds: Set<string>,
-  edges: LineageEdge[],
-  edgeKeys: Set<string>,
-  crossDbRegexRefs: Map<string, { sources: string[]; targets: string[] }>,
-  crossDbMetaDeps: Map<string, string[]>,
-  mutationsByNode: EdgeContext['mutationsByNode'],
-  currentDatabase?: string,
-  identifierCaseSensitive = false,
-  externalRefsEnabled = true,
+  ctx: EdgeContext,
+  externalRefsEnabled: boolean,
 ): void {
-  const nodeMap = new Map(nodes.map(n => [n.id, n]));
+  const { nodeIds, nodeMap, edges, edgeKeys, currentDatabase, mutationsByNode } = ctx;
 
   const fileNodeMap = new Map<string, string>();
   const nodeSnapshot = [...nodes];
@@ -808,15 +798,16 @@ function createVirtualNodes(
     }
   }
 
-  const link = (sourceId: string, ref: string, direction: 'read' | 'write' | 'metadata'): void => {
+  const link = (sourceId: string, ref: string, useMutation: boolean): void => {
     const parts = splitSqlName(ref).map(stripBrackets);
     if (parts.length !== 3 && parts.length !== 4) return;
     const [schema, object] = parts.slice(-2);
     if (CLR_TYPE_METHODS.has(object.toLowerCase())) return;
-    const current = parts.length === 3 && isCurrentDatabase(parts[0], currentDatabase);
-    const localId = normalizeName(`${quoteIdentifier(schema)}.${quoteIdentifier(object)}`, identifierCaseSensitive);
+    const id = referenceId(parts, ctx);
+    const current = splitSqlName(id).length === 2;
+    const localId = referenceId([schema, object], ctx);
     const local = current || (parts.length === 3 && !currentDatabase && nodeIds.has(localId));
-    const targetId = local ? localId : normalizeName(ref, identifierCaseSensitive);
+    const targetId = local ? localId : id;
     if (local) {
       if (!nodeIds.has(targetId) || targetId === sourceId) return;
     } else {
@@ -830,22 +821,22 @@ function createVirtualNodes(
         });
       }
     }
-    const write = direction === 'write' || (direction === 'metadata' && nodeMap.get(sourceId)?.type === 'procedure'
-      && classifyMutation(mutationsByNode.get(sourceId) ?? [], current ? [schema, object] : parts,
-        currentDatabase, identifierCaseSensitive) !== 'read');
-    if (write) addEdge(edges, edgeKeys, sourceId, targetId, 'body');
+    const mutation = useMutation ? mutationsByNode.get(sourceId)?.get(id) : undefined;
+    if (mutation) addEdge(edges, edgeKeys, sourceId, targetId, 'body', mutation === 'delete');
     else addEdge(edges, edgeKeys, targetId, sourceId, 'body');
   };
 
-  for (const [sourceId, { sources, targets }] of crossDbRegexRefs) {
-    for (const ref of sources) link(sourceId, ref, 'read');
-    if (nodeMap.get(sourceId)?.type === 'procedure') {
-      for (const ref of targets) link(sourceId, ref, 'write');
+  for (const [sourceId, sources] of ctx.crossDbSources) {
+    for (const ref of sources) link(sourceId, ref, false);
+  }
+  for (const [sourceId, mutations] of mutationsByNode) {
+    for (const id of mutations.keys()) {
+      if (splitSqlName(id).length >= 3) link(sourceId, id, true);
     }
   }
-  for (const [sourceId, refs] of crossDbMetaDeps) {
+  for (const [sourceId, refs] of ctx.grouped.crossDbMetaDeps) {
     // Without a procedure body the catalog cannot tell a read from a write.
     if (nodeMap.get(sourceId)?.definitionUnreadable) continue;
-    for (const ref of refs) link(sourceId, ref, 'metadata');
+    for (const ref of refs) link(sourceId, ref, true);
   }
 }
