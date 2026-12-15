@@ -181,7 +181,7 @@ export function aiTestEntry(env: NodeJS.ProcessEnv): ModelEntry {
  */
 export function createAiTestPort(entry: ModelEntry, apiKey: string, options: ProviderModelPortOptions): Promise<ProviderModelPort> {
   return createConfiguredModelPort(
-    { provider: 'api-key', environment: 'node', models: [entry], secrets: { get: async name => (name === apiKeySecretName(entry.id) ? apiKey : undefined) } },
+    { provider: 'api-key', environment: 'node', models: [entry], secrets: { get: async name => (name === apiKeySecretName(entry) ? apiKey : undefined) } },
     { ...options, entryId: entry.id },
   );
 }

@@ -2,8 +2,8 @@
  * The `Add / Edit / Remove AI Model` and `Update AI Model Key` commands, and the multi-step wizard
  * behind add and edit: the AI counterpart of the Database Connection commands, on the same
  * QuickInput steps ({@link wizardPrompts}). An entry is the `dataLineageViz.ai.models` item the
- * settings schema declares, written to user settings; its key lives in SecretStorage under the
- * entry id and is never in settings, a log line or a message. Add starts with the lane: a named
+ * settings schema declares, written to user settings. SecretStorage binds its key to the entry
+ * id, provider and endpoint. Add starts with the lane: a named
  * provider (Azure AI Foundry, OpenAI, Anthropic) or any other OpenAI-compatible endpoint.
  */
 
@@ -107,7 +107,7 @@ function testConnection(entry: ModelEntry, apiKey: string, logger: Logger): Then
         {
           provider: 'api-key', environment: 'node', models: [entry],
           reasoningEffort: vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get<string>('reasoningEffort'),
-          secrets: { get: async () => apiKey },
+          secrets: { get: async (name) => name === apiKeySecretName(entry) ? apiKey : undefined },
         },
         { entryId: entry.id, budget: calibrateTurnBudget(entry.maxInputTokens, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
       );
@@ -321,10 +321,10 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const candidate = { ...(existing && modelChanged() ? withoutLevel : stored), id, name: state.name, ...fields };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);
     if (!entry) throw new Error(`Invalid AI model: ${invalid.flatMap((item) => item.issues).join('; ')}`);
-    // An edit keeps the saved key only for the host it was saved for; the key of another host is
-    // never sent.
-    const savedKey = existing ? await secrets.get(apiKeySecretName(id)) : undefined;
-    const key = state.key ?? ((existing?.url ?? '') === state.url ? savedKey : undefined);
+    const secretName = apiKeySecretName(entry);
+    const previousSecretName = existing ? apiKeySecretName(existing) : undefined;
+    const endpointChanged = previousSecretName !== undefined && previousSecretName !== secretName;
+    const key = state.key ?? (existing && !endpointChanged ? await secrets.get(secretName) : undefined);
     const failure = key === undefined ? undefined : await testConnection(entry, key, logger);
     if (failure === 'cancelled') return undefined;
     if (failure) {
@@ -342,11 +342,10 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       else entries.push(candidate);
       return entries;
     });
-    const keyCleared = existing !== undefined && savedKey !== undefined && key === undefined;
-    if (keyCleared) await secrets.delete(apiKeySecretName(id));
-    else if (state.key !== undefined) await secrets.store(apiKeySecretName(id), state.key);
+    if (endpointChanged) await secrets.delete(previousSecretName);
+    if (state.key !== undefined) await secrets.store(secretName, state.key);
     logger.info(`Saved AI model provider=${laneOf(entry)}${failure ? ' (connection test failed)' : ''}`);
-    if (keyCleared) void vscode.window.showInformationMessage(`AI model saved. Its base URL changed, so the saved key was removed; run "Data Lineage: Update AI Model Key" to set one for ${state.url}.`);
+    if (endpointChanged) void vscode.window.showInformationMessage('AI model saved. Its endpoint changed. Use "Data Lineage: Update AI Model Key" to set its key.');
     void (openSettings ? vscode.commands.executeCommand(OPEN_SETTINGS_JSON) : offerSettingsJson());
     return id;
   }
@@ -403,7 +402,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
       const target = await entryFromArg(arg, 'Select a model to remove', logger);
       if (!target) return;
       await rewriteRawList(AI_CONFIG_SECTION, MODELS_SETTING, (entries) => entries.filter((entry) => rawId(entry) !== target.id));
-      await context.secrets.delete(apiKeySecretName(target.id));
+      await context.secrets.delete(apiKeySecretName(target));
       logger.info('Removed AI model');
     }),
 
@@ -422,7 +421,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
         ignoreFocusOut: true,
       });
       if (!key?.trim()) return false;
-      await context.secrets.store(apiKeySecretName(target.id), key.trim());
+      await context.secrets.store(apiKeySecretName(target), key.trim());
       logger.info('Saved model API key');
       return true;
     }),

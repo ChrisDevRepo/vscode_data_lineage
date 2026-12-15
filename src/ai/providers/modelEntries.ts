@@ -65,7 +65,7 @@ export function baseUrlFault(value: string): string | undefined {
   return undefined;
 }
 
-/** Stable configured entry id that also identifies its secret store record. */
+/** Stable configured entry id. */
 const EntryIdSchema = z.string().min(1).max(128).refine((id) => !id.startsWith(LIVE_MODEL_ID_PREFIX), `id must not start with "${LIVE_MODEL_ID_PREFIX}"`);
 const EntryNameSchema = z.string().min(1).max(MAX_ENTRY_NAME_LENGTH);
 
@@ -166,9 +166,10 @@ export function thinkingLevel(requestBody: Readonly<Record<string, unknown>> | u
   return typeof level === 'string' || typeof level === 'number' ? String(level) : undefined;
 }
 
-/** Secret store key of an entry's API key. */
-export function apiKeySecretName(entryId: string): string {
-  return `dataLineageViz.ai.apiKey.${entryId}`;
+/** Secret store key for the entry's provider and exact configured endpoint. */
+export function apiKeySecretName(entry: ModelEntry): string {
+  const endpoint = [entry.id, entry.provider ?? 'openai-compatible', entry.url];
+  return `dataLineageViz.ai.endpointKey.${JSON.stringify(endpoint)}`;
 }
 
 /**

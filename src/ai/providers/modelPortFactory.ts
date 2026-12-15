@@ -121,7 +121,7 @@ export async function createConfiguredModelPort(
   if (sources.environment !== 'node') {
     throw new ModelPortError('no_permission', 'Browser inference requires a host-authorized transport.');
   }
-  const apiKey = (await sources.secrets?.get(apiKeySecretName(entry.id)))?.trim();
+  const apiKey = (await sources.secrets?.get(apiKeySecretName(entry)))?.trim();
   if (!apiKey) {
     throw new ModelPortError(
       'no_permission',
