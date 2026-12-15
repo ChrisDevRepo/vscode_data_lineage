@@ -41,9 +41,9 @@ SOFTWARE.
 ## assistant-ui — MIT
 
 `src/components/chat/vendor/` holds the [assistant-ui](https://github.com/assistant-ui/assistant-ui)
-shadcn registry items the chat uses, fetched through the shadcn CLI with local adaptations
-(`markdown-text.tsx` replaced, `follow-up-suggestions.aui.tsx` and `thread.aui.tsx` adapted; see
-`src/components/chat/vendor/SOURCE.md`); its `ui/` files are unmodified shadcn/ui components.
+shadcn registry items the chat uses. The layouts in `src/components/chat/ChatThread.tsx` and
+`src/components/chat/ChatFollowups.tsx` draw on the registry's thread and follow-up suggestions.
+See [registry provenance](src/components/chat/vendor/SOURCE.md).
 
 ```
 MIT License

@@ -5,6 +5,9 @@ import { ChatMarkdown } from '../markdown/ChatMarkdown';
 import { useChatContext } from './ChatContext';
 import type { GateDecision, GateFullPlan } from './chatStore';
 
+/** Name of the assistant-ui tool part displaying a host approval gate. */
+export const GATE_TOOL = 'lineage_gate';
+
 /** Arguments the store puts on the gate's tool-call part (see `toThreadMessage`). */
 export interface GateArgs extends Record<string, unknown> {
   turnId: string;

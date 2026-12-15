@@ -4,7 +4,6 @@ import {
   AuiConfig,
   ComposerPrimitive,
   Tools,
-  useAuiState,
   useExternalStoreRuntime,
   type AppendMessage,
   type DirectiveFormatter,
@@ -13,19 +12,18 @@ import {
   type TriggerAdapter,
   type TriggerItem,
 } from '@assistant-ui/react';
-import { Thread } from '@/components/assistant-ui/elements/thread.aui';
 import { ModelSelector } from '@/components/assistant-ui/elements/model-selector.aui';
 import { useModelSelectorContext } from '@/components/assistant-ui/elements/model-selector';
 import { CommandItem } from '@/components/ui/command';
 import type { ModelOption } from '@/components/assistant-ui/utils/model-selection';
 import { CHAT_COMMANDS, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 import { ChatContext, useChatContext } from './ChatContext';
-import { GateCard, type GateArgs } from './GateCard';
+import { ChatThread } from './ChatThread';
+import { GateCard, GATE_TOOL, type GateArgs } from './GateCard';
 import { StatusPart } from './StatusPart';
 import type { ChatMessage, ChatPart, ChatState } from './chatStore';
 import { useChat } from './useChat';
 
-const GATE_TOOL = 'lineage_gate';
 const STATUS_TOOL = 'lineage_status';
 
 /**
@@ -217,35 +215,9 @@ function ComposerExtra() {
   );
 }
 
-/** The empty-thread heading: the template's Welcome slot, in the app's small panel-title style. */
-function ChatWelcome() {
-  return (
-    <div className="mb-4 flex flex-col gap-1 px-2">
-      <p className="text-sm font-semibold">Data Lineage Assistant</p>
-      <p className="text-muted-foreground text-xs">Ask about the lineage of the loaded project.</p>
-    </div>
-  );
-}
-
 /**
- * The thread's working dot (the library's, as the Thread draws it by default, with its data-slot,
- * which the stylesheet's contrast pulse targets), except while the turn waits on the user at an
- * open gate: the card is the last thing shown and nothing is working.
- */
-function WorkingIndicator() {
-  const atGate = useAuiState((s) => {
-    const last = s.message.parts.at(-1);
-    return last?.type === 'tool-call' && last.toolName === GATE_TOOL && last.result === undefined;
-  });
-  return atGate ? null : <span data-slot="aui_assistant-message-indicator" className="animate-pulse font-sans" aria-label="Assistant is working">●</span>;
-}
-
-const THREAD_COMPONENTS = { ComposerExtra, Welcome: ChatWelcome, Indicator: WorkingIndicator };
-
-/**
- * The chat: assistant-ui's Thread over an external-store runtime. The host owns every turn; this
- * pane shows what `useChat` folds out of the host's frames and posts the user's actions back.
- * Attachments, voice, edit, reload and feedback have no adapter, so the runtime offers none.
+ * The chat uses assistant-ui primitives over an external-store runtime. The pane renders the
+ * host's frames through `useChat` and posts the user's actions back to the host.
  */
 export default function ChatPane() {
   const chat = useChat();
@@ -268,7 +240,7 @@ export default function ChatPane() {
           </div>
           <div className="min-h-0 flex-1">
             <ComposerPrimitive.TriggerPopoverRoot>
-              <Thread components={THREAD_COMPONENTS} autoFocus={false} />
+              <ChatThread><ComposerExtra /></ChatThread>
             </ComposerPrimitive.TriggerPopoverRoot>
           </div>
           <div className="text-muted-foreground flex items-center justify-between px-3 py-1 text-xs" data-slot="chat-transport-footer">
