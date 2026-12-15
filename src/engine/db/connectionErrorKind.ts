@@ -35,7 +35,6 @@ export function errorCode(err: unknown): string | undefined {
  * Whether an error came from the SQL driver rather than this extension's own logic: driver errors
  * carry a numeric SQL Server error number or an `E…` code (`ELOGIN`, `ETIMEOUT`, `ESOCKET`,
  * `EREQUEST`).
- * @internal
  */
 export function isDriverError(err: unknown): boolean {
   return sqlErrorNumber(err) !== undefined || /^E[A-Z]+$/.test(errorCode(err) ?? '');

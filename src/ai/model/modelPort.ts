@@ -29,6 +29,7 @@ export function modelAssistantMessage(text: string): AIMessage {
  * Creates an assistant message containing validated JSON-object tool calls.
  *
  * @throws {@link ModelPortError} when a call input is not a JSON object.
+ * @internal
  */
 export function modelToolCallMessage(
   calls: readonly {
@@ -178,7 +179,10 @@ export interface ToolGenerationInput {
   readonly onTextDelta?: (text: string) => void;
 }
 
-/** A registered tool call ready for argument validation at its execution boundary. */
+/**
+ * A registered tool call ready for argument validation at its execution boundary.
+ * @internal
+ */
 export interface ValidGeneratedToolCall {
   readonly valid: true;
   /** Provider call identifier, echoed into the paired tool-result message. */
