@@ -3,12 +3,13 @@
  * reusable across tool handlers, state-machine init and prompt rendering.
  */
 import { marked } from 'marked';
+import type { z } from 'zod';
 import { SQL_CODE, sqlCommentMask } from '../../engine/shared/sqlSpans';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { isRecord } from '../../utils/isRecord';
 import { sanitizeForLog } from '../../utils/log';
-import { declaredTypes, listBranch, schemaBranches, type JsonSchemaShape } from '../tools/jsonSchema';
+import { inputBranches, inputType, listBranch, schemaAt } from '../tools/zodInputShape';
 import type { SubmitFindingsHopColumns } from '../tools/toolSchemas';
 
 /**
@@ -376,9 +377,11 @@ export function locateJsonTextFault(text: string): string | undefined {
     : undefined;
 }
 
-function coerce(value: unknown, schema: JsonSchemaShape | undefined, path: string, paths: string[]): unknown {
-  const types = declaredTypes(schema);
-  if (typeof value === 'string' && !types.has('string') && (types.has('array') || types.has('object'))) {
+function coerce(value: unknown, schema: z.ZodType | undefined, path: string, paths: string[]): unknown {
+  if (!schema) return value;
+  if (typeof value === 'string') {
+    const types = new Set([...inputBranches(schema)].map(inputType));
+    if (types.has('string') || (!types.has('array') && !types.has('object'))) return value;
     const decoded: unknown = parseJson(value);
     if (
       (Array.isArray(decoded) && types.has('array')) ||
@@ -391,24 +394,20 @@ function coerce(value: unknown, schema: JsonSchemaShape | undefined, path: strin
     return value;
   }
   if (Array.isArray(value)) {
-    const items = listBranch(schema)?.items;
+    const items = listBranch(schema)?.element;
     return items ? value.map((item, index) => coerce(item, items, `${path}.${index}`, paths)) : value;
   }
   if (isRecord(value)) {
-    const properties = schemaBranches(schema).flatMap((node) => Object.entries(node.properties ?? {}));
-    if (properties.length === 0) return value;
-    const declared = new Map<string, JsonSchemaShape>();
-    for (const [key, node] of properties) if (!declared.has(key)) declared.set(key, node);
     return Object.fromEntries(Object.entries(value).map(([key, child]) => [
       key,
-      coerce(child, declared.get(key), path ? `${path}.${key}` : key, paths),
+      coerce(child, schemaAt(schema, [key]), path ? `${path}.${key}` : key, paths),
     ]));
   }
   return value;
 }
 
 /**
- * Decodes JSON-string values where the tool's JSON Schema declares an array or object (or `null`
+ * Decodes JSON-string values where the tool's input schema declares an array or object (or `null`
  * beside one). Some model servers return such an argument as a JSON string
  * (`"targetColumns": "[\"A\"]"`); the product cannot know which server it talks to, so the decode
  * (`JSON.parse`) runs once at the model boundary for every tool and model, driven by the declared
@@ -419,8 +418,8 @@ function coerce(value: unknown, schema: JsonSchemaShape | undefined, path: strin
  *
  * @returns The coerced payload and the paths decoded.
  */
-export function coerceStringifiedArguments(input: unknown, jsonSchema: unknown): StringifiedArgumentsResult {
+export function coerceStringifiedArguments(input: unknown, schema: z.ZodType): StringifiedArgumentsResult {
   const paths: string[] = [];
-  const value = coerce(input, jsonSchema as JsonSchemaShape, '', paths);
+  const value = coerce(input, schema, '', paths);
   return { value: paths.length > 0 ? value : input, paths };
 }

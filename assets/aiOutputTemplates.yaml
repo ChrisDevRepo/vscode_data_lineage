@@ -269,6 +269,32 @@ definitions:
   column_trace_details:
     scope: ct
     text: "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead."
+  column_trace_procedure_inputs:
+    scope: ct
+    text: >-
+      For procedure writes, set `writes_to` to the in-scope destination. Never include that same
+      node and column in `upstream_columns`, even as a filter or join key.
+  column_trace_incoming_tasks:
+    scope: ct
+    text: These are the incoming column tasks.
+  column_trace_narrow_outputs:
+    scope: ct
+    text: >-
+      Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must
+      be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated
+      column analysis in the section fields.
+  column_trace_open_outputs:
+    scope: ct
+    text: >-
+      Trace each incoming column through the SQL to every eligible output it feeds, including
+      downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep
+      out-of-scope sources and unrelated analysis in the section fields.
+  column_trace_continuation:
+    scope: ct
+    text: >-
+      Column-chain continuations opened on an earlier hop for this focus. Address them; a source on
+      a neighbor with `in_approved_scope: false` ends the chain here: no `upstream_columns` entry,
+      the fact in the section fields:
   column_transform_classes:
     scope: ct
     text: "Classify end to end for out_col ([] if SQL unclear). Direct: pass_through unchanged value, compute expression operand including CASE conditions, aggregate value argument. Columns used only to shape rows stay indirect even after computation or aggregation. Use combine for join, grouping, partition or ordering keys and filter for predicates selecting contributing rows. Ignore display-only sorting."
@@ -293,6 +319,11 @@ definitions:
   discovery_unrelated_question:
     scope: shared
     text: If the question does not refer to a database object, directly or through the conversation, briefly decline and offer to help with lineage.
+  entry_detection_guidance:
+    scope: shared
+    text: |-
+      Classify the latest user message of a SQL data-lineage chat into one entry route, each defined in the entry field. Earlier turns only resolve what it refers to.
+      Choose discovery whenever in doubt; the user can still switch to a column trace at the approval step.
   completed_chat_format:
     scope: shared
     text: >-
@@ -312,6 +343,13 @@ definitions:
   synthesis_report_sql_reference:
     scope: shared
     text: Where a captured SQL block supports an item in this report, keep it at the item's end by its id.
+  synthesis_captured_sql_reuse:
+    scope: shared
+    text: >-
+      Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To
+      reuse that SQL unchanged, write only the opening line with its id and close the fence with no
+      body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always
+      allowed.
   synthesis_preserve_warnings:
     scope: shared
     text: Preserve captured evidence-supported warnings; do not create new ⚠️ callouts from defaults, normal behavior, unresolved gaps or SQL comments during synthesis.

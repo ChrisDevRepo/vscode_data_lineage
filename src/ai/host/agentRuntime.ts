@@ -16,8 +16,13 @@ import type { TurnEventSink, TurnResultStatus } from '../runtime/turnEventSink';
 import type { AiSession } from '../session/session';
 import { PendingGateSchema, type PendingGate } from '../session/sessionPhase';
 import { buildAgentGraph, createNavigationEngine, turnRecursionLimit, type AgentGraphDeps } from '../agent/graph';
-import { PREVIEW_REQUEST_MARKER } from '../prompting/prompts';
-import { GateDecisionSchema, type AgentStateType, type AgentStateUpdate, type GateDecision } from '../agent/state';
+import {
+  GateDecisionSchema,
+  type AgentStateType,
+  type AgentStateUpdate,
+  type DiscoveryFollowupTrigger,
+  type GateDecision,
+} from '../agent/state';
 
 export { type GateDecision } from '../agent/state';
 
@@ -134,7 +139,9 @@ export class AgentRuntime {
   }
 
   /** Runs one prompt, retaining approval callbacks only for the in-process host. */
-  public async run(prompt: string, executionTrigger: 'free_text' | 'run_trace' = 'free_text'): Promise<TurnResultStatus | PausedTurn> {
+  public async run(
+    prompt: string, executionTrigger: 'free_text' | DiscoveryFollowupTrigger = 'free_text',
+  ): Promise<TurnResultStatus | PausedTurn> {
     const session = this.getSession();
     const config = {
       configurable: { thread_id: this.threadId },
@@ -147,7 +154,7 @@ export class AgentRuntime {
       this.segment?.onAccepted?.();
       if (resume) session.restoreTurn(resume.handoff, () => createNavigationEngine(session, this.logger));
       else session.currentRoundId += 1;
-      session.currentTurnPrompt = executionTrigger === 'run_trace' || prompt.startsWith(PREVIEW_REQUEST_MARKER) ? null : prompt;
+      session.currentTurnPrompt = executionTrigger === 'free_text' ? prompt : null;
       let input: AgentStateUpdate | Command = resume ? new Command({ resume: resume.decision }) : (this.priorMessages.length > 0
         ? { prompt, executionTrigger, messages: [...this.priorMessages, modelUserMessage(prompt)] }
         : { prompt, executionTrigger });

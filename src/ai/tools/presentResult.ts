@@ -10,7 +10,7 @@ import {
 } from './toolSchemas';
 import { sqlFenceAt } from '../support/inputNormalization';
 import { RepairDraftStore } from '../support/repairDraftStore';
-import { jsonPointer, makeRejection, repairHint, rowIssue, type CheckFact, type HeldDraftRepairContent, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
+import { jsonPointer, patternPointer, makeRejection, repairHint, rowIssue, type CheckFact, type HeldDraftRepairContent, type HistoryReason, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { codeSpan } from '../support/text';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
@@ -193,6 +193,7 @@ export type PresentResultFailure = {
 export interface PresentResultViolation {
   readonly field: PresentResultFailedField;
   readonly messages: readonly string[];
+  readonly historyReason?: HistoryReason;
   /** Fields this violation authorizes for a repair resend. */
   readonly repairFields: readonly PresentResultRepairField[];
   /** Exact offending entry paths, empty when the violation is about the payload as a whole. */
@@ -1196,61 +1197,56 @@ export function validatePresentResult(
     }
     return state;
   };
-  /** Each sent id the result graph cannot link, at its JSON Pointer. */
-  const unlinkable: ReadonlyArray<{ readonly pointer: string; readonly id: string }> = [
-    ...(input.sections ?? []).flatMap((section, s) => (section.node_ids ?? []).map((id, i) => ({ pointer: jsonPointer(['sections', sectionAt(s), 'node_ids', i]), id }))),
-    ...(input.notes ?? []).map((note, n) => ({ pointer: jsonPointer(['notes', noteAt(n), 'node_id']), id: note.node_id })),
-    ...(input.highlight_groups ?? []).flatMap((group, g) => (group.node_ids ?? []).map((id, i) => ({ pointer: jsonPointer(['highlight_groups', g, 'node_ids', i]), id }))),
+  type NodeIdSite = { readonly path: readonly (string | number)[]; readonly id: string };
+  const unlinkable: NodeIdSite[] = [
+    ...(input.sections ?? []).flatMap((section, s) => (section.node_ids ?? []).map((id, i) => ({ path: ['sections', sectionAt(s), 'node_ids', i], id }))),
+    ...(input.notes ?? []).map((note, n) => ({ path: ['notes', noteAt(n), 'node_id'], id: note.node_id })),
+    ...(input.highlight_groups ?? []).flatMap((group, g) => (group.node_ids ?? []).map((id, i) => ({ path: ['highlight_groups', g, 'node_ids', i], id }))),
   ].filter(({ id }) => !resolvedSet.has(id));
   const unlinkableNodeIds = [...new Set(unlinkable.map(({ id }) => id))];
   const allHallucinated = unlinkableNodeIds.every(id => stateOf(id) === 'not_in_model');
-  /**
-   * `add_node_ids` accepts any id inside the approved scope — pruned, render-dropped or
-   * undispositioned — so only those offenders earn its route.
-   */
-  const addNodeIdsReveals = unlinkableNodeIds.some(id => stateOf(id) !== 'not_in_model' && stateOf(id) !== 'out_of_scope');
-  const routeServed = graphEdits ? addNodeIdsReveals : !allHallucinated;
-  const nodeIdNoun = allHallucinated
-    ? 'contains unknown IDs'
-    : 'names IDs the result graph cannot link';
-  /**
-   * The unlinkable ids under `prefix`, by pointer and state; never the sent id (backend contract).
-   */
-  const unlinkableUnder = (prefix: string) => unlinkable.filter(({ pointer }) => pointer.startsWith(`${prefix}/`));
-  const renderNodeIdStates = (sites: typeof unlinkable): string => {
-    const byState = new Map<PresentNodeIdState, string[]>();
-    for (const { pointer, id } of sites) byState.set(stateOf(id), [...(byState.get(stateOf(id)) ?? []), pointer]);
-    return [...byState].map(([state, pointers]) => `${pointers.join(', ')} — ${PRESENT_NODE_ID_STATE_TEXT[state]}`).join('; ');
+  const routeServed = graphEdits
+    ? unlinkableNodeIds.some(id => stateOf(id) !== 'not_in_model' && stateOf(id) !== 'out_of_scope')
+    : !allHallucinated;
+  const nodeIdNoun = allHallucinated ? 'contains unknown IDs' : 'names IDs the result graph cannot link';
+  const historyReasons = externalViolations.flatMap(violation => violation.historyReason ?? []);
+  const byIdState = (sites: readonly NodeIdSite[]) => {
+    const byState = new Map<PresentNodeIdState, NodeIdSite[]>();
+    for (const site of sites) {
+      const state = stateOf(site.id);
+      byState.set(state, [...(byState.get(state) ?? []), site]);
+    }
+    return [...byState];
   };
-  /**
-   * Unlinkable sites on another field and the route back, stated once at the first offending site;
-   * accepted node ids ride `detail` for feedback 2 instead of lengthening feedback 1.
-   */
   let nodeIdHintNeeded = false;
-  const nodeIdRejectionTail = (sitesAtThisPath: typeof unlinkable): string => {
-    if (nodeIdHintNeeded) return '';
+  const rejectNodeIds = (field: 'sections' | 'notes' | 'highlight_groups', index: number, ids: readonly string[]) => {
+    const prefix = [field, index];
+    const sites = unlinkable.filter(({ path }) => path[0] === field && path[1] === index);
+    const local = byIdState(sites);
+    const elsewhere = nodeIdHintNeeded ? [] : byIdState(unlinkable.filter(site => !sites.includes(site)));
+    const route = !nodeIdHintNeeded && routeServed ? ` ${graphEdits ? PRESENT_REAL_ID_ROUTE : 'The result graph is locked this stage.'}` : '';
+    if (!nodeIdHintNeeded && graphEdits && routeServed) repairFields.add('add_node_ids');
     nodeIdHintNeeded = true;
-    if (graphEdits && routeServed) repairFields.add('add_node_ids');
-    const elsewhere = unlinkable.filter(site => !sitesAtThisPath.includes(site));
-    return (elsewhere.length > 0 ? ` Also unlinkable here: ${renderNodeIdStates(elsewhere)}.` : '')
-      + (routeServed ? ` ${graphEdits ? PRESENT_REAL_ID_ROUTE : 'The result graph is locked this stage.'}` : '');
+    const render = (groups: ReturnType<typeof byIdState>, pointer: typeof jsonPointer) =>
+      groups.map(([state, spots]) => `${spots.map(({ path }) => pointer(path)).join(', ')} — ${PRESENT_NODE_ID_STATE_TEXT[state]}`).join('; ');
+    const body = (pointer: typeof jsonPointer) => `${nodeIdNoun}: ${render(local, pointer)}.`
+      + (elsewhere.length > 0 ? ` Also unlinkable here: ${render(elsewhere, pointer)}.` : '') + route;
+    const path = field === 'notes' ? [...prefix, 'node_id'] : prefix;
+    if (field !== 'notes') {
+      historyReasons.push({
+        text: `node_ids ${body(patternPointer)}`, paths: [path.join('.')], code: REJECTION_CODES.validation,
+        mentions: [...local, ...elsewhere].flatMap(([, spots]) => spots.map(site => site.path.join('.'))),
+      });
+    }
+    addError(`${jsonPointer(path)}${field === 'notes' ? ' ' : ': node_ids '}${body(jsonPointer)}`, [field], [path.join('.')], ids);
   };
 
   for (const [sectionIndex, sec] of (input.sections ?? []).entries()) {
     const unknownIds = (sec.node_ids ?? []).filter(id => !resolvedSet.has(id));
-    if (unknownIds.length > 0) {
-      const sites = unlinkableUnder(jsonPointer(['sections', sectionAt(sectionIndex)]));
-      addError(`${jsonPointer(['sections', sectionAt(sectionIndex)])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['sections'], [`sections.${sectionAt(sectionIndex)}`], unknownIds);
-    }
+    if (unknownIds.length > 0) rejectNodeIds('sections', sectionAt(sectionIndex), unknownIds);
   }
-
-  if (input.notes?.length) {
-    for (const [noteIndex, note] of input.notes.entries()) {
-      if (!resolvedSet.has(note.node_id)) {
-        const sites = unlinkableUnder(jsonPointer(['notes', noteAt(noteIndex)]));
-        addError(`${jsonPointer(['notes', noteAt(noteIndex), 'node_id'])} ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['notes'], [`notes.${noteAt(noteIndex)}.node_id`], [note.node_id]);
-      }
-    }
+  for (const [noteIndex, note] of (input.notes ?? []).entries()) {
+    if (!resolvedSet.has(note.node_id)) rejectNodeIds('notes', noteAt(noteIndex), [note.node_id]);
   }
 
   // A repair patch can leave a held draft without the field: the schema that requires it never saw
@@ -1260,10 +1256,7 @@ export function validatePresentResult(
   }
   for (const [groupIndex, g] of (input.highlight_groups ?? []).entries()) {
     const unknownIds = (g.node_ids ?? []).filter(nodeId => !resolvedSet.has(nodeId));
-    if (unknownIds.length > 0) {
-      const sites = unlinkableUnder(jsonPointer(['highlight_groups', groupIndex]));
-      addError(`${jsonPointer(['highlight_groups', groupIndex])}: node_ids ${nodeIdNoun}: ${renderNodeIdStates(sites)}.${nodeIdRejectionTail(sites)}`, ['highlight_groups'], [`highlight_groups.${groupIndex}`], unknownIds);
-    }
+    if (unknownIds.length > 0) rejectNodeIds('highlight_groups', groupIndex, unknownIds);
   }
 
   if (errors.length > 0) {
@@ -1286,6 +1279,7 @@ export function validatePresentResult(
       return makeRejection({
         fault: { code: REJECTION_CODES.validation, variant: 'messages', facts: { reason: errors.join('\n'), ...(hint ? { hint } : {}) }, typed: false },
         issuePaths: [...issuePaths],
+        historyReasons,
         entryIds: [...new Set([...pathEntryIds.values()].flat())],
         ...(typedFaults ? { errors: typedFaults } : {}),
         ...(unlinkable.length > 0 || checks.length > 0 ? { checks: [...checks, ...unlinkable] } : {}),

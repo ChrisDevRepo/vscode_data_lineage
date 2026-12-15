@@ -537,8 +537,8 @@ export class NavigationEngine {
       const [, at, ...field] = route.example!.path.split('.');
       const local = callIndexes.indexOf(Number(at));
       if (local < 0 || field.length === 0) return false;
-      const repaired = structuredClone(flow);
-      setAtPath(repaired, [local, ...field], structuredClone(route.example!.value));
+      const repaired = flow.map((entry, index) => index === local ? structuredClone(entry) : entry);
+      setAtPath(repaired[local], field, route.example!.value);
       return !check(repaired).invalidRoutes.some(({ kind, path }) => path === route.path || (path?.startsWith(`column_flow.${at}.`) && !first.has(`${kind} ${path}`)));
     };
     return { ...validated, invalidRoutes: validated.invalidRoutes.map(route => (route.example && !clears(route) ? (({ example: _dropped, ...rest }) => rest)(route) : route)) };

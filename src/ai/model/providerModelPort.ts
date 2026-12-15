@@ -30,6 +30,7 @@ import {
   type WirePart,
   type WireRecord,
 } from '../observability/wireLog';
+import type { z } from 'zod';
 import { toModelJsonSchema } from '../tools/jsonSchema';
 import {
   sanitizeProviderError,
@@ -288,7 +289,7 @@ export class ProviderModelPort implements ModelPort {
         if (!definition) {
           call = rejectedCall(callId, toolName, args);
         } else {
-          const decodedArgs = this.decodeStringifiedArguments(toolName, args, toModelJsonSchema(definition.inputSchema));
+          const decodedArgs = this.decodeStringifiedArguments(toolName, args, definition.inputSchema);
           call = { valid: true, callId, toolName, input: decodedArgs };
         }
         toolCalls.push(call);
@@ -354,7 +355,7 @@ export class ProviderModelPort implements ModelPort {
       throw structuredError({ code: REJECTION_CODES.invalidStructuredOutput, variant: jsonReply ? 'no_json' : 'missing' });
     }
     const decoded = jsonReply && !isRecord(payload) ? payload
-      : this.decodeStringifiedArguments(STRUCTURED_OUTPUT_TOOL, payload, outputSchema);
+      : this.decodeStringifiedArguments(STRUCTURED_OUTPUT_TOOL, payload, input.schema);
     const notation = toolCallNotationFault(decoded);
     if (notation) {
       throw new StructuredOutputError(makeRejection({ code: REJECTION_CODES.invalidStructuredOutput, faults: notation.faults, hintGroup: 'each' }), REJECTION_CODES.invalidStructuredOutput);
@@ -368,8 +369,8 @@ export class ProviderModelPort implements ModelPort {
   }
 
   /** Decodes JSON-string array/object arguments against the tool's schema and logs each decode. */
-  private decodeStringifiedArguments(toolName: string, args: unknown, jsonSchema: unknown): unknown {
-    const decoded = coerceStringifiedArguments(args, jsonSchema);
+  private decodeStringifiedArguments(toolName: string, args: unknown, schema: z.ZodType): unknown {
+    const decoded = coerceStringifiedArguments(args, schema);
     if (decoded.paths.length > 0) {
       this.options.logger?.debug(
         `tool-input-decoded tool=${toolName} paths=${trunc(sanitizeForLog(decoded.paths.join(',')), 200)}`,

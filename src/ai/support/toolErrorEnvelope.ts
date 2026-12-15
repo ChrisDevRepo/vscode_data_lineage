@@ -7,10 +7,13 @@
  * the tool result. {@link readToolError} reads that shape back. Provider-pure.
  */
 import { z } from 'zod';
-import { acceptsNull, declaredTypes, jsonSchemaNodeAt, listBranch, objectBranch, propertiesOf, schemaBranches, unwrapNullable, type JsonSchemaShape } from '../tools/jsonSchema';
+import {
+  acceptsNull, enumValues, inputBranches, inputConstraints, inputType, listBranch,
+  minimumItems, objectBranch, propertiesOf, requiredFields, schemaAt,
+} from '../tools/zodInputShape';
 import { locateJsonTextFault, parseJson } from './inputNormalization';
 import { REJECTION_CODES } from './rejectionCodes';
-import { sectionField } from '../session/classification';
+import { MISSING_MODEL_FACT_HEADING, toolRepairMetadata } from '../tools/toolRepairMetadata';
 import { quoteIds } from './text';
 import { isRecord } from '../../utils/isRecord';
 import { STRUCTURED_OUTPUT_TOOL } from '../providers/structuredOutput';
@@ -931,8 +934,40 @@ export interface TextFault<C extends IssueCode = IssueCode> extends Omit<Fault<C
   readonly typed: false;
 }
 
+const HISTORY_REASONS = Symbol('historyReasons');
+
+/** A fault location used to check a prior rejection against the current schema. */
+export const FaultLocationSchema = z.strictObject({
+  path: z.array(z.union([z.string(), z.int().nonnegative()])),
+  code: ToolErrorShape.shape.code,
+});
+type FaultLocation = z.infer<typeof FaultLocationSchema>;
+
+/** One reusable fault line and the locations it addresses. */
+export interface FaultHistoryLine {
+  readonly reason: string;
+  readonly faults: readonly FaultLocation[];
+}
+
+interface ReasonLine {
+  readonly text: string;
+  readonly faults: readonly FaultLocation[];
+  readonly conflict?: ToolError;
+  readonly mentions?: readonly FaultLocation[];
+}
+
+/** History wording and locations from a check that formats its own first feedback. */
+export interface HistoryReason {
+  readonly text: string;
+  readonly paths: readonly string[];
+  readonly code: IssueCode;
+  readonly mentions?: readonly string[];
+}
+
 /** The one rejection shape: what was wrong (`reason`), how to repair it (`hint`), machine facts. */
 export interface ToolRejection {
+  /** Reason fragments for internal history; the symbol keeps them off the wire. */
+  readonly [HISTORY_REASONS]?: readonly ReasonLine[];
   /** Stable machine code. */
   code: string;
   /** Human-readable reason line; equals `code` when the emit site states nothing more. */
@@ -1018,7 +1053,12 @@ export function readToolError(data: unknown): ToolRejection | null {
   const parsed = RejectionShape.safeParse(data);
   if (!parsed.success) return null;
   const { detail, ...rest } = parsed.data;
-  return { ...rest, ...(detail !== undefined ? { detail } : {}) };
+  const reasonLines = (data as ToolRejection)[HISTORY_REASONS];
+  return {
+    ...rest,
+    ...(detail !== undefined ? { detail } : {}),
+    ...(reasonLines ? { [HISTORY_REASONS]: reasonLines } : {}),
+  };
 }
 
 /** Longest one dotted-path segment: an identifier, or an index. */
@@ -1112,18 +1152,21 @@ type ReasonGroup = 'shared' | 'plain';
 /** The hints of the faults, each text once (`distinct`) or one per fault (`each`). */
 type HintGroup = 'distinct' | 'each';
 
-function renderReason(group: ReasonGroup, faults: readonly (Fault | TextFault)[]): string {
-  const lines: Array<{ text: string; pointers: string[] }> = [];
+function reasonParts(group: ReasonGroup, faults: readonly (Fault | TextFault)[]): ReasonLine[] {
+  const lines = new Map<string, FaultLocation[]>();
   for (const fault of faults) {
     const text = faultText(fault, 'reason');
     if (text === undefined) continue;
-    const pointer = group === 'plain' ? '' : jsonPointer(fault.path ?? []);
-    const shared = lines.find(line => line.text === text);
-    if (shared) shared.pointers.push(pointer);
-    else lines.push({ text, pointers: [pointer] });
+    const path = fault.path?.map(key => typeof key === 'number' ? key : String(key));
+    const shared = lines.get(text) ?? [];
+    if (group === 'shared' && path?.length) shared.push({ path, code: fault.code });
+    lines.set(text, shared);
   }
-  return lines.map(({ text, pointers }) => [pointers.filter(Boolean).join(', '), text].filter(Boolean).join(': ')).join('\n');
+  return [...lines].map(([text, faults]) => ({ text, faults }));
 }
+
+const reasonText = ({ faults, text }: ReasonLine): string =>
+  [faults.map(({ path }) => jsonPointer(path)).join(', '), text].filter(Boolean).join(': ');
 
 declare const GROUP: unique symbol;
 /**
@@ -1131,7 +1174,7 @@ declare const GROUP: unique symbol;
  * ({@link joinRejections}), the Zod failure it reads ({@link renderZod}) or the route checks it
  * states ({@link renderRoutes}). Branded: only these renderers build one.
  */
-type GroupFields = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors'> & { checks?: readonly CheckFact[] };
+type GroupFields = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors' | typeof HISTORY_REASONS> & { checks?: readonly CheckFact[] };
 type GroupSource = GroupFields & { readonly [GROUP]: true };
 const grouped = (fields: GroupFields) => fields as GroupSource;
 
@@ -1147,9 +1190,11 @@ function joinRejections(parts: readonly ToolRejection[], resend?: Resend): Group
   if (parts.length === 1) return grouped({ ...parts[0], ...(resend !== undefined ? { hint: own } : {}) });
   const details = parts.flatMap(part => (part.detail === undefined ? [] : Array.isArray(part.detail) ? part.detail : [part.detail]));
   const hints = [...new Set(parts.flatMap(part => part.hint ?? []))];
+  const reasons = [...new Map(parts.map(part => [part.reason, part])).values()];
   return grouped({
     code: parts.some(part => part.code === REJECTION_CODES.invalidInput) ? REJECTION_CODES.invalidInput : parts[0].code,
-    reason: [...new Set(parts.map(part => part.reason))].join('\n'),
+    reason: reasons.map(part => part.reason).join('\n'),
+    [HISTORY_REASONS]: reasons.flatMap(part => part[HISTORY_REASONS] ?? []),
     hint: resend !== undefined ? own : hints.length > 0 ? hints.join(' ') : undefined,
     issuePaths: [...new Set(parts.flatMap(part => part.issuePaths ?? []))],
     entryIds: parts.flatMap(part => part.entryIds ?? []),
@@ -1168,6 +1213,8 @@ interface Stated {
   issuePaths?: readonly string[];
   entryIds?: readonly string[];
   errors?: readonly ToolError[];
+  /** Supplemental history wording supplied with a pointer-led reason owned by a check. */
+  historyReasons?: readonly HistoryReason[];
 }
 
 /**
@@ -1190,7 +1237,8 @@ export function makeRejection<C extends IssueCode>(input: (
   const { group, held } = input;
   // Every variant of the input names its code: the `code`, the single `fault`'s, or the group's.
   const code = (group?.code ?? input.fault?.code ?? input.code) as string;
-  const reason = (group?.reason ?? (faults.length > 0 ? renderReason(input.reasonGroup ?? 'shared', faults) : code)).trim();
+  const parts = reasonParts(input.reasonGroup ?? 'shared', faults);
+  const reason = (group?.reason ?? (faults.length > 0 ? parts.map(reasonText).join('\n') : code)).trim();
   if (!reason) throw new Error('makeRejection: reason must not be empty');
   const typed = faults.flatMap(({ code, path, facts, stated, typed: isTyped }) =>
     (path && isTyped !== false ? [{ path: path.join('.'), code, ...facts, ...(stated ? { stated } : {}) }] : []));
@@ -1204,6 +1252,14 @@ export function makeRejection<C extends IssueCode>(input: (
   const hint = group ? group.hint : hints.length > 0 ? hints.join(' ') : undefined;
   const detail = withChecks(group?.detail ?? input.detail, group?.checks ?? input.checks);
   const entryIds = group?.entryIds ?? input.entryIds;
+  const historyReasons = group?.[HISTORY_REASONS] ?? [
+    ...parts.filter(part => part.faults.length > 0),
+    ...(input.historyReasons ?? []).map(({ text, paths, code, mentions }) => ({
+      text,
+      faults: paths.map(path => ({ path: schemaPath(path), code })),
+      ...(mentions ? { mentions: mentions.map(path => ({ path: schemaPath(path), code })) } : {}),
+    })),
+  ];
   return {
     code,
     reason,
@@ -1213,6 +1269,7 @@ export function makeRejection<C extends IssueCode>(input: (
     ...(entryIds?.length ? { entryIds: [...entryIds] } : {}),
     ...(errors.length > 0 ? { errors } : {}),
     ...(held ? { held: [...held] } : {}),
+    ...(historyReasons.length > 0 ? { [HISTORY_REASONS]: historyReasons } : {}),
   };
 }
 
@@ -1228,42 +1285,32 @@ export function combineToolRejections(rejections: readonly ToolRejection[], { re
 /** The exit a missing or mistyped field that takes `null` adds to its correction. */
 const NULL_EXIT = 'Send null when it does not apply.';
 
-/**
- * Parses leading comma-joined pattern JSON Pointers (where `*` indexes array items as `0`) from
- * a fault line; returns `null` when the line carries no leading pointer header.
- */
-function faultLinePointerPaths(line: string): PropertyKey[][] | null {
-  const match = /^(\/[^:]+):(?:\s|$)/.exec(line);
-  if (!match) return null;
-  const pointers = match[1]!.split(', ').map(token => token.trim());
-  if (!pointers.every(token => token.startsWith('/'))) return null;
-  return pointers.map(pointer =>
-    pointer.slice(1).split('/').map(segment => {
+/** Reads locations once when restoring a snapshot written before the ring stored them. */
+export function legacyFaultLocations(reason: string): FaultLocation[] {
+  const header = /^(\/[^:]+):(?:\s|$)/.exec(reason)?.[1];
+  if (!header) return [];
+  const pointers = header.split(', ').map(token => token.trim());
+  if (!pointers.every(token => token.startsWith('/'))) return [];
+  const code = reason.includes(ISSUES.unknown_key.label) ? 'unknown_key' : 'invalid';
+  return pointers.map(pointer => ({
+    code,
+    path: pointer.slice(1).split('/').map(segment => {
       const unescaped = segment.replace(/~1/g, '/').replace(/~0/g, '~');
       return /^(\d+|\*)$/.test(unescaped) ? Number(unescaped === '*' ? 0 : unescaped) : unescaped;
     }),
-  );
+  }));
 }
 
-/**
- * Whether at least one JSON Pointer named by `line` exists in `schema` (e.g. drops procedure-only
- * `writes_to` fault lines from a view or BB hop). Non-pointer lines and lines checked without a
- * `schema` pass through unchanged.
- */
-export function faultLineAppliesToSchema(line: string, schema: z.ZodType | undefined): boolean {
-  if (!schema) return true;
-  const paths = faultLinePointerPaths(line);
-  if (paths === null) return true;
-  if (line.includes(ISSUES.unknown_key.label)) {
-    const root = jsonSchemaNodeAt(schema, []);
-    return root !== undefined && paths.some(path =>
-      path.length > 0 && jsonSchemaNodeAt(schema, path.slice(0, -1)) !== undefined && definesKey(root, String(path.at(-1))));
-  }
-  return paths.some(path => jsonSchemaNodeAt(schema, path) !== undefined);
+/** Whether a history line addresses a field of the current tool. */
+export function faultLineAppliesToSchema(faults: readonly FaultLocation[], schema: z.ZodType | undefined): boolean {
+  if (!schema || faults.length === 0) return true;
+  return faults.some(({ code, path }) => code === 'unknown_key'
+    ? path.length > 0 && schemaAt(schema, path.slice(0, -1)) !== undefined && definesKey(schema, String(path.at(-1)))
+    : schemaAt(schema, path) !== undefined);
 }
 
 /** The served schema path of a dotted fault path: an index segment addresses list items. */
-function schemaPath(path: string): PropertyKey[] {
+function schemaPath(path: string): FaultLocation['path'] {
   return path.split('.').filter(Boolean).map(key => (/^\d+$/.test(key) ? Number(key) : key));
 }
 
@@ -1273,8 +1320,8 @@ function schemaPath(path: string): PropertyKey[] {
  * field whose check takes only `null` has the null exit alone.
  */
 function faultCorrection(error: ToolError, schema: z.ZodType | undefined): string[] {
-  const node = error.code === 'type' || error.code === 'json_text' || error.code === 'missing' ? jsonSchemaNodeAt(schema, schemaPath(error.path)) : undefined;
-  const object = (error.code === 'type' || error.code === 'json_text') && error.types?.[0] !== 'null' && node && unwrapNullable(node).properties;
+  const node = error.code === 'type' || error.code === 'json_text' || error.code === 'missing' ? schemaAt(schema, schemaPath(error.path)) : undefined;
+  const object = (error.code === 'type' || error.code === 'json_text') && error.types?.[0] !== 'null' && node && objectBranch(node);
   const row: IssueText = ISSUES[error.code];
   const correction = object
     ? 'Send the object directly.'
@@ -1285,90 +1332,63 @@ function faultCorrection(error: ToolError, schema: z.ZodType | undefined): strin
   return node && acceptsNull(node) && !owed ? [...lines, NULL_EXIT] : lines;
 }
 
-/** JSON Pointers that locate a fault, led by its primary path. */
-const faultPointers = (path: string, relatedPaths: readonly string[] = []): string[] =>
-  [path, ...relatedPaths].map(part => jsonPointer(part.split('.')));
-
-interface PointerLedReason {
-  pointers: string[];
-  text: string;
-  conflict?: ToolError;
+/** Fault lines whose correction the current rejection has not stated. */
+export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType | undefined): string[] {
+  return faultLines(rejection, schema?.(), false).map(line => line.reason);
 }
 
-/**
- * The model-facing lines of a rejection's faults: one `<pointer>: label. correction` line per path
- * with a correction the rejection does not already state (`stated`); paths with the same text share
- * one line. In `pattern` mode (`<recent_rejections>`, which no longer holds the feedback) list
- * indexes read `*`, every path has a line, a reason line led by pointers is served as feedback 1
- * states it ({@link pointerLedReasons}) and an unknown key has one only when the schema defines it.
- *
- * @param schema - The tool's input schema as served; names the shape of a mistyped object and the
- *   null exit of a nullable field.
- */
-export function renderFaults(rejection: ToolRejection, schema?: () => z.ZodType | undefined, mode: { readonly pattern?: true } = {}): string[] {
-  const served = schema?.();
-  const root = jsonSchemaNodeAt(served, []);
-  const keyOfSchema = (path: string) => {
-    const at = schemaPath(path);
-    return at.length > 0 && !jsonSchemaNodeAt(served, at) && root !== undefined && definesKey(root, String(at.at(-1)));
-  };
+/** Value-free rejection lines and their typed locations for reuse across hops. */
+export function rejectionHistory(rejection: ToolRejection, schema: z.ZodType | undefined): FaultHistoryLine[] {
+  return faultLines(rejection, schema, true);
+}
+
+function faultLines(rejection: ToolRejection, schema: z.ZodType | undefined, pattern: boolean): FaultHistoryLine[] {
   const errors = rejection.errors ?? [];
-  const conflicts = new Map<string, PointerLedReason>();
-  if (mode.pattern) {
-    for (const error of errors) {
-      if (!error.relatedPaths) continue;
-      const pointers = faultPointers(error.path, error.relatedPaths);
-      const text = faultText({ code: error.code }, 'reason')!;
-      conflicts.set(`${pointers.join(', ')}: ${text}`, { pointers, text, conflict: error });
-    }
-  }
-  const led = mode.pattern ? pointerLedReasons(rejection, conflicts) : [];
-  const named = new Set(led.filter(line => !line.conflict).flatMap(line => [...line.pointers, ...line.sides]));
+  const reusable = (code: IssueCode, path: FaultLocation['path']): boolean => {
+    if (path.length > 0 && !ISSUE_PATH_GRAMMAR.test(path.join('.'))) return false;
+    if (code === REJECTION_CODES.toolCallNotation) return path.length > 0 && schemaAt(schema, path) !== undefined;
+    if (code === 'unknown_key') return Boolean(schema && path.length > 0
+      && !schemaAt(schema, path) && definesKey(schema, String(path.at(-1))));
+    return true;
+  };
+  const reasons = pattern ? (rejection[HISTORY_REASONS] ?? []).flatMap(reason => {
+    const faults = reason.faults.filter(({ code, path }) => reusable(code, path));
+    return faults.length > 0 ? [{ ...reason, faults }] : [];
+  }) : [];
+  const named = new Set(reasons.filter(line => !line.conflict).flatMap(line =>
+    line.faults.map(({ path }) => path.join('.'))));
   const byPath = new Map<string, ToolError[]>();
   for (const error of errors) {
-    if (mode.pattern && (error.relatedPaths || named.has(jsonPointer(error.path.split('.')))
-      || (error.code === 'unknown_key' && !keyOfSchema(error.path)))) continue;
+    if (pattern && (error.relatedPaths || named.has(error.path) || !reusable(error.code, schemaPath(error.path)))) continue;
     byPath.set(error.path, [...(byPath.get(error.path) ?? []), error]);
   }
-  const lines = new Map<string, string[]>();
+  const lines = new Map<string, FaultLocation[]>();
   for (const [path, errors] of byPath) {
     const labels = [...new Set(errors.map(error => ISSUES[error.code].label))].join('; ');
-    const corrections = [...new Set(errors.filter(error => mode.pattern || !error.stated).flatMap(error => faultCorrection(error, served)))];
-    if (corrections.length === 0 && !mode.pattern) continue;
+    const corrections = [...new Set(errors.filter(error => pattern || !error.stated).flatMap(error => faultCorrection(error, schema)))];
+    if (corrections.length === 0 && !pattern) continue;
     const text = [`${labels}.`, ...corrections].join(' ');
-    lines.set(text, [...(lines.get(text) ?? []), path]);
+    lines.set(text, [...(lines.get(text) ?? []), ...errors.map(({ code }) => ({ path: schemaPath(path), code }))]);
   }
-  const pointer = (path: string) => (mode.pattern ? wildcardIndexes(jsonPointer(path.split('.'))) : jsonPointer(path.split('.')));
-  const faultLines = [...lines].map(([text, paths]) => [[...new Set(paths.filter(Boolean).map(pointer))].join(', '), text].filter(Boolean).join(': '));
-  const reasonLines = led.map(({ pointers, sides, text, conflict }) => {
-    const faults = conflict ? [conflict] : errors.filter(error => !error.relatedPaths
-      && pointers.includes(jsonPointer(error.path.split('.'))));
-    const corrections = [...new Set(faults.flatMap(error => faultCorrection(error, served)))];
-    const paths = [...new Set([...pointers, ...sides].map(wildcardIndexes))];
-    return `${paths.join(', ')}: ${[text, ...corrections].join(' ').replace(POINTER_TOKEN, wildcardIndexes)}`;
-  });
-  return [...new Set([...faultLines, ...reasonLines])];
-}
-
-/** A JSON Pointer inside a sentence. */
-const POINTER_TOKEN = /\/[^\s,;:.]+/g;
-
-/** Keeps the feedback order while taking conflict locations from their typed faults. */
-function pointerLedReasons(
-  rejection: ToolRejection,
-  conflicts: ReadonlyMap<string, PointerLedReason>,
-): Array<PointerLedReason & { sides: string[] }> {
-  const led = rejection.reason.split('\n').flatMap<PointerLedReason>(line => {
-    const conflict = conflicts.get(line);
-    if (conflict) return [conflict];
-    const header = /^(\/[^:]+): /.exec(line)?.[1];
-    const pointers = header?.split(', ') ?? [];
-    return header && pointers.every(pointer => /^\/\S*$/.test(pointer)) ? [{ pointers, text: line.slice(header.length + 2) }] : [];
-  });
-  const named = new Set([...led.flatMap(line => line.pointers), ...(rejection.errors ?? []).map(error => jsonPointer(error.path.split('.')))]);
-  const sides = (rejection.issuePaths ?? []).map(path => jsonPointer(path.split('.'))).filter(side => !named.has(side));
-  return led.map(line => ({ ...line, sides: line.conflict ? [] :
-    (line.text.match(POINTER_TOKEN) ?? []).filter(token => sides.some(side => token.startsWith(`${side}/`))) }));
+  const rendered = new Map<string, FaultHistoryLine>();
+  const append = (text: string, faults: readonly FaultLocation[]) => {
+    const pointers = faults.map(({ path }) => pattern ? patternPointer(path) : jsonPointer(path));
+    const reason = [[...new Set(pointers.filter(Boolean))].join(', '), text].filter(Boolean).join(': ');
+    if (!rendered.has(reason)) rendered.set(reason, { reason, faults: faults.filter(({ path }) => path.length > 0) });
+  };
+  for (const [text, faults] of lines) append(text, faults);
+  const mentioned = pattern
+    ? (rejection.issuePaths ?? []).filter(path => !named.has(path) && !errors.some(error => error.path === path))
+    : [];
+  for (const { text, faults, conflict, mentions } of reasons) {
+    const relevant = conflict ? [conflict] : errors.filter(error =>
+      !error.relatedPaths && faults.some(({ path }) => path.join('.') === error.path));
+    const corrections = [...new Set(relevant.flatMap(error => faultCorrection(error, schema)))];
+    const related = mentions?.filter(({ path }) =>
+      mentioned.some(parent => path.join('.').startsWith(`${parent}.`))) ?? [];
+    append([text, ...corrections].join(' '), [...faults, ...related]);
+  }
+  return [...rendered.values()];
 }
 
 /**
@@ -1419,20 +1439,14 @@ function coversPath(checked: string, path: string): boolean {
  * Whether a node is an object with fields or a list of such objects, which a shape line
  * describes.
  */
-function hasStructure(node: JsonSchemaShape): boolean {
-  return objectBranch(node) !== undefined || objectBranch(listBranch(node)?.items) !== undefined;
-}
-
-/** The description of a node, else the list's own for an entry of it (an entry carries none). */
-function describedBy(served: z.ZodType | undefined, segments: readonly PropertyKey[]): string | undefined {
-  const own = (at: readonly PropertyKey[]) => schemaBranches(jsonSchemaNodeAt(served, at)).map(variant => variant.description).find(Boolean)?.trim();
-  return own(segments) ?? (typeof segments.at(-1) === 'number' ? own(segments.slice(0, -1)) : undefined);
+function hasStructure(node: z.ZodType): boolean {
+  return objectBranch(node) !== undefined || objectBranch(listBranch(node)?.element) !== undefined;
 }
 
 /** A faulted field with no structure of its own: the node feedback 2 tells the meaning of. */
 interface FieldFact {
   readonly pointer: string;
-  readonly node: JsonSchemaShape;
+  readonly node: z.ZodType;
   readonly faults: readonly LevelFault[];
   readonly inherited: string | undefined;
 }
@@ -1464,8 +1478,7 @@ function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | 
   // The rejected tool is no way out, even when it ends the step.
   if (faults.length === 0) return { ...none, head: [...(context.terminal && context.terminal.tool !== context.toolName ? stepTerminal(context.terminal) : []), ...offeredTools(context)] };
   const served = schema?.();
-  const root = jsonSchemaNodeAt(served, []);
-  if (!root) return none;
+  if (!served) return none;
   const homes = new Set<string>();
   const shapes = new Map<string, string>();
   const fields: FieldFact[] = [];
@@ -1473,19 +1486,22 @@ function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | 
   let unknownKeys = false;
   for (const fault of faults) {
     const segments = schemaPath(fault.path);
-    const node = jsonSchemaNodeAt(served, segments);
+    const node = schemaAt(served, segments);
     if (fault.code !== 'unknown_key') {
       if (!node) continue;
       const pointer = jsonPointer(segments);
       // A field taken only as null has no object shape to state; its description says when.
       if (hasStructure(node) && fault.types?.[0] !== 'null') shapes.set(pointer, shapeOf(node, segments.length === 0 ? 1 : Infinity));
-      else if (!fields.some(field => field.pointer === pointer)) fields.push({ pointer, node, faults: faults.filter(other => other.path === fault.path), inherited: describedBy(served, segments) });
+      else if (!fields.some(field => field.pointer === pointer)) fields.push({
+        pointer, node, faults: faults.filter(other => other.path === fault.path),
+        inherited: typeof segments.at(-1) === 'number' ? descriptionOf(schemaAt(served, segments.slice(0, -1))) : undefined,
+      });
       continue;
     }
     // A key too long to echo is reported at its object's path, so the key itself is unknown here.
     const key = fault.path !== '' && !node ? String(segments.at(-1)) : undefined;
     const at = key === undefined ? segments : segments.slice(0, -1);
-    const object = jsonSchemaNodeAt(served, at);
+    const object = schemaAt(served, at);
     if (!object || !objectBranch(object)) continue;
     unknownKeys = true;
     if (key !== undefined) {
@@ -1494,13 +1510,13 @@ function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | 
     }
     if (at.length > 0) shapes.set(jsonPointer(at), shapeOf(object));
     else {
-      if (key !== undefined && !definesKey(root, key)) {
+      if (key !== undefined && !definesKey(served, key)) {
         placeless.add(`No field of ${context.toolName} at any level is named ${quoteKey(key)}; it has no place in this call.`);
       }
-      shapes.set('', shapeOf(root, 1));
+      shapes.set('', shapeOf(served, 1));
     }
   }
-  const home = answerHomes(root);
+  const home = toolRepairMetadata.get(served)?.prose ?? [];
   const prose = home.length > 0 && (unknownKeys || faults.some(fault => {
     const row = ROWS[fault.code];
     const variant = fault.variant ? row?.texts?.[fault.variant] : undefined;
@@ -1517,7 +1533,7 @@ function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | 
       ...placeless,
     ],
     fields,
-    tail: factReaders(checksOf(rejection), context),
+    tail: factReaders(checksOf(rejection), context, served),
   };
 }
 
@@ -1545,32 +1561,21 @@ function mergeIndexed(entries: ReadonlyArray<readonly [string, string]>): Array<
 }
 
 /**
- * The pointers where answer prose goes: the served section fields, else the text of the entries of
- * a served `sections` list.
- */
-function answerHomes(root: JsonSchemaShape | undefined): string[] {
-  const properties = propertiesOf(root);
-  const sections = (['business', 'technical'] as const).map(sectionField).filter(field => Object.hasOwn(properties, field)).map(field => jsonPointer([field]));
-  if (sections.length > 0) return sections;
-  const entries = listBranch(properties.sections)?.items;
-  return entries && Object.hasOwn(propertiesOf(entries), 'text') ? ['/sections/*/text'] : [];
-}
-
-/**
- * Whether `path` names a `present_result` node-id field (never a section label or evidence text
- * path).
- */
-const isNodeIdPath = (path: unknown): boolean => typeof path === 'string' && /(?:^|\.)(?:add_|prune_)?node_ids?(?:\.\d+)?$/.test(path);
-
-/**
  * Feedback 2, the read tool that returns facts a check holds but the reply lacks, when the step
  * offers it and its default read is not already visible in context: the node ids on screen (when
  * a check accepts node ids), the columns of the focus's neighbors.
  */
-function factReaders(checks: readonly CheckFact[], context: FeedbackContext): string[] {
+function factReaders(checks: readonly CheckFact[], context: FeedbackContext, schema: z.ZodType): string[] {
   const offered = (tool: string) => context.offered?.includes(tool) === true && !context.alreadyRead?.includes(tool);
+  const screenIds = checks.some(check => {
+    if (check.graph) return true;
+    if (!check.accepts) return false;
+    const field = schemaAt(schema, schemaPath(check.path));
+    const id = listBranch(field)?.element ?? field;
+    return id !== undefined && toolRepairMetadata.get(id)?.screenNodeId === true;
+  });
   return [
-    ...(checks.some(check => check.graph || (isNodeIdPath(check.path) && check.accepts)) && offered('lineage_get_screen_state')
+    ...(screenIds && offered('lineage_get_screen_state')
       ? ['`lineage_get_screen_state` returns every node id on screen.'] : []),
     ...(checks.some(check => check.columns) && offered('lineage_get_neighbor_columns')
       ? ['`lineage_get_neighbor_columns` returns the columns of the focus\'s neighbors.'] : []),
@@ -1600,11 +1605,11 @@ function offeredTools(context: FeedbackContext): string[] {
 
 /** The tool that ends the step and its required fields by pointer; empty if it requires none. */
 function stepTerminal(terminal: NonNullable<FeedbackContext['terminal']>): string[] {
-  const root = jsonSchemaNodeAt(terminal.schema(), []);
-  const required = root?.required ?? [];
+  const root = terminal.schema();
+  const required = requiredFields(root);
   // Every served field is required (one static schema): three or more are named as a whole,
   // as the no-call nudge does.
-  const whole = required.length > 2 && required.length === Object.keys(root?.properties ?? {}).length;
+  const whole = required.length > 2 && required.length === Object.keys(propertiesOf(root)).length;
   const fields = whole ? 'every field of its schema' : required.map(field => jsonPointer([field])).join(', ');
   if (terminal.ending) return [`This step ends with ${terminal.ending}${required.length > 0 ? `; ${terminal.tool} requires ${fields}` : ''}.`];
   return required.length > 0 ? [`This step ends with ${terminal.tool}; it requires ${fields}.`] : [];
@@ -1619,8 +1624,9 @@ function isChoice(faults: readonly LevelFault[]): boolean {
 }
 
 /** The served description of a node, else the one it inherits. */
-function descriptionOf(node: JsonSchemaShape, inherited: string | undefined): string | undefined {
-  return schemaBranches(node).map(variant => variant.description).find(Boolean)?.trim() ?? inherited;
+function descriptionOf(node: z.ZodType | undefined, inherited?: string): string | undefined {
+  for (const branch of inputBranches(node)) if (branch.description) return branch.description.trim();
+  return inherited;
 }
 
 /**
@@ -1633,16 +1639,20 @@ function descriptionOf(node: JsonSchemaShape, inherited: string | undefined): st
  *
  * @param inherited - The description of the list the field is an entry of, when it has none.
  */
-function fieldMeaning(node: JsonSchemaShape, pointer: string, faults: readonly LevelFault[], describe: boolean, inherited?: string): string[] {
+function fieldMeaning(node: z.ZodType, pointer: string, faults: readonly LevelFault[], describe: boolean, inherited?: string): string[] {
   const description = describe || isChoice(faults) ? descriptionOf(node, inherited) : undefined;
-  const branch = schemaBranches(node).find(variant => variant.type !== 'null' && (variant.type || variant.enum)) ?? node;
+  const branch = [...inputBranches(node)].find(variant => {
+    const type = inputType(variant);
+    return type !== 'null' && (type !== undefined || enumValues(variant));
+  }) ?? node;
+  const type = inputType(branch);
+  const values = enumValues(branch);
   const stated = (keyword: string) => faults.some(fault => (keyword === 'enum' ? fault.values !== undefined
     : keyword === 'type' ? fault.code === 'type' || fault.types !== undefined
       : keyword === 'pattern' ? fault.code === 'invalid' : fault.bound?.keyword === keyword));
   const constraints = [
-    ...(branch.enum ? [['enum', branch.enum.map(value => JSON.stringify(value)).join(', ')]] : branch.type ? [['type', [branch.type].flat().join(' or ')]] : []),
-    ...(branch.pattern ? [['pattern', branch.pattern]] : []),
-    ...(['minLength', 'maxLength', 'minItems', 'maxItems'] as const).flatMap(keyword => (branch[keyword] === undefined ? [] : [[keyword, String(branch[keyword])]])),
+    ...(values ? [['enum', values.map(value => JSON.stringify(value)).join(', ')]] : type ? [['type', type]] : []),
+    ...inputConstraints(branch),
   ].filter(([keyword]) => !stated(keyword!)).map(([keyword, value]) => `${keyword} ${value}`);
   const schemaText = constraints.length > 0 ? ` ${description ? 'Its schema' : 'schema'}: ${constraints.join(', ')}.` : '';
   if (description) return [`${pointer} means: ${description}${schemaText}`];
@@ -1656,9 +1666,11 @@ const PLACEHOLDER = /^<text(?:, at most \d+ characters)?>$/;
  * The JSON type of a served node: its first typed branch that is not `null`; `undefined` when no
  * branch states one.
  */
-function servedType(node: JsonSchemaShape | undefined): string | undefined {
-  const branch = schemaBranches(node).find(variant => variant.type !== undefined && variant.type !== 'null');
-  return branch ? [branch.type].flat().find(type => type !== 'null') : undefined;
+function servedType(node: z.ZodType | undefined): string | undefined {
+  for (const branch of inputBranches(node)) {
+    const type = inputType(branch);
+    if (type !== undefined && type !== 'null') return type;
+  }
 }
 
 /**
@@ -1667,27 +1679,28 @@ function servedType(node: JsonSchemaShape | undefined): string | undefined {
  * one entry of a list and a placeholder for free text; an enum with a choice has none (choosing a
  * member is the AI's decision). A nullable takes its non-null branch.
  */
-function exampleOf(node: JsonSchemaShape): unknown {
-  const branches = schemaBranches(unwrapNullable(node)).filter(variant => variant.type !== 'null');
-  const target = branches.find(variant => variant.enum?.length || variant.const !== undefined) ?? branches.find(variant => variant.type || variant.properties || variant.items) ?? node;
-  if (target.enum?.length) return target.enum.length === 1 ? target.enum[0] : undefined;
-  if (target.const !== undefined) return target.const;
+function exampleOf(node: z.ZodType): unknown {
+  const branches = [...inputBranches(node)].filter(branch => inputType(branch) !== 'null');
+  const target = branches.find(branch => branch instanceof z.ZodEnum || branch instanceof z.ZodLiteral)
+    ?? branches.find(branch => inputType(branch)) ?? node;
+  if (target instanceof z.ZodEnum) return target.options.length === 1 ? target.options[0] : undefined;
+  if (target instanceof z.ZodLiteral) return target.values.size === 1 ? target.values.values().next().value : undefined;
   const object = objectBranch(target);
   if (object) {
-    const keys = object.required ?? Object.keys(object.properties!);
-    const members = keys.map(key => [key, exampleOf(object.properties![key] ?? {})] as const);
+    const members = requiredFields(object).map(key => [key, exampleOf(object.shape[key]!)] as const);
     return members.some(([, member]) => member === undefined) ? undefined : Object.fromEntries(members);
   }
   const list = listBranch(target);
   if (list) {
-    const entry = exampleOf(list.items!);
+    const entry = exampleOf(list.element);
     return entry === undefined ? undefined : [entry];
   }
   const type = servedType(target);
   if (type === 'array') return [];
-  if (type === 'number' || type === 'integer') return Math.min(Math.max(1, target.minimum ?? 1), target.maximum ?? Infinity);
+  if (target instanceof z.ZodNumber) return Math.min(Math.max(1, target.minValue ?? 1), target.maxValue ?? Infinity);
   if (type === 'boolean') return false;
-  return `<text${target.maxLength === undefined ? '' : `, at most ${target.maxLength} characters`}>`;
+  const limit = target instanceof z.ZodString ? target.maxLength : null;
+  return `<text${limit === null ? '' : `, at most ${limit} characters`}>`;
 }
 
 /** Whether an example holds a free-text placeholder anywhere: a value no fact or schema gives. */
@@ -1707,7 +1720,7 @@ function withProvenExample(error: ToolError, input: unknown, schema: z.ZodType):
   const key = error.code === 'unknown_key' || error.code === 'never';
   const segments = key ? schemaPath(error.path).slice(0, -1) : schemaPath(error.path);
   const path = segments.join('.');
-  const node = jsonSchemaNodeAt(schema, segments);
+  const node = schemaAt(schema, segments);
   if (!node) return error;
   const free = error.values?.filter(value => !error.taken?.includes(value));
   const value = error.code === 'enum' ? (free?.length === 1 ? free[0] : undefined) : exampleOf(node);
@@ -1754,7 +1767,9 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   // has its own step.
   if (fault.example) {
     const at = schemaPath(fault.example.path);
-    const listed = schemaBranches(jsonSchemaNodeAt(served, at)).some(branch => branch.enum?.includes(fault.example!.value as never) || (branch.const !== undefined && branch.const === fault.example!.value))
+    const listed = [...inputBranches(schemaAt(served, at))].some(branch =>
+      enumValues(branch)?.includes(fault.example!.value)
+      || (branch instanceof z.ZodLiteral && branch.values.has(fault.example!.value as never)))
       || fault.values?.includes(String(fault.example!.value)) || checks.some(check => check.path === fault.example!.path && check.accepts?.includes(String(fault.example!.value)));
     return exampleLine(at, fault.example.value, !SCHEMA_ISSUE_CODES.has(fault.code) || listed);
   }
@@ -1772,7 +1787,7 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
   if (own !== undefined) return exampleLine(segments, own, true);
   // An accepted ID can illustrate a list of strings. An object entry needs its own shape.
   const entry = checks.find(check => check.path === `${path}.0`)?.accepts?.[0];
-  if (entry !== undefined && servedType(listBranch(jsonSchemaNodeAt(served, segments))?.items) === 'string') return exampleLine(segments, [entry], true);
+  if (entry !== undefined && servedType(listBranch(schemaAt(served, segments))?.element) === 'string') return exampleLine(segments, [entry], true);
   const rule = ROWS[code]?.example;
   return rule ? exampleLine([...segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1), ...schemaPath(rule.field)], rule.value, true) : undefined;
 }
@@ -1783,10 +1798,13 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
  */
 function faultExamples(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined): Array<{ fault: LevelFault; example?: FaultExample }> {
   const served = schema?.();
-  const root = jsonSchemaNodeAt(served, []) ?? {};
   const checks = checksOf(rejection);
   return levelFaults(rejection)
-    .filter(fault => !isFactFault(fault, checks) || isRequiredFact(fault.path, root, schema))
+    .filter(fault => {
+      if (!isFactFault(fault, checks)) return true;
+      const exit = leaveOut(fault.path, served);
+      return exit === undefined || 'required' in exit;
+    })
     .map(fault => ({ fault, example: faultExample(fault, served, checks) }));
 }
 
@@ -1806,7 +1824,7 @@ export function renderFeedbackExample(rejection: ToolRejection, schema: (() => z
  * The type of a served node in words, for a step that sends the field in that type; `undefined`
  * when the schema names none.
  */
-function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[]): string | undefined {
+function typeWords(node: z.ZodType | undefined, types?: readonly string[]): string | undefined {
   const words: Record<string, string> = { array: 'an array', object: 'an object', string: 'a string', number: 'a number', integer: 'a number', boolean: 'a boolean' };
   const type = types?.find(name => name in words) ?? servedType(node);
   return type === undefined ? undefined : words[type];
@@ -1818,9 +1836,9 @@ function typeWords(node: JsonSchemaShape | undefined, types?: readonly string[])
  * content moves to the enclosing field that defines it, else a sent string to the prose field;
  * any other value names the fields its object takes (the fault's `types`).
  */
-function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSchemaShape, stated: string, example: FaultExample | undefined, checks: readonly CheckFact[]): string | { text: string; moveTo: string[] } | undefined {
+function stepOf(fault: LevelFault, served: z.ZodType | undefined, stated: string, example: FaultExample | undefined, checks: readonly CheckFact[]): string | { text: string; moveTo: readonly string[] } | undefined {
   const segments = schemaPath(fault.path);
-  const node = jsonSchemaNodeAt(served, segments);
+  const node = schemaAt(served, segments);
   const pointer = jsonPointer(segments);
   const row = ROWS[fault.code];
   const step = variantPart(fault.code as IssueCode, fault.variant, 'step') ?? row?.step;
@@ -1831,7 +1849,8 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   const evidence = fault.code === REJECTION_CODES.evidenceIdUnknown ? EVIDENCE_ID_TEXT.step(pointer, fault.values?.[0] !== undefined) : undefined;
   if (close || evidence) return [close, evidence].filter(Boolean).join(' ');
   if (example?.link) return example.pointer ? `Set ${example.pointer} as in the example.` : 'Send the call as in the example.';
-  const prose = (['business', 'technical'] as const).map(sectionField).filter(field => Object.hasOwn(propertiesOf(root), field)).map(field => jsonPointer([field]));
+  const metadata = served && toolRepairMetadata.get(served);
+  const prose = (metadata?.acceptsMisplacedProse && metadata.prose) || [];
   // A question the check offers no id to resend: its content moves to the prose fields.
   if (row?.proseStep && prose.length > 0) {
     const entry = segments.slice(0, segments.map(segment => typeof segment === 'number').lastIndexOf(true) + 1);
@@ -1841,7 +1860,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   // `/column_flow/0 takes only "out_col", "upstream_columns".` When feedback 2 already states the
   // parent's shape, the step points at it instead of listing the fields again.
   const takesOnly = (at: readonly PropertyKey[]) => {
-    const fields = Object.keys(propertiesOf(jsonSchemaNodeAt(served, at)));
+    const fields = Object.keys(propertiesOf(schemaAt(served, at)));
     const parent = jsonPointer(at) || 'The call';
     if (fields.length === 0) return `${parent} takes no field.`;
     if (stated.includes(`${parent} is shaped `)) return `${parent} takes only the fields its shape above names.`;
@@ -1851,8 +1870,9 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
   // fields the call requires.
   if (fault.path === '') {
     if (fault.code === 'unknown_key') return takesOnly([]);
-    if ((root.required?.length ?? 0) > 0) return `Send ${root.required!.map(field => jsonPointer([field])).join(', ')}.`;
-    const type = typeWords(root, fault.types);
+    const required = requiredFields(served);
+    if (required.length > 0) return `Send ${required.map(field => jsonPointer([field])).join(', ')}.`;
+    const type = typeWords(served, fault.types);
     return type ? `Send the call as ${type}.` : undefined;
   }
   const as = (verb: string, tail = '') => {
@@ -1863,7 +1883,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, root: JsonSche
     case 'unknown_key': {
       const key = node ? undefined : String(segments.at(-1));
       const home = key === undefined ? undefined : ancestorHome(served, segments.slice(0, -1), key);
-      const move = (to: string[]) => ({ text: `Move the content of ${pointer} to ${to.join(' or ')}.`, moveTo: to });
+      const move = (to: readonly string[]) => ({ text: `Move the content of ${pointer} to ${to.join(' or ')}.`, moveTo: to });
       if (home) return move([jsonPointer(home)]);
       if (fault.types?.[0] === 'string' && prose.length > 0) return move(prose);
       return takesOnly(key === undefined ? segments : segments.slice(0, -1));
@@ -1904,9 +1924,6 @@ function wayOut(context: FeedbackContext): string[] {
   return [`Alternative: end the step with ${context.terminal.ending ?? context.terminal.tool}.`];
 }
 
-/** The call-out under which a left-out item is recorded in the answer text. */
-const NOT_IN_MODEL_CALL_OUT = '"Not in the loaded model:"';
-
 /**
  * The item a fact fault leaves out: the faulted id itself (`/sections/4/node_ids/1`, or
  * `/sections/4/node_ids/*` where the entry's only id list is checked), else its last list entry,
@@ -1914,32 +1931,25 @@ const NOT_IN_MODEL_CALL_OUT = '"Not in the loaded model:"';
  * `required` what the call cannot omit (a required field, or an entry of a list with a minimum
  * length); `undefined` for a fault of the call itself.
  */
-function leaveOut(path: string, root: JsonSchemaShape, schema: (() => z.ZodType | undefined) | undefined): { item: string } | { empty: string } | { required: string } | undefined {
+function leaveOut(path: string, schema: z.ZodType | undefined): { item: string } | { empty: string } | { required: string } | undefined {
   const segments = schemaPath(path);
   if (segments.length === 0) return undefined;
   const entry = segments.map(segment => typeof segment === 'number').lastIndexOf(true);
   if (entry >= 0) {
     const entryPath = segments.slice(0, entry + 1);
-    const served = schema?.();
     // An entry whose only list of ids is faulted loses those ids, not itself.
-    const lists = Object.entries(propertiesOf(entry === segments.length - 1 ? jsonSchemaNodeAt(served, entryPath) : undefined))
-      .filter(([, node]) => servedType(listBranch(node)?.items) === 'string');
+    const lists = Object.entries(propertiesOf(entry === segments.length - 1 ? schemaAt(schema, entryPath) : undefined))
+      .filter(([, node]) => servedType(listBranch(node)?.element) === 'string');
     const ids = lists.length === 1 ? [...entryPath, lists[0]![0]] : undefined;
     const target = ids ?? entryPath;
-    const owner = jsonSchemaNodeAt(served, ids ?? entryPath.slice(0, -1));
+    const owner = schemaAt(schema, ids ?? entryPath.slice(0, -1));
     // A list with a minimum length keeps its entries: one left out could empty it.
-    if ((listBranch(owner)?.minItems ?? 0) > 0) return { required: jsonPointer(target) };
+    if ((minimumItems(owner) ?? 0) > 0) return { required: jsonPointer(target) };
     return { item: ids ? `${jsonPointer(ids)}/*` : jsonPointer(entryPath) };
   }
   const field = jsonPointer(segments.slice(0, 1));
-  if (!(objectBranch(root)?.required ?? []).includes(String(segments[0]))) return { item: field };
-  return schema && acceptsEmptyList(schema, String(segments[0])) ? { empty: field } : { required: field };
-}
-
-/** Whether a fact fault is at a field the call cannot omit, so it has no exit. */
-function isRequiredFact(path: string, root: JsonSchemaShape, schema: (() => z.ZodType | undefined) | undefined): boolean {
-  const found = leaveOut(path, root, schema);
-  return found === undefined || 'required' in found;
+  if (!requiredFields(schema).includes(String(segments[0]))) return { item: field };
+  return minimumItems(schemaAt(schema, segments.slice(0, 1))) === 0 ? { empty: field } : { required: field };
 }
 
 /**
@@ -1958,20 +1968,20 @@ export function renderFeedbackExit(
   context: FeedbackContext,
 ): string[] {
   if (facts.length === 0) return [];
-  const root = jsonSchemaNodeAt(schema?.(), []) ?? {};
-  const home = (at: JsonSchemaShape | undefined) => { const homes = answerHomes(at); return homes.length > 0 ? homes.join(' or ') : undefined; };
+  const root = schema?.();
+  const home = (at: z.ZodType | undefined) => at && toolRepairMetadata.get(at)?.prose?.join(' or ');
   if (!context.endsStep) {
     const target = context.terminal?.tool;
-    const where = home(jsonSchemaNodeAt(context.terminal?.schema(), []));
+    const where = home(context.terminal?.schema());
     // A terminal tool with no prose field has no place to record it: the clause is not served.
-    const record = where ? `, recording it in ${where} under the call-out ${NOT_IN_MODEL_CALL_OUT}` : target ? '' : `, recording it in the answer under the call-out ${NOT_IN_MODEL_CALL_OUT}`;
+    const record = where ? `, recording it in ${where} under the call-out ${MISSING_MODEL_FACT_HEADING}` : target ? '' : `, recording it in the answer under the call-out ${MISSING_MODEL_FACT_HEADING}`;
     return [`If the loaded model lacks it, leave this call out and ${target ? `end the step with ${target}` : 'answer without a tool call'}${record}.`];
   }
   const items = new Set<string>();
   const emptied = new Set<string>();
   const required = new Set<string>();
   for (const fault of facts) {
-    const found = leaveOut(fault.path, root, schema);
+    const found = leaveOut(fault.path, root);
     if (found && 'item' in found) items.add(found.item);
     else if (found && 'empty' in found) emptied.add(found.empty);
     else if (found) required.add(found.required);
@@ -1985,7 +1995,7 @@ export function renderFeedbackExit(
   const many = items.size + emptied.size > 1;
   const action = [...(leaving.length > 0 ? [`leave out ${leaving.join(', ')}`] : []), ...[...emptied].map(field => `send ${field} as []`)].join(', ');
   return [
-    ...(items.size + emptied.size > 0 ? [`If the loaded model lacks ${many ? 'them' : 'it'}, ${action}${where ? ` and record ${many ? 'them' : 'it'} in ${where} under the call-out ${NOT_IN_MODEL_CALL_OUT}` : ''}.`] : []),
+    ...(items.size + emptied.size > 0 ? [`If the loaded model lacks ${many ? 'them' : 'it'}, ${action}${where ? ` and record ${many ? 'them' : 'it'} in ${where} under the call-out ${MISSING_MODEL_FACT_HEADING}` : ''}.`] : []),
     ...(required.size > 0 ? [`${[...required].join(', ')} cannot be left out: the call requires ${required.size > 1 ? 'them' : 'it'}.`] : []),
     ...(items.size + emptied.size === 0 && !context.terminal ? wayOut(context) : []),
   ];
@@ -2009,13 +2019,12 @@ export function renderFeedbackSteps(
   stated: string,
 ): RejectionLine[] {
   const served = schema?.();
-  const root = jsonSchemaNodeAt(served, []) ?? {};
   if (levelFaults(rejection).length === 0) return wayOut(context).map(text => ({ kind: 'exit', text }));
   // Two steps at one field are one step offering both.
   const checks = checksOf(rejection);
   const byField = new Map<string, Map<string, StepRepair[]>>();
   for (const { fault, example } of faultExamples(rejection, schema)) {
-    const found = stepOf(fault, served, root, stated, example, checks);
+    const found = stepOf(fault, served, stated, example, checks);
     const step = typeof found === 'string' ? found : found?.text;
     if (step === undefined || stated.includes(step)) continue;
     const field = jsonPointer(schemaPath(fault.path));
@@ -2295,7 +2304,7 @@ function wildcardIndexes(pointer: string): string {
 
 /** Whether the served schema's field `field` is a list. */
 function isServedList(schema: () => z.ZodType | undefined, field: string): boolean {
-  return listBranch(jsonSchemaNodeAt(schema(), [field])) !== undefined;
+  return listBranch(schemaAt(schema(), [field])) !== undefined;
 }
 
 /**
@@ -2305,28 +2314,28 @@ function isServedList(schema: () => z.ZodType | undefined, field: string): boole
  *
  * @param depth - Object levels whose properties are spelled out; deeper objects stay `{…}`.
  */
-function shapeOf(node: JsonSchemaShape, depth = Infinity): string {
+function shapeOf(node: z.ZodType, depth = Infinity): string {
   const object = objectBranch(node);
   if (object) {
-    return depth < 1 ? '{…}' : `{${Object.entries(object.properties!).map(([key, field]) => `${JSON.stringify(key)}: ${shapeOf(field, depth - 1)}`).join(', ')}}`;
+    return depth < 1 ? '{…}' : `{${Object.entries(object.shape).map(([key, field]) => `${JSON.stringify(key)}: ${shapeOf(field, depth - 1)}`).join(', ')}}`;
   }
   const list = listBranch(node);
-  return list ? `[${shapeOf(list.items!, depth)}]` : '…';
+  return list ? `[${shapeOf(list.element, depth)}]` : '…';
 }
 
 /** The pointer segments of `key` in the nearest object strictly enclosing `at` that defines it. */
 function ancestorHome(served: z.ZodType | undefined, at: readonly PropertyKey[], key: string): PropertyKey[] | undefined {
   for (let end = at.length - 1; end >= 0; end--) {
     const ancestor = at.slice(0, end);
-    if (Object.hasOwn(propertiesOf(jsonSchemaNodeAt(served, ancestor)), key)) return [...ancestor, key];
+    if (Object.hasOwn(propertiesOf(schemaAt(served, ancestor)), key)) return [...ancestor, key];
   }
   return undefined;
 }
 
 /** Whether any object of the node, at any depth, defines `key`. */
-function definesKey(node: JsonSchemaShape, key: string): boolean {
+function definesKey(node: z.ZodType, key: string): boolean {
   const fields = propertiesOf(node);
-  const items = listBranch(node)?.items;
+  const items = listBranch(node)?.element;
   return Object.hasOwn(fields, key) || Object.values(fields).some(field => definesKey(field, key)) || (items !== undefined && definesKey(items, key));
 }
 
@@ -2386,14 +2395,13 @@ function baseIssueMessage(issue: z.core.$ZodIssue): string {
  */
 export const jsonPointer = (path: readonly PropertyKey[]): string => path.map(key => `/${String(key).replace(/~/g, '~0').replace(/\//g, '~1')}`).join('');
 
+/** JSON Pointer pattern with array indexes wildcarded. */
+export const patternPointer = (path: readonly PropertyKey[]): string =>
+  jsonPointer(path.map(key => /^\d+$/.test(String(key)) ? '*' : key));
+
 /** Whether the served schema has the dotted `path`. */
 export function isServedField(schema: () => z.ZodType | undefined, path: string): boolean {
-  return jsonSchemaNodeAt(schema(), path.split('.')) !== undefined;
-}
-
-/** The top-level fields the served schema requires, in schema order. */
-function requiredFields(schema: z.ZodType | undefined): string[] {
-  return jsonSchemaNodeAt(schema, [])?.required ?? [];
+  return schemaAt(schema(), path.split('.')) !== undefined;
 }
 
 /** The top-level fields the served schema requires that `input` does not send; null is not sent. */
@@ -2406,11 +2414,11 @@ export function unsentRequiredFields(schema: () => z.ZodType | undefined, input:
  * The empty form of a top-level field's node: `null` where it accepts null, else `""` for a string
  * that is no enum, `[]` for a list; `undefined` for any other node.
  */
-function emptyForm(node: JsonSchemaShape | undefined): unknown {
+function emptyForm(node: z.ZodType | undefined): unknown {
   if (!node) return undefined;
   if (acceptsNull(node)) return null;
-  if (schemaBranches(node).some(variant => variant.enum || variant.const !== undefined)) return undefined;
-  if (declaredTypes(node).has('string')) return '';
+  if ([...inputBranches(node)].some(variant => variant instanceof z.ZodEnum || variant instanceof z.ZodLiteral)) return undefined;
+  if (servedType(node) === 'string') return '';
   return listBranch(node) ? [] : undefined;
 }
 
@@ -2425,18 +2433,12 @@ export function owedFields(schema: () => z.ZodType | undefined): string[] {
   if (!served) return [];
   const probe: Record<string, unknown> = {};
   for (const field of requiredFields(served)) {
-    const empty = emptyForm(jsonSchemaNodeAt(served, [field]));
+    const empty = emptyForm(schemaAt(served, [field]));
     if (empty !== undefined) probe[field] = empty;
   }
   const result = served.safeParse(probe);
   const rejected = new Set(result.success ? [] : result.error.issues.map(issue => String(issue.path[0])));
   return Object.keys(probe).filter(field => rejected.has(field));
-}
-
-/** Whether top-level `field` is a list without parse-schema `minItems`: `[]` is valid. */
-function acceptsEmptyList(schema: () => z.ZodType | undefined, field: string): boolean {
-  const list = listBranch(jsonSchemaNodeAt(schema(), [field]));
-  return list !== undefined && !list.minItems;
 }
 
 /**
@@ -2455,12 +2457,12 @@ function objectKeyHint(error: z.ZodError, input: unknown, schema: z.ZodType | un
   if (issues.length === 0) return undefined;
   const objects = new Map<string, { homes: Map<string, Set<string>>; carried: string[] }>();
   for (const issue of issues) {
-    const properties = propertiesOf(jsonSchemaNodeAt(schema, issue.path));
+    const properties = propertiesOf(schemaAt(schema, issue.path));
     if (Object.keys(properties).length === 0) return undefined;
     const at = jsonPointer(issue.path);
     const object = objects.get(at) ?? { homes: new Map<string, Set<string>>(), carried: [] };
     for (const key of issue.keys) {
-      const lists = Object.keys(properties).filter(list => Object.hasOwn(propertiesOf(listBranch(properties[list]!)?.items), key));
+      const lists = Object.keys(properties).filter(list => Object.hasOwn(propertiesOf(listBranch(properties[list]!)?.element), key));
       const sent = lists.map(list => resolveAtPath(input, [...issue.path, list]));
       const carrier = sent.findIndex(entries => Array.isArray(entries) && entries.length > 0
         && entries.every(entry => isObject(entry) && Object.hasOwn(entry, key)));
@@ -2625,9 +2627,21 @@ function routeCode(errors: readonly FatalRoute[]): string {
  */
 export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
   const located = errors.flatMap(e => (e.path ? [e.path] : []));
+  const faults = errors.flatMap(e => (e.path ? [{
+    path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}),
+    ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}),
+    ...(e.variant ? { variant: e.variant } : {}), ...(e.relatedPaths ? { relatedPaths: e.relatedPaths } : {}),
+    stated: true as const,
+  }] : []));
+  const reasons = errors.map(e => ({
+    text: e.reason,
+    faults: e.path ? [e.path, ...(e.relatedPaths ?? [])].map(path => ({ path: schemaPath(path), code: routeRow(e.kind) })) : [],
+    ...(e.relatedPaths ? { conflict: faults.find(fault => fault.path === e.path && fault.code === routeRow(e.kind)) } : {}),
+  }));
   return grouped({
     code: routeCode(errors),
-    reason: errors.map(e => (e.path ? `${faultPointers(e.path, e.relatedPaths).join(', ')}: ${e.reason}` : e.reason)).join('\n'),
+    reason: reasons.map(reasonText).join('\n'),
+    [HISTORY_REASONS]: reasons.filter(line => line.faults.length > 0),
     hint: routeDirectives(errors),
     detail: errors.map(e => ({
       id: e.id,
@@ -2636,7 +2650,7 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
     })),
     checks: errors.flatMap(e => (e.columns ? [{ path: e.path ?? '', object: e.id, columns: e.columns }] : [])),
     issuePaths: [...located, ...errors.flatMap(e => e.relatedPaths ?? [])],
-    errors: errors.flatMap(e => (e.path ? [{ path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}), ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}), ...(e.variant ? { variant: e.variant } : {}), ...(e.relatedPaths ? { relatedPaths: e.relatedPaths } : {}), stated: true as const }] : [])),
+    errors: faults,
   });
 }
 
@@ -2778,7 +2792,7 @@ function takenValues(path: readonly PropertyKey[], values: readonly unknown[], i
  */
 function expectedType(issue: Extract<z.core.$ZodIssue, { code: 'invalid_type' }>, schema: z.ZodType | undefined): string {
   const json = ['array', 'object', 'string', 'number', 'integer', 'boolean', 'null'];
-  const type = json.includes(issue.expected) ? issue.expected : servedType(jsonSchemaNodeAt(schema, issue.path));
+  const type = json.includes(issue.expected) ? issue.expected : servedType(schemaAt(schema, issue.path));
   return type ? `, expected ${type}` : '';
 }
 

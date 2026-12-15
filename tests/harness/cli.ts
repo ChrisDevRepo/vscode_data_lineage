@@ -15,7 +15,7 @@ import { loadLmCatalog } from '../../src/host-vscode/vscodeLmTransport';
 import { vscodeLmLane } from '../../src/host-vscode/vscodeLmLane';
 import type { ProviderModelPortOptions, ProviderModelPort } from '../../src/ai/model/providerModelPort';
 import type { AiSession } from '../../src/ai/session/session';
-import { followupButtons, runTraceRequest } from '../../src/bridge/followupButtons';
+import { discoveryFollowupRequest, followupButtons } from '../../src/bridge/followupButtons';
 import type { FilterChangedState } from '../../src/bridge/handlers/settings';
 import { UiToHostMsgSchema } from '../../src/engine/shared/bridgeContract';
 import { readStoredRun, type StoredAiRun } from '../../src/ai/session/runStore';
@@ -58,8 +58,7 @@ schema); --stored-run FILE is the run a bookmark of that screen holds (JSON, che
 stoppedAfterTurn, stopReason unanswered_card); --cards open continues with it.
 --followup click:LABEL is the user's click on the chat panel's follow-up button LABEL: the session must
 offer that button after the previous turn (else the run fails as a harness error naming the label), and
-the request is resolved as the panel resolves it. Only "Start deeper hop-by-hop analysis" is
-supported; the other buttons take panel paths this runner does not run.
+the request follows the panel path for "Start deeper hop-by-hop analysis" and "Show graph preview".
 This runner does not test interactive VS Code consent.`;
 
 /** Parses bounded runner options; rejects unknown flags before any service call. */
@@ -116,7 +115,7 @@ export function followupRequest(step: string, session: AiSession): Pick<HarnessT
   const button = followupButtons(session).find(candidate => candidate.label === label);
   if (!button) throw new Error(`Harness error: follow-up click "${label}" is not offered by the session.`);
   if (!button.offerId) throw new Error(`Harness error: follow-up click "${label}" is not supported by this runner.`);
-  const offer = runTraceRequest(session, button.offerId);
+  const offer = discoveryFollowupRequest(session, button.offerId);
   if (!offer) throw new Error(`Harness error: follow-up click "${label}" is not offered by the session.`);
   return offer.request;
 }

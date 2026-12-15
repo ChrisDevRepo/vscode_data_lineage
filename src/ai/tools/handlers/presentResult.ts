@@ -543,10 +543,6 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   // it.
   let graphEdited = false;
 
-  /** The JSON Pointers of the entries of a node id list the model does not hold. */
-  const unknownEntries = (field: string, ids: readonly string[]): string => ids
-    .flatMap((id, index) => (resolveModelNodeId(id, modelNodeMap, model.identifierCaseSensitive) ? [] : [`/${field}/${index}`])).join(', ');
-
   const normalized = normalizePresentResultNodeIds(presentInput, modelNodeMap, model.identifierCaseSensitive);
   presentInput = normalized.input;
   logNormalizations(s.logger, 'present_result', normalized.normalizations);
@@ -556,12 +552,15 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     const unknownAt = ids.flatMap((id, at) => (resolveModelNodeId(id, modelNodeMap, model.identifierCaseSensitive) ? [] : [at]));
     const index = unknownAt[0]!;
     const capped = routes ? cappedAcceptedIds(routes, ids[index]) : undefined;
+    const paths = unknownAt.map(at => `${field}.${at}`);
+    const pointers = unknownAt.map(at => jsonPointer([field, at]));
     return {
       field,
-      messages: [`${unknownEntries(field, ids)}: ${UNKNOWN_ID_TEXT.reason}`],
+      messages: [`${pointers.join(', ')}: ${UNKNOWN_ID_TEXT.reason}`],
+      historyReason: { text: UNKNOWN_ID_TEXT.reason, paths, code: REJECTION_CODES.validation },
       ...(routes ? {} : { hint: UNKNOWN_ID_TEXT.hint }),
       repairFields: [field],
-      paths: unknownAt.map(at => `${field}.${at}`),
+      paths,
       ...(capped ? { checks: [{ path: `${field}.${index}`, accepts: capped.ids, ...(capped.omitted > 0 ? { omitted: capped.omitted } : {}) }] } : {}),
     };
   };
@@ -613,6 +612,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       typed: false,
     },
     issuePaths: [...violation.paths],
+    historyReasons: violation.historyReason ? [violation.historyReason] : undefined,
     ...(violation.checks ? { checks: [...violation.checks] } : {}),
   }));
   /** A fault found after the graph edits joins the call's id faults in one rejection. */

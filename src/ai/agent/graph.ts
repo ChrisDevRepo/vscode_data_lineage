@@ -35,7 +35,7 @@ import {
   deriveStagePromptContext,
   type StagePromptContext,
 } from '../prompting/hostPrompts';
-import { PREVIEW_REQUEST_MARKER, STALE_GATE_TRIGGER_REPLY, buildGateReplySystemPrompt, buildGateReplyUserPrompt, parseGateTrigger } from '../prompting/prompts';
+import { STALE_GATE_TRIGGER_REPLY, buildGateReplySystemPrompt, buildGateReplyUserPrompt, parseGateTrigger } from '../prompting/prompts';
 import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSummaryRenderer';
 import { buildChatAnswer } from '../support/chatAnswer';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
@@ -599,19 +599,16 @@ export function buildAgentGraph(
       ? []
       : [modelUserMessage(state.prompt)];
 
-    const runTrace = state.executionTrigger === 'run_trace';
-    const preview = !runTrace && state.prompt.startsWith(PREVIEW_REQUEST_MARKER);
-    const slash = runTrace ? null : detectSlashRoute(state.prompt);
     const held = sess.phase.kind === 'awaiting_gate' && sess.pendingExploration
       ? { gate: sess.phase.gate, revision: sess.pendingExploration.revision }
       : null;
-    if (held && (runTrace || preview)) sess.cancelPendingExploration();
-    if (runTrace) {
-      return { ctx, messages, entry: 'discovery', targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
+    const executionTrigger = state.executionTrigger;
+    if (executionTrigger === 'run_trace' || executionTrigger === 'show_graph_preview') {
+      if (held) sess.cancelPendingExploration();
+      const entry = executionTrigger === 'show_graph_preview' ? 'visual_render' : 'discovery';
+      return { ctx, messages, entry, targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
     }
-    if (preview) {
-      return { ctx, messages, entry: 'visual_render', targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
-    }
+    const slash = detectSlashRoute(state.prompt);
     if (slash) {
       const origins = resolveTraceOrigins(slash.targetColumns ? slash.columnOrigins : slash.origins, sess.model);
       const resolvedOrigin = origins.size === 1 ? origins.values().next().value ?? null : null;
@@ -713,7 +710,7 @@ export function buildAgentGraph(
         phase: 'detect_entry',
         contract: { id: 'entry_detection', schema: EntryDetectionSchema },
         messages: [modelUserMessage(state.prompt)],
-        system: buildEntryDetectorSystemPrompt(ctx),
+        system: buildEntryDetectorSystemPrompt({ ...ctx, definitions: sess.outputDefinitions }),
         signal: deps.signal,
       }));
     } catch (error) {
@@ -1135,7 +1132,9 @@ export function buildAgentGraph(
     const hop = engine.currentHop;
     // The hop's corrected faults, value-free, are the next hops' memory under its own hop (the
     // accepted call already dispatched the next one); its transcript is wiped below.
-    for (const line of nextAttempt.rejections.flatMap(rejection => rejection.faultLines ?? [])) sess.memory.recordRejection(undefined, line, progress.current);
+    for (const { reason, faults } of nextAttempt.rejections.flatMap(rejection => rejection.faultLines ?? [])) {
+      sess.memory.recordRejection(undefined, reason, progress.current, faults);
+    }
     sess.setHopCount(hop);
     deps.logger?.debug(`[Hop ${hop}] sliding memory wipe — trigger=submit_ok messagesBefore=${state.messages.length}`);
     if (committedFinding.value && committedFinding.value.summary.trim()) {

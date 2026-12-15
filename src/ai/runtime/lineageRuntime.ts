@@ -12,7 +12,7 @@ import type { AiSession } from '../session/session';
 import type { IToolRegistry } from '../tools/registry';
 import type { TurnEventSink, TurnResultStatus } from './turnEventSink';
 import type { SaveCommittedHop } from './turnCheckpoint';
-import type { GateDecision } from '../agent/state';
+import type { DiscoveryFollowupTrigger, GateDecision } from '../agent/state';
 import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
@@ -23,7 +23,7 @@ interface LineageRuntimeRequest {
   /** Prompt sent to the model for this turn. */
   readonly prompt: string;
   /** Explicit post-discovery action supplied by the host. */
-  readonly executionTrigger?: 'run_trace';
+  readonly executionTrigger?: DiscoveryFollowupTrigger;
 }
 
 /** Request-scoped dependencies required to execute one lineage turn. */

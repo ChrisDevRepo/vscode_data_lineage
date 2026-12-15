@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
 import { bothSidesClosed } from '../../engine/shared/explorationDepthContract';
 import { heldHopFindingSchemaForMode } from '../tools/toolSchemas';
+import { FaultLocationSchema } from '../support/toolErrorEnvelope';
 
 /** Stable failure of the navigation-snapshot shape check; engine invariants use error status. */
 export class InvalidEngineCheckpointError extends Error {
@@ -101,6 +102,7 @@ const MemorySnapshotSchema = z.object({
     nodeId: NonEmptyString.optional(),
     reason: NonEmptyString,
     atHop: NonNegativeInt,
+    faults: z.array(FaultLocationSchema).optional(),
   }).strict()).max(8),
 }).strict();
 

@@ -280,7 +280,7 @@ function buildSynthesisPrompt(
     `- ${definitions.calculation_grounding}`,
     `- ${definitions.synthesis_markdown}`,
     ...(capturedSql
-      ? ['- Each captured SQL fence in `detail_slots[]` shows an id after `sql` on its opening line. To reuse that SQL unchanged, write only the opening line with its id and close the fence with no body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always allowed.']
+      ? [`- ${definitions.synthesis_captured_sql_reuse}`]
       : []),
     `- ${definitions.synthesis_outside_scope_notes}`,
     '',
@@ -379,40 +379,13 @@ export function buildGateReplyUserPrompt(scopeMd: string, reply: string): string
  */
 export const SHOW_FULL_DESCRIPTION_TRIGGER = 'Show the full description';
 
-/** Post-discovery action that asks the semantic router for a bounded graph preview. */
-export const SHOW_GRAPH_PREVIEW_TRIGGER = 'Show graph preview';
-
-/**
- * Stable host-owned marker: a prompt that starts with it skips entry detection and runs the
- * visual-render entry.
- */
-export const PREVIEW_REQUEST_MARKER = 'The user clicked the post-discovery "Show graph preview" link.';
-
-/**
- * The captured discovery context the pill expansion reads.
- *
- * @remarks
- * Structural on purpose — any object carrying the captured fields satisfies it, which is what
- * lets `AiSession` be passed directly without this module importing it.
- */
-interface DiscoveryPillContext {
-  /** First node walked during the captured discovery turn; `null` when no walk was captured. */
-  readonly lastDiscoveryOrigin: string | null;
-  /** The user's verbatim discovery question; `null` when none captured. */
-  readonly lastDiscoveryQuestion: string | null;
-}
-
-/**
- * Expands the preview badge into an explicit visual request grounded in the captured BFS question.
- */
-export function expandShowGraphPreviewPrompt(prompt: string, ctx: DiscoveryPillContext): string {
-  if (prompt !== SHOW_GRAPH_PREVIEW_TRIGGER) return prompt;
-  if (!ctx.lastDiscoveryOrigin || !ctx.lastDiscoveryQuestion) return prompt;
-  const question = escapeDelimitedJson(ctx.lastDiscoveryQuestion);
+/** Asks the visual-render entry for a graph grounded in the preceding discovery walk. */
+export function buildShowGraphPreviewPrompt(origin: string, question: string): string {
+  const quotedQuestion = escapeDelimitedJson(question);
   return [
-    PREVIEW_REQUEST_MARKER,
-    `Show a bounded lineage graph preview for ${escapePromptText(ctx.lastDiscoveryOrigin)}.`,
-    `Preserve the direction and depth requested in this original question: ${question}.`,
+    'The user clicked the post-discovery "Show graph preview" link.',
+    `Show a bounded lineage graph preview for ${escapePromptText(origin)}.`,
+    `Preserve the direction and depth requested in this original question: ${quotedQuestion}.`,
   ].join(' ');
 }
 
@@ -577,6 +550,7 @@ type CurrentTaskForPrompt = Pick<InvestigationTask, 'kind' | 'question' | 'trave
  * @param lead - Text served first in the block, before the questions it refers to (the self-prune
  *   decision of a hop that offers `lineage_prune_current`, 06).
  * @param procedure - Whether this hop permits `writes_to` on procedure outputs.
+ * @param definitions - Wording from the current turn's template set.
  * @returns The block; a task with a blank question renders no element, and the result is empty when
  *   no element would render.
  */
@@ -587,6 +561,7 @@ export function buildCurrentTaskBlock(
   narrowOutCol = false,
   lead = '',
   procedure = false,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): string {
   if (currentTasks.length === 0) return '';
   const lines = ['<current_task>', ...(lead ? lead.split('\n').map(line => `  ${line}`) : [])];
@@ -598,11 +573,11 @@ export function buildCurrentTaskBlock(
   }
   if (columnTraceColumns && columnTraceColumns.length > 0) {
     const incoming = procedure
-      ? 'For procedure writes, set `writes_to` to the in-scope destination. Never include that same node and column in `upstream_columns`, even as a filter or join key.'
-      : 'These are the incoming column tasks.';
+      ? definitions.column_trace_procedure_inputs
+      : definitions.column_trace_incoming_tasks;
     const instruction = narrowOutCol
-      ? incoming + ' Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated column analysis in the section fields.'
-      : 'Trace each incoming column through the SQL to every eligible output it feeds, including downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep out-of-scope sources and unrelated analysis in the section fields.';
+      ? `${incoming} ${definitions.column_trace_narrow_outputs}`
+      : definitions.column_trace_open_outputs;
     lines.push(
       `  <column_trace>`,
       `    Active columns: [${columnTraceColumns.map(escapePromptText).join(', ')}]`,
@@ -617,7 +592,7 @@ export function buildCurrentTaskBlock(
   if (columnTraceColumns?.length && columnLineageQuestions?.length) {
     lines.push(
       `  <lineage_questions>`,
-      `    Column-chain continuations opened on an earlier hop for this focus. Address them; a source on a neighbor with \`in_approved_scope: false\` ends the chain here: no \`upstream_columns\` entry, the fact in the section fields:`,
+      `    ${definitions.column_trace_continuation}`,
       ...columnLineageQuestions.map(q => `    - ${escapePromptText(q)}`),
       `  </lineage_questions>`,
     );

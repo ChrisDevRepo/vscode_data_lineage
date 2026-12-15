@@ -1,5 +1,6 @@
 /** Zod input schemas and runtime validation for the AI tools. */
 import { z } from 'zod';
+import { toolRepairMetadata } from './toolRepairMetadata';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
 import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
@@ -531,8 +532,11 @@ function finalizeSubmitFindingsSchema(
   classification?: ClassificationValue,
   heldFailed: readonly string[] | null = null,
 ): z.ZodType<FlatSubmitFindings> {
+  const prose = CLASSIFICATION_KEPT_ANGLES[classification ?? 'both']
+    .map(angle => jsonPointer([sectionField(angle)]));
   return schema
-    .check(superRefineAll((value, ctx) => refineSubmitFindingsShape(value, ctx, fresh, classification, heldFailed ?? []))) as z.ZodType<FlatSubmitFindings>;
+    .check(superRefineAll((value, ctx) => refineSubmitFindingsShape(value, ctx, fresh, classification, heldFailed ?? [])))
+    .register(toolRepairMetadata, { prose, acceptsMisplacedProse: true }) as z.ZodType<FlatSubmitFindings>;
 }
 
 /**
@@ -921,14 +925,15 @@ const HighlightSchemeSchema = z.enum(['source', 'transform', 'target', 'good', '
  */
 const NodeIdSchema = ModelNodeIdSchema
   .trim()
-  .min(1, 'Node ID must not be blank.');
+  .min(1, 'Node ID must not be blank.')
+  .register(toolRepairMetadata, { screenNodeId: true });
 
 /**
  * One below-node caption. Its keys share nothing with a `sections[]` item's
  * `{label, node_ids, text}`, so `.strict()` names the offending keys when the two are conflated.
  */
 const NoteSchema = z.object({
-  node_id: NodeIdSchema.describe('Node ID the caption sits below.'),
+  node_id: NodeIdSchema.describe('Node ID the caption sits below.').register(toolRepairMetadata, { screenNodeId: true }),
   caption: z.string().trim().min(1, 'Note is missing its caption').describe('One-sentence caption grounded in the evidence.'),
 }).strict();
 
@@ -997,6 +1002,8 @@ const PresentResultSectionItemSchema = z.object({
   text: SectionBodySchema.trim().describe('Section body; an empty string keeps held unless it failed.'),
 }).strict();
 
+const SECTION_PROSE = { prose: ['/sections/*/text'] } as const;
+
 const PRESENT_RESULT_SECTIONS_DESCRIPTION =
   'At least one section, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one; unnamed sections are kept; after a failed label or text, an unindexed list replaces the held ones. Drop one in `remove_sections`.';
 
@@ -1026,7 +1033,7 @@ export const PresentResultModelSchema = z.object({
   sections: z.array(PresentResultSectionItemSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))).describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
   remove_sections: z.array(SectionLabelSchema).describe('Labels of the sections to drop; [] keeps held, else none.'),
   notes: notesList(NoteSchema).describe('Below-node captions, one per node.'),
-}).strict();
+}).strict().register(toolRepairMetadata, SECTION_PROSE);
 
 /**
  * The engine's form of a call ({@link PresentResultInput}, also a held draft's), derived from the
@@ -1045,10 +1052,10 @@ export const PresentResultDraftSchema = PresentResultModelSchema.extend({
   sections: z.array(PresentResultSectionItemSchema.omit({ index: true }).extend({ node_ids: z.array(NodeIdSchema) }).strict())
     .check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))),
   notes: PresentResultModelSchema.shape.notes.optional(),
-}).strict();
+}).strict().register(toolRepairMetadata, SECTION_PROSE);
 
 /** A render with no graph edits: synthesis, or a column trace follow-up (its objects are fixed). */
-const PresentResultSynthesisModelSchema = PresentResultModelSchema.omit({ prune_node_ids: true, add_node_ids: true }).strict();
+const PresentResultSynthesisModelSchema = PresentResultModelSchema.omit({ prune_node_ids: true, add_node_ids: true }).strict().register(toolRepairMetadata, SECTION_PROSE);
 
 /** The validated `present_result` call of either stage. */
 export type PresentResultCall = z.infer<typeof PresentResultModelSchema>;
@@ -1093,7 +1100,7 @@ export const CreateGraphPreviewInputSchema = GraphViewFieldsSchema.extend({
   sections: z.array(PreviewSectionSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label')))
     .describe('Labelled sections; `[]` for none.'),
   notes: notesList(PreviewNoteSchema).describe('Below-node captions, one per node; `[]` for none.'),
-}).strict();
+}).strict().register(toolRepairMetadata, SECTION_PROSE);
 
 export type CreateGraphPreviewInput = z.infer<typeof CreateGraphPreviewInputSchema>;
 

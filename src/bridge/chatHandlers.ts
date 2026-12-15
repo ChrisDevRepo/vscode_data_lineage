@@ -11,7 +11,7 @@ import { ModelPortError, type ModelPort } from '../ai/model/modelPort';
 import { canonicalJson } from '../ai/support/canonicalJson';
 import { isClearCommand } from '../ai/agent/slashCommands';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
-import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
+import { SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { isNamedEntry, parseModelEntries, thinkingLevel } from '../ai/providers/modelEntries';
 import { laneCommands, liveLaneOf, pickerGroups, type ModelLane } from '../ai/providers/modelLanes';
@@ -29,7 +29,7 @@ import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, sanitizeForLog } from '../utils/log';
 import { createNotices } from '../utils/notifications';
 import type { Notifier } from '../ports';
-import { followupButtons, runTraceRequest } from './followupButtons';
+import { discoveryFollowupRequest, followupButtons } from './followupButtons';
 
 /** Window in which streamed text deltas are merged into one frame. */
 const TEXT_BATCH_MS = 75;
@@ -241,9 +241,10 @@ export class ChatController {
           }
           return;
         }
-        const offer = this.sessionFollowups && this.ready && !this.turn && runTraceRequest(this.deps.getSession(), msg.offerId);
+        const offer = this.sessionFollowups && this.ready && !this.turn
+          && discoveryFollowupRequest(this.deps.getSession(), msg.offerId);
         if (offer) void this.runTurn(offer.request, msg.modelId, offer.text);
-        else logger.debug('[Chat] deeper analysis rejected — no matching idle discovery offer');
+        else logger.debug('[Chat] follow-up rejected — no matching idle discovery offer');
         return;
       }
       case 'chat.cancel':
@@ -400,15 +401,14 @@ export class ChatController {
     const entry = choices.find(choice => choice.id === state.selectedModelId);
     if (!segment) this.post(state);
     const sink = new TurnEventSink((event) => this.onEvent(turn, event), this.deps.diagnostics);
-    // Session-local shortcuts cannot replace a bound prompt on a fresh invocation.
-    const followupSession = this.sessionFollowups && !segment ? session : undefined;
     let failure: unknown;
     let stop: TurnStop | undefined;
     // The message the chat shows for the failed turn, for the error line.
     let shown: string | undefined;
     try {
-      if (followupSession && normalizeTrigger(request.prompt) === normalizeTrigger(SHOW_FULL_DESCRIPTION_TRIGGER)) {
-        const description = followupSession.lastPresentResultDescription;
+      if (this.sessionFollowups && !segment
+        && normalizeTrigger(request.prompt) === normalizeTrigger(SHOW_FULL_DESCRIPTION_TRIGGER)) {
+        const description = session.lastPresentResultDescription;
         sink.stream(description
           ? stripFocusNodeLinks(description)
           : '_No AI preview description is currently cached for this session._');
@@ -438,10 +438,9 @@ export class ChatController {
         sink.result('cancelled');
         return { outcome: 'cancelled', modelCalls: 0 };
       }
-      const prompt = followupSession ? expandShowGraphPreviewPrompt(request.prompt, followupSession) : request.prompt;
       const input = {
         model: port,
-        request: { id: requestId, ...request, prompt },
+        request: { id: requestId, ...request },
         ...(this.deps.saveCommittedHop && { saveCommittedHop: this.deps.saveCommittedHop }),
         sink,
         signal: turn.abort.signal,

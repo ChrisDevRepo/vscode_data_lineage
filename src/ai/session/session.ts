@@ -273,9 +273,7 @@ export class AiSession {
   public lastDiscoveryQuestion: string | null = null;
 
   /**
-   * Verbatim prompt of the current turn, set at run start by the agent runtime. A
-   * `run_trace` trigger or the preview marker prompt is not stored; those flows use
-   * {@link lastDiscoveryQuestion}.
+   * Verbatim prompt of the current text turn. Discovery buttons use {@link lastDiscoveryQuestion}.
    * Read by `start_exploration` to anchor the canonical question to user-authored text for direct
    * free-text entry, not the model's paraphrase.
    */
@@ -472,7 +470,11 @@ export class AiSession {
    * Whether an idle session has the discovery context needed to offer deeper analysis.
    * An oversized scope goes straight to SM entry and the consent gate.
    */
-  public smOfferAvailable(): this is this & { lastDiscoveryQuestion: string; lastDiscoveryAnswer: string } {
+  public smOfferAvailable(): this is this & {
+    lastDiscoveryOrigin: string;
+    lastDiscoveryQuestion: string;
+    lastDiscoveryAnswer: string;
+  } {
     return this.phase.kind === 'idle'
       && Boolean(this.lastDiscoveryOrigin)
       && this.lastDiscoveryWalkCount >= 2

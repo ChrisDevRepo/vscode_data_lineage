@@ -19,8 +19,12 @@ import type { TurnStop } from '../support/text';
  */
 export type AgentEntryRoute = 'column_trace' | 'visual_render' | 'discovery';
 
-/** Mechanical source that can select SM without reinterpreting natural-language intent. */
-export type AgentExecutionTrigger = 'free_text' | 'slash_trace' | 'run_trace' | 'discovery_budget';
+/** Explicit request from a discovery follow-up button. */
+export type DiscoveryFollowupTrigger = 'run_trace' | 'show_graph_preview';
+
+/** Source of execution routing, independent of natural-language intent. */
+export type AgentExecutionTrigger =
+  | DiscoveryFollowupTrigger | 'free_text' | 'slash_trace' | 'discovery_budget';
 
 /**
  * Structured output for the narrow entry-detector model call. `visual_render` identifies explicit

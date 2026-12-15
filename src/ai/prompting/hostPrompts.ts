@@ -21,6 +21,7 @@ import type { AiGateRefine } from '../../engine/shared/bridgeContract';
 import { appliedBookmarkNodeIds, describeScreen } from '../tools/screenStatePresenter';
 import { escapePromptText } from '../support/text';
 import type { EntryTask } from '../tools/registry';
+import { BUNDLED_OUTPUT_DEFINITIONS } from './outputDefinitions';
 
 /**
  * The grounding context surfaced in the system prompt's `## Context` block, derived from the loaded
@@ -101,8 +102,7 @@ export function buildHostStageSystemPrompt(
  */
 export function buildEntryDetectorSystemPrompt(ctx: StagePromptContext): string {
   return [
-    'Classify the latest user message of a SQL data-lineage chat into one entry route, each defined in the entry field. Earlier turns only resolve what it refers to.',
-    'Choose discovery whenever in doubt; the user can still switch to a column trace at the approval step.',
+    (ctx.definitions ?? BUNDLED_OUTPUT_DEFINITIONS).entry_detection_guidance,
     '',
     `Context: platform ${ctx.dbPlatform}; ${ctx.totalSchemaCount} schemas; ${ctx.visibleNodes} of ${ctx.totalNodes} objects visible.`,
     ...(ctx.screen ? buildScreenStateSlot(ctx.screen) : []),

@@ -7,6 +7,7 @@
 
 import type { LineageNode } from '../../engine/types';
 import type { SmState } from '../sm/navigationSnapshotSchema';
+import { legacyFaultLocations, type FaultHistoryLine } from '../support/toolErrorEnvelope';
 
 /**
  * Neighbor summaries carried in `<short_term_memory>`. At most three: the most recent stored
@@ -24,7 +25,7 @@ const MAX_RECENT_NOTICES = 5;
 const MAX_RECENT_FAULT_LINES = 3;
 
 /** One ring entry: an engine notice names its node; a fault line of a rejected call names none. */
-type RecentRejection = { nodeId?: string; reason: string; atHop: number };
+type RecentRejection = SmState['memory']['recentRejections'][number];
 
 
 /**
@@ -117,10 +118,12 @@ export class AiMemoryManager {
    *
    * @param reason - The notice's fact, or the value-free fault line.
    */
-  public recordRejection(nodeId: string | undefined, reason: string, atHop: number): void {
+  public recordRejection(
+    nodeId: string | undefined, reason: string, atHop: number, faults?: FaultHistoryLine['faults'],
+  ): void {
     const line = nodeId === undefined;
     if (line) this.recentRejections = this.recentRejections.filter(entry => entry.nodeId !== undefined || entry.reason !== reason);
-    this.recentRejections.push({ nodeId, reason, atHop });
+    this.recentRejections.push({ nodeId, reason, atHop, ...(faults ? { faults: [...faults] } : {}) });
     const kind = this.recentRejections.filter(entry => (entry.nodeId === undefined) === line);
     if (kind.length > (line ? MAX_RECENT_FAULT_LINES : MAX_RECENT_NOTICES)) this.recentRejections.splice(this.recentRejections.indexOf(kind[0]), 1);
   }
@@ -215,7 +218,8 @@ export class AiMemoryManager {
     m.missionBrief = snapshot.missionBrief;
     m.scopeNotes = [...snapshot.scopeNotes];
     m.verdictCounts = { ...snapshot.verdictCounts };
-    m.recentRejections = snapshot.recentRejections.map(r => ({ ...r }));
+    m.recentRejections = snapshot.recentRejections.map(entry => entry.nodeId === undefined && entry.faults === undefined
+      ? { ...entry, faults: legacyFaultLocations(entry.reason) } : { ...entry });
     for (const [id, slot] of Object.entries(snapshot.detailSlots)) m.detailSlots.set(id, slot);
     return m;
   }

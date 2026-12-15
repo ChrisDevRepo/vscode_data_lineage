@@ -217,6 +217,7 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
       ? 'First decide whether this object\'s SQL is part of the lineage the question asks for (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.'
       : '',
     hopColumns?.writesTo,
+    sess.outputDefinitions,
   );
   const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
@@ -233,7 +234,7 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
       engine.heldFailed ?? null,
       sess.outputDefinitions,
     );
-    return faultLineAppliesToSchema(rejection.reason, servedSchema);
+    return faultLineAppliesToSchema(rejection.faults ?? [], servedSchema);
   });
   const rejectionsBlock = buildRecentRejectionsBlock(recentRejections);
   const neighborIds = hop?.neighbors?.map(neighbor => neighbor.id) ?? [];
