@@ -108,7 +108,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_get_neighbor_columns', inputSchema: GetNeighborColumnsInputSchema, effect: 'read',
-    modelDescription: 'Column metadata (types, keys) for direct neighbors of the focus, without SQL. Use it only when the focus SQL hides which neighbor columns it reads (SELECT *, dynamic SQL); a neighbor shown without cols needs no call.',
+    modelDescription: 'Fetch missing column names, types or keys from direct in-scope neighbors. Tables have no later hop. Call for requested metadata. Skip single-source SELECT * when the SQL already proves the dependency and mapping.',
     progressLabel: 'Inspecting neighbor columns…',
   },
   {
