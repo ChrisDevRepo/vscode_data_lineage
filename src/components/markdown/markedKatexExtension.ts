@@ -36,7 +36,7 @@ import type {
 const mathInlineRegExp =
   /(?<![a-zA-Z0-9])(?<dollars>\${1,2})(?!\.|\(["'])((?:\\.|[^\\\n])*?(?:\\.|[^\\\n$]))\k<dollars>(?![a-zA-Z0-9])/;
 
-const katexContainerClassName = 'vscode-katex-container';
+const katexContainerClassName = 'ln-katex-container';
 const katexContainerLatexAttributeName = 'data-latex';
 
 /** {@link mathInlineRegExp} anchored at `lastIndex`, so its lookbehind sees the preceding text. */

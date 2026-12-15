@@ -576,7 +576,7 @@ export class ChatController {
     const sources = this.deps.modelSources();
     const lanes = sources.lanes ?? [];
     const live = liveLaneOf(lanes, sources.provider);
-    const { entries, invalid } = parseModelEntries(sources.models, lanes);
+    const { entries, invalid } = parseModelEntries(sources.models, lanes, !!sources.hostFetch);
     const catalog = live?.catalog();
     if (invalid.length > 0) {
       createNotices(this.deps.notifier).notifyWarningOnce(
@@ -621,7 +621,7 @@ export class ChatController {
     const authorize = sources.authorizeSynthesis;
     if (!turn || sources.asyncSynthesis !== true || !authorize) return sources;
     const selected = (catalog: ModelPortSources) =>
-      parseModelEntries(catalog.models, catalog.lanes).entries.find(candidate => candidate.id === choice.id);
+      parseModelEntries(catalog.models, catalog.lanes, !!catalog.hostFetch).entries.find(candidate => candidate.id === choice.id);
     const original = selected(sources);
     if (!original || !isNamedEntry(original)) return sources;
     const binding = canonicalJson(original);
