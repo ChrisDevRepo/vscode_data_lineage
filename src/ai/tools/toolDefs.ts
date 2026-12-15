@@ -108,7 +108,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_get_neighbor_columns', inputSchema: GetNeighborColumnsInputSchema, effect: 'read',
-    modelDescription: 'Fetch missing column names, types or keys from direct in-scope neighbors. Tables have no later hop. Call for requested metadata. Skip single-source SELECT * when the SQL already proves the dependency and mapping.',
+    modelDescription: 'Look up direct in-scope neighbor columns only for explicitly requested metadata (names, types or keys) or a mapping the SQL cannot resolve. Skip for object dependencies shown by SQL, including single-source SELECT *.',
     progressLabel: 'Inspecting neighbor columns…',
   },
   {
