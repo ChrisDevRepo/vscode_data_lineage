@@ -8,16 +8,14 @@
  */
 
 import * as vscode from 'vscode';
-import { ModelPortError, modelUserMessage } from '../ai/model/modelPort';
+import { modelUserMessage } from '../ai/model/modelPort';
+import { providerErrorLine, toPortError } from '../ai/model/providerModelPort';
 import {
-  apiKeySecretName, baseUrlFault, isFoundrySignIn, isNamedEntry, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseModelEntries, providerLabel, signInAccountOf,
+  apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseModelEntries, providerLabel,
   type ModelEntry, type NamedModelEntry, type NamedProviderId,
 } from '../ai/providers/modelEntries';
-import { isChatGptSignIn } from '../ai/providers/chatgptLane';
-import { signInLaneOf, type ModelLane } from '../ai/providers/modelLanes';
-import { isFoundryEndpoint } from '../ai/providers/foundryAuth';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
-import { NAMED_PROVIDERS, type Credential, type ListedModel } from '../ai/providers/namedProviders';
+import { NAMED_PROVIDERS, type ListedModel } from '../ai/providers/namedProviders';
 import { readTurnSettings } from '../configCore';
 import { calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
@@ -26,9 +24,6 @@ import type { Logger } from '../utils/log';
 import { withCancellableProgress } from './bridgeHost';
 import { notifyWarning } from './notices';
 import { rawId, readRawList, rewriteRawList } from './rawSettingList';
-import { foundrySignIn } from './foundrySignIn';
-import { chatgptSignIn, type ChatgptSignIn } from './chatgptSignIn';
-import { signInLanes } from './hostLanes';
 import { parseAiProviderMode, type AiProviderMode } from './vscodeLmLane';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
 
@@ -51,16 +46,9 @@ const TEST_PROMPT = 'Reply with the single word OK.';
 /** The provider a new entry is for; `openai-compatible` is the generic lane. */
 type Lane = NamedProviderId | 'openai-compatible';
 
-const SIGN_IN_LABELS: Readonly<Record<string, string>> = { chatgpt: 'Sign in with ChatGPT', microsoft: 'Sign in with Microsoft' };
-
-/** The provider choices of the add wizard; a provider with a registered sign-in names it. */
-const laneItems = (lanes: readonly ModelLane[]): readonly (vscode.QuickPickItem & { lane: Lane })[] => [
-  ...NAMED_PROVIDER_IDS.map((lane) => {
-    const account = signInAccountOf(lane, lanes);
-    return {
-      lane, label: providerLabel(lane), description: account ? `${SIGN_IN_LABELS[account]} or API key` : 'API key',
-    };
-  }),
+/** The provider choices of the add wizard. */
+const LANE_ITEMS: readonly (vscode.QuickPickItem & { lane: Lane })[] = [
+  ...NAMED_PROVIDER_IDS.map((lane) => ({ lane, label: providerLabel(lane), description: 'API key' })),
   { lane: 'openai-compatible', label: 'Other OpenAI-compatible', description: 'Any endpoint you give a base URL, such as a local server' },
 ];
 
@@ -76,10 +64,6 @@ interface WizardState {
   /** Base URL (generic), resource endpoint (Azure) or optional override; empty when unset. */
   url: string;
   model: string;
-  auth: 'api-key' | 'sign-in';
-  /** True once the user signed in with ChatGPT during this wizard. */
-  signedIn: boolean;
-  /** A new API key supplied during Add or when switching away from Microsoft sign-in. */
   key?: string;
   name: string;
   apiType?: 'chat-completions' | 'responses';
@@ -115,55 +99,27 @@ const positiveInteger = (what: string) => (value: string): string | undefined =>
 /** The lane an existing entry belongs to. */
 const laneOf = (entry: ModelEntry): Lane => entry.provider ?? 'openai-compatible';
 
-/**
- * A browser sign-in reports nothing back while the browser shows an error page, so its progress
- * says where to finish and how to stop.
- */
-const SIGN_IN_PROGRESS = 'Finish in the browser. If it shows an error, press Cancel and try again.';
-
-interface ConnectionTest {
-  failure?: string;
-  save?: () => Promise<void>;
-}
-
-/** Test through the chat port. A Microsoft binding stays pending until the entry is saved. */
-function testConnection(entry: ModelEntry, secrets: vscode.SecretStorage, logger: Logger, apiKey?: string, existing?: ModelEntry): Thenable<ConnectionTest> {
+/** Test the endpoint and API key through the chat port. */
+function testConnection(entry: ModelEntry, apiKey: string, logger: Logger): Thenable<string | undefined> {
   return withCancellableProgress(`Testing ${entry.name}…`, async (signal) => {
     try {
-      let save: ConnectionTest['save'];
       const port = await createConfiguredModelPort(
         {
-          provider: 'api-key', environment: 'node', models: [entry], lanes: signInLanes(secrets, logger),
+          provider: 'api-key', environment: 'node', models: [entry],
           reasoningEffort: vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get<string>('reasoningEffort'),
           secrets: { get: async () => apiKey },
-          foundryCredential: async (target) => {
-            const signIn = foundrySignIn(secrets, logger);
-            if (existing && isFoundrySignIn(existing) && existing.model === target.model
-              && existing.url && target.url && new URL(existing.url).origin === new URL(target.url).origin) {
-              return signIn.credential(target);
-            }
-            const pending = await signIn.connect(target);
-            save = pending.save;
-            return pending.credential;
-          },
         },
         { entryId: entry.id, budget: calibrateTurnBudget(entry.maxInputTokens, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
       );
       signal.throwIfAborted();
       await port.completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal });
       signal.throwIfAborted();
-      return { save };
+      return undefined;
     } catch (err) {
-      if (signal.aborted) return { failure: 'cancelled' };
-      const step = `Test AI model connection — provider=${laneOf(entry)} step=connection-test`;
-      if (isFoundrySignIn(entry)) {
-        logger.error(step, { code: err instanceof ModelPortError ? err.code : 'unknown' });
-        return { failure: 'Microsoft sign-in or the Azure AI Foundry connection failed. Check account access, resource and deployment, or reconnect with Update AI Model Key.' };
-      }
-      const message = sanitizeProviderError(errorMessage(err));
-      if (entry.provider === 'azure') logger.error(step, { code: err instanceof ModelPortError ? err.code : 'unknown' });
-      else logger.error(`${step} message="${message}"`, err);
-      return { failure: message };
+      if (signal.aborted) return 'cancelled';
+      const failure = toPortError(err, signal);
+      logger.error(`Test AI model connection — ${providerErrorLine(laneOf(entry), failure)}`, undefined);
+      return sanitizeProviderError(failure.message);
     }
   });
 }
@@ -195,14 +151,12 @@ function profileLimits(lane: NamedProviderId, model: string, url: string): Pick<
  * (the user types the deployment name). A failure is shown and the user types the model name
  * instead.
  */
-async function loadListing(state: WizardState, signIn: ChatgptSignIn, lanes: readonly ModelLane[], logger: Logger): Promise<readonly ListedModel[] | undefined> {
+async function loadListing(state: WizardState, logger: Logger): Promise<readonly ListedModel[] | undefined> {
   const { lane } = state;
   if (lane === 'openai-compatible' || lane === 'azure') return undefined;
-  const signedIn = state.auth === 'sign-in' ? signInLaneOf(lanes, lane) : undefined;
-  const credential: Credential = signedIn ? { kind: 'token', getToken: () => signIn.accessToken() } : { kind: 'api-key', apiKey: state.key! };
   try {
     const listed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Loading models…' }, async () => (
-      (signedIn ?? NAMED_PROVIDERS[lane]).listModels?.(credential, state.url || undefined, { logger })
+      NAMED_PROVIDERS[lane].listModels?.({ kind: 'api-key', apiKey: state.key! }, state.url || undefined, { logger })
     ));
     if (listed) logger.info(`Listed ${lane} models: ${listed.length}`);
     return listed;
@@ -215,7 +169,7 @@ async function loadListing(state: WizardState, signIn: ChatgptSignIn, lanes: rea
 
 /**
  * Runs the add (or, with `existing`, edit) wizard and saves the result. Add asks the lane first,
- * then what that lane still needs: the endpoint (Azure, Other), the sign-in or key, the model
+ * then what that lane still needs: the endpoint (Azure, Other), the key, the model
  * (picked from the provider's list, or typed) and the display name; limits come from the
  * provider's list or LangChain's model profile and are asked only when neither knows them. Edit
  * asks the endpoint and model name again and the display name, each with a Back button after the
@@ -224,8 +178,7 @@ async function loadListing(state: WizardState, signIn: ChatgptSignIn, lanes: rea
  * filled in for the user: `requestBody` and the rest are tuned in the settings JSON.
  *
  * @param existing - Edit keeps the id and fields the wizard does not ask for. A changed base
- *   URL clears the saved key. Azure users can switch credentials, and a new resource or
- *   deployment requires a new Microsoft binding.
+ *   URL clears the saved key.
  * @returns The saved entry id, or `undefined` when the user cancelled.
  */
 async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, existing?: ModelEntry): Promise<string | undefined> {
@@ -234,14 +187,9 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     void vscode.window.showInformationMessage('Model entries are only used when dataLineageViz.ai.provider is set to "api-key". In "vscode-lm" mode VS Code provides the models.');
     return undefined;
   }
-  const signIn = chatgptSignIn(secrets, logger);
-  const lanes = signInLanes(secrets, logger);
   const state: WizardState = existing
-    ? {
-      lane: laneOf(existing), url: existing.url ?? '', model: existing.model, name: existing.name, signedIn: false,
-      auth: isNamedEntry(existing) && existing.auth === 'sign-in' ? 'sign-in' : 'api-key',
-    }
-    : { lane: 'openai-compatible', url: '', model: '', name: '', auth: 'api-key', signedIn: false };
+    ? { lane: laneOf(existing), url: existing.url ?? '', model: existing.model, name: existing.name }
+    : { lane: 'openai-compatible', url: '', model: '', name: '' };
   const adding = existing === undefined;
   const generic = () => state.lane === 'openai-compatible';
   /** A named entry's model changed in Edit; a generic entry keeps its stored limits. */
@@ -249,7 +197,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
 
   /** The key prompt: a named lane asks it before the model (the list needs it), generic after. */
   const keyStep = (applies: () => boolean): WizardStep => ({
-    applies: () => (adding || isFoundrySignIn(existing)) && state.auth === 'api-key' && applies(),
+    applies: () => adding && applies(),
     run: async (step, totalSteps) => {
       const answer = await askInput({
         step, totalSteps, canGoBack: true, password: true,
@@ -266,12 +214,11 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
 
   // The lane stands before the numbered steps, as which steps follow depends on it.
   if (adding) {
-    const picked = await askPick({ canGoBack: false, placeholder: 'Which provider is the model from?', items: [...laneItems(lanes)] });
+    const picked = await askPick({ canGoBack: false, placeholder: 'Which provider is the model from?', items: [...LANE_ITEMS] });
     if (typeof picked !== 'object') return undefined;
     state.lane = picked.lane;
   }
 
-  const account = state.lane === 'openai-compatible' ? undefined : signInAccountOf(state.lane, lanes);
   const steps: WizardStep[] = [
     {
       applies: () => state.lane === 'azure' || generic(),
@@ -288,43 +235,11 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         return outcome(answer);
       },
     },
-    {
-      applies: () => account === 'microsoft' || (adding && account === 'chatgpt'),
-      run: async (step, totalSteps) => {
-        const items = [
-          { auth: 'sign-in' as const, label: SIGN_IN_LABELS[account!], description: 'No key to store' },
-          { auth: 'api-key' as const, label: 'API key', description: 'Stored in the VS Code secret store' },
-        ];
-        const answer = await askPick({ step, totalSteps, canGoBack: true, placeholder: 'How do you want to connect?', items, active: items.find((item) => item.auth === state.auth) });
-        if (typeof answer === 'object') {
-          if (answer.auth === 'sign-in' && account === 'microsoft' && !isFoundryEndpoint(state.url)) {
-            void vscode.window.showErrorMessage(`Microsoft sign-in requires ${AZURE_ORIGIN_FORMS}.`);
-            return 'back';
-          }
-          if (answer.auth !== state.auth) Object.assign(state, { auth: answer.auth, key: undefined, listing: undefined });
-        }
-        return outcome(answer);
-      },
-    },
     keyStep(() => !generic()),
-    {
-      applies: () => adding && account === 'chatgpt' && state.auth === 'sign-in' && !state.signedIn,
-      run: async () => {
-        try {
-          const who = await withCancellableProgress('Signing in with ChatGPT…', (signal) => signIn.signInOrReuse(signal), SIGN_IN_PROGRESS);
-          state.signedIn = true;
-          void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
-          return 'next';
-        } catch (err) {
-          void vscode.window.showErrorMessage(sanitizeProviderError(errorMessage(err)));
-          return 'back';
-        }
-      },
-    },
     {
       applies: () => true,
       run: async (step, totalSteps) => {
-        if (adding && !generic() && state.listing === undefined) state.listing = await loadListing(state, signIn, lanes, logger);
+        if (adding && !generic() && state.listing === undefined) state.listing = await loadListing(state, logger);
         const listing = adding ? state.listing : undefined;
         const answer = listing && listing.length > 0
           ? await askPick({
@@ -393,34 +308,32 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const fields = existing
       ? {
         model: state.model, ...(state.lane === 'azure' || generic() ? { url: state.url } : {}),
-        ...(existing.provider === 'azure' && state.auth !== (existing.auth ?? 'api-key') ? { auth: state.auth } : {}),
         ...(modelChanged() ? { maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens } : {}),
       }
       : generic()
         ? { url: state.url, model: state.model, apiType: state.apiType, maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens }
         : {
-          provider: state.lane, model: state.model, ...(state.url ? { url: state.url } : {}), ...(state.auth === 'sign-in' ? { auth: 'sign-in' } : {}),
+          provider: state.lane, model: state.model, ...(state.url ? { url: state.url } : {}),
           maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens,
         };
     // The level of the old model does not describe the new one.
     const { effort: _effort, ...withoutLevel } = stored ?? {};
     const candidate = { ...(existing && modelChanged() ? withoutLevel : stored), id, name: state.name, ...fields };
-    const { entries: [entry], invalid } = parseModelEntries([candidate], lanes);
+    const { entries: [entry], invalid } = parseModelEntries([candidate]);
     if (!entry) throw new Error(`Invalid AI model: ${invalid.flatMap((item) => item.issues).join('; ')}`);
     // An edit keeps the saved key only for the host it was saved for; the key of another host is
     // never sent.
-    const savedKey = existing && state.auth === 'api-key' && !isFoundrySignIn(existing) ? await secrets.get(apiKeySecretName(id)) : undefined;
+    const savedKey = existing ? await secrets.get(apiKeySecretName(id)) : undefined;
     const key = state.key ?? ((existing?.url ?? '') === state.url ? savedKey : undefined);
-    const { failure, save }: ConnectionTest = key === undefined && state.auth === 'api-key' ? {} : await testConnection(entry, secrets, logger, key, existing);
+    const failure = key === undefined ? undefined : await testConnection(entry, key, logger);
     if (failure === 'cancelled') return undefined;
     if (failure) {
-      const actions = isFoundrySignIn(entry) ? ['Edit', 'Cancel'] : ['Edit', SAVE_AND_OPEN, 'Cancel'];
-      const choice = await vscode.window.showErrorMessage(failure, ...actions);
+      const choice = await vscode.window.showErrorMessage(failure, 'Edit', SAVE_AND_OPEN, 'Cancel');
       if (choice === 'Edit') {
         if (!await runSteps(steps)) return undefined;
         continue;
       }
-      if (choice !== SAVE_AND_OPEN || isFoundrySignIn(entry)) return undefined;
+      if (choice !== SAVE_AND_OPEN) return undefined;
       openSettings = true;
     }
     await rewriteRawList(AI_CONFIG_SECTION, MODELS_SETTING, (entries) => {
@@ -430,11 +343,9 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       return entries;
     });
     const keyCleared = existing !== undefined && savedKey !== undefined && key === undefined;
-    await save?.();
-    if (keyCleared || isFoundrySignIn(entry)) await secrets.delete(apiKeySecretName(id));
+    if (keyCleared) await secrets.delete(apiKeySecretName(id));
     else if (state.key !== undefined) await secrets.store(apiKeySecretName(id), state.key);
-    if (existing && isFoundrySignIn(existing) && !isFoundrySignIn(entry)) await foundrySignIn(secrets, logger).disconnect(id);
-    logger.info(`Saved AI model provider=${laneOf(entry)} auth=${state.auth}${failure ? ' (connection test failed)' : ''}`);
+    logger.info(`Saved AI model provider=${laneOf(entry)}${failure ? ' (connection test failed)' : ''}`);
     if (keyCleared) void vscode.window.showInformationMessage(`AI model saved. Its base URL changed, so the saved key was removed; run "Data Lineage: Update AI Model Key" to set one for ${state.url}.`);
     void (openSettings ? vscode.commands.executeCommand(OPEN_SETTINGS_JSON) : offerSettingsJson());
     return id;
@@ -450,8 +361,8 @@ async function offerSettingsJson(): Promise<void> {
 }
 
 /** The valid entry an argument names by id, or the picked one; an invalid entry is warned about. */
-async function entryFromArg(arg: unknown, placeholder: string, lanes: readonly ModelLane[], logger: Logger): Promise<ModelEntry | undefined> {
-  const { entries, invalid } = parseModelEntries(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get(MODELS_SETTING), lanes);
+async function entryFromArg(arg: unknown, placeholder: string, logger: Logger): Promise<ModelEntry | undefined> {
+  const { entries, invalid } = parseModelEntries(vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get(MODELS_SETTING));
   if (invalid.length > 0) {
     notifyWarning(
       logger,
@@ -474,32 +385,26 @@ async function entryFromArg(arg: unknown, placeholder: string, lanes: readonly M
 }
 
 /**
- * Registers the five AI model commands. Add and edit run the wizard and return the saved entry id;
- * edit, remove and update-key take an optional entry id and otherwise show a picker. Remove deletes
- * the entry and its key; update-key stores a typed key, or signs in again for an entry that
- * signs in, and returns whether it did. Manage lists the other commands for the chat's "Manage
- * models…" entry.
+ * Registers the AI model commands. Add and edit run the wizard and return the saved entry id.
+ * Edit, Remove and Update Key take an optional entry id or show a picker. Remove deletes the
+ * entry and its key. Update Key reports whether it saved the new key. Manage opens the command
+ * picker from chat.
  */
 export function registerAiModelCommands(context: vscode.ExtensionContext, logger: Logger): vscode.Disposable[] {
   return [
     vscode.commands.registerCommand(ADD_AI_MODEL_COMMAND, (): Promise<string | undefined> => runModelWizard(context.secrets, logger)),
 
     vscode.commands.registerCommand(EDIT_AI_MODEL_COMMAND, async (arg?: unknown): Promise<string | undefined> => {
-      const existing = await entryFromArg(arg, 'Select a model to edit', signInLanes(context.secrets, logger), logger);
+      const existing = await entryFromArg(arg, 'Select a model to edit', logger);
       return existing ? runModelWizard(context.secrets, logger, existing) : undefined;
     }),
 
     vscode.commands.registerCommand(REMOVE_AI_MODEL_COMMAND, async (arg?: unknown): Promise<void> => {
-      const target = await entryFromArg(arg, 'Select a model to remove', signInLanes(context.secrets, logger), logger);
+      const target = await entryFromArg(arg, 'Select a model to remove', logger);
       if (!target) return;
       await rewriteRawList(AI_CONFIG_SECTION, MODELS_SETTING, (entries) => entries.filter((entry) => rawId(entry) !== target.id));
       await context.secrets.delete(apiKeySecretName(target.id));
-      if (isFoundrySignIn(target)) await foundrySignIn(context.secrets, logger).disconnect(target.id);
       logger.info('Removed AI model');
-      // The ChatGPT sign-in belongs to the install, not to the entry: it ends with its last user.
-      if (isChatGptSignIn(target) && !parseModelEntries(readRawList(AI_CONFIG_SECTION, MODELS_SETTING), signInLanes(context.secrets, logger)).entries.some(isChatGptSignIn)) {
-        await chatgptSignIn(context.secrets, logger).signOut();
-      }
     }),
 
     vscode.commands.registerCommand(UPDATE_AI_MODEL_KEY_COMMAND, async (arg?: unknown): Promise<boolean> => {
@@ -508,28 +413,8 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
         void vscode.window.showInformationMessage('API keys are only used when dataLineageViz.ai.provider is set to "api-key".');
         return false;
       }
-      const target = await entryFromArg(arg, 'Select a model to update its key or reconnect', signInLanes(context.secrets, logger), logger);
+      const target = await entryFromArg(arg, 'Select a model to update its API key', logger);
       if (!target) return false;
-      if (isFoundrySignIn(target)) {
-        const { failure, save } = await testConnection(target, context.secrets, logger);
-        if (failure || !save) {
-          if (failure && failure !== 'cancelled') void vscode.window.showErrorMessage(failure);
-          return false;
-        }
-        await save();
-        await context.secrets.delete(apiKeySecretName(target.id));
-        return true;
-      }
-      if (isChatGptSignIn(target)) {
-        try {
-          const who = await withCancellableProgress(`Signing in for ${target.name}…`, (signal) => chatgptSignIn(context.secrets, logger).signIn(signal), SIGN_IN_PROGRESS);
-          void vscode.window.showInformationMessage(who ? `Signed in as ${who}.` : 'Signed in.');
-          return true;
-        } catch (err) {
-          void vscode.window.showErrorMessage(sanitizeProviderError(errorMessage(err)));
-          return false;
-        }
-      }
       const key = await vscode.window.showInputBox({
         title: `New API key for ${target.name}`,
         prompt: 'Stored in the VS Code secret store, never in settings.',
@@ -548,7 +433,7 @@ export function registerAiModelCommands(context: vscode.ExtensionContext, logger
         ...(mode === 'vscode-lm' ? [] : [{ label: 'Add AI Model', command: ADD_AI_MODEL_COMMAND }]),
         { label: 'Edit AI Model', command: EDIT_AI_MODEL_COMMAND },
         { label: 'Remove AI Model', command: REMOVE_AI_MODEL_COMMAND },
-        ...(mode === 'vscode-lm' ? [] : [{ label: 'Update AI Model Key or Sign In', command: UPDATE_AI_MODEL_KEY_COMMAND }]),
+        ...(mode === 'vscode-lm' ? [] : [{ label: 'Update AI Model Key', command: UPDATE_AI_MODEL_KEY_COMMAND }]),
       ];
       const picked = await vscode.window.showQuickPick(
         commands,

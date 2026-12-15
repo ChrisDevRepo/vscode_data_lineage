@@ -77,7 +77,7 @@ describe('Azure endpoint by environment', () => {
   );
 
   it('refuses an Azure key on a browser host', () => {
-    expect(build('browser')).toThrow('Azure sign-in requires an authorized resource.');
+    expect(build('browser')).toThrow('Browser inference requires a host-authorized transport.');
   });
 
   it('builds a keyed Azure port on the node environment', () => {
@@ -86,6 +86,6 @@ describe('Azure endpoint by environment', () => {
 
   it('refuses a keyed Azure port when the environment is not stated', () => {
     // @ts-expect-error `environment` is required on a named port's policy.
-    expect(() => createNamedModelPort(azure, { kind: 'api-key', apiKey: 'k' }, { budget }, {})).toThrow('Azure sign-in requires an authorized resource.');
+    expect(() => createNamedModelPort(azure, { kind: 'api-key', apiKey: 'k' }, { budget }, {})).toThrow('Browser inference requires a host-authorized transport.');
   });
 });

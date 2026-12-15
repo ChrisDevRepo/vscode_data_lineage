@@ -14,8 +14,8 @@ import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummar
 import { expandShowGraphPreviewPrompt, SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { ProviderModelPortOptions } from '../ai/model/providerModelPort';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
-import { isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntry } from '../ai/providers/modelEntries';
-import { laneCommands, liveLaneOf, pickerGroups, signInLaneOf, type ModelLane } from '../ai/providers/modelLanes';
+import { isNamedEntry, parseModelEntries, thinkingLevel } from '../ai/providers/modelEntries';
+import { laneCommands, liveLaneOf, pickerGroups, type ModelLane } from '../ai/providers/modelLanes';
 import { createConfiguredModelPort, type ModelPortSources } from '../ai/providers/modelPortFactory';
 import type { LineageRuntime, LineageRuntimeRunInput, SegmentResult, TurnSegment } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink, type ChatDiagnostics } from '../ai/runtime/turnEventSink';
@@ -47,15 +47,6 @@ interface ModelChoice {
   readonly maxInputTokens: number;
 }
 
-/**
- * The picker group id of an `ai.models` entry: the registered sign-in's group for a signed-in
- * entry, else its named provider, any other entry under Other endpoints.
- */
-function entryGroup(entry: ModelEntry, lanes: readonly ModelLane[]): string {
-  if (!isNamedEntry(entry)) return 'api-key';
-  return (entry.auth === 'sign-in' && signInLaneOf(lanes, entry.provider)?.group) || entry.provider;
-}
-
 const COMPACT_TOKENS = new Intl.NumberFormat('en', { notation: 'compact' });
 
 /**
@@ -85,7 +76,7 @@ export interface ChatHostDeps {
   readonly getSession: () => AiSession;
   /** Defaults to true. Disable offers and shortcuts when session state cannot persist. */
   readonly sessionFollowups?: boolean;
-  /** Current `ai.models`, the key store and the sign-in token source; read afresh per use. */
+  /** Current model catalog and credential source, read afresh per use. */
   readonly modelSources: () => ModelPortSources;
   /** The model the user picked, kept across sessions. */
   readonly picks: ModelPickStore;
@@ -570,7 +561,7 @@ export class ChatController {
     const sources = this.deps.modelSources();
     const lanes = sources.lanes ?? [];
     const live = liveLaneOf(lanes, sources.provider);
-    const { entries, invalid } = parseModelEntries(sources.models, lanes, !!sources.hostFetch);
+    const { entries, invalid } = parseModelEntries(sources.models, !!sources.hostFetch);
     const catalog = live?.catalog();
     if (invalid.length > 0) {
       createNotices(this.deps.notifier).notifyWarningOnce(
@@ -585,7 +576,7 @@ export class ChatController {
       ...(live ? [] : entries.map((entry) => ({
         id: entry.id,
         name: entry.name,
-        group: entryGroup(entry, lanes),
+        group: isNamedEntry(entry) ? entry.provider : 'api-key',
         maxInputTokens: entry.maxInputTokens,
         // A generic entry carries its level in `requestBody`, a named provider's in `effort`.
         shown: isNamedEntry(entry) ? entry.effort : thinkingLevel(entry.requestBody),
@@ -609,13 +600,13 @@ export class ChatController {
     }).sort((a, b) => groupOrder.get(a.group)! - groupOrder.get(b.group)! || a.name.localeCompare(b.name, 'en'));
   }
 
-  /** The sources of a turn on `choice`: entries and keys, and the sign-in token. */
+  /** The sources of a turn on `choice`, with its authorization bound to the selected catalog. */
   private portSources(choice: ModelChoice, turn?: ActiveTurn): ModelPortSources {
     const sources = { ...this.deps.modelSources(), readOnlyCatalog: !this.deps.runModelCommand };
     const authorize = sources.authorizeSynthesis;
     if (!turn || sources.asyncSynthesis !== true || !authorize) return sources;
     const selected = (catalog: ModelPortSources) =>
-      parseModelEntries(catalog.models, catalog.lanes, !!catalog.hostFetch).entries.find(candidate => candidate.id === choice.id);
+      parseModelEntries(catalog.models, !!catalog.hostFetch).entries.find(candidate => candidate.id === choice.id);
     const original = selected(sources);
     if (!original || !isNamedEntry(original)) return sources;
     const binding = canonicalJson(original);

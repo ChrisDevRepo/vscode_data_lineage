@@ -811,7 +811,7 @@ export function toPortError(error: unknown, signal: AbortSignal | undefined, cod
   if (signal?.aborted) return cancelledError();
   if (error instanceof ModelPortError) return error;
   if (error instanceof Error && error.name === 'AbortError') return cancelledError();
-  // The SDK wraps errors from credential callbacks in its own error type.
+  // The SDK can wrap a typed transport error in its own connection error.
   if (error instanceof Error && error.cause instanceof ModelPortError) return error.cause;
   const named = code ?? failureCode(error);
   const text = error instanceof Error ? error.message : '';
@@ -837,7 +837,9 @@ function isStrictGrammarRefusal(message: string): boolean {
 
 function providerCodeForLog(failure: ModelPortError): string {
   const code = providerCodeOf(failure);
-  return code === undefined ? 'n/a' : safeIdentifier(code, { replacement: '_', maxLength: 64, fallback: 'unknown' });
+  return code === undefined
+    ? 'n/a'
+    : safeIdentifier(sanitizeProviderError(code), { replacement: '_', maxLength: 64, fallback: 'unknown' });
 }
 
 /**

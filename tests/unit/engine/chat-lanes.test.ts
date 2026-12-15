@@ -1,14 +1,11 @@
 /**
  * Optional chat lanes: a host that registers none offers only the API-key providers, no lane
- * group, heading or model command; a host that registers the VS Code language-model and ChatGPT
- * lanes gets their groups, headings, commands and sign-in entries. The turn's budget carries the
- * host's setting names to the port.
+ * group, heading or model command. A host that registers the VS Code language-model lane gets
+ * its groups and command. The turn's budget carries the host's setting names to the port.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { ChatController, type ChatHostDeps } from '../../../src/bridge/chatHandlers';
 import { ModelPickStore } from '../../../src/bridge/modelPickStore';
-import { chatgptLane } from '../../../src/ai/providers/chatgptLane';
-import { parseModelEntries } from '../../../src/ai/providers/modelEntries';
 import type { ModelLane } from '../../../src/ai/providers/modelLanes';
 import { createConfiguredModelPort } from '../../../src/ai/providers/modelPortFactory';
 import { BASE_MODEL_GROUPS, type HostToChatMsg } from '../../../src/engine/shared/chatContract';
@@ -21,7 +18,7 @@ const entry = (extra: object) => ({ id: 'e', name: 'E', provider: 'openai', mode
 const live = { selectionId: 'lm:copilot/m1', id: 'm1', name: 'Model One', vendor: 'copilot', family: 'f', version: '1', maxInputTokens: 1000, model: {} } as unknown as LmModelInfo;
 
 /** The lanes the VS Code host registers. */
-const vscodeLanes = (): ModelLane[] => [vscodeLmLane(() => [live]), chatgptLane(async () => 'token')];
+const vscodeLanes = (): ModelLane[] => [vscodeLmLane(() => [live])];
 
 async function host(opts: { lanes?: ModelLane[]; models?: unknown[]; provider?: string }) {
   const posted: HostToChatMsg[] = [];
@@ -63,27 +60,22 @@ describe('a host with the base lanes only', () => {
     expect(runModelCommand.mock.calls.map(([command]) => command)).toEqual(['add', 'manage']);
   });
 
-  it('does not offer an entry that signs in to an account no lane registers', async () => {
-    const read = parseModelEntries([entry({ auth: 'sign-in' })]);
-    expect(read.entries).toEqual([]);
-    expect(read.invalid.flatMap((item) => item.issues)).toEqual([expect.stringContaining('requires an API key')]);
-    const { state } = await host({ models: [entry({ auth: 'sign-in' })] });
+  it('omits model entries with unsupported settings', async () => {
+    const { state } = await host({ lanes: vscodeLanes(), models: [entry({ auth: 'sign-in' })] });
     expect(state.models).toEqual([]);
   });
 
-  it('refuses a live selection and a sign-in entry at the port', async () => {
-    const budget = shippedTurnBudget(1000);
-    const sources = { provider: 'api-key', environment: 'node' as const, models: [entry({ auth: 'sign-in' })], secrets: { get: vi.fn() } };
-    await expect(createConfiguredModelPort(sources, { entryId: 'lm:copilot/m1', budget })).rejects.toMatchObject({ code: 'invalid_request' });
-    await expect(createConfiguredModelPort(sources, { entryId: 'e', budget })).rejects.toMatchObject({ code: 'invalid_request' });
+  it('refuses a live selection at the port', async () => {
+    const sources = { provider: 'api-key', environment: 'node' as const, models: [openai] };
+    await expect(createConfiguredModelPort(sources, { entryId: 'lm:copilot/m1', budget: shippedTurnBudget(1000) }))
+      .rejects.toMatchObject({ code: 'invalid_request' });
   });
 });
 
 describe('a host that registers the VS Code lanes', () => {
   it('lists the lanes\' groups in order, each with its heading and manage row', async () => {
     const { state } = await host({ lanes: vscodeLanes(), models: [] });
-    expect(state.groups.map(({ id }) => id)).toEqual(['copilot', 'vscode-byok', 'azure', 'chatgpt', 'openai', 'anthropic', 'api-key']);
-    expect(state.groups.find(({ id }) => id === 'chatgpt')).toMatchObject({ heading: 'ChatGPT' });
+    expect(state.groups.map(({ id }) => id)).toEqual(['copilot', 'vscode-byok', 'azure', 'openai', 'anthropic', 'api-key']);
     expect(state.groups.find(({ id }) => id === 'copilot')).toMatchObject({ heading: 'GitHub Copilot', manage: { command: 'manage-vscode' } });
   });
 
@@ -97,19 +89,6 @@ describe('a host that registers the VS Code lanes', () => {
     const { controller, runModelCommand } = await host({ lanes: vscodeLanes(), models: [] });
     await controller.receive({ type: 'chat.modelCommand', command: 'manage-vscode' });
     expect(runModelCommand).toHaveBeenCalledExactlyOnceWith('manage-vscode');
-  });
-
-  it('offers a signed-in OpenAI entry under the ChatGPT group', async () => {
-    const { state } = await host({ lanes: vscodeLanes(), models: [entry({ auth: 'sign-in' })] });
-    expect(state.models).toEqual([{ id: 'e', name: 'E (100K input)', group: 'chatgpt' }]);
-  });
-
-  it('builds the port of a signed-in entry on the lane\'s token', async () => {
-    const port = await createConfiguredModelPort(
-      { provider: 'api-key', environment: 'node', lanes: vscodeLanes(), models: [entry({ auth: 'sign-in' })], secrets: { get: vi.fn() } },
-      { entryId: 'e', budget: shippedTurnBudget(1000) },
-    );
-    expect(port.identity).toMatchObject({ id: 'e', vendor: 'openai', version: 'ChatOpenAI/responses/sign-in' });
   });
 });
 

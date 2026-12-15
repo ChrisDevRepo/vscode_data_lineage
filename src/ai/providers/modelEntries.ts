@@ -9,8 +9,6 @@
  */
 import { z } from 'zod';
 import { isRecord } from '../../utils/isRecord';
-import { isFoundryEndpoint } from './foundryAuth';
-import { signInLaneOf, type ModelLane } from './modelLanes';
 
 /** Wire formats of one endpoint: the OpenAI Chat Completions and Responses APIs. */
 const MODEL_API_TYPES = ['chat-completions', 'responses'] as const;
@@ -23,33 +21,14 @@ export const NAMED_PROVIDER_IDS = ['azure', 'openai', 'anthropic'] as const;
 /** A provider with its own LangChain chat class. */
 export type NamedProviderId = (typeof NAMED_PROVIDER_IDS)[number];
 
-/**
- * What the user sees and what signing in means, per named provider; `signIn` is absent where the
- * provider takes a key only. A sign-in a host lane registers (`modelLanes.ts`) adds to it. The
- * provider table (`namedProviders.ts`) and the entry schema read it.
- */
-const NAMED_PROVIDER_FACTS: Readonly<Record<NamedProviderId, { readonly label: string; readonly signIn?: 'microsoft' }>> = {
-  azure: { label: 'Azure AI Foundry', signIn: 'microsoft' },
-  openai: { label: 'OpenAI' },
-  anthropic: { label: 'Anthropic' },
+const NAMED_PROVIDER_LABELS: Readonly<Record<NamedProviderId, string>> = {
+  azure: 'Azure AI Foundry',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
 };
 
 /** The provider's name for the user. */
-export const providerLabel = (provider: NamedProviderId): string => NAMED_PROVIDER_FACTS[provider].label;
-
-/**
- * The account the provider's `auth: sign-in` uses, from the registered `lanes` or the
- * provider's own facts; `undefined` where the provider takes a key only.
- */
-export const signInAccountOf = (provider: NamedProviderId, lanes: readonly ModelLane[] = []): string | undefined => (
-  signInLaneOf(lanes, provider)?.account ?? NAMED_PROVIDER_FACTS[provider].signIn
-);
-
-/**
- * How a named entry signs in: with a key from SecretStorage, or with a token the host obtains
- * for the provider's account.
- */
-const ENTRY_AUTHS = ['api-key', 'sign-in'] as const;
+export const providerLabel = (provider: NamedProviderId): string => NAMED_PROVIDER_LABELS[provider];
 
 /**
  * An entry is invalid if its request body names a field that the port uses for the conversation,
@@ -151,30 +130,9 @@ export type OpenAiModelEntry = z.output<typeof OpenAiEntrySchema>;
 const NamedEntrySchema = EntryBase.extend({
   provider: z.enum(NAMED_PROVIDER_IDS),
   url: z.string().min(1).optional(),
-  auth: z.enum(ENTRY_AUTHS).optional(),
   /** The thinking level sent with each request; absent: the provider's own default. */
   effort: z.string().min(1).optional(),
-}).superRefine((entry, ctx) => {
-  checkUrl(entry.url, ctx);
-  if (entry.auth === 'sign-in' && entry.provider === 'azure' && entry.url && !isFoundryEndpoint(entry.url)) {
-    ctx.addIssue({ code: 'custom', path: ['url'], message: 'Microsoft sign-in requires a public Azure OpenAI or Foundry resource endpoint.' });
-  }
-});
-
-/**
- * What stops a valid named entry: an Azure entry the host does not route without its resource
- * endpoint, or a non-Azure sign-in with no registered sign-in or an endpoint of its own.
- */
-function entryFault(entry: NamedModelEntry, lanes: readonly ModelLane[], hostRouted: boolean): string | undefined {
-  if (entry.provider === 'azure') {
-    return entry.url || (hostRouted && entry.auth !== 'sign-in') ? undefined : 'url: url is required for azure (the resource endpoint)';
-  }
-  if (entry.auth !== 'sign-in') return undefined;
-  if (!signInAccountOf(entry.provider, lanes)) {
-    return `auth: ${providerLabel(entry.provider)} requires an API key. Set auth to api-key and run Data Lineage: Update AI Model Key.`;
-  }
-  return entry.url === undefined ? undefined : 'url: Sign in requires the provider endpoint. Remove url.';
-}
+}).superRefine((entry, ctx) => checkUrl(entry.url, ctx));
 
 /** A valid named-provider entry. */
 export type NamedModelEntry = z.output<typeof NamedEntrySchema>;
@@ -185,11 +143,6 @@ export type ModelEntry = OpenAiModelEntry | NamedModelEntry;
 /** Whether the entry is spoken to through a named provider's LangChain class. */
 export function isNamedEntry(entry: ModelEntry): entry is NamedModelEntry {
   return entry.provider !== undefined && entry.provider !== 'openai-compatible';
-}
-
-/** Whether the host must authorize the configured Azure resource and deployment. */
-export function isFoundrySignIn(entry: ModelEntry): entry is NamedModelEntry & { provider: 'azure'; auth: 'sign-in' } {
-  return entry.provider === 'azure' && entry.auth === 'sign-in';
 }
 
 /** An entry that failed validation, named so the user can find it; `issues` never echo a value. */
@@ -230,12 +183,10 @@ function entrySchema(item: unknown): typeof OpenAiEntrySchema | typeof NamedEntr
 }
 
 /**
- * Reads the raw `ai.models` value: valid entries are offered, each invalid one is named. An entry
- * signs in only where `lanes` registers the sign-in of its provider (Azure's Microsoft sign-in is
- * the core's own). With `hostRouted` (the host sends every request and owns the endpoint), an Azure
- * key entry needs no `url`.
+ * Reads the raw `ai.models` value: valid entries are offered and each invalid one is named.
+ * When the host routes requests and owns their endpoint, an Azure entry may omit its `url`.
  */
-export function parseModelEntries(raw: unknown, lanes: readonly ModelLane[] = [], hostRouted = false): ModelEntryRead {
+export function parseModelEntries(raw: unknown, hostRouted = false): ModelEntryRead {
   if (raw === undefined) return { entries: [], invalid: [] };
   if (!Array.isArray(raw)) return { entries: [], invalid: [{ name: 'ai.models', issues: ['must be a list of entries'] }] };
   const entries: ModelEntry[] = [];
@@ -244,13 +195,12 @@ export function parseModelEntries(raw: unknown, lanes: readonly ModelLane[] = []
     const idValue = (isRecord(item) ? item.id : undefined);
     const name = typeof idValue === 'string' && idValue ? idValue : `entry ${index + 1}`;
     const parsed = entrySchema(item).safeParse(item);
-    const fault = parsed.success && isNamedEntry(parsed.data) ? entryFault(parsed.data, lanes, hostRouted) : undefined;
     if (!parsed.success) {
       invalid.push({ name, issues: parsed.error.issues.map((i) => `${i.path.join('.') || 'entry'}: ${i.message}`) });
     } else if (entries.some((e) => e.id === parsed.data.id)) {
       invalid.push({ name, issues: ['id: duplicate of an earlier entry'] });
-    } else if (fault) {
-      invalid.push({ name, issues: [fault] });
+    } else if (parsed.data.provider === 'azure' && !parsed.data.url && !hostRouted) {
+      invalid.push({ name, issues: ['url: url is required for azure (the resource endpoint)'] });
     } else {
       entries.push(parsed.data);
     }

@@ -1,5 +1,5 @@
 /**
- * A browser host that registers only the base API-key lanes ships no ChatGPT, Copilot or VS Code
+ * A browser host that registers only the base API-key lanes ships no Copilot or VS Code
  * language-model code, heading or picker group: the core chat entry imports no lane, so a browser
  * bundle of it holds none of their strings.
  */
@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = resolve(__dirname, '../../..');
-const LANE_STRINGS = ['chatgpt', 'copilot', 'vscode-lm'];
+const LANE_STRINGS = ['copilot', 'vscode-lm'];
 
 /**
  * The repository's own code, bundled for a browser from the core chat entry: the host controller,
@@ -45,8 +45,7 @@ describe('core chat entry, browser bundle', () => {
 
   it('holds them once the host imports its lanes, so the check can fail', async () => {
     const code = await bundle(`${CORE_CHAT}
-      export { chatgptLane } from './src/ai/providers/chatgptLane';
       export { vscodeLmLane } from './src/host-vscode/vscodeLmLane';`);
-    for (const word of ['chatgpt', 'copilot', 'vscode-lm']) expect(code, word).toContain(word);
+    for (const word of LANE_STRINGS) expect(code, word).toContain(word);
   });
 });

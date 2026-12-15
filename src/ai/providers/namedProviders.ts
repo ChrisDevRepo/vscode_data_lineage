@@ -4,16 +4,14 @@
  * through its own LangChain class with the options that class offers (thinking level, tool binding,
  * structured output, usage). One table keyed by provider holds what differs: how the model is built
  * from an entry and a credential, how a picker level maps to the class option, and the provider's
- * model listing. Keys and tokens reach only the class's own credential option, never a log or an
- * error text.
+ * model listing. Keys reach only the class's credential option.
  *
  * By default the SDK retries for `ChatOpenAI`. `ChatAnthropic` builds its
  * SDK client with retries off, so LangChain's own caller retries there (`maxRetries: 2`, the SDK
  * default; it never retries a 4xx other than 408/429). Only text the user reads as it arrives
  * streams; a tool call is one plain request, so the retry covers a connection reset or a 5xx there
  * (a stream that has started is never retried). A structured call is plain too, except on the
- * Responses lanes. A host-registered sign-in (`modelLanes.ts`) may require a stream, and then its
- * entry streams every call.
+ * Responses lanes.
  */
 import type { Logger } from '../../utils/log';
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
@@ -32,14 +30,11 @@ import {
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
 import type { HostEnvironment } from '../../ports';
-import { isFoundrySignIn, type NamedModelEntry, type NamedProviderId } from './modelEntries';
-import { foundryEvent, foundryTokenProvider, isFoundryEndpoint, type AzureCredential } from './foundryAuth';
+import type { NamedModelEntry, NamedProviderId } from './modelEntries';
 import {
   checkFinish, checkResponsesStream, createChatOpenAi, NO_REQUEST_TIMEOUT, ownProviderState,
   SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
 } from './openAiTransport';
-
-export type { AzureCredential } from './foundryAuth';
 
 /**
  * The host sends one request the core built (method, URL, headers, body and cancellation travel
@@ -50,15 +45,10 @@ export type { AzureCredential } from './foundryAuth';
  */
 export type HostFetch = (entry: NamedModelEntry, request: Request) => Promise<Response>;
 
-/** Credentials or a host-owned submission capability for a named model. */
-export type Credential =
-  | { readonly kind: 'api-key'; readonly apiKey: string }
-  | { readonly kind: 'token'; readonly getToken: () => Promise<string> }
-  | { readonly kind: 'host'; readonly send: HostFetch }
-  | { readonly kind: 'azure-token'; readonly binding: AzureCredential };
+type ApiKeyCredential = { readonly kind: 'api-key'; readonly apiKey: string };
 
-/** A credential the core holds itself: a host-routed entry lists no models. */
-export type OwnCredential = Exclude<Credential, { readonly kind: 'host' }>;
+/** A stored key or a host-owned submission capability for a named model. */
+export type Credential = ApiKeyCredential | { readonly kind: 'host'; readonly send: HostFetch };
 
 /** One model a provider's listing offers. */
 export interface ListedModel {
@@ -72,12 +62,8 @@ export interface ListedModel {
 /** The chat model of a named entry. */
 type NamedChatModel = ReturnType<typeof createChatOpenAi> | ChatAnthropic;
 
-/**
- * What differs between the named providers. The provider's name for the user and its sign-in
- * account are `providerLabel` and `signInAccountOf` in `modelEntries.ts`, which the entry schema
- * reads too.
- */
-export interface NamedProvider {
+/** The class options, wire format and capabilities of a named provider. */
+interface NamedProvider {
   /**
    * The chat model of `entry`, at its `effort` level (absent: the host's `defaultEffort`, else
    * `DEFAULT_EFFORT`). `streaming`
@@ -118,14 +104,14 @@ export interface NamedProvider {
   readonly structuredOutput: Pick<StructuredOutputMethodOptions, 'method' | 'strict'>;
   /**
    * The wire the class speaks; the first `wire-request` of a trace names it as
-   * `<class>/<api>/<auth>`.
+   * `<class>/<api>/api-key`.
    */
   readonly api: string;
   /**
    * The models the provider's API lists; absent where it offers none (Azure: type the deployment
    * name).
    */
-  listModels?(credential: OwnCredential, url?: string, options?: ListOptions): Promise<readonly ListedModel[]>;
+  listModels?(credential: ApiKeyCredential, url?: string, options?: ListOptions): Promise<readonly ListedModel[]>;
 }
 
 /** What a listing reports to: the caller's cancellation and the two logs. */
@@ -145,7 +131,7 @@ interface ListOptions {
 const AZURE_V1_PATH = '/openai/v1';
 /** The origin of a host-routed Azure request without `url`: only its path reaches the host. */
 const HOST_ROUTED_ORIGIN = 'https://host.invalid';
-export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
+const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 
 /** The thinking level of a named entry that sets none, when the host supplies no setting. */
@@ -157,17 +143,11 @@ const effortOf = (entry: NamedModelEntry, policy?: InferencePolicy) => entry.eff
 type OpenAiReasoningEffort = NonNullable<ChatOpenAI['reasoning']>['effort'];
 type AnthropicEffort = NonNullable<NonNullable<ChatAnthropicInput['outputConfig']>['effort']>;
 
-/** The credential's key; a provider that takes no sign-in token never receives one. */
-function apiKeyOf(credential: Credential, subject: string): string {
-  if (credential.kind !== 'api-key') throw new ModelPortError('invalid_request', `${subject} requires an API key.`);
-  return credential.apiKey;
-}
-
 /** A host-routed client holds a placeholder key (the SDKs need one); the guard never sends it. */
-const keyOf = (credential: Credential, subject: string) => (credential.kind === 'host' ? 'host-routed' : apiKeyOf(credential, subject));
+const keyOf = (credential: Credential) => credential.kind === 'host' ? 'host-routed' : credential.apiKey;
 
 /** The base URL as the SDKs join their paths to it. */
-export const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
+const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
 
 /**
  * A status-error tool result as the provider-native `tool_result` block with `is_error: true`
@@ -198,13 +178,10 @@ const cacheSystemPrefix = (message: BaseMessage): BaseMessage => (
 function createOpenAi(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel {
   return createChatOpenAi({
     model: entry.model,
-    // A function is asked for the token on every request: it rotates.
-    apiKey: credential.kind === 'token' ? credential.getToken : keyOf(credential, 'OpenAI'),
+    apiKey: keyOf(credential),
     configuration: endpoint(entry, credential, OPENAI_BASE_URL),
     useResponsesApi: true,
     maxTokens: entry.maxOutputTokens,
-    // A signed-in entry's own rules (zero data retention, no output cap) override the defaults.
-    ...policy?.signIn?.chatOptions,
     streaming,
     ...NAMED_PROVIDERS.openai.effort(effortOf(entry, policy)),
   }, policy);
@@ -240,49 +217,17 @@ function endpoint(entry: NamedModelEntry, credential: Credential, base: string) 
   return hostOptions(entry, credential.send, baseURL);
 }
 
-/** Discard Azure denial bodies and headers before the SDK turns them into provider diagnostics. */
-function azureFetch(binding?: AzureCredential): typeof fetch {
-  return async (input, init) => {
-    const started = performance.now();
-    const response = await globalThis.fetch(input, init);
-    const { status } = response;
-    if (status !== 401 && status !== 403) return response;
-    foundryEvent(binding?.observe, 'inference', 'denied', started, status);
-    await response.body?.cancel().catch(() => undefined);
-    return Response.json({ error: { message: 'Azure inference access denied.' } }, { status });
-  };
-}
-
 function createAzure(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel {
-  const delegated = credential.kind === 'azure-token' ? credential.binding : undefined;
-  const interactive = isFoundrySignIn(entry);
-  const delegatedResource = !!delegated && isFoundryEndpoint(entry.url ?? '')
-    && isFoundryEndpoint(delegated.resource);
-  if (credential.kind !== 'host' && (interactive || policy?.environment !== 'node') && !delegatedResource) {
-    throw new ModelPortError('no_permission', 'Azure sign-in requires an authorized resource.');
+  if (credential.kind !== 'host' && policy?.environment !== 'node') {
+    throw new ModelPortError('no_permission', 'Browser inference requires a host-authorized transport.');
   }
-  const origin = (url: string) => {
-    if (!URL.canParse(url)) return '';
-    const parsed = new URL(url);
-    return parsed.pathname === '/' && !parsed.search && !parsed.hash ? parsed.origin : withoutTrailingSlash(url);
-  };
-  const endpoint = (interactive || delegated) ? origin(entry.url ?? '') : withoutTrailingSlash(entry.url ?? '');
-  if (delegated && (!endpoint.startsWith('https://') || !URL.canParse(endpoint) || new URL(endpoint).origin !== endpoint
-    || endpoint !== origin(delegated.resource) || entry.model !== delegated.deployment)) {
-    throw new ModelPortError('no_permission', 'Azure deployment is not authorized.');
-  }
-  const token = delegated && foundryTokenProvider(delegated);
+  const baseURL = `${withoutTrailingSlash(entry.url ?? (credential.kind === 'host' ? HOST_ROUTED_ORIGIN : ''))}${AZURE_V1_PATH}`;
   return createChatOpenAi({
     model: entry.model,
-    apiKey: token ? () => token().catch(() => {
-      throw new ModelPortError('no_permission', 'Azure credential unavailable.');
-    }) : keyOf(credential, `Model entry "${entry.id}"`),
-    configuration: credential.kind === 'host' ? hostOptions(entry, credential.send, `${endpoint || HOST_ROUTED_ORIGIN}${AZURE_V1_PATH}`) : {
-      baseURL: `${endpoint}${AZURE_V1_PATH}`,
-      fetch: azureFetch(delegated),
-      dangerouslyAllowBrowser: delegatedResource && policy?.environment === 'browser',
-      ...(delegated ? { fetchOptions: { redirect: 'error' as const } } : {}),
-    },
+    apiKey: keyOf(credential),
+    configuration: credential.kind === 'host'
+      ? hostOptions(entry, credential.send, baseURL)
+      : { baseURL },
     useResponsesApi: true,
     maxTokens: entry.maxOutputTokens,
     streaming,
@@ -299,7 +244,7 @@ function createAnthropic(entry: NamedModelEntry, credential: Credential, streami
   const retries = policy?.submissionRetries;
   // Eagerly: a refused endpoint fails the port, not its first request.
   const connection = endpoint(entry, credential, ANTHROPIC_BASE_URL);
-  const apiKey = keyOf(credential, `Model entry "${entry.id}"`);
+  const apiKey = keyOf(credential);
   const level = NAMED_PROVIDERS.anthropic.effort(effortOf(entry, policy), policy?.capabilities);
   return new ChatAnthropic({
     model: entry.model,
@@ -325,9 +270,9 @@ const positiveInt = (value: number | null | undefined) => (value && value > 0 ? 
  * `list` as a logged listing: the debug log gets the provider and the model count; a failure is a
  * port error, on the error log as every provider failure is, and thrown to the caller.
  */
-export function logged(
+function logged(
   provider: NamedProviderId,
-  list: (credential: OwnCredential, url: string | undefined, signal: AbortSignal | undefined) => Promise<readonly ListedModel[]>,
+  list: (credential: ApiKeyCredential, url: string | undefined, signal: AbortSignal | undefined) => Promise<readonly ListedModel[]>,
 ): NonNullable<NamedProvider['listModels']> {
   return async (credential, url, { signal, logger } = {}) => {
     try {
@@ -354,7 +299,7 @@ const modelCapabilities = new Map<string, ModelCapabilities | null>();
 async function capabilitiesOf(entry: NamedModelEntry, credential: Credential, logger?: Logger): Promise<ModelCapabilities | null> {
   const known = modelCapabilities.get(entry.model);
   if (known !== undefined) return known;
-  const client = anthropicClient(keyOf(credential, 'Anthropic'), endpoint(entry, credential, ANTHROPIC_BASE_URL));
+  const client = anthropicClient(keyOf(credential), endpoint(entry, credential, ANTHROPIC_BASE_URL));
   try {
     const { capabilities } = await client.models.retrieve(entry.model, {}, { maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS });
     modelCapabilities.set(entry.model, capabilities);
@@ -366,8 +311,8 @@ async function capabilitiesOf(entry: NamedModelEntry, credential: Credential, lo
   }
 }
 
-async function listAnthropic(credential: Credential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
-  const client = new Anthropic({ apiKey: apiKeyOf(credential, 'Anthropic'), baseURL: withoutTrailingSlash(url ?? ANTHROPIC_BASE_URL) });
+async function listAnthropic(credential: ApiKeyCredential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
+  const client = new Anthropic({ apiKey: credential.apiKey, baseURL: withoutTrailingSlash(url ?? ANTHROPIC_BASE_URL) });
   const models: ListedModel[] = [];
   for await (const model of client.models.list({ limit: 1000 }, { signal })) {
     const maxInputTokens = positiveInt(model.max_input_tokens);
@@ -382,10 +327,10 @@ async function listAnthropic(credential: Credential, url: string | undefined, si
   return models;
 }
 
-/** OpenAI's list is ids only. A signed-in account lists through its lane. */
-async function listOpenAi(credential: Credential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
+/** OpenAI's list is ids only. */
+async function listOpenAi(credential: ApiKeyCredential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
   const client = new OpenAI({
-    apiKey: apiKeyOf(credential, 'OpenAI'),
+    apiKey: credential.apiKey,
     baseURL: withoutTrailingSlash(url ?? OPENAI_BASE_URL),
     organization: null,
     project: null,
@@ -454,14 +399,12 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
   // A host sends each submission once, and polls no background status.
   const policy = credential.kind === 'host' ? { ...inference, submissionRetries: 0, background: undefined } : inference;
   const provider = NAMED_PROVIDERS[entry.provider];
-  const { signIn } = policy;
-  const auth = credential.kind === 'azure-token' ? credential.kind : entry.auth ?? 'api-key';
   // Streamed only for text the user reads as it arrives (and a structured call where the provider
-  // says so); the rest are plain requests. A sign-in requires a stream, so it streams every call.
+  // says so); the rest are plain requests.
   const { background: _background, ...foreground } = policy;
   const streamed = provider.create(entry, credential, true, foreground);
-  const plain = signIn ? streamed : provider.create(entry, credential, false, foreground);
-  const synthesis = provider.responses && !signIn && policy.background
+  const plain = provider.create(entry, credential, false, foreground);
+  const synthesis = provider.responses && policy.background
     ? provider.create(entry, credential, false, policy)
     : plain;
   // An OpenAI-class client sends no level for a model name it does not know as a reasoning model,
@@ -475,13 +418,13 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
   const { strict: _strict, ...lenientOptions } = provider.callOptions;
   return {
     id: `provider:${entry.id}`,
-    identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/${auth}` },
+    identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/api-key` },
     wire: { lane: 'api-key', reasoningEffort: effort, maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
     request: (messages: readonly BaseMessage[], tools, toolChoice, mode) => ({
       model: mode.streamed || (mode.structured && provider.responses) ? streamed
         : mode.phase === 'synthesis' && tools.length > 0 ? synthesis : plain,
-      messages: ownProviderState(messages, entry.id).map(signIn?.message ?? provider.message ?? ((message) => message)),
+      messages: ownProviderState(messages, entry.id).map(provider.message ?? ((message) => message)),
       options: mode.strict ? provider.callOptions : lenientOptions,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: mode.forced && !provider.forcedToolChoice ? 'auto' : toolChoice,

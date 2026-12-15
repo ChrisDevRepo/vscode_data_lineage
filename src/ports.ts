@@ -3,7 +3,7 @@ import type { UiOrDetailToHostMsg } from './engine/shared/bridgeContract';
 /**
  * Where a host runs its code; the host states it, the core never probes for it. `browser`: no Node
  * async context for native `interrupt()`, so a gate waits inside the graph, and inference only goes
- * through a host-authorized transport, never a stored key or sign-in token. Omitted: `node`.
+ * through a host-authorized transport, never a stored key. Omitted: `node`.
  */
 export type HostEnvironment = 'node' | 'browser';
 
@@ -20,7 +20,7 @@ export interface KeyValueStore {
   update(key: string, value: unknown): PromiseLike<void>;
 }
 
-/** Secret storage for credentials and sign-in bindings; `vscode.SecretStorage` satisfies it. */
+/** Secret storage for credentials; `vscode.SecretStorage` satisfies it. */
 export interface SecretStore {
   get(key: string): PromiseLike<string | undefined>;
   store(key: string, value: string): PromiseLike<void>;

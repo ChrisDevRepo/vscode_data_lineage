@@ -15,13 +15,9 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
   key; a named provider in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`), spoken to through
   its own LangChain class (`ChatOpenAI` on the Responses API, for Azure on its v1 route, and `ChatAnthropic`) with
   the entry's thinking level (`effort`); and any other OpenAI-compatible endpoint (Chat Completions or
-  Responses) whose entry settings go to the endpoint as written. A key is kept in VS Code secret
-  storage under the entry id, never in settings, logs or the webview. Azure AI Foundry also
-  accepts a Microsoft Entra credential. The VS Code host binds the account to the entry’s
-  resource endpoint and deployment. The shared provider requests a token for each call.
-  OpenAI also supports Sign in with ChatGPT and keeps its tokens in secret storage.
-  Anthropic requires a key. VS Code owns Copilot sign-in. The core ships the API-key providers; the
-  VS Code adapter registers the language-model lane and ChatGPT sign-in.
+  Responses) whose entry settings go to the endpoint as written. The core ships the API-key
+  providers. The VS Code adapter stores keys in secret storage under the entry ID and registers
+  the VS Code language-model lane. VS Code owns Copilot sign-in.
   Structured output goes through LangChain's `withStructuredOutput`. Named Azure, OpenAI and
   Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use
   function calling. A generic entry can send a forced tool choice (for structured output and
@@ -110,9 +106,8 @@ Sign-in methods, credential storage and connection settings are in
 - During [model setup](FEATURES.md), the wizard can request model lists from
   OpenAI or Anthropic. It sends a short, fixed test prompt to the candidate
   endpoint before saving the entry.
-- Microsoft Entra sign-in for Azure AI Foundry and database connections goes through VS Code.
+- Microsoft Entra sign-in for database connections goes through VS Code.
   Listing directories for database connections also calls Azure Resource Manager ([`SECURITY.md`](../SECURITY.md#connections)).
-  Sign in with ChatGPT contacts `auth.openai.com`.
 - The extension has no telemetry and makes no other network calls. LangChain's
   `langsmith` dependency is replaced by an inert local stub and tracing flags
   are rejected.

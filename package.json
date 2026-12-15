@@ -610,9 +610,9 @@
             "order": 2,
             "enumDescriptions": [
               "VS Code Language Models (Copilot subscription, Chat: Manage Language Models, or provider extensions via vscode.lm).",
-              "Your own models configured in dataLineageViz.ai.models (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), signed in or with keys in VS Code SecretStorage (vscode.lm is bypassed)."
+              "Your own models configured in dataLineageViz.ai.models (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), using keys in VS Code SecretStorage (vscode.lm is bypassed)."
             ],
-            "markdownDescription": "Applies when AI is on. Hard switch choosing the AI transport mode: `vscode-lm` (default, using the language models VS Code lists through `vscode.lm`, such as a Copilot subscription; no model setting is needed) or `api-key` (using your own models in `dataLineageViz.ai.models`, signed in or with keys in VS Code secret storage, completely bypassing `vscode.lm`)."
+            "markdownDescription": "Applies when AI is on. Hard switch choosing the AI transport mode: `vscode-lm` (default, using the language models VS Code lists through `vscode.lm`, such as a Copilot subscription; no model setting is needed) or `api-key` (using your own models in `dataLineageViz.ai.models`, using keys in VS Code secret storage, completely bypassing `vscode.lm`)."
           },
           "dataLineageViz.ai.reasoningEffort": {
             "type": "string",
@@ -620,14 +620,14 @@
             "default": "medium",
             "order": 9,
             "enumDescriptions": ["Less thinking: faster and cheaper.", "The recommended starting point for tool use.", "More thinking: slower and costlier."],
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Default thinking level of your own Azure AI Foundry, OpenAI (key or ChatGPT sign-in) and Anthropic models. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`; VS Code language models use VS Code's own model settings. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Default thinking level of your own Azure AI Foundry, OpenAI and Anthropic models. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`; VS Code language models use VS Code's own model settings. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
           },
           "dataLineageViz.ai.models": {
             "type": "array",
             "default": [],
             "scope": "application",
             "order": 3,
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. API keys stay in VS Code secret storage. Use Add to sign in with Microsoft for Azure AI Foundry or with ChatGPT for OpenAI. Keep account IDs and tokens out of settings. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.ai.addModel) · [Edit](command:dataLineageViz.ai.editModel) · [Update Key or Sign In](command:dataLineageViz.ai.updateModelKey) · [Remove](command:dataLineageViz.ai.removeModel)",
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. API keys stay in VS Code secret storage. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.ai.addModel) · [Edit](command:dataLineageViz.ai.editModel) · [Update Key](command:dataLineageViz.ai.updateModelKey) · [Remove](command:dataLineageViz.ai.removeModel)",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -637,7 +637,7 @@
                   "if": { "anyOf": [{ "not": { "required": ["provider"] } }, { "properties": { "provider": { "const": "openai-compatible" } } }] },
                   "then": {
                     "required": ["url", "apiType"],
-                    "not": { "anyOf": [{ "required": ["auth"] }, { "required": ["effort"] }] }
+                    "not": { "required": ["effort"] }
                   }
                 },
                 {
@@ -649,23 +649,14 @@
                 {
                   "if": { "properties": { "provider": { "const": "azure" } }, "required": ["provider"] },
                   "then": { "required": ["url"] }
-                },
-                {
-                  "if": { "properties": { "auth": { "const": "sign-in" } }, "required": ["auth"] },
-                  "then": {
-                    "properties": { "provider": { "enum": ["azure", "openai"] } },
-                    "if": { "properties": { "provider": { "const": "openai" } } },
-                    "then": { "not": { "required": ["url"] } }
-                  }
                 }
               ],
               "properties": {
                 "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^(?!lm:)", "markdownDescription": "Stable identifier; also names the secret-store entry of the key. Must not start with `lm:`." },
                 "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Display name." },
                 "provider": { "type": "string", "enum": ["openai-compatible", "azure", "openai", "anthropic"], "default": "openai-compatible", "description": "The provider of the model; absent means an OpenAI-compatible endpoint." },
-                "url": { "type": "string", "markdownDescription": "Azure sign-in requires `https://<resource>.openai.azure.com` or `https://<resource>.services.ai.azure.com` without an API path. Omit for ChatGPT sign-in. For API keys use the Azure resource endpoint, an optional OpenAI or Anthropic override, or the generic API base URL. Use HTTPS (HTTP only on loopback) without a query or fragment." },
+                "url": { "type": "string", "markdownDescription": "Use the Azure resource endpoint without an API path, an optional OpenAI or Anthropic override, or the generic API base URL. Use HTTPS (HTTP only on loopback) without a query or fragment." },
                 "model": { "type": "string", "minLength": 1, "markdownDescription": "Model name sent in the request; on Azure, the deployment name." },
-                "auth": { "type": "string", "enum": ["api-key", "sign-in"], "default": "api-key", "markdownDescription": "Named providers default to `api-key`. Use `sign-in` for Microsoft Entra ID through VS Code (`azure`) or Sign in with ChatGPT (`openai`). Anthropic requires a key. Omit `auth` for other OpenAI-compatible endpoints." },
                 "effort": { "type": "string", "minLength": 1, "markdownDescription": "Named providers: the thinking level sent with each request, in the provider's own words (for example `low`, `medium`, `high`). Overrides `dataLineageViz.ai.reasoningEffort`. Omitted, with a warning in the log, where the model takes no thinking level." },
                 "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },
                 "maxInputTokens": { "type": "integer", "minimum": 1, "description": "Input window of the model in tokens." },
@@ -742,7 +733,6 @@
     "lucide-react": "1.79.0",
     "marked": "18.2.1",
     "monaco-editor": "0.57.0",
-    "oauth4webapi": "3.8.9",
     "openai": "7.69.0",
     "radix-ui": "1.8.1",
     "react": "19.3.1",

@@ -25,7 +25,6 @@ import { isRecord } from '../../utils/isRecord';
 import { parseJson } from '../support/inputNormalization';
 import { sanitizeProviderError } from '../support/text';
 import type { HostEnvironment } from '../../ports';
-import type { SignInRequest } from './modelLanes';
 
 /** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
 function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
@@ -78,8 +77,6 @@ export function submissionPolicy(maxRetries: number) {
 
 /** Host policy for one authorized model. Background access is scoped to synthesis calls. */
 export interface InferencePolicy {
-  /** The registered sign-in of a signed-in entry; its requests follow that sign-in's rules. */
-  readonly signIn?: SignInRequest;
   /** Where the host runs; `browser` refuses an Azure endpoint the host did not authorize. */
   readonly environment?: HostEnvironment;
   readonly submissionRetries?: number;

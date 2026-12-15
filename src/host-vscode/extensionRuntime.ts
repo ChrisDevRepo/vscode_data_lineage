@@ -5,8 +5,6 @@ import { registerCommands } from './commands';
 import { openPanel, getActivePanel, getActivePreview } from './panelProvider';
 import { buildDebugDump } from './handlers';
 import { ChatController } from '../bridge/chatHandlers';
-import { signInLanes } from './hostLanes';
-import { foundrySignIn } from './foundrySignIn';
 import { ADD_AI_MODEL_COMMAND, MANAGE_AI_MODELS_COMMAND, readAiProviderMode } from './aiModelCommands';
 import { postToWebview } from './bridgeHost';
 import { errorMessage } from '../utils/errorMessage';
@@ -146,8 +144,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   try {
     if (aiEnabled) {
       const aiLogger = Logger.create(outputChannel, 'AI');
-      const foundry = foundrySignIn(context.secrets, aiLogger);
-      const lanes = [vscodeLmLane(() => lmCatalog), ...signInLanes(context.secrets, aiLogger)];
+      const lanes = [vscodeLmLane(() => lmCatalog)];
       lineageRuntime = new LineageRuntime({
         environment: 'node',
         getSession,
@@ -175,7 +172,6 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
             models: cfg.get('models'),
             reasoningEffort: cfg.get<string>('reasoningEffort'),
             secrets: context.secrets,
-            foundryCredential: foundry.credential,
             lanes,
           };
         },

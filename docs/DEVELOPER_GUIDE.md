@@ -73,7 +73,7 @@ Extension Development Host.
 
 | Path | Owns |
 |------|------|
-| [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter, the only code that imports `vscode`: activation (`extension.ts` loads the runtime bundle; `extensionRuntime.ts` sets up providers and commands), commands, the Quick Actions sidebar, the webview panel and its theme mapping, sign-in (including ChatGPT, whose lane it registers), the VS Code language-model lane, connection wizards and the connection store. |
+| [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter is the only code that imports `vscode`. It owns activation (`extension.ts` loads the runtime bundle and `extensionRuntime.ts` sets up providers and commands), the Quick Actions sidebar, the webview panel and its theme mapping, the VS Code language-model lane, database sign-in, connection wizards and the connection store. |
 | [`src/bridge/`](../src/bridge/) | Host-free message handling for the webview and detail panel: handlers by feature in `handlers/`, one dispatcher (`dispatch.ts`), and the ports the host implements (`host.ts`). |
 | [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, regex SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
 | [`src/engine/graphBuilder.ts`](../src/engine/graphBuilder.ts) | Turns the database model into the directed graph the webview draws and analyses. |

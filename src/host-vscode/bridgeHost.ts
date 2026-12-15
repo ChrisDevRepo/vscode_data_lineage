@@ -45,15 +45,11 @@ export function postToDetail(panel: vscode.WebviewPanel, msg: HostToDetailMsg, l
   return postValidated(panel, HostToDetailMsgSchema, msg, 'postToDetail', logger, dropNotice);
 }
 
-/**
- * Runs `task` under a cancellable progress notification, showing `message` under the title;
- * cancelling aborts the task's signal.
- */
-export function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => PromiseLike<T>, message?: string): Thenable<T> {
-  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, token) => {
+/** Runs `task` under a progress notification that aborts its signal on cancellation. */
+export function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => PromiseLike<T>): Thenable<T> {
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (_progress, token) => {
     const abort = new AbortController();
     token.onCancellationRequested(() => abort.abort());
-    progress.report({ message });
     return task(abort.signal);
   });
 }
