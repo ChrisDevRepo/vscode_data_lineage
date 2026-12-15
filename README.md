@@ -2,18 +2,13 @@
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![VS Code](https://img.shields.io/badge/vscode-1.101+-blue.svg)](https://marketplace.visualstudio.com/items?itemName=datahelper-chwagner.data-lineage-viz)
-![Status](https://img.shields.io/badge/status-stable-green.svg)
 
 Visualise SQL dependencies right inside VS Code. Browse your lineage graph with
-search, trace, and Schema View — and, with your Copilot or other VS Code
-language model, ask the built-in AI chat to explore the loaded model in natural
-language.
+search, trace, and Schema View. Optional AI chat can help investigate the SQL behind a calculation.
 
 Import from `.dacpac` files or connect directly to SQL Server, Azure SQL, Fabric Data Warehouse, or Synapse Dedicated SQL Pool.
 
-[![Data Lineage Viz — search, trace, and preview DDL](images/viz-search-screenshot.png)](https://www.youtube.com/watch?v=2Ybg2daCrB0)
-
-▶ **[Watch the demo](https://www.youtube.com/watch?v=2Ybg2daCrB0)**
+![Data Lineage Viz — search, trace, and preview DDL](images/viz-search-screenshot.png)
 
 ## Get started
 
@@ -35,7 +30,7 @@ Live projects read database metadata for lineage and can optionally profile tabl
 
 Once your model loads, the visual graph is ready to use — no language model required:
 
-- **Data Lineage: Search Objects** finds any table, view, procedure, or function instantly and focuses it in the graph.
+- **Data Lineage: Search Objects** searches the loaded model for tables, views, procedures and functions. Select a match to focus it in the graph.
 - **Trace dependencies** — follow sources upstream or consumers downstream from any node.
 - **See the blast radius** — spot hubs, islands, orphans, and circular dependencies before you change anything.
 - **Read the SQL** — right-click an object to open its DDL or table details; full-text search across procedure, view, and function bodies and column names.
@@ -44,11 +39,15 @@ Once your model loads, the visual graph is ready to use — no language model re
 
 ## Optional AI lineage chat
 
-Click **Chat** on the right edge of the graph view to open the extension's AI chat. The pane replaces the `@lineage` participant of 1.2.x after Microsoft's deprecation of chat participants. It uses your Copilot models and models from the Language Models editor or a provider extension through VS Code's Language Model API. Copilot uses VS Code’s sign-in and model features, while your own API key enables optimized integrations for Azure AI Foundry, OpenAI, and Anthropic. Use **Add AI Model** (`dataLineageViz.ai.provider` set to `api-key`) to configure these integrations or other OpenAI-compatible endpoints. VS Code keeps API keys in secret storage. Pick a model in the chat. The chat accepts text and works on the loaded data model. [Chat participants](https://code.visualstudio.com/api/extension-guides/ai/chat) · [Language Model API](https://code.visualstudio.com/api/extension-guides/ai/language-model) · [Chat: Manage Language Models](https://code.visualstudio.com/docs/copilot/customization/language-models)
+In the upcoming 1.3.0 release, open **Chat** on the right edge of the graph. The pane replaces the `@lineage` participant from 1.2.x. Select a supported [VS Code language model](https://code.visualstudio.com/api/extension-guides/ai/language-model), including eligible Copilot models. VS Code manages Copilot sign-in and [model selection](https://code.visualstudio.com/docs/copilot/customization/language-models).
+
+To use your own API key, set `dataLineageViz.ai.provider` to `api-key` and use **Add AI Model** for Azure AI Foundry, OpenAI, Anthropic or another OpenAI-compatible endpoint. VS Code keeps API keys in secret storage.
+
+Chat requests can send your question, recent history, SQL definitions and metadata to the selected model, even when the source is a local DACPAC. See [data handling](SECURITY.md#read-run-and-sent).
 
 ```text
 trace from Sales.SalesOrderDetail upstream to the source tables
-how is sales calculated — show me the lineage in the app
+How are sales calculated? Show the lineage in the graph.
 which objects are hubs with the most connections?
 ```
 
@@ -57,7 +56,7 @@ bookmarks, ask about what is on screen (*"explain this trace"*),
 recall what an earlier analysis found from its saved AI bookmark, and — where the
 metadata allows — follow column mappings or explain SQL logic.
 
-![AI lineage analysis — annotated graph with column mappings and join paths](images/viz-ai-screenshot.png)
+Check suggested column mappings against the available SQL. The assistant can miss or misinterpret a dependency.
 
 The chat has three paths:
 
@@ -65,7 +64,7 @@ The chat has three paths:
 - **Graph preview** — a bounded transient preview in the graph view, opened when you ask for one. Save it explicitly if you want a bookmark.
 - **Structured walkthrough** — `/trace`, a discovery scope that exceeds the configured budget, or the **Start deeper hop-by-hop analysis** follow-up first shows the planned scope and asks for confirmation. Once approved, the assistant walks the graph hop-by-hop and colours source / transform / target nodes in the result.
 
-Only the AI chat needs a language model: a Copilot plan model or any model in VS Code's Language Models editor, or optionally your own Azure AI Foundry, OpenAI, Anthropic or OpenAI-compatible model. The visual graph, search, trace, SQL preview, demo data, profiling, and export features work without one. Models and settings: [`docs/FEATURES.md`](docs/FEATURES.md#ai-chat-panel).
+Only AI chat needs a language model. The visual graph, search, trace, SQL preview, demo data, profiling, and export features work without one. Models and settings: [`docs/FEATURES.md`](docs/FEATURES.md#ai-chat-panel).
 
 ## Features
 
@@ -98,13 +97,13 @@ Supported platforms are SQL Server, Azure SQL, Fabric Data Warehouse and Synapse
 ## FAQ
 
 **Do I need a `.dacpac` file?**
-No — connect directly to a database. If you prefer a `.dacpac`, extract one from Visual Studio, SSMS, Azure Data Studio, or the Fabric portal. See [Microsoft's documentation](https://learn.microsoft.com/sql/relational-databases/data-tier-applications/data-tier-applications).
+No. Connect directly to a database or extract a `.dacpac` with [SqlPackage](https://learn.microsoft.com/en-us/sql/tools/sqlpackage/sqlpackage-extract), Visual Studio or SQL Server Management Studio.
 
 **Why are some dependencies missing?**
 Dynamic SQL cannot be analysed statically. Only dependencies visible in compiled metadata or parseable SQL bodies are detected.
 
 **Why are unqualified references unreliable?**
-Unqualified names depend on caller default schema and context. Schema-qualified names are the only reliable source for static lineage.
+Unqualified names can depend on the caller’s default schema and context. The built-in live dependency query skips references with no schema name. Qualifying names helps the parser resolve them.
 
 ## Documentation
 

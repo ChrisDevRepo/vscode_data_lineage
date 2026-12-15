@@ -6,7 +6,7 @@ Dependencies in SQL bodies are extracted by regex rules defined in [`assets/defa
 
 1. Command Palette → **Data Lineage: Create Parse Rules** copies the built-in YAML to `parseRules.yaml` in the workspace root. An existing `parseRules.yaml` is opened instead.
 2. Set `dataLineageViz.parseRulesFile` to that path (search "dataLineageViz" in VS Code Settings). A relative path is resolved against the first workspace folder and saved back as an absolute path.
-3. Edit, add, or disable rules. Rule objects with invalid fields are skipped and logged, and the extension shows a warning whenever any rule is skipped; an unreadable or structurally invalid file falls back to the built-in rules.
+3. Edit, add, or disable rules. The extension logs skipped invalid rules and shows a warning. It uses the built-in rules if the file is unreadable, structurally invalid or has no usable enabled rules, including when you disable every rule.
 4. Reload the window after editing the file; rules are read at activation and when the setting changes. Then reload the data source and review the resulting dependency edges against the affected SQL.
 
 ## Rule schema
@@ -64,7 +64,7 @@ supply dependencies.
 1. Open the VS Code Output panel → select **Data Lineage Viz**.
 2. Set the channel log level to **Debug** (gear icon → Set Log Level → Debug).
 3. Reload the window after editing the rules, then load the model again.
-4. Review the `Parsed <schema.name>` entries for the affected object (always logged for stored procedures; logged for views and functions when regex adds refs beyond catalog metadata) and compare the resolved
+4. Review the `Parsed <schema.name>` entries for the affected object (logged for stored procedures with readable SQL and for views and functions when parsing adds references beyond catalog metadata) and compare the resolved
    dependencies with the expected SQL direction. `Unrelated:` lines list references that did not resolve to any catalog object.
 
 ## Customisation guidance

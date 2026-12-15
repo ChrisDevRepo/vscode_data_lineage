@@ -8,7 +8,7 @@
 - Setting for the default thinking level of Azure, OpenAI and Anthropic models.
 
 ### Removed
-- Microsoft deprecated chat participants: the chat panel replaces `@lineage` and its `#` tools; Copilot models need no setup.
+- The chat panel replaces the deprecated `@lineage` participant and its `#` tools. Eligible Copilot models use VS Code’s existing sign-in.
 - **Remove from view** in AI previews and saved views; use a trace.
 
 ### Changed

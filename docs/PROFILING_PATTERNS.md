@@ -100,11 +100,14 @@ FROM (SELECT TOP n * FROM [schema].[table]) AS [sample]
 
 ## Sampling
 
+The VS Code panel offers statistics for tables and eligible external tables. The fallback for views below is internal to the engine.
+
 Tables above the configured threshold are sampled. The clause depends on the
 object type and the `engine_edition`:
 
-- `TABLESAMPLE` is used only for a known disk-based table on an edition that
-  supports it.
+- `TABLESAMPLE` is used for a local table unless the memory-optimized flag
+  is `1` or the platform is Fabric Warehouse or Synapse dedicated SQL pool.
+  A NULL flag is treated like `0`.
 - Views, external tables, memory-optimized tables, objects the model does not
   know, Fabric Data Warehouse and Azure Synapse dedicated pools read the first
   `sampleSize` rows with a `TOP` derived table. `TOP` takes the first rows the

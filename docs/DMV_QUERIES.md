@@ -14,7 +14,7 @@ In a workspace that is not trusted, a workspace value of `dataLineageViz.dmvQuer
 ## Prerequisites
 
 - A saved database connection. See [Connections](../SECURITY.md#connections) for sign-in methods and credential storage.
-- Permissions: `VIEW DEFINITION` on the database for lineage; `SELECT` on a table for its statistics. Custom queries may need more.
+- SQL Server imports require `VIEW DEFINITION` on the database and [`SELECT` on `sys.sql_expression_dependencies`](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-sql-expression-dependencies-transact-sql#permissions). Table statistics require `SELECT` on the table. Custom queries may need additional permissions.
 - Platforms listed in the YAML: SQL Server 2016+, Azure SQL, Fabric Data Warehouse, Synapse Dedicated SQL Pool.
 - Each import query is limited by `dataLineageViz.dmvQueryTimeout` (default 120 seconds, range 10-600), except `platform-info` during import (see below).
 
@@ -39,7 +39,7 @@ Queries run during an import and when table statistics are requested:
 
 - `platform-info` identifies the platform. During import it is limited to 10 seconds (or `dmvQueryTimeout` if lower). If it is missing, fails or returns no row, the import continues and the platform is recorded as `Unknown database platform`.
 - Every table statistics request runs `platform-info` first (from the cached DMV YAML, including a custom file), under `dmvQueryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` selects the sampling clause ([profiling patterns](PROFILING_PATTERNS.md)). If the query is missing or fails, table statistics fail with an error.
-- `all-objects` lists every object in all schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it is missing or fails, those references stay unresolved and the import continues.
+- `all-objects` lists supported user objects visible across schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it is missing or fails, those references stay unresolved and the import continues.
 - A query with `phase: 2`, or without a `phase`, runs in Phase 2 with `{{SCHEMAS}}` expanded. This includes queries the extension does not use; their results are ignored. `phase: 1` marks a query that is not schema-filtered.
 - The row-count query reads `sys.partitions` on SQL Server. Fabric Warehouse uses a bounded `COUNT_BIG` over the selected table. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
 
@@ -94,11 +94,9 @@ queries:
       SELECT ... WHERE s1.name IN ({{SCHEMAS}}) OR d.referenced_schema_name IN ({{SCHEMAS}})
 ```
 
-### Example: keep a schema out of the model
+### Example: filter imported objects by schema
 
-To hide a schema from the wizard and the graph, add the same predicate to every
-query that returns objects. A restriction in only one query leaves the schema
-reachable through the others.
+To exclude Audit objects from the wizard and import queries, apply the filters below. References to Audit can still appear in other objects’ SQL or foreign keys. Use database permissions to restrict access.
 
 | Query | Built-in predicate | Restricted |
 |---|---|---|
@@ -111,7 +109,7 @@ ignores the wizard's schema selection (a warning is logged).
 
 ## Expected columns — the contract
 
-A query is expected to return the columns below. During import, column names are matched case-insensitively; table statistics read the `platform-info` column names exactly as listed below. Extra columns are ignored. Only `platform-info` during import is checked for its columns before use. For the other queries, a missing column can give empty or incomplete results, so test a custom query on a small database first.
+A query is expected to return the columns below. Import matches column names case-insensitively. Table statistics also match `engine_edition` in `platform-info` case-insensitively. Extra columns are ignored. Only `platform-info` during import is checked for its columns before use. For the other queries, a missing column can give empty or incomplete results, so test a custom query on a small database first.
 
 ### `schema-preview` — schema object counts (Phase 1)
 
@@ -121,7 +119,7 @@ A query is expected to return the columns below. During import, column names are
 | `type_code` | string | Object type code (see table below) |
 | `object_count` | int | Number of objects of that type in the schema |
 
-### `all-objects` — full object catalog (Phase 2, optional)
+### `all-objects` — visible object catalog (Phase 2, optional)
 
 Used to identify dependencies into unselected schemas and preserve schema casing.
 
@@ -147,7 +145,7 @@ This does not grant access to encrypted or restricted definitions.
 | `type_code` | string | Object type code (see table below) |
 | `body_script` | string/null | DDL body for SPs, views, functions. NULL for tables. |
 
-**Valid `type_code` values** — these are the standard `sys.objects.type` codes; the only deviation is `ET` for external tables (collapsed from `U` + `is_external = 1`):
+**Valid `type_code` values** — the query accepts the following `sys.objects.type` codes. It also maps tables with `is_external = 1` to `ET`.
 
 | Code | Object Type |
 |------|-------------|

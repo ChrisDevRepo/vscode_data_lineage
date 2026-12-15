@@ -66,7 +66,7 @@ bundles in `out/`. After a change to host code, restart the host
 (<kbd>Ctrl+Shift+F5</kbd>, <kbd>Cmd+Shift+F5</kbd> on macOS). After a webview change, rebuild it and reload the
 Extension Development Host window.
 
-To debug the webview, run **Developer: Open Webview Developer Tools** in the
+To debug the webview, run **Developer: Toggle Developer Tools** in the
 Extension Development Host.
 
 ## Project layout

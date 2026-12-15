@@ -10,13 +10,8 @@ Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
 ## Architectural boundaries
 
-- The AI uses three model lanes, each a LangChain chat model behind one model port: a VS Code language
-  model (Language Model API; a live model the chat lists, never an `ai.models` entry), which needs no
-  key; a named provider in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`), spoken to through
-  its own LangChain class (`ChatOpenAI` on the Responses API, for Azure on its v1 route, and `ChatAnthropic`) with
-  the entry's thinking level (`effort`); and any other OpenAI-compatible endpoint (Chat Completions or
-  Responses) whose entry settings go to the endpoint as written. The core ships the API-key
-  providers. The VS Code adapter stores keys in secret storage under the entry ID and registers
+- Three model lanes share one LangChain model port. VS Code lists live models through its Language Model API. VS Code or the provider extension manages credentials for these models, which have no `ai.models` entry.
+  Named providers in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`) use `ChatOpenAI` on the Responses API (Azure uses the v1 route) or `ChatAnthropic`, with the entry’s thinking level (`effort`). Other OpenAI-compatible entries use Chat Completions or Responses with the configured settings. The core ships the API-key providers. The VS Code adapter stores keys in secret storage under the entry ID and registers
   the VS Code language-model lane. VS Code owns Copilot sign-in.
   Structured output goes through LangChain's `withStructuredOutput`. Named Azure, OpenAI and
   Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use

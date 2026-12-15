@@ -142,7 +142,7 @@ built-in text of each release.
 The AI uses the model picked in the chat (start order: [FEATURES](FEATURES.md#ai-chat-panel)). For a request, the model
 receives:
 
-- the user's prompt and the conversation history as text;
+- the user's prompt, recent user and assistant messages and recent discovery tool results, within the session limits;
 - the lineage metadata and SQL definitions returned by the read tools run on
   the loaded model.
 
