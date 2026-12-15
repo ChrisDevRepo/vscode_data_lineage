@@ -304,6 +304,8 @@ export class ColumnTracer {
     const activeNorm = this.aspect.active_columns.map(this.columnKey);
     const entryEdges = new Map<number, ColumnEdge[]>();
     const deleteOnlyEntries = new Set<number>();
+    // The writer edge of an all-indirect entry: kept only when it attaches to the tracked closure.
+    const indirectWriterEdges = new Set<ColumnEdge>();
     const endpointKey = columnEndpointKeyFactory(nodeMap, model.identifierCaseSensitive);
     const committedRefs = this.aspect.edges.filter(edge => !isIndirectOnly(edge.transforms)).flatMap(edge => [
       { node: edge.from_node, col: edge.from_col },
@@ -502,14 +504,16 @@ export class ColumnTracer {
       if (writerEdge && writerTargetObj && !SCRIPT_TYPES.has(writerTargetObj.type) && !deleteOnlyTarget
         && (directStaged ? anchors.has(endpointKey(focusId, entry.out_col))
           : !entry.source_outside_scope && (entry.upstream_columns.length === 0 || indirectSeen))) {
-        stagedEdges.push({
+        const edge: ColumnEdge = {
           hop: 0, // Assigned by caller
           hop_node: focusId,
           from_node: focusId,
           from_col: entry.out_col,
           to_node: writerEdge.toNode,
           to_col: writerEdge.toCol,
-        });
+        };
+        stagedEdges.push(edge);
+        if (!directStaged && entry.upstream_columns.length > 0) indirectWriterEdges.add(edge);
       }
       entryEdges.set(entryIndex, stagedEdges.slice(stagedBeforeEntry));
       if (deleteOnlyTarget) deleteOnlyEntries.add(entryIndex);
@@ -569,6 +573,13 @@ export class ColumnTracer {
           rejectDetached(entryIndex, edges, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
           continue;
         }
+      }
+      // The indirect pairs of an all-indirect entry are always accepted; its writer edge is dropped
+      // when it attaches to no tracked endpoint.
+      const indirectWriter = edges.find(edge => indirectWriterEdges.has(edge));
+      if (indirectWriter && !attached.attaches(indirectWriter) && !downstreamAttached?.attaches(indirectWriter)) {
+        rejectedEdges.add(indirectWriter);
+        continue;
       }
       const directEdges = edges.filter(edge => !isIndirectOnly(edge.transforms));
       if (directEdges.length === 0 && entry.upstream_columns.length > 0) continue;
@@ -745,9 +756,10 @@ export interface ColumnFlowTargetResolution {
  * Resolves where one `column_flow` entry's recorded columns land. Attribution edges (one per
  * upstream real column) land on `writes_to.node` when named, else on the focus.
  * {@link ColumnFlowTargetResolution.writerEdge} is the writer→carrier relation, staged only for a
- * source-free entry, an anchored focus output or an entry whose sources are all indirect (never
- * beside a direct pair); explicit `null` declares no table write, and omission defaults
- * attribution to the focus without inferring a write target from topology or column names.
+ * source-free entry, an anchored focus output or an entry whose sources are all indirect and whose
+ * writer edge attaches to the tracked closure (never beside a direct pair); explicit `null`
+ * declares no table write, and omission defaults attribution to the focus without inferring a
+ * write target from topology or column names.
  *
  * @returns The attribution target and the writer edge available to stage, or `null` when
  *   `writes_to` names a node absent from the loaded model.
