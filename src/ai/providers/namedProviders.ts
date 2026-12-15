@@ -143,6 +143,8 @@ interface ListOptions {
  * deployment as `model`; the deployments route (`AzureChatOpenAI`) serves no Responses.
  */
 const AZURE_V1_PATH = '/openai/v1';
+/** The origin of a host-routed Azure request without `url`: only its path reaches the host. */
+const HOST_ROUTED_ORIGIN = 'https://host.invalid';
 export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 
@@ -275,7 +277,7 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
     apiKey: token ? () => token().catch(() => {
       throw new ModelPortError('no_permission', 'Azure credential unavailable.');
     }) : keyOf(credential, `Model entry "${entry.id}"`),
-    configuration: credential.kind === 'host' ? hostOptions(entry, credential.send, `${endpoint}${AZURE_V1_PATH}`) : {
+    configuration: credential.kind === 'host' ? hostOptions(entry, credential.send, `${endpoint || HOST_ROUTED_ORIGIN}${AZURE_V1_PATH}`) : {
       baseURL: `${endpoint}${AZURE_V1_PATH}`,
       fetch: azureFetch(delegated),
       dangerouslyAllowBrowser: delegatedResource && policy?.environment === 'browser',
