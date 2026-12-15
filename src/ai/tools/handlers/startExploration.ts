@@ -139,19 +139,28 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const claim = isRefining && isRefineCall && binding?.refinementText !== undefined && data.startObjectSpans.length
     ? bindCtStartClaim(binding, sess, binding.refinementText, data.startObjectSpans) : binding;
   const enforceBinding = claim !== undefined && refineAnalysisMode === 'ct';
-  const boundStart = (path: 'origin' | 'analysisMode', variant: 'ct_start_origin' | 'ct_start_mode', expected: string): ToolResult =>
-    s.logAndReturn('lineage_start_exploration', makeRejection({
-      fault: { code: REJECTION_CODES.invalidInput, path: [path], variant, facts: { target: expected }, typed: false },
-    }), loggedInput);
   if (enforceBinding) {
     // No column trace was routed or designated: the ct pick is the defect, bb the default.
-    if (currentCtStartBinding(claim, sess) && claim.origin === null && claim.ctEntry === false) return boundStart('analysisMode', 'ct_start_mode', 'bb');
+    if (currentCtStartBinding(claim, sess) && claim.origin === null && claim.ctEntry === false) {
+      const fault = {
+        code: REJECTION_CODES.invalidInput, variant: 'ct_start_mode', path: 'analysisMode', stated: true,
+      } as const;
+      return s.logAndReturn('lineage_start_exploration', makeRejection({
+        fault: { ...fault, path: [fault.path], typed: false },
+        errors: [fault],
+      }), loggedInput);
+    }
     if (!currentCtStartBinding(claim, sess) || claim.origin === null) {
       const result = s.logAndReturn('lineage_start_exploration', { clarification: CT_START_CLARIFICATION }, loggedInput);
       return { ...result, control: { kind: 'refusal', text: CT_START_CLARIFICATION } };
     }
     if (resolveModelNodeId(refineOrigin, getModelNodeMap(m), m.identifierCaseSensitive) !== claim.origin) {
-      return boundStart('origin', 'ct_start_origin', claim.origin);
+      return s.logAndReturn('lineage_start_exploration', makeRejection({
+        fault: {
+          code: REJECTION_CODES.invalidInput, variant: 'ct_start_origin', path: ['origin'],
+          facts: { target: claim.origin }, typed: false,
+        },
+      }), loggedInput);
     }
   }
   const bbTargetConflict = refineAnalysisMode === 'bb'

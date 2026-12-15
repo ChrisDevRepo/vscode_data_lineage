@@ -309,7 +309,10 @@ export const ISSUES = {
     ...CHECKED_INPUT,
     label: 'breaks the input contract of this tool',
     texts: {
-      ct_start_mode: (_p, f) => 'No column-trace start is designated; set /analysisMode to "' + f.target + '".',
+      ct_start_mode: {
+        reason: 'No column-trace start is designated; set /analysisMode to "bb".',
+        step: 'For whole-object lineage, send /targetColumns as [].',
+      },
       ct_start_origin: (_p, f) => 'Set /origin to the user-named start ' + f.target + '.',
       unlocked: (_p, f) => `At least one of ${f.missing} is required when verdict is analyze or passthrough.`,
       locked: (_p, f) => `classification=${f.classification} requires ${f.required}. This submission is missing ${f.missing}.`,
