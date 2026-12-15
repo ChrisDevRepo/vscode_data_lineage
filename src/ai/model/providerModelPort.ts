@@ -179,6 +179,8 @@ export interface ProviderChat {
   readonly hasProviderState?: (message: AIMessage) => boolean;
   /** Whether provider-specific error wording indicates a rejected strict tool schema. */
   readonly strictSchemaRefused?: (message: string) => boolean;
+  /** Extracts a viewer-facing reason while the SDK exception remains the diagnostic cause. */
+  readonly errorMessage?: (error: unknown) => string | undefined;
   /** Throws the {@link ModelPortError} of a chunk that ends generation as a provider failure. */
   check?(chunk: AIMessageChunk): void;
   /** Validates the protocol's terminal status after a streamed reply's chunks have joined. */
@@ -557,7 +559,7 @@ export class ProviderModelPort implements ModelPort {
       });
       return { message, toolCalls, finishReason, usage, fitFields };
     } catch (error) {
-      const failure = toPortError(error, signal);
+      const failure = toPortError(error, signal, undefined, this.chat.errorMessage?.(error));
       const cancelled = signal?.aborted || isPortCancellation(failure);
       // The strict fallback answers an explicit schema refusal before any reply part arrives.
       const cause = failure.cause;
@@ -811,14 +813,14 @@ function failureCode(error: unknown): ModelPortErrorCode {
  * One failure as a port error: cancellation by the signal, else a redacted message and the cause.
  * `code` is the provider's own classification when it has one; else the HTTP status names it.
  */
-export function toPortError(error: unknown, signal: AbortSignal | undefined, code?: ModelPortErrorCode): ModelPortError {
+export function toPortError(error: unknown, signal: AbortSignal | undefined, code?: ModelPortErrorCode, message?: string): ModelPortError {
   if (signal?.aborted) return cancelledError();
   if (error instanceof ModelPortError) return error;
   if (error instanceof Error && error.name === 'AbortError') return cancelledError();
   // The SDK can wrap a typed transport error in its own connection error.
   if (error instanceof Error && error.cause instanceof ModelPortError) return error.cause;
   const named = code ?? failureCode(error);
-  const text = error instanceof Error ? error.message : '';
+  const text = message ?? (error instanceof Error ? error.message : '');
   return new ModelPortError(named, sanitizeProviderError(text) || `Language model request failed (${named}).`, error);
 }
 

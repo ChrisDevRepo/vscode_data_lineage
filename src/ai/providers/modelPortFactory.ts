@@ -13,6 +13,9 @@ import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
 import type { HostEnvironment, SecretStore } from '../../ports';
 
+/** @public Hosts can reject a transport request with a viewer-safe reason. */
+export { ModelPortError };
+
 const retryCount = z.int().nonnegative().optional();
 const retryPolicy = z.strictObject({
   submissionRetries: retryCount,
@@ -53,7 +56,8 @@ export interface ModelPortSources {
   /**
    * Send every request of a named entry through the host, which holds the provider key and
    * endpoint. Capabilities are scoped to this function and entry within the chat session.
-   * Without it the core uses the entry's stored key.
+   * Without it the core uses the entry's stored key. Return HTTP errors as responses.
+   * If the service does not answer, reject with `new ModelPortError('provider_error', message)`.
    */
   readonly hostFetch?: HostFetch;
   readonly secrets?: Pick<SecretStore, 'get'>;

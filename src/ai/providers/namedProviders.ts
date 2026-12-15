@@ -14,6 +14,7 @@
  * Responses lanes.
  */
 import type { Logger } from '../../utils/log';
+import { isRecord } from '../../utils/isRecord';
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatAnthropic, type ChatAnthropicInput } from '@langchain/anthropic';
@@ -43,8 +44,19 @@ import {
  * viewer and model and adds the credentials and endpoint; the core passes only the routes of the
  * entry's provider ({@link NamedProvider.routes}). It must not follow redirects or retry. It takes
  * the origin from its own record of the entry and uses only the path of `request.url`.
+ * When the service cannot return a response, reject with
+ * `new ModelPortError('provider_error', message)` to end the turn with a viewer-safe reason.
+ * Return HTTP errors as responses.
  */
 export type HostFetch = (entry: NamedModelEntry, request: Request) => Promise<Response>;
+
+/** The host's HTTP reason before the SDK adds diagnostic text. */
+function hostHttpReason(error: unknown): string | undefined {
+  if (!(error instanceof Anthropic.APIError || error instanceof OpenAI.APIError) || !error.status) return;
+  const reason = error instanceof Anthropic.APIError ? error.apiMessage
+    : isRecord(error.error) ? error.error.message : undefined;
+  return typeof reason === 'string' && reason.trim() ? `${error.status} ${reason}` : undefined;
+}
 
 type ApiKeyCredential = { readonly kind: 'api-key'; readonly apiKey: string };
 
@@ -331,7 +343,7 @@ function capabilitiesOf(
       const status = error instanceof Anthropic.APIConnectionTimeoutError ? 'timeout'
         : error instanceof Anthropic.APIError ? error.status ?? 'error' : 'error';
       logger?.debug(`model-capabilities lookup failed model=${entry.model} status=${status}`);
-      throw toPortError(error, undefined);
+      throw toPortError(error, undefined, undefined, credential.kind === 'host' ? hostHttpReason(error) : undefined);
     },
   );
   lookups.set(route, pending);
@@ -475,6 +487,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
     check: checkFinish,
     hasProviderState: provider.responses ? hasOpenAiReasoning : undefined,
     strictSchemaRefused: provider.strictSchemaRefused,
+    errorMessage: credential.kind === 'host' ? hostHttpReason : undefined,
     finishStream: provider.responses ? checkResponsesStream : undefined,
   };
 }
