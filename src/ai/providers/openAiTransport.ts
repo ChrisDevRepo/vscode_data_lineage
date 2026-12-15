@@ -25,7 +25,7 @@ import { parseJson } from '../support/inputNormalization';
 import { sanitizeProviderError } from '../support/text';
 import type { HostEnvironment } from '../../ports';
 
-/** Why a 200 body of a plain request is no completion, or `undefined` when it is one. */
+/** Why a successful body of a plain request is no completion, if any. */
 function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): ModelPortError | undefined {
   const body = parseJson(text);
   // The provider's own error envelope: the message the streamed path takes from the SDK's error.
@@ -37,23 +37,28 @@ function replyFailure(text: string, apiType: OpenAiModelEntry['apiType']): Model
 }
 
 /**
- * The plain client's `fetch` (the SDK's documented hook). LangChain reads a plain body as a
- * completion and fails with its own `TypeError` on one that holds none, and never reads `error`.
- * The body is read once, here, and handed on as a new `Response`. A failing body is handed on as a
- * body that errors with the port error: the SDK's retry sees a thrown fetch as a connection fault
- * and sends the request again, and a read error reaches the caller as it is.
+ * Defer body validation until the SDK consumes it, after the SDK's connection retry boundary.
+ * The SDK skips parsing a 204, and 204 and 205 cannot carry a body. Use a body-bearing status on
+ * the parsing response for those two so the empty body gets the same diagnostic as other replies.
  */
 function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
   return async (input, init) => {
     const response = await globalThis.fetch(input, init);
     if (!response.ok) return response;
-    const text = await response.text();
-    const failure = replyFailure(text, apiType);
-    const { status, statusText } = response;
+    const { status } = response;
     const headers = new Headers(response.headers);
     headers.delete('content-encoding');
     headers.delete('content-length');
-    return new Response(failure ? new ReadableStream({ start: (controller) => controller.error(failure) }) : text, { status, statusText, headers });
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const text = await response.text();
+        const failure = replyFailure(text, apiType);
+        if (failure) throw failure;
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    return new Response(body, { status: status === 204 || status === 205 ? 200 : status, headers });
   };
 }
 

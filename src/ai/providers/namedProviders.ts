@@ -22,6 +22,7 @@ import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { ModelPortError } from '../model/modelPort';
+import { sha256 } from '../support/sha256';
 import {
   ProviderModelPort,
   providerErrorLine,
@@ -79,7 +80,9 @@ interface NamedProvider {
    * The model's capabilities as the provider's API reports them, for a provider that does; `null`
    * when it reports none or the lookup fails.
    */
-  capabilities?(entry: NamedModelEntry, credential: Credential, logger?: Logger): Promise<ModelCapabilities | null>;
+  capabilities?(
+    entry: NamedModelEntry, credential: Credential, session: object, logger?: Logger,
+  ): Promise<ModelCapabilities | null>;
   /** The `METHOD /path` requests (from the base URL) a host may be sent for `entry`; no others. */
   routes(entry: NamedModelEntry): readonly string[];
   /** Native call options for function tools; `strict` makes their arguments schema-bound. */
@@ -288,27 +291,43 @@ function logged(
 }
 
 const LOOKUP_TIMEOUT_MS = 10_000;
-const modelCapabilities = new Map<string, ModelCapabilities | null>();
+type CapabilityLookups = Map<string, Promise<ModelCapabilities | null>>;
+const sessionCapabilities = new WeakMap<object, Map<HostFetch | string, CapabilityLookups>>();
 
 /**
- * The capabilities of an Anthropic model from its Models API, read once per model and session. A
- * failed lookup is the same as none reported (and not kept): the model then gets no thinking
- * level, and the port's warning says so. The request gives up after {@link LOOKUP_TIMEOUT_MS}, so
- * it holds a turn at most 10 s; the debug line names only the status.
+ * Read Anthropic model capabilities once per authorized provider route and chat session.
+ * A failed lookup expires immediately and leaves the thinking level unset. The request gives up
+ * after {@link LOOKUP_TIMEOUT_MS} and the debug line names only the status.
  */
-async function capabilitiesOf(entry: NamedModelEntry, credential: Credential, logger?: Logger): Promise<ModelCapabilities | null> {
-  const known = modelCapabilities.get(entry.model);
-  if (known !== undefined) return known;
-  const client = anthropicClient(keyOf(credential), endpoint(entry, credential, ANTHROPIC_BASE_URL));
-  try {
-    const { capabilities } = await client.models.retrieve(entry.model, {}, { maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS });
-    modelCapabilities.set(entry.model, capabilities);
-    return capabilities;
-  } catch (error) {
-    const status = error instanceof Anthropic.APIConnectionTimeoutError ? 'timeout' : error instanceof Anthropic.APIError ? error.status ?? 'error' : 'error';
-    logger?.debug(`model-capabilities lookup failed model=${entry.model} status=${status}`);
-    return null;
-  }
+function capabilitiesOf(
+  entry: NamedModelEntry, credential: Credential, session: object, logger?: Logger,
+): Promise<ModelCapabilities | null> {
+  const connection = endpoint(entry, credential, ANTHROPIC_BASE_URL);
+  const grant = credential.kind === 'host' ? credential.send : sha256(credential.apiKey);
+  // The host chooses the actual endpoint and key from its record for this entry.
+  const route = JSON.stringify([
+    connection.baseURL, entry.model, credential.kind === 'host' ? entry.id : null,
+  ]);
+  const grants = sessionCapabilities.get(session) ?? new Map<HostFetch | string, CapabilityLookups>();
+  const lookups: CapabilityLookups = grants.get(grant) ?? new Map();
+  sessionCapabilities.set(session, grants);
+  grants.set(grant, lookups);
+  const known = lookups.get(route);
+  if (known) return known;
+
+  const client = anthropicClient(keyOf(credential), connection);
+  const pending = client.models.retrieve(entry.model, {}, { maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS }).then(
+    ({ capabilities }) => capabilities,
+    (error: unknown) => {
+      lookups.delete(route);
+      const status = error instanceof Anthropic.APIConnectionTimeoutError ? 'timeout'
+        : error instanceof Anthropic.APIError ? error.status ?? 'error' : 'error';
+      logger?.debug(`model-capabilities lookup failed model=${entry.model} status=${status}`);
+      return null;
+    },
+  );
+  lookups.set(route, pending);
+  return pending;
 }
 
 async function listAnthropic(credential: ApiKeyCredential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {

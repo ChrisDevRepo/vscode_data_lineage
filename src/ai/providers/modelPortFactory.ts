@@ -52,7 +52,8 @@ export interface ModelPortSources {
   readonly models?: unknown;
   /**
    * Send every request of a named entry through the host, which holds the provider key and
-   * endpoint. Without it the core uses the entry's stored key.
+   * endpoint. Capabilities are scoped to this function and entry within the chat session.
+   * Without it the core uses the entry's stored key.
    */
   readonly hostFetch?: HostFetch;
   readonly secrets?: Pick<SecretStore, 'get'>;
@@ -64,6 +65,8 @@ export interface ModelPortSources {
  */
 export type ConfiguredModelPortOptions = ProviderModelPortOptions & {
   readonly entryId: string;
+  /** Stable identity of the authorized session. Omit for a standalone model port. */
+  readonly providerSession?: object;
   /** Wait for a user action on the same live turn after a status read fails repeatedly. */
   readonly pauseSynthesis?: (signal?: AbortSignal) => Promise<void>;
 };
@@ -90,7 +93,7 @@ export async function createConfiguredModelPort(
   const submissionRetries = policy.data?.submissionRetries;
   const canEditCatalog = sources.readOnlyCatalog === false;
   const missingModel = canEditCatalog ? live?.emptyNotice ?? NO_MODEL_MESSAGE : NO_AVAILABLE_MODELS;
-  const { entryId, pauseSynthesis, ...portOptions } = options;
+  const { entryId, providerSession = {}, pauseSynthesis, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (!live) throw new ModelPortError('invalid_request', missingModel);
     const chat = live.chat(entryId);
@@ -106,7 +109,9 @@ export async function createConfiguredModelPort(
       : missingModel);
   }
   const named = async (model: NamedModelEntry, credential: Credential) => {
-    const capabilities = await NAMED_PROVIDERS[model.provider].capabilities?.(model, credential, options.logger);
+    const capabilities = await NAMED_PROVIDERS[model.provider].capabilities?.(
+      model, credential, providerSession, options.logger,
+    );
     const background = asyncSynthesis === true && authorizeSynthesis && pauseSynthesis
       ? { authorize: () => authorizeSynthesis(model), pause: pauseSynthesis, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
       : undefined;

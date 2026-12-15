@@ -426,6 +426,7 @@ export class ChatController {
       const port = await (this.deps.createPort ?? createConfiguredModelPort)(sources, {
         ...(turn.currentModel && { pauseSynthesis: () => this.waitForResume(turn, entry.id, sink) }),
         entryId: entry.id,
+        providerSession: session.providerSession,
         requestId,
         logger: turnLogger,
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),

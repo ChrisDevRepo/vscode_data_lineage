@@ -99,6 +99,14 @@ type DiscoveryTranscriptTurn = readonly [
 export class AiSession {
   /** Unique session identifier for log correlation and telemetry. */
   public id: string;
+  private providerScope?: { readonly id: string };
+
+  /** Opaque model access scope for the current chat, rotated when the session ID changes. */
+  public get providerSession(): object {
+    if (this.providerScope?.id !== this.id) this.providerScope = { id: this.id };
+    return this.providerScope;
+  }
+
   /**
    * Identifier of the exploration approved in this chat, or `null` before the first approval.
    * Minted at {@link activatePendingExploration} (the sole engine publisher), cleared by
