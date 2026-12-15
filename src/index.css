@@ -1493,12 +1493,6 @@ body[data-ln-reduce-motion] *::after {
   color: inherit;
 }
 
-/* HelpModal — code/pattern example block */
-.ln-help-code-block {
-  background: var(--ln-wizard-input-bg);
-  border: 1px solid var(--ln-wizard-border);
-}
-
 /* HelpModal — analysis type card */
 .ln-help-analysis-card {
   background: var(--ln-wizard-input-bg);

@@ -49,7 +49,7 @@ import { AnalysisSidebar } from './AnalysisSidebar';
 import { AiViewBanner } from './AiViewBanner';
 import { BookmarkBanner } from './BookmarkBanner';
 import { BookmarkInfoCard } from './BookmarkInfoCard';
-import { Toolbar } from './Toolbar';
+import { Toolbar, type ForwardedToolbarProps } from './Toolbar';
 import { NodeInfoBar } from './NodeInfoBar';
 import { DetailSearchSidebar, type SearchSqlBodies } from './DetailSearchSidebar';
 import type { FilterState, TraceState, ObjectType, ExtensionConfig, DatabaseModel, AnalysisMode, AnalysisType } from '../engine/types';
@@ -521,12 +521,11 @@ function serializeTraceAffordances(nodeId: string, controls: TraceNodeControls):
   return { nodeId, in: serializeSideAffordance(controls.in), out: serializeSideAffordance(controls.out) };
 }
 
-interface GraphCanvasProps {
+interface GraphCanvasProps extends ForwardedToolbarProps {
   flowNodes: FlowNode[];
   flowEdges: FlowEdge[];
   trace: TraceState;
   filter: FilterState;
-  filteredNodeCount: number | null;
   highlightedNodeId?: string | null;
   /** The underlying graphology instance for structural analysis. */
   graph?: Graph | null;
@@ -546,18 +545,6 @@ interface GraphCanvasProps {
   onTraceEnd: (onComplete?: () => void) => void;
   /** Callback to reset all filters and traces. */
   onResetAll: () => void;
-  onToggleType: (type: ObjectType) => void;
-  /** Callback to toggle 'Isolated Nodes' filter. */
-  onToggleIsolated: () => void;
-  onToggleFocusSchema: (schema: string) => void;
-  onToggleSchema?: (schema: string) => void;
-  onSelectAllSchemas?: (schemas: string[]) => void;
-  onSelectNoneSchemas?: (schemas: string[]) => void;
-  onToggleExternalRefs?: () => void;
-  onToggleExternalRefType?: (subType: 'file' | 'db') => void;
-  exclusionPatterns?: string[];
-  onAddExclusionPattern?: (pattern: string) => void;
-  onRemoveExclusionPattern?: (pattern: string) => void;
   availableSchemas?: string[];
   /** Schemas with at least one node after all filters — for legend display. */
   renderedSchemas?: string[];
@@ -565,16 +552,6 @@ interface GraphCanvasProps {
   graphErrorContext?: Record<string, unknown>;
   /** Reset key that clears the canvas ErrorBoundary when the rendered scope changes. */
   graphErrorResetKey?: string;
-  /** Callback to refresh the current project data. */
-  onRefresh: () => void;
-  /** Callback to trigger a full graph rebuild (e.g. after filter change). */
-  onRebuild?: () => void;
-  rebuildLabel?: string;
-  /** Omit when the host handles source navigation. */
-  onBack?: () => void;
-  /** Supply the help action to enable its button and keyboard shortcut. */
-  onHelp?: () => void;
-  onOpenDdlViewer?: () => void;
   isDetailSearchOpen?: boolean;
   onToggleDetailSearch?: () => void;
   searchSqlBodies?: SearchSqlBodies;
@@ -619,36 +596,10 @@ interface GraphCanvasProps {
   estimateTraceSize?: (upstreamLevels: number, downstreamLevels: number) => number;
   /** Display name of the active source (e.g. dacpac filename). */
   sourceName?: string;
-  /** List of saved filter profiles (bookmarks). */
-  filterProfiles?: FilterProfile[];
-  activeProjectId?: string | null;
-  activeViewId?: string | null;
-  /** Whether the current view has unsaved changes. */
-  isViewModified?: boolean;
-  onSaveView?: (name: string) => void;
-  onApplyView?: (profile: FilterProfile) => void;
-  onDeleteView?: (profileId: string) => void;
-  onUpdateView?: (profileId: string) => void;
-  /** Whether any filters have changed relative to the default or last saved state. */
-  isFilterDirty?: boolean;
-  /** Increments when the extension asks to go back; passed to the toolbar. */
-  backRequest?: number;
-  /** When true, analysis and trace-start are disabled (trace/analysis/bookmark mode active). */
-  isModeLocked?: boolean;
   /** Whether the current trace scope supports manual add/prune controls. */
   canEditTraceScope?: boolean;
-  /** Whether a fresh trace/path/analysis mode can be started from the current view. */
-  canStartNewScopedMode?: boolean;
-  /** Whether Object View / Schema View can be toggled from the current view. */
-  canSwitchGraphMode?: boolean;
   /** The current graph abstraction level (full object graph or overview schema graph). */
   graphMode?: GraphMode;
-  onGraphModeChange?: (mode: GraphMode) => void;
-  /**
-   * Set on initial load/reset: `true` when the model is below the overview threshold. Disables the
-   * Schema View button; never re-derived from filter changes.
-   */
-  schemaViewSoftDisabled?: boolean;
   /**
    * Object-level node IDs that passed all filters (from useGraphology flowNodes). In overview mode
    * flowNodes are schema aggregates; this keeps the object-level truth.
@@ -704,16 +655,6 @@ interface GraphCanvasProps {
   isExpandedSchemaViewActive?: boolean;
   /** Schemas currently expanded into object nodes in Expanded Schema View. */
   expandedSchemas?: ReadonlySet<string>;
-  /** Collapses all expanded schemas and returns to Schema View. */
-  onResetExpandedSchemaView?: () => void;
-  /** Whether collapsed schema clusters are currently rendered beside expanded object nodes. */
-  showExpandedSchemaClusters?: boolean;
-  /** Toggles the visual-only rendering of collapsed schema clusters in Expanded Schema View. */
-  onToggleExpandedSchemaClusters?: () => void;
-  /** Schemas currently expanded in expanded schema view; shown in compact control tooltips. */
-  expandedSchemaCount?: number;
-  /** Expands all schemas at once and enters Expanded Schema View. */
-  onExpandAllSchemas?: () => void;
   /**
    * IDs of working-set nodes collapsed inside a schema cluster, passed to the toolbar search for
    * three-state partitioning.
@@ -724,122 +665,91 @@ interface GraphCanvasProps {
 }
 
 /** Renders the lineage graph and coordinates viewport, selection, filtering and graph modes. */
-export function GraphCanvas({
-  flowNodes,
-  flowEdges,
-  trace,
-  filter,
-  filteredNodeCount,
-  highlightedNodeId,
-  graph,
-  config,
-  onNodeClick,
-  onClearSelection,
-  onSchemaNodeSelect,
-  onNodeContextMenu,
-  onShowDetails,
-  onStartTraceImmediate,
-  onTraceApply,
-  onTraceEnd,
-  onResetAll,
-  onToggleType,
-  onToggleIsolated,
-  onToggleFocusSchema,
-  onToggleSchema,
-  onSelectAllSchemas,
-  onSelectNoneSchemas,
-  onToggleExternalRefs,
-  onToggleExternalRefType,
-  exclusionPatterns,
-  onAddExclusionPattern,
-  onRemoveExclusionPattern,
-  availableSchemas,
-  renderedSchemas,
-  graphErrorContext,
-  graphErrorResetKey,
-  onRefresh,
-  onRebuild,
-  rebuildLabel,
-  onBack,
-  onHelp,
-  onOpenDdlViewer,
-  isDetailSearchOpen,
-  onToggleDetailSearch,
-  searchSqlBodies,
-  reportAction,
-  isTraceTreeCollapsed,
-  onToggleTraceTreeCollapsed,
-  traceScopeGraph,
-  modelGraph = null,
-  setFocusTargets,
-  exitFocusPaths,
-  isFocusPaths,
-  focusTargetIds,
-  navigatorTrace,
-  onResetTrace,
-  onAddTraceNeighbors,
-  onShrinkTraceLevel,
-  growableTraceNodeIds,
-  model,
-  infoBarNodeId,
-  onCloseInfoBar,
-  analysisMode,
-  onOpenAnalysis,
-  onCloseAnalysis,
-  onSelectAnalysisGroup,
-  onClearAnalysisGroup,
-  onApplyPath,
-  isRebuilding = false,
-  estimateTraceSize,
-  sourceName,
-  filterProfiles,
-  activeProjectId,
-  activeViewId,
-  isViewModified,
-  onSaveView,
-  onApplyView,
-  onDeleteView,
-  onUpdateView,
-  isFilterDirty,
-  backRequest,
-  isModeLocked = false,
-  canEditTraceScope = false,
-  canStartNewScopedMode = false,
-  canSwitchGraphMode = false,
-  graphMode = 'full',
-  onGraphModeChange,
-  schemaViewSoftDisabled = false,
-  filteredObjectIds,
-  onSaveTraceBookmark,
-  onSaveAnalysisBookmark,
-  aiPreview,
-  onSaveAiBookmark,
-  onDiscardAiPreview,
-  activeAdvancedProfile,
-  bookmarkStaleNames,
-  onExitAdvancedBookmark,
-  viewportPreserveVersion = 0,
-  onCameraChange,
-  pendingViewport,
-  onPendingViewportApplied,
-  useFullModel,
-  onToggleFullModel,
-  filteredOutCount,
-  onTraceAddNeighbor,
-  onTracePruneNode,
-  onOpenExpandedSchemaViewForNode,
-  onExpandExpandedSchemaViewSchema,
-  onCenterExpandedSchemaViewSchema,
-  isExpandedSchemaViewActive,
-  expandedSchemas,
-  onResetExpandedSchemaView,
-  showExpandedSchemaClusters = true,
-  onToggleExpandedSchemaClusters,
-  expandedSchemaCount = 0,
-  onExpandAllSchemas,
-  collapsedSchemaNodeIds,
-  renderLimitNotice,
-}: GraphCanvasProps) {
+export function GraphCanvas(props: GraphCanvasProps) {
+  const {
+    flowNodes,
+    flowEdges,
+    trace,
+    filter,
+    highlightedNodeId,
+    graph,
+    config,
+    onNodeClick,
+    onClearSelection,
+    onSchemaNodeSelect,
+    onNodeContextMenu,
+    onShowDetails,
+    onStartTraceImmediate,
+    onTraceApply,
+    onTraceEnd,
+    onResetAll,
+    availableSchemas,
+    renderedSchemas,
+    graphErrorContext,
+    graphErrorResetKey,
+    isDetailSearchOpen,
+    onToggleDetailSearch,
+    searchSqlBodies,
+    reportAction,
+    isTraceTreeCollapsed,
+    onToggleTraceTreeCollapsed,
+    traceScopeGraph,
+    modelGraph = null,
+    setFocusTargets,
+    exitFocusPaths,
+    isFocusPaths,
+    focusTargetIds,
+    navigatorTrace,
+    onResetTrace,
+    onAddTraceNeighbors,
+    onShrinkTraceLevel,
+    growableTraceNodeIds,
+    model,
+    infoBarNodeId,
+    onCloseInfoBar,
+    analysisMode,
+    onOpenAnalysis,
+    onCloseAnalysis,
+    onSelectAnalysisGroup,
+    onClearAnalysisGroup,
+    onApplyPath,
+    isRebuilding = false,
+    estimateTraceSize,
+    sourceName,
+    isModeLocked = false,
+    canEditTraceScope = false,
+    canStartNewScopedMode = false,
+    canSwitchGraphMode = false,
+    graphMode = 'full',
+    schemaViewSoftDisabled = false,
+    filteredObjectIds,
+    onSaveTraceBookmark,
+    onSaveAnalysisBookmark,
+    aiPreview,
+    onSaveAiBookmark,
+    onDiscardAiPreview,
+    activeAdvancedProfile,
+    bookmarkStaleNames,
+    onExitAdvancedBookmark,
+    viewportPreserveVersion = 0,
+    onCameraChange,
+    pendingViewport,
+    onPendingViewportApplied,
+    useFullModel,
+    onToggleFullModel,
+    filteredOutCount,
+    onTraceAddNeighbor,
+    onTracePruneNode,
+    onOpenExpandedSchemaViewForNode,
+    onExpandExpandedSchemaViewSchema,
+    onCenterExpandedSchemaViewSchema,
+    isExpandedSchemaViewActive,
+    expandedSchemas,
+    showExpandedSchemaClusters = true,
+    expandedSchemaCount = 0,
+    collapsedSchemaNodeIds,
+    renderLimitNotice,
+  } = props;
   const { fitView, getNode, setCenter, getNodes, getEdges, setViewport } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
   const graphRebuildingRef = useRef(isRebuilding);
@@ -1927,23 +1837,23 @@ export function GraphCanvas({
     <div className="flex flex-col h-full">
       <Toolbar
         types={filter.types}
-        onToggleType={onToggleType}
+        onToggleType={props.onToggleType}
         hideIsolated={filter.hideIsolated}
-        onToggleIsolated={onToggleIsolated}
+        onToggleIsolated={props.onToggleIsolated}
         focusSchemas={filter.focusSchemas}
-        onToggleFocusSchema={onToggleFocusSchema}
+        onToggleFocusSchema={props.onToggleFocusSchema}
         selectedSchemas={filter.schemas}
-        onToggleSchema={onToggleSchema}
-        onSelectAllSchemas={onSelectAllSchemas}
-        onSelectNoneSchemas={onSelectNoneSchemas}
+        onToggleSchema={props.onToggleSchema}
+        onSelectAllSchemas={props.onSelectAllSchemas}
+        onSelectNoneSchemas={props.onSelectNoneSchemas}
         availableSchemas={availableSchemas}
-        onRefresh={onRefresh}
-        onRebuild={onRebuild}
-        rebuildLabel={rebuildLabel}
+        onRefresh={props.onRefresh}
+        onRebuild={props.onRebuild}
+        rebuildLabel={props.rebuildLabel}
         isRebuilding={isRebuilding}
-        onBack={onBack}
-        onHelp={onHelp}
-        onOpenDdlViewer={onOpenDdlViewer}
+        onBack={props.onBack}
+        onHelp={props.onHelp}
+        onOpenDdlViewer={props.onOpenDdlViewer}
         onExportDrawio={handleExportDrawio}
         hasHighlightedNode={!!highlightedNodeId}
         onToggleDetailSearch={onToggleDetailSearch}
@@ -1953,41 +1863,41 @@ export function GraphCanvas({
         onOpenAnalysis={onOpenAnalysis}
         showExternalRefs={filter.showExternalRefs}
         externalRefTypes={filter.externalRefTypes}
-        onToggleExternalRefs={onToggleExternalRefs}
-        onToggleExternalRefType={onToggleExternalRefType}
-        exclusionPatterns={exclusionPatterns}
-        onAddExclusionPattern={onAddExclusionPattern}
-        onRemoveExclusionPattern={onRemoveExclusionPattern}
+        onToggleExternalRefs={props.onToggleExternalRefs}
+        onToggleExternalRefType={props.onToggleExternalRefType}
+        exclusionPatterns={props.exclusionPatterns}
+        onAddExclusionPattern={props.onAddExclusionPattern}
+        onRemoveExclusionPattern={props.onRemoveExclusionPattern}
         onExecuteSearch={handleExecuteSearch}
         onStartTrace={onStartTraceImmediate}
         allNodes={model?.nodes ?? NO_NODES}
         visibleNodeIds={visibleNodeIds}
-        filteredNodeCount={filteredNodeCount}
+        filteredNodeCount={props.filteredNodeCount}
         renderedNodeCount={flowNodes.length}
         overviewThreshold={effectiveOverviewThreshold(config)}
         renderLimit={config.renderLimit}
-        filterProfiles={filterProfiles}
-        activeProjectId={activeProjectId}
-        activeViewId={activeViewId}
-        isViewModified={isViewModified}
-        onSaveView={onSaveView}
-        onApplyView={onApplyView}
-        onDeleteView={onDeleteView}
-        onUpdateView={onUpdateView}
-        isFilterDirty={isFilterDirty}
-        backRequest={backRequest}
+        filterProfiles={props.filterProfiles}
+        activeProjectId={props.activeProjectId}
+        activeViewId={props.activeViewId}
+        isViewModified={props.isViewModified}
+        onSaveView={props.onSaveView}
+        onApplyView={props.onApplyView}
+        onDeleteView={props.onDeleteView}
+        onUpdateView={props.onUpdateView}
+        isFilterDirty={props.isFilterDirty}
+        backRequest={props.backRequest}
         isModeLocked={isModeLocked}
         canStartNewScopedMode={canStartNewScopedMode}
         canSwitchGraphMode={canSwitchGraphMode}
         graphMode={graphMode}
-        onGraphModeChange={onGraphModeChange}
+        onGraphModeChange={props.onGraphModeChange}
         schemaViewSoftDisabled={schemaViewSoftDisabled}
         isExpandedSchemaViewActive={!!isExpandedSchemaViewActive}
-        onResetExpandedSchemaView={onResetExpandedSchemaView}
+        onResetExpandedSchemaView={props.onResetExpandedSchemaView}
         showExpandedSchemaClusters={showExpandedSchemaClusters}
-        onToggleExpandedSchemaClusters={onToggleExpandedSchemaClusters}
+        onToggleExpandedSchemaClusters={props.onToggleExpandedSchemaClusters}
         expandedSchemaCount={expandedSchemaCount}
-        onExpandAllSchemas={onExpandAllSchemas}
+        onExpandAllSchemas={props.onExpandAllSchemas}
         collapsedSchemaNodeIds={collapsedSchemaNodeIds}
       />
 

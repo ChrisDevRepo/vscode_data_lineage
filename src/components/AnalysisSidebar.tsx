@@ -48,9 +48,9 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
   );
 
   const groupElements: React.ReactNode[] = [];
-  if (analysis.type === 'external-refs' && result.groups.length > 0) {
-    let lastKind: string | undefined;
-    for (const group of result.groups) {
+  let lastKind: string | undefined;
+  for (const group of result.groups) {
+    if (analysis.type === 'external-refs') {
       const kind = String(group.meta?.kind ?? '');
       if (kind !== lastKind) {
         lastKind = kind;
@@ -64,30 +64,17 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
           </div>
         );
       }
-      groupElements.push(
-        <AnalysisGroupItem
-          key={group.id}
-          group={group}
-          analysisType={analysis.type}
-          isActive={activeGroupId === group.id}
-          onClick={() => handleGroupClick(group.id)}
-          graph={graph}
-        />
-      );
     }
-  } else {
-    for (const group of result.groups) {
-      groupElements.push(
-        <AnalysisGroupItem
-          key={group.id}
-          group={group}
-          analysisType={analysis.type}
-          isActive={activeGroupId === group.id}
-          onClick={() => handleGroupClick(group.id)}
-          graph={graph}
-        />
-      );
-    }
+    groupElements.push(
+      <AnalysisGroupItem
+        key={group.id}
+        group={group}
+        analysisType={analysis.type}
+        isActive={activeGroupId === group.id}
+        onClick={() => handleGroupClick(group.id)}
+        graph={graph}
+      />
+    );
   }
 
   return (

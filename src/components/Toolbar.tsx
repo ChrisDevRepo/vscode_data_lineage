@@ -16,53 +16,25 @@ import type { FilterProfile } from '../engine/projectStore';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
 import { ToolbarOverflowMenu, useToolbarOverflow, type ToolbarItem } from './toolbarOverflow';
 
-interface ToolbarProps {
-  types: Set<ObjectType>;
+/** Toolbar inputs supplied directly by the graph canvas caller. */
+export interface ForwardedToolbarProps {
   onToggleType: (type: ObjectType) => void;
-  /** Whether nodes with no edges are currently hidden. */
-  hideIsolated: boolean;
   onToggleIsolated: () => void;
-  /** Set of schemas that are currently highlighted or "focused" in the graph. */
-  focusSchemas: Set<string>;
   onToggleFocusSchema: (schema: string) => void;
-  selectedSchemas?: Set<string>;
   /** Callback to toggle visibility for a specific schema. */
   onToggleSchema?: (schema: string) => void;
   onSelectAllSchemas?: (schemas: string[]) => void;
   onSelectNoneSchemas?: (schemas: string[]) => void;
-  /** List of all unique schema names present in the current model. */
-  availableSchemas?: string[];
-  /** Callback to reset all filters to their default state. */
+  /** Refreshes the graph view from the current project data. */
   onRefresh: () => void;
   /** Callback to re-extract metadata and completely rebuild the graph. */
   onRebuild?: () => void;
   rebuildLabel?: string;
-  /** Whether a rebuild (re-extract or config-triggered) is currently in flight. */
-  isRebuilding?: boolean;
   /** Omit when the host handles source navigation. */
   onBack?: () => void;
   /** Supply the help action to enable its button and keyboard shortcut. */
   onHelp?: () => void;
   onOpenDdlViewer?: () => void;
-  onExportDrawio?: () => void;
-  /** Whether a node is currently selected/highlighted in the canvas. */
-  hasHighlightedNode?: boolean;
-  onExecuteSearch?: (name: string, schema?: string) => void;
-  onStartTrace?: (nodeId: string) => void;
-  /**
-   * Nodes in the working set but collapsed inside a schema cluster; {@link SearchWithAutocomplete}
-   * uses them for three-state search partitioning.
-   */
-  collapsedSchemaNodeIds?: Set<string>;
-  onToggleDetailSearch?: () => void;
-  isDetailSearchOpen?: boolean;
-  /** Whether an analysis mode (islands, hubs, etc.) is currently active. */
-  isAnalysisActive?: boolean;
-  analysisType?: AnalysisType | null;
-  onOpenAnalysis?: (type: AnalysisType) => void;
-  /** Whether external references (cross-DB, files) are shown. */
-  showExternalRefs?: boolean;
-  externalRefTypes?: Set<'file' | 'db'>;
   onToggleExternalRefs?: () => void;
   onToggleExternalRefType?: (subType: 'file' | 'db') => void;
   /** List of glob patterns used to exclude objects by name. */
@@ -94,11 +66,7 @@ interface ToolbarProps {
   canStartNewScopedMode?: boolean;
   /** Whether Object View / Schema View can be toggled from the current view. */
   canSwitchGraphMode?: boolean;
-  /** Object View / Schema View state. */
-  graphMode: GraphMode;
   onGraphModeChange?: (mode: GraphMode) => void;
-  /** Whether overview currently renders schema clusters and object nodes. */
-  isExpandedSchemaViewActive?: boolean;
   /** Callback to collapse all expanded schemas and return to Schema View. */
   onResetExpandedSchemaView?: () => void;
   /** Whether collapsed schema clusters are visible beside expanded object nodes. */
@@ -108,23 +76,59 @@ interface ToolbarProps {
   expandedSchemaCount?: number;
   /** Callback to expand all schemas at once and enter Expanded Schema View. */
   onExpandAllSchemas?: () => void;
+  /** Node count after all filters, shown in the status bar; null while no graph is built. */
+  filteredNodeCount: number | null;
+  /**
+   * Set on initial load/reset: `true` when the model is below the overview threshold. Disables the
+   * Schema View button until the user opts in via settings; never re-derived from filter changes.
+   */
+  schemaViewSoftDisabled?: boolean;
+}
+
+interface ToolbarProps extends ForwardedToolbarProps {
+  types: Set<ObjectType>;
+  /** Whether nodes with no edges are currently hidden. */
+  hideIsolated: boolean;
+  /** Set of schemas that are currently highlighted or "focused" in the graph. */
+  focusSchemas: Set<string>;
+  selectedSchemas?: Set<string>;
+  /** List of all unique schema names present in the current model. */
+  availableSchemas?: string[];
+  /** Whether a rebuild (re-extract or config-triggered) is currently in flight. */
+  isRebuilding?: boolean;
+  onExportDrawio?: () => void;
+  /** Whether a node is currently selected/highlighted in the canvas. */
+  hasHighlightedNode?: boolean;
+  onExecuteSearch?: (name: string, schema?: string) => void;
+  onStartTrace?: (nodeId: string) => void;
+  /**
+   * Nodes in the working set but collapsed inside a schema cluster; {@link SearchWithAutocomplete}
+   * uses them for three-state search partitioning.
+   */
+  collapsedSchemaNodeIds?: Set<string>;
+  onToggleDetailSearch?: () => void;
+  isDetailSearchOpen?: boolean;
+  /** Whether an analysis mode (islands, hubs, etc.) is currently active. */
+  isAnalysisActive?: boolean;
+  analysisType?: AnalysisType | null;
+  onOpenAnalysis?: (type: AnalysisType) => void;
+  /** Whether external references (cross-DB, files) are shown. */
+  showExternalRefs?: boolean;
+  externalRefTypes?: Set<'file' | 'db'>;
+  /** Object View / Schema View state. */
+  graphMode: GraphMode;
+  /** Whether overview currently renders schema clusters and object nodes. */
+  isExpandedSchemaViewActive?: boolean;
   /** Complete list of nodes available in the project model. */
   allNodes?: Array<{ id: string; name: string; schema: string; type: ObjectType }>;
   /** The set of node IDs that passed through all current filters. */
   visibleNodeIds: Set<string>;
-  /** Node count after all filters, shown in the status bar; null while no graph is built. */
-  filteredNodeCount: number | null;
   /** Number of nodes React Flow is actually rendering (the perf-relevant count). */
   renderedNodeCount: number;
   /** Object count above which a newly loaded graph starts in Schema View (`overview.threshold`). */
   overviewThreshold: number;
   /** Rendered-node ceiling above which a limit warning replaces the graph (`renderLimit`). */
   renderLimit: number;
-  /**
-   * Set on initial load/reset: `true` when the model is below the overview threshold. Disables the
-   * Schema View button until the user opts in via settings; never re-derived from filter changes.
-   */
-  schemaViewSoftDisabled?: boolean;
 }
 
 const METRIC_NUMBER_FORMAT = new Intl.NumberFormat();

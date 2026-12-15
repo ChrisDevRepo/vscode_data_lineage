@@ -1373,15 +1373,6 @@ export class NavigationEngine {
     return pruned;
   }
 
-  private set bodiedScopeSize(v: number) {
-    this._bodiedScopeSize = v;
-  }
-
-  /** Gets the percentage of scope nodes covered. */
-  public get coveragePct(): number {
-    return this.scopeNodeIds.size > 0 ? Math.round((this.memory.slotCount / this.scopeNodeIds.size) * 100) : 0;
-  }
-
   /**
    * Origin id from the latest {@link init}; lets the refine path re-init without re-asking the AI.
    */
@@ -1916,7 +1907,7 @@ export class NavigationEngine {
         breakdown[t] = (breakdown[t] ?? 0) + 1;
       }
     }
-    this.bodiedScopeSize = (breakdown.view ?? 0) + (breakdown.procedure ?? 0) + (breakdown.function ?? 0);
+    this._bodiedScopeSize = (breakdown.view ?? 0) + (breakdown.procedure ?? 0) + (breakdown.function ?? 0);
     this._totalNodes = this.bodiedScopeSize;
     this.planHopsPruned = 0;
     this.hopStart = null;
@@ -2020,7 +2011,7 @@ export class NavigationEngine {
   /** Adds a bodied node to the scope at `depth` and records the growth. */
   private admitToScope(nodeId: string, depth: number): void {
     this.scopeNodeIds.add(nodeId);
-    this.bodiedScopeSize++;
+    this._bodiedScopeSize++;
     this.depthFromOrigin.set(nodeId, depth);
     this.budgetExpansions.push({ nodeId, depth, atHop: this.hopCount });
   }

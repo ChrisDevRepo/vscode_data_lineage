@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
 import { Handle, Position, NodeToolbar, useViewportStore } from '@xyflow/react';
 import { TYPE_COLORS, TYPE_LABELS, SHORT_TYPE_LABELS, getSchemaColor, getExternalNodeColor } from '../utils/schemaColors';
 import { cardHighlightStyle, resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
@@ -162,15 +162,38 @@ export function TraceControlsRail({
 }
 
 function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
-  const style = TYPE_COLORS[data.objectType] || TYPE_COLORS.table;
   const isExternal = data.objectType === 'external';
-  const isVirtual = data.externalType === 'file' || data.externalType === 'db';
-  const displayIcon = isVirtual ? '⬡' : data.externalType === 'et' ? '⬢' : style.icon;
   const schemaColor = isExternal ? getExternalNodeColor() : (data.schemaColor ?? getSchemaColor(data.schema));
   const { isHighlighted: highlighted, highlightColor, boxShadow, opacity, transform, zIndex } =
     resolveNodeHighlightStyle(data.highlighted, data.aiHighlight);
   const isSimple = useViewportStore((s) => isZoomBelowSimpleThreshold(s.transform[2]));
+  const { picker, applyTraceAction, closePicker, selectPickerOption } = useTraceNeighborPicker(data.traceControls);
+  const cardStyle: CSSProperties = {
+    position: 'relative',
+    ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
+    opacity,
+    width: 180,
+    height: 70,
+    boxShadow,
+    transform,
+    zIndex,
+  };
 
+  if (isSimple) {
+    return (
+      <div
+        className="rounded-lg border-2 ln-node-card"
+        style={cardStyle}
+      >
+        <Handle type="target" position={Position.Left} className="w-2! h-2! ln-handle" />
+        <Handle type="source" position={Position.Right} className="w-2! h-2! ln-handle" />
+      </div>
+    );
+  }
+
+  const style = TYPE_COLORS[data.objectType] || TYPE_COLORS.table;
+  const isVirtual = data.externalType === 'file' || data.externalType === 'db';
+  const displayIcon = isVirtual ? '⬡' : data.externalType === 'et' ? '⬢' : style.icon;
   const tooltipLines: string[] = data.aiHighlight ? [data.aiHighlight.label] : [];
   if (data.externalType === 'file' && data.externalUrl) tooltipLines.push(data.externalUrl);
   else if (data.externalType === 'db' && data.externalDatabase) tooltipLines.push(`${data.externalDatabase}.${data.label}`);
@@ -179,50 +202,16 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
   tooltipLines.push(`In: ${data.inDegree} | Out: ${data.outDegree}`);
   if (data.definitionUnreadable) tooltipLines.push('⚠ Definition not readable (encrypted or no permission) — dependencies not shown');
 
-  const tooltipContent: string = tooltipLines.join('\n');
-
-  const { picker, applyTraceAction, closePicker, selectPickerOption } = useTraceNeighborPicker(data.traceControls);
-
-  if (isSimple) {
-    return (
-      <div
-        className="rounded-lg border-2 ln-node-card"
-        style={{
-          position: 'relative',
-          ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
-          opacity,
-          width: 180,
-          height: 70,
-          boxShadow,
-          transform,
-          zIndex,
-        }}
-      >
-        <Handle type="target" position={Position.Left} className="w-2! h-2! ln-handle" />
-        <Handle type="source" position={Position.Right} className="w-2! h-2! ln-handle" />
-      </div>
-    );
-  }
-
   return (
     <>
       {picker && (
         <TraceNeighborPickerToolbar picker={picker} onClose={closePicker} onSelect={selectPickerOption} />
       )}
-      <Tooltip content={tooltipContent} placement="top" multiline maxWidth={300} asChild>
+      <Tooltip content={tooltipLines.join('\n')} placement="top" multiline maxWidth={300} asChild>
         <div
           className="rounded-lg border-2 transition-all duration-300 ease-in-out ln-node-card"
           {...aiHighlightGroupProps(data.aiHighlight)}
-          style={{
-            position: 'relative',
-            ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
-            opacity,
-            width: 180,
-            height: 70,
-            boxShadow,
-            transform,
-            zIndex,
-          }}
+          style={cardStyle}
         >
           {data.aiBadge && <AiBadgeToolbar {...data.aiBadge} />}
           {data.aiNote && <AiNoteToolbar text={data.aiNote.text} />}
