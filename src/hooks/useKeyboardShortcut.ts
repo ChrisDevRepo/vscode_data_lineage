@@ -1,10 +1,8 @@
 import { type RefObject, createContext, useCallback, useContext, useEffect, useRef } from 'react';
-import { SHORTCUT_KEYS, type AppShortcutId, isTextEntryTarget, isTextEntryTargetWithContent } from '../ui/keyboardShortcuts';
+import { DEFAULT_SHORTCUTS, SHORTCUT_KEYS, type AppShortcutId, hasShortcutModifier, isTextEntryTarget, isTextEntryTargetWithContent } from '../ui/keyboardShortcuts';
 
 /** Hosts may restrict graph actions for both shortcut registration and Help. */
-export const ShortcutContext = createContext<ReadonlySet<AppShortcutId>>(
-  new Set(Object.keys(SHORTCUT_KEYS) as AppShortcutId[]),
-);
+export const ShortcutContext = createContext(DEFAULT_SHORTCUTS);
 
 /** Registers a documented shortcut only when supported by this host. */
 export function useAppShortcut(
@@ -71,7 +69,7 @@ interface RegisteredShortcut {
 const registry = new Set<RegisteredShortcut>();
 
 function dispatch(e: KeyboardEvent): void {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (hasShortcutModifier(e)) return;
   const key = e.key.toLowerCase();
   let winner: RegisteredShortcut | null = null;
   for (const entry of registry) {

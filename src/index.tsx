@@ -25,5 +25,6 @@ void mountWebview(root, {
   logoUri: window.LOGO_URI,
   settingsName: 'VS Code settings',
   settingName: key => `dataLineageViz.${key}`,
-  loadHelpContent: async () => (await import('./host-vscode/webview/help')).createHelpContent(host, window.LOGO_URI),
+  loadHelpContent: async () => (await import('./host-vscode/webview/help'))
+    .createHelpContent(host, window.LOGO_URI, window.AI_CHAT_ENABLED === true),
 });

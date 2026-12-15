@@ -15,28 +15,29 @@ function ExtLink({ url, openExternal, children }: {
 }
 
 /** Supplies VS Code commands and documentation links through the panel transport. */
-export function createHelpContent(host: HostTransport, logoUri: string | undefined): HelpContent {
+export function createHelpContent(host: HostTransport, logoUri?: string, chatEnabled = true): HelpContent {
   const openExternal = (url: string) => host.post({ type: 'open-external', url });
   return {
     branding: <>
-      <img src={logoUri} alt="" className="h-8 w-auto" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+      {logoUri && <img src={logoUri} alt="" className="h-8 w-auto" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
       <span className="text-xs ln-text-muted">v{__APP_VERSION__}</span>
     </>,
     sources: {
       label: 'Database',
       body: <TabDatabase
         title="Import"
-        intro={<>Database import needs a connection (<strong>Add Database Connection</strong>) and <code>VIEW DEFINITION</code> permission on the database. A <code>.dacpac</code> needs neither.</>}
+        intro={<>Choose a <code>.dacpac</code> file, or import from a live database. For live import, run <strong>Data Lineage: Add Database Connection</strong> and use a login with <code>VIEW DEFINITION</code> on the database.</>}
         steps={[
-          { title: 'Schema Scan', body: "Lightweight scan of all schemas and object counts — select which to load." },
-          { title: 'Full Import', body: "Loads DDL bodies and dependency edges for selected schemas only." },
+          { title: 'Schema Scan', body: 'Review the schema list and object counts, then select which schemas to load.' },
+          { title: 'Full Import', body: 'Loads object definitions and dependencies for the selected schemas. Live import uses read-only metadata queries.' },
         ]}
         profiling={{
           title: 'Table Profiling',
-          body: "On-demand column statistics: row count, nulls, distinct counts, completeness and uniqueness (Quick); plus min/max, averages and string lengths (Standard).",
-          note: "Runs only on explicit click via a separate database connection. Large tables are sampled. External tables are skipped by default.",
+          body: 'Quick profiling shows row count, null and distinct counts, completeness, and uniqueness. Standard, when enabled, adds type-specific statistics such as minimum, maximum, average, and string length.',
+          note: <>Profiling runs on request through a separate live database connection and requires <code>SELECT</code> on the table. Large tables are sampled. External tables are skipped by default.</>,
           details: <>
-            At Debug log level, <code>View → Output → Data Lineage Viz</code> shows each statement (first 300 characters).{' '}
+            At Debug log level, <code>View → Output → Data Lineage Viz</code> shows the first
+            300 characters of the row-count and aggregate queries.{' '}
             <ExtLink url="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/PROFILING_PATTERNS.md" openExternal={openExternal}>Profiling patterns guide ↗</ExtLink>
           </>,
         }}
@@ -54,27 +55,27 @@ export function createHelpContent(host: HostTransport, logoUri: string | undefin
         }}
       />,
     },
-    ai: <TabAI
+    ai: chatEnabled ? <TabAI
       title="AI models"
-      intro={<>Use the models VS Code provides through Copilot, <em>Chat: Manage Language Models</em> or a provider extension. For your own models, set <code>dataLineageViz.ai.provider</code> to <code>api-key</code> and run <span className="font-bold font-mono ln-text-link">Data Lineage: Add AI Model</span> or choose <strong>Add model</strong> in chat. API keys stay in VS Code secret storage. The wizard tests the connection before saving.</>}
+      intro={<>The default provider mode uses supported models available in VS Code through Copilot, <em>Chat: Manage Language Models</em>, or a provider extension. For direct API access, set <code>dataLineageViz.ai.provider</code> to <code>api-key</code> and run <strong>Data Lineage: Add AI Model</strong>. In chat, choose <strong>Add model</strong> when the catalog is empty, or open <strong>Manage models…</strong> and choose <strong>Add AI Model</strong>. The wizard tests the connection before saving. API keys stay in VS Code secret storage.</>}
       usage={<>Open the chat with <strong>Chat</strong> on the right edge of the graph. Type <code>/</code> for <code>/search</code>, <code>/trace</code> and <code>/clear</code>; pick a model in the composer.</>}
       scope="The lineage tools read only the loaded graph and are inactive when none is loaded."
       tools={{ title: 'Built-in Tools', desc: "Tools for object search, DDL, columns, graph patterns and the on-screen view, plus a hop-by-hop deep analysis with column tracing." }}
-      models={{ title: 'Any Model', desc: "Any model VS Code provides, Azure AI Foundry, OpenAI, Anthropic, or any other OpenAI-compatible endpoint. Context is budgeted to the entry's input window." }}
+      models={{ title: 'Provider Options', desc: 'Choose a supported VS Code model or configure Azure AI Foundry, OpenAI, Anthropic, or another OpenAI-compatible endpoint. Requests are sent in full, and chat shows errors returned by the provider.' }}
       tips={[
         { title: 'Azure AI Foundry.', body: <>Enter the resource endpoint, an API key, and an existing deployment name.</> },
         { title: 'AI lineage guidance.', body: <>Ask the assistant where a field comes from, then verify with your database DDL.</> },
-        { title: 'Trace a column.', body: <>Ask &quot;where does <code>TotalDue</code> on <code>Sales.SalesOrderHeader</code> come from?&quot; — triggers column-level tracing through views and procedures.</> },
-        { title: 'Create a focused view.', body: <>Ask to see an object&apos;s lineage as a graph, then choose <em>Save as Bookmark</em> on the AI Preview.</> },
-        { title: 'Refine a plan.', body: <>Before a deep analysis runs, the approval card offers <em>Approve</em>, <em>Refine</em> or <em>Cancel</em>; <em>Show full plan</em> lists every object. With <em>Refine</em>, describe the change, for example &quot;go upstream only&quot;, then choose <em>Send change</em>.</> },
+        { title: 'Trace a column.', body: <>Use the fully qualified column name, for example <code>/trace [Sales].[SalesOrderHeader].[TotalDue]</code>.</> },
+        { title: 'Create a focused view.', body: <>Ask to see an object&apos;s lineage as a graph. To keep an AI preview in a saved project, choose <em>Save as Bookmark</em>.</> },
+        { title: 'Refine a plan.', body: <>Before a deep analysis runs, use <em>Approve</em>, <em>Refine</em>, or <em>Cancel</em> on the approval card. Expand <em>Show full plan</em> when it appears to review the scope. To request a change, choose <em>Refine</em>, enter your request, and choose <em>Send change</em>.</> },
         { title: 'Column detail.', body: <>When an AI preview or AI bookmark carries column findings, switch its banner from <em>Objects</em> to <em>Detail</em> to see the traced columns on the graph.</> },
         { title: 'Recall an analysis.', body: <>With an AI bookmark applied, ask &quot;what did you find about X?&quot; to recall the saved run instead of repeating it.</> },
         { title: 'Use context questions.', body: <>Try &quot;what am I looking at?&quot; or &quot;what&apos;s filtered out?&quot;.</> },
         { title: 'Use exact names.', body: <>Prefer <code>Sales.SalesOrderDetail</code> over generic table descriptions.</> },
-        { title: 'Customize format.', body: <>Command Palette → <em>Create AI Output Templates</em>. <ExtLink url="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/AI_PROMPTS.md" openExternal={openExternal}>Guide ↗</ExtLink></> },
+        { title: 'Customize format.', body: <>Run <em>Data Lineage: Create AI Output Templates</em> from the Command Palette. <ExtLink url="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/AI_PROMPTS.md" openExternal={openExternal}>Guide ↗</ExtLink></> },
       ]}
       footer={<>Turn the chat panel off with <code>dataLineageViz.ai.enabled</code> in VS Code Settings, then reload the window.</>}
-    />,
+    /> : <TabAI title="AI chat is disabled" intro={<>To use chat, enable <code>dataLineageViz.ai.enabled</code> in VS Code Settings, then reload the window.</>} />,
     openSettings: () => host.post({ type: 'open-settings' }),
     analysisSettings: <>Thresholds are configurable — search <code className="font-mono px-1 py-0.5 rounded-sm ln-kbd">dataLineageViz.analysis</code> in VS Code Settings.</>,
     shortcutLink: <ExtLink url="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#keyboard-shortcuts" openExternal={openExternal}>Also listed in the docs ↗</ExtLink>,

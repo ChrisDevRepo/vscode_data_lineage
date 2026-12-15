@@ -8,7 +8,7 @@ import { AI_SECTION_ID_PREFIX, renderAiMarkdown } from './markdown/renderAiMarkd
 import { useMarkdownLinks } from './markdown/useMarkdownLinks';
 import { useSqlColorizing } from './markdown/useSqlColorizing';
 import { ShortcutContext } from '../hooks/useKeyboardShortcut';
-import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
+import { SHORTCUT_KEYS, hasShortcutModifier, isTextEntryTarget } from '../ui/keyboardShortcuts';
 
 /** Which edge of the canvas the report column is docked against. */
 export type AiDockPosition = 'right' | 'left' | 'bottom';
@@ -167,6 +167,8 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
 
   const shortcuts = React.useContext(ShortcutContext);
   function handlePaneKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || hasShortcutModifier(e) || isTextEntryTarget(e.target) ||
+        !(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
       handleCollapse();

@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingFocusManager, FloatingPortal, useInteractions, useListNavigation } from '@floating-ui/react';
-import { useAppShortcut } from '../hooks/useKeyboardShortcut';
+import { ShortcutContext, useAppShortcut } from '../hooks/useKeyboardShortcut';
 import { useDropdown } from '../hooks/useDropdown';
 import type { ObjectType, AnalysisType, GraphMode } from '../engine/types';
 import { Button } from './ui/Button';
@@ -13,7 +13,7 @@ import { ExclusionDropdown } from './ExclusionDropdown';
 import { SavedViewsDropdown } from './SavedViewsDropdown';
 import { SearchWithAutocomplete } from './SearchWithAutocomplete';
 import type { FilterProfile } from '../engine/projectStore';
-import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
+import { ESC_PRIORITY, shortcutCaption, type AppShortcutId } from '../ui/keyboardShortcuts';
 import { ToolbarOverflowMenu, useToolbarOverflow, type ToolbarItem } from './toolbarOverflow';
 
 /** Toolbar inputs supplied directly by the graph canvas caller. */
@@ -254,6 +254,8 @@ export const Toolbar = memo(function Toolbar({
     loop: true,
   });
   const analysisNav = useInteractions([analysisListNav]);
+  const shortcuts = useContext(ShortcutContext);
+  const hint = (id: AppShortcutId) => shortcuts.has(id) ? ` (${shortcutCaption(id)})` : '';
   useAppShortcut('exitMode', analysis.close, false, { priority: ESC_PRIORITY.overlay, active: analysis.isOpen });
 
   useAppShortcut('openHelp', () => onHelp?.(), false, { active: !!onHelp });
@@ -324,7 +326,7 @@ export const Toolbar = memo(function Toolbar({
         </Tooltip>
       ) },
     { key: 'schema-view', node: (
-        <Tooltip content={graphModeDisabledReason ?? 'Schema View (S)'}>
+        <Tooltip content={graphModeDisabledReason ?? `Schema View${hint('toggleSchemaView')}`}>
           <Button
             onClick={() => onGraphModeChange?.(graphMode === 'overview' ? 'full' : 'overview')}
             variant="icon"
@@ -488,7 +490,7 @@ export const Toolbar = memo(function Toolbar({
                     {isExpandedSchemaViewActive && onToggleExpandedSchemaClusters && (
                       <Tooltip content={[
                         expandedSchemaStatusText(expandedSchemaCount),
-                        showExpandedSchemaClusters ? 'Schema clusters visible — hide (H)' : 'Schema clusters hidden — show (H)',
+                        `${showExpandedSchemaClusters ? 'Schema clusters visible. Hide' : 'Schema clusters hidden. Show'}${hint('hideExpandedSchemaClusters')}`,
                       ].join('\n')} multiline>
                         <Button
                           onClick={onToggleExpandedSchemaClusters}

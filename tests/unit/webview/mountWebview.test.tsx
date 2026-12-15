@@ -3,17 +3,18 @@
  * The shared webview bootstrap: a host supplies its transport and adapter content, core mounts
  * the app (or the detail view), reports failures, and reloads a repeating render error once.
  */
-import { act } from 'react';
+import { act, useContext } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountWebview } from '../../../src/webview/mountWebview';
 import { useHost } from '../../../src/contexts/HostContext';
+import { ShortcutContext } from '../../../src/hooks/useKeyboardShortcut';
 import type { HostTransport } from '../../../src/ports';
 
 const seen = vi.hoisted(() => ({ appProps: undefined as Record<string, unknown> | undefined, throwInApp: false }));
 
 vi.mock('../../../src/components/App', () => ({
   App: (props: Record<string, unknown>) => {
-    seen.appProps = props;
+    seen.appProps = { ...props, shortcuts: useContext(ShortcutContext) };
     if (seen.throwInApp) throw new Error('app exploded');
     return <p>app</p>;
   },
@@ -55,11 +56,12 @@ afterEach(() => {
 });
 
 describe('mountWebview', () => {
-  it('mounts the app with the host-supplied chat flag, logo and help content', async () => {
+  it('passes host capabilities to the shared app', async () => {
     const helpContent = { branding: <b>brand</b> };
-    const root = await mount({ chatEnabled: true, logoUri: 'logo.svg', loadHelpContent: async () => helpContent });
+    const capabilities = { chatEnabled: true, logoUri: 'logo.svg', drawioExport: false, reportAction: false, shortcuts: new Set(['fitView'] as const) } as const;
+    const root = await mount({ ...capabilities, loadHelpContent: async () => helpContent });
     expect(root.textContent).toBe('app');
-    expect(seen.appProps).toMatchObject({ chatEnabled: true, logoUri: 'logo.svg', helpContent });
+    expect(seen.appProps).toMatchObject({ ...capabilities, helpContent });
   });
 
   it('mounts the detail view in detail mode, inside the host transport', async () => {

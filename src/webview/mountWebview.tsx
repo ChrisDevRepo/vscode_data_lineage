@@ -1,25 +1,22 @@
 import { createRoot } from 'react-dom/client';
 import { HostContext, setHost } from '../contexts/HostContext';
+import type { AppProps } from '../components/App';
 import type { HelpContent } from '../components/HelpModal';
+import { ShortcutContext } from '../hooks/useKeyboardShortcut';
 import type { HostTransport } from '../ports';
+import { DEFAULT_SHORTCUTS, type AppShortcutId } from '../ui/keyboardShortcuts';
 import { errorMessage } from '../utils/errorMessage';
 import { webLog } from '../utils/webLog';
 
 /** What a host supplies to the shared webview bootstrap; the rest is core. */
-export interface WebviewOptions {
+export interface WebviewOptions extends Omit<AppProps, 'helpContent'> {
   /** The transport to the host; every component and the error reporters use it. */
   host: HostTransport;
   /** Mount the object detail view instead of the lineage application. */
   detail?: boolean;
-  /** Whether the host supplies chat for this page. */
-  chatEnabled?: boolean;
-  /** The logo the start screens show. */
-  logoUri?: string;
-  /** The host's name for its settings in the render-limit notice. */
-  settingsName?: string;
-  /** The host's name for a setting key in the object-limit text; absent: the bare key. */
-  settingName?: (key: string) => string;
-  /** Loads the host's Help content (a separate chunk in the VS Code adapter). */
+  /** The graph and report bindings the host enables. Omission enables the shared defaults. */
+  shortcuts?: ReadonlySet<AppShortcutId>;
+  /** Loads the host's Help content for the lineage application. */
   loadHelpContent?: () => Promise<HelpContent>;
 }
 
@@ -87,10 +84,10 @@ function listenForPageErrors(host: HostTransport): void {
  * @returns Resolves once the first render is committed or the bootstrap failure is shown.
  */
 export async function mountWebview(root: HTMLElement, options: WebviewOptions): Promise<void> {
-  const { host } = options;
+  const { host, detail, shortcuts = DEFAULT_SHORTCUTS, loadHelpContent, ...appProps } = options;
   setHost(host);
 
-  if (options.detail) {
+  if (detail) {
     try {
       const [{ DetailApp }, { ErrorBoundary }] = await Promise.all([
         import('../detail/DetailApp'),
@@ -126,7 +123,7 @@ export async function mountWebview(root: HTMLElement, options: WebviewOptions): 
     const [{ App }, { ReloadBoundary }, helpContent] = await Promise.all([
       import('../components/App'),
       import('../components/ReloadBoundary'),
-      options.loadHelpContent?.(),
+      loadHelpContent?.(),
     ]);
     createRoot(root).render(
       <HostContext.Provider value={host}>
@@ -137,8 +134,9 @@ export async function mountWebview(root: HTMLElement, options: WebviewOptions): 
             </div>
           }
         >
-          <App chatEnabled={options.chatEnabled} logoUri={options.logoUri} settingsName={options.settingsName} settingName={options.settingName}
-            helpContent={helpContent} />
+          <ShortcutContext.Provider value={shortcuts}>
+            <App {...appProps} helpContent={helpContent} />
+          </ShortcutContext.Provider>
         </ReloadBoundary>
       </HostContext.Provider>,
     );
