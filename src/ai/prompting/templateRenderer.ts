@@ -63,10 +63,8 @@ const CT_MODE_GATED: ReadonlySet<keyof AiOutputTemplates> = new Set([
 ]);
 
 /**
- * Per-FOCUS capture keys: they depend on the hop's focus, so they are volatile per hop. They render
- * into the per-hop worker message (`render: 'per_focus'`), NEVER the active system prompt
- * (`render: 'stable'`): swapping templates per hop would break the byte-stable prefix the
- * provider-side prompt cache keys on.
+ * Capture keys for the per-hop worker message (`scope: 'per_focus'`). The recipe is selected by
+ * the session's answer angle and is reused across hops.
  */
 const PER_FOCUS_KEYS: ReadonlySet<keyof AiOutputTemplates> = new Set([
   'business_capture',

@@ -60,7 +60,8 @@ export interface GeneralPromptContext {
  * The rendering rule lives here because it holds in every phase and matters most in discovery: a
  * model not told a diagram already exists will draw one, a second lineage graph no engine produced.
  * It stays tool-agnostic because `lineage_present_result` is unavailable in discovery. The base
- * carries no phase label and stays byte-identical across stages as the shared cacheable prefix.
+ * carries no phase label. Its bytes match across stages with the same grounding context,
+ * including optional screen state.
  *
  * @param ctx - Grounding context (one object so call sites can pass their `StagePromptContext`
  *   through).
@@ -407,10 +408,11 @@ interface DiscoveryPillContext {
 export function expandShowGraphPreviewPrompt(prompt: string, ctx: DiscoveryPillContext): string {
   if (prompt !== SHOW_GRAPH_PREVIEW_TRIGGER) return prompt;
   if (!ctx.lastDiscoveryOrigin || !ctx.lastDiscoveryQuestion) return prompt;
+  const question = escapeDelimitedJson(ctx.lastDiscoveryQuestion);
   return [
     PREVIEW_REQUEST_MARKER,
-    `Show a bounded lineage graph preview for ${ctx.lastDiscoveryOrigin}.`,
-    `Preserve the direction and depth requested in this original question: ${JSON.stringify(ctx.lastDiscoveryQuestion)}.`,
+    `Show a bounded lineage graph preview for ${escapePromptText(ctx.lastDiscoveryOrigin)}.`,
+    `Preserve the direction and depth requested in this original question: ${question}.`,
   ].join(' ');
 }
 
@@ -438,7 +440,7 @@ export function buildRunTracePrompt(question: string, answer: string): string {
  * One-shot prompt for the proposal-build discovery-summary composition round (once per shown SM
  * proposal).
  *
- * @param contractSummary - One-line digest of the proposed gate parameters.
+ * @param contractSummary - Plain-text digest of the proposed gate parameters.
  */
 export function buildDiscoverySummaryComposePrompt(
   question: string,
@@ -455,7 +457,7 @@ export function buildDiscoverySummaryComposePrompt(
     '',
     '## Pending SM contract (do not re-state)',
     '',
-    contractSummary,
+    escapePromptText(contractSummary),
     '',
     '## Discovery context',
     '',
