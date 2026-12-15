@@ -536,7 +536,7 @@ export class ProviderModelPort implements ModelPort {
         throw incompleteReplyError(finishReason, this.chat.wire?.maxOutputTokens);
       }
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
-        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens);
+        && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens, toolTokens);
       if (truncated) {
         this.options.logger?.debug(
           `input-truncated phase=${phase ?? 'unknown'} call=${generation}`

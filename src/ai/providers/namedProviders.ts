@@ -182,10 +182,10 @@ const asNativeToolError = (message: BaseMessage): BaseMessage => (
 );
 
 /**
- * The system instruction as a cache breakpoint. The automatic top-level `cache_control` writes one
- * entry at the end of each request, which the next hop never matches (its last messages differ);
- * Anthropic caches tools, then system, then messages up to a breakpoint, so this one entry holds
- * the prefix every hop of a stage shares.
+ * The system instruction as the request's one cache breakpoint. Anthropic caches tools, then
+ * system, then messages up to a breakpoint, so this entry holds the prefix every hop of a stage
+ * shares; no top-level `cache_control` is sent, whose tail entry the next hop never matches (its
+ * last messages differ).
  */
 const cacheSystemPrefix = (message: BaseMessage): BaseMessage => (
   SystemMessage.isInstance(message) && typeof message.content === 'string'
@@ -439,11 +439,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     capabilities: capabilitiesOf,
     forcedToolChoice: false,
     message: (message) => cacheSystemPrefix(asNativeToolError(message)),
-    // Automatic caching: the library sends it as the top-level `cache_control` parameter, which
-    // caches the request up to its last block for the next request that repeats it; the system
-    // block's own breakpoint (cacheSystemPrefix) caches the tools and system prefix every hop
-    // shares.
-    callOptions: { cache_control: { type: 'ephemeral' }, strict: true },
+    callOptions: { strict: true },
     structuredOutput: { method: 'jsonSchema' },
     listModels: logged('anthropic', listAnthropic),
   },
