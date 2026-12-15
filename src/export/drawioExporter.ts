@@ -245,7 +245,6 @@ function buildDiagram(
   const file = {
     mxfile: {
       ...attrs({
-        host: 'vscode-data-lineage',
         modified: new Date().toISOString(),
         type: 'device',
       }),
