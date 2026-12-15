@@ -725,17 +725,14 @@ export class NavigationEngine {
     if (!this.tracer || (!carryByNode && this.onDownstreamSide(focusId))) return;
     const carries = carryByNode ?? new Map<string, Set<string>>();
     // A CT hop maps a column to each open prunable neighbor or prunes it; an EXEC-only neighbor
-    // is object lineage and owes no column pair over that relation. A focus with no column task
-    // traces nothing further, so its neighbors owe no column and stay or go by relevance.
-    const noColumnTask = this.tracer.activeColumns.length === 0 && this.incomingColumnRefs().length === 0
-      && this.currentReturnTargets().length === 0;
+    // is object lineage and owes no column pair over that relation.
     for (const nid of this.requiredNeighborIds(focusId)) {
       const carry = this.neighborCarryFor(nid, carries, routeRequests.find(request => request.nodeId === nid)?.callerContext);
       const node = this.nodeMap.get(nid)!;
       // A table or view with no column list takes no mapped column.
       const unmappable = !getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.length && !allowsMissingColumnMetadata(node);
       if (columnEndpoints.has(nid) || prunePaths.has(nid) || unmappable || carry.kind === 'scalar_return' || carry.columns.length > 0
-        || noColumnTask || this.isExecOnlyRelation(focusId, nid)
+        || this.isExecOnlyRelation(focusId, nid)
         || !this.neighborCapabilities(focusId, nid).can_prune) continue;
       invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid } }));
     }
