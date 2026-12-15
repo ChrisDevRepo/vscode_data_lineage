@@ -174,16 +174,6 @@ function buildColumnAspectNodeVerdicts(
     .map(ns => ({ nodeId: ns.nodeId, verdict: ns.action }));
 }
 
-function captureCheckpoint(sess: AiSession, logger: ToolServices['logger']): PresentationArtifact['checkpoint'] {
-  if (!sess.stateMachine) return undefined;
-  try {
-    return sess.stateMachine.toJSON();
-  } catch (error) {
-    logger.debug(`presentResult checkpoint capture skipped: ${error instanceof Error ? error.name : 'Error'}`);
-    return undefined;
-  }
-}
-
 /**
  * What the evidence-fence check found in authored texts: the unknown ids with their field and the
  * unclosed fences.
@@ -991,7 +981,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       nodeVerdicts: buildColumnAspectNodeVerdicts(validation.node_ids, resultGraph.columnAspect, resultGraph.node_states, model.identifierCaseSensitive),
     } : {}),
   };
-  const checkpoint = captureCheckpoint(sess, s.logger);
+  const checkpoint = sess.stateMachine?.toJSON();
   const committedSections = Array.isArray(renderInput.sections)
     ? renderInput.sections.map(sec => ({ label: sec.label, node_ids: [...(sec.node_ids ?? [])] }))
     : undefined;
