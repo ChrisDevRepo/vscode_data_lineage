@@ -43,7 +43,7 @@ export interface ModelPortSources {
    * Where the host runs. Only `node` reads a stored key.
    */
   readonly environment: HostEnvironment;
-  /** Suppress local setup instructions when the viewer cannot edit the catalog. */
+  /** Set to false when the viewer can add and manage models in chat. */
   readonly readOnlyCatalog?: boolean;
   /**
    * The thinking level of a named entry that sets no `effort`, read from the host's
@@ -80,7 +80,8 @@ export async function createConfiguredModelPort(
   const policy = retryPolicy.safeParse(sources.retryPolicy);
   if (!policy.success) throw new ModelPortError('invalid_request', 'Invalid host retry policy.');
   const submissionRetries = policy.data?.submissionRetries;
-  const missingModel = sources.readOnlyCatalog ? NO_AVAILABLE_MODELS : NO_MODEL_MESSAGE;
+  const canEditCatalog = sources.readOnlyCatalog === false;
+  const missingModel = canEditCatalog ? live?.emptyNotice ?? NO_MODEL_MESSAGE : NO_AVAILABLE_MODELS;
   const { entryId, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (!live) throw new ModelPortError('invalid_request', missingModel);
@@ -117,9 +118,8 @@ export async function createConfiguredModelPort(
   if (!apiKey) {
     throw new ModelPortError(
       'no_permission',
-      sources.readOnlyCatalog
-        ? `No API key is stored for model entry "${entry.id}".`
-        : `No API key is stored for model entry "${entry.id}"; run Data Lineage: Update AI Model Key.`,
+      `No API key is stored for model entry "${entry.id}".`
+        + (canEditCatalog ? ' Use Manage models in the chat model picker to update the key.' : ''),
     );
   }
   return isNamedEntry(entry)

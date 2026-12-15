@@ -9,7 +9,7 @@ import { z } from 'zod';
 const MODEL_COMMAND = /^[a-z]+(?:-[a-z]+)*$/;
 
 /** What the host's turn error and the composer notice both say when no `ai.models` entry exists. */
-export const NO_MODEL_MESSAGE = 'No model is configured. Run Data Lineage: Add AI Model, or use Add model in the chat.';
+export const NO_MODEL_MESSAGE = 'No model is configured. Use Add model in the chat.';
 /** Empty catalog guidance when the viewer cannot configure models. */
 export const NO_AVAILABLE_MODELS = 'No models are available.';
 

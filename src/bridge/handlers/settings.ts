@@ -55,13 +55,15 @@ function recordWebviewError(sess: AiSession, entry: WebviewErrorEntry): void {
   if (state.lastErrors.length > MAX_LAST_ERRORS) state.lastErrors.shift();
 }
 
-/** What the debug dump reports about the host and the extension's settings. */
+/** Host and application metadata for the debug dump. */
 export interface DebugDumpEnv {
   readonly version: string;
   readonly buildStamp: string;
   readonly hostName: string;
   readonly hostVersion: string;
-  /** The `dataLineageViz.*` settings outside `ai.*`; a throw is reported inside the dump. */
+  /** How to open the full state machine dump, if the host offers one. */
+  readonly stateMachineDumpHint?: string;
+  /** The settings the host includes; a throw is reported inside the dump. */
   readonly settings: () => Record<string, unknown>;
 }
 
@@ -82,7 +84,7 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
   add('');
 
   add('ENVIRONMENT');
-  add(`  Extension:    ${env.version}`);
+  add(`  Version:      ${env.version}`);
   add(`  Build Stamp:  ${env.buildStamp}`);
   add(`  ${`${env.hostName}:`.padEnd(14)}${env.hostVersion}`);
   add(`  OS:           ${os.type()} ${os.release()} (${os.arch()})`);
@@ -172,10 +174,10 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
   add(`  Hops:         ${sess.hopCount}`);
   add(`  Pending gate: ${sess.phase.kind === 'awaiting_gate' ? sess.phase.gate.gate : 'none'}`);
   add(`  Result nodes: ${sess.resultGraph?.nodeIds.length ?? 0}`);
-  add('  Full SM dump: use Data Lineage: Dump AI State Machine');
+  if (env.stateMachineDumpHint) add(`  Full SM dump: ${env.stateMachineDumpHint}`);
   add('');
 
-  add('SETTINGS (dataLineageViz.*, excluding ai.*)');
+  add('SETTINGS');
   try {
     add(JSON.stringify(env.settings(), null, 2));
   } catch (err) {

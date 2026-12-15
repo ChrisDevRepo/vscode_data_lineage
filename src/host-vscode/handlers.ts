@@ -258,6 +258,7 @@ export function buildDebugDump(context: vscode.ExtensionContext, getSession: () 
     buildStamp,
     hostName: 'VS Code',
     hostVersion: vscode.version,
+    stateMachineDumpHint: 'use Data Lineage: Dump AI State Machine',
     settings: () => {
       const cfg = vscode.workspace.getConfiguration('dataLineageViz');
       const pkg = context.extension.packageJSON;

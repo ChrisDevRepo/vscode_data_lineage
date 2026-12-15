@@ -36,9 +36,7 @@ function reportBootstrapFailure(host: HostTransport, surface: 'detail' | 'panel'
     stack: error instanceof Error ? error.stack : undefined,
     timestamp: Date.now(),
   });
-  // textContent, never innerHTML: the message is provider/runtime text and must not be parsed as
-  // markup.
-  mount.textContent = 'Data Lineage could not load this view. Reload the window; if it persists, reinstall the extension.';
+  mount.textContent = 'Data Lineage could not load this view. Reload the view and try again.';
   mount.style.setProperty('padding', '12px');
   mount.style.setProperty('font-size', '12px');
   mount.style.setProperty('color', 'var(--ln-error-text)');

@@ -800,7 +800,7 @@ function Application({
         rebuildTimeoutRef.current = null;
         pendingRefreshReset.current = false;
         setIsRebuilding(false);
-        notifyUser('Refresh timed out waiting for the extension. The view was reset; try again.');
+        notifyUser('Refresh timed out. The view was reset. Try again.');
       }, REBUILD_TIMEOUT_MS);
     }
     setCanvasResetKey((k) => k + 1);
@@ -1292,7 +1292,7 @@ function Application({
         if (frame.reason === 'version') {
           host.post({
             type: 'error',
-            error: `[Bridge] Protocol mismatch on "${frame.msgType}": host sent v${String(frame.version)}, webview expects v${BRIDGE_PROTOCOL_VERSION}. Reload the window.`,
+            error: `[Bridge] Protocol mismatch on "${frame.msgType}": host sent v${String(frame.version)}, webview expects v${BRIDGE_PROTOCOL_VERSION}. Reload the view.`,
           });
         } else {
           for (const line of parseRejectionLogs('Bridge', frame)) host.post(line);

@@ -412,7 +412,8 @@ export class ChatController {
         sink.result('ok');
         return;
       }
-      if (!entry) throw new ModelPortError('invalid_request', this.deps.runModelCommand ? NO_MODEL_MESSAGE : NO_AVAILABLE_MODELS);
+      if (!entry) throw new ModelPortError('invalid_request',
+        state.readOnlyCatalog ? NO_AVAILABLE_MODELS : state.live?.emptyNotice ?? NO_MODEL_MESSAGE);
       if (entry.id !== expected) {
         throw new ModelPortError('invalid_request', 'The selected model changed. Check the model picker and send again.');
       }

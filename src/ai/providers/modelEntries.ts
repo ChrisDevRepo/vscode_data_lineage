@@ -113,7 +113,7 @@ const OpenAiEntrySchema = EntryBase.extend({
   }
   for (const name of Object.keys(entry.requestHeaders ?? {})) {
     if (CREDENTIAL_HEADER.test(name)) {
-      ctx.addIssue({ code: 'custom', path: ['requestHeaders', name], message: `requestHeaders "${name}" looks like a credential; keys go through Update AI Model Key` });
+      ctx.addIssue({ code: 'custom', path: ['requestHeaders', name], message: `requestHeaders "${name}" looks like a credential; store credentials separately from model settings` });
     }
   }
 });

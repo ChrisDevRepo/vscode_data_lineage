@@ -49,7 +49,7 @@ export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors
         if (frame.reason === 'version') {
           host.post({
             type: 'error',
-            error: `[Detail] Bridge protocol mismatch on "${frame.msgType}": host sent v${String(frame.version)}, webview expects v${BRIDGE_PROTOCOL_VERSION}. Reload the window.`,
+            error: `[Detail] Bridge protocol mismatch on "${frame.msgType}": host sent v${String(frame.version)}, webview expects v${BRIDGE_PROTOCOL_VERSION}. Reload the view.`,
           });
         } else {
           for (const line of parseRejectionLogs('Detail', frame)) host.post(line);

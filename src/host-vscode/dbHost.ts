@@ -9,7 +9,7 @@ import { notifyWarningOnce, vscodeNotifier, warnBuiltInFallback } from './notice
 import { isDmvQuery, parseBuiltInDmvConfig, parseDmvQueriesYaml, type DmvQuery, type DmvQueriesConfig } from '../engine/connectionManager';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { DbConnectionError, type DbSession } from '../engine/db/dbSession';
-import { MSSQL_RECONNECT_NOTICE, usesMssqlExtension } from '../engine/db/mssqlRetiring';
+import { usesMssqlExtension } from '../engine/db/mssqlRetiring';
 import { openBuiltInSession, type BuiltInEnv } from '../engine/db/builtInProvider';
 import { findBuiltInMatch, type BuiltInConnection } from '../engine/db/connectionSettings';
 import { runAddConnectionFlow } from './connectionCommands';
@@ -263,7 +263,9 @@ export async function connectDatabase(
   if (stored && usesMssqlExtension(stored)) {
     logger.info('Project saved with the retired mssql extension connection — opening Add Database Connection');
     logger.debug(`Retired mssql connection server: ${stored.server}`);
-    void vscode.window.showWarningMessage(MSSQL_RECONNECT_NOTICE);
+    void vscode.window.showWarningMessage(
+      'Microsoft deprecated the SQL Server (mssql) extension connection, which Data Lineage no longer supports. Add Database Connection opens with the saved server and database; the project keeps its schemas.',
+    );
     connection = await runAddConnectionFlow(env, undefined, { server: stored.server, port: stored.port, user: stored.user, database: stored.database });
   } else {
     const connections = readBuiltInConnections(logger);
