@@ -1,19 +1,13 @@
 import {
-  createContext, lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState,
+  lazy, Suspense, useCallback, useEffect, useId, useRef, useState,
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from 'react';
 import { useHost } from '../contexts/HostContext';
 import { panelBorderBox } from './AiDescriptionOverlay';
 
-/** Host state keys holding the chat pane's width and open flag, beside other keys. */
-const CHAT_WIDTH_STATE_KEY = 'chatDockWidth';
-const CHAT_OPEN_STATE_KEY = 'chatDockOpen';
-/** Width of the pane before the user resizes it. */
 const CHAT_DEFAULT_WIDTH = 440;
-/** The pane stays at least this wide (px) and at most this share of its container (percent). */
 const CHAT_MIN_WIDTH = 280;
 const CHAT_MAX_WIDTH_PERCENT = 75;
-/** Px an arrow key moves the pane's left edge. */
 const CHAT_KEY_STEP = 24;
 
 /** The widest the pane may be in its container (px, never below the minimum). */
@@ -31,63 +25,59 @@ const ChatPane = lazy(() => import('./chat/ChatPane'));
 /** The pane's text while the host's chat switch is off and the host names no reason. */
 const CHAT_UNAVAILABLE = 'AI chat is turned off.';
 
-/**
- * The pane's state keys for one mounted workbench. A graph revision remounts below the workbench;
- * the pane's state stays here, so it survives a source switch or refresh without host storage. A
- * host's own state still wins where it holds a key.
- */
-export const ChatDockStateContext = createContext<Record<string, unknown> | undefined>(undefined);
+interface DockPreferences {
+  chatDockOpen: boolean;
+  chatDockWidth: number;
+}
+
+const DEFAULT_PREFERENCES: DockPreferences = { chatDockOpen: false, chatDockWidth: CHAT_DEFAULT_WIDTH };
+
+function readPreferences(saved?: Record<string, unknown>, previous = DEFAULT_PREFERENCES): DockPreferences {
+  const { chatDockOpen = previous.chatDockOpen, chatDockWidth = previous.chatDockWidth } = saved ?? {};
+  return {
+    chatDockOpen: chatDockOpen === true,
+    chatDockWidth: typeof chatDockWidth === 'number' && chatDockWidth > 0
+      ? chatDockWidth : CHAT_DEFAULT_WIDTH,
+  };
+}
 
 export interface ChatDockProps {
   /** Whether the host supplies chat for this mount. */
   enabled?: boolean;
   /** Why chat is off; the pane shows it while `enabled` is false. */
   unavailableReason?: string;
+  /** Reconnects the transcript when the workbench's session, source or graph revision changes. */
+  paneKey?: string;
   children: ReactNode;
 }
 
 /**
- * The graph with the chat pane docked on its right edge. A handle on the pane's left edge widens
- * and narrows it (pointer drag or arrow keys; the pane sits on the window's right edge, so the
- * native `resize` grip could only shrink it), and its width and open state persist in the webview
- * state for this panel. The width is one CSS variable; the stylesheet
- * turns it into the rail the graph column leaves free and the pane fills (`--ln-chat-rail`). Once
- * opened the pane stays mounted while collapsed, so a running turn keeps streaming into it.
- *
- * With the host's switch off the rail stays and the pane opens on `unavailableReason`: no chat
- * code loads, nothing is sent, and no host state is read or written, so the saved pane is as it
- * was when the switch comes back on.
+ * Docks the resizable chat beside the graph and persists its width and open state through the host.
+ * A collapsed chat stays mounted to receive updates. The unavailable pane skips host state.
  */
-export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps) {
+export function ChatDock({ enabled, unavailableReason, paneKey, children }: ChatDockProps) {
   const chat = enabled === true;
   const reason = unavailableReason ?? CHAT_UNAVAILABLE;
   const host = useHost();
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const dock = useContext(ChatDockStateContext);
   const paneId = useId();
-  // An off pane reads and writes no host state: the saved chat pane stays as it was.
-  const saved = chat ? { ...dock, ...host.getState() } : dock;
-  const [prevChat, setPrevChat] = useState(chat);
-  const [open, setOpen] = useState(() => chat && saved?.[CHAT_OPEN_STATE_KEY] === true);
-  const [everOpened, setEverOpened] = useState(open);
-  const [width, setWidth] = useState(() => {
-    const value = saved?.[CHAT_WIDTH_STATE_KEY];
-    return typeof value === 'number' && value > 0 ? value : CHAT_DEFAULT_WIDTH;
-  });
+  const [scope, setScope] = useState({ chat, paneKey });
+  const [dock, setDock] = useState(() => chat ? readPreferences(host.getState()) : DEFAULT_PREFERENCES);
+  const [paneMounted, setPaneMounted] = useState(dock.chatDockOpen);
+  const [draftWidth, setDraftWidth] = useState<number>();
   const [drag, setDrag] = useState<{ startX: number; startWidth: number } | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
 
-  if (prevChat !== chat) {
-    setPrevChat(chat);
-    const nextOpen = chat && saved?.[CHAT_OPEN_STATE_KEY] === true;
-    setOpen(nextOpen);
-    setEverOpened(nextOpen);
+  if (scope.chat !== chat || scope.paneKey !== paneKey) {
+    setScope({ chat, paneKey });
+    const next = chat ? readPreferences(host.getState(), dock) : dock;
+    setDock(next);
+    setPaneMounted(chat && next.chatDockOpen);
+    setDraftWidth(undefined);
     setDrag(null);
-    if (chat) {
-      const value = saved?.[CHAT_WIDTH_STATE_KEY];
-      setWidth(typeof value === 'number' && value > 0 ? value : CHAT_DEFAULT_WIDTH);
-    }
   }
+  const open = chat ? dock.chatDockOpen : paneMounted;
+  const width = draftWidth ?? dock.chatDockWidth;
 
   useEffect(() => {
     const el = hostRef.current;
@@ -102,34 +92,33 @@ export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps
     return () => observer.disconnect();
   }, []);
 
-  const remember = useCallback((key: string, value: number | boolean) => {
-    if (!chat) return;
-    if (dock) dock[key] = value;
-    host.setState({ ...(host.getState() ?? {}), [key]: value });
-  }, [chat, dock, host]);
+  const remember = useCallback((update: Partial<DockPreferences>) => {
+    setDock(previous => ({ ...previous, ...update }));
+    host.setState({ ...host.getState(), ...update });
+  }, [host]);
 
-  const toggle = useCallback((next: boolean) => {
-    setOpen(next);
-    if (next) setEverOpened(true);
-    remember(CHAT_OPEN_STATE_KEY, next);
-  }, [remember]);
+  function toggle(next: boolean): void {
+    if (chat) remember({ chatDockOpen: next });
+    if (!chat || next) setPaneMounted(next);
+  }
 
   const hostWidth = useCallback(
     () => hostRef.current?.clientWidth || containerWidth,
     [containerWidth],
   );
 
-  const resize = useCallback((next: number) => {
+  const resize = useCallback((next: number, done: boolean) => {
     const clamped = clampWidth(next, hostWidth());
-    setWidth(clamped);
-    return clamped;
-  }, [hostWidth]);
+    const save = chat && done;
+    setDraftWidth(save ? undefined : clamped);
+    if (save) remember({ chatDockWidth: clamped });
+  }, [chat, hostWidth, remember]);
 
   useEffect(() => {
     if (!drag) return;
-    const onMove = (e: globalThis.PointerEvent) => { resize(drag.startWidth + drag.startX - e.clientX); };
+    const onMove = (e: globalThis.PointerEvent) => resize(drag.startWidth + drag.startX - e.clientX, false);
     const onEnd = (e: globalThis.PointerEvent) => {
-      remember(CHAT_WIDTH_STATE_KEY, resize(drag.startWidth + drag.startX - e.clientX));
+      resize(drag.startWidth + drag.startX - e.clientX, true);
       setDrag(null);
     };
     window.addEventListener('pointermove', onMove);
@@ -140,7 +129,7 @@ export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps
       window.removeEventListener('pointerup', onEnd);
       window.removeEventListener('pointercancel', onEnd);
     };
-  }, [drag, remember, resize]);
+  }, [drag, resize]);
 
   function handleHandlePointerDown(e: PointerEvent<HTMLElement>): void {
     if (e.button !== 0) return;
@@ -152,7 +141,7 @@ export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps
     const delta = e.key === 'ArrowLeft' ? CHAT_KEY_STEP : e.key === 'ArrowRight' ? -CHAT_KEY_STEP : 0;
     if (delta === 0) return;
     e.preventDefault();
-    remember(CHAT_WIDTH_STATE_KEY, resize(clampWidth(width, hostWidth()) + delta));
+    resize(clampWidth(width, hostWidth()) + delta, true);
   }
 
   function handlePaneKeyDown(e: KeyboardEvent<HTMLElement>): void {
@@ -186,7 +175,7 @@ export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps
       >
         {open ? '▶' : 'Chat'}
       </button>
-      {(chat ? everOpened : open) && (
+      {paneMounted && (
         <aside
           id={paneId}
           className="ln-chat-dock-pane"
@@ -207,7 +196,7 @@ export function ChatDock({ enabled, unavailableReason, children }: ChatDockProps
             onKeyDown={handleHandleKeyDown}
           />
           {chat
-            ? <Suspense fallback={null}><ChatPane /></Suspense>
+            ? <Suspense fallback={null}><ChatPane key={paneKey} /></Suspense>
             : <p className="ln-chat-dock-off" role="status">{reason}</p>}
         </aside>
       )}

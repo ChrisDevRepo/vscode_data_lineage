@@ -3,12 +3,8 @@ import { useWebviewDiagnostics } from '../../hooks/useWebviewDiagnostics';
 import { errorMessage } from '../../utils/errorMessage';
 
 /**
- * Colors the SQL blocks `renderAiMarkdown` marked inside `ref`'s element. The Monaco tokenizer the
- * detail view already bundles is loaded only when a block exists; `.mtk*` token classes read
- * `--ln-sql-*` CSS variables directly so theme changes re-theme colored blocks. Colorizing still
- * sets Monaco's global editor theme (`Colorizer.colorizeElement` calls `themeService.setTheme`).
- * Re-runs when `html` changes (a new description, or one more
- * streamed chat delta) or `active` turns on, since a collapsed body is not mounted.
+ * Loads the SQL tokenizer for marked blocks when Markdown changes or its body becomes active.
+ * Token spans follow the host's colors through CSS.
  */
 export function useSqlColorizing(ref: RefObject<HTMLElement | null>, html: string, active = true): void {
   const { webLog } = useWebviewDiagnostics();

@@ -835,18 +835,14 @@ body[data-ln-reduce-motion] *::after {
   background: none;
   padding: 0;
 }
-/* SQL token roles: the chat's SQL theme (colorizeSql.ts) gives each token role a placeholder
-   colour, and Monaco names each colour by its position in the theme's colour map: mtk1 text,
-   mtk3 comment, mtk4 keyword, mtk5 number, mtk6 operator (AND, IS, NOT, NULL included), mtk7
-   function, mtk8 string (mtk2 is the unused background). Every role takes its colour from the
-   app's theme tokens, never from a bundled Monaco theme. */
-.ln-ai-description-md code.language-sql .mtk1 { color: var(--ln-fg); }
-.ln-ai-description-md code.language-sql .mtk3,
-.ln-ai-description-md code.language-sql .mtk6 { color: var(--ln-sql-operator); }
-.ln-ai-description-md code.language-sql .mtk4 { color: var(--ln-sql-keyword); }
-.ln-ai-description-md code.language-sql .mtk5 { color: var(--ln-sql-number); }
-.ln-ai-description-md code.language-sql .mtk7 { color: var(--ln-sql-function); }
-.ln-ai-description-md code.language-sql .mtk8 { color: var(--ln-sql-string); }
+.ln-ai-description-md code.language-sql { color: var(--ln-fg); tab-size: 4; }
+.ln-ai-description-md .ln-sql-operator,
+.ln-ai-description-md .ln-sql-comment { color: var(--ln-sql-operator); }
+.ln-ai-description-md .ln-sql-comment { font-style: italic; }
+.ln-ai-description-md .ln-sql-keyword { color: var(--ln-sql-keyword); }
+.ln-ai-description-md .ln-sql-number { color: var(--ln-sql-number); }
+.ln-ai-description-md .ln-sql-predefined { color: var(--ln-sql-function); }
+.ln-ai-description-md .ln-sql-string { color: var(--ln-sql-string); }
 .ln-ai-description-md table {
   border-collapse: collapse;
   width: 100%;

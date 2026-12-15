@@ -7,7 +7,7 @@ import { GraphCanvas } from './GraphCanvas';
 import type { SearchSqlBodies } from './DetailSearchSidebar';
 import type { ReportAction } from './AiDescriptionOverlay';
 import { HelpModal, type HelpContent } from './HelpModal';
-import { ChatDock, ChatDockStateContext } from './ChatDock';
+import { ChatDock } from './ChatDock';
 import { NodeContextMenu, SchemaContextMenu } from './NodeContextMenu';
 import { useExpandedSchemaView, type ExpandedSchemaViewState } from '../hooks/useExpandedSchemaView';
 import { useGraphology } from '../hooks/useGraphology';
@@ -196,19 +196,18 @@ export interface LoadedWorkbenchProps extends AppProps {
 /** Mounts one graph revision without starting project discovery or the source wizard. @public */
 export function LoadedWorkbench(props: LoadedWorkbenchProps) {
   const root = useRef<HTMLDivElement>(null);
-  const [dockState] = useState<Record<string, unknown>>({});
+  const revisionKey = JSON.stringify([props.sessionKey, props.sourceId, props.revision]);
   return (
     <HostContext.Provider value={props.host}>
       <ShortcutRoot.Provider value={root}>
-        <ChatDockStateContext.Provider value={dockState}>
-          <div ref={root} tabIndex={-1} className="h-full min-h-0">
-            <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
-              loaded={props} chatEnabled={props.chatEnabled} chatUnavailableReason={props.chatUnavailableReason}
+        <div ref={root} tabIndex={-1} className="h-full min-h-0">
+          <ChatDock paneKey={revisionKey} enabled={props.chatEnabled} unavailableReason={props.chatUnavailableReason}>
+            <Application key={revisionKey} loaded={props}
               searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent} reportAction={props.reportAction}
               drawioExport={props.drawioExport} settingsName={props.settingsName}
               settingName={props.settingName} />
-          </div>
-        </ChatDockStateContext.Provider>
+          </ChatDock>
+        </div>
       </ShortcutRoot.Provider>
     </HostContext.Provider>
   );
@@ -1808,7 +1807,8 @@ function Application({
 
   return (
     <>
-      <ChatDock enabled={chatEnabled} unavailableReason={chatUnavailableReason}>{graphCanvas}</ChatDock>
+      {loaded ? graphCanvas
+        : <ChatDock enabled={chatEnabled} unavailableReason={chatUnavailableReason}>{graphCanvas}</ChatDock>}
       <HelpModal content={helpContent} bookmarksEnabled={bookmarksEnabled} drawioExport={drawioExport}
         isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
