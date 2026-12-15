@@ -24,7 +24,7 @@
 - Graph refresh keeps the pending approval card. A webview reload cancels the interrupted chat turn.
 
 ### Dependencies
-- Security updates: dompurify, minimatch.
+- Security updates: dompurify, minimatch, tedious.
 - New for the chat panel: @assistant-ui/react, @langchain/openai, @langchain/anthropic, openai, @anthropic-ai/sdk.
 - Build and test tooling: Vite 8, TypeScript 6, Vitest 5.
 
