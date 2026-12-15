@@ -1,32 +1,24 @@
 # Features
 
-Capabilities of Data Lineage Viz, with the VS Code settings that control them. For installation and quick start, see the [README](../README.md).
+Explore the loaded graph, follow dependencies and ask questions about the SQL. For setup, see [desktop commands](#in-vs-code) or the [Warehouse wizard](#in-microsoft-fabric).
 
 ---
 
 ## Commands and entry points
 
-Open the Command Palette and filter for **Data Lineage**. Commands cover data
-loading and refresh, object search, settings, customization-file scaffolding,
-AI graph results, and diagnostics. The activity-bar view exposes the common
-loading and settings actions.
+Use the graph toolbar to search, filter, trace and export the current view. Press **?** in the graph to open Help.
 
 ---
 
 ## Database connections
 
-A live database is read through connections saved by Data Lineage. They use SQL login or Microsoft Entra ID; Windows authentication is not supported. Entra sign-in uses VS Code's Microsoft account picker. Passwords, certificate trust and the other connection details are in [`SECURITY.md`](../SECURITY.md#connections).
-
-Manage connections through **Add Database Connection**, **Edit Database Connection**, **Remove Database Connection**, and **Update Database Password** in the Command Palette. Enter the database name directly; a database-scoped login may not be able to list databases.
-
-The built-in import queries read metadata. [Custom queries](DMV_QUERIES.md) run with the connection’s permissions. For connection errors and projects saved with the retired SQL Server (mssql) extension connection, see [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md#import-and-connection).
+The built-in [catalog queries](DMV_QUERIES.md) read metadata. Import permissions depend on the connection the host uses. A custom query runs with that connection’s permissions.
 
 ---
 
 ## Keyboard shortcuts
 
-All shortcuts are local to the graph webview. The extension registers no VS Code
-global keybindings.
+Shortcuts apply while the graph has focus.
 
 | Key | Action |
 |-----|--------|
@@ -49,7 +41,7 @@ a time).
 
 ## Schema View
 
-When a loaded graph has more objects than `dataLineageViz.overview.threshold` (capped at `renderLimit`), the extension starts in **Schema View**: one cluster node per schema, with object counts and type distribution. Otherwise it starts in Object View. After that, the toolbar **Schema View** toggle switches between the two views, except while a trace, analysis, saved trace/analysis/AI bookmark or AI preview is active, when `overview.enabled` is off, or when the model has no more objects than the threshold, where it is disabled; filters and exclusions do not re-check the threshold.
+When a loaded graph has more objects than `dataLineageViz.overview.threshold` (capped at `renderLimit`), the workbench starts in **Schema View**: one cluster node per schema, with object counts and type distribution. Otherwise it starts in Object View. After that, the toolbar **Schema View** toggle switches between the two views, except while a trace, analysis, saved trace/analysis/AI bookmark or AI preview is active, when `overview.enabled` is off, or when the model has no more objects than the threshold, where it is disabled; filters and exclusions do not re-check the threshold.
 
 - Double-clicking a schema cluster expands that schema as object nodes. By default (`expandOnly`) the clicked schema becomes the only expanded one; set `dataLineageViz.overview.schemaDoubleClickBehavior` to `expand` to add it alongside schemas already expanded.
 - Right-clicking a schema cluster shows **Expand** (keeps other expanded schemas open) and **Expand Only** (collapses the others).
@@ -76,9 +68,9 @@ When a loaded graph has more objects than `dataLineageViz.overview.threshold` (c
 
 ### Bookmarks
 
-Save the current filter state as a named bookmark. Bookmarks keep schema, object-type, isolation, external-reference, focus, and exclusion choices; trace, analysis, and AI views can also be saved. Restore them from the toolbar dropdown. Bookmarks are saved per project.
+Save the current filter state as a named bookmark. Bookmarks keep schema, object-type, isolation, external-reference, focus, and exclusion choices; trace, analysis, and AI views can also be saved. Restore them from the toolbar dropdown.
 
-A bookmark saved from a completed AI exploration also keeps that run's findings. With that bookmark applied, the assistant can recall them instead of repeating the work. Findings on objects whose DDL changed since are flagged as stale. Older bookmarks may have no saved run. Deleting a bookmark or its project deletes its run record.
+On hosts that store AI findings, a bookmark saved from a completed exploration also keeps the run. With that bookmark applied, the assistant can recall them instead of repeating the work. Findings on objects whose DDL changed since are flagged as stale. Older bookmarks may have no saved run. Deleting a bookmark or its project deletes its run record.
 
 ---
 
@@ -146,7 +138,7 @@ Right-click a node and select **Find Path**, then type the name of a second node
 
 ## Detail search
 
-Case-insensitive search inside SQL bodies (views, procedures, functions) and column names (tables, external tables, views, table-valued functions). Toolbar search icon. This is distinct from **Quick Jump** (<kbd>/</kbd>), which matches object names only, and from Command Palette **Data Lineage: Search Objects**, which opens a VS Code Quick Pick over loaded object names.
+Use the toolbar search icon for a case-insensitive search inside SQL bodies (views, procedures, functions) and column names (tables, external tables, views, table-valued functions). **Quick Jump** (<kbd>/</kbd>) matches object names only.
 
 ---
 
@@ -166,8 +158,7 @@ Right-click a node and select **Show Details** to open an info bar for it.
 
 The analysis dropdown finds disconnected groups, hubs, unconnected objects,
 long dependency paths, cycles, and external references. Select a result group
-to focus the graph on that subset. Thresholds are set under **Data Lineage**
-settings ([Layout, trace and analysis](#layout-trace-and-analysis)).
+to focus the graph on that subset. Adjust the [analysis thresholds](#layout-trace-and-analysis) in Settings.
 
 ---
 
@@ -194,39 +185,23 @@ Tables above `tableStatistics.sampleThreshold` rows are sampled instead of fully
 
 ## AI chat panel
 
-In the upcoming 1.3.0 release, the extension's Chat pane on the right edge of the graph replaces the `@lineage` participant from 1.2.x. The composer accepts text. It answers questions about the loaded graph using a supported VS Code language model, including eligible Copilot models. In `api-key` mode, it uses your Azure AI Foundry, OpenAI, Anthropic or OpenAI-compatible endpoint. With `dataLineageViz.ai.enabled` off, the chat tab stays collapsed at the right edge; opening it shows that AI chat is turned off. Toolbar controls that do not fit beside the pane move into the **…** menu, and the graph scrolls instead of being cut off.
+Use **Chat** on the right edge of the graph to ask about the loaded model. The composer accepts text. When chat is disabled, opening the collapsed tab explains why. Toolbar controls that do not fit beside the pane move into the **…** menu. The graph scrolls to keep the view accessible.
 
-- **Open and use.** Click **Chat** on the right edge of the graph; drag the pane's left edge (or focus it and use the arrow keys) to resize it, **Esc** collapses it, and a running answer keeps streaming while it is collapsed. **New chat** starts a fresh conversation and stops a running answer. Closing the graph panel ends the chat. **Refresh View** keeps the current chat and any pending approval. A full webview reload cancels the active turn and restores completed discovery messages.
+- **Open and use.** Click **Chat**. Drag the pane’s left edge or focus it and use the arrow keys to resize it. Press **Esc** to collapse it. A running answer keeps streaming while it is collapsed. **New chat** starts a fresh conversation and stops a running answer.
 - **Commands.** Type `/` in the composer to list them. `/search` answers from the lookup tools only; `/trace` (optionally with `[schema].[table].[column]`) plans a hop-by-hop exploration; `/clear` (alias `/new`) starts a new chat, like **New chat**, with no model call.
-- **Two-mode transport switch (`dataLineageViz.ai.provider`).** Choose between **`vscode-lm`** (default: VS Code language models from your Copilot subscription, **Chat: Manage Language Models** or provider extensions) and **`api-key`** (your own models in `dataLineageViz.ai.models`, with API keys in VS Code secret storage). A compact footer at the bottom of the chat pane shows the active mode (`Mode: VS Code LM` or `Mode: Direct API key`).
-- **Your own models.** Set `dataLineageViz.ai.provider` to `api-key`. Run **Add AI Model** or choose **Add model** in chat. Choose a provider and give the entry a display name.
-  - **Azure AI Foundry.** Enter the resource endpoint, an existing deployment name and an API key for that resource.
-  - **OpenAI.** Enter an API key and pick a listed model.
-  - **Anthropic.** Enter a key and pick a listed model.
-  - **Other OpenAI-compatible.** Supply the base URL, model name, key, wire format and both token limits. Then look up the model vendor's recommended settings, such as `temperature`, `top_p` and the thinking level, and add them to the entry's `requestBody` in `dataLineageViz.ai.models`; the extension sends none of its own.
-- **Connection test.** The wizard asks for token limits only when the provider and model library leave them unknown. It sends a short test request before saving. If the test fails, choose **Edit**, **Save and open settings.json** to fix the entry there, or **Cancel**.
-- **Thinking level.** The level comes from the setting or the model entry. For a named Azure, OpenAI or Anthropic entry, the setting `ai.reasoningEffort` (`medium` by default) sets the level; an entry's `effort` (for example `"effort": "high"`) overrides it. Where a model takes no such level (Claude Haiku 4.5, `gpt-4.1`), it is sent without it and the log has a warning; for Anthropic the Models API says what a model takes. For an Other OpenAI-compatible entry, set it in the entry's `requestBody` with the key the endpoint documents, for example `"reasoning_effort": "low"` (Chat Completions) or `"reasoning": {"effort": "low"}` (Responses). For VS Code models, thinking levels are set in **Chat: Manage Language Models**.
-- **Model picker text.** Each model in the picker ends with a bracketed note of what is known about it, for example `Sonnet (Medium · 200K input)`. The note holds the thinking level in use (for your own models: the level the entry sets) and the input capacity, the most text the model accepts in one request, which is not its total context. A value that is not known is left out, and a model with neither shows no brackets. VS Code models never show a thinking level, only the input capacity VS Code reports. A name too long for the picker is cut with an ellipsis; hover to read it in full. Models with the same display name are told apart by `[id]` after the name.
-- **VS Code language models (`vscode-lm` mode).** The picker lists supported chat models available through VS Code. VS Code handles Copilot sign-in. The first request shows the provider's consent dialog, and its quota or billing applies. The chat starts on your last pick, else the first entry of the list. With no model, the chat shows a no-model message.
-- **Models: `dataLineageViz.ai.models`.** In `api-key` mode, `dataLineageViz.ai.models` holds Azure AI Foundry, OpenAI and Anthropic models (`provider`: `azure`, `openai`, `anthropic`) and OpenAI-compatible endpoints (`provider` omitted or `openai-compatible`; Chat Completions or Responses), with keys in VS Code secret storage. VS Code language models are never `ai.models` entries; the picker lists them from VS Code when `dataLineageViz.ai.provider` is `vscode-lm`. An invalid entry is named in a warning and not offered.
-- **Manage models.** In `vscode-lm` mode the picker groups models under **GitHub Copilot** and **VS Code BYOK**. Choose **Manage in VS Code** to edit them. **Add AI Model** and **Update AI Model Key** only show a message in this mode. In `api-key` mode the picker shows **Add model** when empty. Otherwise it groups entries under **Azure AI Foundry**, **OpenAI**, **Anthropic** and **Other endpoints**. Empty groups are hidden.
-- **Change or remove an entry.** Open **Manage models…** at the end of the picker. **Edit AI Model** changes the display name, model name or deployment, and the endpoint for Azure or other OpenAI-compatible entries. Choose **Update AI Model Key** to replace a key. **Remove AI Model** deletes the entry and its key.
-- **API keys.** The key is stored in VS Code's secret storage under the entry id, by **Add AI Model** or **Update AI Model Key**. **Edit AI Model** has no key step: it keeps the saved key, and changing the base URL deletes it (run **Update AI Model Key** for the new URL). A key is never in settings, logs or the webview.
+- **Model picker text.** Each model in the picker ends with a bracketed note of what is known about it, for example `Sonnet (Medium · 200K input)`. The note holds the thinking level in use and the input capacity, the most text the model accepts in one request, which is not its total context. A value that is not known is left out, and a model with neither shows no brackets. Hover over a truncated name to read it in full. Models with the same display name are told apart by `[id]` after the name.
 - **Approval.** Before a hop-by-hop exploration reads any object, an approval card shows the plan, with **Show full plan (N objects)** for the full list: **Approve**, **Refine** (describe the change, then **Send change**) or **Cancel**. When the exploration replaces the analysis shown now, the card says so.
 - **Hop-by-hop switch.** A question whose discovery would pull more than `ai.discoveryNodeCap` objects or `ai.discoveryTokenBudget` tokens of DDL is not answered directly; it is offered as a hop-by-hop exploration for your approval.
 - **Follow-up buttons.** **Start deeper hop-by-hop analysis** (when an exploration is offered), **Show graph preview** (when such an answer drew none) and **Show full description** (when the answer has a longer description).
-- **Output templates.** **Data Lineage: Create AI Output Templates** scaffolds [`aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml), which controls the summary, report text, highlights and notes. See [`AI_PROMPTS.md`](AI_PROMPTS.md).
+- **Output templates.** [AI output templates](AI_PROMPTS.md) control the summary, report text, highlights and notes.
 
-What a model reads (the SQL and metadata the tools return) is sent to the model used (a VS Code language model or the entry's endpoint), including for a local DACPAC. To turn AI chat off, set `dataLineageViz.ai.enabled` to `false` and reload the window; the chat tab stays and says so when opened.
+The selected model receives the SQL and metadata returned by the tools, including SQL from a local DACPAC.
 
 ---
 
 ## Advanced settings
 
-Run **Data Lineage: Settings** or search "dataLineageViz" in VS Code Settings.
-
-- Reload the data source after changing `maxNodes`, `excludePatterns`, `externalRefs.enabled`, `parseRulesFile` or `dmvQueriesFile`.
-- `ai.enabled` needs a window reload; the other `ai.*` limits are read on every request.
+Available controls depend on the host. See [desktop settings](#in-vs-code) or [Warehouse and chat settings](#in-microsoft-fabric).
 
 Customization files are documented separately:
 
@@ -235,11 +210,9 @@ Customization files are documented separately:
 - [`AI_PROMPTS.md`](AI_PROMPTS.md) for AI output templates; and
 - [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md) for profiling behavior.
 
-To debug AI answers, run **Data Lineage: Enable AI Trace Logging for This Session** (needs an open workspace folder). The trace is saved under the folder's `tmp/lm-trace/` directory and the file path is shown in the status bar. It can contain schema, table, column, SQL, prompt and response text, so review it before sharing and do not commit it. Logging stops when the extension host restarts.
-
 ### Settings reference
 
-All keys start with `dataLineageViz.`.
+All keys start with `dataLineageViz.`. The tables give the defaults for hosts that support each setting. See [chat and model setup](#chat-and-model-setup) for provider-specific options.
 
 #### Import and parsing
 
@@ -252,15 +225,15 @@ All keys start with `dataLineageViz.`.
 | `overview.enabled` | on | Allows Schema View. Off keeps every load in Object View and disables the Schema View toggle. |
 | `overview.threshold` | 150 (10–1000) | Object count above which a new load starts in Schema View. Values above `renderLimit` count as `renderLimit`. |
 | `overview.schemaDoubleClickBehavior` | `expandOnly` | `expand` adds the double-clicked schema to the expanded schemas; `expandOnly` makes it the only expanded one. |
-| `parseRulesFile` | empty | Custom parse rules YAML; empty uses the built-in rules. Scaffold with **Data Lineage: Create Parse Rules**; see [`PARSE_RULES.md`](PARSE_RULES.md). Applies after reload. |
+| `parseRulesFile` | empty | Path to custom [parse rules](PARSE_RULES.md). Empty uses the built-in rules. |
 
 #### Database connection
 
 | Setting | Default | Detail |
 |---|---|---|
-| `database.connections` | `[]` | Saved connections. Passwords are kept in VS Code secret storage. Manage entries with the connection commands. |
+| `database.connections` | `[]` | Saved connection definitions. The host manages passwords separately. |
 | `dmvQueryTimeout` | 120 s (10–600) | Time allowed per metadata query; raise for large databases. |
-| `dmvQueriesFile` | empty | Custom DMV queries YAML; empty uses the built-in queries. Scaffold with **Data Lineage: Create DMV Queries**; see [`DMV_QUERIES.md`](DMV_QUERIES.md). Read at each import. |
+| `dmvQueriesFile` | empty | Path to [custom catalog queries](DMV_QUERIES.md). Empty uses the built-in queries. |
 
 #### Table statistics
 
@@ -300,12 +273,70 @@ The `analysis.*` settings apply to the filtered graph in both the analysis panel
 
 | Setting | Default | Detail |
 |---|---|---|
-| `ai.enabled` | on | Turns the chat panel and its tools on or off. Reload the window after changing it. |
+| `ai.enabled` | on | Turns the chat panel and its tools on or off. |
 | `ai.maxRounds` | 50 (5–100) | Rounds per deep analysis, one for each procedure, view or function it reads. An analysis that needs more is not started. |
 | `ai.maxTraceColumns` | 10 (min 1) | Starting columns one column trace may follow. A trace that selects more is not started. |
 | `ai.discoveryNodeCap` | 10 (1–30) | Scope nodes a discovery answer may pull in one request before it is offered as a deep analysis for approval. |
 | `ai.discoveryTokenBudget` | 10000 (1000–32000) | Estimated DDL tokens for one discovery request. Exceeding it or the node cap offers a deep analysis for approval. |
-| `ai.outputTemplateFile` | empty | Custom output templates YAML; empty uses the built-in templates. Scaffold with **Data Lineage: Create AI Output Templates**; keys in [`AI_PROMPTS.md`](AI_PROMPTS.md). |
+| `ai.outputTemplateFile` | empty | Path to [custom AI output templates](AI_PROMPTS.md). Empty uses the built-in templates. |
+
+## In VS Code
+
+Open the Command Palette and filter for **Data Lineage**. Commands cover data
+loading and refresh, object search, settings, customization-file scaffolding,
+AI graph results, and diagnostics. The activity-bar view exposes the common
+loading and settings actions.
+Open the [README](../README.md) for installation and quick start.
+
+### Connections and search
+
+Saved database connections use SQL login or Microsoft Entra ID. Windows authentication is not supported. Entra sign-in uses VS Code's Microsoft account picker. Passwords, certificate trust and the other connection details are in [`SECURITY.md`](../SECURITY.md#connections).
+
+Manage connections through **Add Database Connection**, **Edit Database Connection**, **Remove Database Connection**, and **Update Database Password** in the Command Palette. Enter the database name directly. A database-scoped login may not be able to list databases.
+
+See [Troubleshooting](TROUBLESHOOTING.md#import-and-connection) for connection errors and saved projects that need a new connection.
+
+**Data Lineage: Search Objects** in the Command Palette opens a Quick Pick over loaded object names. Graph shortcuts are local to the webview. The extension registers no global keybindings. Bookmarks are saved per project.
+
+### Settings and diagnostics
+
+Run **Data Lineage: Settings** or search "dataLineageViz" in VS Code Settings.
+
+- Reload the data source after changing `maxNodes`, `excludePatterns`, `externalRefs.enabled`, `parseRulesFile` or `dmvQueriesFile`.
+- `ai.enabled` needs a window reload. The other `ai.*` limits are read on every request.
+- Create custom files with **Data Lineage: Create Parse Rules**, **Data Lineage: Create DMV Queries** or **Data Lineage: Create AI Output Templates**. Follow the [customization guides](#advanced-settings) to select your file.
+
+To debug AI answers, run **Data Lineage: Enable AI Trace Logging for This Session** (needs an open workspace folder). The trace is saved under the folder's `tmp/lm-trace/` directory and the file path is shown in the status bar. It can contain schema, table, column, SQL, prompt and response text, so review it before sharing and do not commit it. Logging stops when the extension host restarts.
+
+### Chat and model setup
+
+Closing the graph panel ends the chat. **Refresh View** keeps the current chat and any pending approval. A full webview reload cancels the active turn and restores completed discovery messages. To turn chat off, set `dataLineageViz.ai.enabled` to `false` and reload the window.
+
+- **Two-mode transport switch (`dataLineageViz.ai.provider`).** Choose between **`vscode-lm`** (default: VS Code language models from your Copilot subscription, **Chat: Manage Language Models** or provider extensions) and **`api-key`** (your own models in `dataLineageViz.ai.models`, with API keys in VS Code secret storage). A compact footer at the bottom of the chat pane shows the active mode (`Mode: VS Code LM` or `Mode: Direct API key`).
+- **Your own models.** Set `dataLineageViz.ai.provider` to `api-key`. Run **Add AI Model** or choose **Add model** in chat. Choose a provider and give the entry a display name.
+  - **Azure AI Foundry.** Enter the resource endpoint, an existing deployment name and an API key for that resource.
+  - **OpenAI.** Enter an API key and pick a listed model.
+  - **Anthropic.** Enter a key and pick a listed model.
+  - **Other OpenAI-compatible.** Supply the base URL, model name, key, wire format and both token limits. Then look up the model vendor's recommended settings, such as `temperature`, `top_p` and the thinking level, and add them to the entry's `requestBody` in `dataLineageViz.ai.models`; the extension sends none of its own.
+- **Connection test.** The wizard asks for token limits only when the provider and model library leave them unknown. It sends a short test request before saving. If the test fails, choose **Edit**, **Save and open settings.json** to fix the entry there, or **Cancel**.
+- **Thinking level.** The level comes from the setting or the model entry. For a named Azure, OpenAI or Anthropic entry, the setting `ai.reasoningEffort` (`medium` by default) sets the level; an entry's `effort` (for example `"effort": "high"`) overrides it. Where a model takes no such level (Claude Haiku 4.5, `gpt-4.1`), it is sent without it and the log has a warning; for Anthropic the Models API says what a model takes. For an Other OpenAI-compatible entry, set it in the entry's `requestBody` with the key the endpoint documents, for example `"reasoning_effort": "low"` (Chat Completions) or `"reasoning": {"effort": "low"}` (Responses). For VS Code models, thinking levels are set in **Chat: Manage Language Models**.
+- **VS Code language models (`vscode-lm` mode).** The picker lists supported chat models available through VS Code. VS Code handles Copilot sign-in. These models display only the input capacity reported by VS Code, with no thinking level. The first request shows the provider's consent dialog, and its quota or billing applies. The chat starts on your last pick, else the first entry of the list. With no model, the chat shows a no-model message.
+- **Models: `dataLineageViz.ai.models`.** In `api-key` mode, `dataLineageViz.ai.models` holds Azure AI Foundry, OpenAI and Anthropic models (`provider`: `azure`, `openai`, `anthropic`) and OpenAI-compatible endpoints (`provider` omitted or `openai-compatible`; Chat Completions or Responses), with keys in VS Code secret storage. VS Code language models are never `ai.models` entries; the picker lists them from VS Code when `dataLineageViz.ai.provider` is `vscode-lm`. An invalid entry is named in a warning and not offered.
+- **Manage models.** In `vscode-lm` mode the picker groups models under **GitHub Copilot** and **VS Code BYOK**. Choose **Manage in VS Code** to edit them. **Add AI Model** and **Update AI Model Key** only show a message in this mode. In `api-key` mode the picker shows **Add model** when empty. Otherwise it groups entries under **Azure AI Foundry**, **OpenAI**, **Anthropic** and **Other endpoints**. Empty groups are hidden.
+- **Change or remove an entry.** Open **Manage models…** at the end of the picker. **Edit AI Model** changes the display name, model name or deployment, and the endpoint for Azure or other OpenAI-compatible entries. Choose **Update AI Model Key** to replace a key. **Remove AI Model** deletes the entry and its key.
+- **API keys.** The key is stored in VS Code's secret storage under the entry id, by **Add AI Model** or **Update AI Model Key**. **Edit AI Model** has no key step: it keeps the saved key, and changing the base URL deletes it (run **Update AI Model Key** for the new URL). A key is never in settings, logs or the webview.
+
+| Setting | Default | Detail |
+|---|---|---|
 | `ai.provider` | `vscode-lm` (`vscode-lm` \| `api-key`) | Chooses where chat models come from: `vscode-lm` (VS Code language models / Copilot subscription) or `api-key` (your own models in `ai.models`, with API keys in VS Code secret storage). |
 | `ai.reasoningEffort` | `medium` (`low` \| `medium` \| `high`) | Default thinking level of your own Azure AI Foundry, OpenAI and Anthropic models; an entry's `effort` overrides it. Other OpenAI-compatible endpoints use `requestBody`; VS Code language models use VS Code's own model settings. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), it is omitted with a warning in the log. |
 | `ai.models` | empty list | Models used when `ai.provider` is `api-key`. A named entry (`provider` `azure`, `openai` or `anthropic`) has `id`, `name`, `model` (the deployment name on Azure), `maxInputTokens`, `maxOutputTokens`, `url` (the Azure resource endpoint or an optional override for OpenAI and Anthropic) and optionally `effort` (defaults to `ai.reasoningEffort`). An OpenAI-compatible entry (`provider` omitted or `openai-compatible`; Chat Completions or Responses) has: `id`, `name`, `url`, `model`, `apiType`, `maxInputTokens`, `maxOutputTokens` (sent as the output cap; extension-owned keys such as `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens` or `max_output_tokens` in `requestBody` make the entry invalid), optional `forcedToolChoice` (`true` sends a forced tool choice; absent or `false` sends `auto`), `requestBody` (extra parameters such as the thinking level and the `temperature` and `top_p` the model vendor recommends, sent unchanged; `null` for `temperature` or `top_p` omits it; a reasoning model spends its thinking within `maxOutputTokens`) and `requestHeaders`. An invalid entry is named and not offered. Store keys with **Add AI Model** or **Update AI Model Key**. |
+
+## In Microsoft Fabric
+
+1. Choose a Workspace, Warehouse and schemas in the Warehouse wizard. Use **Add next** for another Warehouse or **Apply** to load the graph.
+2. Open **Settings → Warehouses** to change the saved schemas with **Edit schemas** or refresh a single source with **Reload now**. **Refresh metadata** updates checked Warehouses. **Refresh View** redraws the graph.
+3. In **Settings → AI Assistant**, turn on **Enabled** and choose an available model in **Chat**. Turning AI off closes the conversation. The app administrator configures the provider keys as Function secrets. Viewers do not enter keys.
+4. Use **Settings → App files** to edit your [AI response template](AI_PROMPTS.md#in-microsoft-fabric) or save a [Warehouse query draft](DMV_QUERIES.md#in-microsoft-fabric). Imports use the bundled queries and [parse rules](PARSE_RULES.md#in-microsoft-fabric).
+
+Settings and bookmarks belong to your account. Bookmarks are scoped to the Workspace and Warehouse. Table profiling is disabled.

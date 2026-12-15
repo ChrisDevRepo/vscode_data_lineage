@@ -4,10 +4,7 @@ Dependencies in SQL bodies are extracted by regex rules defined in [`assets/defa
 
 ## Setup
 
-1. Command Palette → **Data Lineage: Create Parse Rules** copies the built-in YAML to `parseRules.yaml` in the workspace root. An existing `parseRules.yaml` is opened instead.
-2. Set `dataLineageViz.parseRulesFile` to that path (search "dataLineageViz" in VS Code Settings). A relative path is resolved against the first workspace folder and saved back as an absolute path.
-3. Edit, add, or disable rules. The extension logs skipped invalid rules and shows a warning. It uses the built-in rules if the file is unreadable, structurally invalid or has no usable enabled rules, including when you disable every rule.
-4. Reload the window after editing the file; rules are read at activation and when the setting changes. Then reload the data source and review the resulting dependency edges against the affected SQL.
+The parser uses the bundled rules by default. See the instructions for [local files](#in-vs-code) or [Warehouse imports](#in-microsoft-fabric).
 
 ## Rule schema
 
@@ -61,11 +58,7 @@ supply dependencies.
 
 ## How to verify a rule change
 
-1. Open the VS Code Output panel → select **Data Lineage Viz**.
-2. Set the channel log level to **Debug** (gear icon → Set Log Level → Debug).
-3. Reload the window after editing the rules, then load the model again.
-4. Review the `Parsed <schema.name>` entries for the affected object (logged for stored procedures with readable SQL and for views and functions when parsing adds references beyond catalog metadata) and compare the resolved
-   dependencies with the expected SQL direction. `Unrelated:` lines list references that did not resolve to any catalog object.
+Check both ends of each affected edge against the SQL. A read points from the source to the procedure. A write points from the procedure to the target.
 
 ## Customisation guidance
 
@@ -74,10 +67,28 @@ supply dependencies.
   is intentional.
 - Capture group 1 must be the object reference; use non-capturing groups (`(?:...)`) for the rest.
 - If a captured identifier does not resolve against the catalog, the parser
-  omits the ordinary catalog edge; use DEBUG logging to review dropped
-  references. `external_ref` captures are not looked up in the catalog.
+  omits the ordinary catalog edge; review unresolved references in the object details. `external_ref` captures are not looked up in the catalog.
 
 ## Reference
 
 - Built-in YAML: [`assets/defaultParseRules.yaml`](../assets/defaultParseRules.yaml)
 - Microsoft T-SQL reference: <https://learn.microsoft.com/sql/t-sql/language-reference>
+
+## In VS Code
+
+1. Command Palette → **Data Lineage: Create Parse Rules** copies the built-in YAML to `parseRules.yaml` in the workspace root. An existing `parseRules.yaml` is opened instead.
+2. Set `dataLineageViz.parseRulesFile` to that path (search "dataLineageViz" in VS Code Settings). A relative path is resolved against the first workspace folder and saved back as an absolute path.
+3. Edit, add, or disable rules. The extension logs skipped invalid rules and shows a warning. It uses the built-in rules if the file is unreadable, structurally invalid or has no usable enabled rules, including when you disable every rule.
+4. Reload the window after editing the file. Rules are read at activation and when the setting changes. Then reload the data source and review the resulting dependency edges against the affected SQL.
+
+### Check the parser log
+
+1. Open the VS Code Output panel → select **Data Lineage Viz**.
+2. Set the channel log level to **Debug** (gear icon → Set Log Level → Debug).
+3. Reload the window after editing the rules, then load the model again.
+4. Review the `Parsed <schema.name>` entries for the affected object (logged for stored procedures with readable SQL and for views and functions when parsing adds references beyond catalog metadata) and compare the resolved
+   dependencies with the expected SQL direction. `Unrelated:` lines list references that did not resolve to any catalog object.
+
+## In Microsoft Fabric
+
+The Warehouse importer uses the bundled rules for every viewer. **Settings → App files** has no parse-rule override. In the Warehouse wizard, include the schemas on both sides of the dependency and select **Apply**. Use **Show Details** to check unresolved references and **Show DDL** to compare the edges with the stored SQL.

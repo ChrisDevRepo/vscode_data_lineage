@@ -1,24 +1,14 @@
 # Architecture
 
-The extension builds an object-level lineage graph from a DACPAC file or a live
-database and draws it in a webview. The optional AI works on the loaded graph
-through read-only tools and a model from VS Code or one the user configures: Azure AI Foundry,
-OpenAI, Anthropic or another OpenAI-compatible endpoint.
+The importer builds an object-level lineage graph from a DACPAC or a live database. The workbench displays that graph. Optional AI tools read the loaded model.
 
-Build, ingestion, and host/webview details: [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md).
-Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
+See the [developer guide](DEVELOPER_GUIDE.md) for build and ingestion details and [AI prompting and templates](AI_PROMPTS.md) for customization.
 
 ## Architectural boundaries
 
-- Three model lanes share one LangChain model port. VS Code lists live models through its Language Model API. VS Code or the provider extension manages credentials for these models, which have no `ai.models` entry.
-  Named providers in `dataLineageViz.ai.models` (`azure`, `openai`, `anthropic`) use `ChatOpenAI` on the Responses API (Azure uses the v1 route) or `ChatAnthropic`, with the entry’s thinking level (`effort`). Other OpenAI-compatible entries use Chat Completions or Responses with the configured settings. The core ships the API-key providers. The VS Code adapter stores keys in secret storage under the entry ID and registers
-  the VS Code language-model lane. VS Code owns Copilot sign-in.
-  Structured output goes through LangChain's `withStructuredOutput`. Named Azure, OpenAI and
-  Anthropic use provider-native JSON Schema. VS Code and generic OpenAI-compatible entries use
-  function calling. A generic entry can send a forced tool choice (for structured output and
-  required tool calls) with `forcedToolChoice`.
-- Another application can mount the shared workbench without the VS Code adapter:
-  `LoadedWorkbench` (`src/components/App.tsx`) takes a `HostTransport` and a validated model.
+- The LangChain model port supports host-managed models and configured endpoints. Named providers (`azure`, `openai`, `anthropic`) use `ChatOpenAI` with the Responses API (Azure v1) or `ChatAnthropic` with the configured thinking level (`effort`). Other OpenAI-compatible entries use Chat Completions or Responses.
+- Structured output uses LangChain's `withStructuredOutput`. Named providers use native JSON Schema. Generic OpenAI-compatible entries use function calling and can set `forcedToolChoice` for structured output and required tool calls.
+- `LoadedWorkbench` (`src/components/App.tsx`) takes a `HostTransport` and a validated model.
   Its chat dock keeps a collapsed tab when the host supplies no chat (`chatEnabled` false,
   with `chatUnavailableReason` as the text its pane shows) and keeps the pane's open state while
   that workbench stays mounted. A host answers the detail panel's `table-stats-request` with
@@ -46,8 +36,7 @@ flowchart LR
 
 - **Ingestion and parser.** Reads a DACPAC or runs catalog queries, parses SQL
   bodies with the YAML parse rules, and builds one directed object graph.
-- **Graph view.** A webview draws the graph. Search, tracing, path finding,
-  graph analysis and table statistics work without AI.
+- **Graph view.** Search, tracing, path finding and graph analysis work without AI. Hosts can also provide table statistics.
 - **AI.** An optional helper on top of the loaded graph.
 
 ## Optional AI
@@ -72,7 +61,7 @@ flowchart LR
   runs before approval. The plan must fit `dataLineageViz.ai.maxRounds` and
   `dataLineageViz.ai.maxTraceColumns`.
 - **Hop-by-hop exploration.** One procedure, view or function is read per step.
-  The model records findings and the extension decides which objects come
+  The model records findings and the engine decides which objects come
   next. Column mappings are the model's reading of the SQL, best-effort and not
   complete. What the plan shows: [`FEATURES.md`](FEATURES.md#ai-chat-panel).
 - **Memory.** Findings are kept per chat session; a bookmark saved from a
@@ -80,9 +69,7 @@ flowchart LR
 
 ## Database connection and data access
 
-Live ingestion opens one connection per operation with the built-in driver.
-Sign-in methods, credential storage and connection settings are in
-[`SECURITY.md`](../SECURITY.md#connections).
+The host supplies the available sources and connection methods.
 
 | Source | What runs | When |
 |---|---|---|
@@ -96,8 +83,14 @@ Sign-in methods, credential storage and connection settings are in
 - Conversation history is ordered user and assistant text, bounded by turn
   count, plus the latest accepted discovery tool results, bounded by count.
 - Database operations use the connections the user selects. Chat sends the prompt,
-  conversation history, object metadata and SQL returned by tools to the selected
-  VS Code language model or configured endpoint.
+  conversation history, object metadata and SQL returned by tools to the selected model through the host or a configured endpoint.
+
+## In VS Code
+
+The extension renders the graph in a webview. The built-in database driver opens one connection per operation. See [Connections](../SECURITY.md#connections) for sign-in and credential storage.
+
+- The adapter lists models through the Language Model API. These models use function calling, have no `ai.models` entry and use credentials managed by VS Code or the provider extension. VS Code handles Copilot sign-in.
+- For entries in `dataLineageViz.ai.models`, the adapter stores API keys in VS Code secret storage under each entry ID.
 - During [model setup](FEATURES.md), the wizard can request model lists from
   OpenAI or Anthropic. It sends a short, fixed test prompt to the candidate
   endpoint before saving the entry.
@@ -108,3 +101,9 @@ Sign-in methods, credential storage and connection settings are in
   are rejected.
 - AI trace logging writes to the workspace when enabled. State dumps open in an unsaved editor.
   See [`SECURITY.md`](../SECURITY.md).
+
+## In Microsoft Fabric
+
+Choose a Workspace, Warehouse and schemas in the Warehouse wizard. A Function reads catalog metadata with the configured connection and uses the bundled importer and parser. The browser loads the saved graph. **Refresh metadata** imports the selected sources again, while **Refresh View** redraws the loaded graph.
+
+The browser runs the chat tools against the loaded graph. Model requests go through a Function that holds the provider keys. The browser receives the model response without receiving the keys. See [AI settings and model access](FEATURES.md#in-microsoft-fabric).

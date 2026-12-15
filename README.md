@@ -39,7 +39,7 @@ Once your model loads, the visual graph is ready to use — no language model re
 
 ## Optional AI lineage chat
 
-In the upcoming 1.3.0 release, open **Chat** on the right edge of the graph. The pane replaces the `@lineage` participant from 1.2.x. Select a supported [VS Code language model](https://code.visualstudio.com/api/extension-guides/ai/language-model), including eligible Copilot models. VS Code manages Copilot sign-in and [model selection](https://code.visualstudio.com/docs/copilot/customization/language-models).
+Open **Chat** on the right edge of the graph. Select a supported [VS Code language model](https://code.visualstudio.com/api/extension-guides/ai/language-model), including eligible Copilot models. VS Code manages Copilot sign-in and [model selection](https://code.visualstudio.com/docs/copilot/customization/language-models).
 
 To use your own API key, set `dataLineageViz.ai.provider` to `api-key` and use **Add AI Model** for Azure AI Foundry, OpenAI, Anthropic or another OpenAI-compatible endpoint. VS Code keeps API keys in secret storage.
 

@@ -1,33 +1,18 @@
 # Custom DMV Queries
 
-Live-database import uses catalog and Dynamic Management View (DMV) queries defined in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). The built-in SQL can be read in that file and overridden with a copy in the workspace.
+Live-database import uses catalog and Dynamic Management View (DMV) queries defined in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). The file defines the SQL and expected result columns for each query.
 
 ## Setup
 
-1. Open the **Command Palette** (`Ctrl+Shift+P`) and run **Data Lineage: Create DMV Queries** — copies the built-in YAML into your workspace as `dmvQueries.yaml`.
-2. Set `dataLineageViz.dmvQueriesFile` to `dmvQueries.yaml` in VS Code Settings (`Ctrl+,`, search "dataLineageViz").
-3. Edit the SQL, for example add WHERE filters, adjust JOINs or swap a query for a vendor variant.
-4. The file is read at the start of each import step, so an edit applies to the next import. If the file is missing or unreadable, is invalid YAML, or has no usable query entries, the built-in queries are used and a warning is shown. An individual entry without a `name` or `sql` is skipped; the rest of the file stays in use.
-
-In a workspace that is not trusted, a workspace value of `dataLineageViz.dmvQueriesFile` is ignored until the workspace is trusted.
+Check whether your host [runs custom queries](#in-vs-code) or [stores drafts only](#in-microsoft-fabric). An import runs SQL with the permissions of its connection.
 
 ## Prerequisites
 
-- A saved database connection. See [Connections](../SECURITY.md#connections) for sign-in methods and credential storage.
 - SQL Server imports require `VIEW DEFINITION` on the database and [`SELECT` on `sys.sql_expression_dependencies`](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-sql-expression-dependencies-transact-sql#permissions). Table statistics require `SELECT` on the table. Custom queries may need additional permissions.
 - Platforms listed in the YAML: SQL Server 2016+, Azure SQL, Fabric Data Warehouse, Synapse Dedicated SQL Pool.
 - Each import query is limited by `dataLineageViz.dmvQueryTimeout` (default 120 seconds, range 10-600), except `platform-info` during import (see below).
 
 ## Query execution
-
-Queries are logged to the **Data Lineage Viz** Output channel with the `[DB]` category. To see what was sent to the database:
-
-1. `View → Output → Data Lineage Viz`.
-2. Set the channel log level to **Debug** (gear icon → Set Log Level → Debug). Phase milestones are at INFO; the SQL is at DEBUG.
-3. Open the wizard and run an import.
-4. Each query is logged as `[DB] Executing <name> (step/total) — SQL: <first 300 chars>`.
-
-The log shows the first 300 characters. The full built-in SQL is in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). Custom SQL is sent as written.
 
 Queries run during an import and when table statistics are requested:
 
@@ -35,21 +20,20 @@ Queries run during an import and when table statistics are requested:
 |------|---------|-------|
 | Import, Phase 1 (schema list) | `schema-preview`, `platform-info` | `schema-preview` fills the schema-selection wizard. |
 | Import, Phase 2 (after schema selection) | `platform-info`, `all-objects`, then `nodes`, `columns`, `constraints`, `dependencies` | |
-| Table statistics, on request | `platform-info`, a row-count query, one aggregate `SELECT` on the table | The last two are built into the extension and are not in the YAML. |
+| Table statistics, on request | `platform-info`, a row-count query, one aggregate `SELECT` on the table | The last two are built into the importer and are not in the YAML. |
 
 - `platform-info` identifies the platform. During import it is limited to 10 seconds (or `dmvQueryTimeout` if lower). If it is missing, fails or returns no row, the import continues and the platform is recorded as `Unknown database platform`.
 - Every table statistics request runs `platform-info` first (from the cached DMV YAML, including a custom file), under `dmvQueryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` selects the sampling clause ([profiling patterns](PROFILING_PATTERNS.md)). If the query is missing or fails, table statistics fail with an error.
 - `all-objects` lists supported user objects visible across schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it is missing or fails, those references stay unresolved and the import continues.
-- A query with `phase: 2`, or without a `phase`, runs in Phase 2 with `{{SCHEMAS}}` expanded. This includes queries the extension does not use; their results are ignored. `phase: 1` marks a query that is not schema-filtered.
+- A query with `phase: 2`, or without a `phase`, runs in Phase 2 with `{{SCHEMAS}}` expanded. This includes queries the importer does not use; their results are ignored. `phase: 1` marks a query that is not schema-filtered.
 - The row-count query reads `sys.partitions` on SQL Server. Fabric Warehouse uses a bounded `COUNT_BIG` over the selected table. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
 
 Connections and sessions:
 
 - The import wizard opens one connection for Phase 1 and a new one for Phase 2. Reopening a saved project runs one phase on one connection: Phase 2 when schemas are stored, otherwise Phase 1. Each statistics request opens its own connection and closes it afterwards.
-- When a query times out, the extension cancels it on the server.
-- Sessions report the application name `Data Lineage Viz` and set `ApplicationIntent=ReadOnly`. This is a routing hint for availability groups and read scale-out; it does not block writes, so use a login with read permissions only.
+- When a query times out, the importer cancels it on the server.
 
-The Phase 2 queries use `{{SCHEMAS}}`, which the extension expands to the comma-separated list of selected schemas as N-prefixed string literals (for example `N'dbo', N'Sales'`) before the query is sent. The SQL author decides where the filter is applied; the extension does not otherwise change custom SQL.
+The Phase 2 queries use `{{SCHEMAS}}`, which the importer expands to the comma-separated list of selected schemas as N-prefixed string literals (for example `N'dbo', N'Sales'`) before the query is sent. The SQL author decides where the filter is applied; the importer does not otherwise change custom SQL.
 
 ## YAML structure
 
@@ -264,9 +248,7 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
 ## What must stay fixed
 
 - **`version`** — must match the shipped YAML. A missing or different version
-  triggers a warning and the built-in queries are used. After an upgrade, rename
-  or move any existing `dmvQueries.yaml` first, run **Data Lineage: Create DMV
-  Queries**, and re-apply your edits to the new file.
+  triggers a warning and the built-in queries are used.
 - **Query names** — the import uses `schema-preview`, `nodes`, `columns` and
   `dependencies`; a file without them warns and the import can fail.
   `all-objects`, `constraints` and `platform-info` are optional for import;
@@ -288,3 +270,33 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
 
 - Built-in YAML: [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml)
 - Microsoft DMV catalogue: <https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/system-dynamic-management-views>
+
+## In VS Code
+
+Use a [saved database connection](../SECURITY.md#connections). Sessions report the application name `Data Lineage Viz` and set `ApplicationIntent=ReadOnly`. This is a routing hint for availability groups and read scale-out. It does not block writes, so use a login with read permissions only.
+
+1. Open the **Command Palette** (`Ctrl+Shift+P`) and run **Data Lineage: Create DMV Queries**. This copies the built-in YAML into your workspace as `dmvQueries.yaml`.
+2. Set `dataLineageViz.dmvQueriesFile` to `dmvQueries.yaml` in VS Code Settings (`Ctrl+,`, search "dataLineageViz").
+3. Edit the SQL, for example add WHERE filters, adjust JOINs or swap a query for a vendor variant.
+4. The file is read at the start of each import step, so an edit applies to the next import. If the file is missing or unreadable, is invalid YAML, or has no usable query entries, the built-in queries are used and a warning is shown. An individual entry without a `name` or `sql` is skipped. The rest of the file stays in use.
+
+In a workspace that is not trusted, a workspace value of `dataLineageViz.dmvQueriesFile` is ignored until the workspace is trusted.
+
+After an upgrade, move or rename your existing file, run **Data Lineage: Create DMV Queries** again and reapply your edits to the new copy.
+
+### Check the import log
+
+Queries are logged to the **Data Lineage Viz** Output channel under `[DB]` during import.
+
+1. `View → Output → Data Lineage Viz`.
+2. Set the channel log level to **Debug** (gear icon → Set Log Level → Debug). Phase milestones are at INFO. The SQL is at DEBUG.
+3. Open the wizard and run an import.
+4. Each query is logged as `[DB] Executing <name> (step/total) — SQL: <first 300 chars>`.
+
+The log shows the first 300 characters. The full built-in SQL is in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). Custom SQL is sent as written.
+
+## In Microsoft Fabric
+
+The Warehouse importer runs only the bundled queries. Choose a Workspace, Warehouse and schemas in the wizard, then select **Apply**. To refresh one saved source, open **Settings → Warehouses** and select **Reload now**.
+
+In **Settings → App files**, choose **Edit** beside **Warehouse queries** to inspect `dmvQueries.yaml`. **Save draft** validates and stores your private copy. Neither an import nor a refresh executes that draft.

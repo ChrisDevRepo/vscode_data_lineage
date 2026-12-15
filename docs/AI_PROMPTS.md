@@ -7,22 +7,12 @@ and how to keep a copy working after an upgrade.
 
 The template controls the wording the model is asked to follow. The steps,
 the tools the model can call and the structure of the final document are set by
-the extension. The model's reading of the SQL is best-effort and can be
+the runtime. The model's reading of the SQL is best-effort and can be
 incomplete or wrong.
 
 ## Creating the template file
 
-1. Run **Data Lineage: Create AI Output Templates** from the Command Palette.
-   This copies the built-in file to `aiOutputTemplates.yaml` in the first
-   workspace folder. If the file already exists, it is opened instead.
-2. Set `dataLineageViz.ai.outputTemplateFile` to the file path (absolute, or
-   relative to the first workspace folder).
-3. Reload the window after editing the file. The file is read when the
-   extension starts and when the setting changes, not on each chat turn.
-
-An empty setting uses the built-in templates. In a workspace that is not
-trusted, a workspace-level value of the setting is ignored until the workspace
-is trusted.
+Start from the bundled YAML. You can [create a local file](#in-vs-code) or [save a personal draft](#in-microsoft-fabric).
 
 ## Editing the file
 
@@ -63,7 +53,7 @@ Each key is used only at its own step:
 ### What can be changed
 
 The wording of every `instruction`, the `sections` label lists, and a
-definition's `text` are editable. The extension builds the title markup,
+definition's `text` are editable. The runtime builds the title markup,
 section headings, numbering, graph badges, object links and the column chain
 of a column trace itself; an instruction that asks for a different structure
 does not change them.
@@ -71,13 +61,13 @@ does not change them.
 | Part | What it holds |
 | --- | --- |
 | report | The `instruction` keys in this file: what the answer writes at each step. |
-| definitions | Tool field descriptions and wording for chat replies, discovery summaries, capture recipes and final reports. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` is accepted as legacy metadata. The extension fixes each class's direction. |
+| definitions | Tool field descriptions and wording for chat replies, discovery summaries, capture recipes and final reports. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` is accepted as legacy metadata. The runtime fixes each class's direction. |
 | protocol | Routing, tool choice, the JSON message, rejection and repair. Those stay in code and are not in this file. |
 
 To customize wording under `definitions`, copy the entry from the built-in
 file and edit its `text`. For example, `completed_chat_format` controls the
 formatting guidance for chat after an exploration. Definitions omitted from
-your overlay inherit the built-in text, including new version 3 entries.
+your overlay inherit the built-in text, including version 3 entries.
 
 If a report `instruction` or definition `text` is empty or contains only
 whitespace, the loader warns and keeps the built-in value. Make each
@@ -114,8 +104,7 @@ technical_capture:
 
 A `general` instruction that lists labels in its own text and has no
 `{{sections}}` placeholder is sent as written. A `sections` value that is not a
-non-empty list of labels is skipped with a warning in the output channel, and
-the built-in list stays.
+non-empty list of labels is invalid. The built-in list remains in effect.
 
 ## Upgrading a custom overlay
 
@@ -123,13 +112,39 @@ A custom file is applied only when its `schemaVersion` equals the version the
 installed release expects. The version changes only when a key or field is
 retyped or a field is removed; adding or removing a key, or changing wording,
 does not. A key the release no longer reads is skipped with a log line.
-Version 3 adds `shared_capture` and moves the grain coverage
-into it, so a version 2 file is rejected with the warning.
+Use `schemaVersion: 3` and put shared grain guidance in `shared_capture`.
+
+Keeping only the changed keys in the file lets the other keys follow the
+built-in text of each release.
+
+## What is sent to the model
+
+The [model selected in chat](FEATURES.md#ai-chat-panel) receives the following data for a request.
+
+- the user's prompt, recent user and assistant messages and recent discovery tool results, within the session limits;
+- the lineage metadata and SQL definitions returned by the read tools run on
+  the loaded model.
+
+The AI runtime does not connect to a database or run SQL. See [Architecture](ARCHITECTURE.md#history-privacy-and-no-egress-boundary) for the data flow.
+
+## In VS Code
+
+1. Run **Data Lineage: Create AI Output Templates** from the Command Palette.
+   This copies the built-in file to `aiOutputTemplates.yaml` in the first
+   workspace folder. If the file already exists, it is opened instead.
+2. Set `dataLineageViz.ai.outputTemplateFile` to the file path (absolute, or
+   relative to the first workspace folder).
+3. Reload the window after editing the file. The file is read when the
+   extension starts and when the setting changes, not on each chat turn.
+
+An empty setting uses the built-in templates. In a workspace that is not
+trusted, a workspace-level value of the setting is ignored until the workspace
+is trusted.
+
+### Update a file after an upgrade
 
 On a mismatch the extension shows a warning that names the expected version
 and uses the built-in templates until the file is updated.
-
-To move a customization forward:
 
 1. Run **Data Lineage: Create AI Output Templates** to get a fresh copy. If
    `aiOutputTemplates.yaml` already exists in the workspace folder, rename or
@@ -139,17 +154,12 @@ To move a customization forward:
 3. Point `dataLineageViz.ai.outputTemplateFile` at the new file, reload the
    window and check that the warning no longer appears.
 
-Keeping only the changed keys in the file lets the other keys follow the
-built-in text of each release.
+Check the **Data Lineage Viz** Output channel for warnings about skipped labels or keys.
 
-## What is sent to the model
+## In Microsoft Fabric
 
-The AI uses the model picked in the chat (start order: [FEATURES](FEATURES.md#ai-chat-panel)). For a request, the model
-receives:
+1. Open **Settings → App files** and choose **Edit** beside **AI response template** (`aiOutputTemplates.yaml`).
+2. Edit the YAML and select **Save draft**. The app checks the version and structure. An accepted draft applies to your next chat turn and persists for your account.
+3. To restore the bundled template, reopen the editor and select **Reset to default**. Use **Download** first if you want to keep a copy.
 
-- the user's prompt, recent user and assistant messages and recent discovery tool results, within the session limits;
-- the lineage metadata and SQL definitions returned by the read tools run on
-  the loaded model.
-
-The AI runtime does not connect to a database or run SQL. See
-[`SECURITY.md`](../SECURITY.md) for what is read, run and sent.
+If a saved draft is incompatible after an upgrade, chat uses the built-in template. Download your edits, reset the template and reapply the changes to the current file.
