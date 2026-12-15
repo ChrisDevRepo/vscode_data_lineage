@@ -82,7 +82,7 @@ interface NamedProvider {
   capabilities?(entry: NamedModelEntry, credential: Credential, logger?: Logger): Promise<ModelCapabilities | null>;
   /** The `METHOD /path` requests (from the base URL) a host may be sent for `entry`; no others. */
   routes(entry: NamedModelEntry): readonly string[];
-  /** Call options of every provider request; `strict` makes every tool's arguments schema-bound. */
+  /** Native call options for function tools; `strict` makes their arguments schema-bound. */
   readonly callOptions: Record<string, unknown>;
   /**
    * Responses requires a terminal status on streams. Structured replies stream because the SDK
@@ -347,7 +347,8 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     create: createAzure,
     routes: () => ['POST /responses'],
     effort: (level) => ({ reasoning: { effort: level as OpenAiReasoningEffort } }),
-    callOptions: { strict: true },
+    // Azure requires sequential function calls with strict tool schemas.
+    callOptions: { strict: true, parallel_tool_calls: false },
     forcedToolChoice: true,
     responses: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
@@ -414,8 +415,9 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
   const effort = (params ? ('reasoning' in params ? params.reasoning?.effort : undefined)
     : provider.effort(requested, policy.capabilities).outputConfig?.effort) ?? undefined;
   if (effort !== requested) logger?.warn(`thinking level not sent: entry=${entry.id} model=${entry.model} (the model takes none, or its capabilities are unknown)`);
-  // The call options of the one resend after a provider refused strict.
+  // Responses can normalize an omitted `strict` to true. Opt out explicitly on the lenient resend.
   const { strict: _strict, ...lenientOptions } = provider.callOptions;
+  if (provider.responses) lenientOptions.strict = false;
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/api-key` },
@@ -425,7 +427,9 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
       model: mode.streamed || (mode.structured && provider.responses) ? streamed
         : mode.phase === 'synthesis' && tools.length > 0 ? synthesis : plain,
       messages: ownProviderState(messages, entry.id).map(provider.message ?? ((message) => message)),
-      options: mode.strict ? provider.callOptions : lenientOptions,
+      options: tools.length > 0 && !mode.structured
+        ? (mode.strict ? provider.callOptions : lenientOptions)
+        : undefined,
       // A provider that refuses a forced tool call gets `auto`.
       toolChoice: mode.forced && !provider.forcedToolChoice ? 'auto' : toolChoice,
     }),
