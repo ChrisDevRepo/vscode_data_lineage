@@ -9,12 +9,11 @@ import type { HostToUiMsg } from '../../../src/engine/shared/bridgeContract';
 import type { SettingReader } from '../../../src/configCore';
 import type { LogChannel } from '../../../src/utils/log';
 
-const channel: LogChannel = { info() {}, debug() {}, warn() {}, error() {}, show() {} };
+const channel: LogChannel = { info() {}, debug() {}, warn() {}, error() {} };
 
 function setup(extra: Partial<HandlerPorts> = {}) {
   const posted: HostToUiMsg[] = [];
   const toasts: string[] = [];
-  // Only the core members: no database, DACPAC, detail, report, panel, file or link capability.
   const ports = {
     host: {
       postMessage: (msg: HostToUiMsg) => { posted.push(msg); return Promise.resolve(true); },
@@ -23,8 +22,7 @@ function setup(extra: Partial<HandlerPorts> = {}) {
     },
     channel,
     notifier: { info() {}, warning() {}, error: (message: string) => { toasts.push(message); } },
-    store: { load: () => ({ version: 1, projects: [] }) as never, save: () => Promise.resolve() },
-    migrate: () => Promise.resolve(),
+    store: { load: () => ({ schemaVersion: 1, lastOpenedId: null, projects: [] }), save: async () => {} },
     loadDemo: false,
     ...extra,
   } satisfies HandlerPorts;
@@ -93,9 +91,12 @@ describe('a host that omits capability groups', () => {
     expect(posted).toEqual([expect.objectContaining({ type: 'table-stats-error', message: `Table profiling is disabled by ${named}.` })]);
   });
 
-  it('answers a demo load with the refusal instead of calling a stub', async () => {
+  it('loads the project list without migration and refuses a demo load without DACPAC access', async () => {
     const { ports, state, posted } = setup();
-    await createLoadHandlers(state, ports)['load-demo']({ type: 'load-demo' });
+    const handlers = createLoadHandlers(state, ports);
+    await handlers.ready({ type: 'ready' });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'projects-list', projects: [] }));
+    await handlers['load-demo']({ type: 'load-demo' });
     expect(posted).toContainEqual(expect.objectContaining({
       type: 'db-error', message: 'Failed to load demo — This host does not support DACPAC files.',
     }));

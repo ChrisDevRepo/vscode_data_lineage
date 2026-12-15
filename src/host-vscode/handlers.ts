@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { type AiSession } from '../ai/session/session';
-import { Logger, OUTPUT_POINTER } from '../utils/log';
+import { Logger } from '../utils/log';
+import { OUTPUT_POINTER } from './outputChannel';
 import type { UiToHostMsg } from '../engine/shared/bridgeContract';
 import type { MessageHandlers } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
@@ -173,7 +174,7 @@ export function createMessageHandlers(
           failure.error,
           failure.target,
           logger,
-          { ...connectionErrorHooks(dbEnv, failure.target.connectionId, retry), ...(grant && { grant }), queryOperation },
+          { ...connectionErrorHooks(outputChannel, failure.target.connectionId, retry), ...(grant && { grant }), queryOperation },
         ).message,
         transient: isTransientConnectionError(failure.error),
       }),
@@ -206,10 +207,8 @@ export function createMessageHandlers(
         };
       },
     },
-    report: {
-      open: createReportOpener(reportDocumentRef, bridgeLogger),
-      reveal: (uri) => { vscode.commands.executeCommand('revealFileInOS', vscode.Uri.parse(uri)); },
-    },
+    report: { open: createReportOpener(reportDocumentRef, bridgeLogger) },
+    revealFile: (uri) => { void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.parse(uri)); },
     panel: {
       openSettings: () => { vscode.commands.executeCommand('workbench.action.openSettings', 'dataLineageViz'); },
       reload: () => reloadGuard.reload(() => { vscode.commands.executeCommand('dataLineageViz.open', { replace: true }); }),

@@ -295,17 +295,18 @@ export async function connectDatabase(
 /**
  * Builds the capabilities the connection-error actions use.
  *
+ * @param outputChannel - The VS Code channel opened by the Show Log action.
  * @param connectionId - Saved built-in connection an error belongs to, when there is one.
  * @param retry - Repeats the failed operation once.
  */
 export function connectionErrorHooks(
-  env: BuiltInEnv,
+  outputChannel: vscode.LogOutputChannel,
   connectionId: string | undefined,
   retry: ConnectionErrorHooks['retry'],
 ): ConnectionErrorHooks {
   return {
     retry,
-    showLog: () => env.outputChannel.show(true),
+    showLog: () => outputChannel.show(true),
     chooseDatabase: async () => {
       const connection = readBuiltInConnections().find((c) => c.id === connectionId);
       return connection ? pickDatabase(connection) : undefined;

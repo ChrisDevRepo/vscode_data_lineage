@@ -386,7 +386,7 @@ export function createLoadHandlers(
         });
         return;
       }
-      if (host.getGlobalState().get(PROJECT_STORE_KEY) === undefined) {
+      if (ports.migrate && host.getGlobalState().get(PROJECT_STORE_KEY) === undefined) {
         bridgeLogger.info('No project store found, triggering migration');
         await ports.migrate();
       }

@@ -557,6 +557,8 @@ interface GraphCanvasProps extends ForwardedToolbarProps {
   searchSqlBodies?: SearchSqlBodies;
   /** The AI report's action; `false` omits it. Passed to the report column. */
   reportAction?: ReportAction | false;
+  /** Whether the host handles Draw.io exports. Defaults to enabled. */
+  drawioExport?: boolean;
   /** Whether the trace navigator is collapsed to its reopen button. */
   isTraceTreeCollapsed?: boolean;
   onToggleTraceTreeCollapsed?: () => void;
@@ -1854,7 +1856,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
         onBack={props.onBack}
         onHelp={props.onHelp}
         onOpenDdlViewer={props.onOpenDdlViewer}
-        onExportDrawio={handleExportDrawio}
+        onExportDrawio={props.drawioExport === false ? undefined : handleExportDrawio}
         hasHighlightedNode={!!highlightedNodeId}
         onToggleDetailSearch={onToggleDetailSearch}
         isDetailSearchOpen={isDetailSearchOpen}

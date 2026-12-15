@@ -13,7 +13,7 @@ const HOSTILE = 'evil\nERROR forged line password=hunter2';
 /** A logger over a channel that records each line's level and text. */
 function recorder(lines: Array<{ level: string; text: string }>): Logger {
   const record = (level: string) => (text: string) => { lines.push({ level, text }); };
-  return Logger.create({ info: record('info'), debug: record('debug'), warn: record('warn'), error: record('error'), show: () => undefined }, 'Bridge');
+  return Logger.create({ info: record('info'), debug: record('debug'), warn: record('warn'), error: record('error') }, 'Bridge');
 }
 
 describe('logRejectedFrame', () => {

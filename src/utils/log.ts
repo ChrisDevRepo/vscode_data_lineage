@@ -1,29 +1,19 @@
 /**
- * Structured logging for the extension host: the helpers enforce a consistent `[Category] message`
- * format so entries stay traceable across the extension, bridge and engine.
+ * Structured logging in a consistent `[Category] message` format across the host and core.
  */
 import type { LogCategory } from '../engine/shared/bridgeContract';
 import { redactSecrets } from './redact';
 
-/** The channel calls the extension makes; `vscode.LogOutputChannel` satisfies it. */
+/** Write-only sink for structured log messages. */
 export interface LogChannel {
   info(message: string): void;
   debug(message: string): void;
   warn(message: string): void;
   error(message: string): void;
-  show(preserveFocus?: boolean): void;
 }
 
-/** Name of the extension's output channel, as users see it in the Output view. */
-export const OUTPUT_CHANNEL_NAME = 'Data Lineage Viz';
-
 /**
- * Where user-visible error text sends the reader for details; follows a dash or open parenthesis.
- */
-export const OUTPUT_POINTER = `see the "${OUTPUT_CHANNEL_NAME}" Output channel for details`;
-
-/**
- * The one redaction point for output-channel text: every {@link Logger} line, at every level and
+ * The one redaction point for log text: every {@link Logger} line, at every level and
  * for every caller, passes through here, so no call site has to remove a credential itself.
  */
 function normalizeLogMessage(msg: string): string {

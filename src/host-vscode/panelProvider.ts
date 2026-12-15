@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { type AiSession } from '../ai/session/session';
-import { Logger, OUTPUT_POINTER } from '../utils/log';
+import { Logger } from '../utils/log';
+import { OUTPUT_POINTER } from './outputChannel';
 import { notifyErrorOnce } from './notices';
 import { getUri } from './getUri';
 import { webviewHtml } from './webviewHtml';

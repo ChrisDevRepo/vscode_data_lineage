@@ -172,6 +172,8 @@ export interface AppProps {
    * and posts nothing. A host that does not handle `ai-report` passes `false`.
    */
   reportAction?: ReportAction | false;
+  /** Whether the host handles Draw.io exports. Defaults to enabled. */
+  drawioExport?: boolean;
 }
 
 /** A validated model and settings snapshot. Change revision when replacing the snapshot. @public */
@@ -203,7 +205,8 @@ export function LoadedWorkbench(props: LoadedWorkbenchProps) {
             <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
               loaded={props} chatEnabled={props.chatEnabled} chatUnavailableReason={props.chatUnavailableReason}
               searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent} reportAction={props.reportAction}
-              settingsName={props.settingsName} settingName={props.settingName} />
+              drawioExport={props.drawioExport} settingsName={props.settingsName}
+              settingName={props.settingName} />
           </div>
         </ChatDockStateContext.Provider>
       </ShortcutRoot.Provider>
@@ -216,8 +219,10 @@ export function App(props: AppProps) {
   return <Application {...props} />;
 }
 
-function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, logoUri, settingsName, settingName, searchSqlBodies, reportAction }:
-  AppProps & { loaded?: LoadedWorkbenchProps }) {
+function Application({
+  loaded, chatEnabled, chatUnavailableReason, helpContent, logoUri, settingsName, settingName,
+  searchSqlBodies, reportAction, drawioExport,
+}: AppProps & { loaded?: LoadedWorkbenchProps }) {
   const host = useHost();
   const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics(settingName);
   const embedded = !!loaded;
@@ -1703,6 +1708,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
         isDetailSearchOpen={isDetailSearchOpen}
         searchSqlBodies={searchSqlBodies}
         reportAction={reportAction}
+        drawioExport={drawioExport}
         onToggleDetailSearch={() => setIsDetailSearchOpen(prev => !prev)}
         isTraceTreeCollapsed={isTraceTreeCollapsed}
         onToggleTraceTreeCollapsed={() => setIsTraceTreeCollapsed(prev => !prev)}
@@ -1803,7 +1809,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
   return (
     <>
       <ChatDock enabled={chatEnabled} unavailableReason={chatUnavailableReason}>{graphCanvas}</ChatDock>
-      <HelpModal content={helpContent} bookmarksEnabled={bookmarksEnabled}
+      <HelpModal content={helpContent} bookmarksEnabled={bookmarksEnabled} drawioExport={drawioExport}
         isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
       {contextMenu?.kind === 'object' && (

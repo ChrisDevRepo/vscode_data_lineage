@@ -55,7 +55,15 @@ export function withCancellableProgress<T>(title: string, task: (signal: AbortSi
 }
 
 /** The VS Code host supplies every optional group the adapter itself relies on. */
-export type VsCodeBridgeHost = BridgeHost & { files: NonNullable<BridgeHost['files']> };
+export type VsCodeBridgeHost = BridgeHost & {
+  files: NonNullable<BridgeHost['files']> & {
+    showOpenDialog(options: {
+      title: string;
+      filters: Record<string, string[]>;
+    }): PromiseLike<string | undefined>;
+    readFile(uri: string): PromiseLike<Uint8Array>;
+  };
+};
 
 /** Creates a concrete {@link BridgeHost} implementation tied to a specific WebviewPanel. */
 export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.ExtensionContext, outputChannel: vscode.LogOutputChannel): VsCodeBridgeHost {

@@ -36,14 +36,10 @@ export interface BridgeHost {
    * the user cancels.
    */
   withProgress?<R>(title: string, task: (signal: AbortSignal) => PromiseLike<R>): PromiseLike<R>;
-  /** Dialogs and file access by URI string. */
+  /** Saves exports to user-selected files by URI string. */
   files?: {
-    /** Asks the user for one file; resolves its URI string, or `undefined` when cancelled. */
-    showOpenDialog(options: { title: string; filters: Record<string, string[]> }): PromiseLike<string | undefined>;
     /** Asks where to save a file; resolves the chosen URI string, or `undefined` when cancelled. */
     showSaveDialog(options: { defaultPath: string }): PromiseLike<string | undefined>;
-    /** Reads the contents of the file at a URI string. */
-    readFile(uri: string): PromiseLike<Uint8Array>;
     /** Writes data to the file at a URI string. */
     writeFile(uri: string, content: Uint8Array): PromiseLike<void>;
   };
@@ -178,10 +174,10 @@ export interface HandlerPorts {
   readonly channel: LogChannel;
   readonly notifier: Notifier;
   readonly store: { load(): ProjectStore; save(store: ProjectStore): Promise<void> };
-  /** Moves the project store of an older version into place. */
-  readonly migrate: () => Promise<void>;
   /** Whether the panel opens on the demo model. */
   readonly loadDemo: boolean;
+  /** Moves the project store of an older version into place when a host has legacy state. */
+  readonly migrate?: () => Promise<void>;
   readonly chat?: ChatController;
   /**
    * Where user-visible error text sends the reader for details, e.g. `see the log for details`;
@@ -224,12 +220,12 @@ export interface HandlerPorts {
     /** Opens it; `onMessage` gets its raw frames, `onClosed` runs when it closes. */
     open(title: string, onMessage: (raw: unknown) => Promise<void>, onClosed: () => void): DetailPanel;
   };
-  /** AI reports and saved files shown outside the panel. */
   readonly report?: {
-    /** Shows the AI report markdown in the host's editor and preview. */
+    /** Opens the AI report outside the lineage panel. */
     open(markdown: string): Promise<void>;
-    reveal(uri: string): void;
   };
+  /** Reveals a file after a successful export. */
+  readonly revealFile?: (uri: string) => void;
   /** Controls of the panel itself. */
   readonly panel?: {
     openSettings(): void;

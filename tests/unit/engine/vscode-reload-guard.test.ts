@@ -12,7 +12,7 @@ import type { SettingReader } from '../../../src/configCore';
 import { createReloadGuard, withReloadGuard } from '../../../src/host-vscode/reloadGuard';
 import type { LogChannel } from '../../../src/utils/log';
 
-const channel: LogChannel = { info() {}, debug() {}, warn() {}, error() {}, show() {} };
+const channel: LogChannel = { info() {}, debug() {}, warn() {}, error() {} };
 const renderState = {
   type: 'render-state', renderState: { highlightedNode: null, traceScope: null },
 } as never;
@@ -31,7 +31,6 @@ function adapter() {
     channel,
     notifier: { info() {}, warning() {}, error: (message: string) => { toasts.push(message); } },
     store: { load: () => ({ version: 1, projects: [] }) as never, save: () => Promise.resolve() },
-    migrate: () => Promise.resolve(),
     loadDemo: false,
     panel: {
       openSettings() {},

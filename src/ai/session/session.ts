@@ -832,7 +832,7 @@ export class AiSession {
   }
 }
 
-const GLOBAL_SESSION_KEY = '__VSCODE_DL_AI_SESSION__';
+const GLOBAL_SESSION_KEY = '__DATA_LINEAGE_VIZ_AI_SESSION__';
 
 /** The global `AiSession` singleton on `globalThis`, so state spans entry points and tests. */
 export function getSession(): AiSession {

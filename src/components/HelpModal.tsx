@@ -21,6 +21,7 @@ export interface HelpContent {
 interface HelpModalProps {
   content?: HelpContent;
   bookmarksEnabled?: boolean;
+  drawioExport?: boolean;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -79,7 +80,11 @@ const KEY_CAPTIONS: Partial<Record<AppShortcutId, string>> = { exitMode: 'Esc' }
 
 const shortcutIds = Object.keys(SHORTCUT_DESCRIPTIONS) as AppShortcutId[];
 
-function TabOverview({ content, bookmarksEnabled }: { content: HelpContent; bookmarksEnabled: boolean }) {
+function TabOverview({ content, bookmarksEnabled, drawioExport }: {
+  content: HelpContent;
+  bookmarksEnabled: boolean;
+  drawioExport: boolean;
+}) {
   const supported = useContext(ShortcutContext);
   return (
     <div className="space-y-5">
@@ -137,11 +142,13 @@ function TabOverview({ content, bookmarksEnabled }: { content: HelpContent; book
             title="Node Details"
             desc="Right-click any node to inspect connections, DDL, unresolved references, and column metadata."
           />
-          <FeatureCard
-            icon="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"
-            title="Export"
-            desc="Export to diagrams.net (Draw.io) with colored nodes, edges, and schema legend."
-          />
+          {drawioExport && (
+            <FeatureCard
+              icon="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"
+              title="Export"
+              desc="Export to diagrams.net (Draw.io) with colored nodes, edges, and schema legend."
+            />
+          )}
         </div>
       </section>
 
@@ -218,7 +225,7 @@ function TabAnalysis({ settings }: { settings: ReactNode }) {
 
 /** Combines shared graph help and shortcuts with host-supplied content. */
 export const HelpModal = memo(function HelpModal({
-  isOpen, onClose, content = {}, bookmarksEnabled = true,
+  isOpen, onClose, content = {}, bookmarksEnabled = true, drawioExport = true,
 }: HelpModalProps) {
   const [tab, setTab] = useState<HelpTab>('overview');
 
@@ -229,7 +236,12 @@ export const HelpModal = memo(function HelpModal({
   if (!isOpen) return null;
 
   const tabs = new Map<HelpTab, { label: string; body: ReactNode }>([
-    ['overview', { label: 'Overview', body: <TabOverview content={content} bookmarksEnabled={bookmarksEnabled} /> }],
+    ['overview', {
+      label: 'Overview',
+      body: <TabOverview
+        content={content} bookmarksEnabled={bookmarksEnabled} drawioExport={drawioExport}
+      />,
+    }],
     ['analysis', { label: 'Analysis', body: <TabAnalysis settings={content.analysisSettings} /> }],
   ]);
   if (content.sources) tabs.set('database', content.sources);

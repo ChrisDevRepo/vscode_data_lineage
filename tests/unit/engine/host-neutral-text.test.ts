@@ -8,8 +8,8 @@ import type { BuiltInConnection } from '../../../src/engine/db/connectionSetting
 import type { LogChannel } from '../../../src/utils/log';
 
 const channel: LogChannel = {
-  trace: () => undefined, debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined,
-} as unknown as LogChannel;
+  debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined,
+};
 
 const stuckSession = (timeoutAdvice?: string): DbSession => ({
   provider: 'builtIn',

@@ -252,8 +252,8 @@ export function createSettingsHandlers(
       const files = requireCapability(host.files, 'saving files');
       const saved = await files.showSaveDialog({ defaultPath: defaultName });
       if (saved) {
-        await files.writeFile(saved, Buffer.from(msg.data, 'utf-8'));
-        ports.report?.reveal(saved);
+        await files.writeFile(saved, new TextEncoder().encode(msg.data));
+        ports.revealFile?.(saved);
       }
     },
     'ai-report': async (msg) => requireCapability(ports.report, 'opening a report').open(stripFocusNodeLinks(msg.markdown)),

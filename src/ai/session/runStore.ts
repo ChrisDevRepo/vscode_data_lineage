@@ -11,6 +11,7 @@ import { NavigationSnapshotSchema } from '../sm/navigationSnapshotSchema';
 import type { SmState } from '../sm/navigationSnapshotSchema';
 import { sanitizeForLog, trunc, type Logger } from '../../utils/log';
 import type { FilterProfile } from '../../engine/shared/bridgeContract';
+import type { KeyValueStore } from '../../ports';
 import type { PresentationArtifact, ResultGraph } from './types';
 
 /** Committed report section header persisted with an AI run: label and linked node ids, no body. */
@@ -51,16 +52,6 @@ export function aiRunStorageKey(bookmarkId: string): string {
 /** Stored hash for a scope node whose DDL was unavailable at save time; never counts as stale. */
 export const UNKNOWN_DDL_HASH = 'unknown';
 
-/** Minimal write surface of the global-state store the run records live in. */
-type RunStoreWriter = {
-  update(key: string, value: unknown): PromiseLike<void>;
-};
-
-/** Minimal read surface of the global-state store the run records live in. */
-type RunStoreReader = {
-  get<T>(key: string): T | undefined;
-};
-
 /**
  * Read contract for one persisted run record: tolerant where the record can degrade, strict where
  * it cannot. A top-level key from a newer build is carried through, not treated as corruption; an
@@ -92,11 +83,11 @@ const StoredAiRunSchema = z.object({
  * @returns The stored run, or `undefined` when none is persisted or the record fails validation.
  */
 export function readStoredRun(
-  store: RunStoreReader,
+  store: Pick<KeyValueStore, 'get'>,
   bookmarkId: string,
   log?: Pick<Logger, 'debug'>,
 ): StoredAiRun | undefined {
-  const record = store.get<unknown>(aiRunStorageKey(bookmarkId));
+  const record = store.get(aiRunStorageKey(bookmarkId));
   if (record === undefined || record === null) return undefined;
   const parsed = StoredAiRunSchema.safeParse(record);
   if (parsed.success) return parsed.data;
@@ -181,7 +172,7 @@ export function buildLiveRun(
  * SQLite-backed store makes a multi-megabyte value an ordinary write.
  */
 export async function writeStoredRun(
-  store: RunStoreWriter,
+  store: Pick<KeyValueStore, 'update'>,
   bookmarkId: string,
   run: StoredAiRun,
 ): Promise<void> {
@@ -189,6 +180,9 @@ export async function writeStoredRun(
 }
 
 /** Clears the run record filed under one bookmark key. */
-export async function clearStoredRun(store: RunStoreWriter, bookmarkId: string): Promise<void> {
+export async function clearStoredRun(
+  store: Pick<KeyValueStore, 'update'>,
+  bookmarkId: string,
+): Promise<void> {
   await store.update(aiRunStorageKey(bookmarkId), undefined);
 }

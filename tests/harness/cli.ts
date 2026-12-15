@@ -96,7 +96,7 @@ export function parseOptions(kind: string, args: readonly string[]) {
       if (message.type === 'filter-changed') uiState = message.uiState;
     }
     if (flag === '--stored-run') {
-      storedRun = readStoredRun({ get: <T>() => fixture(value) as T }, 'fixture');
+      storedRun = readStoredRun({ get: () => fixture(value) }, 'fixture');
       if (!storedRun) throw new Error('--stored-run is not a stored run.');
     }
     if (flag === '--gate') {
