@@ -114,6 +114,7 @@ export function presentColumnCompact(col: ColumnDef): string {
   if (col.pkOrdinal) parts.push('PK');
   if (col.unique) parts.push('UQ');
   if (col.check) parts.push('CK');
+  if (col.extra === 'IDENTITY') parts.push(col.extra);
   return parts.join(', ');
 }
 
