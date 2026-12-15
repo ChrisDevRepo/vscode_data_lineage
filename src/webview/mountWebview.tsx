@@ -17,6 +17,8 @@ export interface WebviewOptions {
   logoUri?: string;
   /** The host's name for its settings in the render-limit notice. */
   settingsName?: string;
+  /** The host's name for a setting key in the object-limit text; absent: the bare key. */
+  settingName?: (key: string) => string;
   /** Loads the host's Help content (a separate chunk in the VS Code adapter). */
   loadHelpContent?: () => Promise<HelpContent>;
 }
@@ -135,7 +137,7 @@ export async function mountWebview(root: HTMLElement, options: WebviewOptions): 
             </div>
           }
         >
-          <App chatEnabled={options.chatEnabled} logoUri={options.logoUri} settingsName={options.settingsName}
+          <App chatEnabled={options.chatEnabled} logoUri={options.logoUri} settingsName={options.settingsName} settingName={options.settingName}
             helpContent={helpContent} />
         </ReloadBoundary>
       </HostContext.Provider>,

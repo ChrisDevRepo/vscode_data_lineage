@@ -163,6 +163,8 @@ export interface AppProps {
   logoUri?: string;
   /** The host's name for its settings in the render-limit notice, e.g. `VS Code settings`. */
   settingsName?: string;
+  /** The host's name for a setting key in the object-limit text; absent: the bare key. */
+  settingName?: (key: string) => string;
   /** Searches bodies for the active source. Column search always uses the model. */
   searchSqlBodies?: SearchSqlBodies;
   /**
@@ -201,7 +203,7 @@ export function LoadedWorkbench(props: LoadedWorkbenchProps) {
             <Application key={JSON.stringify([props.sessionKey, props.sourceId, props.revision])}
               loaded={props} chatEnabled={props.chatEnabled} chatUnavailableReason={props.chatUnavailableReason}
               searchSqlBodies={props.searchSqlBodies} helpContent={props.helpContent} reportAction={props.reportAction}
-              settingsName={props.settingsName} />
+              settingsName={props.settingsName} settingName={props.settingName} />
           </div>
         </ChatDockStateContext.Provider>
       </ShortcutRoot.Provider>
@@ -214,10 +216,10 @@ export function App(props: AppProps) {
   return <Application {...props} />;
 }
 
-function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, logoUri, settingsName, searchSqlBodies, reportAction }:
+function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, logoUri, settingsName, settingName, searchSqlBodies, reportAction }:
   AppProps & { loaded?: LoadedWorkbenchProps }) {
   const host = useHost();
-  const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
+  const { webLog, notifyUser, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics(settingName);
   const embedded = !!loaded;
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const isAutoVisualize = !loaded && document.body.dataset.autoVisualize === 'true';
@@ -253,7 +255,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
   const [graphMode, setGraphMode] = useState<GraphMode>('full');
   const [schemaViewSoftDisabled, setSchemaViewSoftDisabled] = useState(false);
 
-  const { flowNodes, flowEdges, graph, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild } = useGraphology();
+  const { flowNodes, flowEdges, graph, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild } = useGraphology(settingName);
   const isBaseRenderLimited = renderLimitHit > 0 || filteredCount > config.renderLimit;
   const { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount: traceFilteredOutCount, addTraceNeighbor, pruneTraceNode, pruneTraceLevel, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths, focusTargetIds, navigatorTrace, resetTraceToStart, addTraceNeighbors, growableTraceNodeIds, traceScopeGraph, fullGraph } =
     useInteractiveTrace(graph, flowNodes, flowEdges, config, model, isBaseRenderLimited);
@@ -1625,6 +1627,7 @@ function Application({ loaded, chatEnabled, chatUnavailableReason, helpContent, 
         initialProjectName={lastLoad?.kind === 'create' ? lastLoad.name : ''}
         notice={createNotice}
         maxNodes={config.maxNodes}
+        settingName={settingName}
         onBack={() => { dacpacLoader.resetToStart(); setView('start'); }}
         onVisualize={handleCreateVisualize}
       />

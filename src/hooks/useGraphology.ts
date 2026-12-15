@@ -79,8 +79,8 @@ interface UseGraphologyReturn {
  * {@link visibleModel}, the composition the AI's visible count shares; object layout is skipped
  * for Schema View and withheld when the render limit is exceeded.
  */
-export function useGraphology(): UseGraphologyReturn {
-  const { webLog, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics();
+export function useGraphology(settingName?: (key: string) => string): UseGraphologyReturn {
+  const { webLog, refuseOverObjectLimit, graphDiagnostics } = useWebviewDiagnostics(settingName);
   const [flowNodes, setFlowNodes] = useState<FlowNode<CustomNodeData>[]>([]);
   const [flowEdges, setFlowEdges] = useState<FlowEdge[]>([]);
   const [graph, setGraph] = useState<Graph | null>(null);

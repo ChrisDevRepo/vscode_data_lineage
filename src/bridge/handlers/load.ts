@@ -81,10 +81,11 @@ export function isModelOverLimit(
   maxNodes: number,
   logger: Logger,
   via: BridgeHost | typeof inlineNotices.notifyError,
+  settingName?: (key: string) => string,
 ): boolean {
   const check = checkObjectLimit(model, maxNodes);
   if (check.ok) return false;
-  const message = formatObjectLimitMessage(check.count, check.limit);
+  const message = formatObjectLimitMessage(check.count, check.limit, settingName);
   const [notifyError, host] = typeof via === 'function' ? [via, undefined] : [inlineNotices.notifyError, via];
   notifyError(
     logger,
@@ -176,7 +177,7 @@ export function createLoadHandlers(
       externalRefsEnabled: config.externalRefs.enabled,
       identifierCaseSensitive: dacpac.identifierCaseSensitive,
     });
-    if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
+    if (isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);
     setCurrentModel(model, false, project);
     logModelParseStats(model, channel, getSession);
@@ -279,7 +280,7 @@ export function createLoadHandlers(
       const model = await extractDacpac(data, logger, {
         externalRefsEnabled: config.externalRefs.enabled,
       });
-      if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
+      if (isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
       onModelBuilt?.(model);
       logModelParseStats(model, channel, getSession);
       dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
@@ -320,7 +321,7 @@ export function createLoadHandlers(
       (step, total, label) => { host.postMessage({ type: 'db-progress', step, total, label }); },
     );
     const logger = Logger.create(channel, 'Parse');
-    if (isModelOverLimit(model, config.maxNodes, logger, host)) return;
+    if (isModelOverLimit(model, config.maxNodes, logger, host, ports.settingName)) return;
 
     onModelBuilt?.(model);
     logModelParseStats(model, channel, getSession);

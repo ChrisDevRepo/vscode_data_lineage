@@ -46,9 +46,12 @@ export function checkObjectLimit(model: DatabaseModel, limit: number): ObjectLim
 /**
  * Builds the one user-facing message for an object-count refusal, shared by every surface that
  * reports it (the host's error toast or inline `db-error`, the wizard, the webview's warning).
+ *
+ * @param settingName - The host's name for a setting key, e.g. `dataLineageViz.${key}`; absent: the
+ *   bare key.
  */
-export function formatObjectLimitMessage(count: number, limit: number): string {
-  return `${count.toLocaleString()} objects selected (limit ${limit.toLocaleString()}, set by dataLineageViz.maxNodes). Select fewer schemas or raise the setting.`;
+export function formatObjectLimitMessage(count: number, limit: number, settingName: (key: string) => string = key => key): string {
+  return `${count.toLocaleString()} objects selected (limit ${limit.toLocaleString()}, set by ${settingName('maxNodes')}). Select fewer schemas or raise the setting.`;
 }
 
 /**

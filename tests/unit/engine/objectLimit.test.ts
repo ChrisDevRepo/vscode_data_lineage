@@ -22,19 +22,33 @@ function expectedEdgeCount(gt: SyntheticDacpacResult): number {
   return gt.edgeCount + gt.externalRefCount;
 }
 
+const vsCodeSettingName = (key: string) => `dataLineageViz.${key}`;
+
 describe('formatObjectLimitMessage', () => {
-  it('renders the refusal text naming the setting', () => {
-    expect(formatObjectLimitMessage(2001, 2000)).toBe(
+  it('renders the VS Code refusal text through the host setting name, byte-identical', () => {
+    expect(formatObjectLimitMessage(2001, 2000, vsCodeSettingName)).toBe(
       '2,001 objects selected (limit 2,000, set by dataLineageViz.maxNodes). Select fewer schemas or raise the setting.',
     );
   });
 
+  it('names the setting as the host prefixes it', () => {
+    expect(formatObjectLimitMessage(2001, 2000, key => `X.${key}`)).toBe(
+      '2,001 objects selected (limit 2,000, set by X.maxNodes). Select fewer schemas or raise the setting.',
+    );
+  });
+
+  it('names the bare key when the host gives no setting name', () => {
+    expect(formatObjectLimitMessage(2001, 2000)).toBe(
+      '2,001 objects selected (limit 2,000, set by maxNodes). Select fewer schemas or raise the setting.',
+    );
+  });
+
   it('stays within the status banner body length for a seven-digit count, so the setting name is never truncated', () => {
-    expect(formatObjectLimitMessage(1234567, 2000).length).toBeLessThanOrEqual(120);
+    expect(formatObjectLimitMessage(1234567, 2000, vsCodeSettingName).length).toBeLessThanOrEqual(120);
   });
 
   it('formats the count with toLocaleString at larger scale', () => {
-    expect(formatObjectLimitMessage(12345, 2000)).toBe(
+    expect(formatObjectLimitMessage(12345, 2000, vsCodeSettingName)).toBe(
       '12,345 objects selected (limit 2,000, set by dataLineageViz.maxNodes). Select fewer schemas or raise the setting.',
     );
   });
@@ -78,7 +92,7 @@ describe('DACPAC extraction at the object-count boundary', () => {
 
     const check = checkObjectLimit(model, MAX_NODES);
     expect(check).toEqual({ ok: false, count: 2001, limit: MAX_NODES });
-    expect(formatObjectLimitMessage(2001, MAX_NODES)).toBe(
+    expect(formatObjectLimitMessage(2001, MAX_NODES, vsCodeSettingName)).toBe(
       '2,001 objects selected (limit 2,000, set by dataLineageViz.maxNodes). Select fewer schemas or raise the setting.',
     );
   });

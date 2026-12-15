@@ -213,7 +213,7 @@ export function registerCommands(
         const model = await extractDacpac(buffer, undefined, {
           externalRefsEnabled: config.externalRefs.enabled,
         });
-        if (isModelOverLimit(model, config.maxNodes, configLogger, notifyError)) return;
+        if (isModelOverLimit(model, config.maxNodes, configLogger, notifyError, key => `dataLineageViz.${key}`)) return;
         const sess = getSession();
 
         applyModelToSession(sess, model, false, null);
