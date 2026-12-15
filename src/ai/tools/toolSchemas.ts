@@ -229,7 +229,7 @@ export const GetScopeBundleModelSchema = z.object({
     'Downstream levels: a positive integer, -1 for the whole chain, or 0 to exclude downstream. Use the smallest depth that answers the question: 1 for direct neighbours; -1 only for a whole-chain or path question.',
   ),
   include_ddl: ScopeIncludeDdlSchema,
-  include_dml: IncludeDmlSchema,
+  include_dml: IncludeDmlSchema.describe('true for full lineage, including writers of stored data. For readers only use false, excluding writes, deletes and execs.'),
 }).strict();
 
 export type GetScopeBundleInput = z.infer<typeof GetScopeBundleModelSchema>;
@@ -334,8 +334,8 @@ const SECTION_FIELDS = {
 const pruneNeighborsDescription = (unnamed: string): string =>
   'Name each `can_prune: true` neighbor this node\'s SQL shows is off the path. A named neighbor is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
   + unnamed;
-const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An open neighbor named nowhere here is kept and visited.');
-const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('A `can_prune: true` neighbor named nowhere here is kept: over a read or write relation it must be an `upstream_columns` node or receive a column this `column_flow` maps; a neighbor the focus reaches only by EXEC is object lineage and is kept without a column.');
+const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('Unlisted prunable neighbors are kept and visited.');
+const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An unlisted prunable read/write neighbor must supply an `upstream_columns` column or receive a mapped column. Unlisted EXEC-only neighbors stay without columns.');
 
 /**
  * Single source for the neighbor id describe text of `prune_neighbors[].id` and
@@ -353,7 +353,7 @@ export const PruneNeighborSchema = z.object({
  * none.
  */
 const questionsDescription = (clause: string): string =>
-  `A question is optional. Ask an open neighbor only what its SQL must answer${clause}. No question to a pruned neighbor.`;
+  `Optional: ask a kept, eligible neighbor only what its SQL must answer${clause}.`;
 const QUESTIONS_DESCRIPTION = questionsDescription('');
 const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column continuation');
 
@@ -374,7 +374,7 @@ const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
 const COLUMN_FLOW_NOTE_MAX = 200;
 
 const ColumnRefSchema = z.object({
-  node: ModelNodeIdSchema.describe('The neighbor that supplies the source column.'),
+  node: ModelNodeIdSchema.describe('ID of the node supplying this column. For scalar calls, use the input column\'s source, never a columnless function.'),
   col: z.string().describe('The source column on that neighbor.'),
   transforms: z.array(ColumnTransformClassSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes),
   note: z.string().max(COLUMN_FLOW_NOTE_MAX).nullable().describe(
@@ -388,7 +388,7 @@ const ColumnFlowWritesToObject = z.object({
 }).strict();
 
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
-const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure, the column named in that entry\'s writes_to.';
+const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure write, the column named in that entry\'s writes_to.';
 
 const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the written value comes from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; false otherwise.';
 
@@ -421,7 +421,7 @@ const HOP_VERDICT_DESCRIPTION =
   + 'passthrough: on the path, handing values on unchanged (a stored table, SELECT *, a synonym). '
   + 'The focus stays.';
 
-const COLUMN_FLOW_DESCRIPTION = 'One entry per output column a tracked column reaches at this node: a copy and a calculation from one input are two entries; [] when none.';
+const COLUMN_FLOW_DESCRIPTION = 'List each copied or calculated output reached by a tracked column separately. For procedures, set writes_to for every in-scope write. Without a write, map only outputs named on the procedure by the incoming task. Describe other result sets in the section. [] when none.';
 
 const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).nullable().describe(COLUMN_FLOW_DESCRIPTION);
 

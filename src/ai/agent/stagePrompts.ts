@@ -207,14 +207,16 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
       }
     }
   }
+  const hopColumns = isCtMode ? engine.hopSubmitColumns : undefined;
   const currentTask = buildCurrentTaskBlock(
     questions,
     isCtMode ? engine.columnAspect?.active_columns : undefined,
     engine.pendingLineageQuestions,
-    Boolean(engine.hopSubmitColumns?.outCols),
+    Boolean(hopColumns?.outCols),
     canPrune
       ? 'First decide whether this object\'s SQL is part of the lineage the question asks for (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.'
       : '',
+    hopColumns?.writesTo,
   );
   const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const hop = engine.peekHopContext();
@@ -227,7 +229,7 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
       isCtMode ? 'ct' : 'bb',
       classification,
       freshSubmission,
-      isCtMode ? engine.hopSubmitColumns : undefined,
+      hopColumns,
       engine.heldFailed ?? null,
       sess.outputDefinitions,
     );

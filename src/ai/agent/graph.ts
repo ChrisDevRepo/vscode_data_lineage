@@ -40,13 +40,13 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
-import { CT_START_CLARIFICATION } from '../support/toolErrorEnvelope';
+import { CT_START_CLARIFICATION, type ToolRejection } from '../support/toolErrorEnvelope';
 import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
 import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { selectInitialAgentStage } from './entryRouting';
-import { captureDiscoveryWalkFromObservations, queueDiscoveryBudgetNotice } from './discoveryCapture';
+import { captureDiscoveryWalkFromObservations, queueDiscoveryBudgetNotice, resolvedDiscoveryOrigin } from './discoveryCapture';
 import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
 import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
 import { getModelNodeMap } from '../tools/handlers/toolServices';
@@ -746,8 +746,12 @@ export function buildAgentGraph(
     const discoveryInstruction = getDiscoveryInstructionCached(state);
     const priorAttempt = attemptStateFor(state, 'discover');
     const messages = state.messages;
+    let scopeRefusal: ToolRejection | null = null;
     const draft: StandardPhaseDraft = {
       stage: { kind: 'discover', preview: state.entry === 'visual_render' },
+      onToolResult: (tool, _input, _isError, rejection) => {
+        if (tool === 'lineage_get_scope_bundle') scopeRefusal = rejection;
+      },
       facts: { templateKeys: discoveryInstruction.templateKeys, memorySections: [...discoveryInstruction.memorySections, 'conversation_history'] },
       messages,
       system: discoveryInstruction.system,
@@ -760,7 +764,12 @@ export function buildAgentGraph(
     if (res.stop === 'gate') {
       return { gate: res.gate, toolAttempt: null, phase: 'gate' };
     }
-    if (res.stop === 'reroute') return { executionTrigger: 'discovery_budget', toolAttempt: null, phase: 'sm_entry' };
+    if (res.stop === 'reroute') {
+      const resolvedOrigin = state.entry === 'discovery'
+        ? resolvedDiscoveryOrigin(nextAttempt.observations, scopeRefusal, state.prompt, deps.getSession().model)
+        : state.resolvedOrigin;
+      return { executionTrigger: 'discovery_budget', resolvedOrigin, toolAttempt: null, phase: 'sm_entry' };
+    }
     if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'discover' };
     if (res.stop !== 'final') return { ...fail(repliesStop(nextAttempt, res, 'Discovery', 'accepted answer')), toolAttempt: nextAttempt };
 

@@ -122,7 +122,7 @@ export function buildEntryDetectorSystemPrompt(ctx: StagePromptContext): string 
  *   otherwise.
  * @param discoveryBudget - True when entered via a `discovery_budget` reroute, where
  *   `lineage_start_exploration` is required and the text-only ambiguity branch is omitted.
- * @param resolvedOrigin - Canonical node id the host resolved from a `/trace` command; it replaces
+ * @param resolvedOrigin - Canonical node id already resolved for this turn; it replaces
  *   the search-and-resolve rule, since there is nothing left to resolve.
  * @param entry - The origin and goal a completed follow-up handed over; they seed the proposal.
  */

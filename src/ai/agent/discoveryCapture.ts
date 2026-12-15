@@ -1,5 +1,8 @@
 /** Detects a multi-object discovery walk from accepted graph-owned tool observations. */
 import { z } from 'zod';
+import { normalizeNodeReferenceText } from '../../engine/shared/nodeIdResolution';
+import { normalizeName } from '../../engine/shared/sqlIdentifier';
+import { mentionedObjects, NAME_TOKEN } from '../interaction/rules/startExplorationRules';
 import type { ToolAttemptObservation } from './toolAttempt';
 import type { AiSession } from '../session/session';
 import { REJECTION_CODES } from '../support/rejectionCodes';
@@ -33,6 +36,37 @@ const OverBudgetResultView = z.object({
 }).loose();
 
 const ObjectDetailIdView = z.object({ id: z.string().trim().min(1) }).loose();
+
+const UniqueSearchView = z.object({
+  name_match: z.object({ status: z.literal('unique'), ids: z.tuple([z.string()]) }),
+});
+
+/** Reuse one accepted lookup matching both the user's sole named object and the scope guard. */
+export function resolvedDiscoveryOrigin(
+  observations: readonly ToolAttemptObservation[],
+  refusal: ToolRejection | null,
+  prompt: string,
+  model: AiSession['model'],
+): string | null {
+  const origin = OverBudgetResultView.safeParse(refusal).data?.detail?.scope_proposal?.origin;
+  if (!model || !origin) return null;
+  const searches = observations.filter(o => o.toolName === 'lineage_search_objects');
+  if (searches.length !== 1 || UniqueSearchView.safeParse(searches[0].data).data?.name_match.ids[0] !== origin) return null;
+  // Require a complete qualified identifier. A partial name in a longer path or a guessed
+  // schema for a bare name does not authorize skipping the search.
+  const expected = normalizeName(origin, model.identifierCaseSensitive);
+  const text = normalizeNodeReferenceText(prompt);
+  for (const match of text.matchAll(NAME_TOKEN)) {
+    if (normalizeName(match[0], model.identifierCaseSensitive) !== expected) continue;
+    // Whitespace can split a longer SQL path across tokens. A sentence-ending
+    // period followed by prose still ends the reference.
+    const suffix = text.slice(match.index + match[0].length);
+    if (text.slice(0, match.index).trimEnd().endsWith('.') || /^\s+\.|^\.\s*["\[]/u.test(suffix)) return null;
+    const mentions = mentionedObjects(prompt, model, 'discovery');
+    return mentions.size === 1 && mentions.has(origin) ? origin : null;
+  }
+  return null;
+}
 
 /**
  * Extracts a discovery walk from accepted provider-neutral observations (successful graph-owned

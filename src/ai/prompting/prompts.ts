@@ -576,6 +576,7 @@ type CurrentTaskForPrompt = Pick<InvestigationTask, 'kind' | 'question' | 'trave
  *   or derived outputs still record in `column_flow`.
  * @param lead - Text served first in the block, before the questions it refers to (the self-prune
  *   decision of a hop that offers `lineage_prune_current`, 06).
+ * @param procedure - Whether this hop permits `writes_to` on procedure outputs.
  * @returns The block; a task with a blank question renders no element, and the result is empty when
  *   no element would render.
  */
@@ -585,6 +586,7 @@ export function buildCurrentTaskBlock(
   columnLineageQuestions?: string[],
   narrowOutCol = false,
   lead = '',
+  procedure = false,
 ): string {
   if (currentTasks.length === 0) return '';
   const lines = ['<current_task>', ...(lead ? lead.split('\n').map(line => `  ${line}`) : [])];
@@ -595,9 +597,12 @@ export function buildCurrentTaskBlock(
     lines.push(`  <${tag}>${escapePromptText(question)}</${tag}>`);
   }
   if (columnTraceColumns && columnTraceColumns.length > 0) {
+    const incoming = procedure
+      ? 'For procedure writes, set `writes_to` to the in-scope destination. Never include that same node and column in `upstream_columns`, even as a filter or join key.'
+      : 'These are the incoming column tasks.';
     const instruction = narrowOutCol
-      ? 'These are the incoming column tasks. Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated column analysis in the section fields.'
-      : 'These are the incoming column tasks. Record their in-scope contributors and resolved outputs in `column_flow`, including downstream renames proved by the SQL; keep out-of-scope sources and unrelated column analysis in the section fields.';
+      ? incoming + ' Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated column analysis in the section fields.'
+      : 'Trace each incoming column through the SQL to every eligible output it feeds, including downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep out-of-scope sources and unrelated analysis in the section fields.';
     lines.push(
       `  <column_trace>`,
       `    Active columns: [${columnTraceColumns.map(escapePromptText).join(', ')}]`,
