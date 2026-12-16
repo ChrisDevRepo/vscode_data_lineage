@@ -127,7 +127,7 @@ export const UNKNOWN_ID_TEXT = {
   hint: 'Use lineage_search_objects to resolve canonical IDs.',
 } as const;
 
-/** The refusal of an object edit of a column trace preview, and the unlink's reason. */
+/** The refusal of an object edit or unlink of a column trace preview. */
 export const OBJECTS_FIXED_TEXT = 'Adding or removing objects in a column trace preview is not supported.';
 
 /** The reason of a section kept by label that the committed report has no body for. */
@@ -588,8 +588,6 @@ export const ISSUES = {
     category: 'value',
     label: 'a node without both a section link and a note',
     step: 'Give each node named above one grounded /notes entry, and link it in the /sections entry that documents it.',
-    // The unlink of a fixed object: its note is held, so only the section that held it is resent.
-    texts: { fixed_object: { step: 'Resend the section that held each node named above with its id; the note stays.' } },
   },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',

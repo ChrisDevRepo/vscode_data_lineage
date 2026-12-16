@@ -40,7 +40,7 @@ import { PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normali
 import { edgeApiType } from '../../support/aiPresenter';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { closeUnclosedFences, logNormalizations, normalizePresentResultNodeIds, resolveModelNodeId } from '../../support/inputNormalization';
-import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, OBJECTS_FIXED_TEXT, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
+import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, rejectionFromZodError, UNKNOWN_ID_TEXT, type Resend, type ToolRejection } from '../../support/toolErrorEnvelope';
 import { quoteIds } from '../../support/text';
 import { isRecord } from '../../../utils/isRecord';
 import type { ToolResult } from '../registry';
@@ -58,7 +58,7 @@ const COVERAGE_GAPS = {
 } as const;
 
 function nodeCoverageFault(
-  missing: string[], gap: keyof typeof COVERAGE_GAPS, notesHeld = true, objectsFixed = false,
+  missing: string[], gap: keyof typeof COVERAGE_GAPS, notesHeld = true,
 ): PresentResultViolation[] {
   if (missing.length === 0) return [];
   const { what, fix, path, fields } = COVERAGE_GAPS[gap];
@@ -67,11 +67,11 @@ function nodeCoverageFault(
     : `For each one: ${fix}`;
   return [{
     field: 'sections',
-    messages: [...(objectsFixed ? [OBJECTS_FIXED_TEXT] : []), `/sections or /notes: node(s) with ${what}: ${quoteIds(missing)}.`, correction],
+    messages: [`/sections or /notes: node(s) with ${what}: ${quoteIds(missing)}.`, correction],
     repairFields: fields,
     paths: [path],
     entryIds: missing,
-    faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: missing, ...(objectsFixed ? { variant: 'fixed_object' } : {}) }],
+    faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: missing }],
   }];
 }
 
@@ -396,14 +396,14 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
 
   const presentResultStage = sess.phase.kind === 'completed' ? 'completed' : 'synthesis';
   const columnTrace = sess.resultGraph?.source === 'column_trace';
-  // A column trace preview's objects are fixed: a follow-up graph edit is refused, nothing held.
+  // A column trace preview's objects are fixed: an edit or unlink is refused, nothing held.
+  const refuseObjectsFixed = (issuePaths: string[], entryIds?: string[]): ToolResult => {
+    const rejection = makeRejection({ fault: { code: REJECTION_CODES.validation, variant: 'objects_fixed' }, issuePaths, entryIds });
+    return { ...reject(rejection), control: { kind: 'refusal', text: rejection.reason } };
+  };
   const edits = PRESENT_RESULT_GRAPH_EDIT_FIELDS.filter(field =>
     isRecord(input) && Array.isArray(input[field]) && input[field].length > 0);
-  if (presentResultStage === 'completed' && columnTrace && edits.length > 0) {
-    const fault = { code: REJECTION_CODES.validation, variant: 'objects_fixed' } as const;
-    const rejection = makeRejection({ fault, issuePaths: edits });
-    return { ...reject(rejection), control: { kind: 'refusal', text: rejection.reason } };
-  }
+  if (presentResultStage === 'completed' && columnTrace && edits.length > 0) return refuseObjectsFixed(edits);
   const retainableSections = sess.retainableReportSections();
   const heldAuthorization = sess.presentResultRepairDraft.getAuthorization();
   const leaves = leafRepairsSent(input, {
@@ -880,11 +880,14 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const namedIds = new Set(externalViolations.flatMap(violation => violation.entryIds ?? []));
   const allIdsInView = [...linkedIds, ...callNotedIds].every(id => renderedNodeIds.has(id));
   const unnamedIds = resolvedNodeIds.filter(id => !namedIds.has(id) && (allIdsInView || ctChainIds.has(id)));
+  // A column trace follow-up serves no graph edit: a committed report link is a fixed object.
+  const committedLinks = new Set((retainableSections ?? []).flatMap(sec => sec.node_ids ?? []));
+  const unlinked = isAmendment && !graphEdits ? resolvedNodeIds.filter(id => committedLinks.has(id) && !linkedIds.has(id)) : [];
+  if (unlinked.length > 0) return refuseObjectsFixed(['sections'], unlinked);
   externalViolations.push(
     ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && !notedIds.has(id)), 'both'),
     ...missingNoteCoverage(unnamedIds, linkedIds, notedIds),
-    // No graph edit is served in a column trace follow-up: an unlinked node is a fixed object.
-    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), 'section', true, isAmendment && !graphEdits),
+    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), 'section'),
   );
   // A section the last rejection did not hold (it failed a check) and this call does not send is
   // the cause of the coverage gap: the first coverage line states it.
