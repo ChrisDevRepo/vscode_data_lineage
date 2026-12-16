@@ -644,7 +644,7 @@ function recordToolOutcome(
     };
     rejections.push(rejection);
     trace?.({ callId, toolName, code });
-    return { resultText: renderRejection(artifact, call, feedbackLevel(priorState), previousReplyRejections(priorState), unsent), status: 'error', rejection, artifact };
+    return { resultText: renderRejection(source, call, feedbackLevel(priorState), previousReplyRejections(priorState), unsent), status: 'error', rejection, artifact };
   }
   calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status, closedByCallId: outcome.closedByCallId });
   trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.rejection.code, ...(outcome.traceStatus ? { status: outcome.traceStatus } : {}) });

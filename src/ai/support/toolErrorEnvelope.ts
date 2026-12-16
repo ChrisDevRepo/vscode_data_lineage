@@ -940,6 +940,7 @@ export interface TextFault<C extends IssueCode = IssueCode> extends Omit<Fault<C
   readonly typed: false;
 }
 
+const INITIAL_ACTIONS = Symbol('initialActions');
 const HISTORY_REASONS = Symbol('historyReasons');
 
 /** A fault location used to check a prior rejection against the current schema. */
@@ -974,6 +975,8 @@ export interface HistoryReason {
 export interface ToolRejection {
   /** Reason fragments for internal history; the symbol keeps them off the wire. */
   readonly [HISTORY_REASONS]?: readonly ReasonLine[];
+  /** Schema actions that apply to the first feedback. */
+  readonly [INITIAL_ACTIONS]?: readonly string[];
   /** Stable machine code. */
   code: string;
   /** Human-readable reason line; equals `code` when the emit site states nothing more. */
@@ -1060,9 +1063,11 @@ export function readToolError(data: unknown): ToolRejection | null {
   if (!parsed.success) return null;
   const { detail, ...rest } = parsed.data;
   const reasonLines = (data as ToolRejection)[HISTORY_REASONS];
+  const initialActions = (data as ToolRejection)[INITIAL_ACTIONS];
   return {
     ...rest,
     ...(detail !== undefined ? { detail } : {}),
+    ...(initialActions?.length ? { [INITIAL_ACTIONS]: initialActions } : {}),
     ...(reasonLines ? { [HISTORY_REASONS]: reasonLines } : {}),
   };
 }
@@ -1180,7 +1185,7 @@ declare const GROUP: unique symbol;
  * ({@link joinRejections}), the Zod failure it reads ({@link renderZod}) or the route checks it
  * states ({@link renderRoutes}). Branded: only these renderers build one.
  */
-type GroupFields = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors' | typeof HISTORY_REASONS> & { checks?: readonly CheckFact[] };
+type GroupFields = Pick<ToolRejection, 'code' | 'reason' | 'hint' | 'issuePaths' | 'entryIds' | 'detail' | 'errors' | typeof HISTORY_REASONS | typeof INITIAL_ACTIONS> & { checks?: readonly CheckFact[] };
 type GroupSource = GroupFields & { readonly [GROUP]: true };
 const grouped = (fields: GroupFields) => fields as GroupSource;
 
@@ -1200,6 +1205,7 @@ function joinRejections(parts: readonly ToolRejection[], resend?: Resend): Group
   return grouped({
     code: parts.some(part => part.code === REJECTION_CODES.invalidInput) ? REJECTION_CODES.invalidInput : parts[0].code,
     reason: reasons.map(part => part.reason).join('\n'),
+    [INITIAL_ACTIONS]: [...new Set(parts.flatMap(part => part[INITIAL_ACTIONS] ?? []))],
     [HISTORY_REASONS]: reasons.flatMap(part => part[HISTORY_REASONS] ?? []),
     hint: resend !== undefined ? own : hints.length > 0 ? hints.join(' ') : undefined,
     issuePaths: [...new Set(parts.flatMap(part => part.issuePaths ?? []))],
@@ -1275,6 +1281,7 @@ export function makeRejection<C extends IssueCode>(input: (
     ...(entryIds?.length ? { entryIds: [...entryIds] } : {}),
     ...(errors.length > 0 ? { errors } : {}),
     ...(held ? { held: [...held] } : {}),
+    ...(group?.[INITIAL_ACTIONS]?.length ? { [INITIAL_ACTIONS]: group[INITIAL_ACTIONS] } : {}),
     ...(historyReasons.length > 0 ? { [HISTORY_REASONS]: historyReasons } : {}),
   };
 }
@@ -2136,7 +2143,7 @@ export function renderRejectionLines(rejection: ToolRejection, call: RejectedCal
   const faults = lines('fault', [rejection.reason, ...renderFaults(rejection, call.schema)]);
   const after = resendRule(failed, [...(rejection.held ?? []), ...(held?.fields ?? [])], wholeList, call.schema, held);
   const hint = lines('hint', rejection.hint ? [rejection.hint] : []);
-  if (level === 1) return [...faults, ...hint, ...after];
+  if (level === 1) return [...faults, ...hint, ...lines('hint', rejection[INITIAL_ACTIONS] ?? []), ...after];
   const joined = (list: readonly RejectionLine[]) => list.map(({ text }) => text).join('\n');
   const stated = joined([...faults, ...hint, ...after]);
   const added = (kind: RejectionLine['kind'], texts: readonly string[]) => lines(kind, texts.filter(text => !stated.includes(text)));
@@ -2380,17 +2387,6 @@ function enrichedIssueMessage(issue: z.core.$ZodIssue, received: unknown): strin
   return baseIssueMessage(issue);
 }
 
-/**
- * The distinct offending key(s) of every `unrecognized_keys` issue on `error`.
- *
- * @returns The offending key names, empty when `error` carries no `unrecognized_keys` issue.
- */
-function zodUnrecognizedKeys(error: z.ZodError): string[] {
-  return [...new Set(
-    error.issues.flatMap((issue) => (issue.code === 'unrecognized_keys' ? issue.keys : [])),
-  )];
-}
-
 /** The message of one Zod issue, with an `unrecognized_keys` echo of every offending key whole. */
 function baseIssueMessage(issue: z.core.$ZodIssue): string {
   return issue.code === 'unrecognized_keys'
@@ -2450,28 +2446,31 @@ export function owedFields(schema: () => z.ZodType | undefined): string[] {
   return Object.keys(probe).filter(field => rejected.has(field));
 }
 
-/**
- * Hint for `unrecognized_keys` issues, one sentence per object by JSON Pointer (the call for a
- * root issue) that holds a key an entry of one of its lists defines: the key moves into an entry of
- * that list, so a flattened entry key keeps its value; where every sent entry of the list already
- * carries it, the sentence states that instead. Any other key has no sentence, its fault line gives
- * fault and pointer, and the object's fields are feedback 2's ({@link feedbackFactParts}).
- *
- * @param input - The rejected payload; tells the entries that carry the key.
- * @returns The object-directed hint, empty when no key has a home; `undefined` when the schema is
- *   absent or does not resolve the object, so the caller keeps the nested-key wording.
- */
-function objectKeyHint(error: z.ZodError, input: unknown, schema: z.ZodType | undefined): string | undefined {
+/** Classify unknown keys by object: list moves, carried values, and local schema actions. */
+function unrecognizedKeyRepairHint(error: z.ZodError, input: unknown, schema: z.ZodType | undefined, initialActions: Set<string>): string | undefined {
   const issues = error.issues.filter((issue) => issue.code === 'unrecognized_keys');
   if (issues.length === 0) return undefined;
-  const objects = new Map<string, { homes: Map<string, Set<string>>; carried: string[] }>();
+  const objects = new Map<string, { homes: Map<string, Set<string>>; carried: string[]; unmatched: boolean }>();
+  const unresolved = new Map<string, Set<string>>();
   for (const issue of issues) {
-    const properties = propertiesOf(schemaAt(schema, issue.path));
-    if (Object.keys(properties).length === 0) return undefined;
     const at = jsonPointer(issue.path);
-    const object = objects.get(at) ?? { homes: new Map<string, Set<string>>(), carried: [] };
+    const node = schemaAt(schema, issue.path);
+    if (!objectBranch(node)) {
+      if (at) unresolved.set(at, new Set([...(unresolved.get(at) ?? []), ...issue.keys]));
+      continue;
+    }
+    const properties = propertiesOf(node);
+    if (Object.keys(properties).length === 0) {
+      initialActions.add(at ? `Use an empty object at ${at}.` : 'Call without arguments.');
+      continue;
+    }
+    const object = objects.get(at) ?? { homes: new Map<string, Set<string>>(), carried: [], unmatched: false };
     for (const key of issue.keys) {
       const lists = Object.keys(properties).filter(list => Object.hasOwn(propertiesOf(listBranch(properties[list]!)?.element), key));
+      if (lists.length === 0) {
+        object.unmatched = true;
+        continue;
+      }
       const sent = lists.map(list => resolveAtPath(input, [...issue.path, list]));
       const carrier = sent.findIndex(entries => Array.isArray(entries) && entries.length > 0
         && entries.every(entry => isObject(entry) && Object.hasOwn(entry, key)));
@@ -2485,13 +2484,13 @@ function objectKeyHint(error: z.ZodError, input: unknown, schema: z.ZodType | un
     }
     objects.set(at, object);
   }
-  return [...objects].flatMap(([at, { homes, carried }]) => {
-    // Keys defined by the same lists share one action; a key no list defines has no sentence (its
-    // fault line is the fix).
+  const hints = [...objects].flatMap(([at, { homes, carried, unmatched }]) => {
+    // Keys defined by the same lists share one action.
+    if (unmatched) initialActions.add(`Use only declared fields of ${at || 'the call'}.`);
     const actions = new Map<string, string[]>();
     for (const [key, lists] of homes) {
       const into = [...lists].join(' or ');
-      if (into) actions.set(into, [...(actions.get(into) ?? []), key]);
+      actions.set(into, [...(actions.get(into) ?? []), key]);
     }
     if (actions.size === 0) return carried;
     const keys = [...actions.values()].flat();
@@ -2499,31 +2498,13 @@ function objectKeyHint(error: z.ZodError, input: unknown, schema: z.ZodType | un
       `move ${actions.size === 1 ? (moved.length > 1 ? 'them' : 'it') : moved.map(quoteKey).join(', ')} into an entry of ${into}`);
     const sentence = `${keys.map(quoteKey).join(', ')} ${keys.length > 1 ? 'are not fields' : 'is not a field'} of ${at || 'the call'}: ${moves.join(' and ')}.`;
     return [`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`, ...carried];
-  }).join(' ');
-}
-
-/**
- * Repair hint for an `invalid_tool_input` rejection with at least one `unrecognized_keys` issue:
- * states where a key moves to; the resend rule is the caller's.
- *
- * @param input - The rejected payload; tells the list entries that already carry a key.
- * @param schema - The failed schema; when given, a key nested in an object or array element is
- *   answered with the keys that element accepts.
- * @returns The key hint, or `undefined` when no issue is an unrecognized key or the key has no
- *   move.
- */
-function unrecognizedKeyRepairHint(error: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
-  const offendingKeys = zodUnrecognizedKeys(error);
-  if (offendingKeys.length === 0) return undefined;
-  const objectHint = objectKeyHint(error, input, schema);
-  if (objectHint !== undefined) return objectHint || undefined;
-
-  const plural = offendingKeys.length > 1;
-  const keyList = offendingKeys.map(quoteKey).join(', ');
-  const nested = error.issues.some((issue) => issue.code === 'unrecognized_keys' && issue.path.length > 0);
-  return nested
-    ? `${keyList} ${plural ? 'are not fields' : 'is not a field'} where ${plural ? 'they were' : 'it was'} nested; a field this tool defines at another level goes at that level.`
-    : undefined;
+  });
+  for (const keys of unresolved.values()) {
+    const plural = keys.size > 1;
+    const keyList = [...keys].map(quoteKey).join(', ');
+    hints.push(`${keyList} ${plural ? 'are not fields' : 'is not a field'} where ${plural ? 'they were' : 'it was'} nested; a field this tool defines at another level goes at that level.`);
+  }
+  return hints.join(' ') || undefined;
 }
 
 /**
@@ -2535,8 +2516,8 @@ function unrecognizedKeyRepairHint(error: z.ZodError, input: unknown, schema?: z
  * @param schema - The failed schema; lets a hint name the fields of an object and an array minimum.
  * @returns The distinct applicable hints joined, or `undefined` when none applies.
  */
-function zodFieldRepairHint(error: z.ZodError, input: unknown, schema?: z.ZodType): string | undefined {
-  const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, input, schema), invalidValueRepairHint(error, input)]
+function zodFieldRepairHint(error: z.ZodError, input: unknown, schema: z.ZodType | undefined, initialActions: Set<string>): string | undefined {
+  const hints = [issueOwnedRepairHint(error), unrecognizedKeyRepairHint(error, input, schema, initialActions), invalidValueRepairHint(error, input)]
     .filter((hint): hint is string => hint !== undefined);
   return hints.length > 0 ? hints.join(' ') : undefined;
 }
@@ -2886,8 +2867,9 @@ function renderZod({ code, failure, input, schema, resend, checks }: ZodSource):
       : jsonPointer(issue.path);
     return `✖ ${fixed}${at ? `\n  → at ${at}` : ''}`;
   });
-  const repair = zodFieldRepairHint(failure, input, schema);
+  const initialActions = new Set<string>();
+  const repair = zodFieldRepairHint(failure, input, schema, initialActions);
   const hint = resend === undefined ? repair : [repair, resend].filter(Boolean).join(' ');
   const proven = schema ? errors.map(error => withProvenExample(error, input, schema)) : errors;
-  return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors: proven, ...(checks?.length ? { checks } : {}) });
+  return grouped({ code, reason: lines.join('\n'), hint, issuePaths, errors: proven, [INITIAL_ACTIONS]: [...initialActions], ...(checks?.length ? { checks } : {}) });
 }
