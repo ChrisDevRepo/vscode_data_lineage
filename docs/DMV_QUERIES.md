@@ -1,6 +1,6 @@
 # Custom DMV Queries
 
-Live-database import uses catalog and Dynamic Management View (DMV) queries defined in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). The file defines the SQL and expected result columns for each query.
+Live-database import uses catalog and Dynamic Management View (DMV) queries defined in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). The file defines the SQL for each query; the result columns the import requires are listed below.
 
 ## Setup
 

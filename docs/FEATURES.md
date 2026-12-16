@@ -44,7 +44,7 @@ a time).
 When a loaded graph has more objects than `dataLineageViz.overview.threshold` (capped at `renderLimit`), the workbench starts in **Schema View**: one cluster node per schema, with object counts and type distribution. Otherwise it starts in Object View. After that, the toolbar **Schema View** toggle switches between the two views, except while a trace, analysis, saved trace/analysis/AI bookmark or AI preview is active, when `overview.enabled` is off, or when the model has no more objects than the threshold, where it is disabled; filters and exclusions do not re-check the threshold.
 
 - Double-clicking a schema cluster expands that schema as object nodes. By default (`expandOnly`) the clicked schema becomes the only expanded one; set `dataLineageViz.overview.schemaDoubleClickBehavior` to `expand` to add it alongside schemas already expanded.
-- Right-clicking a schema cluster shows **Expand** (keeps other expanded schemas open) and **Expand Only** (collapses the others).
+- Selecting a schema cluster shows **Expand** (keeps other expanded schemas open) and **Expand Only** (collapses the others) on its toolbar; right-click offers **Expand schema** / **Collapse schema**.
 - Quick Jump and Detail Search group results as **Visible**, **In Schema Cluster**, and **Not in Current Filter**. Selecting an object in a schema cluster expands that schema.
 - **Refresh View** resets the schema, type, external-reference, and focus schema filters, collapses expanded schemas, and re-applies the initial Object View / Schema View decision. Exclusion rules and the Hide Isolated toggle persist.
 - Settings: `dataLineageViz.overview.enabled`, `dataLineageViz.overview.threshold`, `dataLineageViz.overview.schemaDoubleClickBehavior`.
