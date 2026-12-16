@@ -1843,7 +1843,7 @@ function typeWords(node: z.ZodType | undefined, types?: readonly string[]): stri
  * content moves to the enclosing field that defines it, else a sent string to the prose field;
  * any other value names the fields its object takes (the fault's `types`).
  */
-function stepOf(fault: LevelFault, served: z.ZodType | undefined, stated: string, example: FaultExample | undefined, checks: readonly CheckFact[]): string | { text: string; moveTo: readonly string[] } | undefined {
+function stepOf(fault: LevelFault, served: z.ZodType | undefined, stated: string, example: FaultExample | undefined, checks: readonly CheckFact[]): string | { text: string; moveTo: readonly string[]; ancestor?: true } | undefined {
   const segments = schemaPath(fault.path);
   const node = schemaAt(served, segments);
   const pointer = jsonPointer(segments);
@@ -1891,7 +1891,7 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, stated: string
       const key = node ? undefined : String(segments.at(-1));
       const home = key === undefined ? undefined : ancestorHome(served, segments.slice(0, -1), key);
       const move = (to: readonly string[]) => ({ text: `Move the content of ${pointer} to ${to.join(' or ')}.`, moveTo: to });
-      if (home) return move([jsonPointer(home)]);
+      if (home) return { ...move([jsonPointer(home)]), ancestor: true };
       if (fault.types?.[0] === 'string' && prose.length > 0) return move(prose);
       return takesOnly(key === undefined ? segments : segments.slice(0, -1));
     }
@@ -2026,18 +2026,40 @@ export function renderFeedbackSteps(
   stated: string,
 ): RejectionLine[] {
   const served = schema?.();
-  if (levelFaults(rejection).length === 0) return wayOut(context).map(text => ({ kind: 'exit', text }));
+  const faults = levelFaults(rejection);
+  if (faults.length === 0) return wayOut(context).map(text => ({ kind: 'exit', text }));
   // Two steps at one field are one step offering both.
   const checks = checksOf(rejection);
   const byField = new Map<string, Map<string, StepRepair[]>>();
+  const moves = new Map<string, Array<{ fault: LevelFault; field: string; step: string }>>();
+  const additions = new Map<string, LevelFault>();
   for (const { fault, example } of faultExamples(rejection, schema)) {
     const found = stepOf(fault, served, stated, example, checks);
     const step = typeof found === 'string' ? found : found?.text;
-    if (step === undefined || stated.includes(step)) continue;
     const field = jsonPointer(schemaPath(fault.path));
+    if (typeof found === 'object' && found.ancestor) {
+      const target = found.moveTo[0]!;
+      moves.set(target, [...(moves.get(target) ?? []), { fault, field, step: found.text }]);
+    }
+    if (step === undefined || stated.includes(step)) continue;
+    if (fault.code === 'missing' && !example?.link) additions.set(field, fault);
     const choices = byField.get(field) ?? new Map<string, StepRepair[]>();
     choices.set(step, [...(choices.get(step) ?? []), { code: fault.code, pointer: field, ...(typeof found === 'object' ? { moveTo: found.moveTo } : {}) }]);
     byField.set(field, choices);
+  }
+  // One compatible move can fill a field whose only fault is its absence.
+  for (const [target, sources] of moves) {
+    if (sources.length !== 1) continue;
+    const source = sources[0]!;
+    const missing = additions.get(target);
+    const expected = missing?.types?.[0];
+    if (!expected || source.fault.types?.[0] !== expected) continue;
+    if (faults.some(fault => fault !== missing && fault.path === missing?.path)) continue;
+    const move = byField.get(source.field)?.get(source.step);
+    const add = byField.get(target);
+    if (!move || add?.size !== 1) continue;
+    move.push(...[...add.values()].flat());
+    byField.delete(target);
   }
   const joined = [...byField].map(([field, choices]) => [field, [...choices.keys()]
     .map((step, index) => (index === 0 ? step : `${step.charAt(0).toLowerCase()}${step.slice(1)}`)).join(' or ').replace(/\. or /g, ', or '), [...choices.values()].flat()] as const);
