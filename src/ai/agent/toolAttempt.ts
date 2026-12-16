@@ -48,6 +48,7 @@ import {
   makeRejection,
   rejectionHistory,
   renderRejection,
+  renderRejectionLines,
   isServedField,
   jsonPointer,
   owedFields,
@@ -149,6 +150,8 @@ interface ToolAttemptRejection {
   readonly entryIds?: readonly string[];
   /** Value-free faults for `<recent_rejections>`. */
   readonly faultLines?: readonly FaultHistoryLine[];
+  /** Accepted-id pointer groups explicitly reported as empty in feedback 2. */
+  readonly emptyAcceptsGroups?: readonly (readonly string[])[];
 }
 
 type ToolOutcomeIdentity = Pick<GeneratedToolCall, 'callId' | 'toolName'>;
@@ -636,15 +639,19 @@ function recordToolOutcome(
       ...(held ? { held } : {}),
       ...(heldDraft ? { heldDraft } : {}),
     };
+    const level = feedbackLevel(priorState);
+    const feedback = renderRejectionLines(source, call, level, previousReplyRejections(priorState), unsent);
+    const emptyAcceptsGroups = level === 2 ? feedback.flatMap(line => line.emptyAcceptsPaths ? [line.emptyAcceptsPaths] : []) : [];
     // Only the copy the phase state retains is bounded; feedback renders from the whole detail.
     const rejection: ToolAttemptRejection = {
       ...recorded,
       ...(detail !== undefined ? { detail: boundStructuredValue(detail, MAX_REJECTION_DETAIL_BYTES, configuredSecrets) } : {}),
       faultLines: rejectionHistory(source, call.schema?.()),
+      ...(emptyAcceptsGroups.length ? { emptyAcceptsGroups } : {}),
     };
     rejections.push(rejection);
     trace?.({ callId, toolName, code });
-    return { resultText: renderRejection(source, call, feedbackLevel(priorState), previousReplyRejections(priorState), unsent), status: 'error', rejection, artifact };
+    return { resultText: feedback.map(({ text }) => text).join('\n'), status: 'error', rejection, artifact };
   }
   calls.push({ callId: outcome.callId, toolName: outcome.toolName, status: outcome.status, closedByCallId: outcome.closedByCallId });
   trace?.({ callId: outcome.callId, toolName: outcome.toolName, code: outcome.rejection.code, ...(outcome.traceStatus ? { status: outcome.traceStatus } : {}) });

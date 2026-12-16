@@ -648,7 +648,13 @@ export class NavigationEngine {
     ]);
     const focusNeighbors = this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : [];
     const focusNeighborIds = new Set(focusNeighbors);
-    const prunable = focusNeighbors.filter(id => this.neighborCapabilities(focusId, id).can_prune);
+    const questionTargets = questions.map(q => ({
+      ...q,
+      nodeId: resolveModelNodeId(q.nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? q.nodeId,
+    }));
+    const questioned = new Set(questionTargets.map(q => q.nodeId));
+    const prunable = focusNeighbors.filter(id =>
+      !columnEndpoints.has(id) && !questioned.has(id) && this.neighborCapabilities(focusId, id).can_prune);
     for (const target of pruneTargets.filter(({ resolved }) => !resolved)) {
       invalidRoutes.push(routeFault({ kind: 'prune_absent', id: target.raw, path: target.path, accepts: prunable }));
     }
@@ -669,8 +675,8 @@ export class NavigationEngine {
     // The ids the question check accepts: the focus's neighbors still open to a question.
     const originWrites = this.originWrittenCarrierIds();
     const availableRoutes = questions.length > 0 ? [...focusNeighborIds].filter(id => this.isQuestionable(focusId, id, originWrites)) : [];
-    for (const q of questions) {
-      const nid = resolveModelNodeId(q.nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? q.nodeId;
+    for (const q of questionTargets) {
+      const nid = q.nodeId;
       const path = `questions.${q.index}.nodeId`;
       if (!focusNeighborIds.has(nid)) {
         invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, accepts: availableRoutes }));

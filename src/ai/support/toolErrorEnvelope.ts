@@ -2103,6 +2103,8 @@ export interface RejectionLine {
   readonly kind: 'fault' | 'hint' | 'resend' | 'fact' | 'example' | 'step' | 'exit';
   readonly text: string;
   readonly repairs?: readonly StepRepair[];
+  /** Pointers at which this fact gives an empty set of accepted ids. */
+  readonly emptyAcceptsPaths?: readonly string[];
   /** The resend rule's held fields an empty form keeps, by JSON Pointer. */
   readonly keeps?: readonly string[];
 }
@@ -2144,7 +2146,10 @@ export function renderRejectionLines(rejection: ToolRejection, call: RejectedCal
   // The tools to call instead: a rejected call's tool is not among them; a reply with no call
   // rejected none.
   const context: FeedbackContext = { toolName: call.toolName, terminal: call.terminal, offered: call.noCall ? call.offered : call.offered?.filter(name => name !== call.toolName), alreadyRead: call.alreadyRead, endsStep: call.stepEnding.has(call.toolName) };
-  const checked = added('fact', checkFacts(rejection));
+  const previousEmptyAccepts = new Set(level === 3 ? previousReply
+    .filter(prior => prior.toolName === call.toolName)
+    .flatMap(prior => (prior.emptyAcceptsGroups ?? []).map(paths => JSON.stringify([...paths].sort()))) : []);
+  const checked = checkFacts(rejection).filter(({ text }) => !stated.includes(text));
   const move = added('fact', faultMoveLine(call.toolName, rejection, previousReply));
   const { head, fields, tail } = feedbackFactParts(rejection, call.schema, context);
   // The served description is feedback 2's fact unless a fact beyond constraint lines is added (a
@@ -2154,7 +2159,7 @@ export function renderRejectionLines(rejection: ToolRejection, call: RejectedCal
     && !fields.some(({ node, faults, inherited }) => isChoice(faults) && descriptionOf(node, inherited));
   const levelTwo = [
     ...faults,
-    ...checked,
+    ...checked.filter(({ emptyAcceptsPaths }) => !emptyAcceptsPaths || !previousEmptyAccepts.has(JSON.stringify([...emptyAcceptsPaths].sort()))),
     ...hint,
     ...added('fact', [...head, ...meaningLines(fields, describe), ...tail]),
     ...after,
@@ -2175,15 +2180,16 @@ export function renderRejectionLines(rejection: ToolRejection, call: RejectedCal
  * an object, the ids a check accepts at a path with no fault of its own (typed `checks`), or
  * the current result graph's accepted node ids.
  */
-function checkFacts(rejection: ToolRejection): string[] {
+function checkFacts(rejection: ToolRejection): RejectionLine[] {
   const { errors } = rejection;
   const checks = checksOf(rejection);
   const more = (omitted: number | undefined): string => (omitted ? ` and ${omitted} more` : '');
   const columnFacts = checks.flatMap(check => (check.columns ? [`Actual columns of ${check.object}: ${check.columns.join(', ') || '(none)'}.`] : []));
   // Fields that accept the same ids share one line: `/a/0, /b/0 take one of "x".`
-  const accepted = new Map<string, string[]>();
-  const add = (list: string, pointer: string) => accepted.set(list, [...(accepted.get(list) ?? []), pointer]);
-  const listOf = (accepts: readonly string[], omitted?: number) => (accepts.length > 0 ? `one of ${quoteIds(accepts)}${more(omitted)}` : 'no id: no neighbor of the focus is open to it');
+  const accepted = new Map<string | null, string[]>();
+  const add = (list: string | null, pointer: string) => accepted.set(list, [...(accepted.get(list) ?? []), pointer]);
+  const listOf = (accepts: readonly string[], omitted?: number) =>
+    accepts.length > 0 ? `one of ${quoteIds(accepts)}${more(omitted)}` : null;
   for (const { path, code, accepts, example } of errors ?? []) {
     if (!accepts) continue;
     const at = ROWS[code]?.acceptsAt;
@@ -2198,12 +2204,20 @@ function checkFacts(rejection: ToolRejection): string[] {
     add(listOf(accepts), jsonPointer(field));
   }
   for (const { path, accepts, omitted, graph } of checks) if (accepts && !graph) add(listOf(accepts, omitted), jsonPointer(path.split('.')));
-  const facts = [...columnFacts, ...[...accepted].map(([list, all]) => {
+  const facts = [...accepted].map(([list, all]) => {
     const pointers = [...new Set(all)];
-    return `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list}.`;
-  })];
+    return {
+      kind: 'fact' as const,
+      text: `${pointers.join(', ')} ${pointers.length > 1 ? 'take' : 'takes'} ${list ?? 'no id: no neighbor of the focus is open to it'}.`,
+      ...(list === null ? { emptyAcceptsPaths: pointers } : {}),
+    };
+  });
   const graph = checks.find(check => check.graph && check.accepts);
-  return graph ? [...facts, `Accepted ids (current result graph): ${quoteIds(graph.accepts!)}${more(graph.omitted)}.`] : facts;
+  return [
+    ...columnFacts.map(text => ({ kind: 'fact' as const, text })),
+    ...facts,
+    ...(graph ? [{ kind: 'fact' as const, text: `Accepted ids (current result graph): ${quoteIds(graph.accepts!)}${more(graph.omitted)}.` }] : []),
+  ];
 }
 
 /**
@@ -2283,7 +2297,11 @@ function resendRule(failed: readonly string[], held: readonly string[], wholeLis
 const FAULT_POSITION = /at character (\d+) of \d+/;
 
 /** A rejection of the previous reply, as {@link faultMoveLine} compares it. */
-type PriorRejection = Pick<ToolRejection, 'code' | 'reason' | 'issuePaths'> & { readonly toolName: string; readonly issueCodes?: readonly string[] };
+type PriorRejection = Pick<ToolRejection, 'code' | 'reason' | 'issuePaths'> & {
+  readonly toolName: string;
+  readonly issueCodes?: readonly string[];
+  readonly emptyAcceptsGroups?: readonly (readonly string[])[];
+};
 
 /** The sorted issue codes of a rejection's faults. */
 export const issueCodes = (errors: readonly ToolError[]): string[] => [...new Set(errors.map(({ code }) => code))].sort();
