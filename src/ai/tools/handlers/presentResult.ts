@@ -88,14 +88,20 @@ function rawNoteCoverageFault(
   const graph = sess.resultGraph;
   if (!graph || !isRecord(input) || !Array.isArray(input.notes)) return undefined;
   const failed = faultFields([schemaFault]);
-  if (failed.has('sections') || failed.has('remove_sections')) return undefined;
   const store = sess.presentResultRepairDraft;
   const held = store.get();
   const notesHeld = Boolean(held?.notes?.length);
   // A failed list contributes no entries to a partial draft. A full resend names its own gaps.
   const notes = notesHeld && failed.has('notes') ? [] : input.notes;
   if (!notes.every((entry: unknown) => isRecord(entry) && typeof entry.node_id === 'string')) return undefined;
-  const submitted = { sections: input.sections, remove_sections: input.remove_sections, notes } as PresentResultRepairPatch;
+  // A section fault does not stop the note fault: only a fully readable list supports a claim, so
+  // an unreadable entry, which the schema fault names, leaves the coverage unstated.
+  const readable = (entry: unknown): boolean => isRecord(entry) && typeof entry.label === 'string'
+    && (entry.node_ids == null || (Array.isArray(entry.node_ids) && entry.node_ids.every(id => typeof id === 'string')));
+  const { sections = null, remove_sections: removed = null } = input;
+  if (sections !== null && !(Array.isArray(sections) && sections.every(readable))) return undefined;
+  if (removed !== null && !(Array.isArray(removed) && removed.every(label => typeof label === 'string'))) return undefined;
+  const submitted = { sections, remove_sections: removed, notes } as PresentResultRepairPatch;
   const merged = mergePresentResultRepairPatch(
     held ?? {}, submitted, store.getAuthorization() ?? { fields: [] }, model.identifierCaseSensitive,
   );
