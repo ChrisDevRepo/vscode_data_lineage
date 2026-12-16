@@ -127,7 +127,7 @@ export const UNKNOWN_ID_TEXT = {
   hint: 'Use lineage_search_objects to resolve canonical IDs.',
 } as const;
 
-/** The refusal of an object edit of a column trace preview, and the unlink's reason. */
+/** The refusal of an object edit of a column trace preview; an unlink's summary owes it too. */
 export const OBJECTS_FIXED_TEXT = 'Adding or removing objects in a column trace preview is not supported.';
 
 /** The reason of a section kept by label that the committed report has no body for. */
@@ -588,8 +588,6 @@ export const ISSUES = {
     category: 'value',
     label: 'a node without both a section link and a note',
     step: 'Give each node named above one grounded /notes entry, and link it in the /sections entry that documents it.',
-    // The unlink of a fixed object: its note is held, so only the section that held it is resent.
-    texts: { fixed_object: { step: 'Resend the section that held each node named above with its id; the note stays.' } },
   },
   [REJECTION_CODES.emptyStructuredOutput]: {
     category: 'stage',
@@ -624,6 +622,8 @@ export const ISSUES = {
       unknown_id: UNKNOWN_ID_TEXT.reason,
       unknown_add: { reason: UNKNOWN_ID_TEXT.reason, hint: UNKNOWN_ID_TEXT.hint },
       objects_fixed: OBJECTS_FIXED_TEXT,
+      // A column trace follow-up resent without a committed link: the object stays in its section.
+      link_fixed: { step: 'Add each node named above to node_ids of the section you relabel or resend, beside that section\'s other ids.' },
       keep_text: { ...keepTexts, hint: (_p, f) => `Send that section with its own text, or use a label from the committed report: ${f.committed}.` },
       keep_label: { ...keepTexts, hint: (_p, f) => `Use a label from the committed report: ${f.committed}.` },
       remove_section: {

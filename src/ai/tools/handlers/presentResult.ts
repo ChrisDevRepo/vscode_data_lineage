@@ -58,7 +58,7 @@ const COVERAGE_GAPS = {
 } as const;
 
 function nodeCoverageFault(
-  missing: string[], gap: keyof typeof COVERAGE_GAPS, notesHeld = true, objectsFixed = false,
+  missing: string[], gap: keyof typeof COVERAGE_GAPS, notesHeld = true,
 ): PresentResultViolation[] {
   if (missing.length === 0) return [];
   const { what, fix, path, fields } = COVERAGE_GAPS[gap];
@@ -67,11 +67,11 @@ function nodeCoverageFault(
     : `For each one: ${fix}`;
   return [{
     field: 'sections',
-    messages: [...(objectsFixed ? [OBJECTS_FIXED_TEXT] : []), `/sections or /notes: node(s) with ${what}: ${quoteIds(missing)}.`, correction],
+    messages: [`/sections or /notes: node(s) with ${what}: ${quoteIds(missing)}.`, correction],
     repairFields: fields,
     paths: [path],
     entryIds: missing,
-    faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: missing, ...(objectsFixed ? { variant: 'fixed_object' } : {}) }],
+    faults: [{ path, code: REJECTION_CODES.bareNodeUncovered, stated: true, values: missing }],
   }];
 }
 
@@ -648,10 +648,13 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
    * The entries of the keyed lists a node id fault names: section and note keys, highlight group
    * positions. `listed` is the list each pointer indexes (the call's, or the validated one).
    */
-  const nodeIdFaultEntries = (paths: readonly string[], listed: { sections?: readonly ({ label?: string } | undefined)[]; notes?: readonly ({ node_id?: string } | undefined)[] }) => {
-    const entries = { sections: new Set<string>(), notes: new Set<string>(), highlight_groups: new Set<number>(), texts: new Set<'title' | 'intro' | 'closing'>() };
+  const nodeIdFaultEntries = (paths: readonly string[], listed: { sections?: readonly ({ label?: string } | undefined)[]; notes?: readonly ({ node_id?: string } | undefined)[]; remove_sections?: readonly unknown[] }) => {
+    const entries = { removes: new Set<string>(), sections: new Set<string>(), notes: new Set<string>(), highlight_groups: new Set<number>(), texts: new Set<'summary' | 'title' | 'intro' | 'closing'>() };
     for (const path of paths) {
-      if (path === 'title' || path === 'intro' || path === 'closing') entries.texts.add(path);
+      if (path === 'summary' || path === 'title' || path === 'intro' || path === 'closing') entries.texts.add(path);
+      const removed = /^remove_sections\.(\d+)$/.exec(path)?.[1];
+      const label = removed === undefined ? undefined : listed.remove_sections?.[Number(removed)];
+      if (typeof label === 'string') entries.removes.add(sectionKey({ label }));
       const [, field, at] = /^(sections|notes|highlight_groups)\.(\d+)(?:\.node_ids?(?:\.\d+)?|\.text)?$/.exec(path) ?? [];
       const index = Number(at);
       if (field === 'highlight_groups') entries.highlight_groups.add(index);
@@ -665,16 +668,19 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   // on the next call's view. A failed graph edit was not applied and an entry that failed its check
   // is not held; the retry resends it under its key, a section keeping its authored place.
   const heldDraft = (failed: FailedEntries): PresentResultInput => {
-    const { sections: _resolved, ...kept } = presentInput;
+    const { sections: _resolved, ...whole } = presentInput;
+    const kept: Partial<typeof whole> = whole;
     for (const { field } of graphEditViolations) delete kept[field as 'add_node_ids' | 'prune_node_ids'];
     // A text that failed its check is not held: the retry resends it.
     for (const field of failed.texts) delete kept[field];
     const sections = failed.sections.size > 0 ? sentSections?.filter(sec => !failed.sections.has(sectionKey(sec))) : sentSections;
     const notes = failed.notes.size > 0 ? kept.notes?.filter(note => !failed.notes.has(noteKey(note, model.identifierCaseSensitive === true))) : kept.notes;
     const highlight_groups = failed.highlight_groups.size > 0 ? kept.highlight_groups?.filter((_, index) => !failed.highlight_groups.has(index)) : kept.highlight_groups;
-    const draft = { ...kept, ...(sections ? { sections } : {}), ...(notes ? { notes } : {}), ...(highlight_groups ? { highlight_groups } : {}) };
+    const remove_sections = failed.removes.size > 0 ? kept.remove_sections?.filter(label => !failed.removes.has(sectionKey({ label }))) : kept.remove_sections;
+    const draft = { ...kept, ...(sections ? { sections } : {}), ...(notes ? { notes } : {}), ...(highlight_groups ? { highlight_groups } : {}), ...(remove_sections ? { remove_sections } : {}) };
     // An emptied list is no held list.
     for (const field of ['sections', 'notes', 'highlight_groups'] as const) if (failed[field].size > 0 && draft[field]?.length === 0) delete draft[field];
+    if (failed.removes.size > 0 && draft.remove_sections?.length === 0) delete draft.remove_sections;
     return draft as PresentResultInput;
   };
   const heldOrder = (failed: FailedEntries) => (failed.sections.size > 0 && sentSections
@@ -845,6 +851,48 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     id => schemaKey(id, model.identifierCaseSensitive),
   ));
   const externalViolations: PresentResultViolation[] = [...graphEditViolations, ...scan.malformed];
+  // A column trace follow-up serves no graph edit (spec 07:14): a committed link the render lost
+  // is an unlinked fixed object. The call is rejected, not refused; its retry owes the summary
+  // sentence. Known trade-off: any dropped committed link owes it, requested or not; the sentence
+  // states a true fact of the preview either way.
+  const committedLinks = new Set((retainableSections ?? []).flatMap(sec => sec.node_ids ?? []));
+  const unlinked = isAmendment && !graphEdits ? resolvedNodeIds.filter(id => committedLinks.has(id) && !linkedIds.has(id)) : [];
+  if (unlinked.length > 0) {
+    sess.presentResultRepairDraft.markOwed();
+    // Any section this call sends takes the ids ({@link linkedIds}); a call that sends none is
+    // pointed at its first entry. The pointers are feedback 2's fact.
+    const sent = isRecord(input) && Array.isArray(input.sections) ? input.sections.length : 0;
+    const sections = Array.from({ length: Math.max(sent, 1) }, (_, at) => `sections.${at}.node_ids`);
+    // What lost a committed link failed its check and is not held (spec 08:29), so a retry that
+    // leaves it out keeps the committed body and link: the sent section of the same label, or the
+    // removal of the committing section with the new sections that replace it.
+    const lost = new Set(unlinked);
+    const committedKeys = new Set((retainableSections ?? []).map(sectionKey));
+    const lostKeys = new Set((retainableSections ?? []).filter(sec => (sec.node_ids ?? []).some(id => lost.has(id))).map(sectionKey));
+    const callRemoves = isRecord(input) && Array.isArray(input.remove_sections) ? input.remove_sections : [];
+    const failedRemoves = callRemoves.flatMap((label, at) => (typeof label === 'string' && lostKeys.has(sectionKey({ label })) ? [`remove_sections.${at}`] : []));
+    const failedSections = (presentInput.sections ?? []).flatMap((sec, index) => (
+      lostKeys.has(sectionKey(sec)) || (failedRemoves.length > 0 && !committedKeys.has(sectionKey(sec))) ? [`sections.${sectionAt[index]}`] : []));
+    externalViolations.push({
+      field: 'sections',
+      messages: [`/sections/*/node_ids: the committed link of ${quoteIds(unlinked)} is missing and the objects of this preview are fixed. Link each id in node_ids of any section this call sends.`],
+      repairFields: ['sections'],
+      paths: ['sections', ...failedSections, ...failedRemoves],
+      entryIds: unlinked,
+      faults: [{ path: 'sections', code: REJECTION_CODES.validation, variant: 'link_fixed', stated: true, values: unlinked }],
+      checks: sections.map(path => ({ path, accepts: unlinked })),
+    });
+  }
+  if (sess.presentResultRepairDraft.owed && !presentInput.summary?.includes(OBJECTS_FIXED_TEXT)) {
+    const linkedSections = renderInput.sections?.length ?? 0;
+    externalViolations.push({
+      field: 'summary',
+      messages: [`/summary: include "${OBJECTS_FIXED_TEXT}" exactly, claim no change of objects, and send the other requested edits in this same call.`],
+      repairFields: ['summary'],
+      paths: ['summary'],
+      faults: [{ path: 'summary', code: REJECTION_CODES.validation, stated: true, example: { path: 'summary', value: `${OBJECTS_FIXED_TEXT} The preview keeps all ${resolvedNodeIds.length} objects, linked in ${linkedSections} section${linkedSections === 1 ? '' : 's'}.` } }],
+    });
+  }
   const coverageFrom = externalViolations.length;
   const ctNodesMissingBoth = [...ctChainIds].filter(id => !linkedIds.has(id) && !notedIds.has(id));
   if (ctNodesMissingBoth.length > 0) {
@@ -883,8 +931,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   externalViolations.push(
     ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && !notedIds.has(id)), 'both'),
     ...missingNoteCoverage(unnamedIds, linkedIds, notedIds),
-    // No graph edit is served in a column trace follow-up: an unlinked node is a fixed object.
-    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), 'section', true, isAmendment && !graphEdits),
+    ...nodeCoverageFault(unnamedIds.filter(id => !linkedIds.has(id) && notedIds.has(id)), 'section'),
   );
   // A section the last rejection did not hold (it failed a check) and this call does not send is
   // the cause of the coverage gap: the first coverage line states it.
@@ -945,7 +992,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
           : {};
         const { highlightLabelIndexes } = narrowLeaves;
         // A text its repair authorizes by index stays held; any other failed text is resent.
-        const failedEntries = nodeIdFaultEntries(narrowLeaves.sectionTextLeaves ? paths.filter(path => !path.endsWith('.text')) : paths, { sections: sectionsAtCall, notes: notesAtCall });
+        const failedEntries = nodeIdFaultEntries(narrowLeaves.sectionTextLeaves ? paths.filter(path => !path.endsWith('.text')) : paths, { sections: sectionsAtCall, notes: notesAtCall, remove_sections: isRecord(input) && Array.isArray(input.remove_sections) ? input.remove_sections : undefined });
         const draft = heldDraft(failedEntries);
         const sectionTextLeaves = heldLeaves(narrowLeaves.sectionTextLeaves, sectionsAtCall, draft);
         sess.presentResultRepairDraft.hold(draft, {

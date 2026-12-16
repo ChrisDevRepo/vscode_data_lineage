@@ -7,6 +7,7 @@
 export class RepairDraftStore<TFull, TAuthorization = undefined> {
   private draft: TFull | null = null;
   private authorization: TAuthorization | null = null;
+  private owedFlag = false;
 
   /** Stores a full draft after a narrow, repairable validation failure. */
   public hold(draft: TFull, authorization?: TAuthorization): void {
@@ -24,10 +25,24 @@ export class RepairDraftStore<TFull, TAuthorization = undefined> {
     return this.authorization;
   }
 
-  /** Clears the held draft on success or turn reset. */
+  /**
+   * Whether the domain owes something on the accepted call. The obligation outlives the held draft:
+   * a call that holds none (or replaces it) keeps it until {@link clear}.
+   */
+  public get owed(): boolean {
+    return this.owedFlag;
+  }
+
+  /** Records the obligation of {@link owed}. */
+  public markOwed(): void {
+    this.owedFlag = true;
+  }
+
+  /** Clears the held draft and the obligation on success or turn reset. */
   public clear(): void {
     this.draft = null;
     this.authorization = null;
+    this.owedFlag = false;
   }
 
   /**
