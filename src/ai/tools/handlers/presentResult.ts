@@ -862,14 +862,15 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     });
   }
   if (unrenderedSlotIds.length > 0) {
+    const repairFields: PresentResultViolation['repairFields'] = unrenderedSlotIds.some(id => !notedIds.has(id)) ? ['sections', 'notes'] : ['sections'];
     externalViolations.push({
       field: 'sections',
       messages: [
         `Detail slot(s) reached no section: ${quoteIds(unrenderedSlotIds)}.`,
         'Add each id to a section\'s node_ids, write that object\'s captured findings into the same section\'s text and give it one grounded /notes entry.',
       ],
-      repairFields: ['sections'],
-      paths: ['sections'],
+      repairFields,
+      paths: repairFields,
       entryIds: unrenderedSlotIds,
       faults: [{ path: 'sections', code: REJECTION_CODES.sectionNodeUncovered, stated: true, values: unrenderedSlotIds }],
     });
