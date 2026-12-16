@@ -188,7 +188,7 @@ function buildActivePhasePrompt(definitions: OutputDefinitions): string {
     // definitions.evidence_grounding (shared): which claims the evidence supports.
     definitions.evidence_grounding,
     '',
-    '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
+    '`<recent_rejections>` includes notices. Avoid repeating earlier faults.',
     '',
     'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; `questions` takes only an unvisited neighbor with `in_approved_scope: true` and no `out_of_direction`. A neighbor with `in_approved_scope: false` lies outside the filter context and is not traced; if it may be important for the user\'s question, say so in the section fields.',
   ].join('\n');
