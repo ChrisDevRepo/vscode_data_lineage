@@ -785,8 +785,6 @@ export const NOTICES = {
     },
   },
   prune_noop_removed: { text: 'already pruned on an earlier hop.' },
-  /** A prune vote another sender's kept route outvotes. */
-  prune_kept: { text: "prune_neighbors could not remove it — another sender's route still keeps it in the answer." },
 } as const satisfies Record<string, RowTexts>;
 export type NoticeCode = keyof typeof NOTICES;
 

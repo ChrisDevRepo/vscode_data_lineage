@@ -34,7 +34,7 @@ import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget, uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { parseNavigationSnapshot, InvalidEngineCheckpointError, NavigationCheckpointSchema } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, makeRejection, routeText, setAtPath, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
+import { combineToolRejections, makeRejection, setAtPath, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
 
 /**
  * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
@@ -2887,7 +2887,6 @@ export class NavigationEngine {
         if (pruneVoters.length > 0) {
           for (const id of pruneVoters) ballots.delete(id);
           this.log?.debug(`[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
-          this.memory.recordRejection(nodeId, routeText({ kind: 'prune_kept' }), this.hopCount);
         }
         continue;
       }
