@@ -392,22 +392,15 @@ export function buildShowGraphPreviewPrompt(origin: string, question: string): s
 }
 
 /** Asks SM entry to propose an exploration seeded by the preceding discovery exchange. */
-export function buildRunTracePrompt(question: string, answer: string): string {
+export function buildRunTracePrompt(question: string, answer?: string): string {
   return [
     'The user clicked "Start deeper hop-by-hop analysis".',
-    'Call `lineage_start_exploration` once this turn — the tool call is the only valid action; no prose, no other tools.',
-    '',
-    '## Inputs to lineage_start_exploration',
-    '',
-    '- Every field, including **origin** and **mission_brief**: derive from <original_question> and <discovery_answer>, as each field\'s description says.',
-    '',
-    '## Discovery context',
     '',
     `<original_question>${escapePromptText(question)}</original_question>`,
     '',
-    '<discovery_answer>',
-    escapePromptText(answer),
-    '</discovery_answer>',
+    answer === undefined
+      ? 'Use the preceding discovery answer as context.'
+      : `<discovery_answer>\n${escapePromptText(answer)}\n</discovery_answer>`,
   ].join('\n');
 }
 

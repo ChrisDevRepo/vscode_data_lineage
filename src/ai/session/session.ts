@@ -558,6 +558,12 @@ export class AiSession {
       : transcript;
   }
 
+  /** Whether the last retained exchange carries this discovery question and answer. */
+  public hasLatestDiscoveryExchange(question: string, answer: string): boolean {
+    const exchange = this.discoveryTranscript.at(-1);
+    return exchange?.[0].content === question && exchange[1].content === answer;
+  }
+
   /** Retained user/assistant exchanges as display text, oldest first; no evidence projection. */
   public getDiscoveryTranscript(): Array<{ role: 'user' | 'assistant'; text: string }> {
     return this.discoveryTranscript.flatMap((turn) => turn.map(({ role, content }) => ({ role, text: content })));

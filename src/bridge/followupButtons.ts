@@ -45,6 +45,7 @@ export function discoveryFollowupRequest(session: AiSession, offerId: string) {
   const { lastDiscoveryOrigin, lastDiscoveryQuestion, lastDiscoveryAnswer } = session;
   const prompt = executionTrigger === 'show_graph_preview'
     ? buildShowGraphPreviewPrompt(lastDiscoveryOrigin, lastDiscoveryQuestion)
-    : buildRunTracePrompt(lastDiscoveryQuestion, lastDiscoveryAnswer);
+    : buildRunTracePrompt(lastDiscoveryQuestion,
+      session.hasLatestDiscoveryExchange(lastDiscoveryQuestion, lastDiscoveryAnswer) ? undefined : lastDiscoveryAnswer);
   return { request: { prompt, executionTrigger }, text: button.prompt };
 }
