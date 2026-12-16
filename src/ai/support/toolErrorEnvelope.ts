@@ -449,6 +449,12 @@ export const ISSUES = {
     texts: {
       target: (_p, f) => `Scalar caller destination ${f.target} requires exactly one authored returns_to entry.`,
       returns_to: 'returns_to must identify one supplied qualified scalar caller output, match out_col, and exclude writes_to.',
+      no_caller_targets: {
+        reason: 'Without caller_output_targets, set this field to null.',
+        hint: '',
+        step: 'Keep the valid fields of the flagged entry as first sent.',
+        types: ['null'],
+      },
     },
   },
   bad_caller_context: {
@@ -910,7 +916,7 @@ type FaultTemplate = (pointer: string, facts: TextFacts) => string | undefined;
 /** The text of a reason or a hint: fixed, or a template over the fault's own facts. */
 type Text = string | FaultTemplate;
 /** One variant's texts: its reason alone, or its reason, hint and feedback 3's step. */
-type Variant = Text | { readonly reason?: Text; readonly hint?: Text; readonly step?: Text; readonly prose?: true };
+type Variant = Text | { readonly reason?: Text; readonly hint?: Text; readonly step?: Text; readonly prose?: true; readonly types?: readonly string[] };
 /** A row's texts per named fault `variant`. */
 type FaultTexts = Readonly<Record<string, Variant>>;
 
@@ -2145,11 +2151,14 @@ export function renderRejectionLines(rejection: ToolRejection, call: RejectedCal
   // keywords the tool definition carries.
   const describe = [...checked, ...move, ...added('fact', [...head, ...tail])].length === 0
     && !fields.some(({ node, faults, inherited }) => isChoice(faults) && descriptionOf(node, inherited));
+  // A variant can replace its type guidance with a concrete step at level 3.
+  const factFields = level === 2 ? fields : fields.filter(({ faults }) => !faults.every(fault =>
+    fault.types !== undefined && variantPart(fault.code as IssueCode, fault.variant, 'step') !== undefined));
   const levelTwo = [
     ...faults,
     ...checked,
     ...hint,
-    ...added('fact', [...head, ...meaningLines(fields, describe), ...tail]),
+    ...added('fact', [...head, ...meaningLines(factFields, describe), ...tail]),
     ...after,
     ...move,
   ];
@@ -2627,12 +2636,19 @@ function routeCode(errors: readonly FatalRoute[]): string {
  */
 export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
   const located = errors.flatMap(e => (e.path ? [e.path] : []));
-  const faults = errors.flatMap(e => (e.path ? [{
-    path: e.path, code: routeRow(e.kind), ...(e.listed !== undefined ? { listed: e.listed } : {}),
-    ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}),
-    ...(e.variant ? { variant: e.variant } : {}), ...(e.relatedPaths ? { relatedPaths: e.relatedPaths } : {}),
-    stated: true as const,
-  }] : []));
+  const faults = errors.flatMap(e => {
+    if (!e.path) return [];
+    const code = routeRow(e.kind);
+    const variant = e.variant ? rowOf(code).texts?.[e.variant] : undefined;
+    const types = typeof variant === 'object' ? variant.types : undefined;
+    return [{
+      path: e.path, code, ...(e.listed !== undefined ? { listed: e.listed } : {}),
+      ...(e.accepts ? { accepts: e.accepts } : {}), ...(e.example ? { example: e.example } : {}),
+      ...(types ? { types: [...types] } : {}),
+      ...(e.variant ? { variant: e.variant } : {}), ...(e.relatedPaths ? { relatedPaths: e.relatedPaths } : {}),
+      stated: true as const,
+    }];
+  });
   const reasons = errors.map(e => ({
     text: e.reason,
     faults: e.path ? [e.path, ...(e.relatedPaths ?? [])].map(path => ({ path: schemaPath(path), code: routeRow(e.kind) })) : [],
@@ -2663,7 +2679,7 @@ function routeDirectives(errors: readonly FatalRoute[]): string {
   // Only this retry knows there are no eligible outputs. History keeps the conditional remedy.
   const own = (e: FatalRoute) => e.emptyColumnFlow && e.variant === 'unbound_procedure_output'
     ? EMPTY_COLUMN_FLOW : variantPart(routeRow(e.kind), e.variant, 'hint');
-  const hints = new Set([...errors.filter(e => !own(e)).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) ?? [])]);
+  const hints = new Set([...errors.filter(e => own(e) === undefined).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) || [])]);
   const hint = [...hints].join(' ');
   return errors.some(e => e.emptyColumnFlow) && !hints.has(EMPTY_COLUMN_FLOW) ? `${hint}\n${EMPTY_COLUMN_FLOW}` : hint;
 }
