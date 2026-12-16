@@ -608,8 +608,8 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
  * The CT `column_flow` list of one hop: the served entry with the hop's facts as parse checks.
  * `out_col` is one of the tracked `outCols`, `writes_to` is null unless the focus is a procedure,
  * an `upstream_columns[].node` is a metadata source ({@link columnSourceNodeSchema}) and a hop
- * with no eligible output takes no entry. A `returns_to` is checked against
- * `caller_output_targets` by the route check (`bad_return_target`).
+ * with no eligible output takes no entry. `returns_to` is null without caller targets; an
+ * authored target is checked against `caller_output_targets` by `bad_return_target`.
  */
 export function hopColumnFlowSchema(
   hop: SubmitFindingsHopColumns | undefined, definitions = BUNDLED_OUTPUT_DEFINITIONS,
@@ -630,6 +630,7 @@ export function hopColumnFlowSchema(
       ctx.addIssue({ code: 'invalid_value', values: [...hop.outCols], input: value.out_col, path: ['out_col'] });
     }
     if (!hop.writesTo && value.writes_to !== null) ctx.addIssue({ code: 'invalid_type', expected: 'null', input: value.writes_to, path: ['writes_to'] });
+    if (!hop.returnTargets?.length && value.returns_to !== null) ctx.addIssue({ code: 'invalid_type', expected: 'null', input: value.returns_to, path: ['returns_to'] });
   }));
   return hop.outCols?.length === 0 ? flow.max(0) : flow;
 }

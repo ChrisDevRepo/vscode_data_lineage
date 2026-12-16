@@ -320,7 +320,7 @@ export class ColumnTracer {
     for (let entryIndex = 0; entryIndex < columnFlow.length; entryIndex++) {
       const entry = columnFlow[entryIndex];
       const outNorm = this.columnKey(entry.out_col);
-      if (returnTargets.length || entry.returns_to) {
+      if (returnTargets.length) {
         const target = entry.returns_to;
         const declared = target && callerTargets.some(expected => expected.node === target.node && this.columnKey(expected.col) === this.columnKey(target.col));
         const bound = target ? resolveScalarReturnTarget(focusId, target, nodeMap, store, model.identifierCaseSensitive)
