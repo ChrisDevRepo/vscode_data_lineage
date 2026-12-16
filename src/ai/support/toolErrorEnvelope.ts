@@ -1682,9 +1682,9 @@ function servedType(node: z.ZodType | undefined): string | undefined {
 
 /**
  * A value the served schema alone gives for a node (never a sent value): the one member of an enum
- * that has one, a const, a number within its bound, a boolean, the required members of an object,
- * one entry of a list and a placeholder for free text; an enum with a choice has none (choosing a
- * member is the AI's decision). A nullable takes its non-null branch.
+ * that has one, a const, a number within its bound, the required members of an object,
+ * one entry of a list and a placeholder for free text. Booleans and enums with multiple members
+ * require a choice. A nullable takes its non-null branch.
  */
 function exampleOf(node: z.ZodType): unknown {
   const branches = [...inputBranches(node)].filter(branch => inputType(branch) !== 'null');
@@ -1705,7 +1705,7 @@ function exampleOf(node: z.ZodType): unknown {
   const type = servedType(target);
   if (type === 'array') return [];
   if (target instanceof z.ZodNumber) return Math.min(Math.max(1, target.minValue ?? 1), target.maxValue ?? Infinity);
-  if (type === 'boolean') return false;
+  if (type === 'boolean') return undefined;
   const limit = target instanceof z.ZodString ? target.maxLength : null;
   return `<text${limit === null ? '' : `, at most ${limit} characters`}>`;
 }
@@ -1780,7 +1780,7 @@ function faultExample(fault: LevelFault, served: z.ZodType | undefined, checks: 
       || fault.values?.includes(String(fault.example!.value)) || checks.some(check => check.path === fault.example!.path && check.accepts?.includes(String(fault.example!.value)));
     return exampleLine(at, fault.example.value, !SCHEMA_ISSUE_CODES.has(fault.code) || listed);
   }
-  if (code === 'unknown_key' || code === 'never' || fault.relatedPaths) return undefined;
+  if (code === 'unknown_key' || code === 'never' || code === 'prune_inapplicable' || fault.relatedPaths) return undefined;
   // An evidence id: the opening line of a captured block shows the shape.
   if (code === REJECTION_CODES.evidenceIdUnknown) {
     const id = values?.[0];
