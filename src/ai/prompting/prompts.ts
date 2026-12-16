@@ -315,7 +315,7 @@ function buildFollowUpPrompt(analysisMode: 'bb' | 'ct', definitions: OutputDefin
     '- Change graph color/role labels such as `source`, `transform`, or `target`: update `highlight_groups[]` and call `lineage_present_result`.',
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
-    ...(analysisMode === 'ct' ? [`- A request to add or remove an object is not applied: state "${OBJECTS_FIXED_TEXT}" in \`summary\`, keep every node linked and apply the other requested edits in the same call.`] : [`- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`]),
+    ...(analysisMode === 'ct' ? [`- A request to add or remove an object is not applied: include "${OBJECTS_FIXED_TEXT}" exactly as its own sentence in \`summary\`, keep every node linked and apply the other requested edits in the same call.`] : [`- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`]),
     '- An object that needs new analysis, or a different origin, direction or scope, is a new trace: call `lineage_start_exploration` with `origin` and `mission_brief`; it runs only after the user approves.',
     '',
     'Answer beyond the report in chat. For sources, consumers and neighbours, use `lineage_get_scope_bundle` directly with the object id a tool returned. Only `lineage_present_result` edits change the rendered graph.',
