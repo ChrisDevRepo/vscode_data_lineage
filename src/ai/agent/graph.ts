@@ -41,6 +41,7 @@ import { buildChatAnswer } from '../support/chatAnswer';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
 import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
+import { mentionedObjects } from '../interaction/rules/startExplorationRules';
 import { CT_START_CLARIFICATION, type ToolRejection } from '../support/toolErrorEnvelope';
 import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../support/inputNormalization';
@@ -247,6 +248,14 @@ export function createNavigationEngine(session: AiSession, logger?: Logger, acti
     activeFilter,
     outputDefinitions: () => session.outputDefinitions,
   }, session.columnStore);
+}
+
+/** Reuse the origin of a two-node or larger scope walk if the question uniquely names it. */
+function resolveRunTraceOrigin(session: ReturnType<AgentGraphDeps['getSession']>): string | null {
+  const { discoveryScopeArtifact: scope, lastDiscoveryOrigin: origin, lastDiscoveryQuestion: question, model } = session;
+  if (!scope || scope.nodeIds.length < 2 || !origin || scope.origin !== origin || !question || !model) return null;
+  const mentions = mentionedObjects(question, model, 'discovery');
+  return mentions.size === 1 && mentions.has(origin) ? origin : null;
 }
 
 /** Deduplicate qualified trace origins by catalog identity, including distinct unknown names. */
@@ -606,7 +615,8 @@ export function buildAgentGraph(
     if (executionTrigger === 'run_trace' || executionTrigger === 'show_graph_preview') {
       if (held) sess.cancelPendingExploration();
       const entry = executionTrigger === 'show_graph_preview' ? 'visual_render' : 'discovery';
-      return { ctx, messages, entry, targetColumns: null, resolvedOrigin: null, phase: 'detect_entry' };
+      const resolvedOrigin = executionTrigger === 'run_trace' ? resolveRunTraceOrigin(sess) : null;
+      return { ctx, messages, entry, targetColumns: null, resolvedOrigin, phase: 'detect_entry' };
     }
     const slash = detectSlashRoute(state.prompt);
     if (slash) {
