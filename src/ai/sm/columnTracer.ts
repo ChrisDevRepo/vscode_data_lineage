@@ -497,11 +497,12 @@ export class ColumnTracer {
 
       if (invalidProcedureOutput) continue;
 
-      // A delete-only write supplies no value: its target gets no writer edge.
+      // A delete-only or destination-generated write supplies no value: no writer edge.
       const deleteOnlyTarget = verbs.has('delete') && !verbs.has('write');
       const writerEdge = resolvedTarget?.writerEdge ?? null;
       const writerTargetObj = writerEdge ? nodeMap.get(writerEdge.toNode) : null;
       if (writerEdge && writerTargetObj && !SCRIPT_TYPES.has(writerTargetObj.type) && !deleteOnlyTarget
+        && !entry.writes_to?.generated
         && (directStaged ? anchors.has(endpointKey(focusId, entry.out_col))
           : !entry.source_outside_scope && (entry.upstream_columns.length === 0 || indirectSeen))) {
         const edge: ColumnEdge = {
