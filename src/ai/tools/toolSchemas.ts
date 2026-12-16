@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { toolRepairMetadata } from './toolRepairMetadata';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
-import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema, isIndirectOnly } from '../../engine/shared/bridgeContract';
+import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { foreignQualifiedColumns, matchDeclaredColumns } from '../support/graphUtils';
@@ -388,10 +388,6 @@ const ColumnFlowWritesToObject = z.object({
   col: z.string().describe('Column name.'),
 }).strict();
 
-const ColumnFlowWritesToTarget = ColumnFlowWritesToObject.extend({
-  generated: z.boolean().describe('true when the destination generates this column\'s value (the write omits it or assigns DEFAULT); false otherwise.'),
-}).strict();
-
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
 const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure write, the column named in that entry\'s writes_to.';
 
@@ -400,7 +396,7 @@ const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the written value comes from
 const ColumnFlowEntrySchema = z.object({
   out_col: z.string().describe(OUT_COL_DESCRIPTION),
   upstream_columns: z.array(ColumnRefSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.upstream_column_kinds),
-  writes_to: ColumnFlowWritesToTarget.nullable().describe('The in-scope table and column the procedure\'s SQL writes this output to; null when it writes none, and on any other object.'),
+  writes_to: ColumnFlowWritesToObject.nullable().describe('The in-scope table and column the procedure\'s SQL writes this output to; null when it writes none, and on any other object.'),
   returns_to: ColumnFlowWritesToObject.nullable().describe('The caller output from caller_output_targets this scalar-return task supplies; null on any other hop.'),
   source_outside_scope: z.boolean().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
 }).strict();
@@ -410,7 +406,7 @@ const ColumnFlowEntrySchema = z.object({
  * served entry sends as null, false or [] may be absent.
  */
 const EngineColumnFlowSchema = z.array(ColumnFlowEntrySchema.partial({ writes_to: true, returns_to: true, source_outside_scope: true })
-  .extend({ writes_to: ColumnFlowWritesToTarget.partial({ generated: true }).nullable().optional(), upstream_columns: z.array(ColumnRefSchema.partial({ transforms: true, note: true })) }).strict());
+  .extend({ upstream_columns: z.array(ColumnRefSchema.partial({ transforms: true, note: true })) }).strict());
 
 /**
  * `verdict` values for `submit_findings`: one set for BB and CT.
@@ -625,14 +621,8 @@ export function hopColumnFlowSchema(
     node: sources ? columnSourceNodeSchema(sources, offered).describe(node.description ?? '') : node,
     transforms: transforms.describe(definitions.column_transform_classes),
   });
-  const shaped = ColumnFlowEntrySchema.extend({
+  const entry = ColumnFlowEntrySchema.extend({
     upstream_columns: z.array(ref).describe(definitions.upstream_column_kinds),
-  });
-  // A destination-generated value has no source value to carry: only indirect facts ride on it.
-  const entry = shaped.superRefine((value, ctx) => {
-    if (value.writes_to?.generated && value.upstream_columns.some(source => !isIndirectOnly(source.transforms))) {
-      ctx.addIssue(rowIssue('invalid', 'generated_source', ['writes_to', 'generated']));
-    }
   });
   if (!hop) return z.array(entry);
   const flow = z.array(entry.superRefine((value, ctx) => {

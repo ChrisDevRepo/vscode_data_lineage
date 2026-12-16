@@ -229,11 +229,6 @@ export const ISSUES = {
       entry_other_columns: { reason: 'Only column_trace takes a /targetColumns list.', step: 'Send /targetColumns as null, or set /entry to column_trace.' },
       trace_command_value: (_p, facts) => `Use ${facts.required} from the /trace command.`,
       angle_once: 'Each capture angle occurs once.',
-      generated_source: {
-        reason: 'generated is true, but a source in upstream_columns is not tagged only filter or combine.',
-        hint: 'Send false when the write assigns the value; else keep only filter and combine sources.',
-        step: 'Tag each source filter or combine, or drop it; an empty transforms list does not qualify.',
-      },
       node_id_control: {
         reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`,
         hint: 'An id holds no control characters: send it exactly as served.',

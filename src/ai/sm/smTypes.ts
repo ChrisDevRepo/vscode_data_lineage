@@ -43,11 +43,9 @@ export interface ColumnFlowEntry {
    * `focus_node.out_col → writes_to.node.writes_to.col`, including terminal writes with no
    * upstream contributors. Contributor attribution lands on the named destination.
    * Null or omission records no table write and attributes to the focus, without inferring a
-   * destination from topology or matching column names. `generated: true` says the destination
-   * generates the value (the write omits the column or assigns DEFAULT): no writer edge is
-   * staged for it; its indirect sources are kept. Omission means false.
+   * destination from topology or matching column names.
    */
-  writes_to?: { node: string; col: string; generated?: boolean } | null;
+  writes_to?: { node: string; col: string } | null;
   /**
    * The written value comes from a source outside the approved scope that `upstream_columns`
    * cannot name. No writer edge is staged for it: only a value the procedure creates starts at
