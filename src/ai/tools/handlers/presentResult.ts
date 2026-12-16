@@ -851,7 +851,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     id => schemaKey(id, model.identifierCaseSensitive),
   ));
   const externalViolations: PresentResultViolation[] = [...graphEditViolations, ...scan.malformed];
-  // A column trace follow-up serves no graph edit (spec 07:14): a committed link the render lost
+  // A column trace follow-up serves no graph edit: a committed link the render lost
   // is an unlinked fixed object. The call is rejected, not refused; its retry owes the summary
   // sentence. Known trade-off: any dropped committed link owes it, requested or not; the sentence
   // states a true fact of the preview either way.
@@ -863,7 +863,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     // pointed at its first entry. The pointers are feedback 2's fact.
     const sent = isRecord(input) && Array.isArray(input.sections) ? input.sections.length : 0;
     const sections = Array.from({ length: Math.max(sent, 1) }, (_, at) => `sections.${at}.node_ids`);
-    // What lost a committed link failed its check and is not held (spec 08:29), so a retry that
+    // What lost a committed link failed its check and is not held, so a retry that
     // leaves it out keeps the committed body and link: the sent section of the same label, or the
     // removal of the committing section with the new sections that replace it.
     const lost = new Set(unlinked);
