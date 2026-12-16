@@ -61,12 +61,14 @@ export interface GeneralPromptContext {
  * model not told a diagram already exists will draw one, a second lineage graph no engine produced.
  * It stays tool-agnostic because `lineage_present_result` is unavailable in discovery. The base
  * carries no phase label. Its bytes match across stages with the same grounding context,
- * including optional screen state.
+ * including optional screen state, and the same `userRequest`.
  *
  * @param ctx - Grounding context (one object so call sites can pass their `StagePromptContext`
  *   through).
+ * @param userRequest - Whether the request answers a user message, so the data-request decline
+ *   applies; false for the forced-tool active and synthesis requests, which have none.
  */
-export function buildGeneralSystemPrompt(ctx: GeneralPromptContext): string {
+export function buildGeneralSystemPrompt(ctx: GeneralPromptContext, userRequest: boolean): string {
   const { dbPlatform, filterSchemas, totalSchemaCount, visibleNodes, totalNodes, filterHides, screen } = ctx;
   const definitions = ctx.definitions ?? BUNDLED_OUTPUT_DEFINITIONS;
   const isFiltered = filterSchemas.length < totalSchemaCount;
@@ -78,7 +80,7 @@ export function buildGeneralSystemPrompt(ctx: GeneralPromptContext): string {
     '# Data Lineage Assistant',
     '',
     definitions.general_system_role,
-    `Use only object ids, columns and relationships that tools returned. ${definitions.general_lineage_format} You read the lineage graph only and execute nothing: ${definitions.general_data_request_decline}`,
+    `Use only object ids, columns and relationships that tools returned. ${definitions.general_lineage_format}${userRequest ? ` You read the lineage graph only and execute nothing: ${definitions.general_data_request_decline}` : ''}`,
     'When calling tools, match the served schema types precisely.',
     '',
     '## Context',

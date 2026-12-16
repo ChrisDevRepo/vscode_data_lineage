@@ -91,7 +91,7 @@ export function buildHostStageSystemPrompt(
   ctx: StagePromptContext,
   analysisMode: 'bb' | 'ct' = 'bb',
 ): string {
-  const base = buildGeneralSystemPrompt(ctx);
+  const base = buildGeneralSystemPrompt(ctx, phase === 'discover' || phase === 'completed');
   const phaseSpecific = buildPhasePrompt(phase, analysisMode, ctx.filterHides !== undefined, ctx.capturedSql !== false, ctx.definitions);
   return [base, phaseSpecific].filter(Boolean).join('\n\n');
 }
@@ -133,7 +133,7 @@ export function buildSmEntrySystemPrompt(
   resolvedOrigin?: string | null,
   entry?: EntryTask | null,
 ): string {
-  const base = buildGeneralSystemPrompt(ctx);
+  const base = buildGeneralSystemPrompt(ctx, true);
   const ctLine = targetColumns?.length
     ? `Column trace: analysisMode "ct", targetColumns [${targetColumns.map((c) => `"${escapePromptText(c)}"`).join(', ')}].`
     : '';
@@ -154,7 +154,7 @@ export function buildSmEntrySystemPrompt(
 
 /** Builds the system prompt for a same-turn revision of an already resolved proposal. */
 export function buildGateRefineSystemPrompt(ctx: StagePromptContext): string {
-  const base = buildGeneralSystemPrompt(ctx);
+  const base = buildGeneralSystemPrompt(ctx, true);
   const directive = [
     '## Refine the pending exploration',
     'Revise the interrupted proposal and call `lineage_start_exploration`.',
