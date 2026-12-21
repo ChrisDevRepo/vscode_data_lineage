@@ -169,6 +169,11 @@ export interface ProviderChat {
     toolChoice: string | undefined,
     mode: ProviderRequestMode,
   ): ProviderRequest;
+  /**
+   * The provider caches the tools and the system instruction as a prefix, measured for the named
+   * OpenAI and Azure chats; absent for every other route.
+   */
+  readonly stablePrefixCache?: true;
   /** Whether the message carries replayable state outside its standard content blocks. */
   readonly hasProviderState?: (message: AIMessage) => boolean;
   /** Whether provider-specific error wording indicates a rejected strict tool schema. */
@@ -233,6 +238,9 @@ export class ProviderModelPort implements ModelPort {
   /** {@inheritDoc SingleGenerationModelPort.budget} */
   public readonly budget: TurnTokenBudget;
 
+  /** {@inheritDoc SingleGenerationModelPort.stablePrefixCache} */
+  public readonly stablePrefixCache?: true;
+
   public constructor(
     private readonly chat: ProviderChat,
     private readonly options: ProviderModelPortOptions,
@@ -240,6 +248,7 @@ export class ProviderModelPort implements ModelPort {
     this.budget = options.budget;
     this.id = chat.id;
     this.identity = chat.identity;
+    if (chat.stablePrefixCache) this.stablePrefixCache = true;
     const { id, vendor, family, version } = this.identity;
     this.options.logger?.debug(`model id=${id} vendor=${vendor} family=${family} version=${version}`
       + (chat.wire?.reasoningEffort ? ` effort=${chat.wire.reasoningEffort}` : ''));

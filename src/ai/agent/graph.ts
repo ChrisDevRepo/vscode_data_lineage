@@ -61,6 +61,7 @@ import {
   buildActiveInstruction,
   buildDiscoveryInstruction,
   buildSynthesisInstruction,
+  type RecipePlacement,
   type StageSystemInstruction,
 } from './stagePrompts';
 import { buildSmCompletionEnvelope } from '../prompting/smPrompts';
@@ -291,6 +292,10 @@ export function buildAgentGraph(
     return discoveryInstructionCache;
   };
 
+  // A port that declares a tools + system prefix cache gets the recipe in the system; every other
+  // port keeps it at the head of the hop message.
+  const recipePlacement: RecipePlacement = deps.model.stablePrefixCache ? 'system' : 'hop';
+
   let activeInstructionCache: { readonly key: string; readonly instruction: StageSystemInstruction } | null = null;
   const getActiveInstructionCached = (
     state: AgentStateType,
@@ -301,7 +306,7 @@ export function buildAgentGraph(
   ): StageSystemInstruction => {
     const key = `${state.activeHopCount}:${focusId}:${hopMode}`;
     if (activeInstructionCache?.key !== key) {
-      activeInstructionCache = { key, instruction: buildActiveInstruction(sess, ctx, hopMode) };
+      activeInstructionCache = { key, instruction: buildActiveInstruction(sess, ctx, hopMode, recipePlacement) };
     }
     return activeInstructionCache.instruction;
   };
@@ -1027,14 +1032,17 @@ export function buildAgentGraph(
       deps.sink.status('scoping', `${hopHeader}${deltaNote}`);
     }
 
-    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId);
+    const hopInstruction = buildActiveHopInstruction(sess, engine, focusId, recipePlacement);
     const hopMessage = modelUserMessage(hopInstruction.message);
 
     let submitted = false;
     const committedFinding: { value: { summary: string } | null } = { value: null };
     const inputMessages = [...state.messages, hopMessage];
 
-    logClassificationGating(deps, 'active', classification, systemInstruction.classificationGatedKeys);
+    logClassificationGating(deps, 'active', classification, [
+      ...systemInstruction.classificationGatedKeys,
+      ...hopInstruction.classificationGatedKeys,
+    ]);
 
     const activeStage = { kind: 'active', mode: activeModeOf(hopMode === 'ct'), canPruneCurrent: engine.canPruneCurrent } as const;
     const hopStartedAt = Date.now();
@@ -1044,7 +1052,7 @@ export function buildAgentGraph(
       registry: deps.registry,
       facts: explorationFacts(hopMode, hopMode === 'ct' ? engine.currentTargetColumns ?? undefined : undefined, {
         classification,
-        templateKeys: systemInstruction.templateKeys,
+        templateKeys: [...systemInstruction.templateKeys, ...hopInstruction.templateKeys],
         memorySections: [...systemInstruction.memorySections, ...hopInstruction.memorySections],
       }),
       messages: inputMessages,

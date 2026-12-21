@@ -60,6 +60,7 @@ export async function observeTurn<T extends SegmentResult>(
       reportLifecycle: report,
       model: {
         id: model.id, identity: model.identity, budget: model.budget,
+        ...(model.stablePrefixCache ? { stablePrefixCache: true as const } : {}),
         get modelCalls() { return model.modelCalls; },
         generateToolTurn: request => model.generateToolTurn(request, report),
         generateStructured: request => model.generateStructured(request, report),

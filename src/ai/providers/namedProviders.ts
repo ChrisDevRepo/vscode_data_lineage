@@ -102,6 +102,11 @@ interface NamedProvider {
     entry: NamedModelEntry, credential: Credential, session: object, logger?: Logger,
     environment?: HostEnvironment,
   ): Promise<ModelCapabilities | null>;
+  /**
+   * The provider's cache reads the tools and system as a prefix, measured: the chat declares
+   * `stablePrefixCache`. Absent until measured.
+   */
+  readonly stablePrefixCache?: true;
   /** Whether provider-specific error wording indicates a rejected strict tool schema. */
   readonly strictSchemaRefused?: (message: string) => boolean;
   /** Native call options for function tools; `strict` makes their arguments schema-bound. */
@@ -397,6 +402,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     callOptions: { strict: true, parallel_tool_calls: false },
     forcedToolChoice: true,
     responses: true,
+    stablePrefixCache: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
   },
   openai: {
@@ -407,6 +413,7 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     callOptions: { strict: true },
     forcedToolChoice: true,
     responses: true,
+    stablePrefixCache: true,
     structuredOutput: { method: 'jsonSchema', strict: true },
     listModels: logged('openai', listOpenAi),
   },
@@ -465,6 +472,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/api-key` },
     wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
     structuredOutput: provider.structuredOutput,
+    stablePrefixCache: provider.stablePrefixCache,
     request: (messages: readonly BaseMessage[], tools, toolChoice, mode) => ({
       model: mode.streamed || (mode.structured && provider.responses) ? streamed
         : mode.phase === 'synthesis' && tools.length > 0 ? synthesis : plain,

@@ -112,12 +112,29 @@ export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptConte
 }
 
 /**
- * Active system prompt for `hopMode` (the engine's analysis mode; every CT hop, traced column or
- * not, is CT). It is byte-identical across the hops of one stage: the capture recipe, constant per
- * classification and mode, is its last block. Measured OpenAI and Azure cached tokens stopped
- * before the per-hop user message, so a recipe heading that message was never read.
+ * Where the active capture recipe is served: `system` makes it the last block of the active system
+ * prompt (a route whose provider caches tools + system as a prefix, `stablePrefixCache`); `hop`
+ * keeps it at the head of each hop's user message, the placement of every other route. One
+ * renderer either way; only the placement differs.
  */
-export function buildActiveInstruction(sess: AiSession, ctx: StagePromptContext, hopMode: 'bb' | 'ct'): StageSystemInstruction {
+export type RecipePlacement = 'system' | 'hop';
+
+/** The recipe of a hop whose system already carries it. */
+const NO_RECIPE: StagePromptResult = { prompt: '', shippedKeys: [], gatedOut: [] };
+
+/**
+ * Active system prompt for `hopMode` (the engine's analysis mode; every CT hop, traced column or
+ * not, is CT). It is byte-identical across the hops of one stage. With `recipe` `system` the
+ * capture recipe, constant per classification and mode, is its last block: measured OpenAI and
+ * Azure cached tokens stopped before the per-hop user message, so a recipe heading that message was
+ * never read. With `hop` (the default) the system carries no recipe.
+ */
+export function buildActiveInstruction(
+  sess: AiSession,
+  ctx: StagePromptContext,
+  hopMode: 'bb' | 'ct',
+  recipe: RecipePlacement = 'hop',
+): StageSystemInstruction {
   const classification = sess.requireLockedClassification();
   const engine = sess.stateMachine;
   if (!engine) throw new Error('Active instruction requires an exploration engine.');
@@ -126,9 +143,17 @@ export function buildActiveInstruction(sess: AiSession, ctx: StagePromptContext,
     targetColumns: isCtMode ? engine.columnAspect?.target_columns : undefined,
   });
   const stageBlock = resolveStage(sess, 'active', classification, isCtMode, { scope: 'stable' });
-  const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   const stableContext = buildStableContextBlocks(sess, engine);
   const system = assemblePhaseSystem('active', { ...ctx, definitions: sess.outputDefinitions }, [smProtocol, stageBlock.prompt, ...stableContext.blocks], hopMode);
+  if (recipe === 'hop') {
+    return {
+      system,
+      templateKeys: stageBlock.shippedKeys,
+      memorySections: stableContext.memorySections,
+      classificationGatedKeys: classificationGatedKeys(stageBlock),
+    };
+  }
+  const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
   return {
     system: captureRecipe.prompt ? `${system}\n\n${captureRecipe.prompt}` : system,
     templateKeys: [...stageBlock.shippedKeys, ...captureRecipe.shippedKeys],
@@ -160,20 +185,29 @@ function buildStableContextBlocks(sess: AiSession, engine: NavigationEngine | nu
 }
 
 /**
- * Lean per-hop worker user message, the only per-hop-volatile content. Stable mission, rules and
- * the capture recipe stay in the cached system prompt ({@link buildActiveInstruction}). Blinkered
- * scope: the focus and its neighbours, plus continuity memory (short-term summaries and
- * `recent_rejections`).
+ * Lean per-hop worker user message, the only per-hop-volatile content. Stable mission and rules
+ * stay in the cached system prompt ({@link buildActiveInstruction}), the capture recipe too when
+ * {@link RecipePlacement} is `system`. Blinkered scope: the focus and its neighbours, plus
+ * continuity memory (short-term summaries and `recent_rejections`).
  */
 interface ActiveHopInstruction {
   /** Per-focus user message shipped to the active worker. */
   readonly message: string;
+  /** Capture-recipe YAML keys shipped in that message; empty when the system carries the recipe. */
+  readonly templateKeys: readonly string[];
   /** Memory/context blocks this builder assembled non-empty into {@link message}. */
   readonly memorySections: readonly string[];
+  /** Capture keys the locked classification excluded from this hop; empty when none. */
+  readonly classificationGatedKeys: readonly string[];
 }
 
 /** Builds the active-hop user message with its focus-sensitive YAML provenance. */
-export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEngine, focusId: string): ActiveHopInstruction {
+export function buildActiveHopInstruction(
+  sess: AiSession,
+  engine: NavigationEngine,
+  focusId: string,
+  recipe: RecipePlacement = 'hop',
+): ActiveHopInstruction {
   const classification = sess.requireLockedClassification();
   const isCtMode = engine.currentAnalysisMode === 'ct';
   const freshSubmission = (engine.heldFindingFocus ?? null) === null;
@@ -198,6 +232,9 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
     hopColumns?.writesTo,
     sess.outputDefinitions,
   );
+  const captureRecipe = recipe === 'hop'
+    ? resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' })
+    : NO_RECIPE;
   const hop = engine.peekHopContext();
   const focus = buildWorkerHopMessage(hop, focusId);
   const priorRejections = sess.memory.getRecentRejections().filter(rejection => rejection.atHop < engine.currentHop);
@@ -218,13 +255,16 @@ export function buildActiveHopInstruction(sess: AiSession, engine: NavigationEng
   const neighborIds = hop?.neighbors?.map(neighbor => neighbor.id) ?? [];
   const memory = buildMemoryBlock(sess.memory.getShortTermMemory(neighborIds));
   const memorySections: string[] = [];
+  if (captureRecipe.prompt) memorySections.push('capture_recipe');
   if (currentTask) memorySections.push('current_task');
   if (recentRejections.length > 0) memorySections.push('recent_rejections');
   if (focus) memorySections.push('hop_context');
   memorySections.push('short_term_memory');
   return {
-    message: [currentTask, rejectionsBlock, focus, memory].filter(Boolean).join('\n\n'),
+    message: [captureRecipe.prompt, currentTask, rejectionsBlock, focus, memory].filter(Boolean).join('\n\n'),
+    templateKeys: captureRecipe.shippedKeys,
     memorySections,
+    classificationGatedKeys: classificationGatedKeys(captureRecipe),
   };
 }
 

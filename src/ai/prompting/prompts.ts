@@ -494,9 +494,9 @@ type CurrentTaskForPrompt = Pick<InvestigationTask, 'kind' | 'question' | 'trave
   & Pick<Extract<InvestigationTask, { kind: 'column_lineage' }>, 'sourceRefs'>;
 
 /**
- * Renders the `<current_task>` block: per-hop dynamic content, so it heads the per-hop worker
- * message and never the cacheable system prompt. Root tasks carry the
- * `Root Question:` prefix; routed questions render as the hop's sub-question.
+ * Renders the `<current_task>` block: per-hop dynamic content, so it follows the capture recipe on
+ * a route that serves the recipe in the hop message, never the cacheable stable prefix. Root tasks
+ * carry the `Root Question:` prefix; routed questions render as the hop's sub-question.
  *
  * A hop tracking columns gets a `<column_trace>` block; a BB hop gets none, since its submission
  * form has no `column_flow` field. Invariant CT rules live in the stable system prompt and CT

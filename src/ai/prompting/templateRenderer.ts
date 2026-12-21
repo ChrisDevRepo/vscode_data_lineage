@@ -61,9 +61,9 @@ const CT_MODE_GATED: ReadonlySet<keyof AiOutputTemplates> = new Set([
 ]);
 
 /**
- * Capture keys of the capture-recipe block (`scope: 'per_focus'`), the last block of the active
- * system prompt. The recipe is selected by the session's answer angle and mode, so it is constant
- * across the hops of a stage.
+ * Capture keys of the capture-recipe block (`scope: 'per_focus'`): the last block of the active
+ * system prompt on a `stablePrefixCache` route, else the head of the per-hop worker message. The
+ * recipe is selected by the session's answer angle and mode and is reused across hops.
  */
 const PER_FOCUS_KEYS: ReadonlySet<keyof AiOutputTemplates> = new Set([
   'business_capture',
@@ -99,7 +99,7 @@ function activeSectionLabels(sections: AiOutputSections, classification: Classif
   return [...labels].map(label => `**${label}**`).join(', ');
 }
 
-/** Render scope for {@link resolveStagePrompt}: the stage templates vs the capture-recipe block. */
+/** Render scope for {@link resolveStagePrompt}: hop-invariant system block vs per-focus block. */
 export type StageRenderScope =
   | { readonly scope: 'stable' }
   | { readonly scope: 'per_focus' };
@@ -137,9 +137,9 @@ export function resolveStagePrompt(
   slotCount: number | undefined,
   isCtMode: boolean | undefined,
   /**
-   * Which slice of the active stage to render: `stable` (default) excludes the capture keys;
-   * `per_focus` renders only the capture recipes, which the active system prompt ends with. A
-   * no-op for non-active stages.
+   * Which slice of the active stage to render: `stable` (default) excludes per-focus capture keys;
+   * `per_focus` renders only the capture recipes (the caller places them, see `RecipePlacement`).
+   * A no-op for non-active stages.
    */
   render: StageRenderScope = { scope: 'stable' },
   sections: AiOutputSections,

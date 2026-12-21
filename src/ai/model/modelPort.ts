@@ -320,6 +320,12 @@ export interface SingleGenerationModelPort {
    * to the exact model the port wraps, so a superseded turn keeps its own model's window and caps.
    */
   readonly budget: TurnTokenBudget;
+  /**
+   * The provider behind this port caches the tools and the system instruction as a prefix, and the
+   * adapter declares it. The active stage then ends its system with the capture recipe; a port
+   * without the declaration keeps the recipe at the head of each hop's user message.
+   */
+  readonly stablePrefixCache?: true;
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
   generateToolTurn(input: ToolGenerationInput, report?: LifecycleReporter): Promise<ToolGenerationResult>;
 }
