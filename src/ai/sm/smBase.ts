@@ -6,7 +6,7 @@ import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeig
 import type Graph from 'graphology';
 import { z, type ZodType } from 'zod';
 import { bfsFromNode } from 'graphology-traversal';
-import { platformEnforcesKeys, SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
+import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
 import type { ColumnStore } from '../../engine/columnStore';
 import { filterExclusions } from '../../engine/shared/modelFilters';
 import { bothSidesClosed, directionFromDepth, resolveDepthBorder, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
@@ -15,7 +15,7 @@ import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
 import { buildNodeMap, foreignQualifiedColumns, getNodeColumns, getNodeDdl, matchDeclaredColumns } from '../support/graphUtils';
 import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor } from '../prompting/smPrompts';
 import type { OutputDefinitions } from '../prompting/outputDefinitions';
-import { edgeApiType, presentColumnCompact } from '../support/aiPresenter';
+import { edgeApiType, presentColumnCompact, presentKeys } from '../support/aiPresenter';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
 import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
 import { compileExclusionMatcher, normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
@@ -3389,9 +3389,16 @@ export class NavigationEngine {
       const table = !SCRIPT_TYPES.has(n.type);
       const writtenTable = focusWrites.has(nid);
       const factsTable = writtenTable || (!!this.tracer && table && this.visited.has(nid));
+      const columns = getNodeColumns(nid, this.nodeMap, this.store ?? undefined);
       const cols = this.tracer || writtenTable
-        ? getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.map(c => factsTable ? presentColumnCompact(c) : c.name)
+        ? columns?.map(c => factsTable ? presentColumnCompact(c) : c.name)
         : undefined;
+      const keys = table
+        ? presentKeys(columns, n.uniqueKeys, (n.fks ?? []).filter(fk => {
+          const referenced = resolveModelNodeId(`${quoteIdentifier(fk.refSchema)}.${quoteIdentifier(fk.refTable)}`, this.nodeMap, this.model.identifierCaseSensitive);
+          return referenced === focusId || (referenced !== null && ids.includes(referenced));
+        }), this.model.dbPlatform)
+        : {};
       const attributedColumns = this.tracer
         ? this.tracer.determineActiveColumnsForCandidate(nid, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
         : [];
@@ -3400,6 +3407,7 @@ export class NavigationEngine {
         ...relations.primary,
         ...(additionalEdges.length ? { additional_edges: additionalEdges } : {}),
         ...(cols?.length ? { cols } : {}),
+        ...keys,
         ...this.neighborCapabilities(focusId, nid),
         ...(this.visited.has(nid) ? { already_visited: true } : {}),
         ...(this.removedSet.has(nid) ? { already_removed: true } : {}),
@@ -3602,19 +3610,8 @@ export class NavigationEngine {
         ?.filter(col => col.defaultExpression && targets.has(this.identifierKey(col.name)))
         .map(presentColumnCompact)
       : undefined;
-    const tablePrimaryKeys: Record<string, string[]> = {};
-    for (const id of finalNodeIds) {
-      if (this.nodeMap.get(id)?.type !== 'table') continue;
-      const key = getNodeColumns(id, this.nodeMap, this.store ?? undefined)
-        ?.filter(col => col.pkOrdinal)
-        .sort((a, b) => a.pkOrdinal! - b.pkOrdinal!)
-        .map(col => col.name);
-      if (key?.length) tablePrimaryKeys[id] = key;
-    }
     return {
       status: 'complete',
-      ...(Object.keys(tablePrimaryKeys).length ? { tablePrimaryKeys } : {}),
-      ...(platformEnforcesKeys(this.model.dbPlatform) ? { primaryKeysEnforced: true as const } : {}),
       ...(targetColumnDefaults?.length ? { targetColumnDefaults } : {}),
       originNodeId: this.originNodeId!,
       fullNodes: Array.from(finalNodeIds).map(id => {

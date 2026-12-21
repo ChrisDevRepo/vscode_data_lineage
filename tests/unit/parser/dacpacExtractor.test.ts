@@ -279,6 +279,7 @@ async function testConstraints() {
   const document = model.nodes.find(n => n.schema === 'Production' && n.name === 'Document');
   expect(!!document, 'Production.Document node found').toBe(true);
   expect(document!.columns!.some(c => c.unique !== undefined && c.unique !== ''), 'Document has UQ flag on a column').toBe(true);
+  expect(document!.uniqueKeys, 'Document keeps its unique constraint, then its unique index').toEqual([['rowguid'], ['DocumentLevel', 'DocumentNode']]);
 
   const noFkTable = model.nodes.find(n => n.type === 'table' && n.fks !== undefined && n.fks.length === 0);
   expect(!!noFkTable, 'Table with no FKs has empty fks array').toBe(true);
@@ -446,6 +447,36 @@ function makeNameAndTypeDacpac(): Promise<Uint8Array> {
       </Model>
     </DataSchemaModel>`);
 }
+
+it('keeps the key columns of enforced unique constraints and unique indexes, each list once', async () => {
+  const spec = (owner: string, name?: string) => `<Entry><Element Type="SqlIndexedColumnSpecification">${name ? `
+    <Relationship Name="Column"><Entry><References Name="${owner}.[${name}]" /></Entry></Relationship>` : ''}</Element></Entry>`;
+  const unique = (names: (string | undefined)[], extra = '') => `<Element Type="SqlUniqueConstraint">${extra}
+    <Relationship Name="ColumnSpecifications">${names.map(n => spec('[dbo].[T]', n)).join('')}</Relationship>
+    <Relationship Name="DefiningTable"><Entry><References Name="[dbo].[T]" /></Entry></Relationship></Element>`;
+  const index = (name: string, on: string, columns: (string | undefined)[], extra = '', included = '') => `
+    <Element Type="SqlIndex" Name="${on}.[${name}]">${extra}
+      <Relationship Name="ColumnSpecifications">${columns.map(n => spec(on, n)).join('')}</Relationship>${included}
+      <Relationship Name="IndexedObject"><Entry><References Name="${on}" /></Entry></Relationship></Element>`;
+  const isUnique = '<Property Name="IsUnique" Value="True" />';
+  const model = await extractDacpac(PARSE_RULES, await packModelXml(`<?xml version="1.0"?>
+    <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider"><Model>
+      <Element Type="SqlTable" Name="[dbo].[T]"><Relationship Name="Columns">${['A', 'B', 'C', 'D', 'E'].map(c => simpleColumnXml('[dbo].[T]', c, '[int]')).join('')}</Relationship></Element>
+      <Element Type="SqlView" Name="[dbo].[V]"><Relationship Name="Columns">${simpleColumnXml('[dbo].[V]', 'A', '[int]')}</Relationship></Element>
+      ${index('IX_unique_key_order', '[dbo].[T]', ['E', 'A'], isUnique, '<Relationship Name="IncludedColumns"><Entry><References Name="[dbo].[T].[B]" /></Entry></Relationship>')}
+      ${index('IX_same_as_constraint', '[dbo].[T]', ['B', 'A'], isUnique)}
+      ${index('IX_filtered', '[dbo].[T]', ['D'], `${isUnique}<Property Name="FilterPredicate"><Value><![CDATA[D IS NOT NULL]]></Value></Property>`)}
+      ${index('IX_disabled', '[dbo].[T]', ['B', 'C'], `${isUnique}<Property Name="IsDisabled" Value="True" />`)}
+      ${index('IX_not_unique', '[dbo].[T]', ['D'])}
+      ${index('IX_unreadable', '[dbo].[T]', ['D', undefined], isUnique)}
+      ${index('IX_on_view', '[dbo].[V]', ['A'], isUnique)}
+      ${unique(['A', 'B'])}${unique(['A', 'D'])}${unique(['B', undefined])}${unique(['C', 'D'], '<Property Name="IsDisabled" Value="True" />')}
+    </Model></DataSchemaModel>`));
+  expect(model.nodes.find(n => n.name === 'T')?.uniqueKeys).toEqual([['A', 'B'], ['A', 'D'], ['E', 'A']]);
+  expect(model.nodes.find(n => n.name === 'V')?.uniqueKeys).toBeUndefined();
+  const unmarked = model.nodes.find(n => n.name === 'T')?.columns?.filter(c => c.unique === '').map(c => c.name);
+  expect(unmarked, 'an index marks no column; a disabled constraint keeps its mark').toEqual(['E']);
+});
 
 async function testNamesAndTypesRoundTrip() {
   const model = await extractDacpac(PARSE_RULES, await makeNameAndTypeDacpac());

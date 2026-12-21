@@ -19,12 +19,13 @@ Queries run during an import and when table statistics are requested:
 | When | Queries | Notes |
 |------|---------|-------|
 | Import, Phase 1 (schema list) | `schema-preview`, `platform-info` | `schema-preview` fills the schema-selection wizard. |
-| Import, Phase 2 (after schema selection) | `platform-info`, `all-objects`, then `nodes`, `columns`, `constraints`, `dependencies` | |
+| Import, Phase 2 (after schema selection) | `platform-info`, `all-objects`, then `nodes`, `columns`, `constraints`, `dependencies`, then `unique-indexes` | `unique-indexes` runs after the sweep and is skipped on Synapse Dedicated Pool and Fabric Data Warehouse. |
 | Table statistics, on request | `platform-info`, a row-count query, one aggregate `SELECT` on the table | The last two are built into the importer and are not in the YAML. |
 
 - `platform-info` identifies the platform. During import it is limited to 10 seconds (or `dmvQueryTimeout` if lower). If it is missing, fails or returns no row, the import continues and the platform is recorded as `Unknown database platform`.
 - Every table statistics request runs `platform-info` first (from the cached DMV YAML, including a custom file), under `dmvQueryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` selects the sampling clause ([profiling patterns](PROFILING_PATTERNS.md)). If the query is missing or fails, table statistics fail with an error.
 - `all-objects` lists supported user objects visible across schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it is missing or fails, those references stay unresolved and the import continues.
+- `unique-indexes` lists the key columns of each enforced unique key of a table (unique index or unique constraint, not the primary key), so the AI sees every uniqueness a table guarantees. It is optional: if it is not sent, fails (the import continues with a warning) or returns malformed rows, the unique keys come from the `UQ` rows of `constraints`. It is unfiltered like `all-objects` (`phase: 1`) and keeps only the tables the import shows.
 - A custom query inherits the built-in `phase` when omitted. The importer expands `{{SCHEMAS}}` for `phase: 2` queries only. It rejects unknown or duplicate query names and changes to a query's phase.
 - The row-count query reads `sys.partitions` on SQL Server. Fabric Warehouse uses a bounded `COUNT_BIG` over the selected table. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
 
@@ -71,6 +72,11 @@ queries:
     description: "..."
     sql: |
       SELECT ... WHERE s.name IN ({{SCHEMAS}})
+  - name: unique-indexes   # after Phase 2 — unique keys of tables (optional)
+    phase: 1
+    description: "..."
+    sql: |
+      SELECT ... WHERE i.is_unique = 1 ...
   - name: dependencies     # Phase 2 — object-level references
     phase: 2
     description: "..."
@@ -84,7 +90,7 @@ To exclude Audit objects from the wizard and import queries, apply the filters b
 
 | Query | Built-in predicate | Restricted |
 |---|---|---|
-| `schema-preview`, `all-objects` | `s.name NOT IN ('sys','INFORMATION_SCHEMA')` | `s.name NOT IN ('sys','INFORMATION_SCHEMA', N'Audit')` |
+| `schema-preview`, `all-objects`, `unique-indexes` | `s.name NOT IN ('sys','INFORMATION_SCHEMA')` | `s.name NOT IN ('sys','INFORMATION_SCHEMA', N'Audit')` |
 | `nodes`, `columns`, `constraints` (in each of its three CTEs) | `s.name IN ({{SCHEMAS}})` | `s.name IN ({{SCHEMAS}}) AND s.name NOT IN (N'Audit')` |
 | `dependencies` | `(s1.name IN ({{SCHEMAS}}) OR d.referenced_schema_name IN ({{SCHEMAS}}))` | add `AND s1.name NOT IN (N'Audit') AND d.referenced_schema_name NOT IN (N'Audit')` |
 
@@ -99,8 +105,8 @@ column headers. Table statistics also match `engine_edition` case-insensitively.
 
 Missing required columns in `schema-preview`, `nodes`, `columns`, or
 `dependencies` stop the preview or import with an error that names the query and
-missing columns. An absent optional query is allowed. Malformed `all-objects`
-or `constraints` results are skipped with a warning. A missing or unusable
+missing columns. An absent optional query is allowed. Malformed `all-objects`,
+`constraints` or `unique-indexes` results are skipped with a warning. A missing or unusable
 `platform-info` result leaves the database platform unknown.
 
 ### `schema-preview` — schema object counts (Phase 1)
@@ -222,6 +228,21 @@ CK rows are column-level only (`parent_column_id != 0`); table-level CHECK const
 | `ref_column` | string/null | Referenced column (FK only) |
 | `on_delete` | string/null | Referential action (FK only): `NO_ACTION`, `CASCADE`, `SET_NULL`, `SET_DEFAULT` |
 
+### `unique-indexes` — unique keys of tables (after Phase 2, optional)
+
+One row per key column of an enforced unique key other than the primary key: a unique index
+on a table (a unique constraint's own index included), not filtered, not disabled, not
+hypothetical, without included columns. Not sent to Synapse Dedicated Pool or Fabric Data
+Warehouse. It feeds only the unique keys of a table, not the per-column unique indicator.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `schema_name` | string | Table schema |
+| `table_name` | string | Table name |
+| `index_name` | string | Index name; rows of one index share it |
+| `column_name` | string | Key column name |
+| `column_ordinal` | int | Key order (`key_ordinal`) |
+
 ### `dependencies` — object-level references (Phase 2)
 
 | Column | Type | Description |
@@ -253,8 +274,8 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
   adjust it, as described [below](#in-vs-code).
 - **Query names and phases** — only the known catalog query names
   (`schema-preview`, `all-objects`, `platform-info`, `nodes`, `columns`,
-  `constraints`, `dependencies`) are accepted, with no duplicates and matching
-  execution phases.
+  `constraints`, `dependencies`, `unique-indexes`) are accepted, with no
+  duplicates and matching execution phases.
 - **Read-only `sys.*` catalog SQL** — every query is validated before a database
   session opens. Only a single `SELECT` or non-recursive `WITH ... SELECT`
   statement (plus an optional leading `SET TEXTSIZE <n>;` on `nodes`) reading

@@ -40,6 +40,7 @@ describe('bridge node fields', () => {
       hasColumns: true,
       columns: [{ name: 'CustomerId', type: 'int', nullable: 'NO', extra: '' }],
       fks: [{ name: 'FK_Orders_Customers', columns: ['CustomerId'], refSchema: 'dbo', refTable: 'Customers', refColumns: ['Id'], onDelete: 'NO ACTION' }],
+      uniqueKeys: [['CustomerId', 'OrderNo']],
       externalType: 'db',
       externalUrl: 'https://example.invalid/orders.parquet',
       externalDatabase: 'Sales',

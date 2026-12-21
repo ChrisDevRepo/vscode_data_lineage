@@ -1,7 +1,8 @@
 /** Projects lineage models into compact model-facing payloads with consistent field names. */
 import { columnFacts } from '../../engine/shared/columnFacts';
-import type { LineageEdge, LineageNode, ColumnDef, SchemaInfo, NeighborIndex, ForeignKeyInfo } from '../../engine/types';
+import { keyEnforcement, type LineageEdge, type LineageNode, type ColumnDef, type SchemaInfo, type NeighborIndex, type ForeignKeyInfo } from '../../engine/types';
 import type { SerializedFilterState } from '../../engine/projectStore';
+import type { HopKeys, KeySuffix } from '../sm/smTypes';
 
 
 /** Prunes null, undefined, false, empty strings and empty arrays from a record (shallow copy). */
@@ -89,7 +90,10 @@ export function presentColumn(col: ColumnDef): Record<string, unknown> {
   };
 }
 
-/** One-line column summary for "Hop Context"; models read prose lists better than dense JSON. */
+/**
+ * One-line column summary for "Hop Context"; models read prose lists better than dense JSON. Keys
+ * are absent: a mark per column cannot express a composite key ({@link presentKeys}).
+ */
 export function presentColumnCompact(col: ColumnDef): string {
   const parts = [col.name];
   if (col.extra === 'COMPUTED') {
@@ -98,8 +102,6 @@ export function presentColumnCompact(col: ColumnDef): string {
   }
   if (col.type) parts.push(col.type);
   parts.push(NULLABLE_VALUES.has(col.nullable ?? '') ? 'nullable' : 'not null');
-  if (col.pkOrdinal) parts.push('PK');
-  if (col.unique) parts.push('UQ');
   if (col.check) parts.push('CK');
   if (col.extra === 'IDENTITY') parts.push(col.extra);
   if (col.defaultExpression) parts.push(`DEFAULT ${col.defaultExpression}`);
@@ -109,6 +111,32 @@ export function presentColumnCompact(col: ColumnDef): string {
 /** Summarizes a Foreign Key in a compact "pointer" format, `ColumnA, ColumnB → Schema.Table`. */
 export function presentFkCompact(fk: { columns: string[]; refSchema: string; refTable: string }): string {
   return `${fk.columns.join(', ')} → ${fk.refSchema}.${fk.refTable}`;
+}
+
+const KEY_SUFFIX = {
+  enforced: '', not_enforced: '_not_enforced', unknown: '_enforcement_unknown',
+} as const satisfies Record<ReturnType<typeof keyEnforcement>, KeySuffix>;
+
+/**
+ * A table's declared keys as complete column lists: `primary_key` in key order, one `unique` list
+ * per constraint or index, `foreign_keys` compact. An absent key has no field; a key not known to
+ * be enforced says so in its name.
+ *
+ * @param fks - The foreign keys to serve; the caller keeps those whose tables the hop shows.
+ * @param dbPlatform - The model's platform label.
+ */
+export function presentKeys(
+  columns: readonly ColumnDef[] | undefined, uniqueKeys: string[][] | undefined, fks: readonly ForeignKeyInfo[],
+  dbPlatform: string | undefined,
+): HopKeys {
+  const suffix = KEY_SUFFIX[keyEnforcement(dbPlatform)];
+  const primaryKey = columns?.filter(col => col.pkOrdinal)
+    .sort((a, b) => a.pkOrdinal! - b.pkOrdinal!).map(col => col.name);
+  return {
+    ...(primaryKey?.length && { [`primary_key${suffix}`]: primaryKey }),
+    ...(uniqueKeys?.length && { [`unique${suffix}`]: uniqueKeys }),
+    ...(fks.length > 0 && { [`foreign_keys${suffix}`]: fks.map(presentFkCompact) }),
+  };
 }
 
 /** Maps a node's foreign keys to the snake_case model-facing shape; `undefined` without `fks`. */

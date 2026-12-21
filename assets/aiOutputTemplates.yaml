@@ -282,11 +282,12 @@ definitions:
       Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must
       be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated
       column analysis in the section fields.
-  # Any output fed by the incoming columns may be recorded, renamed ones included.
+  # Any output that takes its value from an incoming column may be recorded, renamed ones included.
+  # Keep that limit: the app refuses an output whose value comes only from other columns.
   column_trace_open_outputs:
     scope: ct
     text: >-
-      Trace each incoming column through the SQL to every eligible output it feeds, including
+      Trace each incoming column through the SQL to every output whose value comes from it, including
       downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep
       out-of-scope sources and unrelated analysis in the section fields.
   # Column trace, analysis step: introduces the open questions of an earlier object, one per line below it.

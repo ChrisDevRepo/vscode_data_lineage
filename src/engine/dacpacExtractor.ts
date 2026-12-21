@@ -23,6 +23,7 @@ import {
   buildColumnDef,
   UNRESOLVED_COLUMN_TYPE,
   enrichColumnsWithConstraints,
+  addUniqueKey,
   createEmptySchemaInfo,
   DEFAULT_CONFIG,
 } from './types';
@@ -421,10 +422,12 @@ function extractObjects(elements: XmlElement[], constraintElements: XmlElement[]
 
     let columns: ColumnDef[] | undefined;
     let fks: ForeignKeyInfo[] | undefined;
+    let uniqueKeys: string[][] | undefined;
     if (COLUMN_BEARING_DACPAC_TYPES.has(type)) {
       columns = extractColumnsFromXml(el, computedSources, sourceElementTypes, columnDefaults, identifierCaseSensitive);
       if (columns && (type === 'SqlTable' || type === 'SqlExternalTable')) {
-        fks = enrichColumnsWithConstraints(columns, normalizeName(name, identifierCaseSensitive), constraintMaps, identifierCaseSensitive);
+        fks = enrichColumnsWithConstraints(columns, id, constraintMaps, identifierCaseSensitive);
+        uniqueKeys = constraintMaps.uniqueKeyMap.get(id);
       }
     }
 
@@ -434,6 +437,7 @@ function extractObjects(elements: XmlElement[], constraintElements: XmlElement[]
       bodyScript,
       columns,
       fks,
+      ...(uniqueKeys && { uniqueKeys }),
       ...(type === 'SqlExternalTable' && { externalType: 'et' as const }),
     });
   }
@@ -624,9 +628,9 @@ function getRelRefs(el: XmlElement, relName: string): string[] {
 /** SQL Server foreign-key delete actions, numeric ID to keyword. */
 const FK_DELETE_ACTION: Record<string, string> = { '1': 'CASCADE', '2': 'SET NULL', '3': 'SET DEFAULT' };
 
-/** Normalized key of the table a constraint element is defined on; undefined without one. */
-function tableKeyOf(el: XmlElement, identifierCaseSensitive: boolean): string | undefined {
-  const tableRef = getRelRefs(el, 'DefiningTable')[0];
+/** Normalized key of the table a constraint (`DefiningTable`) or index (`IndexedObject`) is on. */
+function tableKeyOf(el: XmlElement, identifierCaseSensitive: boolean, relName = 'DefiningTable'): string | undefined {
+  const tableRef = getRelRefs(el, relName)[0];
   return tableRef ? normalizeName(tableRef, identifierCaseSensitive) : undefined;
 }
 
@@ -638,9 +642,21 @@ function specColumns(el: XmlElement): string[] {
   });
 }
 
+/** True when the model marks a constraint or index disabled: it enforces nothing. */
+function isDisabled(el: XmlElement): boolean {
+  return asArray(el.Property).some(p => p['@_Name'] === 'IsDisabled' && p['@_Value'] === 'True');
+}
+
+/** True when `columns` holds every key column; a list missing one would claim more than the key. */
+function isCompleteKey(el: XmlElement, columns: string[]): boolean {
+  return columns.length > 0 && columns.length === relatedElements(el, 'ColumnSpecifications').length;
+}
+
 /** Extracts constraint metadata (UQ, CK, FK, PK) for the entire model. */
 function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: boolean): ConstraintMaps {
   const uqColMap      = new Map<string, string>();
+  const uniqueKeyMap  = new Map<string, string[][]>();
+  const indexKeys: [string, string[]][] = [];
   const ckColMap      = new Map<string, string>();
   const fkMap         = new Map<string, ForeignKeyInfo[]>();
   const pkOrdinalMap  = new Map<string, number>();
@@ -653,9 +669,20 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
       if (!tableKey) continue;
       const ann = asArray(el.Annotation).find(a => a['@_Type'] === 'SqlInlineConstraintAnnotation');
       const constraintName = ann ? parseName(ann['@_Name'] ?? '').objectName : 'UQ';
-      for (const colName of specColumns(el)) {
+      const columns = specColumns(el);
+      for (const colName of columns) {
         uqColMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, constraintName);
       }
+      if (!isDisabled(el) && isCompleteKey(el, columns)) addUniqueKey(uniqueKeyMap, tableKey, columns, identifierCaseSensitive);
+
+    } else if (type === 'SqlIndex') {
+      // A filtered index covers part of the table and a disabled one enforces nothing.
+      const props = asArray(el.Property);
+      const plainUnique = props.some(p => p['@_Name'] === 'IsUnique' && p['@_Value'] === 'True')
+        && !props.some(p => p['@_Name'] === 'FilterPredicate') && !isDisabled(el);
+      const tableKey = plainUnique ? tableKeyOf(el, identifierCaseSensitive, 'IndexedObject') : undefined;
+      const columns = specColumns(el);
+      if (tableKey && isCompleteKey(el, columns)) indexKeys.push([tableKey, columns]);
 
     } else if (type === 'SqlCheckConstraint') {
       const tableKey = tableKeyOf(el, identifierCaseSensitive);
@@ -695,7 +722,10 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
     }
   }
 
-  return { uqColMap, ckColMap, fkMap, pkOrdinalMap };
+  // Constraints first, so a unique index with the same columns adds no second list.
+  for (const [tableKey, columns] of indexKeys) addUniqueKey(uniqueKeyMap, tableKey, columns, identifierCaseSensitive);
+
+  return { uqColMap, uniqueKeyMap, ckColMap, fkMap, pkOrdinalMap };
 }
 
 /** Relationship types that indicate object-to-object dependencies in dacpac XML. */

@@ -239,6 +239,49 @@ queries:
       UNION ALL SELECT * FROM ck_cols
       ORDER BY schema_name, table_name, constraint_type, constraint_name, column_ordinal
 
+  - name: unique-indexes
+    phase: 1
+    description: >
+      Optional, run after the Phase 2 sweep: the key columns of every enforced unique key of a
+      table other than its primary key, as complete column lists. Unfiltered like `all-objects`
+      (`phase: 1`): it is kept out of the sweep so that a failure here never stops the import, and
+      the importer uses only the tables it imported. The importer does not send it to Synapse
+      Dedicated Pool or Fabric Data Warehouse, which enforce no keys.
+
+      One row per key column of a unique index on a table (sys.indexes, is_unique = 1,
+      is_primary_key = 0): a unique constraint's own index is included, so a disabled constraint is
+      not listed. Filtered, disabled and hypothetical indexes are left out, and so are included
+      columns. column_ordinal is key_ordinal; rows of one index share index_name.
+      When this query returns, its lists are the table's unique keys; if it is not sent, fails or
+      is malformed, the UQ rows of `constraints` are used. A custom file that omits it keeps this
+      built-in query.
+      Required permission: VIEW DEFINITION. See docs/DMV_QUERIES.md.
+    sql: |
+      SELECT
+        s.name AS schema_name,
+        t.name AS table_name,
+        i.name AS index_name,
+        c.name AS column_name,
+        ic.key_ordinal AS column_ordinal
+      FROM sys.indexes i
+      INNER JOIN sys.objects t   ON i.object_id  = t.object_id
+      INNER JOIN sys.schemas s   ON t.schema_id  = s.schema_id
+      INNER JOIN sys.index_columns ic
+                                 ON ic.object_id = i.object_id
+                                AND ic.index_id  = i.index_id
+      INNER JOIN sys.columns c   ON ic.object_id = c.object_id
+                                AND ic.column_id = c.column_id
+      WHERE t.type = 'U'
+        AND s.name NOT IN ('sys','INFORMATION_SCHEMA')
+        AND i.is_unique = 1
+        AND i.is_primary_key = 0
+        AND i.has_filter = 0
+        AND i.is_disabled = 0
+        AND i.is_hypothetical = 0
+        AND ic.is_included_column = 0
+        AND ic.key_ordinal > 0
+      ORDER BY schema_name, table_name, index_name, column_ordinal
+
   - name: dependencies
     phase: 2
     description: >

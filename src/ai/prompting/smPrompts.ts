@@ -77,9 +77,6 @@ export function buildSmProtocol({ targetColumns }: { targetColumns?: string[] })
 }
 
 
-/** Engine fact served with `result.table_primary_keys`: what a listed key proves about a join. */
-const PRIMARY_KEY_FACT = 'A join that equates every column of a key listed in `result.table_primary_keys` matches at most one row of that table per row on the other side: omit a captured remark that it multiplies rows.';
-
 /**
  * Synthesis reminder, the last key of the completion tool_result JSON: the user question at the
  * highest-attention slot, plus the rule that belongs beside the evidence. The field skeleton lives
@@ -416,7 +413,6 @@ interface SmCompletionEnvelope {
   readonly result: {
     readonly originNodeId: string;
     readonly target_column_defaults?: readonly string[];
-    readonly table_primary_keys?: SmResult['tablePrimaryKeys'];
     readonly scope: { readonly nodes: number; readonly edges: number; readonly node_ids: readonly string[] };
     readonly suggested_sections: SmResult['suggested_sections'];
     readonly node_states: ReadonlyArray<Omit<SmResult['node_states'][number], 'source' | 'viaNodeId' | 'atHop'>>;
@@ -452,7 +448,6 @@ export function buildSmCompletionEnvelope(
     : result.edges.length > 0
       ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights)
       : '';
-  const keyBlock = result.tablePrimaryKeys && result.primaryKeysEnforced ? '\n' + PRIMARY_KEY_FACT : '';
   const passthroughFacts = buildPassthroughFlowFacts(result, identifierCaseSensitive, definitions);
   const passthroughBlock = passthroughFacts ? '\n' + passthroughFacts : '';
   const formulaFacts = buildCapturedFormulaFacts(result, identifierCaseSensitive);
@@ -468,7 +463,6 @@ export function buildSmCompletionEnvelope(
   const envelope: SmCompletionEnvelope = {
     result: {
       originNodeId: result.originNodeId,
-      ...(result.tablePrimaryKeys && { table_primary_keys: result.tablePrimaryKeys }),
       ...(result.targetColumnDefaults && { target_column_defaults: result.targetColumnDefaults }),
       scope: { nodes: presentedNodeIds.length, edges: result.edges.length, node_ids: presentedNodeIds },
       suggested_sections: result.suggested_sections,
@@ -476,7 +470,7 @@ export function buildSmCompletionEnvelope(
         .map(({ source, viaNodeId, atHop, ...state }) => state),
       detail_slots: assignEvidenceIds(result.detail_slots).slots.map(({ reason_for_visit, ...slot }) => slot),
     },
-    synthesis_reminder: buildSynthesisReminder(userQuestion, definitions) + keyBlock + flowBlock +
+    synthesis_reminder: buildSynthesisReminder(userQuestion, definitions) + flowBlock +
       passthroughBlock + formulaBlock + mustLinkBlock + mustCoverBlock,
   };
   return envelope;

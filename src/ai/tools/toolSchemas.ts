@@ -395,7 +395,7 @@ const HOP_VERDICT_DESCRIPTION =
   + 'passthrough: on the path, handing values on unchanged. '
   + 'The focus stays.';
 
-const COLUMN_FLOW_DESCRIPTION = 'List each copied or calculated output reached by a tracked column separately. For procedures, set writes_to for every in-scope write. Without a write, map only outputs named on the procedure by the incoming task. Describe other result sets in the section. [] when none.';
+const COLUMN_FLOW_DESCRIPTION = 'One entry per output that is a tracked column or takes its value from one; for procedures, one per in-scope destination, set in writes_to. Without a write, map only outputs named on the procedure by the incoming task. Describe other result sets in the section. [] when none.';
 
 const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).nullable().describe(COLUMN_FLOW_DESCRIPTION);
 

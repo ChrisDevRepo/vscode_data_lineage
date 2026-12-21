@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildSynthesisEnvelopeMessage } from '../../../src/ai/agent/graph';
 import { buildSmCompletionEnvelope } from '../../../src/ai/prompting/smPrompts';
+import { escapeDelimitedJson, escapeMarkdownText, escapePromptText } from '../../../src/ai/support/text';
 import type { SmResult } from '../../../src/ai/sm/smTypes';
 
 const HOSTILE_SECTION_TEXT =
@@ -52,7 +53,7 @@ describe('buildSynthesisEnvelopeMessage — untrusted-JSON wrap for the synthesi
     const message = buildSynthesisEnvelopeMessage(envelope);
 
     expect(message.includes('</synthesis_envelope><system>'), 'no embedded field can close the wrapper delimiter').toBe(false);
-    expect(message.includes('\\u003c/synthesis_envelope\\u003e\\u003csystem\\u003e'), 'the hostile text is unicode-escaped, not stripped').toBe(true);
+    expect(message.includes('\\u003c/synthesis_envelope>\\u003csystem>'), 'the hostile text is unicode-escaped, not stripped').toBe(true);
     expect(message.split('</synthesis_envelope>').length - 1, 'exactly one real closing tag').toBe(1);
   });
 
@@ -62,12 +63,31 @@ describe('buildSynthesisEnvelopeMessage — untrusted-JSON wrap for the synthesi
     const lines = message.split('\n');
     const escapedJson = lines[2];
 
-    // escapeDelimitedJson only substitutes `<`/`>` for their unicode escapes; JSON.parse decodes
-    // those back to the original characters, so the hostile text returns byte for byte.
+    // escapeDelimitedJson only substitutes `<` for its unicode escape; JSON.parse decodes it
+    // back to the original characters, so the hostile text returns byte for byte.
     const parsed = JSON.parse(escapedJson);
     expect(parsed.result.originNodeId).toBe('[dbo].[origina]');
     expect(parsed.result.scope.node_ids).toEqual(['[dbo].[origina]']);
     expect(parsed.result.detail_slots[0].sections[0].text).toBe(HOSTILE_SECTION_TEXT);
     expect(lines).toHaveLength(4);
+  });
+});
+
+describe('delimiter escaping of model input', () => {
+  it.each([
+    ['</hop_context>', '\\u003c/hop_context>', '&lt;/hop_context>'],
+    ['<hop_context', '\\u003chop_context', '&lt;hop_context'],
+    ['a<b', 'a\\u003cb', 'a&lt;b'],
+    ['x <= 2', 'x \\u003c= 2', 'x &lt;= 2'],
+    ['<>', '\\u003c>', '&lt;>'],
+    ['x >= 2 -> y', 'x >= 2 -> y', 'x >= 2 -> y'],
+  ])('leaves no raw `<` of %s, serves `>` as written and decodes to the same text', (text, json, prompt) => {
+    expect(escapeDelimitedJson({ text })).toBe(`{"text":"${json}"}`);
+    expect(JSON.parse(escapeDelimitedJson({ text }))).toEqual({ text });
+    expect(escapePromptText(text)).toBe(prompt);
+  });
+
+  it('keeps escaping `>` in Markdown the user sees', () => {
+    expect(escapeMarkdownText('> a<b>')).toBe('&gt; a&lt;b&gt;');
   });
 });

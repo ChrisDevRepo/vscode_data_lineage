@@ -16,7 +16,7 @@ const words = (s: string) => new Set(s.trim().split(/\s+/));
 /** Known built-in catalog queries and their required execution phase. */
 export const CATALOG_QUERY_PHASES = {
   'schema-preview': 1, 'all-objects': 1, 'platform-info': 1,
-  nodes: 2, columns: 2, constraints: 2, dependencies: 2,
+  nodes: 2, columns: 2, constraints: 2, dependencies: 2, 'unique-indexes': 1,
 } as const satisfies Record<string, 1 | 2>;
 export type CatalogQueryName = keyof typeof CATALOG_QUERY_PHASES;
 

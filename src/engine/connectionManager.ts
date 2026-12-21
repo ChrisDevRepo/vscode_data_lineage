@@ -25,7 +25,8 @@ export interface DmvQuery {
    * Required ('schema-preview', 'nodes', 'columns', 'dependencies') warn when a custom YAML omits
    * them: the import cannot complete without them. Optional ones degrade silently by design:
    * 'all-objects' leaves cross-schema references unclassified, 'platform-info' leaves the platform
-   * unknown, 'constraints' drops constraint enrichment.
+   * unknown, 'constraints' drops constraint enrichment, 'unique-indexes' leaves the unique keys to
+   * the UQ rows of 'constraints'.
    */
   name: string;
   /** A human-readable description of the query's purpose. Never consumed by the import path. */

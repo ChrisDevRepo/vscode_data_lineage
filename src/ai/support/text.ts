@@ -31,18 +31,18 @@ export interface ProviderErrorDiagnostic extends ProviderErrorCauseDiagnostic {
 
 /**
  * Escapes a dynamic prompt slot so it cannot open or close a prompt delimiter. Every external
- * value reaching a system prompt passes through here.
+ * value reaching a system prompt passes through here. Every delimiter starts with `<`, so `>` is
+ * served as written.
  */
 export function escapePromptText(value: string): string {
   return value
     .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/</g, '&lt;');
 }
 
 /** Escapes untrusted catalog text for inline Markdown so it renders literally. */
 export function escapeMarkdownText(value: string): string {
-  return escapePromptText(value).replace(/[\\`*_#[\]$]/g, '\\$&');
+  return escapePromptText(value).replace(/>/g, '&gt;').replace(/[\\`*_#[\]$]/g, '\\$&');
 }
 
 /**
@@ -89,11 +89,12 @@ export function truncAtWordBoundary(text: string, max: number): string {
 }
 
 /**
- * Serializes JSON with angle brackets unicode-escaped so content cannot close an XML-style
- * delimiter in a model message. Every delimited JSON block uses this; a second site is drift.
+ * Serializes JSON with `<` unicode-escaped so content cannot open or close an XML-style delimiter
+ * in a model message; both start with `<`, so `>` is served as written. Every `<` is escaped:
+ * `a<b` and a tag look alike. Every delimited JSON block uses this; a second site is drift.
  */
 export function escapeDelimitedJson(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
 /**

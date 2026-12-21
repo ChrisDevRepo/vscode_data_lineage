@@ -27,6 +27,7 @@
 - Closing the graph cancels pending loads.
 - AI column traces identify join and filter columns as indirect sources.
 - Follow-up questions about a table at the edge of a trace include the next level of dependencies.
+- AI analysis uses the declared primary, unique and foreign keys of the tables around an object.
 - AI correction messages explain what needs to change.
 - Saved AI runs from older versions open again.
 - Logs redact secrets before shortening long values.

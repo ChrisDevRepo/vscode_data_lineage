@@ -980,7 +980,9 @@ export type ColumnChainEdge = {
  * column-flow edges (an indirect fact is not a chain step), as one deterministic
  * Output | Source | Role table, so it cannot drift from the recorded edges.
  * Rows are grouped by output in first-capture order, then by hop; each output is named on its
- * first row only. The hop index is not shown: it identifies evidence capture, not a storage step.
+ * first row only; a row repeating an earlier row's source and roles (another writer of the same
+ * column) is shown once. The hop index is not shown: it identifies evidence capture, not a
+ * storage step.
  * The unnumbered `## Column Chain` heading takes no section number or navigation chip; the
  * renderer collapses it into supporting evidence.
  *
@@ -1001,8 +1003,10 @@ export function buildColumnChainPreface(
     else outputs.set(key, [edge]);
   }
   const column = (node: string, col: string) => codeSpan(`${nodeMap?.get(node)?.fullName ?? node}.${col}`, { escapePipe: true });
-  const rows = [...outputs.values()].flatMap(group => group.map((edge, i) =>
-    `| ${i === 0 ? column(edge.to_node, edge.to_col) : ''} | ${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => codeSpan(role, { escapePipe: true })).join(', ') ?? ''} |`));
+  const rows = [...outputs.values()].flatMap(group => {
+    const cells = group.map(edge => `${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => codeSpan(role, { escapePipe: true })).join(', ') ?? ''}`);
+    return [...new Set(cells)].map((cell, i) => `| ${i === 0 ? column(group[0].to_node, group[0].to_col) : ''} | ${cell} |`);
+  });
   return ['## Column Chain', ['| Output | Source | Role |', '| --- | --- | --- |', ...rows].join('\n')].join('\n\n');
 }
 

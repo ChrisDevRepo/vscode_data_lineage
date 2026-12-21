@@ -35,6 +35,8 @@ export interface LineageNode {
   columns?: ColumnDef[];
   /** Foreign key constraints (applicable to tables and external tables). */
   fks?: ForeignKeyInfo[];
+  /** Key columns of each unique constraint and unique index, each column set once. */
+  uniqueKeys?: string[][];
   /** Sub-classification for external objects. */
   externalType?: 'et' | 'file' | 'db';
   /** Sanitized URL for file-based virtual nodes, shown in UI tooltips. */
@@ -163,16 +165,15 @@ type ModelSource = 'dacpac' | 'database';
 export const UNKNOWN_DB_PLATFORM = 'Unknown database platform';
 
 /**
- * Platform labels, as `mapEngineMetadata` (DMV) and `parseDspPlatform` (DACPAC) emit them, whose
- * primary keys are enforced. Fabric Data Warehouse and Synapse Dedicated Pool accept a primary key
- * only as NOT ENFORCED, so duplicates can exist; an unknown, unrecognized or missing label proves
- * nothing and also counts as not enforced.
+ * Whether a platform enforces declared keys, by its label as `mapEngineMetadata` (DMV) and
+ * `parseDspPlatform` (DACPAC) emit it. Fabric Data Warehouse and Synapse Dedicated Pool accept a
+ * key only as NOT ENFORCED, so duplicates can exist; an unrecognized or missing label proves
+ * nothing.
  */
-const KEY_ENFORCING_PLATFORM = /^(?:SQL Server \d{4}|Azure SQL (?:Database|Managed Instance|Edge|Hyperscale)|SQL Database in Fabric)$/;
-
-/** Whether a model's primary keys are enforced by its platform. */
-export const platformEnforcesKeys = (dbPlatform: string | undefined): boolean =>
-  KEY_ENFORCING_PLATFORM.test(dbPlatform ?? '');
+export function keyEnforcement(dbPlatform = ''): 'enforced' | 'not_enforced' | 'unknown' {
+  if (/^(?:SQL Server \d{4}|Azure SQL (?:Database|Managed Instance|Edge|Hyperscale)|SQL Database in Fabric)$/.test(dbPlatform)) return 'enforced';
+  return /^(?:Fabric Data Warehouse|Synapse Dedicated Pool)$/.test(dbPlatform) ? 'not_enforced' : 'unknown';
+}
 
 /** Metadata for a schema-level preview used in the project wizard. */
 export interface SchemaPreview {
@@ -385,6 +386,8 @@ export function buildColumnDef(
 export interface ConstraintMaps {
   /** Source-policy owner/column key → UQ constraint name. */
   uqColMap: Map<string, string>;
+  /** Source-policy owner key → key columns of each UQ constraint and unique index. */
+  uniqueKeyMap: Map<string, string[][]>;
   /** Source-policy owner/column key → CK constraint name. */
   ckColMap: Map<string, string>;
   /** Source-policy owner key → FK list. */
@@ -411,6 +414,15 @@ export function enrichColumnsWithConstraints(
   return maps.fkMap.get(tableKey) ?? [];
 }
 
+/** Adds a unique key to its table's list unless that column set, in any order, is already there. */
+export function addUniqueKey(
+  map: Map<string, string[][]>, tableKey: string, columns: string[], identifierCaseSensitive: boolean
+): void {
+  const setKey = (cols: string[]) => JSON.stringify(cols.map(c => schemaKey(c, identifierCaseSensitive)).sort());
+  const keys = map.get(tableKey) ?? [];
+  if (!keys.some(k => setKey(k) === setKey(columns))) map.set(tableKey, [...keys, columns]);
+}
+
 /** Factory for an empty SchemaInfo: the single source of truth for the zero-count init. */
 export function createEmptySchemaInfo(name: string): SchemaInfo {
   return { name, nodeCount: 0, types: { table: 0, view: 0, procedure: 0, function: 0, external: 0 } };
@@ -427,6 +439,8 @@ export interface ExtractedObject {
   columns?: ColumnDef[];
   /** Foreign key constraints for tables and external tables. */
   fks?: ForeignKeyInfo[];
+  /** Key columns of each unique constraint and unique index. */
+  uniqueKeys?: string[][];
   /** Sub-classification for external references. */
   externalType?: 'et' | 'file' | 'db';
 }

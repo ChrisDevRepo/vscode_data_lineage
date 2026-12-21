@@ -540,12 +540,14 @@ export class ColumnTracer {
     const rejectedEdges = new Set<ColumnEdge>();
     const rejectDetached = (entryIndex: number, edges: ColumnEdge[], detached: ColumnEdge[], deleteTarget = false): void => {
       for (const edge of edges) rejectedEdges.add(edge);
-      const example = deleteTarget ? undefined : attachExample(entryIndex, anchorRefs[0]);
+      // Downstream, a detached value belongs to another column: no tracked one can replace it.
+      const otherValue = traceDirection === 'downstream' && !mixed && detached.length > 0;
+      const example = deleteTarget || otherValue ? undefined : attachExample(entryIndex, anchorRefs[0]);
       invalidRoutes.push(routeFault({
         kind: 'untracked_out_col',
         id: focusId,
         path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
-        ...(deleteTarget ? { variant: 'delete_target' } : { variant: detached.length > 0 ? 'detached' : 'disconnected', accepts: [...this.aspect.active_columns], ...(example ? { example } : {}) }),
+        ...(deleteTarget ? { variant: 'delete_target' } : otherValue ? { variant: 'other_value' } : { variant: detached.length > 0 ? 'detached' : 'disconnected', accepts: [...this.aspect.active_columns], ...(example ? { example } : {}) }),
       }));
     };
 

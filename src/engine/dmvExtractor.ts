@@ -16,6 +16,7 @@ import {
   ConstraintMaps,
   buildColumnDef,
   enrichColumnsWithConstraints,
+  addUniqueKey,
   createEmptySchemaInfo,
   UNKNOWN_DB_PLATFORM,
 } from './types';
@@ -34,6 +35,8 @@ export interface DmvResults {
   /** Full cross-schema catalog for dependency resolution. */
   allObjects?: SimpleExecuteResult;
   constraints?: SimpleExecuteResult;
+  /** Enforced unique keys of tables; when present it replaces the UQ rows of `constraints`. */
+  uniqueIndexes?: SimpleExecuteResult;
   platformInfo?: SimpleExecuteResult;
 }
 
@@ -143,6 +146,16 @@ function mapEnginePlatform(result: SimpleExecuteResult): string {
   return mapEngineMetadata(engineEdition, majorVersion, edition);
 }
 
+/**
+ * Whether the probe names Synapse Dedicated Pool (6) or Fabric Data Warehouse (11): they enforce no
+ * key, and their catalog is not proven for the `unique-indexes` query, so it is not sent.
+ */
+export function isWarehouseEngine(platformInfo: SimpleExecuteResult | undefined): boolean {
+  if (!platformInfo?.rows.length) return false;
+  const engineEdition = parseInt(cellValue(platformInfo.rows[0], buildColumnIndex(platformInfo), 'engine_edition'), 10);
+  return engineEdition === 6 || engineEdition === 11;
+}
+
 function mapEngineMetadata(engineEdition: number, majorVersion: number, edition: string): string {
   switch (engineEdition) {
     case 5:  return 'Azure SQL Database';
@@ -177,6 +190,7 @@ const REQUIRED_COLUMNS: Record<string, string[]> = {
     'schema_name', 'table_name', 'constraint_type', 'constraint_name',
     'column_name', 'column_ordinal', 'ref_schema', 'ref_table', 'ref_column', 'on_delete'
   ],
+  'unique-indexes': ['schema_name', 'table_name', 'index_name', 'column_name', 'column_ordinal'],
   dependencies: ['referencing_schema', 'referencing_name', 'referenced_schema', 'referenced_name'],
   'platform-info': ['engine_edition', 'major_version', 'edition'],
 };
@@ -216,10 +230,35 @@ function metadataObjectKey(schema: string, object: string, identifierCaseSensiti
   return JSON.stringify([schemaKey(schema, identifierCaseSensitive), schemaKey(object, identifierCaseSensitive)]);
 }
 
+/** Appends `column` to the key `name` of a table, in row order; a key's rows share its name. */
+function collectKeyColumn(
+  keys: Map<string, { tableKey: string; columns: string[] }>, tableKey: string, name: string, column: string,
+  identifierCaseSensitive: boolean,
+): void {
+  const key = schemaKey(`${tableKey}.${name}`, identifierCaseSensitive);
+  const entry = keys.get(key);
+  if (entry) entry.columns.push(column);
+  else keys.set(key, { tableKey, columns: [column] });
+}
+
+/** Unique keys per table from `unique-indexes` rows: one list per index, each column set once. */
+function buildUniqueIndexMap(result: SimpleExecuteResult, identifierCaseSensitive: boolean): Map<string, string[][]> {
+  const colIdx = buildColumnIndex(result);
+  const keys = new Map<string, { tableKey: string; columns: string[] }>();
+  for (const row of result.rows) {
+    const tableKey = metadataObjectKey(cellValue(row, colIdx, 'schema_name'), cellValue(row, colIdx, 'table_name'), identifierCaseSensitive);
+    collectKeyColumn(keys, tableKey, cellValue(row, colIdx, 'index_name'), cellValue(row, colIdx, 'column_name'), identifierCaseSensitive);
+  }
+  const uniqueKeyMap = new Map<string, string[][]>();
+  for (const { tableKey, columns } of keys.values()) addUniqueKey(uniqueKeyMap, tableKey, columns, identifierCaseSensitive);
+  return uniqueKeyMap;
+}
+
 /** Reconstructs UQ, CK, and FK constraints from a flattened result set. */
 function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitive: boolean): ConstraintMaps {
   const colIdx = buildColumnIndex(result);
   const uqColMap = new Map<string, string>();
+  const uqKeys = new Map<string, { tableKey: string; columns: string[] }>();
   const ckColMap = new Map<string, string>();
 
   const fkPartial = new Map<string, ForeignKeyInfo>();
@@ -237,6 +276,7 @@ function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitiv
 
     if (ctype === 'UQ') {
       if (!uqColMap.has(colKey)) uqColMap.set(colKey, cname);
+      collectKeyColumn(uqKeys, tableKey, cname, colName, identifierCaseSensitive);
     } else if (ctype === 'CK') {
       if (!ckColMap.has(colKey)) ckColMap.set(colKey, cname);
     } else if (ctype === 'FK') {
@@ -258,7 +298,10 @@ function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitiv
     }
   }
 
-  return { uqColMap, ckColMap, fkMap, pkOrdinalMap: new Map() };
+  const uniqueKeyMap = new Map<string, string[][]>();
+  for (const { tableKey, columns } of uqKeys.values()) addUniqueKey(uniqueKeyMap, tableKey, columns, identifierCaseSensitive);
+
+  return { uqColMap, uniqueKeyMap, ckColMap, fkMap, pkOrdinalMap: new Map() };
 }
 
 function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): ExtractedObject[] {
@@ -268,6 +311,10 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
   const constraintMaps = results.constraints
     ? buildConstraintMaps(results.constraints, identifierCaseSensitive)
     : null;
+  // The query's lists replace the UQ rows as a whole: a constraint it omits is not enforced.
+  const uniqueKeyMap = results.uniqueIndexes
+    ? buildUniqueIndexMap(results.uniqueIndexes, identifierCaseSensitive)
+    : constraintMaps?.uniqueKeyMap;
 
   const isTruthy = (v: string) => v === '1' || v.toLowerCase() === 'true';
   const objectColumns = new Map<string, ColumnDef[]>();
@@ -345,13 +392,15 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
 
     let columns: ColumnDef[] | undefined;
     let fks: ForeignKeyInfo[] | undefined;
+    let uniqueKeys: string[][] | undefined;
     const objectKey = metadataObjectKey(schemaName, objectName, identifierCaseSensitive);
     const cols = objectColumns.get(objectKey);
 
     if (cols) {
       columns = cols;
-      if (constraintMaps && (objType === 'table' || objType === 'external')) {
-        fks = enrichColumnsWithConstraints(columns, objectKey, constraintMaps, identifierCaseSensitive);
+      if (objType === 'table' || objType === 'external') {
+        if (constraintMaps) fks = enrichColumnsWithConstraints(columns, objectKey, constraintMaps, identifierCaseSensitive);
+        uniqueKeys = uniqueKeyMap?.get(objectKey);
       }
     }
 
@@ -361,6 +410,7 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
       bodyScript: bodyScript || undefined,
       columns,
       fks,
+      ...(uniqueKeys && { uniqueKeys }),
       ...(objType === 'external' && { externalType: 'et' as const }),
     });
   }

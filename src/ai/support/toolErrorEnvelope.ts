@@ -504,6 +504,10 @@ export const ISSUES = {
     texts: {
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
+      other_value: {
+        reason: 'lists no tracked column of this hop as a value source.', hint: 'Drop an entry whose value comes from no tracked column.',
+        step: 'Keep only the entries that take their value from a tracked column or list row conditions (combine, filter) alone.',
+      },
       disconnected: { reason: 'is disconnected from the tracked columns of this hop.', hint: ATTACH_LINKS },
       unbound_procedure_output: {
         reason: 'This procedure output has no write destination or qualified incoming binding.',

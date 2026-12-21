@@ -74,7 +74,7 @@ describe('catalogQueryGuard — bundled catalog and supported edits', () => {
     expect(resolved.ok).toBe(true);
     if (!resolved.ok) return;
     expect(resolved.version).toBe(1);
-    expect(resolved.overridden).toHaveLength(7);
+    expect(resolved.overridden).toHaveLength(8);
     const preview = resolved.queries.find((q) => q.name === 'schema-preview');
     expect(preview?.sql).toContain("N'Audit'");
   });
@@ -97,7 +97,7 @@ describe('catalogQueryGuard — bundled catalog and supported edits', () => {
     expect(resolved.ok).toBe(true);
     if (!resolved.ok) return;
     expect(resolved.overridden).toEqual(['schema-preview']);
-    expect(resolved.queries).toHaveLength(7);
+    expect(resolved.queries).toHaveLength(8);
     expect(resolved.queries.find((q) => q.name === 'schema-preview')?.sql).toContain("N'Audit'");
     expect(resolved.queries.find((q) => q.name === 'nodes')?.sql).toContain('SET TEXTSIZE 2147483647;');
   });

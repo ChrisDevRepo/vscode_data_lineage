@@ -115,8 +115,19 @@ export interface HopNeighborEdge {
   edge_type: string;
 }
 
+/** Name ending of a key the platform does not enforce, or whose enforcement is not known. */
+export type KeySuffix = '' | '_not_enforced' | '_enforcement_unknown';
+
+/**
+ * Declared keys of a table neighbor, read or written, in BB and CT; one suffix per model. A foreign
+ * key is listed only when the hop also shows the table it references.
+ */
+export type HopKeys =
+  & { [K in `${'primary_key' | 'foreign_keys'}${KeySuffix}`]?: string[] }
+  & { [K in `unique${KeySuffix}`]?: string[][] };
+
 /** A neighbor met during a hop: enough for the AI to decide whether to visit it without its DDL. */
-export interface HopNeighbor extends HopNeighborEdge {
+export interface HopNeighbor extends HopNeighborEdge, HopKeys {
   /** Unique identifier for the neighbor node. */
   id: string;
   /** Schema name. */
@@ -128,7 +139,7 @@ export interface HopNeighbor extends HopNeighborEdge {
   /** Other distinct relations besides the primary edge, present only for a multi-edge neighbor. */
   additional_edges?: HopNeighborEdge[];
   /**
-   * Compact column facts (name, type, nullability, PK/UQ/CK, or COMPUTED) of a table the focus
+   * Compact column facts (name, type, nullability, CK, or COMPUTED) of a table the focus
    * writes in BB and CT, or of a folded table in CT; the column names of any other neighbor in CT;
    * absent otherwise.
    */
@@ -458,10 +469,6 @@ export interface SmResult {
   originNodeId: string;
   /** Declared defaults of the requested columns on the CT origin, for synthesis. */
   targetColumnDefaults?: string[];
-  /** Complete primary keys of retained tables, in constraint column order. */
-  tablePrimaryKeys?: Record<string, string[]>;
-  /** Set when the platform enforces primary keys, so a listed key proves uniqueness; not served. */
-  primaryKeysEnforced?: true;
   /** Full list of nodes included in the final report. */
   fullNodes: ResultNode[];
   /** List of edges connecting the nodes in the result set. */

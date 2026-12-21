@@ -6,7 +6,7 @@ import { Logger, type LogChannel } from '../utils/log';
 import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, REQUIRED_DMV_QUERIES, type DmvQuery } from './connectionManager';
 import { sqlErrorNumber, type DbImportSession, type DbQuerySession } from './db/dbSession';
 import type { CompiledParseRules } from './sqlBodyParser';
-import { buildModelFromDmv, buildSchemaPreview, validateQueryResult, type DmvResults } from './dmvExtractor';
+import { buildModelFromDmv, buildSchemaPreview, isWarehouseEngine, validateQueryResult, type DmvResults } from './dmvExtractor';
 import type { DatabaseModel, SchemaPreview } from './types';
 
 /** The probe must not inherit the bulk-query budget; an unreachable server would stall it. */
@@ -118,7 +118,9 @@ export async function importDatabase(
   logger.debug(`Running Phase 2 queries for schemas: ${schemas.join(', ')}`);
   const allObjectsQuery = queries.find(q => q.name === 'all-objects');
   const leadSteps = allObjectsQuery ? 2 : 1;
-  const totalSteps = queries.filter(isPhase2Query).length + leadSteps;
+  const uniqueIndexesQuery = queries.find(q => q.name === 'unique-indexes');
+  const trailingSteps = uniqueIndexesQuery ? 1 : 0;
+  const totalSteps = queries.filter(isPhase2Query).length + leadSteps + trailingSteps;
   onProgress?.(1, totalSteps, 'Detecting database platform');
   const platformInfo = await loadDatabasePlatform(session, queries, channel, timeoutMs, signal);
   let allObjectsResult: SimpleExecuteResult | undefined;
@@ -137,10 +139,24 @@ export async function importDatabase(
   }
   const resultMap = await executeDmvQueriesFiltered(
     session, queries, schemas, channel,
-    onProgress && ((step, total, label) => onProgress(step + leadSteps, total + leadSteps, label)),
+    onProgress && ((step, total, label) => onProgress(step + leadSteps, total + leadSteps + trailingSteps, label)),
     timeoutMs,
     signal,
   );
+  let uniqueIndexesResult: SimpleExecuteResult | undefined;
+  if (uniqueIndexesQuery && !isWarehouseEngine(platformInfo)) {
+    onProgress?.(totalSteps, totalSteps, 'Loading unique keys');
+    try {
+      const keyMap = await executeDmvQueries(session, [uniqueIndexesQuery], channel, undefined, timeoutMs, signal);
+      uniqueIndexesResult = optionalMetadata('unique-indexes', keyMap.get('unique-indexes'), logger);
+    } catch (err) {
+      signal?.throwIfAborted();
+      const number = sqlErrorNumber(err);
+      const reason = number === undefined ? '' : ` (SQL error ${number})`;
+      logger.warn(`Unique key query unavailable${reason} — unique keys come from the unique constraints`);
+      if (number === undefined) logger.debug(`Unique key query failed — ${errorMessage(err)}`);
+    }
+  }
   const requireResult = (name: string): SimpleExecuteResult => {
     const result = resultMap.get(name);
     if (!result) throw new Error(`No '${name}' result from Phase 2 DMV queries`);
@@ -151,6 +167,7 @@ export async function importDatabase(
     columns: requireResult(REQUIRED_DMV_QUERIES.columns),
     dependencies: requireResult(REQUIRED_DMV_QUERIES.dependencies),
     constraints: optionalMetadata('constraints', resultMap.get('constraints'), logger),
+    uniqueIndexes: uniqueIndexesResult,
     allObjects: allObjectsResult,
     platformInfo,
   };

@@ -159,6 +159,7 @@ const LineageNodeSchema = z.object({
   hasColumns: z.boolean().optional(),
   columns: z.array(ColumnDefSchema).optional(),
   fks: z.array(ForeignKeyInfoSchema).optional(),
+  uniqueKeys: z.array(z.array(z.string())).optional(),
   externalType: z.enum(['et', 'file', 'db']).optional(),
   externalUrl: z.string().optional(),
   externalFileIdAliases: z.array(ExternalFileIdSchema).optional(),

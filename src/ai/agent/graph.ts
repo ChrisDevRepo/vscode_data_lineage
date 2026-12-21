@@ -1516,7 +1516,7 @@ function routeAfterSynthesis(state: AgentStateType): string {
  * Wraps the synthesis envelope as a bannered, delimited, escaped untrusted-JSON block. The envelope
  * carries the turn's largest DDL-derived payload and arrives as a user-role message, so it needs
  * the banner (a `ToolMessage` already marks tool output). `escapeDelimitedJson` neutralizes only
- * `<`/`>`; no field is dropped, truncated or reordered.
+ * `<`; no field is dropped, truncated or reordered.
  *
  * @param envelope - The envelope from {@link buildSmCompletionEnvelope}.
  */

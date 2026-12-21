@@ -568,6 +568,36 @@ it('derives cross-database dependencies from DMV rows', testCrossDbDepsFromDmv);
 it('suppresses a cross-database reference to the current database', testCrossDbSameDbSuppression);
 it('enriches columns from constraint maps', testConstraintMapsEnrichColumns);
 
+it('builds unique keys from the unique-index rows alone, each column set once, and marks columns by constraint only', () => {
+  const constraints = buildConstraintsResult();
+  const uqRows = [
+    ['Orders', 'UQ_A', 'CustomerId', '1'], ['Orders', 'UQ_A', 'ProductId', '2'],
+    ['Orders', 'UQ_B', 'CustomerId', '1'], ['Orders', 'UQ_B', 'OrderId', '2'],
+  ].map(([table, name, column, ordinal]) => ['dbo', table, 'UQ', name, column, ordinal, null, null, null, null]);
+  const added = makeDmvResult(constraints.columnInfo.map(c => c.columnName), uqRows);
+  const withConstraints = { ...constraints, rows: [...constraints.rows, ...added.rows] };
+  const node = (model: ReturnType<typeof buildModelFromDmv>, name: string) => model.nodes.find(n => n.name === name);
+
+  const fallback = buildModelFromDmv(PARSE_RULES, { ...buildSyntheticResults(), constraints: withConstraints });
+  expect(node(fallback, 'Orders')?.uniqueKeys, 'without the query: the UQ rows').toEqual([['CustomerId', 'ProductId'], ['CustomerId', 'OrderId']]);
+
+  const indexRows = [
+    ['Orders', 'UX_same_set_as_UQ_A', 'ProductId', '1'], ['Orders', 'UX_same_set_as_UQ_A', 'CustomerId', '2'],
+    ['Orders', 'UX_C', 'OrderId', '1'],
+    ['Products', 'UX_P', 'Id', '1'],
+  ].map(([table, name, column, ordinal]) => ['dbo', table, name, column, ordinal]);
+  const uniqueIndexes = makeDmvResult(['schema_name', 'table_name', 'index_name', 'column_name', 'column_ordinal'], indexRows);
+  const model = buildModelFromDmv(PARSE_RULES, { ...buildSyntheticResults(), constraints: withConstraints, uniqueIndexes });
+  expect(node(model, 'Orders')?.uniqueKeys).toEqual([['ProductId', 'CustomerId'], ['OrderId']]);
+  expect(node(model, 'Customers')?.uniqueKeys, 'a table it lists no key for has none, whatever the UQ rows say').toBeUndefined();
+  expect(node(model, 'Products')?.uniqueKeys).toEqual([['Id']]);
+  expect(node(model, 'Products')?.columns?.every(c => c.unique === ''), 'an index marks no column').toBe(true);
+  expect(node(model, 'Orders')?.columns?.find(c => c.name === 'OrderId')?.unique, 'only the constraint marks OrderId').toBe('UQ_B');
+
+  const alone = buildModelFromDmv(PARSE_RULES, { ...buildSyntheticResults(), uniqueIndexes });
+  expect(node(alone, 'Products')?.uniqueKeys, 'without the constraints query').toEqual([['Id']]);
+});
+
 function testExpandSchemaPlaceholder() {
 
   const sql = `SELECT * FROM sys.objects o\nINNER JOIN sys.schemas s ON o.schema_id = s.schema_id\nWHERE s.name IN ({{SCHEMAS}})`;

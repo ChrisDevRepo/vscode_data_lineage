@@ -254,6 +254,7 @@ function buildNodeList(objects: ExtractedObject[], identifierCaseSensitive: bool
       ...(obj.bodyScript && { bodyScript: obj.bodyScript }),
       ...(obj.columns && obj.columns.length > 0 && { columns: obj.columns }),
       ...(obj.fks !== undefined && { fks: obj.fks }),
+      ...(obj.uniqueKeys && { uniqueKeys: obj.uniqueKeys }),
       ...(obj.externalType && { externalType: obj.externalType }),
     });
   }
