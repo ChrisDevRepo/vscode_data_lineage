@@ -458,8 +458,10 @@ export interface SmResult {
   originNodeId: string;
   /** Declared defaults of the requested columns on the CT origin, for synthesis. */
   targetColumnDefaults?: string[];
-  /** Complete primary keys of retained CT tables, in constraint column order. */
+  /** Complete primary keys of retained tables, in constraint column order. */
   tablePrimaryKeys?: Record<string, string[]>;
+  /** Set when the platform enforces primary keys, so a listed key proves uniqueness; not served. */
+  primaryKeysEnforced?: true;
   /** Full list of nodes included in the final report. */
   fullNodes: ResultNode[];
   /** List of edges connecting the nodes in the result set. */

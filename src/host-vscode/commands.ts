@@ -239,8 +239,18 @@ export function registerCommands(
   ];
 }
 
+/** Local `YYYYMMDD-HHmmss`, the stamp of a backup file name. */
+function backupStamp(now: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
 /**
  * Creates a YAML configuration file in the workspace root from a template in the extension assets.
+ * An existing file that differs from the template is renamed to `<name>.<YYYYMMDD-HHmmss>.bak`,
+ * never overwritten; one equal to the template is only opened. Unsaved edits in an open editor on
+ * the old file are saved first, because the editor would otherwise keep them for the old path and
+ * a later save would overwrite the new file.
  */
 async function createYamlScaffold(
   context: vscode.ExtensionContext, logger: Logger, fileName: string, sourceAsset: string, settingName: string
@@ -253,27 +263,50 @@ async function createYamlScaffold(
 
   const targetUri = vscode.Uri.joinPath(folder.uri, fileName);
 
+  let backupName: string | undefined;
+  let failure = `Data Lineage: Failed to create ${fileName} — check the Output channel for details.`;
   try {
-    try {
-      await vscode.workspace.fs.stat(targetUri);
-      const doc = await vscode.workspace.openTextDocument(targetUri);
-      await vscode.window.showTextDocument(doc);
-      return;
-    } catch (err) {
-      if (!(err instanceof vscode.FileSystemError) || err.code !== 'FileNotFound') throw err;
+    const sourceData = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, 'assets', sourceAsset));
+    const exists = await vscode.workspace.fs.stat(targetUri).then(() => true, (err: unknown) => {
+      if (err instanceof vscode.FileSystemError && err.code === 'FileNotFound') return false;
+      throw err;
+    });
+    if (exists) {
+      if (Buffer.from(await vscode.workspace.fs.readFile(targetUri)).equals(sourceData)) {
+        await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(targetUri));
+        return;
+      }
+      const dirty = vscode.workspace.textDocuments.find((doc) => doc.isDirty && doc.uri.fsPath === targetUri.fsPath);
+      if (dirty && !(await dirty.save())) throw new Error(`Unsaved changes in ${fileName} could not be saved.`);
+      backupName = `${fileName}.${backupStamp(new Date())}.bak`;
+      await vscode.workspace.fs.rename(targetUri, vscode.Uri.joinPath(folder.uri, backupName), { overwrite: false });
     }
 
-    const sourceUri = vscode.Uri.joinPath(context.extensionUri, 'assets', sourceAsset);
-    const sourceData = await vscode.workspace.fs.readFile(sourceUri);
-    await vscode.workspace.fs.writeFile(targetUri, sourceData);
+    try {
+      await vscode.workspace.fs.writeFile(targetUri, sourceData);
+    } catch (err) {
+      if (backupName) {
+        try {
+          // A partial file may sit at the target, so the restore overwrites it.
+          await vscode.workspace.fs.rename(vscode.Uri.joinPath(folder.uri, backupName), targetUri, { overwrite: true });
+        } catch {
+          failure = `Data Lineage: Failed to create ${fileName}, and the previous file could not be put back. It is saved as ${backupName}.`;
+        }
+      }
+      throw err;
+    }
 
     const doc = await vscode.workspace.openTextDocument(targetUri);
     await vscode.window.showTextDocument(doc);
     logger.info('Create YAML scaffold — created');
     logger.debug(`Created ${fileName} in the workspace root; setting dataLineageViz.${settingName}`);
-    vscode.window.setStatusBarMessage(`Created ${fileName}. Set "dataLineageViz.${settingName}" to "${fileName}" to use it.`, 5000);
+    if (backupName) {
+      notifyInfo(logger, 'Create YAML scaffold', `Data Lineage: Created a new ${fileName}. The previous file was saved as ${backupName}.`, { fileName, backupName });
+    } else {
+      vscode.window.setStatusBarMessage(`Created ${fileName}. Set "dataLineageViz.${settingName}" to "${fileName}" to use it.`, 5000);
+    }
   } catch (err) {
-    notifyError(logger, 'Create YAML scaffold', `Data Lineage: Failed to create ${fileName} — check the Output channel for details.`, err, { fileName, sourceAsset, settingName });
+    notifyError(logger, 'Create YAML scaffold', failure, err, { fileName, sourceAsset, settingName });
     throw err;
   }
 }

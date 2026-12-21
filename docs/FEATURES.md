@@ -193,7 +193,7 @@ Use **Chat** on the right edge of the graph to ask about the loaded model. The c
 - **Approval.** Before a hop-by-hop exploration reads any object, an approval card shows the plan, with **Show full plan (N objects)** for the full list: **Approve**, **Refine** (describe the change, then **Send change**) or **Cancel**. When the exploration replaces the analysis shown now, the card says so.
 - **Hop-by-hop switch.** A question whose discovery would pull more than `ai.discoveryNodeCap` objects or `ai.discoveryTokenBudget` tokens of DDL is not answered directly; it is offered as a hop-by-hop exploration for your approval.
 - **Follow-up buttons.** **Start deeper hop-by-hop analysis** (when an exploration is offered), **Show graph preview** (when such an answer drew none) and **Show full description** (when the answer has a longer description).
-- **Output templates.** [AI output templates](AI_PROMPTS.md) control the summary, report text, highlights and notes.
+- **Output templates.** [AI output templates](AI_PROMPTS.md) control the wording asked of the AI for chat answers, the analysis of each object and the final report, including highlights and notes.
 
 The selected model receives the SQL and metadata returned by the tools, including SQL from a local DACPAC.
 

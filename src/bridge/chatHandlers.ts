@@ -428,6 +428,7 @@ export class ChatController {
         ...(turn.currentModel && { pauseSynthesis: () => this.waitForResume(turn, entry.id, sink) }),
         entryId: entry.id,
         providerSession: session.providerSession,
+        signal: turn.abort.signal,
         requestId,
         logger: turnLogger,
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),

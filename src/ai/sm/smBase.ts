@@ -6,7 +6,7 @@ import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeig
 import type Graph from 'graphology';
 import { z, type ZodType } from 'zod';
 import { bfsFromNode } from 'graphology-traversal';
-import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
+import { platformEnforcesKeys, SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
 import type { ColumnStore } from '../../engine/columnStore';
 import { filterExclusions } from '../../engine/shared/modelFilters';
 import { bothSidesClosed, directionFromDepth, resolveDepthBorder, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
@@ -3603,19 +3603,18 @@ export class NavigationEngine {
         .map(presentColumnCompact)
       : undefined;
     const tablePrimaryKeys: Record<string, string[]> = {};
-    if (this.tracer) {
-      for (const id of finalNodeIds) {
-        if (this.nodeMap.get(id)?.type !== 'table') continue;
-        const key = getNodeColumns(id, this.nodeMap, this.store ?? undefined)
-          ?.filter(col => col.pkOrdinal)
-          .sort((a, b) => a.pkOrdinal! - b.pkOrdinal!)
-          .map(col => col.name);
-        if (key?.length) tablePrimaryKeys[id] = key;
-      }
+    for (const id of finalNodeIds) {
+      if (this.nodeMap.get(id)?.type !== 'table') continue;
+      const key = getNodeColumns(id, this.nodeMap, this.store ?? undefined)
+        ?.filter(col => col.pkOrdinal)
+        .sort((a, b) => a.pkOrdinal! - b.pkOrdinal!)
+        .map(col => col.name);
+      if (key?.length) tablePrimaryKeys[id] = key;
     }
     return {
       status: 'complete',
       ...(Object.keys(tablePrimaryKeys).length ? { tablePrimaryKeys } : {}),
+      ...(platformEnforcesKeys(this.model.dbPlatform) ? { primaryKeysEnforced: true as const } : {}),
       ...(targetColumnDefaults?.length ? { targetColumnDefaults } : {}),
       originNodeId: this.originNodeId!,
       fullNodes: Array.from(finalNodeIds).map(id => {

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import sonarjs from 'eslint-plugin-sonarjs';
 import tsdoc from 'eslint-plugin-tsdoc';
 import tseslint from 'typescript-eslint';
@@ -24,7 +25,20 @@ const NODE_BUILTINS = {
   message: 'Browser-safe core modules must not import Node built-ins or Node-only database drivers.',
 };
 
-function restrictImports(patterns, extraGlobals = []) {
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, (char) => (char === '/' ? String.raw`\u002F` : `\\${char}`));
+
+/** Every command title the extension contributes, as VS Code shows it (category prefix included). */
+const COMMAND_TITLES = JSON.parse(readFileSync(new URL('package.json', import.meta.url), 'utf8'))
+  .contributes.commands.map(({ category, title }) => (category ? `${escapeRegex(category)}: ` : '') + escapeRegex(title));
+
+/** Host wording that shared text must not carry: the adapter supplies host names through a port. */
+const HOST_TEXT = [
+  String.raw`VS\s+Code\b`, String.raw`[Cc]ommand\s+[Pp]alette`, String.raw`[Oo]utput\s+(?:[Cc]hannel|[Pp]anel)`,
+  String.raw`[Rr]eload\s+(?:the\s+)?[Ww]indow\b`, String.raw`\bsettings\.json\b`,
+  ...COMMAND_TITLES,
+].join('|');
+
+function restrictImports(patterns, extraGlobals = [], hostText = true) {
   return {
     'no-restricted-globals': ['error', { name: 'acquireVsCodeApi', message: HOST_ADAPTER.message }, ...extraGlobals],
     'no-restricted-imports': ['error', { patterns }],
@@ -38,7 +52,14 @@ function restrictImports(patterns, extraGlobals = []) {
         `CallExpression[callee.name="require"][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=${match}]`,
       ].join(', ');
       return { selector, message };
-    })],
+    }), ...(hostText ? [{
+      selector: [
+        `Literal[value=/${HOST_TEXT}/]`,
+        `TemplateElement[value.cooked=/${HOST_TEXT}/]`,
+        `JSXText[value=/${HOST_TEXT}/]`,
+      ].join(', '),
+      message: 'Core text stays host-neutral; the adapter supplies host names through a port (for example `settingsName` in the bootstrap).',
+    }] : [])],
   };
 }
 
@@ -99,7 +120,7 @@ export default tseslint.config(
   {
     // Bootstrap: core except that it may import the host adapter folder.
     files: [BOOTSTRAP_FILE],
-    rules: restrictImports(HOST_APIS),
+    rules: restrictImports(HOST_APIS, [], false),
   },
   {
     // Browser-safe core zone: no host APIs, host adapter or Node built-ins.

@@ -17,7 +17,7 @@ type ClassifiedStage = Exclude<TemplateStage, 'discover'>;
 
 /**
  * Canonical routing of YAML keys to stages. Authoritative: a `stages:` field in the YAML is
- * informational only (the loader overlays `instruction` alone), so this map wins on disagreement.
+ * informational only (the loader never reads it), so this map wins on disagreement.
  * `general` is placement-only at synthesis: a captured ⚠️ sits once in its section.
  *
  * `description` is absent on purpose: it is engine output (`orderAndAssemble` in

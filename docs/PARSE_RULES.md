@@ -76,7 +76,7 @@ Check both ends of each affected edge against the SQL. A read points from the so
 
 ## In VS Code
 
-1. Command Palette → **Data Lineage: Create Parse Rules** copies the built-in YAML to `parseRules.yaml` in the workspace root. An existing `parseRules.yaml` is opened instead.
+1. Command Palette → **Data Lineage: Create Parse Rules** copies the built-in YAML to `parseRules.yaml` in the workspace root. An existing file that differs is first renamed to `parseRules.yaml.<YYYYMMDD-HHmmss>.bak`.
 2. Set `dataLineageViz.parseRulesFile` to that path (search "dataLineageViz" in VS Code Settings). A relative path is resolved against the first workspace folder and saved back as an absolute path.
 3. Edit, add, or disable rules. The extension logs skipped invalid rules and shows a warning. It uses the built-in rules if the file is unreadable, structurally invalid or has no usable enabled rules, including when you disable every rule.
 4. Reload the window after editing the file. Rules are read at activation and when the setting changes. Then reload the data source and review the resulting dependency edges against the affected SQL.

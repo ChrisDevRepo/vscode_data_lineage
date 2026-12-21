@@ -51,18 +51,20 @@ export function templateStructure(text) {
 
 /**
  * Structural differences that break a custom overlay and so need a `schemaVersion` bump, one line
- * per removed or retyped field. A template added or removed, or a field added, is not listed: the
- * runtime falls back to the built-in for an added template, warns on an unknown one, and reads a
- * field the overlay lacks from the built-in.
+ * per removed template and per removed or retyped field. A `definitions` key counts as a field of
+ * `definitions`. An added template or field is not listed: the runtime reads it from the built-in.
  *
  * @param {Record<string, Record<string, string>>} before
  * @param {Record<string, Record<string, string>>} after
- * @returns {string[]} Empty when no field was removed or retyped.
+ * @returns {string[]} Empty when no template or field was removed or retyped.
  */
 export function structureDiff(before, after) {
   const lines = [];
   for (const key of Object.keys(before).sort()) {
-    if (!(key in after)) continue;
+    if (!(key in after)) {
+      lines.push(`- ${key}`);
+      continue;
+    }
     const b = before[key];
     const a = after[key];
     for (const field of Object.keys(b).sort()) {

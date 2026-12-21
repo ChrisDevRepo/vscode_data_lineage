@@ -8,6 +8,7 @@
  * off, so LangChain retries (`maxRetries: 2`; never a 4xx other than 408/429). Only text the user
  * reads as it arrives streams; a plain request keeps the retry for a connection reset or 5xx, and
  * a started stream is never retried. A structured call is plain too, except on the Responses lanes.
+ * The Anthropic capabilities lookup is retried by the same caller policy as that generation.
  */
 import type { Logger } from '../../utils/log';
 import { isRecord } from '../../utils/isRecord';
@@ -18,7 +19,8 @@ import { ChatOpenAI } from '@langchain/openai';
 import OpenAI from 'openai';
 import type { StructuredOutputMethodOptions } from '@langchain/core/language_models/base';
 import { HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
-import { ModelPortError } from '../model/modelPort';
+import { AsyncCaller } from '@langchain/core/utils/async_caller';
+import { cancelledError, ModelPortError } from '../model/modelPort';
 import { sha256 } from '../support/sha256';
 import {
   ProviderModelPort,
@@ -100,7 +102,7 @@ interface NamedProvider {
    */
   capabilities?(
     entry: NamedModelEntry, credential: Credential, session: object, logger?: Logger,
-    environment?: HostEnvironment,
+    environment?: HostEnvironment, options?: CapabilityLookupOptions,
   ): Promise<ModelCapabilities | null>;
   /**
    * The provider's cache reads the tools and system as a prefix, measured: the chat declares
@@ -266,6 +268,15 @@ function anthropicClient(apiKey: string, connection: ReturnType<typeof endpoint>
   });
 }
 
+/**
+ * The LangChain retry policy of a call made from this process: the host's explicit
+ * `submissionRetries` (a throttling refusal with a retry interval only), else the default of two
+ * retries with the caller's own rules. The SDK's retries stay off under both.
+ */
+const retryPolicyOf = (retries: number | undefined) => (
+  retries === undefined ? { maxRetries: 2 } : submissionPolicy(retries)
+);
+
 function createAnthropic(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel {
   const retries = policy?.submissionRetries;
   // Eagerly: a refused endpoint fails the port, not its first request.
@@ -278,7 +289,7 @@ function createAnthropic(entry: NamedModelEntry, credential: Credential, streami
     createClient: (options) => anthropicClient(apiKey, connection, options),
     maxTokens: entry.maxOutputTokens,
     streaming,
-    ...(retries === undefined ? { maxRetries: 2 } : submissionPolicy(retries)),
+    ...retryPolicyOf(retries),
     ...level,
     invocationKwargs: entry.requestBody,
     // The SDK refuses a plain request whose output cap could run past ten minutes unless the
@@ -318,16 +329,39 @@ const LOOKUP_TIMEOUT_MS = 10_000;
 type CapabilityLookups = Map<string, Promise<ModelCapabilities | null>>;
 const sessionCapabilities = new WeakMap<object, Map<HostFetch | string, CapabilityLookups>>();
 
+/** Ends one turn's wait for the shared lookup; the lookup runs on for the other turns. */
+const WAITER = new AsyncCaller({ maxRetries: 0, onFailedAttempt: (error) => { throw error; } });
+
+function awaiting(lookup: Promise<ModelCapabilities | null>, signal?: AbortSignal): Promise<ModelCapabilities | null> {
+  if (!signal) return lookup;
+  return WAITER.callWithOptions({ signal }, () => lookup).catch((error: unknown) => {
+    throw signal.aborted ? cancelledError() : error;
+  });
+}
+
+/** What a turn brings to the lookup besides the entry. */
+interface CapabilityLookupOptions {
+  /** The host's `submissionRetries`; omit it for the default of the generation. */
+  readonly submissionRetries?: number;
+  /** Ends this turn's wait; the lookup shared by the session goes on. */
+  readonly signal?: AbortSignal;
+}
+
 /**
  * Read Anthropic model capabilities once per authorized provider route and chat session.
- * A failed lookup expires immediately and prevents submission. The request gives up
- * after {@link LOOKUP_TIMEOUT_MS} and the debug line names only the status.
+ * A failed lookup expires immediately and prevents submission. It is retried by the retry policy of
+ * the generation that follows it: the host's `submissionRetries` when set, else the default; a host
+ * route sends it once, as it sends each request ({@link HostFetch}). Each attempt gives up after
+ * {@link LOOKUP_TIMEOUT_MS} and the debug line names only the final status. An aborted
+ * `options.signal` ends that turn's wait at once, not the shared lookup.
  */
 function capabilitiesOf(
   entry: NamedModelEntry, credential: Credential, session: object, logger?: Logger,
-  environment?: HostEnvironment,
+  environment?: HostEnvironment, options: CapabilityLookupOptions = {},
 ): Promise<ModelCapabilities | null> {
   assertKeyedEnvironment(credential, environment);
+  // A turn stopped before this call (while its key was read) neither starts nor joins a lookup.
+  if (options.signal?.aborted) return Promise.reject(cancelledError());
   const connection = endpoint(entry, credential, ANTHROPIC_BASE_URL);
   const grant = credential.kind === 'host' ? credential.send : sha256(credential.apiKey);
   // The host chooses the actual endpoint and key from its record for this entry.
@@ -339,10 +373,12 @@ function capabilitiesOf(
   sessionCapabilities.set(session, grants);
   grants.set(grant, lookups);
   const known = lookups.get(route);
-  if (known) return known;
+  if (known) return awaiting(known, options.signal);
 
   const client = anthropicClient(keyOf(credential), connection);
-  const pending = client.models.retrieve(entry.model, {}, { maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS }).then(
+  // As the generation: a host sends each submission once (`createNamedChat`).
+  const caller = new AsyncCaller(retryPolicyOf(credential.kind === 'host' ? 0 : options.submissionRetries));
+  const pending = caller.call(() => client.models.retrieve(entry.model, {}, { maxRetries: 0, timeout: LOOKUP_TIMEOUT_MS })).then(
     ({ capabilities }) => capabilities,
     (error: unknown) => {
       lookups.delete(route);
@@ -353,7 +389,7 @@ function capabilitiesOf(
     },
   );
   lookups.set(route, pending);
-  return pending;
+  return awaiting(pending, options.signal);
 }
 
 async function listAnthropic(credential: ApiKeyCredential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {

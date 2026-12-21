@@ -74,6 +74,8 @@ export type ConfiguredModelPortOptions = ProviderModelPortOptions & {
   readonly entryId: string;
   /** Stable identity of the authorized session. Omit for a standalone model port. */
   readonly providerSession?: object;
+  /** Ends this turn's wait for the model's capabilities; the lookup the session shares goes on. */
+  readonly signal?: AbortSignal;
   /** Wait for a user action on the same live turn after a status read fails repeatedly. */
   readonly pauseSynthesis?: (signal?: AbortSignal) => Promise<void>;
 };
@@ -100,7 +102,7 @@ export async function createConfiguredModelPort(
   const submissionRetries = policy.data?.submissionRetries;
   const canEditCatalog = sources.readOnlyCatalog === false;
   const missingModel = canEditCatalog ? live?.emptyNotice ?? NO_MODEL_MESSAGE : NO_AVAILABLE_MODELS;
-  const { entryId, providerSession = {}, pauseSynthesis, ...portOptions } = options;
+  const { entryId, providerSession = {}, pauseSynthesis, signal, ...portOptions } = options;
   if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
     if (!live) throw new ModelPortError('invalid_request', missingModel);
     const chat = live.chat(entryId);
@@ -121,7 +123,7 @@ export async function createConfiguredModelPort(
   }
   const named = async (model: NamedModelEntry, credential: Credential) => {
     const capabilities = await NAMED_PROVIDERS[model.provider].capabilities?.(
-      model, credential, providerSession, options.logger, sources.environment,
+      model, credential, providerSession, options.logger, sources.environment, { submissionRetries, signal },
     );
     const background = asyncSynthesis === true && authorizeSynthesis && pauseSynthesis
       ? { authorize: () => authorizeSynthesis(model), pause: pauseSynthesis, statusReadRetries: policy.data?.statusReadRetries ?? 0 }

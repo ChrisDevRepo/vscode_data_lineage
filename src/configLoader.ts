@@ -157,14 +157,14 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
       const base = bundled?.value ?? EMPTY_TEMPLATE_SET;
       const override = await custom('ai.outputTemplateFile', 'AI output templates',
         (path) => `Data Lineage: Failed to load custom AI output templates from "${path}" — using built-in defaults.`,
-        (text, _source, warn) => {
+        (text, source, warn) => {
           const result = parse(text, base);
           const version = result.incompatibleVersion;
           if (version === undefined) return result;
           warn(
-            `Data Lineage: Custom AI output templates declare schemaVersion ${String(version ?? 'missing')} but this ` +
-            `release expects ${AI_TEMPLATE_SCHEMA_VERSION} — the template structure changed. Start from the current ` +
-            `bundled file and re-apply your edits; using built-in defaults until then.`,
+            `Data Lineage: Custom AI output templates "${source.path}" declare schemaVersion ${String(version ?? 'missing')} but this ` +
+            `release expects ${AI_TEMPLATE_SCHEMA_VERSION} — the template structure changed. The built-in templates are used. ` +
+            `Generate a new template file and adjust it.`,
             { customVersion: version ?? null, expectedVersion: AI_TEMPLATE_SCHEMA_VERSION, fallback: 'built-in defaults' },
           );
         });
@@ -187,8 +187,8 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
             const target = resolved.queryName ? ` (${resolved.queryName})` : '';
             warn(
               resolved.code === 'invalid-version'
-                ? `Custom DMV queries do not match contract version ${bundled.version} — start from the current `
-                  + 'bundled file and re-apply your edits; using built-in defaults until then.'
+                ? `Custom DMV queries do not match contract version ${bundled.version} — using built-in defaults. `
+                  + 'Generate a new DMV queries file and adjust it.'
                 : `Custom DMV queries rejected${target}: ${resolved.reason} Using built-in defaults.`,
               {
                 code: resolved.code,

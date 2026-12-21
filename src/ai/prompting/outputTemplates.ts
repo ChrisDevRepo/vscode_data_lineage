@@ -49,6 +49,10 @@ export function resolveAiOutputTemplates(text: string, base?: AiOutputTemplateSe
   const templates = { ...defaults.templates };
   const skipped: SkippedItem[] = [];
   const loadedKeys: string[] = [];
+  const malformed = (what: SkippedItem['what'], key: string) => {
+    if (!base) throw new Error(`Invalid AI output template bundle entry '${key}'.`);
+    skipped.push({ what, key, reason: 'entry is not an object with string fields' });
+  };
   for (const key of Object.keys(parsed)) {
     if (key !== 'schemaVersion' && key !== 'definitions' && !Object.hasOwn(templates, key)) {
       skipped.push({ what: 'AI template', key, reason: `unknown key — must be one of ${REQUIRED_AI_TEMPLATE_KEYS.join(', ')}` });
@@ -57,7 +61,9 @@ export function resolveAiOutputTemplates(text: string, base?: AiOutputTemplateSe
   for (const key of REQUIRED_AI_TEMPLATE_KEYS) {
     const entry = parsed[key];
     const instruction = entry?.instruction?.trim();
-    if (instruction) {
+    if (Object.hasOwn(parsed, key) && !entry) {
+      malformed('AI template', key);
+    } else if (instruction) {
       templates[key] = instruction;
       loadedKeys.push(key);
     } else if (!base || entry !== undefined) {
@@ -72,13 +78,18 @@ export function resolveAiOutputTemplates(text: string, base?: AiOutputTemplateSe
   for (const labels of Object.values(sections)) Object.freeze(labels);
 
   const definitions = { ...defaults.definitions };
+  if (Object.hasOwn(parsed, 'definitions') && !parsed.definitions) malformed('AI definition', 'definitions');
   for (const [key, patch] of Object.entries(parsed.definitions ?? {})) {
     if (!Object.hasOwn(definitions, key)) {
       skipped.push({ what: 'AI definition', key, reason: `unknown key — must be one of ${OUTPUT_DEFINITION_KEYS.join(', ')}` });
+    } else if (!patch) {
+      malformed('AI definition', key);
     } else if (patch.text !== undefined) {
       const text = patch.text.trim();
-      if (text) definitions[key as OutputDefinitionKey] = text;
-      else skipped.push({ what: 'AI definition', key, reason: "blank 'text' field" });
+      if (text) {
+        definitions[key as OutputDefinitionKey] = text;
+        loadedKeys.push(`definitions.${key}`);
+      } else skipped.push({ what: 'AI definition', key, reason: "blank 'text' field" });
     }
   }
   const value = Object.freeze({

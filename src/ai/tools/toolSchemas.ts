@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { toolRepairMetadata } from './toolRepairMetadata';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
-import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema, isIndirectOnly } from '../../engine/shared/bridgeContract';
+import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema, ObjectTypeSchema, isIndirectOnly } from '../../engine/shared/bridgeContract';
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { foreignQualifiedColumns, matchDeclaredColumns } from '../support/graphUtils';
@@ -83,6 +83,7 @@ const TARGET_COLUMNS_PHASE_DESCRIPTION =
 
 const NameListSchema = z.array(z.string().min(1));
 const IdListSchema = z.array(z.string());
+const ObjectTypeListSchema = z.array(ObjectTypeSchema);
 const START_EXCLUDE_TYPES_DESCRIPTION = 'Object types excluded from the approved scope.';
 /** The fresh sentence all three exclusion lists share, served once on the first. */
 const FRESH_EXCLUSION = ' Every exclusion list adds to what the GUI filter excludes; `[]` adds none.';
@@ -96,7 +97,7 @@ const START_ORIGIN_DESCRIPTION = 'Canonical object ID that anchors a fresh explo
 const StartPatchFields = {
   origin: StartOriginSchema.describe(START_ORIGIN_DESCRIPTION),
   depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
-  excludeTypes: NameListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + FRESH_EXCLUSION),
+  excludeTypes: ObjectTypeListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + FRESH_EXCLUSION),
   excludeSchemas: NameListSchema.describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
   excludeNodeIds: IdListSchema.describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
   passNodeIds: IdListSchema.describe(START_PASS_NODE_IDS_DESCRIPTION + FRESH_NONE),
@@ -113,7 +114,7 @@ const StartPatchFields = {
 export const StartExplorationRefineProviderInputSchema = z.object({
   origin: StartOriginSchema.nullable().describe(START_ORIGIN_DESCRIPTION),
   depth: StartDepthSelectionSchema.nullable().describe(DEPTH_DESCRIPTION),
-  excludeTypes: NameListSchema.nullable().describe(START_EXCLUDE_TYPES_DESCRIPTION),
+  excludeTypes: ObjectTypeListSchema.nullable().describe(START_EXCLUDE_TYPES_DESCRIPTION),
   excludeSchemas: NameListSchema.nullable().describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
   excludeNodeIds: IdListSchema.nullable().describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
   passNodeIds: IdListSchema.nullable().describe(START_PASS_NODE_IDS_DESCRIPTION),
@@ -317,7 +318,7 @@ export const PruneNeighborSchema = z.object({
 
 /** `questions` describe text; CT adds the column-continuation clause. */
 const questionsDescription = (clause: string): string =>
-  `Optional: ask a kept, eligible neighbor only what its SQL must answer${clause}.`;
+  `Ask a kept, eligible neighbor only what its SQL must answer${clause}; \`[]\` for none.`;
 const QUESTIONS_DESCRIPTION = questionsDescription('');
 const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column continuation');
 

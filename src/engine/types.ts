@@ -162,6 +162,18 @@ type ModelSource = 'dacpac' | 'database';
  */
 export const UNKNOWN_DB_PLATFORM = 'Unknown database platform';
 
+/**
+ * Platform labels, as `mapEngineMetadata` (DMV) and `parseDspPlatform` (DACPAC) emit them, whose
+ * primary keys are enforced. Fabric Data Warehouse and Synapse Dedicated Pool accept a primary key
+ * only as NOT ENFORCED, so duplicates can exist; an unknown, unrecognized or missing label proves
+ * nothing and also counts as not enforced.
+ */
+const KEY_ENFORCING_PLATFORM = /^(?:SQL Server \d{4}|Azure SQL (?:Database|Managed Instance|Edge|Hyperscale)|SQL Database in Fabric)$/;
+
+/** Whether a model's primary keys are enforced by its platform. */
+export const platformEnforcesKeys = (dbPlatform: string | undefined): boolean =>
+  KEY_ENFORCING_PLATFORM.test(dbPlatform ?? '');
+
 /** Metadata for a schema-level preview used in the project wizard. */
 export interface SchemaPreview {
   /** Checked source catalog policy; absent preserves legacy case-insensitive identity. */

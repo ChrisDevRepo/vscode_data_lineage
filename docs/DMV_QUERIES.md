@@ -248,8 +248,9 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
 
 ## What must stay fixed
 
-- **`version`** — must match the shipped YAML. A missing or different version
-  triggers a warning and the built-in queries are used.
+- **`version`** — must match the shipped YAML. With a missing or different version
+  a warning is shown and the built-in queries are used; generate a new file and
+  adjust it, as described [below](#in-vs-code).
 - **Query names and phases** — only the known catalog query names
   (`schema-preview`, `all-objects`, `platform-info`, `nodes`, `columns`,
   `constraints`, `dependencies`) are accepted, with no duplicates and matching
@@ -283,14 +284,12 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
 
 Use a [saved database connection](../SECURITY.md#connections). Sessions report the application name `Data Lineage Viz` and set `ApplicationIntent=ReadOnly`. This is a routing hint for availability groups and read scale-out. It does not block writes, so use a login with read permissions only.
 
-1. Open the **Command Palette** (`Ctrl+Shift+P`) and run **Data Lineage: Create DMV Queries**. This copies the built-in YAML into your workspace as `dmvQueries.yaml`.
+1. Open the **Command Palette** (`Ctrl+Shift+P`) and run **Data Lineage: Create DMV Queries**. This copies the built-in YAML into your workspace as `dmvQueries.yaml`; an existing file that differs is first renamed to `dmvQueries.yaml.<YYYYMMDD-HHmmss>.bak`.
 2. Set `dataLineageViz.dmvQueriesFile` to `dmvQueries.yaml` in VS Code Settings (`Ctrl+,`, search "dataLineageViz").
 3. Edit the SQL, for example add WHERE filters or adjust `sys.*` catalog JOINs.
 4. The file is read and validated before opening a database session at the start of each import step, so a valid edit applies to the next import. If the file is missing, unreadable, invalid YAML, or contains a disallowed query or non-catalog SQL, the draft is rejected with a safe warning (omitting draft and SQL text) and the built-in queries remain in use.
 
 In a workspace that is not trusted, a workspace value of `dataLineageViz.dmvQueriesFile` is ignored until the workspace is trusted.
-
-After an upgrade, move or rename your existing file, run **Data Lineage: Create DMV Queries** again and reapply your edits to the new copy.
 
 ### Check the import log
 

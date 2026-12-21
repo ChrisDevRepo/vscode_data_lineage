@@ -96,8 +96,10 @@ describe('parseParseRulesYaml (assets/defaultParseRules.yaml)', () => {
 });
 
 describe('AiOutputTemplatesConfigSchema negative/positive cases', () => {
-  it('rejects a scalar value under a template key', () => {
-    expect(() => parseAiOutputTemplatesYaml('schemaVersion: 1\nsummary: "just a string"\n')).toThrow();
+  it('parses a scalar value under a template key to undefined, so the resolver skips that key alone', () => {
+    const parsed = parseAiOutputTemplatesYaml('schemaVersion: 1\nsummary: "just a string"\n');
+    expect(Object.hasOwn(parsed, 'summary')).toBe(true);
+    expect(parsed.summary).toBeUndefined();
   });
 
   it('accepts a bare top-level schemaVersion scalar and round-trips it', () => {

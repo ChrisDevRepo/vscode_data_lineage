@@ -551,9 +551,7 @@ export class ProviderModelPort implements ModelPort {
         finishReason: typeof providerFinish === 'string' ? providerFinish : undefined,
         usage,
       });
-      if (finishReason === 'length' || (finishReason === 'unknown' && toolCalls.length === 0 && !message.text.trim())) {
-        throw incompleteReplyError(finishReason, this.chat.wire?.maxOutputTokens);
-      }
+      if (finishReason === 'length') throw incompleteReplyError(this.chat.wire?.maxOutputTokens);
       const truncated = usage?.inputTokens !== undefined && usage.inputTokens > 0
         && this.budget.tokenMargin.observe(usage.inputTokens, requestTokens, toolTokens);
       if (truncated) {
@@ -753,16 +751,10 @@ function observedFinishReason(metadata: Record<string, unknown>, toolCallCount: 
   return toolCallCount > 0 ? 'tool-calls' : 'stop';
 }
 
-/**
- * A reply cut at the output cap, or one with no text, call or finish (how a cut stream ends on a
- * lane without finish reasons). No model reply can correct either, so the turn stops at once.
- */
-function incompleteReplyError(finish: 'length' | 'unknown', cap: number | undefined): ModelPortError {
+/** A reply cut at the output cap: no model reply can correct it, so the turn stops at once. */
+function incompleteReplyError(cap: number | undefined): ModelPortError {
   const limit = cap === undefined ? 'the output limit' : `the output limit of ${cap} tokens`;
-  const advice = 'Pick a model with a larger output limit.';
-  return finish === 'length'
-    ? new ModelPortError('output_limit', `Provider ended the generation at ${limit} (finish_reason length). ${advice}`)
-    : new ModelPortError('provider_error', `Provider ended the generation with no text, no tool call and no finish_reason, as a reply cut at ${limit} does. ${advice}`);
+  return new ModelPortError('output_limit', `Provider ended the generation at ${limit} (finish_reason length). Pick a model with a larger output limit.`);
 }
 
 /** The streamed arguments as JSON, the text itself when not valid JSON, `{}` when none streamed. */

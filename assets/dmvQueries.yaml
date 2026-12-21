@@ -162,8 +162,8 @@ queries:
         is written inline in a column definition (e.g. [Price] MONEY CHECK ([Price] >= 0)).
         Table-level CK support (parent_column_id = 0) is a future addition.
 
-      This query is fully user-customizable. Override it by setting
-      dataLineageViz.dmvQueriesFile to a YAML file with a 'constraints' entry.
+      This query can be replaced by a 'constraints' entry in a custom DMV queries file with the
+      same `version`; only read-only sys.* catalog SQL is accepted. See docs/DMV_QUERIES.md.
       Required permission: VIEW DEFINITION (same as all other queries in this file).
     sql: |
       WITH fk_cols AS (

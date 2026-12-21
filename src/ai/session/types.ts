@@ -75,11 +75,11 @@ export interface ResultGraph {
 
 /**
  * Schema version of the AI output-templates contract (`aiOutputTemplates.yaml`). A custom overlay
- * (`ai.outputTemplateFile`) is honoured only on an equal version. Bump only when a field is
- * removed, renamed or retyped; adding or removing a template key never bumps. On mismatch the
- * overlay is skipped with an Output-channel warning; there is no migration code.
+ * (`ai.outputTemplateFile`) is honoured only on an equal version. Bump when a key or field is
+ * moved, merged, removed, renamed or retyped; adding a key or rewording never bumps. On
+ * mismatch the overlay is skipped with a warning; there is no migration code.
  */
-export const AI_TEMPLATE_SCHEMA_VERSION = 3;
+export const AI_TEMPLATE_SCHEMA_VERSION = 4;
 
 /**
  * Markdown-formatted instructions for AI report generation, loaded from
@@ -93,7 +93,7 @@ export interface AiOutputTemplates {
   title: string;
   /** Instructions for the 2-4 sentence intro paragraph before the sections. */
   intro: string;
-  /** Instructions for the 1-2 sentence closing rendered after the sections. */
+  /** Instructions for the closing rendered after the sections. */
   closing: string;
   highlights: string;
   notes: string;
@@ -117,11 +117,7 @@ export interface AiOutputTemplates {
    * repeat it per angle.
    */
   shared_capture: string;
-  /**
-   * Cross-section depth floor at SYNTHESIS: conditional rendering directives (column-rename tables,
-   * LaTeX formulas, code-fenced source guards, numbered state transitions), lifted across sections
-   * when the capture material supports them.
-   */
+  /** Cross-section rendering instructions at SYNTHESIS. */
   general: string;
   /**
    * Big-picture ETL closing pattern at SYNTHESIS, TECHNICAL angle only: when all bodied procedures

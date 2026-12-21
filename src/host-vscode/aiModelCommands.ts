@@ -125,7 +125,7 @@ function testConnection(entry: ModelEntry, apiKey: string, logger: Logger): Then
           reasoningEffort: vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get<string>('reasoningEffort'),
           secrets: { get: async (name) => name === apiKeySecretName(entry) ? apiKey : undefined },
         },
-        { entryId: entry.id, budget: calibrateTurnBudget(entry.maxInputTokens, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
+        { entryId: entry.id, signal, budget: calibrateTurnBudget(entry.maxInputTokens, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
       );
       signal.throwIfAborted();
       await port.completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal });

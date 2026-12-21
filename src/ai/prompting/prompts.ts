@@ -239,7 +239,7 @@ function buildSynthesisPrompt(
 ): string {
   const isCt = analysisMode === 'ct';
   const evidence =
-    'Evidence, in the last tool result: `detail_slots[]` — what each analyzed node does; `node_states[]` — each node\'s verdict and why; `synthesis_reminder` — engine facts: flow roles, edge direction, kept nodes without a detail slot and captured formulas' +
+    'Evidence, in `<synthesis_envelope>`: `detail_slots[]` — what each analyzed node does; `node_states[]` — each node\'s verdict; `synthesis_reminder` — engine facts: flow roles, edge direction, kept nodes without a detail slot and captured formulas' +
     (isCt ? ', plus the Column Trace Chain.' : '.');
   return [
     '## Task: write the report beside the graph',
@@ -248,7 +248,7 @@ function buildSynthesisPrompt(
     evidence,
     '',
     `- ${definitions.synthesis_section_grouping}`,
-    '- `highlight_groups[]`, `notes[]`, `summary`, `title`, `intro`, `closing`: follow their named output-template instructions.',
+    '- `highlight_groups[]`, `notes[]`, `summary`, `title`, `intro`: follow their named output-template instructions.',
     '- Every node with a `detail_slots[]` entry appears in a section (`sections[].node_ids`); a highlight group or a note does not cover it.',
     ...(isCt
       ? [

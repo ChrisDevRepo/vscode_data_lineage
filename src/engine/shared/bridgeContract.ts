@@ -34,7 +34,8 @@ export type LogCategory = (typeof LOG_CATEGORIES)[number];
  * @packageDocumentation
  */
 
-const ObjectTypeSchema = z.enum(OBJECT_TYPES);
+/** Object kinds accepted in bridge messages and in the model's `excludeTypes`. */
+export const ObjectTypeSchema = z.enum(OBJECT_TYPES);
 
 /** Upper bound on object ids in a tool call or bridge message: an input-size check, not a scope. */
 export const MAX_ID_LIST_LENGTH = 500;

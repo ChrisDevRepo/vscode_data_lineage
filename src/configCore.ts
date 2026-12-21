@@ -16,26 +16,24 @@ export type { SettingDeclaration, SettingDependency };
 
 /**
  * Shape of `assets/aiOutputTemplates.yaml` and custom overlays: an optional `schemaVersion`, an
- * optional `definitions` map, and one template object per report key. `catchall` rejects any other
- * scalar.
+ * optional `definitions` map, and one template object per report key. A malformed entry, or a
+ * malformed `definitions` block, parses to `undefined` under its key, so `resolveAiOutputTemplates`
+ * skips or rejects that key alone.
  *
  * `schemaVersion` is coerced to a number because the gate in `resolveAiOutputTemplates` compares
  * with strict `!==`; a quoted value in a `number | string` union would silently disable the
  * overlay. Capture `sections` are validated per key by {@link readAiOutputSections}.
  */
-const OutputDefinitionSchema = z.object({
-  scope: z.enum(['shared', 'bb', 'ct']).optional(),
-  text: z.string().optional(),
-}).passthrough();
+const OutputDefinitionSchema = z.object({ text: z.string().optional() }).passthrough().optional().catch(undefined);
 
 const AiOutputTemplatesConfigSchema = z.object({
   schemaVersion: z.union([z.number().int(), z.string().regex(/^\d+$/).transform(Number)]).optional(),
   /** Meanings and which details belong. Report instruction keys stay beside this key. */
-  definitions: z.record(z.string(), OutputDefinitionSchema).optional(),
+  definitions: z.record(z.string(), OutputDefinitionSchema).optional().catch(undefined),
 }).catchall(z.object({
   instruction: z.string().optional(),
   sections: z.unknown().optional(),
-}).passthrough());
+}).passthrough().optional().catch(undefined));
 
 /** Parsed AI-output-templates YAML; the return contract of {@link parseAiOutputTemplatesYaml}. */
 export type AiOutputTemplatesConfig = z.infer<typeof AiOutputTemplatesConfigSchema>;

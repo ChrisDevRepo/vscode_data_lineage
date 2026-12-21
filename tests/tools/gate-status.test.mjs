@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isCi, SKIP_EXIT_CODE, stepOutcome } from './gate-status.mjs';
+import { structureDiff, templateStructure } from './templateStructure.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = join(repoRoot, 'tests', 'tools', 'assert-template-schema-version.mjs');
@@ -99,7 +100,7 @@ const FIELDS = 'legacy:\n  instruction: text\n  stages: [active]\n';
 
 const HEAD = 'legacy:\n  instruction: text\n';
 const BUMP_CASES = [
-  ['a removed template needs no schemaVersion bump', FIELDS, '', 0, 'stdout', /^PASS /],
+  ['a removed template demands a schemaVersion bump', FIELDS, '', 1, 'stderr', /- legacy$/m],
   ['an added template needs no schemaVersion bump', '', FIELDS, 0, 'stdout', /^PASS /],
   ['an added field needs no schemaVersion bump', HEAD, FIELDS, 0, 'stdout', /^PASS /],
   ['a removed field demands a schemaVersion bump', FIELDS, HEAD, 1, 'stderr', /- legacy\.stages: array/],
@@ -113,3 +114,10 @@ for (const [name, baseline, current, status, stream, pattern] of BUMP_CASES) {
     assert.match(run[stream], pattern);
   });
 }
+
+test('a removed definitions key demands a schemaVersion bump', () => {
+  const structure = (text) => templateStructure(`definitions:\n${text}`);
+  const before = structure('  a: {text: x}\n  b: {text: y}\n');
+  assert.deepEqual(structureDiff(before, structure('  a: {text: x}\n')), ['- definitions.b: object']);
+  assert.deepEqual(structureDiff(before, structure('  a: {text: x}\n  b: {text: y}\n  c: {text: z}\n')), []);
+});

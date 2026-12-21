@@ -77,6 +77,9 @@ export function buildSmProtocol({ targetColumns }: { targetColumns?: string[] })
 }
 
 
+/** Engine fact served with `result.table_primary_keys`: what a listed key proves about a join. */
+const PRIMARY_KEY_FACT = 'A join that equates every column of a key listed in `result.table_primary_keys` matches at most one row of that table per row on the other side: omit a captured remark that it multiplies rows.';
+
 /**
  * Synthesis reminder, the last key of the completion tool_result JSON: the user question at the
  * highest-attention slot, plus the rule that belongs beside the evidence. The field skeleton lives
@@ -402,7 +405,7 @@ function buildCapturedFormulaFacts(result: SmResult, identifierCaseSensitive = f
 }
 
 /**
- * Tool-result envelope delivered to synthesis at SM completion: the "last tool result" the
+ * Envelope delivered to synthesis at SM completion as the `<synthesis_envelope>` user message the
  * synthesis prompt reads. The `lineage_submit_findings` completion branch and the host-graph
  * synthesis node both call its builder. {@link SmCompletionEnvelope.synthesis_reminder} carries the
  * question, the flow-role block (the only place the model learns which nodes are terminal
@@ -449,6 +452,7 @@ export function buildSmCompletionEnvelope(
     : result.edges.length > 0
       ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights)
       : '';
+  const keyBlock = result.tablePrimaryKeys && result.primaryKeysEnforced ? '\n' + PRIMARY_KEY_FACT : '';
   const passthroughFacts = buildPassthroughFlowFacts(result, identifierCaseSensitive, definitions);
   const passthroughBlock = passthroughFacts ? '\n' + passthroughFacts : '';
   const formulaFacts = buildCapturedFormulaFacts(result, identifierCaseSensitive);
@@ -472,7 +476,7 @@ export function buildSmCompletionEnvelope(
         .map(({ source, viaNodeId, atHop, ...state }) => state),
       detail_slots: assignEvidenceIds(result.detail_slots).slots.map(({ reason_for_visit, ...slot }) => slot),
     },
-    synthesis_reminder: buildSynthesisReminder(userQuestion, definitions) + flowBlock +
+    synthesis_reminder: buildSynthesisReminder(userQuestion, definitions) + keyBlock + flowBlock +
       passthroughBlock + formulaBlock + mustLinkBlock + mustCoverBlock,
   };
   return envelope;

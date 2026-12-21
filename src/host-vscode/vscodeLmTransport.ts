@@ -155,8 +155,8 @@ function toVscodeMessage(message: BaseMessage): vscode.LanguageModelChatMessage 
 }
 
 /**
- * Token usage from the UTF-8 JSON data part VS Code's built-in providers stream (OpenAI field
- * names); `undefined` when malformed.
+ * Token usage from the UTF-8 JSON data part some providers stream (OpenAI field names), an
+ * undocumented convention, not a VS Code contract; `undefined` when malformed.
  */
 function parseUsageData(data: unknown): UsageMetadata | undefined {
   if (!(data instanceof Uint8Array)) return undefined;
@@ -290,8 +290,10 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       }
       if (signal?.aborted) throw cancelledError();
       host = undefined; // Finished naturally: nothing left to close.
-      // VS Code passes no finish reason, and a stream cut at the output cap looks finished. Only a
-      // usage part shows the provider ended it, so only then is a finish reason set.
+      // VS Code passes no finish reason, and a stream cut at the output cap looks finished. A usage
+      // part is an undocumented convention some providers send: seen, the provider ended the
+      // stream and a finish reason is set; absent, it proves nothing (a cap cut can arrive without
+      // one, and so can a finished reply), so none is set.
       yield chunk(new AIMessageChunk({
         content: '',
         ...(ended ? { response_metadata: { finish_reason: calls > 0 ? 'tool_calls' : 'stop' } } : {}),

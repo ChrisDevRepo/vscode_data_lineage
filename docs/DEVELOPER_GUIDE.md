@@ -88,7 +88,7 @@ Extension Development Host.
 | [`src/index.tsx`](../src/index.tsx), [`src/index.html`](../src/index.html), [`src/webview/`](../src/webview/) | Webview entry points: `index.tsx` picks the VS Code adapter and calls the shared bootstrap `mountWebview`. |
 | [`assets/`](../assets/) | `defaultParseRules.yaml`, `dmvQueries.yaml`, `aiOutputTemplates.yaml` and the demo `.dacpac`. |
 | [`tests/`](../tests/) | `unit/`, `integration/`, `scale/`, plus `fixtures/`, `harness/`, `stubs/` and `tools/`. |
-| [`scripts/`](../scripts/) | Install repair, third-party notices and the isolated search worker build for single-file Node bundles. |
+| [`scripts/`](../scripts/) | Third-party notices and the isolated search worker build for single-file Node bundles. |
 
 ## How the parts fit together
 
@@ -311,6 +311,11 @@ node tests/tools/assert-template-schema-version.mjs --write-definitions
 
 Include the generated `src/ai/prompting/outputDefinitions.generated.json` in
 the change. `npm run gate` checks the generated fallback and the template schema version.
+When a template or field is moved, merged, removed, renamed or retyped, raise `schemaVersion`
+in the YAML and `AI_TEMPLATE_SCHEMA_VERSION` in `src/ai/session/types.ts` together and add a
+`CHANGELOG.md` line telling users to re-create their file. Adding a key or rewording a text
+needs no new version. Give each new or edited entry a one-line comment: what it is about and
+what a user can set.
 
 ### Add a setting or command
 

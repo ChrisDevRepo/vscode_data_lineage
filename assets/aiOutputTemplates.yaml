@@ -13,8 +13,9 @@
 # report — the instruction keys below.
 # definitions — the block at the end of this file: wording the code serves by key name.
 #   text:   sent to the AI where the code uses that key. Change this to change the wording.
-#   scope:  label only: shared (any answer), bb (whole-object analysis) or ct (column trace).
+#   scope:  label only: shared (any answer) or ct (column trace). Editing it does nothing.
 # Routing, which tool, the JSON message, rejection and repair are not in this file.
+# A comment above an entry says what it is about, where its text is used, and what you may change or must keep.
 #
 # The three stages, and which blocks fire in each:
 #
@@ -22,28 +23,29 @@
 #               questions answered with the discovery read tools
 #               → discovery_chat
 #
-#   active      per-hop analysis. Each fired *_capture writes ONE section:
-#               business → 1, technical → 1, both → 2. Blocks are independent.
-#               → business_capture, technical_capture, structural_callouts,
-#                 column_trace_capture (column-trace mode only)
+#   active      per-hop analysis. business_capture and technical_capture write
+#               one section each (both → 2); the other blocks add to them.
+#               → business_capture, technical_capture, shared_capture,
+#                 structural_callouts, column_trace_capture (column-trace mode only)
 #
 #   synthesis   final document. The AI writes these parts; the engine assembles,
 #               numbers, and decorates them — do not template what the engine builds.
 #               → summary, title, intro, closing, highlights, notes, general,
 #                 loading_pattern (technical only)
 #
-# Your own copy: set `dataLineageViz.ai.outputTemplateFile`. It merges over this
-# file and your keys win — but only while its `schemaVersion` matches the one
-# below. On a mismatch it is skipped with a warning in the Output channel; re-run
-# "Data Lineage: Create AI Output Templates" and re-apply your edits.
+# Your own copy may hold only the keys you change; a key you leave out keeps the
+# text of this file. The copy is used only while its `schemaVersion` equals the
+# one below. With another version or none it is ignored with a warning and this
+# file is used: generate a new copy and adjust it.
 #
-# Per-key reference: docs/AI_PROMPTS.md
+# How to create and select a copy, and the per-key reference: docs/AI_PROMPTS.md
 # ──────────────────────────────────────────────────────────────────────────────
 
-schemaVersion: 3
+schemaVersion: 4
 
-# ── Discovery (chat-only) — editable via overlay ─────────────────────────────
+# ── Discovery (chat-only) ────────────────────────────────────────────────────
 
+# First chat reply, before any analysis: form and content of the answer. Free to change.
 discovery_chat:
   stages: [discovery]
   instruction: >
@@ -59,6 +61,7 @@ discovery_chat:
 
 # ── Card + top of the document ───────────────────────────────────────────────
 
+# Final report: the one line on the info card. Free to change.
 summary:
   stages: [synthesis]
   instruction: >
@@ -66,6 +69,7 @@ summary:
     where its data lands.
   example: ""
 
+# Final report: the heading above the sections. Free to change; a title over 120 characters is refused.
 title:
   stages: [synthesis]
   instruction: >
@@ -73,6 +77,7 @@ title:
     ending on the final output object where it fits.
   example: ""
 
+# Final report: the paragraph before the sections. Free to change.
 intro:
   stages: [synthesis]
   instruction: >
@@ -81,10 +86,7 @@ intro:
     the architectural context.
   example: ""
 
-# Section assembly (lift + group + label) is governed by buildSynthesisPrompt()
-# in src/ai/prompting/prompts.ts — kept there to avoid duplication with the synthesis cue.
-# This file documents only the parts the AI writes from scratch.
-
+# Final report: the last paragraph after the sections. This text is not sent when fewer than three objects were analyzed.
 closing:
   stages: [synthesis]
   instruction: >
@@ -93,12 +95,12 @@ closing:
     the mechanism to the sections.
   example: ""
 
-# `description` is engine output (built by orderAndAssemble in src/ai/tools/presentResult.ts
-# from title + intro + sections[] + closing) — NOT an AI-writeable field.
-# No instruction template here, by design.
+# The assembled report text (title, intro, sections and closing together) is built by the app:
+# it has no entry here.
 
 # ── Graph-side decorations ───────────────────────────────────────────────────
 
+# Final report graph: which landmark nodes are colored and how the legend names each color; a legend label is limited to 60 characters.
 highlights:
   stages: [synthesis]
   instruction: >
@@ -108,6 +110,7 @@ highlights:
     values. Carry-through stays uncolored. Each legend label (~40 chars)
     names the role its nodes share.
 
+# Final report graph: the caption below each object. Free to change; every object keeps one note.
 notes:
   stages: [synthesis]
   instruction: >
@@ -117,14 +120,12 @@ notes:
   example: "Aggregates monthly invoices"
 
 # ── Per-hop capture (active phase) ───────────────────────────────────────────
-# Each fired *_capture template produces ONE `<angle>_section` field of submit_findings.
-# Under classification `both` both recipes fire (two fields); a single-angle
-# lock fires one recipe (one field): business_section / technical_section. Recipes are independent specs
-# with no cross-references; only `shared_capture` (below) applies to every field. Each is self-contained;
-# synthesis groups across nodes at the next phase.
+# The analysis of each object. The business and the technical recipe each write one section per object:
+# a business-only question uses the first, a technical-only question the second, a question of both kinds
+# both. The recipes do not refer to each other; only `shared_capture` applies to both. The final report
+# groups the sections across objects afterwards.
 
-# Coverage that applies to every fired recipe, served once ahead of the recipes (a per-recipe copy repeats it
-# under `both`). Rendered as an unlabelled "- <instruction>" bullet.
+# Analysis step, both recipes: coverage rules (grain, SQL snippets, bullets), sent once ahead of them. Free to change.
 shared_capture:
   stages: [active]
   instruction: >
@@ -147,8 +148,8 @@ shared_capture:
     Where it eases scanning, use bullets for parallel facts, `name` — effect for switches and parameters, tables for shared attributes; Steps is a numbered list, and identifiers and literals go in backticks.
   example: ""
 
-# `sections` lists the bold labels this recipe writes, in order. Synthesis serves the labels of the active
-# angle(s) in `general` (Section structure), so a label is declared here once and nowhere else.
+# Analysis step: the business section of each object (what the data means), reused in the report. Keep the numbered items in step with `sections`.
+# sections: the bold labels, in order; the final report uses the same list.
 business_capture:
   stages: [active]
   sections: [Purpose, Rules and branches, Grain, Calculation logic, Steps, Loading, Error handling, Gaps]
@@ -172,8 +173,8 @@ business_capture:
     </scope_relevance>
   example: ""
 
-# `sections` lists the bold labels this recipe writes, in order. Synthesis serves the labels of the active
-# angle(s) in `general` (Section structure), so a label is declared here once and nowhere else.
+# Analysis step: the technical section of each object (how the SQL runs and which rows survive), reused in the report. Keep the numbered items in step with `sections`.
+# sections: the bold labels, in order; the final report uses the same list.
 technical_capture:
   stages: [active]
   sections: [Purpose, Rules and branches, Grain, Steps, Loading, Error handling, Gaps]
@@ -189,11 +190,8 @@ technical_capture:
     Put filters, literals, defaults, time functions, predicate shapes and assignments under Rules or Steps as factual behavior.
   example: ""
 
-# ── Structural callouts (active phase, bodied focus) ─────────────────────────
-# One contract for the ⚠️ findings every capture angle may raise. Fires once per
-# bodied hop beside whichever capture recipes the classification fires, so the
-# rule is sent once under `both` instead of once per angle.
-
+# ── Structural callouts (active phase) ───────────────────────────────────────
+# Analysis step: when a ⚠️ warning may be written, for business and technical alike. Free to change.
 structural_callouts:
   stages: [active]
   instruction: |
@@ -202,28 +200,17 @@ structural_callouts:
     ⚠️ Rows silently dropped — `WHERE o.BranchId = b.BranchId` on nullable
     `BranchId` in `vwLoans`: a loan with no branch never reaches `FactCircA`.
 
-# ── Column Trace capture (active phase, CT mode only) ────────────────────────
-# Fires additively alongside business_capture / technical_capture when the
-# session has targetColumns set. Instructs the AI to fill out the column_flow
-# JSON per hop. CT-mode-gated in templateRenderer.ts → CT_MODE_GATED.
-# The shared captures handle SQL semantics; this adds column-flow evidence.
+# ── Column trace capture (active phase, column trace only) ───────────────────
 
+# Column trace, analysis step: what to explain for each traced column, beside the recipes above. Keep the name `column_flow`: the app reads that answer field.
 column_trace_capture:
   stages: [active]
   instruction: |
     Map Active columns and their in-scope SQL sources in column_flow. Explain each effect on these columns once, briefly. Reserve Gaps for missing evidence that changes the answer at this hop.
 
-# Per-angle section assembly (business / technical / both) is governed by
-# buildSynthesisPrompt() in src/ai/prompting/prompts.ts. No separate per-angle templates
-# here — the lift+group+label rule is identical for both angles and lives in
-# the synthesis cue to avoid duplication.
-
 # ── Cross-section rendering at synthesis ─────────────────────────────────────
-# Always-on at synthesis. Describes HOW captured content renders consistently
-# across every section in the assembled document. Conditional triggers — each
-# rule fires only when the captured slot bodies contain the underlying
-# material; the AI does NOT invent tables / formulas / fences without source.
 
+# Final report: layout rules for every section (formulas, steps, callouts); each rule applies only where the analyses hold that material.
 # `{{sections}}` is replaced by the `sections` labels of the active angle(s): business, technical, or both (ordered union).
 # An instruction without the placeholder is sent as written.
 general:
@@ -232,18 +219,16 @@ general:
     Render what the captured bodies contain, business meaning first; nothing is invented to fill a bullet:
     - **Section structure**: use only these bold labels, in this order when applicable: {{sections}}. Embed formulas in the relevant rule or step, on their own lines with explanation or in a table with short descriptions. In a table cell, write cardinality or absolute value as `\lvert…\rvert` or in prose; a bare `|` inside `$…$` splits the cell. Never make a Formulas subsection or isolated inventory. Put lifecycle transitions under Steps and normal defaults under Rules and branches. Business explains meaning and consequences, technical explains execution, and both states shared facts once. Omit empty or inapplicable labels, including None/not applicable boilerplate and lists of absent mechanisms. Gaps contains only material unresolved questions. Preserve substantive facts without repeated wording.
     - **Steps**: a real markdown numbered list, one step per line. Put tables and SQL fences on separate lines with blank lines around them.
-    - **Column renames**: a `| From | To | Business meaning |` row per rename or derivation only when the backend does not supply that inventory; backend-ownership instructions take precedence over Column mapping tables.
+    - **Column renames**: where a rename is stated, pair the old and new name in prose.
     - **Source guards**: short WHERE / JOIN / MERGE predicates, not whole statements.
     - **Status lifecycles**: numbered transitions.
     - **Callouts**: each captured ⚠️ sits once, in its section, as its own markdown list item (`- ⚠️ …`), never merged onto the same line as another callout; impact before mechanism in a business mission.
     - **Scope**: a side branch the question did not ask about is one line in the section it hangs off — never a section, a highlight, or a deletion. A column trace follows the traced column's value chain within approved scope, distinguishing terminal sources from scope boundaries.
   example: ""
 
-# ── Big-picture ETL closing — TECHNICAL angle only ───────────────────────────
-# Classification-gated to ['technical', 'both'] in templateRenderer.ts.
-# Skips entirely on business-only missions because business framing names
-# domain consequences, not load shapes.
+# ── Big-picture ETL closing — technical angle only ───────────────────────────
 
+# Final report, technical or combined answers only: one remark on how the objects load their tables; left out of business-only answers. Free to change.
 loading_pattern:
   stages: [synthesis]
   instruction: >
@@ -259,16 +244,26 @@ loading_pattern:
 
 # ── definitions ────────────────────────────────────────────────────────────────
 # Wording used in prompts and tool schemas. Edit `text`; `scope` is a label only.
+# "Completes a sentence" marks a text the app starts or continues: write only the missing part.
+# Names in `backticks`, field names and tag names belong to the app: keep them as they are.
 definitions:
+  # Analysis step of each object: what the AI may claim from the SQL it was given. Free to change.
   evidence_grounding:
     scope: shared
     text: "Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence."
+  # Final report: when a calculation may be explained. Free to change.
   calculation_grounding:
     scope: shared
     text: "Ground claims in supplied evidence; explain a calculation only from its supplied defining expression."
+  # Column trace, final report: what goes into Steps instead of a mapping table.
+  # Completes the sentence "... Do not add ... separate trace block; ".
   column_trace_details:
     scope: ct
     text: "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead."
+  # Column trace, analysis step: the instruction under the traced columns is built from the next four entries.
+  # When only the traced columns may be recorded as outputs: `column_trace_incoming_tasks` (at a procedure
+  # `column_trace_procedure_inputs` instead), then `column_trace_narrow_outputs`; otherwise `column_trace_open_outputs`.
+  # At a procedure: how a written column is read. Keep the meaning of an omitted column: the app checks it.
   column_trace_procedure_inputs:
     scope: ct
     text: >-
@@ -276,50 +271,65 @@ definitions:
       expression or literal is explicit. An omitted INSERT column or DEFAULT leaves the value
       to the destination. Keep the columns deciding row eligibility as indirect suppliers; exclude
       the destination itself from `upstream_columns`.
+  # Not at a procedure: the line under the incoming columns. Rarely worth changing.
   column_trace_incoming_tasks:
     scope: ct
     text: These are the incoming column tasks.
+  # The AI may record only the traced columns as outputs. Keep that limit: the app refuses other outputs.
   column_trace_narrow_outputs:
     scope: ct
     text: >-
       Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must
       be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated
       column analysis in the section fields.
+  # Any output fed by the incoming columns may be recorded, renamed ones included.
   column_trace_open_outputs:
     scope: ct
     text: >-
       Trace each incoming column through the SQL to every eligible output it feeds, including
       downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep
       out-of-scope sources and unrelated analysis in the section fields.
+  # Column trace, analysis step: introduces the open questions of an earlier object, one per line below it.
+  # Introduces a list; keep the colon at the end. Keep the rule that a source outside the approved scope is not listed: the app refuses it.
   column_trace_continuation:
     scope: ct
     text: >-
       Column-chain continuations opened on an earlier hop for this focus. Address them; a source on
       a neighbor with `in_approved_scope: false` ends the chain here: no `upstream_columns` entry,
       the fact in the section fields:
+  # column_transform_classes and upstream_column_kinds describe answer fields the app checks:
+  # wording that changes their meaning can cause rejected replies.
+  # Column trace: what each tag means. Moving a use from one tag to another changes the edge drawn.
+  # Direct tags: pass_through, compute, aggregate. Indirect tags: combine, filter. The app fixes the names and the line each draws; what each tag means is your text.
   column_transform_classes:
     scope: ct
     text: "Classify end to end for out_col ([] if SQL unclear). Any pass_through, compute or aggregate tag creates a direct edge: pass_through unchanged out_col value, compute operands of the expression yielding out_col (including CASE conditions), aggregate for value arguments of an aggregate yielding out_col. Use combine for join, grouping, partition or ordering keys and filter for predicates selecting contributing rows. Row-only inputs get only combine/filter tags; describe intermediate operations in note. Retain mixed value and row roles. Ignore display-only sorting."
+  # Column trace: which source columns the AI lists for each output column. Keep "all value inputs and row conditions": the app refuses a neighbor left unaccounted for.
   upstream_column_kinds:
     scope: ct
     text: "List every in-scope source of out_col. Include all value inputs and row conditions. Resolve parameters, computed aliases and caller bindings. Exclude unused expressions and this entry’s writes_to column even in comparisons (describe in section fields). Keep every other join/filter column. [] only without in-scope sources."
+  # Start of the prompt for chat replies, analysis steps and the final report: who the assistant is (role) and how lineage is written (format). Free to change.
   general_system_role:
     scope: shared
     text: You are the data-lineage assistant. Users see SQL object dependencies as a graph.
   general_lineage_format:
     scope: shared
     text: Describe lineage in tables, lists and prose.
+  # Chat reply to a request for query results or row values. Completes the sentence "You read the lineage graph only and execute nothing: ".
   general_data_request_decline:
     scope: shared
     text: a request for query results, row values, or running a statement gets a short decline, never an exploration.
+  # First chat reply: what to say when the question is not about a database object. Free to change.
   discovery_unrelated_question:
     scope: shared
     text: If the question does not refer to a database object, directly or through the conversation, briefly decline and offer to help with lineage.
+  # Before the first reply: sorts the user's message into one of the routes the app defines. The routes are fixed; the "in doubt" rule is yours.
   entry_detection_guidance:
     scope: shared
     text: |-
       Classify the latest user message of a SQL data-lineage chat into one entry route, each defined in the entry field. Earlier turns only resolve what it refers to.
       Choose discovery whenever in doubt; the user can still switch to a column trace at the approval step.
+  # Chat replies after an analysis is finished: formatting. Free to change.
   completed_chat_format:
     scope: shared
     text: >-
@@ -327,18 +337,23 @@ definitions:
       Use short headings and bullets when they improve scanning; avoid wall-of-text paragraphs.
       SQL always goes in fenced ```sql blocks.
       Use tables only for comparisons, risks, or compact column summaries where row/column layout adds clarity.
+  # Final report and follow-up edits: bold labels inside a section. Keep "no `#` headings": the app writes the headings.
   presentation_section_headings:
     scope: shared
     text: 'Inside a section body use bold labels, never `#` headings; the engine owns the title, the section headings and the object headers.'
+  # Follow-up edits to a finished report: how much detail to keep. Free to change.
   completed_report_depth:
     scope: shared
     text: Depth is the follow-up ask, not an archive lift. Keep exact node IDs, parameter names, and formulas intact in text you do author.
+  # Final report: how much captured detail each section keeps. Free to change.
   synthesis_report_depth:
     scope: shared
     text: '`sections[].text` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees.'
+  # Final report, only when an analysis captured SQL: where a quoted SQL block goes. Keep "by its id": the app inserts the SQL.
   synthesis_report_sql_reference:
     scope: shared
     text: Where a captured SQL block supports an item in this report, keep it at the item's end by its id.
+  # Final report, only when an analysis captured SQL: how the AI reuses a captured SQL block. Keep the id rule: the app inserts the SQL.
   synthesis_captured_sql_reuse:
     scope: shared
     text: >-
@@ -346,53 +361,69 @@ definitions:
       reuse that SQL unchanged, write only the opening line with its id and close the fence with no
       body; the engine inserts the captured SQL at that spot. Writing SQL out yourself is always
       allowed.
+  # Final report: which ⚠️ warnings from the analyses are kept. Free to change.
   synthesis_preserve_warnings:
     scope: shared
     text: Preserve captured evidence-supported warnings; do not create new ⚠️ callouts from defaults, normal behavior, unresolved gaps or SQL comments during synthesis.
+  # Final report: when an open question of one object counts as answered by another. Free to change.
   synthesis_resolve_gaps:
     scope: shared
     text: 'Resolve node-local gaps against the completed archive: a fact established by another analyzed node is no longer an unresolved gap in the final report.'
+  # Final report: how sections are grouped. The grouping is yours; every analyzed object must stay linked in a section.
   synthesis_section_grouping:
     scope: shared
-    text: '`sections[]`: the answer, grouped by what best answers the question (`suggested_sections` is a starting point) — regroup freely. Link the nodes each section documents, raw source and target tables included.'
+    text: '`sections[]`: the answer, grouped by what best answers the question (`suggested_sections` offers groups, not an order) — regroup freely. Link the nodes each section documents, raw source and target tables included.'
+  # Final report, business and technical together: where a shared fact is stated. Free to change.
   synthesis_keep_distinct_angles:
     scope: shared
     text: When business and technical were both captured, state each fact once, under the angle whose question it answers.
+  # Final report: Markdown, formulas and SQL blocks. Free to change.
   synthesis_markdown:
     scope: shared
     text: 'Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.'
+  # Final report: when to mention an object outside the filter, as a note on an object in the graph. Free to change.
   synthesis_outside_scope_notes:
     scope: shared
     text: 'A hop''s text and `outside scope` in the flow facts show where objects lie outside the filter context. One that may be important for the question gets a `notes[]` entry on the node it hangs off: it was not traced further because it is outside the filter context.'
+  # The three discovery_summary_* texts write a short memo of the first answer. It opens the full plan you approve, and later analysis steps read it. system: how the memo is written. Free to change.
   discovery_summary_system:
     scope: shared
     text: |-
       Compose one internal memo for your later lineage hops.
       Every clause must come from the supplied <original_question> and <discovery_answer>, because later hops treat this memo as established fact.
       Plain prose only: no headings, bullets, or diagrams.
+  # Memo length and form: plain text only, no tool call. Keep "text only".
   discovery_summary_shape:
     scope: shared
     text: |-
       Compose a 2–4 sentence discovery summary for this pending SM exploration proposal; it will ride in every hop's stable prefix as `<discovery_summary>`.
       Reply with text only this turn. Output the memo as a single paragraph, 2–4 sentences total.
+  # Memo content: what it must contain. Free to change.
   discovery_summary_content:
     scope: shared
     text: 'Include: (1) the user''s original question, close to verbatim; (2) the headline finding from the discovery answer; (3) any user-stated semantic constraint the structural fields cannot capture.'
+  # Analysis step, when a question reaches an object through another object: completes the sentence "If <this object> ".
   passthrough_capture:
     scope: shared
     text: contributes to it, capture the rules, calculations, and thresholds it uses to produce these values, not only which columns feed the downstream node.
+  # Column trace only: follows the sentence above directly.
   passthrough_ct_grounding:
     scope: ct
     text: Ground that in the traced column.
+  # Final report: length and order of the sections, sent right after the user's question. Free to change.
   synthesis_evidence_order:
     scope: shared
     text: 'Length follows the captured evidence, not the question: every kept node keeps its rules, predicates and formulas. Sections run in graph order — terminal sources, then each transform, then the origin and what reads it.'
+  # Column trace, final report: how briefly an object is treated that only filters or joins. Free to change.
   synthesis_ct_non_value_nodes:
     scope: ct
     text: 'A chain node that does not carry, persist or terminate the traced column gets one line on what it does to the rows: join, filter, predicate or set operation.'
+  # Final report: how to describe an object that has no analysis of its own; the list of those objects follows.
+  # Introduces a list; keep the colon at the end. Keep the field names in backticks.
   synthesis_kept_node_facts:
     scope: shared
     text: 'Kept nodes without a detail slot (engine flow facts). `written by (none)`: no object in the loaded SQL writes the node; state that as its load, not as an unknown. Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer''s or reader''s captured SQL — and give it a `sections[].node_ids` entry and a `notes[].node_id` entry:'
+  # Analysis step, every angle: how notes, formulas and warnings are written. Keep the doubled-backslash rule: the app checks it too.
   capture_recipe:
     scope: shared
     text: |-
