@@ -23,10 +23,11 @@ const isExternal = (node: DrawioNode) => (isCluster(node)
   ? !!node.data.isExternalOnly || isExternalOnlyTypeBreakdown(node.data.typeBreakdown)
   : node.data.objectType === 'external');
 
+const attrs = (record: Record<string, string | number>) =>
+  Object.fromEntries(Object.entries(record).map(([key, value]) => [`@_${key}`, value]));
+
 /** An mxCell in the XML builder's `@_` notation; no geometry means a relative edge geometry. */
 function cell(values: Record<string, string | number>, geometry?: { x: number; y: number; width: number; height: number }) {
-  const attrs = (record: Record<string, string | number>) =>
-    Object.fromEntries(Object.entries(record).map(([key, value]) => [`@_${key}`, value]));
   return { ...attrs(values), mxGeometry: attrs({ ...(geometry ?? { relative: 1 }), as: 'geometry' }) };
 }
 
@@ -37,6 +38,22 @@ function objectLabel(d: CustomNodeData, identifierCaseSensitive: boolean): strin
   return `${TYPE_COLORS[d.objectType]?.icon ?? '■'} ${CAPTION}${d.inDegree}↓ ${d.outDegree}↑</span><br>`
     + `<b>${escHtml(graphObjectLabel(d))}</b><br>${CAPTION}${escHtml(schema)}</span>`;
 }
+
+const clusterMeta = (d: SchemaNodeData) => ({
+  label: `<b>${escHtml(d.schemaName)}</b><br>${CAPTION}${d.objectCount} OBJECTS</span>`,
+  tooltip: `${d.schemaName}\nObjects: ${d.objectCount}`,
+  fullName: d.schemaName,
+  inputCount: 0,
+  outputCount: 0,
+});
+
+const objectMeta = (d: CustomNodeData, identifierCaseSensitive: boolean) => ({
+  label: objectLabel(d, identifierCaseSensitive),
+  tooltip: `${d.fullName}\nType: ${d.objectType}\nIn: ${d.inDegree}\nOut: ${d.outDegree}`,
+  fullName: d.fullName,
+  inputCount: d.inDegree,
+  outputCount: d.outDegree,
+});
 
 /**
  * Writes the graph as a Draw.io file: a schema legend, one card per object or collapsed schema at
@@ -65,13 +82,15 @@ export function exportToDrawio(
   const minX = Math.min(0, ...nodes.map(node => node.position.x));
   const minY = Math.min(0, ...nodes.map(node => node.position.y));
   const cards = nodes.map(node => {
-    const [value, width, height] = isCluster(node)
-      ? [`<b>${escHtml(node.data.schemaName)}</b><br>${CAPTION}${node.data.objectCount} OBJECTS</span>`, 160, 56]
-      : [objectLabel(node.data, identifierCaseSensitive), 180, 70];
-    return cell(
-      { id: `node:${node.id}`, value, style: `${CARD_STYLE}strokeColor=${colorOf(schemaOf(node), isExternal(node))};`, vertex: 1, parent: 1 },
-      { x: Math.round(node.position.x - minX + ORIGIN.x), y: Math.round(node.position.y - minY + ORIGIN.y), width, height },
-    );
+    const [meta, width, height] = isCluster(node) ? [clusterMeta(node.data), 160, 56] : [objectMeta(node.data, identifierCaseSensitive), 180, 70];
+    // The object wrapper carries the hover and tool metadata; its id is the card's edge endpoint.
+    return {
+      ...attrs({ id: `node:${node.id}`, ...meta }),
+      mxCell: cell(
+        { style: `${CARD_STYLE}strokeColor=${colorOf(schemaOf(node), isExternal(node))};`, vertex: 1, parent: 1 },
+        { x: Math.round(node.position.x - minX + ORIGIN.x), y: Math.round(node.position.y - minY + ORIGIN.y), width, height },
+      ),
+    };
   });
   const ids = new Set(nodes.map(node => node.id));
   const edgeCells = edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)).map((edge, i) => {
@@ -84,8 +103,12 @@ export function exportToDrawio(
     });
   });
 
-  const root = { mxCell: [{ '@_id': 0 }, { '@_id': 1, '@_parent': 0 }, ...legendCells, ...cards, ...edgeCells] };
-  const file = { mxfile: { diagram: { '@_name': 'Data Lineage', '@_id': 'lineage', mxGraphModel: { root } } } };
-  return '<?xml version="1.0" encoding="UTF-8"?>\n'
-    + new XMLBuilder({ ignoreAttributes: false, format: true, suppressEmptyNode: true }).build(file);
+  const root = { mxCell: [{ '@_id': 0 }, { '@_id': 1, '@_parent': 0 }, ...legendCells, ...edgeCells], object: cards };
+  const file = { mxfile: { diagram: { '@_name': 'Data Lineage', '@_id': 'lineage', mxGraphModel: { '@_tooltips': 1, root } } } };
+  // Line breaks become &#10;: a raw newline in an attribute reads back as a space.
+  const builder = new XMLBuilder({
+    ignoreAttributes: false, format: true, suppressEmptyNode: true, processEntities: false,
+    attributeValueProcessor: (_name, value) => escHtml(String(value)).replace(/\n/g, '&#10;'),
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${builder.build(file)}`;
 }
