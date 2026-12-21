@@ -7,7 +7,8 @@
 - Your own AI models by API key (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint, with a thinking level setting (`dataLineageViz.ai.reasoningEffort`; `default` leaves each provider's own level).
 
 ### Changed
-- AI output templates (version 3) can customize `definitions` for chat replies, discovery summaries, capture recipes and final reports. A custom file from 1.2.x still loads; its `structural_summary` key is no longer used and is skipped with a log line. Keys copied unchanged from 1.2.x keep their old wording, so keep only the keys you changed.
+- AI output templates (version 3) can customize `definitions` for chat replies, discovery summaries, capture recipes and final reports.
+- Upgrading a custom AI output template file (`dataLineageViz.ai.outputTemplateFile`) from 1.2.x: the file still loads as a partial overlay on the built-in file, and every key it contains replaces the built-in wording for that key. Its `structural_summary` key is no longer used and is skipped with a log line. Delete every key you did not change. To keep an edit, copy the current entry from the built-in file and apply your change to it. In particular, old `shared_capture`, `business_capture` and `technical_capture` entries lack the formula and row-grain rules that now live in `definitions.capture_recipe`, and an old `column_trace_capture` refers to a shared `sections` field that the column trace no longer uses.
 - Custom DMV query files are checked before import; only the known catalog queries with read-only `sys.*` SQL are used, otherwise the built-in queries.
 - GUI adjustments across the graph, Detail Search, schema legend, export dialog and Draw.io export (one card per object or collapsed schema, with a schema legend).
 
