@@ -494,8 +494,8 @@ type CurrentTaskForPrompt = Pick<InvestigationTask, 'kind' | 'question' | 'trave
   & Pick<Extract<InvestigationTask, { kind: 'column_lineage' }>, 'sourceRefs'>;
 
 /**
- * Renders the `<current_task>` block: per-hop dynamic content, so it follows the capture recipe in
- * the per-hop worker message, never the cacheable stable prefix. Root tasks carry the
+ * Renders the `<current_task>` block: per-hop dynamic content, so it heads the per-hop worker
+ * message and never the cacheable system prompt. Root tasks carry the
  * `Root Question:` prefix; routed questions render as the hop's sub-question.
  *
  * A hop tracking columns gets a `<column_trace>` block; a BB hop gets none, since its submission

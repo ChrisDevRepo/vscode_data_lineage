@@ -1034,10 +1034,7 @@ export function buildAgentGraph(
     const committedFinding: { value: { summary: string } | null } = { value: null };
     const inputMessages = [...state.messages, hopMessage];
 
-    logClassificationGating(deps, 'active', classification, [
-      ...systemInstruction.classificationGatedKeys,
-      ...hopInstruction.classificationGatedKeys,
-    ]);
+    logClassificationGating(deps, 'active', classification, systemInstruction.classificationGatedKeys);
 
     const activeStage = { kind: 'active', mode: activeModeOf(hopMode === 'ct'), canPruneCurrent: engine.canPruneCurrent } as const;
     const hopStartedAt = Date.now();
@@ -1047,7 +1044,7 @@ export function buildAgentGraph(
       registry: deps.registry,
       facts: explorationFacts(hopMode, hopMode === 'ct' ? engine.currentTargetColumns ?? undefined : undefined, {
         classification,
-        templateKeys: [...systemInstruction.templateKeys, ...hopInstruction.templateKeys],
+        templateKeys: systemInstruction.templateKeys,
         memorySections: [...systemInstruction.memorySections, ...hopInstruction.memorySections],
       }),
       messages: inputMessages,
