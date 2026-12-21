@@ -584,14 +584,14 @@
             "default": 50,
             "minimum": 5,
             "maximum": 100,
-            "order": 4,
+            "order": 5,
             "markdownDescription": "Applies when AI is on. Maximum rounds per AI deep analysis; each procedure, view or function it reads takes one round."
           },
           "dataLineageViz.ai.maxTraceColumns": {
             "type": "integer",
             "default": 10,
             "minimum": 1,
-            "order": 5,
+            "order": 6,
             "markdownDescription": "Applies when AI is on. Maximum starting columns one AI column trace may follow."
           },
           "dataLineageViz.ai.discoveryNodeCap": {
@@ -599,7 +599,7 @@
             "default": 10,
             "minimum": 1,
             "maximum": 30,
-            "order": 6,
+            "order": 7,
             "markdownDescription": "Applies when AI is on. Maximum scope objects in one AI catalog request; above it, a deep analysis is offered for your approval."
           },
           "dataLineageViz.ai.discoveryTokenBudget": {
@@ -607,13 +607,13 @@
             "default": 10000,
             "minimum": 1000,
             "maximum": 32000,
-            "order": 7,
+            "order": 8,
             "markdownDescription": "Applies when AI is on. Estimated DDL token limit for one AI catalog request; above it, a deep analysis is offered for your approval. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)"
           },
           "dataLineageViz.ai.outputTemplateFile": {
             "type": "string",
             "default": "",
-            "order": 8,
+            "order": 9,
             "markdownDescription": "Applies when AI is on. Path to a custom AI output templates YAML file; empty uses the built-in templates. [Customization guide](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/AI_PROMPTS.md)"
           },
           "dataLineageViz.ai.provider": {
@@ -623,17 +623,17 @@
             "scope": "application",
             "order": 2,
             "enumDescriptions": [
-              "VS Code Language Models (Copilot subscription, Chat: Manage Language Models, or provider extensions via vscode.lm).",
-              "Your own models configured in dataLineageViz.ai.models (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), using keys in VS Code SecretStorage (vscode.lm is bypassed)."
+              "Default. The language models VS Code offers, such as GitHub Copilot or models added in Chat: Manage Language Models. No setup in this extension.",
+              "Your own models in dataLineageViz.ai.models (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), with API keys in VS Code secret storage. VS Code language models are not used."
             ],
-            "markdownDescription": "Applies when AI is on. Hard switch choosing the AI transport mode: `vscode-lm` (default, using the language models VS Code lists through `vscode.lm`, such as a Copilot subscription; no model setting is needed) or `api-key` (using your own models in `dataLineageViz.ai.models`, using keys in VS Code secret storage, completely bypassing `vscode.lm`)."
+            "markdownDescription": "Applies when AI is on. Where the chat models come from: `vscode-lm` (default) uses the models VS Code offers, such as GitHub Copilot, with no setup here; `api-key` uses only your own models in `dataLineageViz.ai.models`, with API keys in VS Code secret storage."
           },
           "dataLineageViz.ai.reasoningEffort": {
             "type": "string",
             "enum": ["low", "medium", "high", "default"],
             "default": "medium",
-            "order": 9,
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Default thinking level of your own Azure AI Foundry, OpenAI and Anthropic models; `default` sends none and leaves the provider default. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`; VS Code language models use VS Code's own model settings. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
+            "order": 4,
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Default thinking level of your own Azure AI Foundry, OpenAI and Anthropic models; `default` sends none and leaves the provider default. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`; VS Code language models get no level from this setting; VS Code decides it. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
           },
           "dataLineageViz.ai.models": {
             "type": "array",

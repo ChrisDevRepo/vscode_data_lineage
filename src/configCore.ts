@@ -26,7 +26,6 @@ export type { SettingDeclaration, SettingDependency };
 const OutputDefinitionSchema = z.object({
   scope: z.enum(['shared', 'bb', 'ct']).optional(),
   text: z.string().optional(),
-  sides: z.record(z.string(), z.enum(['DIRECT', 'INDIRECT'])).optional(),
 }).passthrough();
 
 const AiOutputTemplatesConfigSchema = z.object({

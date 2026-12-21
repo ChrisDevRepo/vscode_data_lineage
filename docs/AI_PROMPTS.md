@@ -61,7 +61,7 @@ does not change them.
 | Part | What it holds |
 | --- | --- |
 | report | The `instruction` keys in this file: what the answer writes at each step. |
-| definitions | Tool field descriptions and wording for chat replies, discovery summaries, capture recipes and final reports. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` is accepted as legacy metadata. The runtime fixes each class's direction. |
+| definitions | Tool field descriptions and wording for chat replies, discovery summaries, capture recipes and final reports. Edit a key's `text`. Its `scope` is a label only: `shared` (any answer), `bb` (whole-object analysis) or `ct` (column trace). |
 | protocol | Routing, tool choice, the JSON message, rejection and repair. Those stay in code and are not in this file. |
 
 To customize wording under `definitions`, copy the entry from the built-in

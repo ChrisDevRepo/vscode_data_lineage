@@ -3,11 +3,11 @@
 ## [1.3.0] - Unreleased
 
 ### Added
-- AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration. It replaces the deprecated `@lineage` chat participant.
+- AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration. It replaces the deprecated `@lineage` chat participant. By default it uses the models VS Code offers, such as GitHub Copilot, with no setup.
 - Your own AI models by API key (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint, with a default thinking level setting.
 
 ### Changed
-- AI output templates (version 3) can customize `definitions` for chat replies, discovery summaries, capture recipes and final reports.
+- AI output templates (version 3) can customize `definitions` for chat replies, discovery summaries, capture recipes and final reports. A custom file from 1.2.x still loads; its `structural_summary` key is no longer used and is skipped with a log line. Keys copied unchanged from 1.2.x keep their old wording, so keep only the keys you changed.
 - Custom DMV query files are checked before import; only the known catalog queries with read-only `sys.*` SQL are used, otherwise the built-in queries.
 - GUI adjustments across the graph, Detail Search, schema legend, export dialog and Draw.io export (one card per object or collapsed schema, with a schema legend).
 

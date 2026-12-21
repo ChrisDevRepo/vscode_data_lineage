@@ -131,22 +131,22 @@ describe('VS Code settings manifest consistency', () => {
     }
   });
 
-  it('the AI settings run enabled, provider, then the rest, each saying when it applies', () => {
+  it('the AI settings run enabled, provider, the own-model settings, then the rest, each saying when it applies', () => {
     const ai = Object.entries(manifestSettings()).filter(([key]) => key.startsWith('dataLineageViz.ai.'));
     const ordered = ai.sort(([, a], [, b]) => (a.order ?? Infinity) - (b.order ?? Infinity)).map(([key]) => key);
     const keys = new Set(ordered.map(key => key.slice('dataLineageViz.'.length)));
     const [group] = settingGroups(keys);
     expect(group.settings.map(d => d.key)).toEqual([
       'ai.enabled',
+      'ai.reasoningEffort',
       'ai.maxRounds',
       'ai.maxTraceColumns',
       'ai.discoveryNodeCap',
       'ai.discoveryTokenBudget',
-      'ai.reasoningEffort',
     ]);
     expect(settingsFromValues({}, keys).get('ai.enabled')).toBe(true);
     expect(automaticContinuation(settingsFromValues({ [CONTINUATION_KEY]: 150 }, keys))).toBeUndefined();
-    expect(ordered.slice(0, 2)).toEqual(['dataLineageViz.ai.enabled', 'dataLineageViz.ai.provider']);
+    expect(ordered.slice(0, 4)).toEqual(['dataLineageViz.ai.enabled', 'dataLineageViz.ai.provider', 'dataLineageViz.ai.models', 'dataLineageViz.ai.reasoningEffort']);
     expect(ai.map(([, setting]) => setting.order).sort((a, b) => a! - b!)).toEqual(ai.map((_, index) => index + 1));
     for (const [key, setting] of ai) expect(setting.markdownDescription, `${key} says when it applies`).toMatch(/^Applies /);
   });

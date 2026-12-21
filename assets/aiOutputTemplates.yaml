@@ -11,9 +11,9 @@
 # Output guidance comes from `instruction:`, `sections:`, and definition `text:`.
 #
 # report — the instruction keys below.
-# definitions — the block at the end of this file. Each key is marked shared, bb, or ct.
-#   text:   served where the code names that key.
-#   sides:  legacy metadata accepted for compatibility. The extension fixes each class's direction.
+# definitions — the block at the end of this file: wording the code serves by key name.
+#   text:   sent to the AI where the code uses that key. Change this to change the wording.
+#   scope:  label only: shared (any answer), bb (whole-object analysis) or ct (column trace).
 # Routing, which tool, the JSON message, rejection and repair are not in this file.
 #
 # The three stages, and which blocks fire in each:
@@ -258,7 +258,7 @@ loading_pattern:
     semantics; there is no incremental-load fallback.
 
 # ── definitions ────────────────────────────────────────────────────────────────
-# Wording used in prompts and tool schemas. Each key is marked shared, bb, or ct.
+# Wording used in prompts and tool schemas. Edit `text`; `scope` is a label only.
 definitions:
   evidence_grounding:
     scope: shared
@@ -300,12 +300,6 @@ definitions:
   column_transform_classes:
     scope: ct
     text: "Classify end to end for out_col ([] if SQL unclear). Any pass_through, compute or aggregate tag creates a direct edge: pass_through unchanged out_col value, compute operands of the expression yielding out_col (including CASE conditions), aggregate for value arguments of an aggregate yielding out_col. Use combine for join, grouping, partition or ordering keys and filter for predicates selecting contributing rows. Row-only inputs get only combine/filter tags; describe intermediate operations in note. Retain mixed value and row roles. Ignore display-only sorting."
-    sides:
-      pass_through: DIRECT
-      compute: DIRECT
-      aggregate: DIRECT
-      combine: INDIRECT
-      filter: INDIRECT
   upstream_column_kinds:
     scope: ct
     text: "List every in-scope source of out_col. Include all value inputs and row conditions. Resolve parameters, computed aliases and caller bindings. Exclude unused expressions and this entry’s writes_to column even in comparisons (describe in section fields). Keep every other join/filter column. [] only without in-scope sources."
