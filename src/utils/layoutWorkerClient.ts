@@ -6,29 +6,18 @@ type LayoutPositions = Map<string, { x: number; y: number }>;
 
 /** Lazily started layout worker that reports its own failure instead of hanging a caller. */
 export interface LayoutWorkerClient {
-  /**
-   * Runs Dagre in the worker. `undefined` when no worker can start, so the caller keeps its
-   * main-thread path; a worker that dies mid-job rejects the pending call instead of never
-   * settling.
-   */
-  runDagre(input: LayoutInput): Promise<LayoutPositions> | undefined;
+  /** Rejects when no worker starts or it dies mid-job, so the caller falls back to main thread. */
+  runDagre(input: LayoutInput): Promise<LayoutPositions>;
 }
 
 /**
- * Wraps a worker factory in a client that owns the worker's lifecycle. A `Worker` that fails to
- * load raises an `error` event, never a rejection, so a bare Comlink proxy would leave every
- * pending call unsettled and a module-level singleton broken for the page. This client terminates
- * and forgets the worker on that event, rejects the calls in flight, and retries construction on
- * the next call. A factory that throws synchronously is the same failure, reported once through
- * `onUnavailable`.
+ * Owns the worker lifecycle. A worker that fails to load fires `error`, not a rejection, so a bare
+ * Comlink proxy would leave pending calls unsettled. On that event this client terminates the
+ * worker, rejects in-flight calls and rebuilds on the next call.
  *
  * @param spawn - Constructs the raw worker; called on first use and again after a failure.
- * @param onUnavailable - Receives one reason per failure, for the caller's own log channel.
  */
-export function createLayoutWorkerClient(
-  spawn: () => Worker,
-  onUnavailable: (reason: string) => void = () => {},
-): LayoutWorkerClient {
+export function createLayoutWorkerClient(spawn: () => Worker): LayoutWorkerClient {
   let worker: Worker | undefined;
   let api: Remote<LayoutWorkerApi> | undefined;
   const inFlight = new Set<(error: Error) => void>();
@@ -40,18 +29,11 @@ export function createLayoutWorkerClient(
     const error = new Error(reason);
     for (const reject of inFlight) reject(error);
     inFlight.clear();
-    onUnavailable(reason);
   };
 
-  const acquire = (): Remote<LayoutWorkerApi> | undefined => {
+  const acquire = (): Remote<LayoutWorkerApi> => {
     if (api) return api;
-    let spawned: Worker;
-    try {
-      spawned = spawn();
-    } catch (error: unknown) {
-      drop(error instanceof Error ? error.message : String(error));
-      return undefined;
-    }
+    const spawned = spawn();
     spawned.addEventListener('error', (event) => {
       if (worker === spawned) drop(event.message || 'layout worker failed');
     });
@@ -62,9 +44,8 @@ export function createLayoutWorkerClient(
 
   return {
     runDagre(input) {
-      const remote = acquire();
-      if (!remote) return undefined;
       return new Promise<LayoutPositions>((resolve, reject) => {
+        const remote = acquire();
         inFlight.add(reject);
         remote.runDagre(input).then(resolve, reject).finally(() => inFlight.delete(reject));
       });

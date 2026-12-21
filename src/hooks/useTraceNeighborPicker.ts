@@ -17,19 +17,18 @@ function currentOptions(controls: TraceNodeControls | undefined, action: TraceNe
   return controls?.[side][action] ?? [];
 }
 
-function sameOptionIds(a: readonly TraceNeighborOption[], b: readonly TraceNeighborOption[]): boolean {
-  return a.length === b.length && a.every((option, i) => option.id === b[i].id);
+function sameChoices(a: readonly TraceNeighborOption[], b: readonly TraceNeighborOption[]): boolean {
+  return a.length === b.length && a.every((option, i) => option.id === b[i].id && option.disabledReason === b[i].disabledReason);
 }
 
 /**
- * Tracks the active add/prune neighbor picker of one trace-controlled node and applies its actions.
- * The picker stays only while the node's controls still offer the candidates it opened with: a
- * trace edit that changes them, or losing the controls, closes it rather than leaving stale
- * candidates. Controls rebuilt with the same candidates keep it open.
+ * Active add/prune neighbor picker of one trace-controlled node. It closes when the controls change
+ * their candidates or disappear, so stale candidates are never offered. Same candidates keep it
+ * open.
  */
 export function useTraceNeighborPicker(traceControls: TraceNodeControls | undefined) {
   const [opened, setOpened] = useState<TraceNeighborPicker | null>(null);
-  const picker = opened && sameOptionIds(opened.options, currentOptions(traceControls, opened.action, opened.side)) ? opened : null;
+  const picker = opened && sameChoices(opened.options, currentOptions(traceControls, opened.action, opened.side)) ? opened : null;
 
   useEffect(() => {
     if (opened && !picker) setOpened(null);

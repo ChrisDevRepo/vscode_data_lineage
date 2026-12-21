@@ -36,34 +36,31 @@ describe('analyzeIslands', () => {
     [['A', 'B'], ['C', 'D']],
   );
   const chain = () => makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
+  const isolated = () => makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], []);
 
   it('labels the result islands', () => {
     expect(analyzeIslands(twoPairs(), 2).type).toBe('islands');
   });
 
   it('finds each disconnected component', () => {
-    expect(analyzeIslands(twoPairs(), 2).groups).toHaveLength(2);
+    const groups = analyzeIslands(twoPairs(), 2).groups;
+    expect(groups).toHaveLength(2);
+    expect(groups.map(group => [...group.nodeIds].sort()).sort()).toEqual([['A', 'B'], ['C', 'D']]);
   });
 
-  it('treats a fully connected graph as a single island', () => {
-    expect(analyzeIslands(chain(), 3).groups).toHaveLength(1);
+  it.each([
+    ['treats a fully connected graph as a single island', chain, 3, 1],
+    ['keeps a component exactly at maxSize', twoPairs, 2, 2],
+  ] as const)('%s', (_name, graph, maxSize, count) => {
+    expect(analyzeIslands(graph(), maxSize).groups).toHaveLength(count);
   });
 
-  it('filters out a component larger than maxSize', () => {
-    expect(analyzeIslands(chain(), 2).groups).toEqual([]);
-  });
-
-  it('keeps a component exactly at maxSize', () => {
-    expect(analyzeIslands(twoPairs(), 2).groups).toHaveLength(2);
-  });
-
-  it('returns nothing for an empty graph', () => {
-    expect(analyzeIslands(emptyGraph(), 2).groups).toEqual([]);
-  });
-
-  it('does not count isolated nodes as islands — those are orphans', () => {
-    const isolated = makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], []);
-    expect(analyzeIslands(isolated, 2).groups).toEqual([]);
+  it.each([
+    ['filters out a component larger than maxSize', chain],
+    ['returns nothing for an empty graph', emptyGraph],
+    ['does not count isolated nodes as islands — those are orphans', isolated],
+  ] as const)('%s', (_name, graph) => {
+    expect(analyzeIslands(graph(), 2).groups).toEqual([]);
   });
 
   it('reports the island and excludes the orphan when both are present', () => {
@@ -96,8 +93,11 @@ describe('analyzeHubs', () => {
     expect(groups[0].meta?.inDegree).toBe(0);
   });
 
-  it('reports nothing when no node meets minDegree', () => {
-    expect(analyzeHubs(star(), 10).groups).toEqual([]);
+  it.each([
+    ['reports nothing when no node meets minDegree', star, 10],
+    ['returns nothing for an empty graph', emptyGraph, 1],
+  ] as const)('%s', (_name, graph, minDegree) => {
+    expect(analyzeHubs(graph(), minDegree).groups).toEqual([]);
   });
 
   it('counts both directions of a bidirectional edge toward degree', () => {
@@ -108,10 +108,6 @@ describe('analyzeHubs', () => {
     const groups = analyzeHubs(pair, 2).groups;
     expect(groups).toHaveLength(2);
     expect(groups.map(group => group.meta?.degree)).toEqual([2, 2]);
-  });
-
-  it('returns nothing for an empty graph', () => {
-    expect(analyzeHubs(emptyGraph(), 1).groups).toEqual([]);
   });
 
   it('sorts by degree descending', () => {
@@ -132,7 +128,7 @@ describe('analyzeHubs', () => {
       ],
       [['file1', 'sp1'], ['file1', 'sp2'], ['file1', 'sp3']],
     );
-    expect(analyzeHubs(graph, 3).groups.flatMap(group => group.nodeIds)).toContain('file1');
+    expect(analyzeHubs(graph, 3).groups.map(group => group.nodeIds)).toEqual([['file1']]);
   });
 });
 
@@ -237,94 +233,75 @@ describe('analyzeLongestPath', () => {
   });
 
   it('reports the same chain whichever order the nodes were added in', () => {
-    const forward = analyzeLongestPath(throughCycle(CHAIN_ORDER), 2).groups[0];
     const reversed = analyzeLongestPath(throughCycle([...CHAIN_ORDER].reverse()), 2).groups[0];
-    expect(reversed.nodeIds).toEqual(forward.nodeIds);
+    expect(reversed.nodeIds).toEqual(CHAIN_ORDER);
   });
 
   it('returns nothing for an empty graph', () => {
     expect(analyzeLongestPath(emptyGraph(), 2).groups).toEqual([]);
   });
 
-  const competingRoots = () => makeGraph(
-    [
-      { id: 'R1a' }, { id: 'R1b' }, { id: 'R1c' }, { id: 'R1d' }, { id: 'R1e' },
-      { id: 'R2a' }, { id: 'C1' }, { id: 'C2' }, { id: 'C3' }, { id: 'C4' }, { id: 'C5' }, { id: 'R2b' },
-    ],
-    [
-      ['R1a', 'R1b'], ['R1b', 'R1c'], ['R1c', 'R1d'], ['R1d', 'R1e'],
-      ['R2a', 'C1'], ['C1', 'C2'], ['C2', 'C3'], ['C3', 'C4'], ['C4', 'C5'], ['C5', 'C1'], ['C5', 'R2b'],
-    ],
-  );
-
   it('ranks a root crossing a multi-node cycle by its real expanded length, not component-hop count', () => {
-    const group = analyzeLongestPath(competingRoots(), 2, 1).groups[0];
+    const graph = makeGraph(
+      ['R1a', 'R1b', 'R1c', 'R1d', 'R1e', 'R2a', 'C1', 'C2', 'C3', 'C4', 'C5', 'R2b']
+        .map(id => ({ id })),
+      [
+        ['R1a', 'R1b'], ['R1b', 'R1c'], ['R1c', 'R1d'], ['R1d', 'R1e'],
+        ['R2a', 'C1'], ['C1', 'C2'], ['C2', 'C3'], ['C3', 'C4'], ['C4', 'C5'],
+        ['C5', 'C1'], ['C5', 'R2b'],
+      ],
+    );
+    const group = analyzeLongestPath(graph, 2, 1).groups[0];
     expect(group.nodeIds).toEqual(['R2a', 'C1', 'C2', 'C3', 'C4', 'C5', 'R2b']);
     expect(group.meta?.depth).toBe(6);
   });
 
-  const singleRootBranches = () => makeGraph(
-    [
-      { id: 'R' },
-      { id: 'C1' }, { id: 'C2' }, { id: 'C3' }, { id: 'C4' }, { id: 'C5' },
-      { id: 'S1' }, { id: 'S2' }, { id: 'S3' },
-    ],
-    [
-      ['R', 'C1'], ['C1', 'C2'], ['C2', 'C3'], ['C3', 'C4'], ['C4', 'C5'], ['C5', 'C1'],
-      ['R', 'S1'], ['S1', 'S2'], ['S2', 'S3'],
-    ],
-  );
-
   it('takes the branch with more real objects when one of them runs through a cycle', () => {
-    const group = analyzeLongestPath(singleRootBranches(), 2).groups[0];
+    const graph = makeGraph(
+      ['R', 'C1', 'C2', 'C3', 'C4', 'C5', 'S1', 'S2', 'S3'].map(id => ({ id })),
+      [
+        ['R', 'C1'], ['C1', 'C2'], ['C2', 'C3'], ['C3', 'C4'], ['C4', 'C5'], ['C5', 'C1'],
+        ['R', 'S1'], ['S1', 'S2'], ['S2', 'S3'],
+      ],
+    );
+    const group = analyzeLongestPath(graph, 2).groups[0];
     expect(group.nodeIds).toEqual(['R', 'C1', 'C2', 'C3', 'C4', 'C5']);
     expect(group.meta?.depth).toBe(5);
   });
 
-  const tailBeatsSuccessor = () => makeGraph(
-    [
-      { id: 'R' },
-      { id: 'K1' }, { id: 'K2' }, { id: 'K3' }, { id: 'K4' }, { id: 'K5' },
-      { id: 'Z' },
-    ],
-    [
-      ['R', 'K1'], ['K1', 'K2'], ['K2', 'K3'], ['K3', 'K4'], ['K4', 'K5'], ['K5', 'K1'],
-      ['K1', 'Z'],
-    ],
-  );
-
   it('keeps a long in-component tail rather than leaving for a one-node successor', () => {
-    const group = analyzeLongestPath(tailBeatsSuccessor(), 2).groups[0];
+    const graph = makeGraph(
+      ['R', 'K1', 'K2', 'K3', 'K4', 'K5', 'Z'].map(id => ({ id })),
+      [
+        ['R', 'K1'], ['K1', 'K2'], ['K2', 'K3'], ['K3', 'K4'], ['K4', 'K5'], ['K5', 'K1'],
+        ['K1', 'Z'],
+      ],
+    );
+    const group = analyzeLongestPath(graph, 2).groups[0];
     expect(group.nodeIds).toEqual(['R', 'K1', 'K2', 'K3', 'K4', 'K5']);
     expect(group.meta?.depth).toBe(5);
   });
 
-  const endsInCycle = () => makeGraph(
-    [{ id: 'A' }, { id: 'B' }, { id: 'C' }, { id: 'D' }, { id: 'E' }],
-    [['A', 'B'], ['B', 'C'], ['C', 'D'], ['D', 'E'], ['E', 'C']],
-  );
-
   it('includes every member of a terminal 3-cycle and counts them in the depth', () => {
-    const group = analyzeLongestPath(endsInCycle(), 2).groups[0];
+    const graph = makeGraph(
+      [{ id: 'A' }, { id: 'B' }, { id: 'C' }, { id: 'D' }, { id: 'E' }],
+      [['A', 'B'], ['B', 'C'], ['C', 'D'], ['D', 'E'], ['E', 'C']],
+    );
+    const group = analyzeLongestPath(graph, 2).groups[0];
     expect(group.nodeIds).toEqual(['A', 'B', 'C', 'D', 'E']);
     expect(group.meta?.depth).toBe(4);
   });
 
-  const twoBridges = () => makeGraph(
-    [
-      { id: 'A1' }, { id: 'A2' },
-      { id: 'Short' },
-      { id: 'L1' }, { id: 'L2' }, { id: 'L3' },
-    ],
-    [
-      ['A1', 'A2'], ['A2', 'A1'],
-      ['A1', 'Short'],
-      ['A2', 'L1'], ['L1', 'L2'], ['L2', 'L3'],
-    ],
-  );
-
   it('keeps every inter-component bridge, not only the first edge seen', () => {
-    const group = analyzeLongestPath(twoBridges(), 2).groups[0];
+    const graph = makeGraph(
+      ['A1', 'A2', 'Short', 'L1', 'L2', 'L3'].map(id => ({ id })),
+      [
+        ['A1', 'A2'], ['A2', 'A1'],
+        ['A1', 'Short'],
+        ['A2', 'L1'], ['L1', 'L2'], ['L2', 'L3'],
+      ],
+    );
+    const group = analyzeLongestPath(graph, 2).groups[0];
     expect(group.nodeIds).toEqual(['A1', 'A2', 'L1', 'L2', 'L3']);
     expect(group.meta?.depth).toBe(4);
   });
@@ -364,7 +341,7 @@ describe('analyzeCycles', () => {
     );
     const groups = analyzeCycles(pair).groups;
     expect(groups).toHaveLength(1);
-    expect(groups[0].label).toContain('Bidirectional');
+    expect(groups[0].label).toMatch(/^Bidirectional: (TableA ↔ ProcB|ProcB ↔ TableA)$/);
   });
 
   it('keeps two disjoint cycles in separate groups', () => {
@@ -395,11 +372,23 @@ describe('analyzeCycles', () => {
 
 
 describe('analyzeExternalRefs', () => {
-  it('labels the result external-refs and summarises an empty graph', () => {
-    const result = analyzeExternalRefs(makeGraph([], []));
-    expect(result.type).toBe('external-refs');
-    expect(result.groups).toEqual([]);
-    expect(result.summary).toBe('No nodes in graph');
+  it('retains the remote schema and leaves file sources out of island and cycle schema lists', () => {
+    const graph = externalGraph([
+      ['view', { schema: 'dbo', name: 'V', type: 'view' }],
+      ['db', { schema: 'sales', name: 'T', type: 'external', externalType: 'db', externalDatabase: 'OtherDb' }],
+      ['file', { schema: '', name: 'report.csv', type: 'external', externalType: 'file' }],
+    ], [['db', 'view'], ['view', 'file'], ['file', 'db']]);
+    for (const result of [analyzeIslands(graph, 3), analyzeCycles(graph)]) {
+      expect(String(result.groups[0].meta?.schemas).split(', ').sort()).toEqual(['dbo', 'sales']);
+    }
+    expect(analyzeExternalRefs(graph).groups[1].label).toBe('OtherDb / sales.T');
+  });
+
+  it('keeps the schema qualifier of a delimited object whose name starts with its schema', () => {
+    const graph = externalGraph([['[OtherDb].[sales].[sales.T]', {
+      schema: 'sales', name: 'sales.T', type: 'external', externalType: 'db', externalDatabase: 'OtherDb',
+    }]]);
+    expect(analyzeExternalRefs(graph).groups[0].label).toBe('OtherDb / sales.sales.T');
   });
 
   it('labels a file source with the URL basename', () => {

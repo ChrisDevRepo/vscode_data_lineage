@@ -4,14 +4,13 @@ import { announceLaneTier } from './laneTier';
 
 /**
  * Proves the `dataLineageViz.ai.enabled` kill switch: with the setting off, activation completes,
- * the core product registers in full, and the AI surface — participant commands and language-model
- * tools — is genuinely not registered rather than merely hidden.
+ * the core product registers in full, and the AI runtime (the lineage runtime behind the chat
+ * panel) is genuinely not created rather than merely hidden.
  *
  * @remarks
  * The lane launches with a seeded `--user-data-dir` whose user settings carry
  * `"dataLineageViz.ai.enabled": false`, so the branch under test is the one a real user reaches
- * from the Settings UI. What the chat picker *shows* for a contributed-but-unregistered
- * participant is host UI, unreachable from this API surface, and stays with the manual matrix.
+ * from the Settings UI.
  */
 suite('AI disabled by setting — kill switch honours the manifest', () => {
   const EXTENSION_ID = 'datahelper-chwagner.data-lineage-viz';
@@ -47,29 +46,12 @@ suite('AI disabled by setting — kill switch honours the manifest', () => {
     }
   });
 
-  test('the participant surface is not registered', async () => {
-    const commands = await vscode.commands.getCommands(true);
-    assert.ok(
-      !commands.includes('dataLineageViz.aiResumeNativeGate'),
-      'the participant gate command must be absent when ai.enabled=false',
-    );
-  });
-
-  test('contributed tools stay listed from the manifest, but invoking one fails cleanly', async () => {
-    // `vscode.lm.tools` reflects the static `languageModelTools` contribution, not runtime
-    // registration — the listing survives the kill switch by host design. The enforced contract
-    // is therefore at invocation: no handler is registered, so the call rejects and nothing hangs.
-    const lineageTools = vscode.lm.tools.filter(t => t.name.startsWith('lineage_'));
-    assert.ok(
-      lineageTools.length > 0,
-      'the manifest contribution should keep the tools listed; an empty list means the host semantics changed and the FEATURES.md wording must be revisited',
-    );
-    await assert.rejects(
-      () => Promise.resolve(vscode.lm.invokeTool('lineage_search_objects', {
-        input: { query: 'x' },
-        toolInvocationToken: undefined,
-      })),
-      'invoking an unregistered tool must reject, never hang or crash the host',
-    );
+  test('the AI runtime is not created', async () => {
+    // `activateRuntime` returns `lineageRuntime` only when `ai.enabled` is true, so with the switch
+    // off it is the observable proof that the chat controller and its runtime were not loaded.
+    const ext = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(ext, 'extension is installed in the test host');
+    const exported = await ext.activate() as { lineageRuntime?: unknown };
+    assert.strictEqual(exported.lineageRuntime, undefined, 'ai.enabled=false must not construct the lineage runtime');
   });
 });

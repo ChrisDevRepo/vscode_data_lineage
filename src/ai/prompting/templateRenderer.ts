@@ -1,25 +1,27 @@
 /** Stage-scoped prompt assembly for the synthesis / active / discover phases. */
 
-import { AI_SECTION_KEY_BY_ANGLE, SECTIONS_PLACEHOLDER, type AiOutputSections, type AiOutputTemplates, type AiSectionAngle } from '../session/types';
+import { SECTIONS_PLACEHOLDER, type AiOutputSections, type AiOutputTemplates } from '../session/types';
 import type { ClassificationValue } from '../session/classification';
-import { CLASSIFICATION_KEPT_ANGLES } from '../session/classification';
+import { CLASSIFICATION_KEPT_ANGLES, sectionField } from '../session/classification';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from './outputDefinitions';
 
 /**
- * Stages at which a YAML instruction may be injected into the AI system prompt: `discover` (inline
- * chat first response, no SM engaged), `active` (per-hop `sections` writing; one capture key per
- * fired `*_capture`), `synthesis` (present_result assembly; slot bodies arrive pre-formatted from
- * capture and are lifted as written, synthesis only assembles, groups and frames).
+ * Stages at which a YAML instruction may be injected into the AI system prompt: `discover` (chat,
+ * no SM engaged), `active` (per-hop section writing), `synthesis` (present_result assembly; slot
+ * bodies arrive pre-formatted from capture and are lifted as written).
  */
 type TemplateStage = 'discover' | 'active' | 'synthesis';
 
+/** Stages rendered under the locked classification: every stage but `discover`. */
+type ClassifiedStage = Exclude<TemplateStage, 'discover'>;
+
 /**
- * Canonical, code-owned routing of YAML keys to stages. Authoritative: a `stages:` field in the
- * YAML is informational only (the loader never reads it; only `instruction` is overlaid), so a
- * disagreeing overlay is routed by this map. `general` is placement-only at synthesis: a captured
- * ⚠️ sits once in its section.
+ * Canonical routing of YAML keys to stages. Authoritative: a `stages:` field in the YAML is
+ * informational only (the loader overlays `instruction` alone), so this map wins on disagreement.
+ * `general` is placement-only at synthesis: a captured ⚠️ sits once in its section.
  *
  * `description` is absent on purpose: it is engine output (`orderAndAssemble` in
- * `presentResult.ts`), not an AI-writeable field. `sections`, `business_subsection` and
+ * `presentResult.ts`), not AI-writeable. `sections`, `business_subsection` and
  * `technical_subsection` are absent too: their lift+group+label rule lives in
  * `buildSynthesisPrompt()`.
  */
@@ -35,17 +37,14 @@ const STAGE_BY_KEY: Readonly<Record<keyof AiOutputTemplates, readonly TemplateSt
   business_capture:     ['active'],
   technical_capture:    ['active'],
   structural_callouts:  ['active'],
-  structural_summary:   ['active'],
   general:              ['synthesis'],
   loading_pattern:      ['synthesis'],
   column_trace_capture: ['active'],
 };
 
 /**
- * Classification-gated keys fire only when the session classification matches a listed value;
- * absent keys are always on. A fresh exploration locks classification before the approval gate, so
- * `undefined` is a defensive case for pre-gate/legacy callers: every gated capture key fires rather
- * than silently dropping an evidence angle.
+ * Classification-gated keys fire only when the locked session classification matches a listed
+ * value; absent keys are always on.
  */
 const CLASSIFICATION_GATED: Readonly<Record<string, readonly ClassificationValue[]>> = {
   business_capture:     ['business', 'both'],
@@ -62,96 +61,47 @@ const CT_MODE_GATED: ReadonlySet<keyof AiOutputTemplates> = new Set([
 ]);
 
 /**
- * Per-FOCUS capture keys: which fires depends on the hop's focus node (bodied script vs non-bodied
- * table), so they are volatile per hop. They render into the per-hop worker message (`render:
- * 'per_focus'`), NEVER the active system prompt (`render: 'stable'`): swapping templates per focus
- * type would break the byte-stable prefix the provider-side prompt cache keys on.
+ * Capture keys for the per-hop worker message (`scope: 'per_focus'`). The recipe is selected by
+ * the session's answer angle and is reused across hops.
  */
 const PER_FOCUS_KEYS: ReadonlySet<keyof AiOutputTemplates> = new Set([
   'business_capture',
   'technical_capture',
   'structural_callouts',
   'shared_capture',
-  'structural_summary',
 ]);
 
 /**
- * The `sections` key each capture key writes. The per-focus recipe labels its bullet with this
- * value, not the YAML key, so the label is the literal the `submit_findings` schema accepts.
+ * The `submit_findings` section field each capture key writes. The per-focus recipe labels its
+ * bullet with this value, since the schema accepts only that literal.
  */
-const CAPTURE_ANGLE: Readonly<Partial<Record<keyof AiOutputTemplates, 'business' | 'technical'>>> = {
-  business_capture:  'business',
-  technical_capture: 'technical',
+const CAPTURE_FIELD: Readonly<Partial<Record<keyof AiOutputTemplates, string>>> = {
+  business_capture:  sectionField('business'),
+  technical_capture: sectionField('technical'),
 };
 
 /**
- * Header of the bodied per-focus capture recipe, shared by every capture key: the one home of the
- * one-key-per-schema-angle rule, the exact-substring quoting rule and the `not established`
- * wording, so no capture key restates them. The `sections` shape is read from the same
- * {@link CLASSIFICATION_KEPT_ANGLES} the dispatched `submit_findings` schema narrows to, so prompt
- * and schema never name different angles (a locked mission told both keys would guess the excluded
- * one and be rejected).
+ * Header of the per-focus capture recipe, shared by every capture key so none restates the
+ * one-field-per-angle, quoting and `not established` rules.
  */
-function captureRecipeHeader(classification: ClassificationValue | undefined): string {
-  const kept = classification ? CLASSIFICATION_KEPT_ANGLES[classification] : undefined;
-  const shape = !kept
-    ? 'an object keyed by angle (`{business, technical}`), one key per angle this mission fires'
-    : kept.length === 2
-      ? '`{"business": …, "technical": …}` — classification=both keeps both keys, one key per angle'
-      : '`{"' + kept[0] + '": …}`';
-  return [
-    '### Capture recipe',
-    `Submit \`sections\` as ${shape}, and put every applicable item from the active capture instructions inside that key's string value. Markdown without headings. Back each evidence-supported ⚠️ line with one short \`\`\`sql fence of its deciding expression, copied from \`bb_ddl\`; other SQL follows the SQL snippet rule; what the SQL does not establish reads \`not established from the available SQL\`. Skip an item the SQL lacks.`,
-    'The recipe items are a coverage checklist, not disconnected output fragments. Write each substantive calculation, and each intermediate result another calculation builds on, once within its natural rule or transformation step: explain the inputs and affected rows, show the formula, explain its defined meaning and consequences there. In every angle, use a LaTeX `$$ … $$` block on its own lines, or a LaTeX `$ … $` formula in a table with a short description of its meaning; short formulas may also sit inline within their explanatory sentence. Describe a calculated value only when its defining expression is supplied. A formula carries every term and branch of the SQL it restates. A list of calculation names is not their explanation. Simple renames need no equation. Describe intermediate and final surviving grain separately; later deletion or validation can leave zero rows from an earlier partition.',
-  ].join('\n\n');
+function captureRecipeHeader(definitions: OutputDefinitions): string {
+  return `### Capture recipe\n\n${definitions.capture_recipe}`;
 }
 
 /**
- * The one line the non-bodied per-focus render keeps from {@link captureRecipeHeader} (its
- * SQL-evidence rules do not apply to a schema-only node). Without it the model free-labels the
- * entry from the summary's own bullet names (`Purpose`, `Upstream sources`, ...), which
- * `lineage_submit_findings` rejects.
- *
- * Unlocked (`classification` undefined) it states every angle the mode accepts. A locked
- * classification with one kept angle ({@link CLASSIFICATION_KEPT_ANGLES}) states only that one,
- * since the per-dispatch schema (`capturedSectionSchemaForClassification`) hard-rejects the other
- * and naming it would buy a rejection the model cannot act on. `both` names both keys, which the
- * validator requires on a fresh submission.
+ * The ordered bold section labels the active angle(s) write, for the synthesis `general`
+ * instruction. `both` gives the ordered union of the kept angles' labels (first occurrence wins).
+ * A label declared only by an angle the mission did not fire is never served.
  */
-const BARE_SUMMARY_ANGLE_CLAUSE_UNLOCKED =
-  'Submit this under the matching `sections` key (`business`, `technical`, or both) — never a descriptive label.';
-
-/**
- * Resolves {@link BARE_SUMMARY_ANGLE_CLAUSE_UNLOCKED} to the angle(s) the locked classification
- * keeps, from the same {@link CLASSIFICATION_KEPT_ANGLES} the dispatched schema narrows to, so
- * prompt and schema never name different angles.
- */
-function bareSummaryAngleClause(classification: ClassificationValue | undefined): string {
-  if (!classification) return BARE_SUMMARY_ANGLE_CLAUSE_UNLOCKED;
-  const kept = CLASSIFICATION_KEPT_ANGLES[classification];
-  if (kept.length === 2) return 'Submit this under both `sections` keys, `business` and `technical` — never a descriptive label.';
-  return `Submit this under \`sections.${kept[0]}\` — never a descriptive label.`;
-}
-
-/**
- * The ordered bold section labels the active angle(s) write, as one list for the synthesis
- * `general` instruction. Reads the `sections` each capture recipe declares for the angles
- * {@link CLASSIFICATION_KEPT_ANGLES} keeps: one angle gives its list, `both` the ordered union
- * (first occurrence wins), unlocked keeps every angle. A label declared only by an angle the
- * mission did not fire is never served.
- */
-function activeSectionLabels(sections: AiOutputSections, classification: ClassificationValue | undefined): string {
-  const angles: readonly AiSectionAngle[] = classification
-    ? CLASSIFICATION_KEPT_ANGLES[classification]
-    : (Object.keys(AI_SECTION_KEY_BY_ANGLE) as AiSectionAngle[]);
-  const labels = new Set(angles.flatMap(angle => sections[angle] ?? []));
+function activeSectionLabels(sections: AiOutputSections, classification: ClassificationValue): string {
+  const labels = new Set(CLASSIFICATION_KEPT_ANGLES[classification].flatMap(angle => sections[angle] ?? []));
   return [...labels].map(label => `**${label}**`).join(', ');
 }
 
 /** Render scope for {@link resolveStagePrompt}: hop-invariant system block vs per-focus block. */
 export type StageRenderScope =
   | { readonly scope: 'stable' }
-  | { readonly scope: 'per_focus'; readonly focusKind: 'bodied' | 'non_bodied' };
+  | { readonly scope: 'per_focus' };
 
 /** Result of {@link resolveStagePrompt}: the prompt block plus a gating trail for diagnostics. */
 export interface StagePromptResult {
@@ -164,39 +114,35 @@ export interface StagePromptResult {
 }
 
 /**
- * Assembles the stage-scoped template block for the AI system prompt: one bullet per active key, `-
- * <key>: <instruction>` (walking `STAGE_BY_KEY`). A capture key is labelled with its `sections` key
- * instead (`CAPTURE_ANGLE`); a per-focus recipe key with no angle of its own (e.g.
- * `structural_callouts`) folds into whichever angle fired, per {@link captureRecipeHeader}, never
- * its own line; `shared_capture` precedes the recipes once, unlabelled. One heading
- * hierarchy, no per-key `####` wrappers. The non-bodied per-focus render is the exception:
- * `structural_summary` ships bare with no `### ` header, keeping only
- * {@link bareSummaryAngleClause} ahead of it. At synthesis a known `classification` adds a
- * code-resolved `**Mission type:** <value>` line before the list.
+ * Assembles the stage-scoped template block: one bullet per active key, `- <key>: <instruction>`
+ * (walking `STAGE_BY_KEY`). A capture key is labelled with its section field (`CAPTURE_FIELD`). A
+ * per-focus recipe key with no angle of its own (e.g. `structural_callouts`) folds into whichever
+ * angle fired, never its own line. One heading hierarchy, no per-key `####` wrappers. At synthesis
+ * the locked `classification` adds a `**Mission type:**` line before the list. Discovery renders
+ * through {@link resolveDiscoveryPrompt}.
  *
- * @param classification - Optional mission-type signal; gates active-phase capture firing.
+ * @param classification - The locked mission type; gates active-phase capture firing.
  * @param slotCount - Detail slots collected so far; suppresses the `closing` template at synthesis
  *   below `CLOSING_MIN_SLOTS` (3).
  * @param sections - Section labels declared by the capture recipes; at synthesis they replace
- *   {@link SECTIONS_PLACEHOLDER} in the `general` instruction, for the active angle only. Required,
- *   so a render never serves the placeholder an empty list by omission; an instruction without the
- *   placeholder renders as written.
+ *   {@link SECTIONS_PLACEHOLDER} in the `general` instruction. Required, so a render never serves
+ *   the placeholder as an empty list.
  * @returns The assembled prompt block, shipped keys and dropped keys.
  */
 export function resolveStagePrompt(
   templates: AiOutputTemplates,
-  phase: TemplateStage,
-  classification: ClassificationValue | undefined,
+  phase: ClassifiedStage,
+  classification: ClassificationValue,
   slotCount: number | undefined,
   isCtMode: boolean | undefined,
   /**
-   * Which slice of the active stage to render. Default `{ scope: 'stable' }`: every hop-invariant
-   * key, per-focus capture keys excluded. `{ scope: 'per_focus', focusKind }` renders ONLY the
-   * recipe matching the focus (bodied `*_capture`, non-bodied `structural_summary`) for the per-hop
-   * worker message. A no-op for non-active stages.
+   * Which slice of the active stage to render: `stable` (default) excludes per-focus capture keys;
+   * `per_focus` renders only the capture recipes for the per-hop worker message. A no-op for
+   * non-active stages.
    */
   render: StageRenderScope = { scope: 'stable' },
   sections: AiOutputSections,
+  definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
 ): StagePromptResult {
   const CLOSING_MIN_SLOTS = 3;
 
@@ -210,7 +156,7 @@ export function resolveStagePrompt(
       continue;
     }
     const gate = CLASSIFICATION_GATED[key];
-    if (gate && classification && !gate.includes(classification)) {
+    if (gate && !gate.includes(classification)) {
       gatedOut.push({ key, reason: 'classification' });
       continue;
     }
@@ -230,16 +176,6 @@ export function resolveStagePrompt(
       gatedOut.push({ key, reason: 'slot_count' });
       continue;
     }
-    if (render.scope === 'per_focus') {
-      if (key === 'structural_summary' && render.focusKind !== 'non_bodied') {
-        gatedOut.push({ key, reason: 'focus_scope' });
-        continue;
-      }
-      if ((key === 'business_capture' || key === 'technical_capture' || key === 'structural_callouts' || key === 'shared_capture') && render.focusKind === 'non_bodied') {
-        gatedOut.push({ key, reason: 'focus_scope' });
-        continue;
-      }
-    }
     if (!(templates[key] ?? '').trim()) {
       gatedOut.push({ key, reason: 'empty_template' });
       continue;
@@ -247,20 +183,18 @@ export function resolveStagePrompt(
     passing.push(key);
   }
 
-  const bareSummary = render.scope === 'per_focus' && render.focusKind === 'non_bodied';
   const blocks = passing.map(key => {
-    if (bareSummary) return templates[key].trim();
     if (key === 'general') {
       const instruction = templates[key].trim().split(SECTIONS_PLACEHOLDER).join(activeSectionLabels(sections, classification));
       return `- ${key}: ${instruction}`;
     }
-    const angle = CAPTURE_ANGLE[key];
-    if (angle) return `- ${angle}: ${templates[key].trim()}`;
+    const field = CAPTURE_FIELD[key];
+    if (field) return `- ${field}: ${templates[key].trim()}`;
     if (render.scope === 'per_focus') return `- ${templates[key].trim()}`;
     return `- ${key}: ${templates[key].trim()}`;
   });
 
-  const missionLine = phase === 'synthesis' && classification
+  const missionLine = phase === 'synthesis'
     ? `**Mission type:** ${classification}`
     : undefined;
 
@@ -268,21 +202,32 @@ export function resolveStagePrompt(
     return { prompt: '', shippedKeys: passing, gatedOut };
   }
 
-  const headerByPhase: Record<TemplateStage, string> = {
-    discover:  '### Output templates (discovery)',
+  const headerByPhase: Record<ClassifiedStage, string> = {
     active:    render.scope === 'per_focus'
-      ? captureRecipeHeader(classification)
+      ? captureRecipeHeader(definitions)
       : '### Active-phase templates',
     synthesis: '### Output templates (synthesis)',
   };
 
   const parts: string[] = [];
   if (missionLine) parts.push(missionLine);
-  if (bareSummary) {
-    parts.push(bareSummaryAngleClause(classification));
-  } else {
-    parts.push(headerByPhase[phase]);
-  }
+  parts.push(headerByPhase[phase]);
   parts.push(...blocks);
   return { prompt: parts.join('\n\n'), shippedKeys: passing, gatedOut };
+}
+
+/**
+ * Assembles the discovery template block: `discovery_chat` alone, the only `discover` key.
+ * Discovery runs before a mission type exists, so it takes no classification. Empty when the
+ * template is empty.
+ */
+export function resolveDiscoveryPrompt(templates: AiOutputTemplates): StagePromptResult {
+  const gatedOut: StagePromptResult['gatedOut'] = (Object.keys(STAGE_BY_KEY) as (keyof AiOutputTemplates)[])
+    .filter(key => !STAGE_BY_KEY[key].includes('discover'))
+    .map(key => ({ key, reason: 'stage' }));
+  const instruction = templates.discovery_chat.trim();
+  if (!instruction) {
+    return { prompt: '', shippedKeys: [], gatedOut: [...gatedOut, { key: 'discovery_chat', reason: 'empty_template' }] };
+  }
+  return { prompt: ['### Output templates (discovery)', `- discovery_chat: ${instruction}`].join('\n\n'), shippedKeys: ['discovery_chat'], gatedOut };
 }

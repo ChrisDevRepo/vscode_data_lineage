@@ -9,13 +9,9 @@
  *  Modifications: namespace flattened to module exports, VS Code-internal imports replaced
  *  with the `marked`/`katex` packages and a local `htmlAttributeEncodeValue`.
  *
- *  Block math follows the dialect of @vscode/markdown-it-katex (microsoft/vscode-markdown-it-katex,
- *  src/index.ts `blockMath`), not UziTech's, which needs a newline right after the opener (its known
- *  limitation, UziTech/marked-katex-extension#363): a `$$` block starts at a line start, its opener may
- *  carry formula text, and the closer may stand alone or be glued to the last content line. Deviations
- *  from that dialect: a line that opens and closes `$$` stays an inline display formula in its paragraph
- *  (as in this renderer before), and the single-`$` block still needs its own opener line.
- *  See THIRD_PARTY_NOTICES.md.
+ *  Block math follows @vscode/markdown-it-katex (src/index.ts `blockMath`) rather than UziTech,
+ *  which requires a newline after the opener (UziTech/marked-katex-extension#363). A line that
+ *  opens and closes `$$` stays an inline display formula. See THIRD_PARTY_NOTICES.md.
  *--------------------------------------------------------------------------------------------*/
 import type { KatexOptions } from 'katex';
 import type katex from 'katex';
@@ -28,24 +24,21 @@ import type {
 } from 'marked';
 
 /**
- * Inline math delimited by one or two dollars. Non-standard: the opening `$` must not be preceded,
- * nor the closing `$` followed, by a word/number character, and the opening `$` must not be
- * followed by `.`, `("` or `('`. That keeps prose amounts like `$20,000 and $30,000` from parsing
- * as math while a genuine `$\rightarrow$` still does.
+ * Inline `$…$` or `$$…$$` math. The guards reject prose amounts such as `$20,000 and $30,000`
+ * while `$\rightarrow$` still parses.
  */
 const mathInlineRegExp =
   /(?<![a-zA-Z0-9])(?<dollars>\${1,2})(?!\.|\(["'])((?:\\.|[^\\\n])*?(?:\\.|[^\\\n$]))\k<dollars>(?![a-zA-Z0-9])/;
 
-const katexContainerClassName = 'vscode-katex-container';
+const katexContainerClassName = 'ln-katex-container';
 const katexContainerLatexAttributeName = 'data-latex';
 
 /** {@link mathInlineRegExp} anchored at `lastIndex`, so its lookbehind sees the preceding text. */
 const inlineRule = new RegExp(mathInlineRegExp.source, 'y');
 /**
- * A block opens with `$$` (formula text may follow on the same line, as models write
- * `$$\begin{aligned}`) or with a lone `$` line, and closes on its own line or glued to the last line of
- * the formula, as models write `\end{cases}$$`. The body holds no unescaped delimiter, so the first
- * closer ends it. A line that closes its own opener (`$$x$$`, `$$a$$ and $$b$$`) is left to the inline rule.
+ * Block math opened by `$$` (formula text may follow on the opener line) or a lone `$` line. The
+ * closer may stand alone or end the last formula line. A line closing its own opener is left to
+ * the inline rule.
  */
 const blockRule = /^(\$\$|\$(?=\n))(?![^\n]*\1[ \t]*(?:\n|$))[ \t]*\n?((?:\\[^]|(?!\1)[^\\])+?)\n?[ \t]*\1[ \t]*(?:\n|$)/;
 
@@ -94,8 +87,8 @@ function inlineKatex(renderer: RendererExtensionFunction): TokenizerAndRendererE
       return mathInlineRegExp.exec(src)?.index;
     },
     tokenizer(src: string, tokens: Token[]) {
-      // `marked` passes only the unconsumed suffix; restore the previous raw character so the
-      // lookbehind rejects `a$x$` as it does inside one string.
+      // marked passes only the unconsumed suffix; prepend the previous character so the lookbehind
+      // still sees it.
       const prefix = tokens.at(-1)?.raw.slice(-1) ?? '';
       inlineRule.lastIndex = prefix.length;
       const match = inlineRule.exec(prefix + src);
@@ -107,7 +100,6 @@ function inlineKatex(renderer: RendererExtensionFunction): TokenizerAndRendererE
           displayMode: match[1].length === 2,
         };
       }
-      return;
     },
     renderer,
   };
@@ -130,7 +122,6 @@ function blockKatex(renderer: RendererExtensionFunction): TokenizerAndRendererEx
           displayMode: match[1].length === 2,
         };
       }
-      return;
     },
     renderer,
   };

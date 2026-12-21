@@ -1,7 +1,6 @@
 /**
- * Result and metadata shapes shared by the database session and the DMV consumers. The built-in
- * connection produces them; field names follow the retired SQL Server (mssql) extension API the DMV
- * consumers read.
+ * Result and metadata shapes shared by the database session and the DMV consumers; the built-in
+ * connection produces them.
  */
 
 export interface DbCellValue {
@@ -13,14 +12,8 @@ export interface DbCellValue {
 
 /** Column metadata of a query result. */
 export interface IDbColumn {
+  /** Result column name; consumers look up cells by it. */
   columnName: string;
-  /** Database-specific type identifier. */
-  dataType: string;
-  dataTypeName: string;
-  /** Whether the column allows `NULL` values. */
-  allowDBNull?: boolean;
-  /** Ordinal position of the column in the result set. */
-  columnOrdinal?: number;
 }
 
 /** Query result of one SQL batch. */
@@ -33,15 +26,7 @@ export interface SimpleExecuteResult {
   rows: DbCellValue[][];
 }
 
-/** Server version and edition metadata. */
+/** Server metadata the engine reads: the SQL engine edition identifier. */
 export interface IServerInfo {
-  serverMajorVersion: number;
-  serverMinorVersion: number;
-  serverVersion: string;
-  /** SQL engine edition identifier. */
   engineEditionId: number;
-  /** Whether the server runs in a cloud environment. */
-  isCloud: boolean;
-  /** Edition name reported by the server. */
-  serverEdition: string;
 }

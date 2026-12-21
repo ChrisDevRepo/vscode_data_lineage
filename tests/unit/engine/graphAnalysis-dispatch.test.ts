@@ -49,6 +49,7 @@ describe('runAnalysis — dispatch', () => {
     const result = runAnalysis(new Graph({ type: 'directed', multi: false }), type, CONFIG);
     expect(result.type).toBe(type);
     expect(result.groups).toEqual([]);
+    expect(result.summary).toBe('No nodes in graph');
   });
 
   it('finds the island, the hub, the orphan and the cycle each under its own type', () => {

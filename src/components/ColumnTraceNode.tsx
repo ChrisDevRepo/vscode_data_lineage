@@ -8,20 +8,25 @@ import {
   COLUMN_NODE_BORDER_WIDTH,
   COLUMN_ROW_HEIGHT,
   COLUMN_ROW_DIM_OPACITY,
+  COLUMN_FACT_LINE_HEIGHT,
   COLUMN_TRANSFORM_NODE_WIDTH,
   COLUMN_TRANSFORM_CIRCLE_DIAMETER,
   COLUMN_TRANSFORM_NAME_STRIP_HEIGHT,
   COLUMN_TRANSFORM_NODE_HEIGHT,
   COLUMN_TRANSFORM_PORT_SPREAD,
   type ColumnTraceRow,
+  type ColumnTraceStepFact,
   type ColumnLineState,
 } from '../engine/columnTraceView';
 import { useColumnHover } from '../contexts/ColumnHoverContext';
 import { TYPE_COLORS, SHORT_TYPE_LABELS, getSchemaColor } from '../utils/schemaColors';
-import { resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
-import { AiBadgeToolbar, AiNoteToolbar } from './AiNodeAnnotations';
-import { NodeRemoveButton, TraceControlsRail, TraceNeighborPickerToolbar } from './CustomNode';
+import { cardHighlightStyle, resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
+import { Tooltip } from './ui/Tooltip';
+import { COLUMN_TRANSFORM_CLASS_LABELS } from './ColumnTraceEdge';
+import { AiBadgeToolbar, AiNoteToolbar, AiHighlightTooltip, aiHighlightGroupProps } from './AiNodeAnnotations';
+import { TraceControlsRail, TraceNeighborPickerToolbar } from './CustomNode';
 import { useTraceNeighborPicker } from '../hooks/useTraceNeighborPicker';
+import { COLUMN_TRANSFORM_CLASSES } from '../engine/shared/bridgeContract';
 import type { ColumnTraceNodeData, ObjectType } from '../engine/types';
 
 function lineStateColor(state: ColumnLineState | undefined): string {
@@ -31,9 +36,7 @@ function lineStateColor(state: ColumnLineState | undefined): string {
 }
 
 /**
- * Row hover/focus transition. Not conditioned on reduced motion here: `index.css` drops every
- * transition under VS Code's `workbench.reduceMotion` class and the OS `prefers-reduced-motion`
- * query, so a second check could only disagree.
+ * Row hover and focus transition. `index.css` handles both host and OS reduced-motion preferences.
  */
 const ROW_TRANSITION = 'background-color 120ms ease, opacity 120ms ease';
 
@@ -45,9 +48,9 @@ function rowCenter(index: number): number {
 }
 
 /**
- * Handle anchor and circle geometry for a transform super node. The circle is the whole body at a
- * fixed size, so port handles fan across its arc ({@link COLUMN_TRANSFORM_PORT_SPREAD} apart while
- * that fits, closer with more ports) and each edge meets the visible stroke, not the box edge.
+ * Handle geometry for a transform node. The circle is the whole body at a fixed size; ports fan
+ * across its arc ({@link COLUMN_TRANSFORM_PORT_SPREAD} apart, closer with more ports) so edges meet
+ * the visible stroke.
  */
 function transformPortGeometry(portCount: number, width: number, height: number) {
   const cx = width / 2;
@@ -63,18 +66,41 @@ function transformPortGeometry(portCount: number, width: number, height: number)
 const HANDLE_HALF = 4;
 
 /**
- * Absolute offset of one row's edge-attachment handle. A transform node's ports fan across the
- * circle arc (`left` is that row's arc x); a table card's ports sit on the row centre. The handle
- * itself stays invisible.
+ * Offset of one row's invisible edge handle. Transform ports sit on the circle arc; table card
+ * ports sit on the row centre.
  */
 function portHandleStyle(view: ColumnTraceNodeData['view'], index: number, side: 'source' | 'target'): CSSProperties {
   if (!view.isTransformNode) return { top: rowCenter(index) };
   const width = view.width || COLUMN_TRANSFORM_NODE_WIDTH;
   const height = view.height || COLUMN_TRANSFORM_NODE_HEIGHT;
-  const { cx, cy, radius, portY } = transformPortGeometry(view.rows.length, width, height);
+  const { cx, cy, radius, portY } = transformPortGeometry(view.rows.length, width, height - (view.localFacts ? COLUMN_FACT_LINE_HEIGHT : 0));
   const y = portY(index);
   const dx = Math.sqrt(Math.max(radius * radius - (y - cy) ** 2, 0));
   return { top: y - HANDLE_HALF, left: (side === 'source' ? cx + dx : cx - dx) - HANDLE_HALF };
+}
+
+/**
+ * One muted, ellipsized line of class counts (`combine 2 · filter 1`); the tooltip lists each fact.
+ */
+function FactSummary({ facts, style }: { facts: readonly ColumnTraceStepFact[]; style?: CSSProperties }) {
+  const text = COLUMN_TRANSFORM_CLASSES
+    .map(c => ({ c, count: facts.filter(f => f.classes.includes(c)).length }))
+    .filter(({ count }) => count > 0)
+    .map(({ c, count }) => `${c} ${count}`)
+    .join(' · ');
+  const full = facts.map(f => `${f.node}.${f.column} — ${f.classes.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]).join(' + ')}`).join('\n');
+  return (
+    <Tooltip content={full} multiline asChild>
+      <div
+        role="img"
+        aria-label={`Indirect columns: ${text}`}
+        className="text-[9px]"
+        style={{ boxSizing: 'border-box', height: COLUMN_FACT_LINE_HEIGHT, padding: '0 8px', flexShrink: 0, color: 'var(--ln-fg-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', ...style }}
+      >
+        {text}
+      </div>
+    </Tooltip>
+  );
 }
 
 function ColumnTraceRowLine({
@@ -83,6 +109,7 @@ function ColumnTraceRowLine({
   nodeId,
   nodeTitle,
   lineState,
+  startsIndirect,
   focused,
   isTabStop,
   registerRef,
@@ -95,6 +122,8 @@ function ColumnTraceRowLine({
   nodeId: string;
   nodeTitle: string;
   lineState: ColumnLineState | undefined;
+  /** First of the indirect-only rows, which follow the direct rows below a dashed rule. */
+  startsIndirect: boolean;
   focused: boolean;
   isTabStop: boolean;
   registerRef: (name: string, el: HTMLDivElement | null) => void;
@@ -110,6 +139,8 @@ function ColumnTraceRowLine({
 
   const style: CSSProperties = {
     height: COLUMN_ROW_HEIGHT,
+    boxSizing: 'border-box',
+    ...(startsIndirect ? { borderTop: '1px dashed var(--ln-border-light)' } : {}),
     display: 'flex',
     alignItems: 'center',
     gap: 6,
@@ -123,7 +154,8 @@ function ColumnTraceRowLine({
     transition: ROW_TRANSITION,
   };
 
-  const ariaLabel = `${nodeTitle} column ${row.name}${row.dataType ? `, ${row.dataType}` : ''}`;
+  const marks = row.indirect?.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]);
+  const ariaLabel = `${nodeTitle} column ${row.name}${row.dataType ? `, ${row.dataType}` : ''}${marks ? `, ${marks.join(' · ')}` : ''}`;
 
   return (
     <div
@@ -132,6 +164,7 @@ function ColumnTraceRowLine({
       role="listitem"
       tabIndex={isTabStop ? 0 : -1}
       aria-label={ariaLabel}
+      data-indirect={row.indirect?.join(' ')}
       onKeyDown={event => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -158,9 +191,16 @@ function ColumnTraceRowLine({
           backgroundColor: lineStateColor(lineState),
         }}
       />
-      <span className="text-[10px]" style={{ color: 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isHoveredRow ? 600 : 400 }}>
+      <span className="text-[10px]" style={{ color: row.indirectOnly ? 'var(--ln-fg-muted)' : 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isHoveredRow ? 600 : 400 }}>
         {row.name}
       </span>
+      {marks && (
+        <Tooltip content={row.clause ?? marks.join(' · ')} placement="top" multiline asChild>
+          <span className="text-[10px]" aria-hidden="true" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0, fontStyle: 'italic', whiteSpace: 'nowrap' }}>
+            {marks.join(' · ')}
+          </span>
+        </Tooltip>
+      )}
       {row.dataType && (
         <span className="text-[9px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>
           {row.dataType}
@@ -192,14 +232,15 @@ function GearGlyph() {
 }
 
 /**
- * The transform super node: a circle-and-gear hub for a procedure or scalar function. The circle is
- * the whole node, so its stroke carries the selection colour; it keeps its id, click/context-menu
- * wiring and invisible port handles, so neighbours, SQL and the column thread behave as on a column
- * card. The name strip sits under it.
+ * Transform hub for a procedure or scalar function: a circle with a gear. The circle is the whole
+ * node and carries the selection stroke. It keeps the column card's id, click wiring and port
+ * handles so neighbours and the column thread behave the same. The name strip sits under it.
  */
-function TransformNodeBody({ view, nodeTitle, strokeColor, boxShadow, schemaColor }: {
+function TransformNodeBody({ view, nodeTitle, aiHighlight, strokeColor, boxShadow, schemaColor }: {
   view: ColumnTraceNodeData['view'];
   nodeTitle: string;
+  /** AI group of the hub; its label is the title's hover text. */
+  aiHighlight: ColumnTraceNodeData['aiHighlight'];
   /** Circle stroke — the schema colour, or the highlight colour while the node is selected. */
   strokeColor: string;
   /** Selection glow, drawn on the circle; no card box surrounds it. */
@@ -209,7 +250,8 @@ function TransformNodeBody({ view, nodeTitle, strokeColor, boxShadow, schemaColo
 }) {
   const width = view.width || COLUMN_TRANSFORM_NODE_WIDTH;
   const height = view.height || COLUMN_TRANSFORM_NODE_HEIGHT;
-  const { cx, cy, radius } = transformPortGeometry(view.rows.length, width, height);
+  const factLine = view.localFacts ? COLUMN_FACT_LINE_HEIGHT : 0;
+  const { cx, cy, radius } = transformPortGeometry(view.rows.length, width, height - factLine);
 
   return (
     <>
@@ -239,7 +281,7 @@ function TransformNodeBody({ view, nodeTitle, strokeColor, boxShadow, schemaColo
           position: 'absolute',
           left: 0,
           right: 0,
-          bottom: 0,
+          bottom: factLine,
           height: COLUMN_TRANSFORM_NAME_STRIP_HEIGHT,
           display: 'flex',
           alignItems: 'center',
@@ -247,10 +289,13 @@ function TransformNodeBody({ view, nodeTitle, strokeColor, boxShadow, schemaColo
           padding: '0 4px',
         }}
       >
-        <span className="text-[10px]" style={{ color: 'var(--ln-fg)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {nodeTitle}
-        </span>
+        <AiHighlightTooltip highlight={aiHighlight}>
+          <span className="text-[10px]" style={{ color: 'var(--ln-fg)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {nodeTitle}
+          </span>
+        </AiHighlightTooltip>
       </div>
+      {view.localFacts && <FactSummary facts={view.localFacts} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, textAlign: 'center' }} />}
     </>
   );
 }
@@ -307,10 +352,11 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
       {picker && (
         <TraceNeighborPickerToolbar picker={picker} onClose={closePicker} onSelect={selectPickerOption} />
       )}
-    {/* The trace +/- buttons and the AI badge/footnote sit outside the card edge, so they live on
-        this unclipped box; the dim sits here too, so an off-thread card's overlays fade with it. */}
+    {/* Trace buttons and AI annotations sit outside the card edge, so this box must not clip.
+        The dim sits here too, so the overlays fade with the card. */}
     <div
       className="transition duration-300 ease-in-out"
+      {...aiHighlightGroupProps(data.aiHighlight)}
       style={{
         position: 'relative',
         width: view.width || (view.isTransformNode ? COLUMN_TRANSFORM_NODE_WIDTH : COLUMN_NODE_WIDTH),
@@ -330,10 +376,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         height: '100%',
         ...(view.isTransformNode ? {} : {
           borderWidth: COLUMN_NODE_BORDER_WIDTH,
-          borderColor: highlighted ? highlightColor : 'var(--ln-node-border)',
-          borderLeftColor: highlighted ? highlightColor : schemaColor,
-          borderLeftWidth: 6,
-          backgroundColor: 'var(--ln-node-bg)',
+          ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
           boxShadow,
         }),
         display: 'flex',
@@ -341,11 +384,11 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         overflow: 'hidden',
       }}
     >
-      {data.showRemoveButton && <NodeRemoveButton id={id} onRemove={data.onRemoveFromView} />}
       {view.isTransformNode ? (
         <TransformNodeBody
           view={view}
           nodeTitle={nodeTitle}
+          aiHighlight={data.aiHighlight}
           strokeColor={highlighted ? highlightColor : schemaColor}
           boxShadow={boxShadow}
           schemaColor={schemaColor}
@@ -365,16 +408,19 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
             }}
           >
             <span className="text-[11px]" aria-hidden="true" style={{ color: 'var(--ln-fg-muted)', lineHeight: 1 }}>{icon}</span>
-            <span className="text-[10px]" style={{ color: 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
-              {nodeTitle}
-            </span>
+            <AiHighlightTooltip highlight={data.aiHighlight}>
+              <span className="text-[10px]" style={{ color: 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                {nodeTitle}
+              </span>
+            </AiHighlightTooltip>
             <span className="text-[8px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0 }}>{typeLabel}</span>
           </div>
 
           <div role="list" style={{ position: 'relative', height: rowsBlockHeight, flexShrink: 0 }}>
-            {view.rows.map((row) => (
+            {view.rows.map((row, i) => (
               <ColumnTraceRowLine
                 key={row.name}
+                startsIndirect={!!row.indirectOnly && !view.rows[i - 1]?.indirectOnly && i > 0}
                 row={row}
                 nodeId={id}
                 nodeTitle={nodeTitle}
@@ -389,6 +435,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
               />
             ))}
           </div>
+          {view.localFacts && <FactSummary facts={view.localFacts} />}
         </>
       )}
 
@@ -424,8 +471,5 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
   );
 }
 
-/**
- * Renders one column-trace node (an object's traced columns, or a transform's ports) in the React
- * Flow canvas: a {@link ColumnTraceRow} per row, a handle pair on each traced row.
- */
+/** Column-trace node for an object's traced columns or a transform's ports; one row per column. */
 export const ColumnTraceNode = memo(ColumnTraceNodeComponent);

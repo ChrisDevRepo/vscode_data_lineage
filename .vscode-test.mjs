@@ -2,6 +2,9 @@
 //
 // Test files are the tsconfig.integration.json output under `out/test/`, not the TypeScript sources.
 import { defineConfig } from '@vscode/test-cli';
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const shared = {
@@ -14,9 +17,15 @@ const shared = {
   },
 };
 
-const killSwitchUserData = fileURLToPath(
-  new URL('./tests/fixtures/kill-switch-user-data', import.meta.url),
+// A fresh user-data-dir per run: Electron writes its caches into it, so only the settings seed
+// is tracked and copied in, never the tracked fixture dir itself.
+const killSwitchUserData = mkdtempSync(join(tmpdir(), 'dlv-kill-switch-'));
+mkdirSync(join(killSwitchUserData, 'User'));
+cpSync(
+  fileURLToPath(new URL('./tests/fixtures/kill-switch-user-data/User/settings.json', import.meta.url)),
+  join(killSwitchUserData, 'User', 'settings.json'),
 );
+process.on('exit', () => rmSync(killSwitchUserData, { recursive: true, force: true }));
 
 export default defineConfig([
   {
@@ -24,7 +33,6 @@ export default defineConfig([
     label: 'bare-environment',
     files: 'out/test/tests/integration/bare-environment.test.js',
     // No model provider fixture or database extension is installed in this lane.
-    launchArgs: ['--disable-extensions'],
   },
   {
     ...shared,
@@ -33,13 +41,5 @@ export default defineConfig([
     // No provider fixture and a seeded user-data-dir: the lane proves the ai.enabled=false branch
     // as a real user reaches it — settings on disk before activation, not flipped at runtime.
     launchArgs: ['--disable-extensions', `--user-data-dir=${killSwitchUserData}`],
-  },
-  {
-    ...shared,
-    label: 'tools',
-    files: 'out/test/tests/integration/tools-invoke.test.js',
-    // No provider fixture: a model in the host would make this result unattributable to
-    // `vscode.lm.invokeTool`.
-    launchArgs: ['--disable-extensions'],
   },
 ]);

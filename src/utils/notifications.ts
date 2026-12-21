@@ -1,4 +1,3 @@
-import * as vscode from 'vscode';
 import {
   LOG_TRUNC_JSON,
   Logger,
@@ -6,6 +5,7 @@ import {
   sanitizeForLog,
   trunc,
 } from './log';
+import type { Notifier } from '../ports';
 import { redactSecrets } from './redact';
 
 type NotifyContext = Record<string, unknown>;
@@ -14,8 +14,7 @@ const MAX_NOTIFICATION_CONTEXT = LOG_TRUNC_JSON * 4;
 
 /**
  * One-line, bounded rendering of a context value. Text is redacted before it is cut, so truncation
- * cannot split a credential past the redaction patterns: list items and error messages here, a
- * string value by {@link formatContext} before the call. `formatContext` redacts each rendered part
+ * cannot split a credential past the redaction patterns. `formatContext` redacts each rendered part
  * again, which covers serialized objects.
  */
 function renderContextValue(value: unknown): string {
@@ -29,7 +28,7 @@ function renderContextValue(value: unknown): string {
     }
     if (value instanceof Error) return trunc(sanitizeForLog(redactSecrets(value.message)), LOG_TRUNC_JSON);
     if (value && typeof value === 'object') return safeStringifyForLog(value);
-    return trunc(sanitizeForLog(String(value)), LOG_TRUNC_JSON);
+    return trunc(sanitizeForLog(redactSecrets(String(value))), LOG_TRUNC_JSON);
   } catch {
     return '[Unserializable]';
   }
@@ -57,49 +56,68 @@ function formatContext(context?: NotifyContext): string {
 }
 
 /**
- * Logs the toast text and call-site context at debug and returns the redacted toast text. Both can
- * carry a path, a name or a driver message, so neither reaches an info, warn or error line: the
- * caller logs the operation alone at the toast's level. The toast is redacted because a caller may
- * build it from a driver message.
+ * Logs the toast text and context at debug, returns the redacted toast. Both can carry a path or
+ * a driver message, so they never reach an info, warn or error line.
  */
 function noticeDetailAndToast(logger: Logger, operation: string, userMessage: string, context?: NotifyContext): string {
   logger.debug(`${operation} — notification="${userMessage}"${formatContext(context)}`);
   return redactSecrets(userMessage);
 }
 
-/** Logs detailed error diagnostics before showing a concise VS Code error toast. */
-export function notifyError(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  error?: unknown,
-  context?: NotifyContext,
-  showErrorMessage: (message: string) => unknown = vscode.window.showErrorMessage,
-): void {
-  logger.error(operation, error ?? 'no error detail');
-  showErrorMessage(noticeDetailAndToast(logger, operation, userMessage, context));
+/** Keyed weakly, so a dropped notifier takes its shown-message set with it. */
+const shownToasts = new WeakMap<Notifier, Set<string>>();
+
+/** Reset one viewer's notices when a setting changes or the viewer signs out. */
+export function clearOnceToasts(notifier: Notifier): void {
+  shownToasts.delete(notifier);
 }
 
-/** Logs detailed information diagnostics before showing a concise VS Code info toast. */
-export function notifyInfo(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  context?: NotifyContext,
-  showInformationMessage: (message: string) => unknown = vscode.window.showInformationMessage,
-): void {
-  logger.info(operation);
-  showInformationMessage(noticeDetailAndToast(logger, operation, userMessage, context));
+/** True for the first occurrence of this operation and visible message on this notifier. */
+export function isFirstToast(notifier: Notifier, operation: string, userMessage: string): boolean {
+  let shown = shownToasts.get(notifier);
+  if (!shown) {
+    shown = new Set();
+    shownToasts.set(notifier, shown);
+  }
+  const key = `${operation}\n${userMessage}`;
+  if (shown.has(key)) return false;
+  shown.add(key);
+  return true;
 }
 
-/** Logs detailed warning diagnostics before showing a concise VS Code warning toast. */
-export function notifyWarning(
-  logger: Logger,
-  operation: string,
-  userMessage: string,
-  context?: NotifyContext,
-  showWarningMessage: (message: string) => unknown = vscode.window.showWarningMessage,
-): void {
-  logger.warn(operation);
-  showWarningMessage(noticeDetailAndToast(logger, operation, userMessage, context));
+/**
+ * Each helper logs the detail, then shows the concise toast if a {@link Notifier} is supplied.
+ * A `...Once` helper shows it once per session for the same key and text; the key defaults to the
+ * operation.
+ */
+export function createNotices(notifier?: Notifier) {
+  function report(
+    level: keyof Notifier,
+    logger: Logger,
+    operation: string,
+    userMessage: string,
+    context?: NotifyContext,
+    error?: unknown,
+    onceKey?: string,
+  ): void {
+    if (level === 'error') logger.error(operation, error);
+    else if (level === 'info') logger.info(operation);
+    else logger.warn(operation);
+    const toast = noticeDetailAndToast(logger, operation, userMessage, context);
+    if (notifier && (onceKey === undefined || isFirstToast(notifier, onceKey, toast))) notifier[level](toast);
+  }
+
+  return {
+    notifyError: (logger: Logger, operation: string, userMessage: string, error?: unknown, context?: NotifyContext): void =>
+      report('error', logger, operation, userMessage, context, error),
+    notifyInfo: (logger: Logger, operation: string, userMessage: string, context?: NotifyContext): void =>
+      report('info', logger, operation, userMessage, context),
+    notifyWarning: (logger: Logger, operation: string, userMessage: string, context?: NotifyContext): void =>
+      report('warning', logger, operation, userMessage, context),
+    notifyErrorOnce: (
+      logger: Logger, operation: string, userMessage: string, error?: unknown, context?: NotifyContext, onceKey = operation,
+    ): void => report('error', logger, operation, userMessage, context, error, onceKey),
+    notifyWarningOnce: (logger: Logger, operation: string, userMessage: string, context?: NotifyContext): void =>
+      report('warning', logger, operation, userMessage, context, undefined, operation),
+  };
 }

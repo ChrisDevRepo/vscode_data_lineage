@@ -1,48 +1,48 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { FloatingPortal } from '@floating-ui/react';
+import { FloatingFocusManager, FloatingPortal, useInteractions, useListNavigation } from '@floating-ui/react';
 import 'katex/dist/katex.min.css';
 import { Tooltip } from './ui/Tooltip';
 import { useDropdown } from '../hooks/useDropdown';
-import { useVsCode } from '../contexts/VsCodeContext';
+import { useHost } from '../contexts/HostContext';
 import { AI_SECTION_ID_PREFIX, renderAiMarkdown } from './markdown/renderAiMarkdown';
-import { FOCUS_NODE_HREF_PREFIX } from '../engine/shared/bridgeContract';
-import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
-import { errorMessage } from '../utils/errorMessage';
+import { useMarkdownLinks } from './markdown/useMarkdownLinks';
+import { useSqlColorizing } from './markdown/useSqlColorizing';
+import { ShortcutContext } from '../hooks/useKeyboardShortcut';
+import { SHORTCUT_KEYS, hasShortcutModifier, isTextEntryTarget } from '../ui/keyboardShortcuts';
 
 /** Which edge of the canvas the report column is docked against. */
 export type AiDockPosition = 'right' | 'left' | 'bottom';
 
 /**
- * Dock choices in menu order. One dropdown, not three buttons: the trigger's icon already shows the
- * current edge, and the menu matches VS Code's "Move Panel To" shape.
+ * Border-box size in px, padding included. The canvas reserves exactly this space, so a content
+ * box would let the graph overlap the panel padding.
  */
+export function panelBorderBox(entry: ResizeObserverEntry): { width: number; height: number } {
+  const box = entry.borderBoxSize[0];
+  return { width: Math.round(box.inlineSize), height: Math.round(box.blockSize) };
+}
+
 const DOCK_CHOICES: ReadonlyArray<{ position: AiDockPosition; label: string }> = [
   { position: 'left', label: 'Dock left' },
   { position: 'bottom', label: 'Dock bottom' },
   { position: 'right', label: 'Dock right' },
 ];
 
-/**
- * Expand glyph of the collapsed rail per dock edge, pointing the way the panel reopens: sideways
- * for a right- or left-docked rail, upward for a bottom one.
- */
+/** Expand glyph of the collapsed rail, pointing the way the panel reopens. */
 const RAIL_TOGGLE_GLYPH: Readonly<Record<AiDockPosition, string>> = {
   right: '\u25C0',
   left: '\u25B6',
   bottom: '\u25B2',
 };
 
-/** The collapse arrow points toward the edge the panel folds into, opposite the reopen arrow. */
+/** Collapse arrow, pointing toward the edge the panel folds into. */
 const COLLAPSE_GLYPH: Readonly<Record<AiDockPosition, string>> = {
   right: '\u25B6',
   left: '\u25C0',
   bottom: '\u25BC',
 };
 
-/**
- * Panel-dock icon: a frame with the docked edge filled, modelled on VS Code's `layout-panel-left` /
- * `layout-panel` / `layout-panel-right` codicons.
- */
+/** Dock icon adapted from the Codicons `layout-panel*` set. */
 function DockIcon({ position }: { position: AiDockPosition }) {
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
@@ -60,7 +60,7 @@ export interface AiReportSection {
   n: number;
   /** The section label as the engine wrote it onto the badges. */
   label: string;
-  /** Node ids badged with this section number — the highlight set when the section is focused. */
+  /** Node ids badged with this section number; the highlight set when focused. */
   nodeIds: string[];
 }
 
@@ -72,27 +72,31 @@ interface AiDescriptionOverlayProps {
   onExpandedChange?: (expanded: boolean) => void;
   /** Numbered sections for the navigation chips; absent when no badges were bridged. */
   sections?: readonly AiReportSection[];
-  /** The focused section number, or `null` when no section focus is active — the scroll target. */
+  /** Focused section number, or `null` for none; the scroll target. */
   activeSection?: number | null;
   /** Called when a section chip is (de)selected; the canvas highlights that section's nodes. */
   onFocusSection?: (n: number | null) => void;
-  /** Called when a `#focus-node:<nodeId>` link is clicked — zooms the graph to that node. */
+  /** Called when a `#focus-node:<nodeId>` link is clicked. */
   onFocusNode?: (nodeId: string) => void;
-  /** Which edge the column is docked against — defaults to `'right'`. */
+  /** Dock edge, defaults to `'right'`. */
   dockPosition?: AiDockPosition;
   onDockPositionChange?: (position: AiDockPosition) => void;
-  /** Called with the panel's measured content-box size after a resize drag or dock switch. */
+  /** Called with the panel's content-box size after a resize drag or dock switch. */
   onPanelResize?: (width: number, height: number) => void;
+  /** Tooltip and accessible name of the report action; `false` hides it. */
+  reportAction?: ReportAction | false;
 }
 
+/** A host's report action: it receives the report markdown as an `ai-report` message. */
+export interface ReportAction {
+  label: string;
+}
+
+const DEFAULT_REPORT_ACTION: ReportAction = { label: 'Open in editor' };
+
 /**
- * The AI report column: a pane docked to the chosen edge for AI-generated descriptions and logic
- * summaries.
- *
- * Renders GFM and KaTeX through the same `marked` extension VS Code uses for chat, so a description
- * looks identical in both. Collapsed, it shrinks to a rail on its dock edge instead of
- * disappearing. Section chips navigate the document and, via `onFocusSection`, highlight that
- * section's nodes while the rest dim.
+ * AI report column docked to one canvas edge. Renders GFM and KaTeX. Collapsed, it shrinks to a
+ * rail. Section chips scroll the document and highlight that section's nodes via `onFocusSection`.
  */
 export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   viewName,
@@ -106,20 +110,32 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   dockPosition = 'right',
   onDockPositionChange,
   onPanelResize,
+  reportAction = DEFAULT_REPORT_ACTION,
 }: AiDescriptionOverlayProps) {
-  const vscodeApi = useVsCode();
+  const host = useHost();
   const [maximized, setMaximized] = useState(false);
   const [fontScale, setFontScale] = useState<0 | 1 | 2>(0);
   const dockMenu = useDropdown();
+  const dockMenuItemsRef = useRef<Array<HTMLElement | null>>([]);
+  const [dockMenuActiveIndex, setDockMenuActiveIndex] = useState<number | null>(null);
+  const dockMenuListNav = useListNavigation(dockMenu.context, {
+    listRef: dockMenuItemsRef,
+    activeIndex: dockMenuActiveIndex,
+    onNavigate: setDockMenuActiveIndex,
+    loop: true,
+  });
+  const dockMenuNav = useInteractions([dockMenuListNav]);
 
   const anchorRef = useRef<HTMLDivElement | null>(null);
-  /** Observes the panel while expanded; a dock switch re-observes to report the new edge's size. */
+  /** Observes the panel while expanded; re-runs on dock switch to report the new edge's size. */
   useEffect(() => {
     if (!expanded || !onPanelResize) return;
     const el = anchorRef.current;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) onPanelResize(Math.round(entry.contentRect.width), Math.round(entry.contentRect.height));
+      if (!entry) return;
+      const { width, height } = panelBorderBox(entry);
+      onPanelResize(width, height);
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -135,88 +151,49 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
 
   useEffect(() => {
     if (activeSection == null) return;
-    document.getElementById(`${AI_SECTION_ID_PREFIX}${activeSection}`)
+    bodyRef.current?.querySelector(`#${AI_SECTION_ID_PREFIX}${activeSection}`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [activeSection]);
 
+  const shortcuts = React.useContext(ShortcutContext);
   function handlePaneKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || hasShortcutModifier(e) || isTextEntryTarget(e.target) ||
+        !(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
-      handleCollapse();
+      if (dockMenu.isOpen) dockMenu.close();
+      else handleCollapse();
       return;
     }
     if ((e.key !== SHORTCUT_KEYS.aiSectionPrevious && e.key !== SHORTCUT_KEYS.aiSectionNext) || !sections?.length) return;
+    const forward = e.key === SHORTCUT_KEYS.aiSectionNext;
+    if (!shortcuts.has(forward ? 'aiSectionNext' : 'aiSectionPrevious')) return;
     e.preventDefault();
     const idx = activeSection == null ? -1 : sections.findIndex(s => s.n === activeSection);
-    const nextIdx = e.key === SHORTCUT_KEYS.aiSectionNext ? Math.min(idx + 1, sections.length - 1) : Math.max(idx - 1, 0);
+    const nextIdx = forward ? Math.min(idx + 1, sections.length - 1) : Math.max(idx - 1, 0);
     onFocusSection?.(sections[nextIdx].n);
   }
 
-  function focusNodeFromHref(href: string): (() => void) | null {
-    if (!href.startsWith(FOCUS_NODE_HREF_PREFIX) || !onFocusNode) return null;
-    const encoded = href.slice(FOCUS_NODE_HREF_PREFIX.length);
-    let nodeId = encoded;
-    try {
-      nodeId = decodeURIComponent(encoded);
-    } catch (err) {
-      vscodeApi.postMessage({ type: 'log', level: 'debug', text: `[AI] focus link decode failed: ${encoded} (${errorMessage(err)})` });
-    }
-    return () => onFocusNode(nodeId);
-  }
-
-  function activateMarkdownLink(e: React.SyntheticEvent<HTMLDivElement>): void {
-    const anchor = (e.target as HTMLElement | null)?.closest('a');
-    const href = anchor?.getAttribute('href');
-    if (!href) return;
-    e.preventDefault();
-    const focus = focusNodeFromHref(href);
-    if (focus) {
-      focus();
-      return;
-    }
-    if (/^https?:\/\//i.test(href)) {
-      vscodeApi.postMessage({ type: 'open-external', url: href });
-    }
-  }
-
-  function handleMarkdownClick(e: React.MouseEvent<HTMLDivElement>) {
-    activateMarkdownLink(e);
-  }
-
-  function handleMarkdownKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (e.key === ' ') activateMarkdownLink(e);
-  }
+  const markdownLinks = useMarkdownLinks(onFocusNode);
 
   function handleCollapse() {
     setMaximized(false);
     onExpandedChange?.(false);
   }
 
-  function handleOpenInEditor() {
-    vscodeApi.postMessage({ type: 'ai-open-in-editor', markdown: description });
+  function handleReport() {
+    host.post({ type: 'ai-report', markdown: description });
   }
 
   function handleSectionChip(n: number) {
     onFocusSection?.(activeSection === n ? null : n);
   }
 
-  const html = useMemo(() => renderAiMarkdown(description), [description]);
+  const openExternal = !!host.actions?.openExternal;
+  const html = useMemo(() => renderAiMarkdown(description, { openExternal }), [description, openExternal]);
   const mdRef = useRef<HTMLDivElement | null>(null);
-  // SQL blocks are colored by the Monaco tokenizer already bundled for the detail view, loaded only when a block exists.
-  // The body mounts only while expanded, so expanding re-runs this for the new body.
-  useEffect(() => {
-    const root = mdRef.current;
-    if (!root?.querySelector('code[data-lang="sql"]')) return;
-    let observer: MutationObserver | undefined;
-    let disposed = false;
-    void import('./markdown/colorizeSql').then(({ colorizeSqlBlocks, applySqlTheme }) => {
-      if (disposed) return;
-      void colorizeSqlBlocks(root);
-      observer = new MutationObserver(applySqlTheme);
-      observer.observe(document.body, { attributes: true, attributeFilter: ['data-vscode-theme-kind'] });
-    });
-    return () => { disposed = true; observer?.disconnect(); };
-  }, [html, expanded]);
+  // The body mounts only while expanded, so expanding re-runs the colorizing for the new body.
+  useSqlColorizing(mdRef, html, expanded);
   const railName = viewName || 'AI Report';
   const overlayClassName = [
     'ln-ai-description-overlay',
@@ -260,8 +237,8 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
             <Tooltip content="Dock report panel">
               <button
                 ref={dockMenu.refs.setReference}
+                {...dockMenuNav.getReferenceProps({ onClick: dockMenu.toggle })}
                 className="ln-ai-description-action ln-ai-dock-trigger"
-                onClick={dockMenu.toggle}
                 aria-label="Report panel dock position"
                 aria-haspopup="menu"
                 aria-expanded={dockMenu.isOpen}
@@ -274,44 +251,50 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
             </Tooltip>
             <FloatingPortal>
               {dockMenu.isOpen && (
-                <div
-                  ref={dockMenu.refs.setFloating}
-                  style={{ ...dockMenu.floatingStyles, boxShadow: 'var(--ln-dropdown-shadow)' }}
-                  className="ln-dropdown rounded-md z-50 p-1"
-                  role="menu"
-                  aria-label="Report panel dock position"
-                  {...dockMenu.getFloatingProps()}
-                >
-                  {DOCK_CHOICES.map(choice => (
-                    <button
-                      key={choice.position}
-                      className="ln-ai-dock-menu-item"
-                      role="menuitemradio"
-                      aria-checked={dockPosition === choice.position}
-                      onClick={() => {
-                        onDockPositionChange?.(choice.position);
-                        dockMenu.close();
-                      }}
-                    >
-                      <span className="ln-ai-dock-menu-check" aria-hidden="true">
-                        {dockPosition === choice.position ? '✓' : ''}
-                      </span>
-                      <DockIcon position={choice.position} />
-                      {choice.label}
-                    </button>
-                  ))}
-                </div>
+                <FloatingFocusManager context={dockMenu.context} modal={false}>
+                  <div
+                    ref={dockMenu.refs.setFloating}
+                    style={{ ...dockMenu.floatingStyles, boxShadow: 'var(--ln-dropdown-shadow)' }}
+                    className="ln-dropdown rounded-md z-50 p-1"
+                    role="menu"
+                    aria-label="Report panel dock position"
+                    {...dockMenu.getFloatingProps(dockMenuNav.getFloatingProps())}
+                  >
+                    {DOCK_CHOICES.map((choice, index) => (
+                      <button
+                        key={choice.position}
+                        className="ln-ai-dock-menu-item"
+                        role="menuitemradio"
+                        tabIndex={dockMenuActiveIndex === index ? 0 : -1}
+                        aria-checked={dockPosition === choice.position}
+                        {...dockMenuNav.getItemProps({
+                          ref: (node: HTMLButtonElement | null) => { dockMenuItemsRef.current[index] = node; },
+                          onClick: () => {
+                            onDockPositionChange?.(choice.position);
+                            dockMenu.close();
+                          },
+                        })}
+                      >
+                        <span className="ln-ai-dock-menu-check" aria-hidden="true">
+                          {dockPosition === choice.position ? '✓' : ''}
+                        </span>
+                        <DockIcon position={choice.position} />
+                        {choice.label}
+                      </button>
+                    ))}
+                  </div>
+                </FloatingFocusManager>
               )}
             </FloatingPortal>
-            <Tooltip content="Open in editor">
+            {reportAction && <Tooltip content={reportAction.label}>
               <button
                 className="ln-ai-description-action"
-                onClick={handleOpenInEditor}
-                aria-label="Open description in editor"
+                onClick={handleReport}
+                aria-label={reportAction.label}
               >
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M13.75 7a.75.75 0 0 1 .75.75v5.5A1.75 1.75 0 0 1 12.75 15h-9.5A1.75 1.75 0 0 1 1.5 13.25v-9.5A1.75 1.75 0 0 1 3.25 2h5.5a.75.75 0 0 1 0 1.5h-5.5a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25v-5.5a.75.75 0 0 1 .75-.75Z"/><path d="M14.5 1.5h-4a.75.75 0 0 0 0 1.5h2.19L6.22 9.47a.75.75 0 1 0 1.06 1.06L13.75 4V6.5a.75.75 0 0 0 1.5 0v-4a.75.75 0 0 0-.75-.75Z"/></svg>
               </button>
-            </Tooltip>
+            </Tooltip>}
             <Tooltip content="Decrease text size">
               <button
                 className="ln-ai-description-action ln-ai-description-text-action"
@@ -377,8 +360,9 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
           <div
             ref={mdRef}
             className="ln-ai-description-md"
-            onClick={handleMarkdownClick}
-            onKeyDown={handleMarkdownKeyDown}
+            onClick={markdownLinks.onClick}
+            onAuxClick={markdownLinks.onAuxClick}
+            onKeyDown={markdownLinks.onKeyDown}
             dangerouslySetInnerHTML={{ __html: html }}
           />
         </div>

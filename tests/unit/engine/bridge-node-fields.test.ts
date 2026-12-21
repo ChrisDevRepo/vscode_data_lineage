@@ -8,12 +8,12 @@
  */
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { postToDetail } from '../../../src/bridge/host';
-import { ExtensionToDetailMsgSchema, type ExtensionToDetailMsg } from '../../../src/engine/shared/bridgeContract';
+import { postToDetail } from '../../../src/host-vscode/bridgeHost';
+import { HostToDetailMsgSchema, type HostToDetailMsg } from '../../../src/engine/shared/bridgeContract';
 import type { LineageNode } from '../../../src/engine/types';
 import { Logger } from '../../../src/utils/log';
 
-type BridgeNode = Extract<ExtensionToDetailMsg, { type: 'detail-update' }>['node'];
+type BridgeNode = Extract<HostToDetailMsg, { type: 'detail-update' }>['node'];
 
 const silentLogger = Logger.create(
   { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, trace: () => {} } as never,
@@ -52,7 +52,7 @@ describe('bridge node fields', () => {
   });
   it('accepts a node without definitionUnreadable and rejects a non-boolean one', () => {
     const node = { id: 'a', schema: 'dbo', name: 'a', fullName: '[dbo].[a]', type: 'procedure' };
-    const parse = (n: object) => ExtensionToDetailMsgSchema.safeParse({ type: 'detail-update', node: n, config: detailConfig }).success;
+    const parse = (n: object) => HostToDetailMsgSchema.safeParse({ type: 'detail-update', node: n, config: detailConfig }).success;
     expect(parse(node)).toBe(true);
     expect(parse({ ...node, definitionUnreadable: 'yes' })).toBe(false);
   });

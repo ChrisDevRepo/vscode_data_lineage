@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  addFilterProfile,
+  addFilterProfileTo,
   createProject,
   migrateProjectStore,
   serializeFilter,
@@ -20,8 +20,8 @@ import type {
 } from '../../../src/engine/projectStore';
 import type { FilterState } from '../../../src/engine/types';
 import {
-  ExtensionToWebviewMsgSchema,
-  MainPanelToExtensionMsgSchema,
+  HostToUiMsgSchema,
+  UiToHostMsgSchema,
   StoredConnectionInfoSchema,
 } from '../../../src/engine/shared/bridgeContract';
 import { stripSensitiveFields } from '../../../src/engine/connectionManager';
@@ -48,6 +48,10 @@ const dbConn: DatabaseConnection = {
 };
 
 
+function version1Store(projects: unknown[], lastOpenedId: string | null = null) {
+  return { schemaVersion: 1, projects, lastOpenedId };
+}
+
 describe('migrateProjectStore', () => {
   it('returns empty store for invalid inputs', () => {
     for (const input of [
@@ -63,12 +67,12 @@ describe('migrateProjectStore', () => {
 
   it('preserves valid v1 data for both connection types', () => {
     const projD = createProject('AW', dacpacConn);
-    const sD = migrateProjectStore({ schemaVersion: 1, projects: [projD], lastOpenedId: projD.id });
+    const sD = migrateProjectStore(version1Store([projD], projD.id));
     expect(sD.projects.length, 'dacpac: one project').toBe(1);
     expect(sD.projects[0].id, 'dacpac: id preserved').toBe(projD.id);
     expect(sD.lastOpenedId, 'dacpac: lastOpenedId preserved').toBe(projD.id);
     const projDb = createProject('DB', dbConn);
-    const sDb = migrateProjectStore({ schemaVersion: 1, projects: [projDb], lastOpenedId: null });
+    const sDb = migrateProjectStore(version1Store([projDb]));
     expect(sDb.projects.length, 'database: one project').toBe(1);
     const c = sDb.projects[0].connection as DatabaseConnection;
     expect(c.sourceName, 'database: sourceName preserved').toBe(dbConn.sourceName);
@@ -79,7 +83,7 @@ describe('migrateProjectStore', () => {
     const badNoId = { name: 'Missing id', createdAt: 'x', updatedAt: 'x', connection: dacpacConn };
     const badConnType = { id: 'x', name: 'Bad conn', createdAt: 'x', updatedAt: 'x', connection: { type: 'ftp', host: 'foo' } };
     const badNoPath = { id: 'bad', name: 'Bad', createdAt: 'x', updatedAt: 'x', connection: { type: 'dacpac', displayName: 'AW', schemas: [] } };
-    const raw = { schemaVersion: 1, projects: [valid, badNoId, badConnType, badNoPath], lastOpenedId: null };
+    const raw = version1Store([valid, badNoId, badConnType, badNoPath]);
     const s = migrateProjectStore(raw);
     expect(s.projects.length, 'only valid project retained').toBe(1);
     expect(s.projects[0].id, 'valid project preserved').toBe(valid.id);
@@ -98,7 +102,7 @@ describe('migrateProjectStore', () => {
         schemas: ['dbo'],
       },
     };
-    const s = migrateProjectStore({ schemaVersion: 1, projects: [legacy], lastOpenedId: 'legacy-int' });
+    const s = migrateProjectStore(version1Store([legacy], 'legacy-int'));
     expect(s.projects.length, 'integrated-auth project survives').toBe(1);
     const c = s.projects[0].connection as DatabaseConnection;
     expect(c.connectionInfo.server, 'server preserved').toBe('corp-sql');
@@ -119,7 +123,7 @@ describe('migrateProjectStore', () => {
         schemas: ['dbo'],
       },
     };
-    const s = migrateProjectStore({ schemaVersion: 1, projects: [legacy], lastOpenedId: null });
+    const s = migrateProjectStore(version1Store([legacy]));
     expect(s.projects.length, 'string-port project survives validation').toBe(1);
     const c = s.projects[0].connection as DatabaseConnection;
     expect(c.connectionInfo.port, 'port coerced to number').toBe(1433);
@@ -134,7 +138,7 @@ describe('migrateProjectStore', () => {
         connectionInfo: { ...dbConn.connectionInfo, password: 'secret' },
       },
     };
-    const s = migrateProjectStore({ schemaVersion: 1, projects: [unsafe], lastOpenedId: null });
+    const s = migrateProjectStore(version1Store([unsafe]));
     expect(s.projects.length, 'project retained').toBe(1);
     const c = s.projects[0].connection as DatabaseConnection;
     expect(Object.keys(c.connectionInfo), 'unknown credential field stripped').not.toContain('password');
@@ -155,7 +159,7 @@ describe('migrateProjectStore', () => {
         },
       },
     };
-    const s = migrateProjectStore({ schemaVersion: 1, projects: [wide], lastOpenedId: null });
+    const s = migrateProjectStore(version1Store([wide]));
     expect(s.projects.length, 'legacy live-database project survives upgrade').toBe(1);
     const c = s.projects[0].connection as DatabaseConnection;
     expect(c.connectionInfo.server, 'declared fields preserved').toBe(dbConn.connectionInfo.server);
@@ -193,12 +197,12 @@ describe('migrateProjectStore', () => {
         },
       }],
     };
-    const s = migrateProjectStore({ schemaVersion: 1, projects: [withViews], lastOpenedId: null });
+    const s = migrateProjectStore(version1Store([withViews]));
     expect(s.projects.length, 'project with an unrecognised view field survives').toBe(1);
     const profile = s.projects[0].filterProfiles?.[0];
     expect(profile?.name, 'saved view retained').toBe('AI View');
-    expect(profile ? 'positions' in profile : true, 'positions is no longer a declared field, dropped on read').toBe(false);
-    expect(profile ? 'viewport' in profile : false, 'viewport is no longer a declared field, dropped on read').toBe(false);
+    expect(profile).not.toHaveProperty('positions');
+    expect(profile).not.toHaveProperty('viewport');
     expect(Object.keys(profile?.aiMetadata?.badges[0] ?? {}), 'badge fields stripped').toEqual(['nodeId', 'text']);
     expect(profile?.aiMetadata?.columnAspect?.edges[0].toCol, 'column-trace edge retained').toBe('DateKey');
   });
@@ -212,7 +216,7 @@ describe('migrateProjectStore', () => {
       connection: { type: 'database', connectionInfo: 'not-an-object', sourceName: 'x', schemas: [] },
     };
     const valid = createProject('OK', dbConn);
-    const s = migrateProjectStore({ schemaVersion: 1, projects: [malformed, valid], lastOpenedId: null });
+    const s = migrateProjectStore(version1Store([malformed, valid]));
     expect(s.projects.length, 'only the valid project retained').toBe(1);
     expect(s.projects[0].id, 'malformed connectionInfo dropped').toBe(valid.id);
   });
@@ -223,16 +227,17 @@ describe('migrateProjectStore drop reporting', () => {
   it('reports the dropped count and offending field paths', () => {
     const valid = createProject('OK', dacpacConn);
     const badNoId = { name: 'Missing id', createdAt: 'x', updatedAt: 'x', connection: dacpacConn };
+    const project = createProject('Unsafe', dbConn);
     const leaked = {
-      ...createProject('Unsafe', dbConn),
+      ...project,
       connection: {
-        ...createProject('Unsafe', dbConn).connection,
+        ...project.connection,
         connectionInfo: { ...dbConn.connectionInfo, password: 'secret' },
       },
     };
     const reports: ProjectStoreDropReport[] = [];
     const s = migrateProjectStore(
-      { schemaVersion: 1, projects: [valid, badNoId, leaked], lastOpenedId: null },
+      version1Store([valid, badNoId, leaked]),
       (report) => reports.push(report),
     );
 
@@ -252,7 +257,7 @@ describe('migrateProjectStore drop reporting', () => {
     const reports: ProjectStoreDropReport[] = [];
     const projects = [createProject('A', dacpacConn), createProject('B', dbConn)];
     const s = migrateProjectStore(
-      { schemaVersion: 1, projects, lastOpenedId: null },
+      version1Store(projects),
       (report) => reports.push(report),
     );
 
@@ -316,7 +321,7 @@ describe('stripSensitiveFields → persisted shape', () => {
     });
     let report: ProjectStoreDropReport | undefined;
     const store = migrateProjectStore(
-      { schemaVersion: 1, projects: [project], lastOpenedId: project.id },
+      version1Store([project], project.id),
       (r) => { report = r; },
     );
     expect(report, 'no project may be dropped').toBeUndefined();
@@ -356,7 +361,7 @@ describe('stored connection provider fields', () => {
       sourceName: 'sql.example.net / AdventureWorks',
       schemas: ['dbo'],
     });
-    const store = migrateProjectStore({ schemaVersion: 1, projects: [project], lastOpenedId: project.id });
+    const store = migrateProjectStore(version1Store([project], project.id));
     const connection = store.projects[0].connection;
     expect(connection.type === 'database' && connection.connectionInfo).toMatchObject({ provider: 'builtIn', connectionId: 'c-1' });
   });
@@ -370,7 +375,7 @@ describe('stored connection provider fields', () => {
 describe('project bridge contract', () => {
   it('preserves the complete current project shape in projects-list messages', () => {
     const project = createProject('AW', dacpacConn);
-    const parsed = ExtensionToWebviewMsgSchema.parse({
+    const parsed = HostToUiMsgSchema.parse({
       type: 'projects-list',
       projects: [project],
       lastOpenedId: project.id,
@@ -384,7 +389,7 @@ describe('project bridge contract', () => {
 
   it('rejects save-project messages containing unknown connection fields', () => {
     const project = createProject('Unsafe', dacpacConn);
-    const parsed = MainPanelToExtensionMsgSchema.safeParse({
+    const parsed = UiToHostMsgSchema.safeParse({
       type: 'save-project',
       project: { ...project, connection: { ...project.connection, password: 'secret' } },
     });
@@ -393,13 +398,13 @@ describe('project bridge contract', () => {
   });
 
   it('accepts a dacpac project in a save-project message', () => {
-    const parsed = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-project', project: createProject('AW', dacpacConn) });
+    const parsed = UiToHostMsgSchema.safeParse({ type: 'save-project', project: createProject('AW', dacpacConn) });
 
     expect(parsed.success).toBe(true);
   });
 
   it('rejects a database connection in a save-project message: the host alone writes connection records', () => {
-    const parsed = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-project', project: createProject('Live', dbConn) });
+    const parsed = UiToHostMsgSchema.safeParse({ type: 'save-project', project: createProject('Live', dbConn) });
 
     expect(parsed.success).toBe(false);
   });
@@ -430,19 +435,19 @@ describe('bookmark view-shape fields', () => {
       showExpandedSchemaClusters: false,
     });
 
-    const saved = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-view', projectId: 'p1', profile });
+    const saved = UiToHostMsgSchema.safeParse({ type: 'save-view', projectId: 'p1', profile });
     expect(saved.success).toBe(true);
 
     const project = createProject('AW', dacpacConn);
-    const store = addFilterProfile(
-      { schemaVersion: 1, projects: [project], lastOpenedId: project.id },
-      project.id,
-      profile,
-    );
+    const store = {
+      schemaVersion: 1 as const,
+      projects: addFilterProfileTo([project], project.id, profile),
+      lastOpenedId: project.id,
+    };
     const reloaded = migrateProjectStore(JSON.parse(JSON.stringify(store)));
     expect(reloaded.projects[0].filterProfiles?.[0]).toEqual(profile);
 
-    const outbound = ExtensionToWebviewMsgSchema.safeParse({
+    const outbound = HostToUiMsgSchema.safeParse({
       type: 'projects-list',
       projects: reloaded.projects,
       lastOpenedId: reloaded.lastOpenedId,
@@ -454,14 +459,14 @@ describe('bookmark view-shape fields', () => {
     const legacy = baseProfile({});
     const project = { ...createProject('AW', dacpacConn), filterProfiles: [legacy] };
 
-    const reloaded = migrateProjectStore({ schemaVersion: 1, projects: [project], lastOpenedId: project.id });
+    const reloaded = migrateProjectStore(version1Store([project], project.id));
     const restored = reloaded.projects[0].filterProfiles?.[0];
     expect(restored).toEqual(legacy);
     expect(restored).not.toHaveProperty('graphMode');
     expect(restored).not.toHaveProperty('expandedSchemaView');
     expect(restored).not.toHaveProperty('showExpandedSchemaClusters');
 
-    const resaved = MainPanelToExtensionMsgSchema.safeParse({ type: 'save-view', projectId: project.id, profile: restored });
+    const resaved = UiToHostMsgSchema.safeParse({ type: 'save-view', projectId: project.id, profile: restored });
     expect(resaved.success).toBe(true);
   });
 });

@@ -1,6 +1,40 @@
 # Changelog
 
-## [1.2.6] - Unreleased
+## [1.3.0] - Unreleased
+
+### Added
+- AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration. It replaces the deprecated `@lineage` chat participant.
+- Your own AI models by API key (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint, with a default thinking level setting.
+
+### Changed
+- AI output templates (version 3) can customize `definitions` for chat replies, discovery summaries, capture recipes and final reports.
+- Custom DMV query files are checked before import; only the known catalog queries with read-only `sys.*` SQL are used, otherwise the built-in queries.
+- GUI adjustments across the graph, Detail Search, schema legend, export dialog and Draw.io export (one card per object or collapsed schema, with a schema legend).
+
+### Removed
+- The `@lineage` chat participant and its `#` tools; use the chat panel.
+
+### Fixed
+- Column traces no longer treat delete-only operations as sources of column values.
+- Lineage keeps same-named objects in different schemas or on different linked servers distinct.
+- Object names in string literals and file paths for `COPY` and `BULK INSERT` no longer create false dependencies.
+- Column traces now account for column defaults from DACPAC and database imports.
+- Connections wait for a paused Azure SQL database to resume.
+- Previews and imports check that the required metadata is available.
+- Table statistics use the displayed database’s connection and handle row counts for views.
+- Closing the graph cancels pending loads.
+- AI column traces identify join and filter columns as indirect sources.
+- Follow-up questions about a table at the edge of a trace include the next level of dependencies.
+- AI correction messages explain what needs to change.
+- Saved AI runs from older versions open again.
+- Logs redact secrets before shortening long values.
+
+### Dependencies
+- Security updates: dompurify, minimatch, tedious.
+- New for the chat panel and API-key models: @assistant-ui/react, @langchain/openai, @langchain/anthropic, openai, @anthropic-ai/sdk.
+- Build and test tooling: Vite 8, TypeScript 6, Vitest 5; dependency updates (patch and minor releases).
+
+## [1.2.6] - 2026-11-21
 
 ### Removed
 - SQL Server (mssql) extension connection and the `dataLineageViz.database.connectionProvider` setting; a saved mssql project asks to reconnect.
@@ -14,7 +48,7 @@
 - AI analysis: clearer rejection feedback and retries, analysis kept inside the approved scope, column traces, shorter prompts; output templates gain a shared section for business and technical capture.
 
 ### Dependencies
-- Security updates: dompurify, zod, fast-xml-parser, @azure/msal-node.
+- Security updates: dompurify, zod, fast-xml-parser, @azure/msal-node, undici, vite, fast-uri, markdown-it, @vitest/mocker.
 - Dependency updates (patch and minor releases).
 
 ## [1.2.5] - 2026-10-07
@@ -35,7 +69,7 @@
 - The schema legend's expanded list scrolls inside the canvas so every schema is reachable; **Show less** stays visible below the list, and scrolling the list no longer zooms the graph.
 - Column traces follow only the columns whose value produces the traced column; join, filter, group and order columns are explained, not traced.
 
-## [1.2.3] - 2026-10-01
+## [1.2.3] - 2026-10-04
 
 ### Fixed
 - Parameterized functions imported from DACPACs now retain their parameters and return types when the signature is stored inside the function implementation.
@@ -77,7 +111,7 @@
 ### Known issues
 - Microsoft is retiring the mssql connection-sharing API, so the SQL Server extension shows a retirement notice when Data Lineage connects. A built-in SQL driver will replace it in a coming release.
 
-## [1.2.0] - 2026-09-21
+## [1.2.0] - 2026-09-23
 
 ### Added
 - **Detail view** (Objects / Detail switch on AI previews and AI bookmarks): column-level findings of an AI analysis, rendered on the same objects; procedures and scalar functions render as compact hubs. The column-flow tooltip on objects is removed.

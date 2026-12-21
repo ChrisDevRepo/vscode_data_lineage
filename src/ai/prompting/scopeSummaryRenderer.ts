@@ -1,22 +1,18 @@
 /**
  * Pure markdown renderers for the `confirm_sm_start` gate: the full plan with its scope tree, and
- * the compact card the approval shows first. No `vscode` import, so unit tests run without the VS
- * Code module surface; the single source of truth for the native gate markdown.
+ * the compact card the approval shows first.
  */
 
 import type { ScopeExclusionGroup, ScopeSummary } from '../sm/smTypes';
 import type { PendingExplorationProposal } from '../session/session';
 import { CLASSIFICATION_LABEL, type ClassificationValue } from '../session/classification';
-import { escapeMarkdownText, pluralize } from '../support/text';
+import { codeSpan, escapeMarkdownText, pluralize } from '../support/text';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { quoteIdentifier, schemaKey } from '../../utils/sql';
 
 /** Object names the card lists per type before folding the rest into `+N more`. */
 const NAMES_PER_TYPE = 10;
-
-/** Object names the full plan lists per type before folding the rest into `+N more`. */
-const PLAN_NAMES_PER_TYPE = 20;
 
 /** Schema names the card lists before stating the selection as a count. */
 const CARD_SCHEMA_NAMES = 10;
@@ -33,10 +29,9 @@ function typeLabel(type: string, count: number): string {
 }
 
 /**
- * Renders the depth line for one side of the ask. Placement already says who bound the value (`From
- * the question` vs `Plan`); an `'approximate'` side is marked `≈`, an `'exact'` one is plain, each
- * on its own exactness. No parenthetical about engine behaviour: that copy is not hop context and
- * is not served after approval.
+ * Renders the depth line for one side of the ask. Placement says who bound the value
+ * (`From the question` or `Plan`); an `'approximate'` side is marked `≈`. No engine-behaviour
+ * parenthetical: it is not hop context and is not served after approval.
  */
 function depthLine(levels: number | 'all', side: string, exact: boolean): string {
   return `- Depth: ${depthValue(levels, exact)} ${side}`;
@@ -48,17 +43,8 @@ function depthValue(levels: number | 'all', exact: boolean): string {
   return exact ? plural(levels, 'level') : `≈${plural(levels, 'level')}`;
 }
 
-/**
- * Wraps a raw name as an inline code span. Code spans render literally, so the name must not be
- * Markdown-escaped first; a fence one backtick longer than the name's longest backtick run keeps an
- * inner backtick from closing the span.
- */
-function code(value: string): string {
-  const longestRun = Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length));
-  const fence = '`'.repeat(longestRun + 1);
-  const pad = longestRun > 0 ? ' ' : '';
-  return `${fence}${pad}${value}${pad}${fence}`;
-}
+/** Wraps a raw name as an inline code span; a one-argument form for `map`. */
+const code = (value: string): string => codeSpan(value);
 
 /**
  * Lists the first `cap` names as code spans and folds the rest into `+N more`; `alreadyOmitted`
@@ -79,12 +65,12 @@ function objectDisplayName(summary: ScopeSummary, type: string, schema: string, 
 }
 
 /** One `Types (N): names` line per object type of an excluded group, largest type first. */
-function exclusionTypeLines(summary: ScopeSummary, group: ScopeExclusionGroup, cap: number, indent: string): string[] {
+function exclusionTypeLines(summary: ScopeSummary, group: ScopeExclusionGroup, indent: string): string[] {
   return Object.entries(group.byType)
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
     .map(([type, objects]) => {
       const names = objects.map(object => objectDisplayName(summary, type, object.schema, object.name));
-      return `${indent}- ${typeLabel(type, objects.length)} (${objects.length}): ${cappedNames(names, cap)}`;
+      return `${indent}- ${typeLabel(type, objects.length)} (${objects.length}): ${names.map(code).join(', ')}`;
     });
 }
 
@@ -104,8 +90,8 @@ function schemasInPlanOrder(summary: ScopeSummary): Array<[string, ScopeSummary[
 }
 
 /**
- * States the schema selection from its shorter side: `All` when nothing is excluded, `All except x,
- * y` when fewer are excluded than selected, otherwise the selected list
+ * States the schema selection from its shorter side: `All` when nothing is excluded,
+ * `All except x, y` when fewer are excluded than selected, otherwise the selected list
  * ({@link ScopeSummary.selectedSchemas}, `activeFilters.schemas`).
  *
  * @param nameCap - Names listed before the line states `N of M selected` instead.
@@ -155,14 +141,20 @@ function planHeading(revision?: number): string {
   return revision && revision > 1 ? `### Exploration plan · revision ${revision}` : '### Exploration plan';
 }
 
+/** The `Read as` filter lines the gate summary and the full plan share, worded once. */
+const READ_AS = {
+  exclude: (ids: readonly string[]) => `- Exclude: ${ids.map(code).join(', ')} — removed from the graph`,
+  pass: (ids: readonly string[]) => `- Keep but skip: ${ids.map(code).join(', ')} — stays in the graph, not analysed`,
+  types: (types: readonly string[]) => `- Types excluded: ${types.map(code).join(', ')}`,
+};
+
 /**
- * Renders the self-contained approval summary for native chat.
+ * Renders the self-contained approval summary for the chat.
  *
  * @param revision - Stamped in the heading from the second round on, so a re-approval is
  *   distinguishable from the first.
- * @param classification - The proposal's answer angle: part of the approved contract, so it is
- *   stated beside the tracing mode on the card and in the summary a gate refine replays to the
- *   model.
+ * @param classification - The answer angle, part of the approved contract; stated beside the
+ *   tracing mode.
  */
 export function renderScopeSummaryMd(
   summary: ScopeSummary,
@@ -171,26 +163,19 @@ export function renderScopeSummaryMd(
 ): string {
   const readAs: string[] = [];
   const filters = summary.activeFilters;
-  if (filters.nodeIds.length > 0) {
-    readAs.push(`- Exclude: ${filters.nodeIds.map(code).join(', ')} — removed from the graph`);
-  }
-  if (filters.passNodeIds.length > 0) {
-    readAs.push(`- Keep but skip: ${filters.passNodeIds.map(code).join(', ')} — stays in the graph, not analysed`);
-  }
+  if (filters.nodeIds.length > 0) readAs.push(READ_AS.exclude(filters.nodeIds));
+  if (filters.passNodeIds.length > 0) readAs.push(READ_AS.pass(filters.passNodeIds));
   if (filters.schemas.length > 0) {
     readAs.push(`- Schemas excluded: ${filters.schemas.map(code).join(', ')}`);
   }
-  if (filters.types.length > 0) {
-    readAs.push(`- Types excluded: ${filters.types.map(code).join(', ')}`);
-  }
+  if (filters.types.length > 0) readAs.push(READ_AS.types(filters.types));
   return renderPlanMd(summary, readAs, revision, classification);
 }
 
 /**
  * The `Read as` lines of the user-facing full plan: the same active filters as
- * {@link renderScopeSummaryMd}, excluded objects grouped by excluding rule with each type capped at
- * {@link PLAN_NAMES_PER_TYPE} names, and the schema filter from its shorter side with every name
- * ({@link schemasLine}).
+ * {@link renderScopeSummaryMd}, excluded objects grouped by excluding rule with every name, and the
+ * schema filter from its shorter side with every name ({@link schemasLine}).
  */
 function fullPlanReadAs(summary: ScopeSummary): string[] {
   const readAs: string[] = [`- Schemas: ${schemasLine(summary)}`];
@@ -199,39 +184,32 @@ function fullPlanReadAs(summary: ScopeSummary): string[] {
   if (exclusions) {
     for (const rule of exclusions.rules) {
       readAs.push(`- Excluded by rule ${code(rule.pattern)} — ${plural(rule.count, 'object')}`);
-      readAs.push(...exclusionTypeLines(summary, rule, PLAN_NAMES_PER_TYPE, '  '));
+      readAs.push(...exclusionTypeLines(summary, rule, '  '));
     }
     if (exclusions.named.count > 0) {
       readAs.push(`- Excluded by name — ${plural(exclusions.named.count, 'object')}`);
-      readAs.push(...exclusionTypeLines(summary, exclusions.named, PLAN_NAMES_PER_TYPE, '  '));
+      readAs.push(...exclusionTypeLines(summary, exclusions.named, '  '));
     }
   } else if (filters.nodeIds.length > 0) {
-    readAs.push(`- Exclude: ${cappedNames(filters.nodeIds, PLAN_NAMES_PER_TYPE)} — removed from the graph`);
+    readAs.push(READ_AS.exclude(filters.nodeIds));
   }
-  if (filters.passNodeIds.length > 0) {
-    readAs.push(`- Keep but skip: ${filters.passNodeIds.map(code).join(', ')} — stays in the graph, not analysed`);
-  }
-  if (filters.types.length > 0) {
-    readAs.push(`- Types excluded: ${filters.types.map(code).join(', ')}`);
-  }
+  if (filters.passNodeIds.length > 0) readAs.push(READ_AS.pass(filters.passNodeIds));
+  if (filters.types.length > 0) readAs.push(READ_AS.types(filters.types));
   return readAs;
 }
 
 /**
  * Assembles the plan around caller-built `Read as` lines: goal, depth, counts and the in-scope
  * tree.
- *
- * @param namesPerType - Names listed per type line of the tree; the rest fold into `+N more`.
  */
 function renderPlanMd(
   summary: ScopeSummary,
   readAs: readonly string[],
   revision?: number,
   classification?: ClassificationValue,
-  namesPerType = Number.POSITIVE_INFINITY,
 ): string {
   const lines: string[] = [];
-  const direction = summary.direction === 'bidirectional' ? 'bidirectional' : summary.direction;
+  const { direction } = summary;
   const columns = summary.targetColumns?.length
     ? ` — columns: [${summary.targetColumns.join(', ')}]`
     : '';
@@ -291,12 +269,11 @@ function renderPlanMd(
       b[1].hops - a[1].hops || b[1].scope - a[1].scope || a[0].localeCompare(b[0]),
     );
     for (const [type, leaf] of types) {
-      const names = leaf.nodeNames.slice(0, namesPerType).map(name => {
+      const names = leaf.nodeNames.map(name => {
         const fq = sourceNodeId(schema, name);
         return passNodes.has(fq) ? `${escapeMarkdownText(name)} _(pass)_` : escapeMarkdownText(name);
       }).join(', ');
-      const more = leaf.omitted + Math.max(0, leaf.nodeNames.length - namesPerType);
-      const omitted = more > 0 ? ` _(+${more} more)_` : '';
+      const omitted = leaf.omitted > 0 ? ` _(+${leaf.omitted} more)_` : '';
       lines.push(`  - ${typeLabel(type, leaf.scope)} (${plural(leaf.scope, 'node')}): ${names}${omitted}`);
     }
   }
@@ -306,16 +283,12 @@ function renderPlanMd(
 
 /**
  * Renders the compact approval card: fact lines only, with a **Show full plan** follow-up carrying
- * the model-authored prose (goal, discovery summary, noted constraints) and every in-scope object.
+ * the model-authored prose.
  *
  * No AI-authored text reaches the card: `mission_brief`, the discovery summary and `scopeNotes` are
- * full-plan-only. There is no separate direction line: the depth line names the side(s) it covers,
- * and the scope line carries only estimated counts. Schemas are stated from the shorter side
- * (`schemasLine`), as a count past {@link CARD_SCHEMA_NAMES} names, so `Excluded` never repeats
- * them. In-scope objects group by type across every schema, names capped at
- * {@link NAMES_PER_TYPE}; `Excluded` carries counts and the full plan names them. Keep-but-skip
- * renders in full. A name recurring in more than one schema is schema-qualified (`objectsByType`)
- * so two distinct objects never read as one bare name.
+ * full-plan-only. The scope line carries only estimated counts. `Excluded` carries counts, since
+ * the full plan names them. A name recurring in more than one schema is schema-qualified
+ * (`objectsByType`) so two distinct objects never read as one bare name.
  */
 export function renderScopeCardMd(
   proposal: Pick<PendingExplorationProposal, 'revision' | 'init' | 'classification' | 'summary'>,
@@ -324,17 +297,18 @@ export function renderScopeCardMd(
   const lines: string[] = [planHeading(proposal.revision), ''];
 
   const { upstream, downstream } = summary.depthIntent;
+  const sides = summary.direction === 'bidirectional' ? ['upstream', 'downstream'] as const : [summary.direction];
   const sidesEqual = upstream.levels === downstream.levels && upstream.exactness === downstream.exactness;
   const depth = summary.direction === 'bidirectional' && sidesEqual
     ? `${depthValue(upstream.levels, upstream.exactness === 'exact')} each way`
-    : (summary.direction === 'bidirectional' ? ['upstream', 'downstream'] as const : [summary.direction])
-      .map(side => `${depthValue(summary.depthIntent[side].levels, summary.depthIntent[side].exactness === 'exact')} ${side}`)
+    : sides.map(side => `${depthValue(summary.depthIntent[side].levels, summary.depthIntent[side].exactness === 'exact')} ${side}`)
       .join(' · ');
-  const shown = summary.direction === 'bidirectional' ? [upstream, downstream] : [summary.depthIntent[summary.direction]];
+  const shown = sides.map(side => summary.depthIntent[side]);
   const approximate = shown.some(side => side.exactness === 'approximate' && typeof side.levels === 'number' && side.levels > 0);
   lines.push(`- **Depth:** ${depth}${approximate ? ' (≈ is not a limit)' : ''}`);
   lines.push(`- **Scope:** ≈${plural(summary.hopCount, 'hop')} · ≈${plural(summary.scopeCount, 'node')}`);
   lines.push(`- **Schemas:** ${schemasLine(summary, CARD_SCHEMA_NAMES)}`);
+  if (summary.analysisMode === 'ct') lines.push(`- **Start object:** ${code(summary.origin)}`);
   const columns = summary.analysisMode === 'ct' && summary.targetColumns?.length
     ? ` — columns: ${summary.targetColumns.map(code).join(', ')}`
     : '';
@@ -364,44 +338,14 @@ export function renderScopeCardMd(
 
 /**
  * Renders the **Show full plan** reply: the discovery summary (when present) ahead of the plan,
- * every in-scope object the stored proposal carries, and the excluded objects grouped by cause
- * ({@link fullPlanReadAs}). Built from the held proposal, not the gate's stored `detail`, which is
- * the model-facing tool-response copy (discovery summary trailing) and stays as the backend built
- * it.
+ * with excluded objects grouped by cause ({@link fullPlanReadAs}). Built from the held proposal,
+ * not the gate's stored `detail`, which is the model-facing copy.
  */
 export function renderFullPlanMd(
   proposal: Pick<PendingExplorationProposal, 'revision' | 'init' | 'classification' | 'summary' | 'discoverySummary'>,
 ): string {
-  const plan = renderPlanMd(proposal.summary, fullPlanReadAs(proposal.summary), proposal.revision, proposal.classification, PLAN_NAMES_PER_TYPE);
+  const plan = renderPlanMd(proposal.summary, fullPlanReadAs(proposal.summary), proposal.revision, proposal.classification);
   return proposal.discoverySummary ? `${proposal.discoverySummary}\n\n${plan}` : plan;
-}
-
-/**
- * Interactive frame the native chat host renders around {@link renderScopeCardMd}'s output. Single
- * source of truth: `lineageParticipant.ts` writes it straight to the chat stream (never through a
- * model call) and `chatHistoryAdapter.ts` matches the same constant to neutralize it before
- * replaying history, since a UI-only frame is not a message either side of the model produced.
- */
-export const GATE_CARD_HEADER = '\n\n---\n**Confirm exploration**\n\n';
-
-/**
- * Closing line of a pending approval card, written ahead of the buttons. The turn must close for VS
- * Code to release the chat input, so this line states that the buttons and a chat reply both still
- * act on the proposal. Part of the card, not a trailer: VS Code folds every part before a completed
- * response's last markdown into a collapsed disclosure, so text after the buttons would hide the
- * card. Matched by name in `chatHistoryAdapter.ts`, as {@link GATE_CARD_HEADER}.
- */
-export const HOLD_GATE_NOTICE =
-  '\n\nApprove, change or cancel with the buttons below, or reply here.';
-
-/** Card line while a completed analysis is shown: approving replaces it (fresh exploration). */
-export const REPLACE_ANALYSIS_NOTICE =
-  '\n\nThis question goes beyond the current analysis. Approving starts a new one and clears the current preview and its findings.';
-
-/** The pending approval card as the chat shows it, ahead of its buttons. */
-export function gateCardMd(card: string, replacesAnalysis: boolean): string {
-  const notice = replacesAnalysis ? REPLACE_ANALYSIS_NOTICE : '';
-  return `${GATE_CARD_HEADER}${card}${notice}${HOLD_GATE_NOTICE}\n\n`;
 }
 
 /** Chat line for a typed gate reply whose reading failed: no action is taken for the user. */

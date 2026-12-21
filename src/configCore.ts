@@ -1,27 +1,38 @@
 /**
- * Pure config parsing for extension startup: YAML config files and the numeric bounds of
- * `dataLineageViz.*` settings.
- *
- * No `vscode` import: `src/extension.ts` is the host wrapper that performs the
- * `vscode.workspace.fs` read plus logging and notification around these functions.
+ * Parses YAML config files and reads `dataLineageViz.*` settings against the shared catalog.
+ * The host reads files and handles logging and notifications.
  */
+import type { ExtensionConfig } from './engine/types';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
 import { AI_SECTION_KEY_BY_ANGLE, type AiOutputSections, type AiOutputTemplates, type AiSectionAngle } from './ai/session/types';
-import { contributes } from '../package.json';
+import {
+  SHARED_SETTING_GROUPS,
+  type SettingDeclaration,
+  type SettingDependency,
+} from './settingsCatalog';
+
+export type { SettingDeclaration, SettingDependency };
 
 /**
- * Shape of `assets/aiOutputTemplates.yaml` and any custom overlay file: an optional `schemaVersion`
- * scalar plus one template object (`{ instruction?: string, ...extra }`) per key; `catchall`
- * rejects any other scalar.
+ * Shape of `assets/aiOutputTemplates.yaml` and custom overlays: an optional `schemaVersion`, an
+ * optional `definitions` map, and one template object per report key. `catchall` rejects any other
+ * scalar.
  *
- * `schemaVersion` is coerced to a number (`"1"` → `1`), since hand-authored YAML may quote it and
- * the `extension.ts` gate compares it with strict `!==`; a `number | string` union would always
- * fail that and silently disable the overlay. A capture recipe's optional `sections` is read by
- * {@link readAiOutputSections}, which validates per key so a malformed list costs only that list.
+ * `schemaVersion` is coerced to a number because the gate in `resolveAiOutputTemplates` compares
+ * with strict `!==`; a quoted value in a `number | string` union would silently disable the
+ * overlay. Capture `sections` are validated per key by {@link readAiOutputSections}.
  */
+const OutputDefinitionSchema = z.object({
+  scope: z.enum(['shared', 'bb', 'ct']).optional(),
+  text: z.string().optional(),
+  sides: z.record(z.string(), z.enum(['DIRECT', 'INDIRECT'])).optional(),
+}).passthrough();
+
 const AiOutputTemplatesConfigSchema = z.object({
-  schemaVersion: z.coerce.number().optional(),
+  schemaVersion: z.union([z.number().int(), z.string().regex(/^\d+$/).transform(Number)]).optional(),
+  /** Meanings and which details belong. Report instruction keys stay beside this key. */
+  definitions: z.record(z.string(), OutputDefinitionSchema).optional(),
 }).catchall(z.object({
   instruction: z.string().optional(),
   sections: z.unknown().optional(),
@@ -36,9 +47,8 @@ const RawParseRulesYamlSchema = z.object({
 }).passthrough();
 
 /**
- * Parsed parse-rules YAML, deliberately raw (`rules` entries stay untyped):
- * `sqlBodyParser.loadRules` validates each rule, so this proves only the file structure. "Raw"
- * avoids a clash with the strict `ParseRulesConfig` in `sqlBodyParser.ts`.
+ * Parsed parse-rules YAML with untyped `rules` entries: `compileParseRules` validates each rule, so
+ * this checks only the file structure. The name avoids a clash with the strict `ParseRulesConfig`.
  */
 export type RawParseRulesYaml = z.infer<typeof RawParseRulesYamlSchema>;
 
@@ -55,7 +65,6 @@ export const REQUIRED_AI_TEMPLATE_KEYS: (keyof AiOutputTemplates)[] = [
   'technical_capture',
   'structural_callouts',
   'shared_capture',
-  'structural_summary',
   'general',
   'loading_pattern',
   'column_trace_capture',
@@ -65,9 +74,8 @@ export const REQUIRED_AI_TEMPLATE_KEYS: (keyof AiOutputTemplates)[] = [
 const SectionLabelsSchema = z.array(z.string().trim().min(1)).min(1);
 
 /**
- * Reads the optional `sections` label list of each capture recipe. A recipe without the field
- * contributes nothing; a malformed value (not a non-empty list of non-blank strings) goes to
- * `rejected` and is skipped, so the loader warns and the built-in list stays in force.
+ * Reads each capture recipe's optional `sections`. A malformed list goes to `rejected` and is
+ * skipped, so the built-in list stays in force.
  */
 export function readAiOutputSections(parsed: AiOutputTemplatesConfig | undefined): { sections: AiOutputSections; rejected: string[] } {
   const sections: Partial<Record<AiSectionAngle, readonly string[]>> = {};
@@ -84,90 +92,327 @@ export function readAiOutputSections(parsed: AiOutputTemplatesConfig | undefined
 }
 
 /**
- * Parses and validates raw YAML text against {@link AiOutputTemplatesConfigSchema}. Throws on
- * unparsable YAML or a schema mismatch, with no fallback; callers keep their own try/catch and
- * notification.
+ * Parses YAML against {@link AiOutputTemplatesConfigSchema}. Throws on unparsable YAML or a schema
+ * mismatch; callers own the fallback and notification.
  */
 export function parseAiOutputTemplatesYaml(text: string): AiOutputTemplatesConfig {
   const rawParsed = yaml.load(text);
   return AiOutputTemplatesConfigSchema.parse(rawParsed);
 }
 
-/**
- * Parses and validates raw YAML text against the parse-rules file schema. Throws on unparsable YAML
- * or a schema mismatch, with no fallback; callers keep their own try/catch and notification.
- */
+/** Parses YAML against the parse-rules schema. Throws on unparsable YAML or a schema mismatch. */
 export function parseParseRulesYaml(text: string): RawParseRulesYaml {
   const rawParsed = yaml.load(text);
   return RawParseRulesYamlSchema.parse(rawParsed);
 }
 
-interface NumericSettingDeclaration {
-  type?: string;
-  default?: unknown;
-  minimum?: number;
-  maximum?: number;
+const ACRONYMS = new Set(['ai', 'sql', 'dmv', 'ddl']);
+const CONTINUATION_INTERVAL = 'ai.automaticContinuationInterval';
+
+/** `layout.edgeStyle` → `Layout › Edge style`: sentence case per segment, acronyms upper. */
+function labelFromKey(key: string): string {
+  return key.split('.').map(segment => segment.replace(/([a-z])([A-Z])/g, '$1 $2').split(' ')
+    .map(word => (ACRONYMS.has(word.toLowerCase()) ? word.toUpperCase() : word.toLowerCase())).join(' '))
+    .map(text => text.charAt(0).toUpperCase() + text.slice(1)).join(' › ');
 }
 
-const DECLARED_SETTINGS: Readonly<Record<string, NumericSettingDeclaration>> = Object.assign(
-  {},
-  ...(contributes.configuration as unknown as ReadonlyArray<{ properties: Record<string, NumericSettingDeclaration> }>)
-    .map(section => section.properties),
-);
+const groups = SHARED_SETTING_GROUPS.map(({ id, title, settings }) => ({
+  id,
+  title,
+  settings: settings.map((entry): SettingDeclaration => {
+    // Keys already under their group's namespace drop the repeated prefix.
+    const own = `dataLineageViz.${entry.key.split('.')[0]}` === id;
+    const label = labelFromKey(own ? entry.key.slice(entry.key.indexOf('.') + 1) : entry.key);
+    return { ...entry, label };
+  }).sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity)),
+}));
+const declarations = new Map(groups.flatMap(group => group.settings.map(d => [d.key, d] as const)));
+
+/** A host's change to one setting: its group id, label, default, or option order. */
+export interface SettingOverride {
+  /** The `id` of the group the setting moves to. */
+  group?: string;
+  /** Replaces the derived label. */
+  label?: string;
+  /** Replaces the default value when valid for the setting's type and range/enum. */
+  default?: number | boolean | string;
+  /** Lists declared enum values to place first, preserving the rest in declared order. */
+  enumFirst?: readonly string[];
+  /** Replaces the enum order with an exact permutation of the declared enum values. */
+  enum?: readonly string[];
+}
+
+function validateDefaultOverride(key: string, declaration: SettingDeclaration, value: number | boolean | string): void {
+  if (declaration.type === 'integer') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+      throw new Error(`Setting override for ${key} default must be a finite integer.`);
+    }
+    const { minimum = -Infinity, maximum = Infinity } = declaration;
+    if (value < minimum || value > maximum) {
+      throw new Error(`Setting override for ${key} default ${value} is outside [${minimum}, ${maximum}].`);
+    }
+    return;
+  }
+  if (declaration.type === 'boolean') {
+    if (typeof value !== 'boolean') {
+      throw new Error(`Setting override for ${key} default must be a boolean.`);
+    }
+    return;
+  }
+  if (typeof value !== 'string' || !declaration.enum?.includes(value)) {
+    throw new Error(`Setting override for ${key} default "${String(value)}" is not in the declared enum.`);
+  }
+}
+
+function validateOverride(key: string, override: SettingOverride): readonly string[] | undefined {
+  if (override.group !== undefined && !groups.some(group => group.id === override.group)) {
+    throw new Error(`Setting override for ${key} names unknown group ${override.group}`);
+  }
+  if (override.enum !== undefined && override.enumFirst !== undefined) {
+    throw new Error(`Setting override for ${key} cannot specify both enum and enumFirst.`);
+  }
+  const declaration = declarations.get(key);
+  if (!declaration) return undefined;
+  if (override.default !== undefined) validateDefaultOverride(key, declaration, override.default);
+  if (override.enum === undefined && override.enumFirst === undefined) return undefined;
+  const declared = declaration.enum;
+  if (!declared) {
+    throw new Error(`Setting override for ${key} specifies enum order for a setting without enum options.`);
+  }
+  const declaredSet = new Set(declared);
+  const items = override.enum ?? override.enumFirst!;
+  const kind = override.enum !== undefined ? 'enum' : 'enumFirst';
+  const seen = new Set<string>();
+  for (const value of items) {
+    if (!declaredSet.has(value)) {
+      throw new Error(`Setting override for ${key} ${kind} contains unknown value "${value}".`);
+    }
+    if (seen.has(value)) {
+      throw new Error(`Setting override for ${key} ${kind} contains duplicate value "${value}".`);
+    }
+    seen.add(value);
+  }
+  if (override.enum !== undefined) {
+    if (seen.size !== declared.length) {
+      const missing = declared.filter(value => !seen.has(value));
+      throw new Error(`Setting override for ${key} enum is missing declared value(s): ${missing.join(', ')}.`);
+    }
+    return override.enum;
+  }
+  return [...items, ...declared.filter(value => !seen.has(value))];
+}
+
+function validateOverrides(
+  supportedKeys: ReadonlySet<string>,
+  overrides: Readonly<Record<string, SettingOverride>>,
+) {
+  return new Map(Object.entries(overrides)
+    .filter(([key]) => supportedKeys.has(key))
+    .map(([key, override]) => [key, validateOverride(key, override)]));
+}
+
+function reorderEnumFields(
+  setting: SettingDeclaration,
+  orderedEnum: readonly string[],
+): Pick<SettingDeclaration, 'enum' | 'enumLabels' | 'enumDescriptions'> {
+  const declared = setting.enum!;
+  const indices = orderedEnum.map(value => declared.indexOf(value));
+  return {
+    enum: indices.map(i => declared[i]),
+    ...(setting.enumLabels ? { enumLabels: indices.map(i => setting.enumLabels![i]) } : {}),
+    ...(setting.enumDescriptions ? { enumDescriptions: indices.map(i => setting.enumDescriptions![i]) } : {}),
+  };
+}
+
+function applySettingOverride(
+  setting: SettingDeclaration,
+  supportedKeys: ReadonlySet<string>,
+  override: SettingOverride | undefined,
+  orderedEnum: readonly string[] | undefined,
+): SettingDeclaration {
+  const { dependsOn, ...rest } = structuredClone(setting);
+  const filteredDependsOn = dependsOn?.filter(dep => supportedKeys.has(dep.key));
+  return {
+    ...rest,
+    label: override?.label ?? rest.label,
+    ...(override?.default !== undefined ? { default: override.default } : {}),
+    ...(orderedEnum ? reorderEnumFields(rest, orderedEnum) : {}),
+    ...(filteredDependsOn && filteredDependsOn.length > 0 ? { dependsOn: filteredDependsOn } : {}),
+  };
+}
 
 /**
- * Holds a numeric `dataLineageViz.*` setting to its manifest declaration: rounded for `integer`,
- * then clamped to `minimum`/`maximum`. VS Code only flags a fractional or out-of-range value in the
- * Settings UI and still returns it from `get`, so it is enforced where settings are read.
+ * Supported scalar controls in catalog order, keyed without the `dataLineageViz` prefix. Group
+ * `id`s stay stable when a `title` changes; hosts match on them.
+ *
+ * @param overrides - Per-key host changes; a key the host does not support is ignored.
+ * @throws When an override names an unknown group id, invalid default, or invalid enum order.
+ */
+export function settingGroups(supportedKeys: ReadonlySet<string>, overrides: Readonly<Record<string, SettingOverride>> = {}) {
+  const enumOrders = validateOverrides(supportedKeys, overrides);
+  const supported = groups.flatMap(({ id, settings }) => settings
+    .filter(({ key }) => supportedKeys.has(key))
+    .map(setting => ({ group: overrides[setting.key]?.group ?? id, setting })));
+  return groups.map(({ id, title }) => ({
+    id,
+    title,
+    settings: supported.filter(entry => entry.group === id)
+      .map(({ setting }) => applySettingOverride(
+        setting, supportedKeys, overrides[setting.key], enumOrders.get(setting.key),
+      )),
+  })).filter(group => group.settings.length);
+}
+
+/**
+ * Rounds an `integer` setting, then clamps it to `minimum`/`maximum`. Hosts can return fractional
+ * or out-of-range values.
  *
  * @param key - Setting key without the `dataLineageViz.` prefix, e.g. `renderLimit`.
  * @param value - The configured value; `undefined` passes through.
  */
 export function clampDeclaredNumericSetting(key: string, value: number | undefined): number | undefined {
   if (value === undefined || !Number.isFinite(value)) return value;
-  const declaration = DECLARED_SETTINGS[`dataLineageViz.${key}`];
+  const declaration = declarations.get(key);
   if (!declaration) return value;
   const { minimum = -Infinity, maximum = Infinity } = declaration;
   const whole = declaration.type === 'integer' ? Math.round(value) : value;
   return Math.min(maximum, Math.max(minimum, whole));
 }
 
-/**
- * Fallback for `dataLineageViz.ai.enabled` when absent. Mirrors the manifest default (pinned by the
- * settings-manifest test) and lives here, not in `src/ai/**`, so reading the kill switch pulls no
- * AI module onto the activation path.
- */
-export const DEFAULT_AI_ENABLED = true;
-
-/** The manifest `default` of a numeric `dataLineageViz.*` setting; throws for an undeclared key. */
-function declaredNumericDefault(key: string): number {
-  const value = DECLARED_SETTINGS[`dataLineageViz.${key}`]?.default;
+/** The declared numeric default. Throws for an undeclared key. */
+export function declaredNumericDefault(key: string): number {
+  const value = declarations.get(key)?.default;
   if (typeof value !== 'number') throw new Error(`dataLineageViz.${key} declares no numeric default.`);
   return value;
 }
 
-/**
- * Minimal reader surface of a `vscode.WorkspaceConfiguration`, structural so this module stays
- * host-free.
- */
-export interface NumericSettingReader {
+/** Reads the configuration values supplied by the host. */
+export interface SettingReader {
   get<T>(key: string): T | undefined;
+  get<T>(key: string, fallback: T): T;
 }
 
 /**
- * Reads one numeric `dataLineageViz.*` setting held to its declaration
- * ({@link clampDeclaredNumericSetting}); the one reader every host-side numeric setting goes
- * through.
+ * Reads one numeric setting through {@link clampDeclaredNumericSetting}. Host-side numeric reads
+ * use this function.
  *
  * @param key - Setting key without the prefix, e.g. `tableStatistics.sampleSize`.
- * @param fallback - Used when unset or not a finite number; defaults to the manifest default.
+ * @param fallback - Used when unset or not a finite number. Defaults to the declared value.
  */
 export function readDeclaredNumericSetting(
-  cfg: NumericSettingReader,
+  cfg: SettingReader,
   key: string,
   fallback: number = declaredNumericDefault(key),
 ): number {
-  const value = cfg.get<unknown>(key);
-  const clamped = typeof value === 'number' ? clampDeclaredNumericSetting(key, value) : undefined;
-  return clamped !== undefined && Number.isFinite(clamped) ? clamped : fallback;
+  return numericValue(key, cfg.get(key)) ?? fallback;
+}
+
+function numericValue(key: string, value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? clampDeclaredNumericSetting(key, value) : undefined;
+}
+
+/**
+ * Returns a shouldPause check for one invocation. Pass the `performance.now()` start to count
+ * setup time. Zero disables the check; a running model call can outlast the interval.
+ */
+export function automaticContinuation(settings: SettingReader, invocationStartedAt?: number): (() => boolean) | undefined {
+  const seconds = readDeclaredNumericSetting(settings, CONTINUATION_INTERVAL);
+  if (!seconds) return undefined;
+  const start = invocationStartedAt ?? performance.now();
+  return () => performance.now() - start >= seconds * 1000;
+}
+
+/** The `dataLineageViz.ai.*` numeric settings sizing one AI turn, each held to its declaration. */
+export interface TurnSettings {
+  /** `ai.discoveryNodeCap`: maximum scope nodes one catalog request admits. */
+  readonly discoveryNodeCap: number;
+  /** `ai.discoveryTokenBudget`: maximum estimated DDL tokens one catalog request admits. */
+  readonly discoveryTokenBudget: number;
+  /** `ai.maxRounds`: maximum rounds of one exploration. */
+  readonly maxRounds: number;
+  /** `ai.maxTraceColumns`: maximum starting columns one column trace may select. */
+  readonly maxTraceColumns: number;
+}
+
+/**
+ * Each value is read through {@link readDeclaredNumericSetting}: rounded, clamped and defaulted.
+ *
+ * @param cfg - The `dataLineageViz` configuration section.
+ */
+export function readTurnSettings(cfg: SettingReader): TurnSettings {
+  return {
+    discoveryNodeCap: readDeclaredNumericSetting(cfg, 'ai.discoveryNodeCap'),
+    discoveryTokenBudget: readDeclaredNumericSetting(cfg, 'ai.discoveryTokenBudget'),
+    maxRounds: readDeclaredNumericSetting(cfg, 'ai.maxRounds'),
+    maxTraceColumns: readDeclaredNumericSetting(cfg, 'ai.maxTraceColumns'),
+  };
+}
+
+function normalizeWithDefault(key: string, value: unknown, fallbackDefault?: number | boolean | string) {
+  const declaration = declarations.get(key);
+  if (!declaration) return undefined;
+  const effectiveDefault = fallbackDefault ?? declaration.default;
+  if (declaration.type === 'integer') return numericValue(key, value) ?? effectiveDefault;
+  if (declaration.type === 'boolean') return typeof value === 'boolean' ? value : effectiveDefault;
+  return typeof value === 'string' && declaration.enum?.includes(value) ? value : effectiveDefault;
+}
+
+/** Normalize a scalar control to its catalog range or default. Unknown keys yield undefined. */
+export function normalizeSetting(key: string, value: unknown) {
+  return normalizeWithDefault(key, value);
+}
+
+/** Read scalar controls and validate overrides only for settings supported by this host. */
+export function settingsFromValues(
+  values: Readonly<Record<string, unknown>>,
+  supportedKeys: ReadonlySet<string>,
+  overrides: Readonly<Record<string, SettingOverride>> = {},
+): SettingReader {
+  validateOverrides(supportedKeys, overrides);
+  return {
+    get<T>(key: string, fallback?: T) {
+      const value = supportedKeys.has(key)
+        ? normalizeWithDefault(key, Object.hasOwn(values, key) ? values[key] : undefined, overrides[key]?.default)
+        : undefined;
+      return (value ?? fallback) as T;
+    },
+  };
+}
+
+/** Serializable display and graph configuration shared by hosts and the webview. */
+export function buildExtensionConfig(
+  cfg: SettingReader,
+): Omit<ExtensionConfig, 'tableStatistics' | 'dmvQueryTimeout'> {
+  const read = <T>(key: string) => normalizeSetting(key, cfg.get(key)) as T;
+  const patterns = z.array(z.string()).safeParse(cfg.get('excludePatterns'));
+  return {
+    excludePatterns: patterns.success ? patterns.data : [],
+    maxNodes: read('maxNodes'),
+    layout: {
+      direction: read('layout.direction'),
+      rankSeparation: read('layout.rankSeparation'),
+      nodeSeparation: read('layout.nodeSeparation'),
+      edgeAnimation: read('layout.edgeAnimation'),
+      highlightAnimation: read('layout.highlightAnimation'),
+      minimapEnabled: read('layout.minimapEnabled'),
+      edgeStyle: read('layout.edgeStyle'),
+    },
+    externalRefs: { enabled: read('externalRefs.enabled') },
+    overview: {
+      enabled: read('overview.enabled'),
+      threshold: read('overview.threshold'),
+      schemaDoubleClickBehavior: read('overview.schemaDoubleClickBehavior'),
+    },
+    renderLimit: read('renderLimit'),
+    trace: {
+      defaultUpstreamLevels: read('trace.defaultUpstreamLevels'),
+      defaultDownstreamLevels: read('trace.defaultDownstreamLevels'),
+    },
+    analysis: {
+      hubMinDegree: read('analysis.hubMinDegree'),
+      islandMaxSize: read('analysis.islandMaxSize'),
+      longestPathMinNodes: read('analysis.longestPathMinNodes'),
+    },
+  };
 }

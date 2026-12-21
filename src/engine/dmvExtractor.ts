@@ -1,5 +1,4 @@
 /**
- * @module DmvExtractor
  * Turns raw SQL Server DMV results into a structured database model: parses and validates the
  * `sys.*` result sets, rebuilds FK/UQ/CK constraints from rows, maps engine editions to platform
  * names, and builds the lightweight schema previews of Phase 1 exploration.
@@ -21,7 +20,9 @@ import {
   UNKNOWN_DB_PLATFORM,
 } from './types';
 import { buildModel, normalizeName } from './modelBuilder';
+import type { CompiledParseRules } from './sqlBodyParser';
 import type { SimpleExecuteResult, DbCellValue } from '../types/database';
+import type { Logger } from '../utils/log';
 import { quoteIdentifier, schemaKey } from '../utils/sql';
 
 /** Aggregates raw query results from various system catalog views. */
@@ -34,8 +35,6 @@ export interface DmvResults {
   allObjects?: SimpleExecuteResult;
   constraints?: SimpleExecuteResult;
   platformInfo?: SimpleExecuteResult;
-  /** Explicit platform label used when the platform query is unavailable. */
-  serverPlatform?: string;
 }
 
 /** Shown when the catalog has no objects: an empty database or a login lacking VIEW DEFINITION. */
@@ -82,37 +81,35 @@ export function buildSchemaPreview(result: SimpleExecuteResult, platformInfo?: S
 /**
  * Constructs a fully resolved DatabaseModel from DMV query results.
  *
- *
+ * @param parseRules - Compiled rules that extract references from module bodies.
  * @param results - Raw DMV query results to assemble.
  * @param currentDatabase - Current database name for local-object resolution.
  * @param externalRefsEnabled - Whether external reference nodes should be emitted.
- * @param onDebugLog - Debug logger callback.
+ * @param logger - Receives the extraction diagnostics.
  *
  * @returns A resolved DatabaseModel including the graph and metadata.
  */
 export function buildModelFromDmv(
+  parseRules: CompiledParseRules,
   results: DmvResults,
   currentDatabase?: string,
   externalRefsEnabled = true,
-  onDebugLog?: (msg: string) => void,
+  logger?: Logger,
 ): DatabaseModel {
   const identifierCaseSensitive = checkedIdentifierCaseSensitivity(results.platformInfo);
   const objects = extractObjects(results, identifierCaseSensitive);
   const deps = extractDependencies(results);
   const allObjects = results.allObjects ? extractAllObjects(results.allObjects, identifierCaseSensitive) : undefined;
-  if (onDebugLog) {
+  if (logger) {
     const c = { table: 0, view: 0, procedure: 0, function: 0 } as Record<string, number>;
     for (const o of objects) if (o.type in c) c[o.type]++;
     const colCount = results.columns.rowCount;
     const constraintCols = results.constraints ? buildColumnIndex(results.constraints) : undefined;
     const fkCount = results.constraints?.rows.filter(r => cellValue(r, constraintCols!, 'constraint_type') === 'FK').length ?? 0;
-    onDebugLog(`DMV extract — ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}, columns=${colCount}, fks=${fkCount})`);
+    logger.debug(`DMV extract — ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}, columns=${colCount}, fks=${fkCount})`);
   }
-  const model = buildModel(objects, deps, allObjects, currentDatabase, externalRefsEnabled, onDebugLog, identifierCaseSensitive);
-  const queryPlatform = results.platformInfo ? mapEnginePlatform(results.platformInfo) : UNKNOWN_DB_PLATFORM;
-  const dbPlatform = queryPlatform !== UNKNOWN_DB_PLATFORM
-    ? queryPlatform
-    : results.serverPlatform?.trim() || UNKNOWN_DB_PLATFORM;
+  const model = buildModel(parseRules, objects, deps, allObjects, currentDatabase, externalRefsEnabled, logger, identifierCaseSensitive);
+  const dbPlatform = results.platformInfo ? mapEnginePlatform(results.platformInfo) : UNKNOWN_DB_PLATFORM;
 
   const warnings: string[] = [];
   if (objects.length === 0) {
@@ -122,10 +119,12 @@ export function buildModelFromDmv(
   return { ...model, warnings: warnings.length > 0 ? warnings : undefined, dbPlatform, source: 'database' };
 }
 
-/** Enables exact identifiers only for a real catalog collation with a checked comparison style. */
+/** Prefer the catalog comparison flag, then check legacy custom query metadata. */
 function checkedIdentifierCaseSensitivity(result?: SimpleExecuteResult): boolean {
   if (result?.rows.length !== 1) return false;
   const cols = buildColumnIndex(result);
+  const flag = cellValue(result.rows[0], cols, 'identifier_case_sensitive');
+  if (flag === '0' || flag === '1') return flag === '1';
   const collation = cellValue(result.rows[0], cols, 'identifier_collation');
   const style = cellValue(result.rows[0], cols, 'identifier_comparison_style');
   const comparisonStyle = Number(style);
@@ -167,6 +166,7 @@ function mapEngineMetadata(engineEdition: number, majorVersion: number, edition:
 /** Column requirements for various DMV queries to ensure data integrity. */
 const REQUIRED_COLUMNS: Record<string, string[]> = {
   'schema-preview': ['schema_name', 'type_code', 'object_count'],
+  'all-objects': ['schema_name', 'object_name', 'type_code'],
   nodes: ['schema_name', 'object_name', 'type_code', 'body_script'],
   columns: [
     'schema_name', 'table_name', 'ordinal', 'column_name',
@@ -258,11 +258,6 @@ function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitiv
     }
   }
 
-  for (const [tableKey, fks] of fkMap) {
-    const valid = fks.filter(fk => fk.columns.length === fk.refColumns.length);
-    if (valid.length !== fks.length) fkMap.set(tableKey, valid);
-  }
-
   return { uqColMap, ckColMap, fkMap, pkOrdinalMap: new Map() };
 }
 
@@ -298,6 +293,8 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
       cellValue(row, colColIdx, 'scale'),
     );
 
+    const defaultExpression = cellValue(row, colColIdx, 'default_expression');
+    if (defaultExpression) col.defaultExpression = defaultExpression;
     const pkOrdinalRaw = cellValue(row, colColIdx, 'pk_ordinal');
     if (pkOrdinalRaw) {
       const pk = parseInt(pkOrdinalRaw, 10);
@@ -318,11 +315,8 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
       cellValue(row, depColIdx, 'referencing_name'), referencingColumn,
     ));
     if (!column) continue;
-    const server = cellValue(row, depColIdx, 'referenced_server');
-    const database = cellValue(row, depColIdx, 'referenced_database');
     const referencedColumn = cellValue(row, depColIdx, 'referenced_column');
-    const externalParts = server ? [quoteIdentifier(server), database ? quoteIdentifier(database) : '']
-      : database ? [quoteIdentifier(database)] : [];
+    const externalParts = dependencyPrefix(row, depColIdx);
     const referenceParts = [...externalParts, ...[referencedSchema, referencedName, ...(referencedColumn ? [referencedColumn] : [])].map(quoteIdentifier)];
     const sourceElementType = externalParts.length === 0 ? cellValue(row, depColIdx, 'referenced_type') : '';
     (column.expressionDependencies ??= []).push({
@@ -374,6 +368,13 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
   return objects;
 }
 
+function dependencyPrefix(row: DbCellValue[], index: Map<string, number>): string[] {
+  const server = cellValue(row, index, 'referenced_server');
+  const database = cellValue(row, index, 'referenced_database');
+  if (server) return [quoteIdentifier(server), database ? quoteIdentifier(database) : ''];
+  return database ? [quoteIdentifier(database)] : [];
+}
+
 /** Extracts directional dependencies between objects based on sys.sql_expression_dependencies. */
 function extractDependencies(results: DmvResults): ExtractedDependency[] {
   const depColIdx = buildColumnIndex(results.dependencies);
@@ -384,13 +385,8 @@ function extractDependencies(results: DmvResults): ExtractedDependency[] {
     const refName = cellValue(row, depColIdx, 'referencing_name');
     const depSchema = cellValue(row, depColIdx, 'referenced_schema');
     const depName = cellValue(row, depColIdx, 'referenced_name');
-    const depDatabase = cellValue(row, depColIdx, 'referenced_database');
-
     if (!depSchema) continue;
-
-    const targetName = depDatabase
-      ? `${quoteIdentifier(depDatabase)}.${quoteIdentifier(depSchema)}.${quoteIdentifier(depName)}`
-      : `${quoteIdentifier(depSchema)}.${quoteIdentifier(depName)}`;
+    const targetName = [...dependencyPrefix(row, depColIdx), quoteIdentifier(depSchema), quoteIdentifier(depName)].join('.');
 
     deps.push({
       sourceName: `${quoteIdentifier(refSchema)}.${quoteIdentifier(refName)}`,

@@ -1,41 +1,40 @@
 /**
- * Per-hop working memory for the navigation engine. Stores per-node analysis (`DetailSlot`) and
- * emits a {@link WorkingMemory} snapshot each hop: the user question, a sliding window of recent
- * node summaries and progress metrics. The full detail archive stays internal until synthesis to
- * prevent context bloat.
+ * Per-hop working memory for the navigation engine: per-node analysis slots, the question, the
+ * mission brief and the recent-rejection ring. The full detail archive stays internal until
+ * synthesis to prevent context bloat.
  */
 
 import type { LineageNode } from '../../engine/types';
+import type { SmState } from '../sm/navigationSnapshotSchema';
+import { legacyFaultLocations, type FaultHistoryLine } from '../support/toolErrorEnvelope';
 
 /**
- * Node summaries carried forward in the `<short_term_memory>` window. Three because the window
- * shows how the *immediately preceding* hops connect; widening it trades prompt budget for context
- * the model already committed to engine memory.
+ * Neighbor summaries carried in `<short_term_memory>`. A non-neighbor does not bear on this hop,
+ * and a wider window trades prompt budget for context the engine already stores.
  */
 const RECENT_SUMMARY_WINDOW = 3;
 
 /**
- * Depth of the recent-rejection ring replayed to the active worker. Five because the ring serves
- * self-correction on the *current* routing attempt; older rejections describe routes the engine
- * moved past and crowd the prompt.
+ * Depth of the recent-rejection ring replayed to the active worker. Notices stay few because they
+ * serve self-correction on the current routing attempt; older routes crowd the prompt.
  */
-const MAX_RECENT_REJECTIONS = 5;
+const MAX_RECENT_NOTICES = 5;
+const MAX_RECENT_FAULT_LINES = 3;
+
+/** One ring entry: an engine notice names its node; a fault line of a rejected call names none. */
+type RecentRejection = SmState['memory']['recentRejections'][number];
 
 
 /**
- * Angle of a captured section; drives YAML render-rule selection at synthesis.
- *
- * The locked classification (`business | technical | both`) requires at least one section of each
- * locked angle. Enforced two ways: the per-dispatch `submit_findings` schema
- * (`submitFindingsSchemaForMode`) narrows the `angle` enum to the locked angle(s), and
- * `submitFindingsRules.validateSectionsAgainstClassification` checks they are present.
+ * Angle of a captured section; selects the YAML render rule at synthesis. The locked classification
+ * requires at least one section per locked angle, enforced by the per-dispatch `submit_findings`
+ * schema (`submitFindingsSchemaForMode`) and `validateSectionsAgainstClassification`.
  */
 export type CaptureAngle = 'business' | 'technical';
 
 /**
- * One captured section within a `DetailSlot`: the output of one fired `*_capture` template. Body
- * text arrives pre-formatted and is lifted verbatim by synthesis as a peer entry in
- * `present_result.sections[]`, not as a subheading of another section.
+ * One captured section of a `DetailSlot`, produced by one fired `*_capture` template. Synthesis
+ * lifts the body verbatim as a peer entry in `present_result.sections[]`, not as a subheading.
  */
 export interface CapturedSection {
   /** Which YAML capture template produced this section. */
@@ -45,9 +44,8 @@ export interface CapturedSection {
 }
 
 /**
- * High-fidelity analysis for a single visited node, stored by `AiMemoryManager.storeDetail` at full
- * fidelity for the session and exposed in `getResult()` so synthesis can render every slot
- * verbatim.
+ * Full-fidelity analysis of one visited node, kept for the session and rendered verbatim at
+ * synthesis.
  */
 export interface DetailSlot {
   nodeId: string;
@@ -56,108 +54,20 @@ export interface DetailSlot {
   /** Object type (e.g. 'table', 'view', 'procedure'). */
   type: string;
   /**
-   * Captured sections, one per fired `*_capture` template; extra valid-angle sections may also be
-   * stored. Synthesis lifts each verbatim as a peer entry in `present_result.sections[]` (groupable
-   * across nodes); the AI writes per-node sections at active phase, synthesis groups across nodes.
+   * One per fired `*_capture` template; extra valid-angle sections may also be stored. Synthesis
+   * lifts each verbatim as a peer `present_result.sections[]` entry, grouping across nodes.
    */
   sections: CapturedSection[];
-  /**
-   * One-line digest of the whole node (across both angles when both fire), shared across hops via
-   * `short_term_memory`.
-   */
+  /** One-line digest of the whole node (both angles when both fire), shared across hops. */
   summary: string;
-  /** Optional hop-time role hint for synthesis; not rendered directly. */
-  badge_label?: string;
   /** The specific reason or question that triggered the analysis of this node. */
   reason_for_visit?: string;
 }
 
 
-/**
- * Snapshot of the memory state delivered to the model at every navigation hop: the user question
- * verbatim plus a sliding window of prior findings in `short_term_memory`.
- */
-export interface WorkingMemory {
-  /** The user's original question, echoed verbatim every hop. */
-  user_question: string;
-  checklist: {
-    /** Current hop index (1-based). */
-    current_hop: number;
-    /** Number of nodes with a stored `DetailSlot`. */
-    noted: number;
-    /** Total number of nodes in the exploration scope. */
-    total: number;
-    /** Nodes still awaiting analysis (= `total - noted`). */
-    open: number;
-    /** Coverage percentage across `total`. */
-    coveragePct: number;
-    /**
-     * Monotonic hop counter shown to the AI as its budget signal; counts up so the model does not
-     * anchor on it.
-     */
-    rounds_used: number;
-    /** Cumulative count of soft/silent-mode scope expansions. */
-    scope_growth: number;
-  };
-
-  /** Recent route rejections, so the AI does not repeat an invalid or blocked route; max 5. */
-  recent_rejections: Array<{ nodeId: string; reason: string; atHop: number }>;
-  /** Session allowlist schemas: the user filter, grown when an expansion gate is confirmed. */
-  active_schemas: string[];
-}
-
-
 /** Frozen `AiMemoryManager` snapshot from `toJSON()`, embedded in `SmState.memory`. */
-export interface MemoryStateSnapshot {
-  /** The user's original question, captured at session start. */
-  userQuestion: string;
-  /** Every stored `DetailSlot` keyed by node id, in insertion order. */
-  detailSlots: Record<string, DetailSlot>;
-  /** Count of stored detail slots (mirrors `Object.keys(detailSlots).length`). */
-  slotCount: number;
-  /** The AI-composed mission brief, surviving sliding-memory wipes. */
-  missionBrief: string;
-  /** User-stated analysis constraints no filter expresses, surviving sliding-memory wipes. */
-  scopeNotes: string[];
-  verdictCounts: { analyze: number; passthrough: number; prune: number };
-  /** Ring buffer (≤5) of recent route rejections surfaced in working memory. */
-  recentRejections: Array<{ nodeId: string; reason: string; atHop: number }>;
-}
+export type MemoryStateSnapshot = SmState['memory'];
 
-
-/**
- * Appends `incoming` sections the archived `earlier` ones do not already carry verbatim. Identity
- * is exact equality of trimmed body text, angle ignored; first occurrence wins. A first write (no
- * `earlier`) passes through untouched. A section that merely contains, or is contained by, an
- * earlier one is distinct evidence and is kept. A dropped duplicate is NORMALIZE-WITH-LOG when
- * `debugLog` is supplied.
- *
- * @param debugLog - Optional debug sink; {@link AiMemoryManager.storeDetail} passes the logger it
- *   holds.
- */
-function appendUniqueSections(
-  earlier: readonly CapturedSection[],
-  incoming: readonly CapturedSection[],
-  nodeId?: string,
-  debugLog?: (message: string) => void,
-): CapturedSection[] {
-  if (earlier.length === 0) return [...incoming];
-  const seenTexts = new Set(earlier.map(s => s.text.trim()));
-  const merged = [...earlier];
-  let droppedCount = 0;
-  for (const section of incoming) {
-    const text = section.text.trim();
-    if (text && seenTexts.has(text)) {
-      droppedCount++;
-      continue;
-    }
-    merged.push(section);
-  }
-  if (droppedCount > 0) {
-    debugLog?.(`[Memory] duplicate section(s) dropped on revisit — node=${nodeId ?? '(unknown)'} count=${droppedCount}`);
-  }
-  return merged;
-}
 
 /**
  * In-session store for the per-hop working memory and full detail archive. Storage, delivery and
@@ -168,8 +78,8 @@ export class AiMemoryManager {
   private userQuestion = '';
   private missionBrief = '';
   private scopeNotes: string[] = [];
-  private verdictCounts = { analyze: 0, passthrough: 0, prune: 0 };
-  private recentRejections: Array<{ nodeId: string; reason: string; atHop: number }> = [];
+  private verdictCounts = { analyze: 0, passthrough: 0 };
+  private recentRejections: RecentRejection[] = [];
 
   /** Clears every field so the manager can be reused across sessions. */
   public reset(): void {
@@ -177,29 +87,36 @@ export class AiMemoryManager {
     this.userQuestion = '';
     this.missionBrief = '';
     this.scopeNotes = [];
-    this.verdictCounts = { analyze: 0, passthrough: 0, prune: 0 };
+    this.verdictCounts = { analyze: 0, passthrough: 0 };
     this.recentRejections = [];
   }
 
   /**
-   * Records one focus verdict against the running tally. The `prune` count is not fed from here;
-   * the engine reports pruned nodes from node lifecycle.
+   * Tallies one focus verdict. Pruned nodes are not tallied here; the engine reports them from
+   * node lifecycle.
    */
   public recordVerdict(verdict: 'analyze' | 'passthrough'): void {
     this.verdictCounts[verdict]++;
   }
 
   /**
-   * Appends a route rejection to the ring buffer surfaced back to the model via working memory.
+   * Appends an engine notice (`nodeId` set) or a fault line (no `nodeId`) to the recent-rejection
+   * ring, dropping the oldest of its kind past its depth. A fault line already held moves to the
+   * newest place.
    *
-   * @param reason - Short reason string (engine error code + detail).
+   * @param reason - The notice's fact, or the value-free fault line.
    */
-  public recordRejection(nodeId: string, reason: string, atHop: number): void {
-    this.recentRejections.push({ nodeId, reason, atHop });
-    if (this.recentRejections.length > MAX_RECENT_REJECTIONS) this.recentRejections.shift();
+  public recordRejection(
+    nodeId: string | undefined, reason: string, atHop: number, faults?: FaultHistoryLine['faults'],
+  ): void {
+    const line = nodeId === undefined;
+    if (line) this.recentRejections = this.recentRejections.filter(entry => entry.nodeId !== undefined || entry.reason !== reason);
+    this.recentRejections.push({ nodeId, reason, atHop, ...(faults ? { faults: [...faults] } : {}) });
+    const kind = this.recentRejections.filter(entry => (entry.nodeId === undefined) === line);
+    if (kind.length > (line ? MAX_RECENT_FAULT_LINES : MAX_RECENT_NOTICES)) this.recentRejections.splice(this.recentRejections.indexOf(kind[0]), 1);
   }
 
-  /** Records the user's original question, echoed verbatim in every working-memory snapshot. */
+  /** Records the user's original question, kept verbatim for the prompt builders and synthesis. */
   public setUserQuestion(q: string): void {
     this.userQuestion = q;
   }
@@ -220,10 +137,9 @@ export class AiMemoryManager {
   }
 
   /**
-   * Records the user-stated analysis constraints that no filter field expresses. Fixed once at
-   * `start_exploration` approval, so it is stable-prefix-safe; without this carrier an instruction
-   * like "ignore filter criteria" reaches the first hop only as history and is lost to the
-   * sliding-memory wipe.
+   * User-stated analysis constraints that no filter field expresses. Fixed at `start_exploration`
+   * approval, so it is stable-prefix-safe; without this carrier an instruction such as "ignore
+   * filter criteria" survives only as history and is lost to the sliding-memory wipe.
    */
   public setScopeNotes(notes: readonly string[]): void {
     this.scopeNotes = [...notes];
@@ -235,92 +151,26 @@ export class AiMemoryManager {
   }
 
   /**
-   * Stores the technical findings for a single node in the detail archive. Sections are stored
-   * verbatim. A revisit (a `supplementAgenda` follow-up re-enqueues a visited node) appends its
-   * sections after the earlier visit's; summary and metadata take the latest visit, and
-   * {@link appendUniqueSections} drops re-emitted text. Column-flow notes remain on their
-   * structural records.
+   * Stores the technical findings for one node in the detail archive, sections verbatim.
    *
-   * @param summary - One-line digest of the whole node, shared across hops via `short_term_memory`.
-   * @param meta - Optional synthesis metadata: `badge_label`, `reason_for_visit`.
-   * @param debugLog - Optional debug sink for the NORMALIZE-WITH-LOG lines: a revisit section
-   *   dropped as an exact repeat, and each `summary` / `badge_label` / `reason_for_visit` a revisit
-   *   replaced.
+   * @param summary - One-line digest of the whole node, shared across hops.
+   * @param meta - Optional visit question stored with the slot.
    */
   public storeDetail(
     node: LineageNode,
     sections: CapturedSection[],
     summary: string,
-    meta?: { badge_label?: string; reason_for_visit?: string },
-    debugLog?: (message: string) => void,
+    meta?: { reason_for_visit?: string },
   ): void {
-    const previous = this.detailSlots.get(node.id);
-    const earlier = previous?.sections ?? [];
-    if (previous) {
-      const replaced = ([
-        ['summary', previous.summary, summary],
-        ['badge_label', previous.badge_label, meta?.badge_label],
-        ['reason_for_visit', previous.reason_for_visit, meta?.reason_for_visit],
-      ] as const).filter(([, before, after]) => before !== after).map(([field]) => field);
-      if (replaced.length > 0) {
-        debugLog?.(`[Memory] revisit replaced ${replaced.join(',')} — node=${node.id}`);
-      }
-    }
     this.detailSlots.set(node.id, {
       nodeId: node.id,
       schema: node.schema,
       name: node.name,
       type: node.type,
-      sections: appendUniqueSections(earlier, sections, node.id, debugLog),
+      sections: [...sections],
       summary,
-      badge_label: meta?.badge_label,
       reason_for_visit: meta?.reason_for_visit,
     });
-  }
-
-  /**
-   * Capture angles already archived for `nodeId` from an earlier visit, read before this
-   * submission's sections are merged by {@link storeDetail}. A `supplementAgenda` revisit appends
-   * to the archive, so it need not re-carry an angle already held; callers credit the archive when
-   * checking classification-locked angle coverage. Empty for a first visit.
-   */
-  public getArchivedAngles(nodeId: string): Set<CaptureAngle> {
-    return new Set(this.detailSlots.get(nodeId)?.sections.map(s => s.angle) ?? []);
-  }
-
-  /**
-   * Produces the working-memory snapshot delivered to the model this hop.
-   *
-   * @param hopCount - Hop index (1-based) supplied by the engine.
-   * @param extras - Additional progress metrics.
-   */
-  public getWorkingMemory(
-    hopCount: number,
-    scopeSize: number,
-    extras: {
-      rounds_used: number;
-      scope_growth: number;
-      active_schemas: string[];
-    } = { rounds_used: hopCount, scope_growth: 0, active_schemas: [] },
-  ): WorkingMemory {
-    const noted = this.detailSlots.size;
-    const coveragePct = scopeSize > 0 ? Math.round((noted / scopeSize) * 100) : 0;
-
-    const memory: WorkingMemory = {
-      user_question: this.userQuestion,
-      checklist: {
-        current_hop: hopCount,
-        noted,
-        total: scopeSize,
-        open: Math.max(0, scopeSize - noted),
-        coveragePct,
-        rounds_used: extras.rounds_used,
-        scope_growth: extras.scope_growth,
-      },
-      recent_rejections: this.recentRejections.slice(),
-      active_schemas: extras.active_schemas.slice(),
-    };
-    return memory;
   }
 
   /** Returns the full detail archive for synthesis, in insertion order. */
@@ -344,9 +194,8 @@ export class AiMemoryManager {
   }
 
   /**
-   * Rehydrates a manager from a {@link toJSON} snapshot (typically after a JSON round-trip).
-   * Restores the archive **in insertion order** so the sliding window and synthesis lift see the
-   * same sequence, plus the mission brief, verdict tally and rejection ring.
+   * Rehydrates a manager from a {@link toJSON} snapshot. Restores the archive in insertion order so
+   * the sliding window and synthesis lift see the same sequence.
    */
   public static fromJSON(snapshot: MemoryStateSnapshot): AiMemoryManager {
     const m = new AiMemoryManager();
@@ -354,15 +203,15 @@ export class AiMemoryManager {
     m.missionBrief = snapshot.missionBrief;
     m.scopeNotes = [...snapshot.scopeNotes];
     m.verdictCounts = { ...snapshot.verdictCounts };
-    m.recentRejections = snapshot.recentRejections.map(r => ({ ...r }));
+    m.recentRejections = snapshot.recentRejections.map(entry => entry.nodeId === undefined && entry.faults === undefined
+      ? { ...entry, faults: legacyFaultLocations(entry.reason) } : { ...entry });
     for (const [id, slot] of Object.entries(snapshot.detailSlots)) m.detailSlots.set(id, slot);
     return m;
   }
 
   /**
-   * Replaces this manager's contents with a validated persisted snapshot, in place:
-   * `AiSession.memory` is a readonly object shared by prompt builders and the state machine, so a
-   * rollback must not swap the reference.
+   * Replaces this manager's contents in place. `AiSession.memory` is a readonly object shared by
+   * prompt builders and the state machine, so a rollback must not swap the reference.
    */
   public restoreFromJSON(snapshot: MemoryStateSnapshot): void {
     const restored = AiMemoryManager.fromJSON(snapshot);
@@ -382,28 +231,29 @@ export class AiMemoryManager {
     return Array.from(this.detailSlots.keys());
   }
 
-  /** Cloned A/P/prune verdict tally for diagnostics / logging. */
-  public getVerdictCounts(): { analyze: number; passthrough: number; prune: number } {
+  /** Cloned analyze/passthrough verdict tally for diagnostics / logging. */
+  public getVerdictCounts(): { analyze: number; passthrough: number } {
     return { ...this.verdictCounts };
   }
 
   /**
-   * Returns the last {@link RECENT_SUMMARY_WINDOW} node summaries for the per-hop
-   * `<short_term_memory>` block; the same window as `getWorkingMemory`, exposed so prompt builders
-   * need not build the full envelope.
+   * Summaries for `<short_term_memory>`: the last {@link RECENT_SUMMARY_WINDOW} stored slots whose
+   * node id is in `neighborIds`, in insertion order.
+   *
+   * @param neighborIds - Node ids of this hop's focus neighbors.
    */
-  public getShortTermMemory(): Array<{ nodeId: string; summary: string }> {
+  public getShortTermMemory(neighborIds: readonly string[]): Array<{ nodeId: string; summary: string }> {
+    const neighbors = new Set(neighborIds);
     return Array.from(this.detailSlots.values())
+      .filter(slot => neighbors.has(slot.nodeId))
       .slice(-RECENT_SUMMARY_WINDOW)
-      .map(s => ({ nodeId: s.nodeId, summary: s.summary }));
+      .map(slot => ({ nodeId: slot.nodeId, summary: slot.summary }));
   }
 
   /**
-   * Returns the recent-rejection ring (max {@link MAX_RECENT_REJECTIONS}) for the active worker
-   * prompt. Same ring as `getWorkingMemory().recent_rejections`; exposed separately because the
-   * host worker is handed `peekHopContext`, which omits `working_memory`.
+   * Returns the recent-rejection ring ({@link recordRejection}) for the active worker prompt.
    */
-  public getRecentRejections(): Array<{ nodeId: string; reason: string; atHop: number }> {
+  public getRecentRejections(): RecentRejection[] {
     return this.recentRejections.slice();
   }
 }

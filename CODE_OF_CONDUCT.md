@@ -72,8 +72,8 @@ and this Code of Conduct reinforces encouraged behaviors and norms that can help
 avoid conflicts and minimize harm.
 
 When an incident does occur, it is important to report it promptly. Report a
-possible violation privately through
-[GitHub Security Advisories](https://github.com/ChrisDevRepo/vscode_data_lineage/security/advisories/new).
+possible violation privately to the maintainer via
+[LinkedIn](https://www.linkedin.com/in/christian-wagner-11aa8614b).
 
 Project maintainers take reports of violations seriously and will make every
 effort to respond in a timely manner. They will investigate all reports of code

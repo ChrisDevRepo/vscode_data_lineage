@@ -1,25 +1,25 @@
 # Architecture
 
-The extension builds an object-level lineage graph from a DACPAC file or a live
-database and draws it in a webview. The optional `@lineage` chat participant
-answers questions about the loaded graph with the language model selected in
-VS Code.
+The importer builds an object-level lineage graph from a DACPAC or a live database. The workbench displays that graph. Optional AI tools read the loaded model.
 
-Build, ingestion, and host/webview details: [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md).
-Prompt and template behavior: [`AI_PROMPTS.md`](AI_PROMPTS.md).
+See the [developer guide](DEVELOPER_GUIDE.md) for build and ingestion details and [AI prompting and templates](AI_PROMPTS.md) for customization.
 
 ## Architectural boundaries
 
-- `@lineage` is the AI chat participant. Each request uses the model that VS Code
-  passes with the chat request; the extension has no provider, endpoint,
-  credential, model-picker, or fallback setting.
+- The LangChain model port supports host-managed models and configured endpoints. Named providers (`azure`, `openai`, `anthropic`) use `ChatOpenAI` with the Responses API (Azure v1) or `ChatAnthropic` with the configured thinking level (`effort`). Other OpenAI-compatible entries use Chat Completions or Responses.
+- Structured output uses LangChain's `withStructuredOutput`. Named providers use native JSON Schema. Generic OpenAI-compatible entries use function calling and can set `forcedToolChoice` for structured output and required tool calls.
+- `LoadedWorkbench` (`src/components/LoadedWorkbench.tsx`) takes a `HostTransport` and a validated model.
+  Its chat dock keeps a collapsed tab when the host supplies no chat (`chatEnabled` false,
+  with `chatUnavailableReason` as the text its pane shows) and keeps the pane's open state while
+  that workbench stays mounted. A host answers the detail panel's `table-stats-request` with
+  `answerTableStats` (`src/bridge/tableStats.ts`), which resolves targets from the loaded model and applies the settings and reply rules
+  around the host's own profiling. `HostTransport.actions` advertises detail, external-link,
+  settings and reload capabilities.
 - AI code works on the loaded lineage model. It can read object and SQL
   definitions. It cannot connect to a database, run SQL, start an import, or
   start table statistics.
-- Model tools go through one local registry. Read-only tools are also
-  registered with VS Code for other agents.
-- The model reads the SQL and writes the column mappings, so results are its
-  reading of the SQL, best-effort and not complete.
+- Model tools go through one local registry; the chat panel serves them by stage
+  (`toolPolicy.ts`).
 
 ## Overview
 
@@ -29,33 +29,30 @@ flowchart LR
     DB[(SQL database)] -->|catalog queries| ING
     ING --> MODEL[(Lineage graph)]
     MODEL --> VIEW[Graph view]
-    MODEL -.->|read-only tools| AGENT["@lineage (optional AI)"]
+    MODEL -.->|read-only tools| AGENT["AI (optional)"]
     AGENT -.->|result graph| VIEW
 ```
 
 - **Ingestion and parser.** Reads a DACPAC or runs catalog queries, parses SQL
   bodies with the YAML parse rules, and builds one directed object graph.
-- **Graph view.** A webview draws the graph. Search, tracing, path finding,
-  graph analysis and table statistics work without AI.
-- **`@lineage`.** An optional chat helper on top of the loaded graph.
+- **Graph view.** Search, tracing, path finding and graph analysis work independently of AI. Detail Search uses local columns and SQL bodies or an optional host-supplied SQL-body search. Hosts can also provide table statistics.
+- **AI.** An optional helper on top of the loaded graph.
 
-## Optional AI: `@lineage`
+## Optional AI
 
 ```mermaid
 flowchart LR
     Q([User request]) --> D[Discovery]
     D -->|direct answer| END(((End)))
-    D -->|answer offers a preview| P[Graph preview] --> END
     D -->|over budget or deeper-analysis follow-up| G[/Approval/]
-    G -->|change scope| G
+    G -->|refine| G
     G -->|cancel| END
     G -->|approve| A[Hop-by-hop exploration]
     A --> S[Written result] --> C[Completed result]
 ```
 
 - **Discovery.** A question is first answered in chat from read tools over the
-  loaded model; `/search` pins this path. **Show graph preview** opens a
-  bounded, transient preview in the graph view. A request above
+  loaded model; `/search` pins this path. A request above
   `dataLineageViz.ai.discoveryNodeCap` or `dataLineageViz.ai.discoveryTokenBudget`
   is offered as a deep analysis instead.
 - **Approval.** `/trace`, the **Start deeper hop-by-hop
@@ -63,38 +60,43 @@ flowchart LR
   runs before approval. The plan must fit `dataLineageViz.ai.maxRounds` and
   `dataLineageViz.ai.maxTraceColumns`.
 - **Hop-by-hop exploration.** One procedure, view or function is read per step.
-  The model records findings and the extension decides which objects come
+  The model records findings and the engine decides which objects come
   next. Column mappings are the model's reading of the SQL, best-effort and not
-  complete. What the plan shows: [`FEATURES.md`](FEATURES.md#lineage-ai).
-- **Memory.** Findings are kept per chat session; a bookmark saved from an AI
-  view keeps them for later questions.
+  complete. What the plan shows: [`FEATURES.md`](FEATURES.md#ai-chat-panel).
+- **Memory.** Findings are kept per chat session; a bookmark saved from a
+  completed AI exploration keeps them for later questions.
 
 ## Database connection and data access
 
-Live ingestion opens one connection per operation with the built-in driver.
-Sign-in methods, credential storage and connection settings are in
-[`SECURITY.md`](../SECURITY.md#connections).
+The host supplies the available sources and connection methods.
 
 | Source | What runs | When |
 |---|---|---|
 | DACPAC | Local unzip and parse of `model.xml` | Opening the file; no connection |
-| Database import | Built-in read-only catalog (DMV) queries, listed in [`DMV_QUERIES.md`](DMV_QUERIES.md); a custom DMV file runs as written | When an import starts |
+| Database import | Built-in read-only catalog (DMV) queries, listed in [`DMV_QUERIES.md`](DMV_QUERIES.md); a custom DMV file is validated as read-only `sys.*` catalog SQL first | When an import starts |
 | Table statistics | Row-count and aggregate `SELECT` queries ([`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md)) | When requested for one table, on its own connection |
-| `@lineage` | Nothing against a database; its tools read the loaded model | Optional, per chat request |
+| AI | Nothing against a database; its tools read the loaded model | Optional, per request |
 
 ## History, privacy, and no-egress boundary
 
-- Chat history is projected as ordered user and assistant text, bounded by turn
-  count and bytes. Tool calls and results are not replayed across turns or
-  stored in the VS Code chat store; a later turn reads facts again through the
-  read tools.
-- The extension sends data only to the databases the user connects to and, for
-  `@lineage`, to the model selected in VS Code. A hosted model receives the
-  prompt, the chat history, and the object metadata and SQL the tools return.
-  Entra sign-in contacts Microsoft through VS Code and also calls Azure Resource
-  Manager to list directories ([`SECURITY.md`](../SECURITY.md#connections)).
+- Conversation history is ordered user and assistant text, bounded by turn
+  count, plus the latest accepted discovery tool results, bounded by count.
+- Database operations use the connections the user selects. Chat sends the prompt,
+  conversation history, object metadata and SQL returned by tools to the selected model through the host or a configured endpoint.
+
+## In VS Code
+
+The extension renders the graph in a webview. The built-in database driver opens one connection per operation. See [Connections](../SECURITY.md#connections) for sign-in and credential storage.
+
+- The adapter lists models through the Language Model API. These models use function calling, have no `ai.models` entry and use credentials managed by VS Code or the provider extension. VS Code handles Copilot sign-in.
+- For entries in `dataLineageViz.ai.models`, the adapter stores API keys in VS Code secret storage, bound to each entry's ID, provider and endpoint URL.
+- During [model setup](FEATURES.md), the wizard can request model lists from
+  OpenAI or Anthropic. It sends a short, fixed test prompt to the candidate
+  endpoint before saving the entry.
+- Microsoft Entra sign-in for database connections goes through VS Code.
+  Listing directories for database connections also calls Azure Resource Manager ([`SECURITY.md`](../SECURITY.md#connections)).
 - The extension has no telemetry and makes no other network calls. LangChain's
   `langsmith` dependency is replaced by an inert local stub and tracing flags
   are rejected.
-- AI trace logging and state dumps write to the workspace only when the user
-  starts them; see [`SECURITY.md`](../SECURITY.md).
+- AI trace logging writes to the workspace when enabled. State dumps open in an unsaved editor.
+  See [`SECURITY.md`](../SECURITY.md).

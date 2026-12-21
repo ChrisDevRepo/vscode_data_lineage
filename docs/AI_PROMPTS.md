@@ -1,32 +1,22 @@
 # AI Prompting And Templates
 
-`@lineage` writes its answers from instructions stored in a YAML file,
+The AI writes its answers from instructions stored in a YAML file,
 [`assets/aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml). This
 document explains how to create a copy of that file, what can be changed in it
 and how to keep a copy working after an upgrade.
 
 The template controls the wording the model is asked to follow. The steps,
 the tools the model can call and the structure of the final document are set by
-the extension. The model's reading of the SQL is best-effort and can be
+the runtime. The model's reading of the SQL is best-effort and can be
 incomplete or wrong.
 
 ## Creating the template file
 
-1. Run **Data Lineage: Create AI Output Templates** from the Command Palette.
-   This copies the built-in file to `aiOutputTemplates.yaml` in the first
-   workspace folder. If the file already exists, it is opened instead.
-2. Set `dataLineageViz.ai.outputTemplateFile` to the file path (absolute, or
-   relative to the first workspace folder).
-3. Reload the window after editing the file. The file is read when the
-   extension starts and when the setting changes, not on each chat turn.
-
-An empty setting uses the built-in templates. In a workspace that is not
-trusted, a workspace-level value of the setting is ignored until the workspace
-is trusted.
+Start from the bundled YAML and [create a local file](#in-vs-code).
 
 ## Editing the file
 
-Each key is a block. Only two fields are read:
+Each report key is a block with two editable fields:
 
 | Field | Use |
 | --- | --- |
@@ -44,15 +34,16 @@ Keys by step:
 | Step | Keys |
 | --- | --- |
 | First reply, no exploration | `discovery_chat` |
-| Analysis of each object | `business_capture`, `technical_capture`, `shared_capture`, `structural_callouts`, `structural_summary`, `column_trace_capture` |
+| Analysis of each object | `business_capture`, `technical_capture`, `shared_capture`, `structural_callouts`, `column_trace_capture` |
 | Final document | `summary`, `title`, `intro`, `closing`, `highlights`, `notes`, `general`, `loading_pattern` |
 
 Each key is used only at its own step:
 
-- `business_capture` and `technical_capture` apply to an object that has a SQL
-  body, according to whether the question is business, technical or both.
-  `structural_summary` is used instead for an object without a SQL body, such
-  as a table.
+- `business_capture` and `technical_capture` apply to each visited view,
+  procedure or function, according to whether the question is business,
+  technical or both. Tables and external tables are never visited as hops in
+  exploration; views, procedures and functions are visited even if their SQL
+  body is unreadable.
 - `column_trace_capture` applies only to a column trace.
 - `loading_pattern` applies only to technical or combined answers.
 - `closing` is omitted for small results.
@@ -61,13 +52,26 @@ Each key is used only at its own step:
 
 ### What can be changed
 
-The wording of every `instruction` and the `sections` label lists. The
-extension builds the title markup, section headings, numbering, graph
-badges, object links and the column chain of a column trace itself; an
-instruction that asks for a different structure does not change them.
+The wording of every `instruction`, the `sections` label lists, and a
+definition's `text` are editable. The runtime builds the title markup,
+section headings, numbering, graph badges, object links and the column chain
+of a column trace itself; an instruction that asks for a different structure
+does not change them.
 
-Empty values are skipped. Keep each instruction self-contained: it should not
-refer to another template by position ("above", "below").
+| Part | What it holds |
+| --- | --- |
+| report | The `instruction` keys in this file: what the answer writes at each step. |
+| definitions | Tool field descriptions and wording for chat replies, discovery summaries, capture recipes and final reports. Each key has a `scope` of `shared`, `bb`, or `ct`. `sides` is accepted as legacy metadata. The runtime fixes each class's direction. |
+| protocol | Routing, tool choice, the JSON message, rejection and repair. Those stay in code and are not in this file. |
+
+To customize wording under `definitions`, copy the entry from the built-in
+file and edit its `text`. For example, `completed_chat_format` controls the
+formatting guidance for chat after an exploration. Definitions omitted from
+your overlay inherit the built-in text, including version 3 entries.
+
+If a report `instruction` or definition `text` is empty or contains only
+whitespace, the loader warns and keeps the built-in value. Make each
+instruction self-contained so it can be used without neighboring templates.
 
 ### Example
 
@@ -94,27 +98,53 @@ list of its recipe, so copy the built-in list and insert the new label:
 
 ```yaml
 technical_capture:
-  sections: [Purpose, Rules and branches, Grain, Column mapping, Steps, Loading, Error handling, Operational checks, Gaps]
+  sections: [Purpose, Rules and branches, Grain, Steps, Loading, Error handling, Operational checks, Gaps]
   instruction: "... 6. Error handling: ... 7. Operational checks: rerun safety and locks."
 ```
 
 A `general` instruction that lists labels in its own text and has no
 `{{sections}}` placeholder is sent as written. A `sections` value that is not a
-non-empty list of labels is skipped with a warning in the output channel, and
-the built-in list stays.
+non-empty list of labels is invalid. The built-in list remains in effect.
 
 ## Upgrading a custom overlay
 
 A custom file is applied only when its `schemaVersion` equals the version the
-installed release expects. The version changes whenever the shipped file adds,
-removes, renames or retypes a key or field; a wording change does not.
-Version 3 adds `shared_capture` and moves the grain and plan-evidence coverage
-into it, so a version 2 file is rejected with the warning.
+installed release expects. The version changes only when a key or field is
+retyped or a field is removed; adding or removing a key, or changing wording,
+does not. A key the release no longer reads is skipped with a log line.
+Use `schemaVersion: 3` and put shared grain guidance in `shared_capture`.
+
+Keeping only the changed keys in the file lets the other keys follow the
+built-in text of each release.
+
+## What is sent to the model
+
+The [model selected in chat](FEATURES.md#ai-chat-panel) receives the following data for a request.
+
+- the user's prompt, recent user and assistant messages and recent discovery tool results, within the session limits;
+- the lineage metadata and SQL definitions returned by the read tools run on
+  the loaded model.
+
+The AI runtime does not connect to a database or run SQL. See [Architecture](ARCHITECTURE.md#history-privacy-and-no-egress-boundary) for the data flow.
+
+## In VS Code
+
+1. Run **Data Lineage: Create AI Output Templates** from the Command Palette.
+   This copies the built-in file to `aiOutputTemplates.yaml` in the first
+   workspace folder. If the file already exists, it is opened instead.
+2. Set `dataLineageViz.ai.outputTemplateFile` to the file path (absolute, or
+   relative to the first workspace folder).
+3. Reload the window after editing the file. The file is read when the
+   extension starts and when the setting changes, not on each chat turn.
+
+An empty setting uses the built-in templates. In a workspace that is not
+trusted, a workspace-level value of the setting is ignored until the workspace
+is trusted.
+
+### Update a file after an upgrade
 
 On a mismatch the extension shows a warning that names the expected version
 and uses the built-in templates until the file is updated.
-
-To move a customization forward:
 
 1. Run **Data Lineage: Create AI Output Templates** to get a fresh copy. If
    `aiOutputTemplates.yaml` already exists in the workspace folder, rename or
@@ -124,17 +154,4 @@ To move a customization forward:
 3. Point `dataLineageViz.ai.outputTemplateFile` at the new file, reload the
    window and check that the warning no longer appears.
 
-Keeping only the changed keys in the file lets the other keys follow the
-built-in text of each release.
-
-## What is sent to the model
-
-`@lineage` uses the model selected in VS Code. For a request, the model
-receives:
-
-- the user's prompt and the native `@lineage` chat history as text;
-- the lineage metadata and SQL definitions returned by the read tools run on
-  the loaded model.
-
-The AI runtime does not connect to a database or run SQL. See
-[`SECURITY.md`](../SECURITY.md) for what is read, run and sent.
+Check the **Data Lineage Viz** Output channel for warnings about skipped labels or keys.

@@ -160,9 +160,33 @@ describe('applyTraceToFlow — out-of-filter synthesis', () => {
     expect(result.nodes.map(entry => entry.id).sort()).toEqual(['A', 'B', 'HIDDEN']);
   });
 
-  it('injects the edges that reconnect the injected object', () => {
+  it('injects the edges that reconnect the injected object with arrow markers', () => {
     const result = applyTraceToFlow([node('A'), node('B')], [], pathTrace(), DEFAULT_CONFIG, hiddenModel);
     expect(result.edges.map(entry => entry.id).sort()).toEqual(['A→HIDDEN', 'HIDDEN→B']);
+    for (const injected of result.edges) {
+      expect(injected.markerEnd).toEqual({
+        type: 'arrowclosed',
+        width: 20,
+        height: 20,
+        color: 'var(--ln-edge-color)',
+      });
+    }
+  });
+
+  it('suppresses the invisible-trace notice when synthesis restores hidden traced nodes', () => {
+    const result = applyTraceToFlow(
+      [node('A')],
+      [],
+      traceState({
+        mode: 'path-applied',
+        tracedNodeIds: new Set(['HIDDEN', 'B']),
+        tracedEdgeIds: new Set(['HIDDEN→B']),
+      }),
+      DEFAULT_CONFIG,
+      hiddenModel,
+    );
+    expect(result.nodes.map(entry => entry.id).sort()).toEqual(['B', 'HIDDEN']);
+    expect(result.notice).toBeUndefined();
   });
 
   it('gives an injected object its degrees from the synthesized edges, not zero', () => {

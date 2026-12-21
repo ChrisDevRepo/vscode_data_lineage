@@ -3,6 +3,18 @@ import { load } from 'js-yaml';
 /** Top-level scalar that is the contract version itself, never part of the structure. */
 const VERSION_KEY = 'schemaVersion';
 
+/** Produces the no-file fallback from the definitions text that the overlay loader reads. */
+export function outputDefinitionsJson(text) {
+  const { definitions } = load(text);
+  const wording = Object.fromEntries(Object.entries(definitions).map(([key, { text: value }]) => {
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new Error(`The built-in definition ${key} needs non-blank text.`);
+    }
+    return [key, value.trim()];
+  }));
+  return `${JSON.stringify(wording, null, 2)}\n`;
+}
+
 /** Value type as the structure sees it — collections by kind, scalars by primitive. */
 function valueType(value) {
   if (value === null || value === undefined) return 'null';
@@ -37,26 +49,24 @@ export function templateStructure(text) {
   return structure;
 }
 
-/** Canonical JSON of {@link templateStructure}, byte-comparable across revisions. */
-export const structureFingerprint = (text) => JSON.stringify(templateStructure(text));
-
 /**
- * Human-readable list of structural differences, one line per changed template or field.
+ * Structural differences that break a custom overlay and so need a `schemaVersion` bump, one line
+ * per removed or retyped field. A template added or removed, or a field added, is not listed: the
+ * runtime falls back to the built-in for an added template, warns on an unknown one, and reads a
+ * field the overlay lacks from the built-in.
  *
  * @param {Record<string, Record<string, string>>} before
  * @param {Record<string, Record<string, string>>} after
- * @returns {string[]} Empty when the structures are identical.
+ * @returns {string[]} Empty when no field was removed or retyped.
  */
 export function structureDiff(before, after) {
   const lines = [];
-  for (const key of new Set([...Object.keys(before), ...Object.keys(after)].sort())) {
-    if (!(key in before)) { lines.push(`+ ${key} (new template)`); continue; }
-    if (!(key in after)) { lines.push(`- ${key} (template removed)`); continue; }
+  for (const key of Object.keys(before).sort()) {
+    if (!(key in after)) continue;
     const b = before[key];
     const a = after[key];
-    for (const field of new Set([...Object.keys(b), ...Object.keys(a)].sort())) {
-      if (!(field in b)) lines.push(`+ ${key}.${field}: ${a[field]}`);
-      else if (!(field in a)) lines.push(`- ${key}.${field}: ${b[field]}`);
+    for (const field of Object.keys(b).sort()) {
+      if (!(field in a)) lines.push(`- ${key}.${field}: ${b[field]}`);
       else if (b[field] !== a[field]) lines.push(`~ ${key}.${field}: ${b[field]} → ${a[field]}`);
     }
   }

@@ -1,31 +1,80 @@
 import { resolveScalarReturnTarget, resolveFunctionCallerTarget } from './scalarReturnBinding';
 import { ColumnAspect, ColumnFlowEntry, ColumnEdge, HopFinding, InvalidRoute } from './smTypes';
-import type { DatabaseModel, LineageNode } from '../../engine/types';
+import { routeFault } from './smRouteValidation';
+import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
 import { isIndirectOnly } from '../../engine/shared/bridgeContract';
-import { resolveModelNodeId } from '../support/inputNormalization';
+import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { edgeApiType } from '../support/aiPresenter';
-import { getNodeColumns, SCRIPT_TYPES } from '../support/graphUtils';
+import { getNodeColumns } from '../support/graphUtils';
 import { ColumnStore } from '../../engine/columnStore';
 import { computeUnaccounted } from './smCompleteness';
 import { normalizeColName, schemaKey } from '../../utils/sql';
-import { sanitizeForLog } from '../../utils/log';
+import type { Logger } from '../../utils/log';
 import { DirectedGraph } from 'graphology';
 import { bfsFromNode } from 'graphology-traversal';
 
-/**
- * Debug/info/warn/error sink shape shared by every optional logger this module accepts — a local
- * alias, not `engine/graphGuards`' `LogFn`, since `columnTracer.ts` isn't on the `src/ai ->
- * src/engine` coupling allowlist.
- */
-type TracerLogFn = (level: 'info' | 'debug' | 'warn' | 'error', msg: string, err?: unknown) => void;
+/** A column endpoint: the node and the column it names. */
+type ColumnRef = { node: string; col: string };
+
+/** What {@link ColumnTracer.validateColumnFlow} checks one `column_flow` against. */
+export interface ColumnFlowContext {
+  readonly focusId: string;
+  readonly finding: Pick<HopFinding, 'column_flow'>;
+  readonly nodeMap: Map<string, LineageNode>;
+  readonly model: DatabaseModel;
+  readonly store: ColumnStore | null;
+  /**
+   * A neighbour with zero declared columns cannot be verified, so only a
+   * procedure/function/external fallback is accepted (logged at `debug`); ordinary table/view
+   * references require declared columns.
+   */
+  readonly log?: Logger;
+  /**
+   * Node ids already pruned this run (PRUNE-BEFORE-DEMAND); naming one as an `upstream_columns`
+   * supplier is rejected at declare time, rather than staging a demand `enqueueHop` can never
+   * dispatch.
+   */
+  readonly removedSet?: ReadonlySet<string>;
+  /** The side the task traces: upstream (producers) or downstream (consumers). */
+  readonly traceDirection: 'upstream' | 'downstream';
+  /**
+   * Transient qualified endpoints from the task context. Omitted, committed endpoints anchor
+   * validation, or the initial focus columns when none are committed. Attachment is decided by the
+   * {@link columnAttachment} of `roots` alone.
+   */
+  readonly incomingRefs?: readonly ColumnRef[];
+  readonly returnTargets?: readonly ColumnRef[];
+  readonly callerTargets?: readonly ColumnRef[];
+  /**
+   * Explicit downstream obligations at a mixed-side hop, kept separate from `incomingRefs` to
+   * preserve their recorded continuation legs.
+   */
+  readonly incomingDownstreamRefs?: readonly ColumnRef[];
+  /**
+   * The requested output columns; with the committed and staged edges they define
+   * {@link columnAttachment} in the hop's direction (both sides at a mixed-side hop).
+   */
+  readonly roots?: readonly ColumnRef[];
+  /**
+   * Canonical ids a contributor may name besides the focus: its object neighbors and the read
+   * suppliers of its declared scalar callers. A column the object does not declare or a literal is
+   * refused wherever the object sits; any other contributor is dropped with an
+   * `absent_contributor` notice. Omitted: adjacency is not checked.
+   */
+  readonly contributorIds?: ReadonlySet<string>;
+  /**
+   * The call's own index of each `finding.column_flow` entry when the list is filtered; paths and
+   * reasons name that index.
+   */
+  readonly callIndexes?: readonly number[];
+}
 
 /** Traces column-level lineage (Column Flow) between database objects. */
 export class ColumnTracer {
   private aspect: ColumnAspect;
 
   /**
-   * @param initialAspect - Existing aspect to continue from instead of a fresh one; the engine
-   *   always starts fresh.
+   * @param initialAspect - Existing aspect when resuming a committed hop.
    *
    * `target_columns` and `active_columns` are copied, never aliased: the snapshot invariant is
    * `JSON.stringify(init.targetColumns) === JSON.stringify(columnAspect.target_columns)`, so a
@@ -46,22 +95,22 @@ export class ColumnTracer {
   }
 
   /**
-   * The aspect as delivered, minus the edges whose endpoint the render dispositioned away. A
-   * projection for delivery only: {@link state} keeps every committed edge, so the state dump and
-   * completeness accounting see the full chain. An edge outside the {@link columnAttachment} of
-   * `roots` (its path ran through a withheld endpoint) is withheld too and named in one `log` line;
-   * no edge is added or rewritten.
+   * The aspect as delivered: {@link state} minus the edges whose endpoint the render withheld.
+   * State keeps every committed edge, so the state dump and completeness see the full chain. An
+   * edge outside the {@link columnAttachment} of `roots` is withheld too and named in one `log`
+   * line. A value edge that is not {@link ColumnAttachment.direct} is delivered with
+   * `indirect: true`.
    *
    * @param droppedEndpointIds - Endpoint node ids the render withheld; empty on almost every call.
    * @param rendered - Node ids of the delivered object result; an edge whose destination or
    *   authoring hop is outside it is withheld. A source may lie outside.
-   * @returns The aspect to deliver; the live state itself when nothing was withheld.
+   * @returns The aspect to deliver; the live state itself when nothing was withheld or marked.
    */
   deliveredState(
     droppedEndpointIds: ReadonlySet<string>,
     roots: readonly { node: string; col: string }[],
     direction: 'upstream' | 'downstream' | 'both',
-    log?: TracerLogFn,
+    log?: Logger,
     rendered?: ReadonlySet<string>,
   ): ColumnAspect {
     const present = this.aspect.edges.filter(
@@ -69,16 +118,18 @@ export class ColumnTracer {
     const kept = rendered ? present.filter(e => rendered.has(e.to_node) && rendered.has(e.hop_node)) : present;
     if (kept.length < present.length) {
       const absent = present.filter(e => !kept.includes(e)).map(e => `${e.from_node}.${e.from_col} -> ${e.to_node}.${e.to_col} (hop ${e.hop_node})`);
-      log?.('debug', `[Disposition] getResult withholds ${absent.length} column edge(s) whose destination or authoring hop is not in the delivered object result — ${absent.join(', ')}`);
+      log?.debug(`[Disposition] getResult withholds ${absent.length} column edge(s) whose destination or authoring hop is not in the delivered object result — ${absent.join(', ')}`);
     }
     const endpointKey = columnEndpointKeyFactory(new Map(), this.identifierCaseSensitive);
     const closure = columnAttachment(roots, kept, direction, endpointKey);
-    const delivered = kept.filter(e => closure.attaches(e));
-    if (delivered.length < kept.length) {
-      const detached = kept.filter(e => !delivered.includes(e)).map(e => `${e.from_node}.${e.from_col} -> ${e.to_node}.${e.to_col}`);
-      log?.('debug', `[Disposition] getResult withholds ${detached.length} column edge(s) outside the closure of the tracked roots — ${detached.join(', ')}`);
+    const attached = kept.filter(e => closure.attaches(e));
+    if (attached.length < kept.length) {
+      const detached = kept.filter(e => !attached.includes(e)).map(e => `${e.from_node}.${e.from_col} -> ${e.to_node}.${e.to_col}`);
+      log?.debug(`[Disposition] getResult withholds ${detached.length} column edge(s) outside the closure of the tracked roots — ${detached.join(', ')}`);
     }
-    return delivered.length === this.aspect.edges.length ? this.aspect : { ...this.aspect, edges: delivered };
+    const delivered = attached.map(e => isIndirectOnly(e.transforms) || closure.direct(e) ? e : { ...e, indirect: true as const });
+    return delivered.every((e, i) => e === this.aspect.edges[i]) && delivered.length === this.aspect.edges.length
+      ? this.aspect : { ...this.aspect, edges: delivered };
   }
 
   /** Columns requested at the start of the trace. */
@@ -96,9 +147,9 @@ export class ColumnTracer {
     return this.aspect.edges;
   }
 
-  /** Distinct nodes at either end of a committed edge. */
-  committedNodeIds(): ReadonlySet<string> {
-    return new Set(this.aspect.edges.flatMap(edge => [edge.from_node, edge.to_node]));
+  /** The {@link columnAttachment} of `roots` over every committed edge. */
+  private chain(roots: readonly { node: string; col: string }[], direction: 'upstream' | 'downstream' | 'both'): ColumnAttachment {
+    return columnAttachment(roots, this.aspect.edges, direction, columnEndpointKeyFactory(new Map(), this.identifierCaseSensitive));
   }
 
   /** Replaces the active column set after a hop commits new edges. */
@@ -107,11 +158,9 @@ export class ColumnTracer {
   }
 
   /**
-   * Active tracked columns the AI left unaccounted for in this hop's `column_flow`: every active
-   * column must be continued (an entry with upstream real columns) or produced here
-   * (`upstream_columns: []`). UPSTREAM accounts via `active_columns − {out_col}`; DOWNSTREAM
-   * against `out_col` UNION every `upstream_columns[].col`, since the active column lives on the
-   * PREVIOUS node. A non-empty result is returned on the hop ack as data; the hop is not rejected.
+   * Tracked columns the AI left unaccounted for in this hop's `column_flow`. UPSTREAM accounts via
+   * `active_columns − {out_col}`; DOWNSTREAM against `out_col` plus every `upstream_columns[].col`,
+   * since the active column lives on the previous node. A debug diagnostic only, never enforced.
    */
   unaccountedActiveColumns(columnFlow: ColumnFlowEntry[], traceDirection: 'upstream' | 'downstream'): string[] {
     const accounted = traceDirection === 'downstream'
@@ -122,57 +171,50 @@ export class ColumnTracer {
 
   /**
    * Resolves which columns are active for a candidate node, bounded to the traced spine: the
-   * columns flowing *from* it into the tracked chain (staged by the routing hop), plus a non-bodied
-   * carrier it writes, since a carrier is never analysed and its producers owe the column.
-   * Off-spine `entryColumns` are dropped, NORMALIZE-WITH-LOG via `log`. An empty spine (candidate
-   * not yet staged) falls back to `entryColumns` so the node still dispatches.
+   * columns flowing *from* it into the tracked chain (staged by the routing hop). Empty when the
+   * candidate is not yet staged.
    *
-   * @param log - Optional logger; the caller supplies the one it already holds.
    * @param traceDirection - `from_node`/`from_col` name the supplier side (next node, upstream);
    *   `to_node`/`to_col` the write target (next node, downstream).
+   * @param roots - With `direction`, the chain of {@link spineEndpointsFor}.
    */
   determineActiveColumnsForCandidate(
     candidateNodeId: string,
-    entryColumns: string[],
-    writtenCarrierIds: ReadonlySet<string> = new Set(),
-    log: TracerLogFn | undefined,
     traceDirection: 'upstream' | 'downstream',
+    roots: readonly { node: string; col: string }[],
+    direction: 'upstream' | 'downstream' | 'both',
   ): string[] {
     const spineByNorm = new Map<string, string>();
-    for (const ref of this.spineEndpointsFor(candidateNodeId, writtenCarrierIds, traceDirection)) {
+    for (const ref of this.spineEndpointsFor(candidateNodeId, traceDirection, roots, direction)) {
       const key = this.columnKey(ref.col);
       if (!spineByNorm.has(key)) spineByNorm.set(key, ref.col);
     }
-    if (spineByNorm.size === 0) return entryColumns;
-    const spine = [...spineByNorm.values()];
-    if (log && entryColumns.length > 0) {
-      const spineNorms = new Set(spineByNorm.keys());
-      const dropped = entryColumns.filter((c) => !spineNorms.has(this.columnKey(c)));
-      if (dropped.length > 0) {
-        log('debug', `[Normalize] entry columns bound to spine id=${candidateNodeId} from=[${entryColumns.join(', ')}] to=[${spine.join(', ')}] — off-spine entry column(s) dropped: [${dropped.join(', ')}]`);
-      }
-    }
-    return spine;
+    return [...spineByNorm.values()];
   }
 
   /**
    * The committed endpoints a candidate owns on the traced spine, as qualified identities.
-   * Upstream, the source side of a committed edge on the candidate or on a non-bodied carrier it
-   * writes; downstream, the destination side. Each is an exact recorded (node, column) pair,
-   * deduplicated by identity, never a column name matched on another object.
+   * Upstream, the source side of a direct committed edge on the candidate; downstream, the
+   * destination side. Each is an exact recorded (node, column)
+   * pair, deduplicated by identity, never a column name matched on another object.
    *
+   * @param roots - With `direction`, the chain that decides a direct edge
+   *   ({@link ColumnAttachment.direct}).
    * @returns Qualified spine endpoints in commit order.
    */
   spineEndpointsFor(
     candidateNodeId: string,
-    writtenCarrierIds: ReadonlySet<string>,
     traceDirection: 'upstream' | 'downstream',
+    roots: readonly { node: string; col: string }[],
+    direction: 'upstream' | 'downstream' | 'both',
   ): Array<{ node: string; col: string }> {
+    const chain = this.chain(roots, direction);
     const endpoints = new Map<string, { node: string; col: string }>();
     for (const e of this.aspect.edges) {
+      if (!chain.direct(e)) continue;
       const node = traceDirection === 'downstream' ? e.to_node : e.from_node;
       const col = traceDirection === 'downstream' ? e.to_col : e.from_col;
-      if (!col || (node !== candidateNodeId && !writtenCarrierIds.has(node))) continue;
+      if (!col || node !== candidateNodeId) continue;
       const key = `${node}|${this.columnKey(col)}`;
       if (!endpoints.has(key)) endpoints.set(key, { node, col });
     }
@@ -180,25 +222,31 @@ export class ColumnTracer {
   }
 
   /**
-   * Generates chain-continuation questions for the real upstream column edges staged at the given
-   * hop, grouped by the upstream node that must next answer each; injected as `<lineage_questions>`
-   * in that node's own `<current_task>`.
+   * Chain-continuation questions for the direct column edges staged at the given hop
+   * ({@link ColumnAttachment.direct} of `roots`: a second contributor gets none), grouped by the
+   * upstream node that must answer each and injected as `<lineage_questions>`.
    *
    * Terminal production (`upstream_columns: []`) stages no edge and no question. Questions are
-   * labelled by `edge.from_col` so the wording matches that hop's `<column_trace>` active-column
-   * label. Writer edges (`from_node === hop_node`) never spawn one: they attribute the focus's own
-   * write rather than continue the chain.
+   * labelled by `edge.from_col` to match the hop's `<column_trace>` label. Writer edges
+   * (`from_node === hop_node`) never spawn one: they attribute the focus's own write rather than
+   * continue the chain.
    */
-  getColumnLineageQuestionsByNode(focusId: string, hopCount: number): Map<string, string[]> {
+  getColumnLineageQuestionsByNode(
+    focusId: string,
+    hopCount: number,
+    roots: readonly { node: string; col: string }[],
+    direction: 'upstream' | 'downstream' | 'both',
+  ): Map<string, string[]> {
+    const chain = this.chain(roots, direction);
     const hopEdges = this.aspect.edges.filter(
-      e => e.hop_node === focusId && e.hop === hopCount && e.from_node !== e.hop_node,
+      e => e.hop_node === focusId && e.hop === hopCount && e.from_node !== e.hop_node && chain.direct(e),
     );
     const byNode = new Map<string, string[]>();
     if (hopEdges.length === 0) return byNode;
 
     const fedByKey = new Map<string, { edge: ColumnEdge; toCols: string[] }>();
     for (const edge of hopEdges) {
-      const key = `${edge.from_node}.${edge.from_col}`;
+      const key = `${edge.from_node}|${this.columnKey(edge.from_col)}`;
       const group = fedByKey.get(key);
       if (!group) fedByKey.set(key, { edge, toCols: [edge.to_col] });
       else if (!group.toCols.some(c => this.columnKey(c) === this.columnKey(edge.to_col))) group.toCols.push(edge.to_col);
@@ -215,179 +263,176 @@ export class ColumnTracer {
   }
 
   /**
-   * Validates the submitted column flow, verifying existence of output and upstream columns. Also
-   * rejects a self-loop entry (an `upstream_columns` contributor equal to the entry's own resolved
-   * `writes_to` target, or the focus when omitted) via {@link InvalidRoute} kind
-   * `self_loop_column`, so no edge is staged for it.
+   * Validates output and upstream columns. A source identical to its resolved destination
+   * is discarded with a notice before determining whether the output is produced locally.
    *
-   * @param log - Optional logger; a neighbour with zero declared columns cannot be verified, so
-   *   only a procedure/external fallback is accepted (logged at `debug`); ordinary table/view
-   *   references require declared columns.
-   * @param removedSet - Node ids already pruned this run (PRUNE-BEFORE-DEMAND); naming one as an
-   *   `upstream_columns` supplier is rejected at declare time, rather than staging a demand
-   *   `enqueueHop` can never dispatch.
-   * @param traceDirection - Resolves which neighbour side a continuation may name at a body-less
-   *   focus (producers upstream, consumers downstream).
-   * @param incomingRefs - Transient qualified endpoints from the task context. Omitted: committed
-   *   endpoints anchor validation, or the initial focus columns when none are committed. They
-   *   select entry sides; attachment is decided by the {@link columnAttachment} of `roots` alone.
-   * @param incomingDownstreamRefs - Explicit downstream obligations at a mixed-side hop, kept
-   *   separate from `incomingRefs` to preserve their recorded continuation legs.
-   * @param roots - The requested output columns; with the committed and staged edges they define
-   *   {@link columnAttachment} in the hop's direction (both sides at a mixed-side hop).
-   * @param contributorIds - Canonical ids a contributor may name besides the focus: its object
-   *   neighbors and the read suppliers of its declared scalar callers. A column the object does not
-   *   declare, a literal, or a carrier continuation at a non-writer is refused wherever the object
-   *   sits; any other contributor is dropped with an `absent_contributor` notice. Omitted:
-   *   adjacency is not checked.
    * @returns Validation result: any error, invalid routes, staged edges and the accepted entry
    *   sides when separate downstream obligations were supplied.
    */
-  validateColumnFlow(
-    focusId: string,
-    finding: Pick<HopFinding, 'column_flow'>,
-    nodeMap: Map<string, LineageNode>,
-    model: DatabaseModel,
-    store: ColumnStore | null,
-    log: TracerLogFn | undefined,
-    removedSet: ReadonlySet<string> | undefined,
-    traceDirection: 'upstream' | 'downstream',
-    incomingRefs?: readonly { node: string; col: string }[],
-    returnTargets: readonly { node: string; col: string }[] = [],
-    callerTargets: readonly { node: string; col: string }[] = [],
-    incomingDownstreamRefs: readonly { node: string; col: string }[] = [],
-    roots: readonly { node: string; col: string }[] = [],
-    contributorIds?: ReadonlySet<string>,
-  ): { error?: { error: string; hint: string }; invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
+  validateColumnFlow(context: ColumnFlowContext): { columnFlow: ColumnFlowEntry[]; invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
+    const {
+      focusId, finding, nodeMap, model, store, log, removedSet, traceDirection, incomingRefs, contributorIds, callIndexes,
+      returnTargets = [], callerTargets = [], incomingDownstreamRefs = [], roots = [],
+    } = context;
     const identifierKey = (id: string): string => schemaKey(id, model.identifierCaseSensitive);
     const invalidRoutes: InvalidRoute[] = [];
     const stagedEdges: ColumnEdge[] = [];
+    const columnsOf = (node: LineageNode) => (node.type !== 'procedure' ? { columns: (getNodeColumns(node.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {});
 
-    const columnFlow = finding.column_flow ?? [];
+    const columnFlow = [...(finding.column_flow ?? [])];
+    const callIndex = (entryIndex: number): number => callIndexes?.[entryIndex] ?? entryIndex;
     if (returnTargets.length) {
       for (const target of returnTargets) {
         const entries = columnFlow.filter(entry => entry.returns_to && resolveModelNodeId(entry.returns_to.node, nodeMap, model.identifierCaseSensitive) === target.node && this.columnKey(entry.returns_to.col) === this.columnKey(target.col));
-        if (entries.length !== 1) invalidRoutes.push({ kind: 'bad_return_target', id: focusId, path: 'column_flow', reason: `Scalar caller destination ${target.node}.${target.col} requires exactly one authored returns_to entry.` });
+        if (entries.length !== 1) invalidRoutes.push(routeFault({ kind: 'bad_return_target', id: focusId, path: 'column_flow', variant: 'target', facts: { target: `${target.node}.${target.col}` } }));
       }
     }
     if (columnFlow.length === 0) {
-      return { invalidRoutes, stagedEdges };
+      return { columnFlow, invalidRoutes, stagedEdges };
     }
 
     const focusNode = nodeMap.get(focusId);
-    if (!focusNode) return { invalidRoutes, stagedEdges };
-
-    const focusIsCarrier = !SCRIPT_TYPES.has(focusNode.type);
-    const continuationSide = traceDirection === 'downstream' ? 'out' : 'in';
-    const continuationNeighbors = focusIsCarrier
-      ? new Set((model.neighborIndex[identifierKey(focusId)]?.[continuationSide] ?? []).map((id) => identifierKey(id)))
-      : null;
+    if (!focusNode) return { columnFlow, invalidRoutes, stagedEdges };
 
     const validFocusCols = new Set<string>((getNodeColumns(focusNode.id, nodeMap, store ?? undefined) || []).map((c) => this.columnKey(c.name)));
     const activeNorm = this.aspect.active_columns.map(this.columnKey);
     const entryEdges = new Map<number, ColumnEdge[]>();
+    const deleteOnlyEntries = new Set<number>();
+    // The writer edge of an all-indirect entry: kept only when it attaches to the tracked closure.
+    const indirectWriterEdges = new Set<ColumnEdge>();
     const endpointKey = columnEndpointKeyFactory(nodeMap, model.identifierCaseSensitive);
-    const committedRefs = this.aspect.edges.flatMap(edge => [
+    const committedRefs = this.aspect.edges.filter(edge => !isIndirectOnly(edge.transforms)).flatMap(edge => [
       { node: edge.from_node, col: edge.from_col },
       { node: edge.to_node, col: edge.to_col },
     ]);
-    const anchors = new Map((incomingRefs ?? committedRefs)
-      .map(ref => [endpointKey(ref.node, ref.col), `${resolveModelNodeId(ref.node, nodeMap, model.identifierCaseSensitive) ?? ref.node}.${ref.col}`]));
-    if (incomingRefs === undefined && this.aspect.edges.length === 0) {
-      for (const col of this.aspect.active_columns) anchors.set(endpointKey(focusId, col), `${focusId}.${col}`);
-    }
+    const anchorRefs = incomingRefs === undefined && committedRefs.length === 0
+      ? this.aspect.active_columns.map(col => ({ node: focusId, col }))
+      : incomingRefs ?? committedRefs;
+    const anchors = new Set(anchorRefs.map(ref => endpointKey(ref.node, ref.col)));
+    const qualifiedRefs = [...(incomingRefs ?? []), ...incomingDownstreamRefs];
 
     for (let entryIndex = 0; entryIndex < columnFlow.length; entryIndex++) {
-      const entry = columnFlow[entryIndex];
+      let entry = columnFlow[entryIndex];
       const outNorm = this.columnKey(entry.out_col);
-      if (focusNode.type === 'function' && validFocusCols.size === 0 && !entry.returns_to) {
-        invalidRoutes.push({ kind: 'bad_return_target', id: focusId, path: `column_flow.${entryIndex}.out_col`, reason: 'This function declares no real output columns. Only a supplied scalar caller destination can receive its authored contribution.' });
-        continue;
-      }
-      if (returnTargets.length || entry.returns_to) {
+      if (returnTargets.length) {
         const target = entry.returns_to;
-        const declared = target && callerTargets.some(expected => expected.node === target.node && this.columnKey(expected.col) === this.columnKey(target.col));
+        const targetNodeId = target ? resolveModelNodeId(target.node, nodeMap, model.identifierCaseSensitive) : null;
+        const declared = !!target && !!targetNodeId && callerTargets.some(expected => expected.node === targetNodeId && this.columnKey(expected.col) === this.columnKey(target.col));
         const bound = target ? resolveScalarReturnTarget(focusId, target, nodeMap, store, model.identifierCaseSensitive)
           ?? (declared && validFocusCols.size === 0 ? resolveFunctionCallerTarget(focusId, target, nodeMap, model, store) : null) : null;
-        if (!bound || entry.writes_to !== undefined || this.columnKey(entry.out_col) !== this.columnKey(bound.col)
+        if (!bound || entry.writes_to || this.columnKey(entry.out_col) !== this.columnKey(bound.col)
           || !returnTargets.some(expected => expected.node === bound.node && this.columnKey(expected.col) === this.columnKey(bound.col))) {
-          invalidRoutes.push({ kind: 'bad_return_target', id: focusId, path: `column_flow.${entryIndex}.returns_to`, reason: 'returns_to must identify one supplied qualified scalar caller output, match out_col, and exclude writes_to.' });
+          invalidRoutes.push(routeFault({ kind: 'bad_return_target', id: focusId, path: `column_flow.${callIndex(entryIndex)}.returns_to`, variant: 'returns_to' }));
           continue;
         }
       }
 
       if (traceDirection === 'upstream' && incomingDownstreamRefs.length === 0 && !activeNorm.includes(outNorm)) {
         const existsOnNode = validFocusCols.size > 0 && validFocusCols.has(outNorm);
-        invalidRoutes.push(existsOnNode
-          ? { kind: 'untracked_out_col', id: focusId, path: `column_flow.${entryIndex}.out_col`, reason: `out_col "${entry.out_col}" exists on ${focusId} but is not an actively tracked column`, available_columns: [...this.aspect.active_columns] }
-          : { kind: 'bad_out_col', id: focusId, path: `column_flow.${entryIndex}.out_col`, reason: `out_col "${entry.out_col}" is not an active tracked column`, available_columns: [...this.aspect.active_columns], ...(validFocusCols.size > 0 && focusNode.type !== 'procedure' ? { actual_columns: (getNodeColumns(focusNode.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+        invalidRoutes.push(routeFault(existsOnNode
+          ? { kind: 'untracked_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'declared', facts: { focus: focusId }, accepts: [...this.aspect.active_columns] }
+          : { kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'inactive', accepts: [...this.aspect.active_columns], ...(validFocusCols.size > 0 ? columnsOf(focusNode) : {}) }));
         continue;
       }
 
       if (!entry.returns_to && validFocusCols.size === 0 && !allowsMissingColumnMetadata(focusNode)) {
-        invalidRoutes.push({ kind: 'bad_out_col', id: focusId, path: `column_flow.${entryIndex}.out_col`, reason: `Column metadata is unavailable for ${focusNode.type} "${focusId}"; output "${entry.out_col}" cannot be verified.` });
+        invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'focus_metadata', facts: { type: focusNode.type, focus: focusId } }));
         continue;
       }
       if (!entry.returns_to && validFocusCols.size > 0 && !validFocusCols.has(outNorm)) {
-          invalidRoutes.push({ kind: 'bad_out_col', id: focusId, path: `column_flow.${entryIndex}.out_col`, reason: `out_col "${entry.out_col}" does not exist on ${focusId}`, available_columns: Array.from(validFocusCols).sort(), ...(focusNode.type !== 'procedure' ? { actual_columns: (getNodeColumns(focusNode.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+        invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'focus', facts: { focus: focusId }, ...columnsOf(focusNode) }));
         continue;
       }
 
-      const stagedBeforeEntry = stagedEdges.length;
       const resolvedTarget = resolveColumnFlowTarget(entry, focusId, nodeMap, model.identifierCaseSensitive);
+      const submittedSources = entry.upstream_columns;
+      const selfSources = new Set<number>();
+      if (resolvedTarget) {
+        for (const [index, ref] of submittedSources.entries()) {
+          if (this.columnKey(ref.col) !== this.columnKey(resolvedTarget.attributionCol)) continue;
+          if (resolveModelNodeId(ref.node, nodeMap, model.identifierCaseSensitive) !== resolvedTarget.attributionTo) continue;
+          selfSources.add(index);
+          invalidRoutes.push(routeFault({ kind: 'self_loop_column', id: resolvedTarget.attributionTo,
+            path: `column_flow.${callIndex(entryIndex)}.upstream_columns.${index}` }));
+        }
+      }
+      if (selfSources.size > 0) {
+        entry = { ...entry, upstream_columns: submittedSources.filter((_, index) => !selfSources.has(index)) };
+        columnFlow[entryIndex] = entry;
+      }
+
+      // Only a qualified incoming task can bind a procedure output without an explicit destination.
+      const unboundProcedureOutput = focusNode.type === 'procedure' && !entry.writes_to && !entry.returns_to
+        && entry.upstream_columns.length > 0
+        && !qualifiedRefs.some(ref => endpointKey(ref.node, ref.col) === endpointKey(focusId, entry.out_col));
+      if (unboundProcedureOutput) {
+        invalidRoutes.push(routeFault({ kind: 'untracked_out_col', id: focusId,
+          path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'unbound_procedure_output' }));
+      }
+
+      const stagedBeforeEntry = stagedEdges.length;
       const toNodeId = resolvedTarget?.attributionTo ?? null;
       const toNodeObj = toNodeId ? nodeMap.get(toNodeId) : null;
       if (entry.writes_to && !toNodeObj) {
-        invalidRoutes.push({ kind: 'absent_contributor', id: entry.writes_to.node, path: `column_flow.${entryIndex}.writes_to.node`, reason: `writes_to target "${entry.writes_to.node}" is absent from the loaded model.` });
+        invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: entry.writes_to.node, path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: 'writes_to' }));
         continue;
       }
+      const selfProcedureTarget = !!entry.writes_to && focusNode.type === 'procedure' && toNodeObj?.id === focusId;
+      if (selfProcedureTarget) {
+        invalidRoutes.push(routeFault({ kind: 'bad_writes_to_target', id: focusId,
+          path: `column_flow.${callIndex(entryIndex)}.writes_to.node`, variant: 'self' }));
+      }
+      const invalidProcedureOutput = unboundProcedureOutput || selfProcedureTarget;
+      const verbs = new Set<string>();
       if (entry.writes_to && toNodeObj && toNodeId && identifierKey(toNodeId) !== identifierKey(focusId)) {
         const focusLower = identifierKey(focusId);
         const toLower = identifierKey(toNodeId);
-        const verbs = new Set<string>();
         for (const e of model.edges) {
           if (identifierKey(e.source) === focusLower && identifierKey(e.target) === toLower) {
             verbs.add(edgeApiType(e, focusNode.type));
           }
         }
-        if (verbs.size === 0) {
-          invalidRoutes.push({ kind: 'bad_writes_to_target', id: toNodeObj.id, path: `column_flow.${entryIndex}.writes_to.node`, reason: `writes_to names "${toNodeObj.id}" but ${focusId} has no recorded dependency into it — a write destination is a node this hop writes.` });
-          continue;
-        }
-        if ([...verbs].every((v) => v === 'read')) {
-          invalidRoutes.push({ kind: 'bad_writes_to_target', id: toNodeObj.id, path: `column_flow.${entryIndex}.writes_to.node`, reason: `writes_to names "${toNodeObj.id}" but that node only reads ${focusId} — a downstream reader is never the write destination.` });
+        if (!verbs.has('write') && !verbs.has('delete')) {
+          const target = { id: toNodeObj.id,
+            path: `column_flow.${callIndex(entryIndex)}.writes_to.node` };
+          invalidRoutes.push(verbs.has('exec')
+            ? routeFault({ ...target, kind: 'exec_write_target', variant: 'write_target' })
+            : routeFault({ ...target, kind: 'bad_writes_to_target',
+              variant: verbs.size === 0 ? 'no_dependency' : 'reader', facts: { focus: focusId } }));
           continue;
         }
       }
       if (entry.writes_to === null && focusNode.type === 'procedure'
         && model.edges.some(e => identifierKey(e.source) === identifierKey(focusId) && edgeApiType(e, focusNode.type) === 'write')) {
-        log?.('debug', `[CT] writes_to null on writer focus="${focusId}" out_col="${entry.out_col}" — no writer edge staged`);
+        log?.debug(`[CT] writes_to null on writer focus="${focusId}" out_col="${entry.out_col}" — no writer edge staged`);
       }
       const toCol = resolvedTarget?.attributionCol ?? entry.out_col;
-      if (toNodeObj && !entry.returns_to) {
+      if (toNodeObj && !entry.returns_to && !selfProcedureTarget) {
         const toCols = new Set<string>((getNodeColumns(toNodeObj.id, nodeMap, store ?? undefined) || []).map((c) => this.columnKey(c.name)));
         if (toCols.size === 0 && !allowsMissingColumnMetadata(toNodeObj)) {
-          invalidRoutes.push({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${entryIndex}.writes_to.col`, reason: `Column metadata is unavailable for ${toNodeObj.type} "${toNodeObj.id}"; destination "${toCol}" cannot be verified.` });
+          invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to_metadata', facts: { type: toNodeObj.type } }));
           continue;
         }
         if (toCols.size > 0 && !toCols.has(this.columnKey(toCol))) {
-          invalidRoutes.push({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${entryIndex}.writes_to.col`, reason: `to_col "${toCol}" does not exist on ${toNodeObj.id}`, available_columns: Array.from(toCols).sort(), ...(toNodeObj.type !== 'procedure' ? { actual_columns: (getNodeColumns(toNodeObj.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+          invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to', ...columnsOf(toNodeObj) }));
           continue;
         }
       }
       const toNodeForEdge = toNodeId ?? focusId;
 
-      const rowRoleOnly: string[] = [];
-      for (let refIndex = 0; refIndex < entry.upstream_columns.length; refIndex++) {
-        const cont = entry.upstream_columns[refIndex];
+      let directStaged = false;
+      let indirectSeen = false;
+      for (const [refIndex, cont] of submittedSources.entries()) {
+        if (selfSources.has(refIndex)) continue;
+        const at = `column_flow.${callIndex(entryIndex)}.upstream_columns.${refIndex}`;
         if (cont.col.trim().length === 0) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.col`, reason: 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.' });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'blank' }));
           continue;
         }
         const neighborId = resolveModelNodeId(cont.node, nodeMap, model.identifierCaseSensitive);
         const neighbor = neighborId ? nodeMap.get(neighborId) : null;
         if (!neighbor) {
-          invalidRoutes.push({ kind: 'absent_contributor', id: cont.node, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.node`, reason: `Upstream node "${cont.node}" is absent from the loaded model.` });
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: cont.node, path: `${at}.node`, variant: 'upstream' }));
           continue;
         }
 
@@ -396,88 +441,47 @@ export class ColumnTracer {
             ? edge.target === toNodeForEdge
             : callerTargets.some(target => edge.target === target.node)))
           && edgeApiType(edge, neighbor.type) === 'read')) {
-          invalidRoutes.push({ kind: 'absent_contributor', id: neighbor.id, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.node`, reason: 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.' });
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: neighbor.id, path: `${at}.node`, variant: 'caller' }));
           continue;
         }
 
         if (removedSet?.has(neighbor.id)) {
-          invalidRoutes.push({ kind: 'pruned_contributor', id: cont.node, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.node`, reason: `Upstream node "${cont.node}" was already pruned earlier this run and cannot supply column "${cont.col}" — a removed node stays removed.` });
+          invalidRoutes.push(routeFault({ kind: 'pruned_contributor', id: cont.node, path: `${at}.node` }));
           continue;
         }
 
-        const fromNode = resolveModelNodeId(cont.node, nodeMap, model.identifierCaseSensitive) ?? identifierKey(cont.node);
-        if (fromNode === toNodeForEdge && this.columnKey(cont.col) === this.columnKey(toCol)) {
-          invalidRoutes.push({
-            kind: 'self_loop_column',
-            id: fromNode,
-            path: `column_flow.${entryIndex}.upstream_columns.${refIndex}`,
-            reason: `upstream_columns entry "${fromNode}.${cont.col}" is identical to its own writes_to target "${toNodeForEdge}.${toCol}" - a column cannot be its own upstream source.`,
-          });
-          continue;
-        }
-
+        const fromNode = neighbor.id;
         if (/^(N?'[^']*')$/.test(cont.col.trim()) || /^[+-]?(\d+\.?\d*|\.\d+)$/.test(cont.col.trim())) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.col`, reason: `upstream column "${cont.col}" is a literal, not a column reference — explain literals in sections, remove that upstream column, or use upstream_columns: [] when the active column terminates here` });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'literal' }));
           continue;
         }
 
         const validNeighborCols = new Set<string>((getNodeColumns(neighbor.id, nodeMap, store ?? undefined) || []).map(c => this.columnKey(c.name)));
         if (validNeighborCols.size > 0 && !validNeighborCols.has(this.columnKey(cont.col))) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.col`, reason: `upstream column "${cont.col}" does not exist on "${cont.node}"`, available_columns: Array.from(validNeighborCols).sort(), ...(neighbor.type !== 'procedure' ? { actual_columns: (getNodeColumns(neighbor.id, nodeMap, store ?? undefined) ?? []).map(column => column.name) } : {}) });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'source', ...columnsOf(neighbor) }));
           continue;
         }
         if (validNeighborCols.size === 0 && !allowsMissingColumnMetadata(neighbor)) {
-          invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.col`, reason: neighbor.type === 'function'
-            ? 'This function declares no real columns; formal parameters and return_value are not upstream model columns. Its supplied scalar-return task records contributors at the real caller output.'
-            : `Column metadata is unavailable for ${neighbor.type} "${neighbor.id}"; upstream column "${cont.col}" cannot be verified.` });
+          invalidRoutes.push(routeFault({ kind: 'bad_contributor_col', id: cont.node, path: `${at}.col`, variant: 'metadata', facts: { type: neighbor.type } }));
           continue;
-        }
-        if (validNeighborCols.size === 0 && neighbor.type === 'procedure' && !continuationNeighbors) {
-          const spInbound = model.neighborIndex[identifierKey(neighbor.id)]?.in ?? [];
-          const inboundCols = new Set<string>();
-          for (const inId of spInbound) {
-            (getNodeColumns(inId, nodeMap, store ?? undefined) || []).forEach(c => inboundCols.add(this.columnKey(c.name)));
-          }
-          if (inboundCols.size > 0 && !inboundCols.has(this.columnKey(cont.col))) {
-            invalidRoutes.push({ kind: 'bad_contributor_col', id: cont.node, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.col`, reason: `upstream column "${cont.col}" is not in any inbound source of procedure "${cont.node}"`, available_columns: Array.from(inboundCols).sort() });
-            continue;
-          }
         }
         if (validNeighborCols.size === 0) {
-          log?.('debug', `[CT] unverifiable contributor column "${cont.col}" on "${cont.node}" — ${neighbor.type} metadata fallback`);
+          log?.debug(`[CT] unverifiable contributor column "${cont.col}" on "${cont.node}" — ${neighbor.type} metadata fallback`);
         }
 
-        if (continuationNeighbors) {
-          if (continuationNeighbors.size === 0) {
-            log?.('debug', `[CT] unverifiable continuation "${cont.col}" on carrier "${focusId}" from "${cont.node}" — no recorded ${continuationSide === 'in' ? 'writers' : 'readers'}, accepting unverified`);
-          } else {
-            if (!continuationNeighbors.has(identifierKey(neighbor.id))) {
-              invalidRoutes.push({
-                kind: 'non_writer_continuation',
-                id: cont.node,
-                path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.node`,
-                reason: `focus "${focusId}" has no body of its own, so upstream_columns declare continuation at the nodes that ${continuationSide === 'in' ? 'write it' : 'read from it'} — "${cont.node}" is not one of them`,
-                available_routes: Array.from(continuationNeighbors).sort(),
-              });
-              continue;
-            }
-            log?.('debug', `[CT] continuation edge "${cont.col}" on carrier "${focusId}" from "${cont.node}" — attributed on that node's own hop`);
-          }
-        }
-
-        // Adjacency is judged last so a nonexistent column, a literal or a non-writer continuation
-        // keeps its own refusal wherever the object sits.
+        // Adjacency is judged last so a nonexistent column or a literal keeps its own refusal
+        // wherever the object sits.
         if (contributorIds && neighbor.id !== focusId && !contributorIds.has(neighbor.id)) {
-          invalidRoutes.push({ kind: 'absent_contributor', id: neighbor.id, path: `column_flow.${entryIndex}.upstream_columns.${refIndex}.node`, reason: `Upstream node "${cont.node}" has no dependency edge to ${focusId}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.` });
+          invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: neighbor.id, path: `${at}.node`, variant: 'neighbor', facts: { focus: focusId } }));
           continue;
         }
+        if (invalidProcedureOutput) continue;
 
-        // Direct lineage only: a column that just joins, filters, groups or orders rows is object
-        // lineage; its node is a row-role visit and the hop's sections explain the rule.
-        if (!continuationNeighbors && isIndirectOnly(cont.transforms)) {
-          rowRoleOnly.push(`${fromNode}.${cont.col} (${(cont.transforms ?? []).join('+')}${cont.note ? `: ${sanitizeForLog(cont.note)}` : ''})`);
-          continue;
-        }
+        // A column that only joins, filters, groups or orders rows is a stored indirect fact of
+        // this output; it never carries or continues the trace.
+        const edgeIndirect = isIndirectOnly(cont.transforms);
+        indirectSeen ||= edgeIndirect;
+        if (!edgeIndirect) directStaged = true;
 
         stagedEdges.push({
           hop: 0, // Assigned by caller
@@ -486,28 +490,33 @@ export class ColumnTracer {
           to_col: toCol,
           from_node: fromNode,
           from_col: cont.col,
-          ...(cont.transforms ? { transforms: [...cont.transforms] } : {}),
+          ...(cont.transforms?.length ? { transforms: [...cont.transforms] } : {}),
           ...(cont.note ? { note: cont.note } : {}),
         });
       }
 
-      if (rowRoleOnly.length > 0) {
-        log?.('debug', `[Normalize] column_flow.${entryIndex} into "${entry.out_col}" — row role only, not a column source: [${rowRoleOnly.join(', ')}]`);
-      }
+      if (invalidProcedureOutput) continue;
+
+      // A delete-only write supplies no value: its target gets no writer edge.
+      const deleteOnlyTarget = verbs.has('delete') && !verbs.has('write');
       const writerEdge = resolvedTarget?.writerEdge ?? null;
       const writerTargetObj = writerEdge ? nodeMap.get(writerEdge.toNode) : null;
-      if (writerEdge && writerTargetObj && !SCRIPT_TYPES.has(writerTargetObj.type)
-        && (entry.upstream_columns.length === 0 || stagedEdges.length > stagedBeforeEntry || rowRoleOnly.length > 0)) {
-        stagedEdges.push({
+      if (writerEdge && writerTargetObj && !SCRIPT_TYPES.has(writerTargetObj.type) && !deleteOnlyTarget
+        && (directStaged ? anchors.has(endpointKey(focusId, entry.out_col))
+          : !entry.source_outside_scope && (entry.upstream_columns.length === 0 || indirectSeen))) {
+        const edge: ColumnEdge = {
           hop: 0, // Assigned by caller
           hop_node: focusId,
           from_node: focusId,
           from_col: entry.out_col,
           to_node: writerEdge.toNode,
           to_col: writerEdge.toCol,
-        });
+        };
+        stagedEdges.push(edge);
+        if (!directStaged && entry.upstream_columns.length > 0) indirectWriterEdges.add(edge);
       }
       entryEdges.set(entryIndex, stagedEdges.slice(stagedBeforeEntry));
+      if (deleteOnlyTarget) deleteOnlyEntries.add(entryIndex);
     }
 
     // A link is admitted only when its destination is in the closure of the tracked roots over the
@@ -516,41 +525,40 @@ export class ColumnTracer {
     const closureEdges = [...this.aspect.edges, ...stagedEdges];
     const attached = columnAttachment(roots, closureEdges, mixed ? 'upstream' : traceDirection, endpointKey);
     const downstreamAttached = mixed ? columnAttachment(roots, closureEdges, 'downstream', endpointKey) : undefined;
+    // Only a direct link must attach; an indirect fact rides on its entry.
     const detachedIn = (edges: ColumnEdge[], closure: ColumnAttachment): ColumnEdge[] =>
-      edges.filter(edge => !closure.attaches(edge));
-    const rejectDetached = (entryIndex: number, detached: ColumnEdge[]): void => {
-      const entry = columnFlow[entryIndex];
-      const tracked = [...anchors.values()].join(', ');
-      invalidRoutes.push({
+      edges.filter(edge => !isIndirectOnly(edge.transforms) && !closure.attaches(edge));
+    // The entry field a link attaches through: a tracked column of the focus is the entry's
+    // out_col; one of another object is the destination of an upstream link (writes_to) and the
+    // source of a downstream one. The caller keeps it only where it clears the fault.
+    const attachExample = (entryIndex: number, ref: { node: string; col: string } | undefined): InvalidRoute['example'] => {
+      if (!ref) return undefined;
+      const entry = `column_flow.${callIndex(entryIndex)}`;
+      if (identifierKey(ref.node) === identifierKey(focusId)) return { path: `${entry}.out_col`, value: ref.col };
+      return traceDirection === 'downstream' ? { path: `${entry}.upstream_columns.0`, value: { node: ref.node, col: ref.col } } : { path: `${entry}.writes_to`, value: { node: ref.node, col: ref.col } };
+    };
+    const rejectedEdges = new Set<ColumnEdge>();
+    const rejectDetached = (entryIndex: number, edges: ColumnEdge[], detached: ColumnEdge[], deleteTarget = false): void => {
+      for (const edge of edges) rejectedEdges.add(edge);
+      const example = deleteTarget ? undefined : attachExample(entryIndex, anchorRefs[0]);
+      invalidRoutes.push(routeFault({
         kind: 'untracked_out_col',
         id: focusId,
-        path: `column_flow.${entryIndex}.upstream_columns`,
-        reason: detached.length > 0
-          ? `column_flow.${entryIndex} into "${entry.out_col}" links ${[...new Set(detached.map(edge => `${edge.from_node}.${edge.from_col} -> ${edge.to_node}.${edge.to_col}`))].join(', ')}, which attach to no tracked endpoint [${tracked}].`
-          : `column_flow.${entryIndex} into "${entry.out_col}" is disconnected from the tracked endpoints [${tracked}].`,
-        available_columns: [...this.aspect.active_columns],
-      });
+        path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
+        ...(deleteTarget ? { variant: 'delete_target' } : { variant: detached.length > 0 ? 'detached' : 'disconnected', accepts: [...this.aspect.active_columns], ...(example ? { example } : {}) }),
+      }));
     };
 
-    if (focusIsCarrier) {
-      const rejectedEdges = new Set<ColumnEdge>();
-      for (const [entryIndex, edges] of entryEdges) {
-        const upDetached = detachedIn(edges, attached);
-        const downDetached = downstreamAttached ? detachedIn(edges, downstreamAttached) : upDetached;
-        const detached = downDetached.length < upDetached.length ? downDetached : upDetached;
-        if (detached.length === 0) continue;
-        rejectDetached(entryIndex, detached);
-        for (const edge of edges) rejectedEdges.add(edge);
-      }
-      return { invalidRoutes, stagedEdges: stagedEdges.filter(edge => !rejectedEdges.has(edge)) };
-    }
-
     const entrySides: Array<{ index: number; upstream: boolean; downstream: boolean }> = [];
-    const rejectedEdges = new Set<ColumnEdge>();
     for (const [entryIndex, edges] of entryEdges) {
       const entry = columnFlow[entryIndex];
       const upDetached = detachedIn(edges, attached);
       const downDetached = downstreamAttached ? detachedIn(edges, downstreamAttached) : undefined;
+      // A DELETE never produces direct lineage: a direct pair into its target attaches to nothing.
+      if (deleteOnlyEntries.has(entryIndex) && edges.some(edge => !isIndirectOnly(edge.transforms))) {
+        rejectDetached(entryIndex, edges, [], true);
+        continue;
+      }
       if (entry.upstream_columns.length === 0) {
         const target = resolveColumnFlowTarget(entry, focusId, nodeMap, model.identifierCaseSensitive);
         const upstream = activeNorm.includes(this.columnKey(entry.out_col)) && (anchors.has(endpointKey(focusId, entry.out_col))
@@ -562,24 +570,45 @@ export class ColumnTracer {
             entrySides.push({ index: entryIndex, upstream, downstream });
             continue;
           }
-          rejectDetached(entryIndex, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
-          for (const edge of edges) rejectedEdges.add(edge);
+          rejectDetached(entryIndex, edges, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
           continue;
         }
       }
-      if (edges.length === 0 && entry.upstream_columns.length > 0) continue;
-      const attachedUpstream = edges.length === 0 ? anchors.has(endpointKey(focusId, entry.out_col)) : upDetached.length === 0;
-      const attachedDownstream = edges.length > 0 && downDetached?.length === 0;
+      // The indirect pairs of an all-indirect entry are always accepted; its writer edge is dropped
+      // when it attaches to no tracked endpoint.
+      const indirectWriter = edges.find(edge => indirectWriterEdges.has(edge));
+      if (indirectWriter && !attached.attaches(indirectWriter) && !downstreamAttached?.attaches(indirectWriter)) {
+        rejectedEdges.add(indirectWriter);
+        continue;
+      }
+      const directEdges = edges.filter(edge => !isIndirectOnly(edge.transforms));
+      if (directEdges.length === 0 && entry.upstream_columns.length > 0) continue;
+      const attachedUpstream = directEdges.length === 0 ? anchors.has(endpointKey(focusId, entry.out_col)) : upDetached.length === 0;
+      const attachedDownstream = directEdges.length > 0 && downDetached?.length === 0;
       const upstream = attachedUpstream && activeNorm.includes(this.columnKey(entry.out_col));
       if (mixed ? upstream || attachedDownstream : attachedUpstream) {
         entrySides.push({ index: entryIndex, upstream, downstream: attachedDownstream });
         continue;
       }
-      rejectDetached(entryIndex, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
-      for (const edge of edges) rejectedEdges.add(edge);
+      rejectDetached(entryIndex, edges, downDetached && downDetached.length < upDetached.length ? downDetached : upDetached);
     }
-    return { invalidRoutes, stagedEdges: stagedEdges.filter(edge => !rejectedEdges.has(edge)),
-      ...(mixed ? { entrySides } : {}) };
+    // Each entry is judged with all its edges; a relationship is then stored once per hop,
+    // endpoint pair, class set and note, so the entries of two branches writing the same column
+    // (a MERGE UPDATE and INSERT) record it once.
+    const admitted: ColumnEdge[] = [];
+    for (const edge of stagedEdges) {
+      if (!rejectedEdges.has(edge) && ![...this.aspect.edges, ...admitted].some(other => this.sameRelationship(other, edge))) admitted.push(edge);
+    }
+    return { columnFlow, invalidRoutes, stagedEdges: admitted, ...(mixed ? { entrySides } : {}) };
+  }
+
+  /** Whether two edges record one relationship: the same hop, endpoint pair, class set and note. */
+  private sameRelationship(a: ColumnEdge, b: ColumnEdge): boolean {
+    return a.hop_node === b.hop_node
+      && a.from_node === b.from_node && this.columnKey(a.from_col) === this.columnKey(b.from_col)
+      && a.to_node === b.to_node && this.columnKey(a.to_col) === this.columnKey(b.to_col)
+      && [...a.transforms ?? []].sort().join() === [...b.transforms ?? []].sort().join()
+      && (a.note ?? null) === (b.note ?? null);
   }
 }
 
@@ -631,8 +660,8 @@ export function reachableColumnEndpoints(
   return reachable;
 }
 
-/** The fields of a column edge that {@link columnClosure} reads. */
-export type ColumnClosureEdge = Pick<ColumnEdge, 'hop_node' | 'from_node' | 'from_col' | 'to_node' | 'to_col'>;
+/** The fields of a column edge that {@link columnAttachment} reads. */
+export type ColumnClosureEdge = Pick<ColumnEdge, 'hop_node' | 'from_node' | 'from_col' | 'to_node' | 'to_col' | 'transforms'>;
 
 /** Which column endpoints and edges are attached to the trace; see {@link columnAttachment}. */
 export interface ColumnAttachment {
@@ -647,6 +676,12 @@ export interface ColumnAttachment {
   readonly flowing: Set<string>;
   /** Whether a committed or staged edge is attached. */
   attaches(edge: ColumnClosureEdge): boolean;
+  /**
+   * Whether an edge is direct lineage: a value class whose source is on the unbroken chain from
+   * the roots (their upstream closure and {@link flowing}) or the hop's writer edge out of itself.
+   * A second contributor to a reached output is attached but not direct.
+   */
+  direct(edge: ColumnClosureEdge): boolean;
 }
 
 /**
@@ -657,7 +692,9 @@ export interface ColumnAttachment {
  * Upstream: the requested outputs and everything that feeds them. Downstream: the outputs,
  * everything they feed, and every input of what they feed (a second contributor to a reached output
  * is attached, its other outputs are not). Both: the union. An edge is attached when its `to`
- * endpoint is.
+ * endpoint is. An indirect edge (every class INDIRECT) is no link: it extends nothing and is
+ * attached when either endpoint is. Direct lineage is the chain alone
+ * ({@link ColumnAttachment.direct}).
  *
  * The origin's explicit write of a requested output (an edge from the root out of the origin hop to
  * another node) attaches that destination when the direction rule does not already hold it, with
@@ -673,44 +710,41 @@ export function columnAttachment(
   endpointKey: (node: string, col: string) => string,
 ): ColumnAttachment {
   const rootKeys = new Set(roots.map(root => endpointKey(root.node, root.col)));
-  const links = edges.map(edge => ({ from: endpointKey(edge.from_node, edge.from_col), to: endpointKey(edge.to_node, edge.to_col) }));
-  const endpoints = new Set(rootKeys);
-  if (direction !== 'downstream') for (const key of reachableColumnEndpoints(rootKeys, links, 'upstream')) endpoints.add(key);
+  const direct = edges.filter(edge => !isIndirectOnly(edge.transforms));
+  const links = direct.map(edge => ({ from: endpointKey(edge.from_node, edge.from_col), to: endpointKey(edge.to_node, edge.to_col) }));
+  const chain = new Set(rootKeys);
+  if (direction !== 'downstream') for (const key of reachableColumnEndpoints(rootKeys, links, 'upstream')) chain.add(key);
   const flowing = new Set(rootKeys);
+  const endpoints = new Set(chain);
   if (direction !== 'upstream') {
     const fed = reachableColumnEndpoints(rootKeys, links, 'downstream');
-    for (const key of fed) flowing.add(key);
+    for (const key of fed) { flowing.add(key); chain.add(key); }
     for (const key of reachableColumnEndpoints(fed, links, 'upstream')) endpoints.add(key);
   }
   const ownWrites = new Map<string, string>();
-  edges.forEach((edge, index) => {
+  direct.forEach((edge, index) => {
     if (edge.from_node === edge.hop_node && edge.to_node !== edge.from_node && rootKeys.has(links[index].from)
       && !endpoints.has(links[index].to)) ownWrites.set(links[index].to, edge.hop_node);
   });
   if (ownWrites.size > 0) {
     const ownInputs = new Set<string>();
-    edges.forEach((edge, index) => { if (ownWrites.get(links[index].to) === edge.hop_node) ownInputs.add(links[index].from); });
-    for (const key of ownWrites.keys()) endpoints.add(key);
-    for (const key of reachableColumnEndpoints(ownInputs, links.filter(link => !ownWrites.has(link.to)), 'upstream')) endpoints.add(key);
+    direct.forEach((edge, index) => { if (ownWrites.get(links[index].to) === edge.hop_node) ownInputs.add(links[index].from); });
+    for (const key of [...ownWrites.keys(), ...reachableColumnEndpoints(ownInputs, links.filter(link => !ownWrites.has(link.to)), 'upstream')]) {
+      endpoints.add(key);
+      chain.add(key);
+    }
   }
   return {
     endpoints,
     flowing,
     attaches: edge => {
       const to = endpointKey(edge.to_node, edge.to_col);
+      if (isIndirectOnly(edge.transforms)) return endpoints.has(to) || endpoints.has(endpointKey(edge.from_node, edge.from_col));
       return endpoints.has(to) && (!ownWrites.has(to) || ownWrites.get(to) === edge.hop_node);
     },
+    direct: edge => !isIndirectOnly(edge.transforms)
+      && ((edge.from_node === edge.hop_node && edge.to_node !== edge.hop_node) || chain.has(endpointKey(edge.from_node, edge.from_col))),
   };
-}
-
-/** The attached endpoint keys of {@link columnAttachment}; the carry reads this set. */
-export function columnClosure(
-  roots: readonly { node: string; col: string }[],
-  edges: ReadonlyArray<ColumnClosureEdge>,
-  direction: 'upstream' | 'downstream' | 'both',
-  endpointKey: (node: string, col: string) => string,
-): Set<string> {
-  return columnAttachment(roots, edges, direction, endpointKey).endpoints;
 }
 
 /** Where one `column_flow` entry's recorded columns land, and the writer edge it stages. */
@@ -726,12 +760,14 @@ export interface ColumnFlowTargetResolution {
 /**
  * Resolves where one `column_flow` entry's recorded columns land. Attribution edges (one per
  * upstream real column) land on `writes_to.node` when named, else on the focus.
- * {@link ColumnFlowTargetResolution.writerEdge} is the writer→carrier relation keeping the chain
- * connected to the traced origin; explicit `null` declares no table write, and omission defaults
- * attribution to the focus without inferring a write target from topology or column names.
+ * {@link ColumnFlowTargetResolution.writerEdge} is the writer→carrier relation, staged only for a
+ * source-free entry, an anchored focus output or an entry whose sources are all indirect and whose
+ * writer edge attaches to the tracked closure (never beside a direct pair); explicit `null`
+ * declares no table write, and omission defaults attribution to the focus without inferring a
+ * write target from topology or column names.
  *
- * @returns The attribution target and writer edge to stage, or `null` when `writes_to` names a node
- *   absent from the loaded model.
+ * @returns The attribution target and the writer edge available to stage, or `null` when
+ *   `writes_to` names a node absent from the loaded model.
  */
 export function resolveColumnFlowTarget(
   entry: ColumnFlowEntry,
@@ -750,13 +786,13 @@ export function resolveColumnFlowTarget(
     return {
       attributionTo: toNode,
       attributionCol: entry.writes_to.col,
-      writerEdge: { toNode, toCol: entry.writes_to.col },
+      writerEdge: entry.writes_to.assignment === 'omitted' ? null : { toNode, toCol: entry.writes_to.col },
     };
   }
   return { attributionTo: focusId, attributionCol: entry.out_col, writerEdge: null };
 }
 
-/** Missing catalogs do not prove columns on ordinary tables, views or functions. */
-function allowsMissingColumnMetadata(node: LineageNode): boolean {
-  return node.type === 'procedure' || node.type === 'external';
+/** Tables and views need a column list; other objects keep the AI's column name. */
+export function allowsMissingColumnMetadata(node: LineageNode): boolean {
+  return node.type === 'procedure' || node.type === 'function' || node.type === 'external';
 }

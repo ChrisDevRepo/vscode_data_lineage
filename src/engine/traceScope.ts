@@ -1,14 +1,14 @@
 /**
- * Pure helpers for interactive trace scope edits, keeping the webview trace UX aligned with SM
- * graph-integrity rules: the origin is an anchor, a prune takes the subtree reachable only through
- * the pruned node with it, and traversal is cycle-safe.
+ * Pure helpers for interactive trace edits. The origin is an anchor, a prune takes the subtree
+ * reachable only through the pruned node, and traversal is cycle-safe.
  */
 
 import type Graph from 'graphology';
 import type { DatabaseModel, LineageEdge, TraceState } from './types';
+import { restrictToNodes } from './shared/modelFilters';
 import { bfsFromNode } from 'graphology-traversal';
 import { buildGraphologyGraph } from './graphBuilder';
-import { analyzeRemoval, bfsReachable, type RemovalSide } from './graphGuards';
+import { analyzeRemoval, bfsReachable, directedScopeReachable, type RemovalSide } from './graphGuards';
 
 /**
  * Whether a trace mode permits manual add/prune edits: only an applied or filter-narrowed trace;
@@ -27,10 +27,8 @@ function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 }
 
 /**
- * Detects (does not apply) an in-place trace-scope edit on top of the same original BFS scope, so
- * the canvas keeps the viewport while the user adds or prunes neighbours. Fresh traces, depth
- * changes, full-model toggles, path changes and analysis scopes return `false` and use the normal
- * fit/zoom.
+ * True for an in-place add/prune on the same original BFS scope, so the canvas keeps its viewport.
+ * Any other change (new trace, depth, path, analysis) returns false and refits.
  */
 export function isManualTraceScopeEdit(previous: TraceState, next: TraceState): boolean {
   if (!isEditableTraceMode(previous.mode) || !isEditableTraceMode(next.mode)) return false;
@@ -94,25 +92,17 @@ export function buildVisibleTraceScope(
 }
 
 /**
- * Builds the traversal graph for a trace scope from the full model (edges leaving the scope are
- * dropped). Mirrors the scope graph `applyTraceToFlow` builds when synthesis runs, so focus and
- * path operations see the same membership on every trace.
+ * Scope graph built the same way `applyTraceToFlow` builds it, so focus and path see the same
+ * membership.
  */
 export function buildTraceScopeGraph(model: DatabaseModel, nodeIds: ReadonlySet<string>): Graph {
-  return buildGraphologyGraph({
-    ...model,
-    nodes: model.nodes.filter((n) => nodeIds.has(n.id)),
-    edges: model.edges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target)),
-  });
+  return buildGraphologyGraph(restrictToNodes(model, nodeIds));
 }
 
 /**
- * Unions every origin↔target connecting path for a route set. A route is every node on some
- * directed path between origin and target (descendants of the source intersected with ancestors of
- * the sink, both from `bfsFromNode`, neither walk passing through the other endpoint) plus the
- * edges inside that set, so both branches of a diamond are kept and a cycle through an endpoint is
- * not. Each target is tried downstream first, then upstream. Returns null when the origin is
- * unknown or any target is unreachable: all-or-nothing, never a partial union.
+ * Unions the origin↔target paths for a route set: nodes on some directed path (both branches of a
+ * diamond kept, cycles through an endpoint excluded). Returns null if the origin is unknown or any
+ * target is unreachable; all-or-nothing.
  *
  * @param targetIds - Route end node ids; the origin itself is skipped.
  */
@@ -151,7 +141,12 @@ function pathsBetween(graph: Graph, sourceId: string, sinkId: string): { nodeIds
 }
 
 /** Nodes reachable from `startId` in `mode`, never expanding past `stopId`. */
-function reachable(graph: Graph, startId: string, mode: 'inbound' | 'outbound', stopId: string): Set<string> {
+function reachable(
+  graph: Graph,
+  startId: string,
+  mode: 'inbound' | 'outbound',
+  stopId: string,
+): Set<string> {
   const seen = new Set<string>();
   bfsFromNode(graph, startId, (id) => {
     seen.add(id);
@@ -169,17 +164,15 @@ export function traceRemovalSides(upstreamLevels: number, downstreamLevels: numb
 }
 
 /**
- * Previews the shared directed self-prune policy for one visible trace node. The clicked node is
- * the self-prune candidate; other visible nodes have no committed AI analysis, so the trace
- * supplies no visited anchors. Surviving directed joins stop the open cut. Preview and application
- * must supply the same levels through {@link traceRemovalSides}; the origin is always protected. A
- * visible node outside the directed legs (a manually added neighbour) that this removal leaves with
- * no visible link to the origin leaves too, so the trace stays connected; one already unlinked is
- * kept.
+ * Previews the shared directed prune for a visible trace node or its outer-level batch. Trace nodes
+ * have no committed AI analysis, so there are no visited anchors. Preview and apply must pass the
+ * same {@link traceRemovalSides}. A manually added neighbour left with no visible link to the
+ * origin leaves too; one already unlinked stays.
  *
  * @param graph - Full directed model graph; traversal is restricted to the visible scope.
  * @param visibleNodeIds - Current scope, including manually added nodes.
  * @param sides - Open direction legs from the trace levels.
+ * @param requested - Entire level for an atomic edit, including the primary candidate.
  * @returns Prune verdict and exclusive open nodes that leave with the clicked node.
  */
 export function canPruneTraceNode(
@@ -188,18 +181,52 @@ export function canPruneTraceNode(
   visibleNodeIds: ReadonlySet<string>,
   candidateNodeId: string,
   sides: ReadonlyArray<RemovalSide>,
+  requested: ReadonlySet<string> = new Set([candidateNodeId]),
 ): TracePruneCheck {
   if (!originNodeId || candidateNodeId === originNodeId) return { safe: false, reason: 'origin' };
   if (!visibleNodeIds.has(candidateNodeId) || !graph.hasNode(candidateNodeId)) return { safe: false, reason: 'not-visible' };
   if (!visibleNodeIds.has(originNodeId) || !graph.hasNode(originNodeId)) return { safe: false, reason: 'origin' };
   const analysis = analyzeRemoval(graph, {
     originId: originNodeId, scope: visibleNodeIds, removedBefore: new Set(),
-    removedAfter: new Set([candidateNodeId]), currentNodeId: candidateNodeId, visited: new Set(), sides,
+    removedAfter: requested, currentNodeId: candidateNodeId, visited: new Set(), sides,
   });
   if (analysis.rejection) return { safe: false, reason: analysis.rejection === 'origin' ? 'origin' : 'not-visible' };
-  const leaving = new Set([candidateNodeId, ...analysis.cutIds]);
+  const leaving = new Set([...requested, ...analysis.cutIds]);
   const linkedBefore = bfsReachable(graph, originNodeId, new Set(), undefined, visibleNodeIds);
   const linkedAfter = bfsReachable(graph, originNodeId, leaving, undefined, visibleNodeIds);
   const stranded = [...linkedBefore].filter(id => !leaving.has(id) && !linkedAfter.has(id));
-  return { safe: true, cutNodeIds: [...analysis.cutIds, ...stranded] };
+  const arm = [...requested].filter(id => id !== candidateNodeId);
+  return { safe: true, cutNodeIds: [...arm, ...analysis.cutIds, ...stranded] };
+}
+
+/**
+ * Previews the minus choices on one trace side. A neighbor on a route between the origin and the
+ * clicked node (or the origin itself), or whose removal would take the clicked node, offers the
+ * clicked node, whether one route or several; any other neighbor offers itself. Each choice uses
+ * the shared graph cut.
+ */
+export function traceSidePruneChoices(
+  graph: Graph,
+  originNodeId: string,
+  visibleNodeIds: ReadonlySet<string>,
+  nodeId: string,
+  visibleNeighborIds: readonly string[],
+  sides: ReadonlyArray<RemovalSide>,
+): ReadonlyMap<string, TracePruneCheck> {
+  const toOrigin = new Set([originNodeId]);
+  for (const leg of sides) {
+    const fromOrigin = directedScopeReachable(graph, originNodeId, leg, visibleNodeIds, new Set([nodeId]));
+    const backLeg = leg === 'upstream' ? 'downstream' : 'upstream';
+    for (const id of directedScopeReachable(graph, nodeId, backLeg, visibleNodeIds, new Set([originNodeId]))) {
+      if (fromOrigin.has(id)) toOrigin.add(id);
+    }
+  }
+  const preview = (id: string) => canPruneTraceNode(graph, originNodeId, visibleNodeIds, id, sides);
+  const choices = new Map<string, TracePruneCheck>();
+  for (const neighborId of visibleNeighborIds) {
+    const away = toOrigin.has(neighborId) ? undefined : preview(neighborId);
+    if (away && !away.cutNodeIds?.includes(nodeId)) choices.set(neighborId, away);
+    else if (!choices.has(nodeId)) choices.set(nodeId, preview(nodeId));
+  }
+  return choices;
 }

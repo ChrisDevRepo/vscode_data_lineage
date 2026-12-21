@@ -1,4 +1,5 @@
 import { memo, useCallback } from 'react';
+import { useShortcutFocusReturn } from '../hooks/useKeyboardShortcut';
 import type Graph from 'graphology';
 import type { AnalysisMode, AnalysisType, AnalysisGroup } from '../engine/types';
 import { SidePanel } from './SidePanel';
@@ -7,7 +8,7 @@ import { ANALYSIS_TYPE_INFO, ALL_ANALYSIS_TYPES } from '../utils/analysisInfo';
 
 interface AnalysisSidebarProps {
   analysis: AnalysisMode;
-  /** The full graph instance, used for deriving additional metadata about hubs or paths. */
+  /** Full graph, used to derive extra group metadata. */
   graph?: Graph | null;
   onSelectGroup: (groupId: string) => void;
   onClearGroup: () => void;
@@ -15,7 +16,7 @@ interface AnalysisSidebarProps {
   onSwitchAnalysis?: (type: AnalysisType) => void;
 }
 
-/** Displays structural-analysis summaries, mode selection, and interactive result groups. */
+/** Analysis summary, mode switch and selectable result groups. */
 export const AnalysisSidebar = memo(function AnalysisSidebar({
   analysis,
   graph,
@@ -24,10 +25,11 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
   onClose,
   onSwitchAnalysis,
 }: AnalysisSidebarProps) {
+  const returnFocus = useShortcutFocusReturn();
   const info = ANALYSIS_TYPE_INFO[analysis.type];
   const { result, activeGroupId } = analysis;
 
-  /** Handles user interaction with a group item. Toggles the group selection state. */
+  /** Selects the group, or clears the selection when it is already active. */
   const handleGroupClick = useCallback(
     (groupId: string) => {
       if (activeGroupId === groupId) {
@@ -46,9 +48,9 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
   );
 
   const groupElements: React.ReactNode[] = [];
-  if (analysis.type === 'external-refs' && result.groups.length > 0) {
-    let lastKind: string | undefined;
-    for (const group of result.groups) {
+  let lastKind: string | undefined;
+  for (const group of result.groups) {
+    if (analysis.type === 'external-refs') {
       const kind = String(group.meta?.kind ?? '');
       if (kind !== lastKind) {
         lastKind = kind;
@@ -62,30 +64,17 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
           </div>
         );
       }
-      groupElements.push(
-        <AnalysisGroupItem
-          key={group.id}
-          group={group}
-          analysisType={analysis.type}
-          isActive={activeGroupId === group.id}
-          onClick={() => handleGroupClick(group.id)}
-          graph={graph}
-        />
-      );
     }
-  } else {
-    for (const group of result.groups) {
-      groupElements.push(
-        <AnalysisGroupItem
-          key={group.id}
-          group={group}
-          analysisType={analysis.type}
-          isActive={activeGroupId === group.id}
-          onClick={() => handleGroupClick(group.id)}
-          graph={graph}
-        />
-      );
-    }
+    groupElements.push(
+      <AnalysisGroupItem
+        key={group.id}
+        group={group}
+        analysisType={analysis.type}
+        isActive={activeGroupId === group.id}
+        onClick={() => handleGroupClick(group.id)}
+        graph={graph}
+      />
+    );
   }
 
   return (
@@ -145,7 +134,7 @@ export const AnalysisSidebar = memo(function AnalysisSidebar({
       </div>
 
       {activeGroupId && (
-        <div className="px-3 py-2 text-[11px] border-t flex items-center justify-between" style={{ color: 'var(--ln-fg-muted)', borderColor: 'var(--ln-border-light)' }}>
+        <div ref={returnFocus} className="px-3 py-2 text-[11px] border-t flex items-center justify-between" style={{ color: 'var(--ln-fg-muted)', borderColor: 'var(--ln-border-light)' }}>
           <span>Viewing subset</span>
           <button
             onClick={onClearGroup}
@@ -169,7 +158,7 @@ interface AnalysisGroupItemProps {
   graph?: Graph | null;
 }
 
-/** A list item for one group discovered during graph analysis. */
+/** One result group in the analysis list. */
 const AnalysisGroupItem = memo(function AnalysisGroupItem({
   group,
   analysisType,
@@ -204,10 +193,7 @@ const AnalysisGroupItem = memo(function AnalysisGroupItem({
   );
 });
 
-/**
- * Descriptive text for an analysis group by type, from its metadata record, node ids and optional
- * graph for lookups.
- */
+/** Descriptive text for a group. `graph` is optional and only used for lookups. */
 function renderMeta(
   meta: Record<string, string | number>,
   type: AnalysisType,
@@ -216,7 +202,7 @@ function renderMeta(
 ): string {
   switch (type) {
     case 'islands':
-      return `Schemas: ${meta.schemas}`;
+      return meta.schemas ? `Schemas: ${meta.schemas}` : '';
     case 'hubs': {
       if (graph && nodeIds.length === 1 && graph.hasNode(nodeIds[0])) {
         const id = nodeIds[0];

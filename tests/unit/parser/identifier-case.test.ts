@@ -1,4 +1,4 @@
-/** Checked identifier metadata preserves case-sensitive twins; legacy and explicit CI stay canonical. */
+/** Checked identifier metadata keeps case-sensitive twins; legacy/explicit CI stay canonical. */
 import { describe, expect, it } from 'vitest';
 import { buildModel, normalizeName } from '../../../src/engine/modelBuilder';
 import { resolveModelNodeId } from '../../../src/engine/shared/nodeIdResolution';
@@ -6,7 +6,7 @@ import type { ExtractedObject } from '../../../src/engine/types';
 const twins: ExtractedObject[]=[{fullName:'[dbo].[CaseTab]',type:'table',columns:[{name:'Upper',type:'int',nullable:'No',extra:''}]},{fullName:'[dbo].[casetab]',type:'table',columns:[{name:'lower',type:'int',nullable:'No',extra:''}]},{fullName:'[dbo].[Reader]',type:'view'}];
 describe('checked identifier comparison',()=>{
  it('preserves exact CS nodes, catalog, directed dependencies and column ownership',()=>{
-  const model=buildModel(twins,[{sourceName:'[dbo].[Reader]',targetName:'[dbo].[CaseTab]'},{sourceName:'[dbo].[Reader]',targetName:'[dbo].[casetab]'}],twins,undefined,true,undefined,true);
+  const model=buildModel(PARSE_RULES, twins,[{sourceName:'[dbo].[Reader]',targetName:'[dbo].[CaseTab]'},{sourceName:'[dbo].[Reader]',targetName:'[dbo].[casetab]'}],twins,undefined,true,undefined,true);
   expect(model.identifierCaseSensitive).toBe(true);
   expect(model.nodes.map(n=>n.id)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]','[dbo].[Reader]']);
   expect(Object.keys(model.catalog)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]','[dbo].[Reader]']);
@@ -15,7 +15,7 @@ describe('checked identifier comparison',()=>{
  });
  it('default and explicit CI merge code casing as the same object',()=>{
   for(const flag of [undefined,false]){
-   const model=buildModel(twins,[],twins,undefined,true,undefined,flag);
+   const model=buildModel(PARSE_RULES, twins,[],twins,undefined,true,undefined,flag);
    expect(model.nodes.map(n=>n.id)).toEqual(['[dbo].[casetab]','[dbo].[reader]']);
    expect(normalizeName('[DBO].[CaseTab]')).toBe('[dbo].[casetab]');
   }
@@ -35,11 +35,26 @@ import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../.
 import { filterBySchemas } from '../../../src/engine/modelFilters';
 import { buildModelFromDmv, buildSchemaPreview } from '../../../src/engine/dmvExtractor';
 import type { SimpleExecuteResult } from '../../../src/types/database';
-import { loadParseRules } from '../helpers/testUtils';
-loadParseRules();
-function rows(names:string[], values:string[][]):SimpleExecuteResult{return {columnInfo:names.map(columnName=>({columnName,dataType:'string',dataTypeName:'varchar'})),rowCount:values.length,rows:values.map(row=>row.map(displayValue=>({displayValue,isNull:displayValue===''}))) };}
-function dmv(style?:string,collation='Latin1_General_100_CS_AS',platformInfo?:SimpleExecuteResult){
- return buildModelFromDmv({nodes:rows(['schema_name','object_name','type_code','body_script'],[['dbo','CaseTab','U',''],['dbo','casetab','U','']]),columns:rows(['schema_name','table_name','ordinal','column_name','type_name','max_length','precision','scale','is_nullable','is_identity','is_computed'],[['dbo','CaseTab','1','Upper','int','4','10','0','0','0','0'],['dbo','casetab','1','lower','int','4','10','0','0','0','0']]),dependencies:rows(['referencing_schema','referencing_name','referenced_schema','referenced_name'],[]),...(platformInfo?{platformInfo}:style===undefined?{}:{platformInfo:rows(['identifier_collation','identifier_comparison_style'],[[collation,style]])})});
+import { PARSE_RULES, dmvColumnNames, makeDmvResult } from '../helpers/testUtils';
+function catalogMetadata(values: (string | null)[][]): SimpleExecuteResult {
+  return makeDmvResult(['identifier_collation', 'identifier_comparison_style'], values);
+}
+
+function dmv(style?: string, collation = 'Latin1_General_100_CS_AS', platformInfo?: SimpleExecuteResult) {
+  const metadata = platformInfo ?? (style === undefined
+    ? undefined
+    : catalogMetadata([[collation === '' ? null : collation, style === '' ? null : style]]));
+  return buildModelFromDmv(PARSE_RULES, {
+    nodes: makeDmvResult(dmvColumnNames.nodes, [
+      ['dbo', 'CaseTab', 'U', null], ['dbo', 'casetab', 'U', null],
+    ]),
+    columns: makeDmvResult(dmvColumnNames.columns, [
+      ['dbo', 'CaseTab', '1', 'Upper', 'int', '4', '10', '0', '0', '0', '0'],
+      ['dbo', 'casetab', '1', 'lower', 'int', '4', '10', '0', '0', '0', '0'],
+    ]),
+    dependencies: makeDmvResult(dmvColumnNames.dependencies, []),
+    ...(metadata === undefined ? {} : { platformInfo: metadata }),
+  });
 }
 it('DMV requires checked catalog comparison metadata, preserving CS metadata ownership',()=>{
  const cs=dmv('196608');expect(cs.identifierCaseSensitive).toBe(true);expect(cs.nodes.map(n=>n.id)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]']);expect(cs.nodes.map(n=>n.columns?.map(c=>c.name))).toEqual([['Upper'],['lower']]);
@@ -49,30 +64,34 @@ async function archive(rootFlag?:string,catalog?:string,azure=false,containment?
  const zip=new JSZip();zip.file('model.xml',`<DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.${azure?'SqlAzureV12':'Sql170'}DatabaseSchemaProvider" ${rootFlag===undefined?'':`CollationCaseSensitive="${rootFlag}"`}><Model><Element Type="SqlDatabaseOptions"><Property Name="Collation" Value="Latin1_General_100_CS_AS"/>${catalog===undefined?'':`<Property Name="CatalogCollation" Value="${catalog}"/>`}${containment===undefined?'':`<Property Name="Containment" Value="${containment}"/>`}</Element><Element Type="SqlTable" Name="[dbo].[CaseTab]"/><Element Type="SqlTable" Name="[dbo].[casetab]"/>${additionalElements}</Model></DataSchemaModel>`);return zip.generateAsync({type:'uint8array'});
 }
 it('DACPAC checked model comparator survives full and phase-two extraction; missing/CI metadata does not infer twins',async()=>{
- const buffer=await archive('True');const model=await extractDacpac(buffer);expect(model.identifierCaseSensitive).toBe(true);expect(model.nodes.map(n=>n.id)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]']);
+ const buffer=await archive('True');const model=await extractDacpac(PARSE_RULES, buffer);expect(model.identifierCaseSensitive).toBe(true);expect(model.nodes.map(n=>n.id)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]']);
  const preview=await extractSchemaPreview(buffer);expect(preview.preview.totalObjects).toBe(2);expect(preview.preview.identifierCaseSensitive).toBe(true);
- expect(extractDacpacFiltered(preview.elements,new Set(['dbo']),preview.dspName,undefined,undefined,{identifierCaseSensitive:preview.identifierCaseSensitive}).nodes).toHaveLength(2);
- for(const flag of [undefined,'False','true','garbled'])expect((await extractDacpac(await archive(flag))).nodes).toHaveLength(1);
+ expect(extractDacpacFiltered(PARSE_RULES, preview.elements,new Set(['dbo']),preview.dspName,undefined,{identifierCaseSensitive:preview.identifierCaseSensitive}).nodes).toHaveLength(2);
+ for(const flag of [undefined,'False','true','garbled'])expect((await extractDacpac(PARSE_RULES, await archive(flag))).nodes).toHaveLength(1);
 });
 it('Azure DACPAC fixed CI catalog overrides CS data; unknown catalog fails closed to CI',async()=>{
- for(const catalog of [undefined,'1','2','garbled'])expect((await extractDacpac(await archive('True',catalog,true))).nodes).toHaveLength(1);
- expect((await extractDacpac(await archive('True','0',true))).nodes).toHaveLength(2);
+ for(const catalog of [undefined,'1','2','garbled'])expect((await extractDacpac(PARSE_RULES, await archive('True',catalog,true))).nodes).toHaveLength(1);
+ expect((await extractDacpac(PARSE_RULES, await archive('True','0',true))).nodes).toHaveLength(2);
 });
 it('SQL parser and body-only dependency resolution retain checked CS object spelling',()=>{
- const model=buildModel([...twins.slice(0,2),{fullName:'[dbo].[Reader]',type:'view',bodyScript:'CREATE VIEW dbo.Reader AS SELECT * FROM dbo.CaseTab UNION ALL SELECT * FROM dbo.casetab'}],[],twins,undefined,true,undefined,true);
+ const model=buildModel(PARSE_RULES, [...twins.slice(0,2),{fullName:'[dbo].[Reader]',type:'view',bodyScript:'CREATE VIEW dbo.Reader AS SELECT * FROM dbo.CaseTab UNION ALL SELECT * FROM dbo.casetab'}],[],twins,undefined,true,undefined,true);
  expect(model.edges.map(e=>[e.source,e.target])).toEqual([['[dbo].[CaseTab]','[dbo].[Reader]'],['[dbo].[casetab]','[dbo].[Reader]']]);
 });
 
-it('DMV schema preview separates CS schema twins only with checked catalog metadata',()=>{
- const result=rows(['schema_name','type_code','object_count'],[['Sales','U','1'],['sales','U','2']]);
- expect(buildSchemaPreview(result).schemas).toHaveLength(1);
- const platform=rows(['identifier_collation','identifier_comparison_style'],[['Latin1_General_100_CS_AS','196608']]);
- expect(buildSchemaPreview(result,platform).schemas.map(s=>s.name)).toEqual(['sales','Sales']);
- expect(buildSchemaPreview(result,platform).identifierCaseSensitive).toBe(true);
- expect(buildSchemaPreview(result).identifierCaseSensitive).not.toBe(true);
+it('DMV schema preview separates CS schema twins only with checked catalog metadata', () => {
+  const result = makeDmvResult(['schema_name', 'type_code', 'object_count'], [
+    ['Sales', 'U', '1'], ['sales', 'U', '2'],
+  ]);
+  const legacyPreview = buildSchemaPreview(result);
+  const platform = catalogMetadata([['Latin1_General_100_CS_AS', '196608']]);
+  const checkedPreview = buildSchemaPreview(result, platform);
+  expect(legacyPreview.schemas).toHaveLength(1);
+  expect(checkedPreview.schemas.map(s => s.name)).toEqual(['sales', 'Sales']);
+  expect(checkedPreview.identifierCaseSensitive).toBe(true);
+  expect(legacyPreview.identifierCaseSensitive).not.toBe(true);
 });
 it('CS procedure metadata does not turn the read twin into a write through case-insensitive fallback',()=>{
- const model=buildModel([...twins.slice(0,2),{fullName:'[dbo].[Writer]',type:'procedure',bodyScript:'insert into dbo.CaseTab (Upper) select lower from dbo.casetab'}],[{sourceName:'[dbo].[Writer]',targetName:'[dbo].[CaseTab]'},{sourceName:'[dbo].[Writer]',targetName:'[dbo].[casetab]'}],twins,undefined,true,undefined,true);
+ const model=buildModel(PARSE_RULES, [...twins.slice(0,2),{fullName:'[dbo].[Writer]',type:'procedure',bodyScript:'insert into dbo.CaseTab (Upper) select lower from dbo.casetab'}],[{sourceName:'[dbo].[Writer]',targetName:'[dbo].[CaseTab]'},{sourceName:'[dbo].[Writer]',targetName:'[dbo].[casetab]'}],twins,undefined,true,undefined,true);
  expect(model.edges.some(e=>e.source==='[dbo].[Writer]'&&e.target==='[dbo].[casetab]')).toBe(false);
  expect(model.edges.some(e=>e.source==='[dbo].[casetab]'&&e.target==='[dbo].[Writer]')).toBe(true);
  expect(model.edges.some(e=>e.source==='[dbo].[Writer]'&&e.target==='[dbo].[CaseTab]')).toBe(true);
@@ -87,14 +106,14 @@ import { parseSqlBody } from '../../../src/engine/sqlBodyParser';
 import { normalizeColName } from '../../../src/utils/sql';
 it('checked CS CTE aliases keep distinct update targets while SQL keywords remain case insensitive',()=>{
  const sql='with c as (select * from dbo.CaseTab), C as (select * from dbo.casetab) update c set x=1';
- expect(parseSqlBody(sql,undefined,true).targets).toEqual(['[dbo].[CaseTab]']);
- expect(parseSqlBody(sql.replace('update c set','update C set'),undefined,true).targets).toEqual(['[dbo].[casetab]']);
+ expect(parseSqlBody(PARSE_RULES, sql,undefined,true).targets).toEqual(['[dbo].[CaseTab]']);
+ expect(parseSqlBody(PARSE_RULES, sql.replace('update c set','update C set'),undefined,true).targets).toEqual(['[dbo].[casetab]']);
 });
 
 it('default and explicit CI CTE aliases resolve capitalization variants to the existing lowercase target',()=>{
  const sql='with MixedAlias as (select * from dbo.CaseTab) update MIXEDALIAS set x=1';
- expect(parseSqlBody(sql).targets).toEqual(['[dbo].[casetab]']);
- expect(parseSqlBody(sql,undefined,false).targets).toEqual(['[dbo].[casetab]']);
+ expect(parseSqlBody(PARSE_RULES, sql).targets).toEqual(['[dbo].[casetab]']);
+ expect(parseSqlBody(PARSE_RULES, sql,undefined,false).targets).toEqual(['[dbo].[casetab]']);
 });
 
 describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (cs) => {
@@ -128,7 +147,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
   ];
 
   it.each(statements)('$name keeps source, write and execution identities', ({ sql, reads, writes, calls }) => {
-    const parsed = parseSqlBody(sql, undefined, cs);
+    const parsed = parseSqlBody(PARSE_RULES, sql, undefined, cs);
     expect(parsed.sources.sort()).toEqual(reads.map(key).sort());
     expect(parsed.targets.sort()).toEqual(writes.map(key).sort());
     expect(parsed.execCalls.sort()).toEqual(calls.map(key).sort());
@@ -140,7 +159,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
         { fullName: '[Sales].[Mixed]', type: 'table' },
         { fullName: '[dbo].[Reader]', type: 'view', bodyScript: `sElEcT * fRoM ${reference}` },
       ];
-      const model = buildModel(objects, [], objects, undefined, false, undefined, cs);
+      const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
       expect(model.edges.map(e => [e.source, e.target])).toEqual([[key('Sales.Mixed'), key('dbo.Reader')]]);
     },
   );
@@ -149,7 +168,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     'quotes escaped metadata names in synthesized $keyword SQL', async ({ type, keyword }) => {
       const fullName = '[Dirty]]Schema].[Read]]Name.v1]';
       const element = `<Element Type="${type}" Name="${fullName}"><Property Name="BodyScript"><Value><![CDATA[SELECT * FROM dbo.CaseTab]]></Value></Property></Element>`;
-      const model = await extractDacpac(await archive(cs ? 'True' : 'False', undefined, false, undefined, element));
+      const model = await extractDacpac(PARSE_RULES, await archive(cs ? 'True' : 'False', undefined, false, undefined, element));
       expect(model.nodes.find(node => node.id === key(fullName))?.bodyScript).toBe(`CREATE ${keyword} ${fullName}\nAS\nSELECT * FROM dbo.CaseTab`);
       expect(model.edges.some(edge => edge.source === key('dbo.CaseTab') && edge.target === key(fullName))).toBe(true);
     },
@@ -161,7 +180,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
         { fullName: '[Sales].[Mixed]', type: 'table' },
         { fullName: '[dbo].[Reader]', type: 'view', bodyScript: `SELECT * FROM ${reference}` },
       ];
-      const model = buildModel(objects, [], objects, undefined, false, undefined, cs);
+      const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
       expect(model.edges.map(e => [e.source, e.target])).toEqual(cs ? [] : [[key('Sales.Mixed'), key('dbo.Reader')]]);
       expect(model.parseStats?.droppedRefs).toEqual(cs ? [`dbo.Reader → ${key(reference)}`] : []);
       expect(resolveModelNodeId(reference, new Map(model.nodes.map(n => [n.id, n])), cs)).toBe(cs ? null : key('Sales.Mixed'));
@@ -180,7 +199,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
         JoIn [Sales].[mixed] AS c ON 1=1
         WHERE a.Value = 'don''t JOIN SALES.Mixed';` },
     ];
-    const model = buildModel(objects, [], objects, undefined, false, undefined, cs);
+    const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
     const expected = [...new Set(references.map(key))];
     expect(Object.keys(model.catalog).sort()).toEqual([...expected, key('dbo.Reader')].sort());
     expect(model.edges.map(e => [e.source, e.target]).sort()).toEqual(expected.map(id => [id, key('dbo.Reader')]).sort());
@@ -194,10 +213,10 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
       <Element Type="SqlTable" Name="[Sales].[Upper]"/><Element Type="SqlTable" Name="[sales].[Lower]"/>
     </Model></DataSchemaModel>`);
     const buffer = await zip.generateAsync({ type: 'uint8array' });
-    const model = await extractDacpac(buffer);
+    const model = await extractDacpac(PARSE_RULES, buffer);
     const preview = await extractSchemaPreview(buffer);
     const selected = new Set(['Sales']);
-    const extracted = extractDacpacFiltered(preview.elements, selected, preview.dspName, undefined, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive });
+    const extracted = extractDacpacFiltered(PARSE_RULES, preview.elements, selected, preview.dspName, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive });
     const expected = (cs ? ['Sales.Upper'] : ['Sales.Upper', 'sales.Lower']).map(key).sort();
     for (const filtered of [extracted, filterBySchemas(model, selected)]) {
       expect(filtered.nodes.map(node => node.id).sort()).toEqual(expected);
@@ -212,7 +231,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
         { fullName, type: 'table' },
         { fullName: 'dbo.Reader', type: 'view', bodyScript: `SELECT * FROM ${fullName}` },
       ];
-      const model = buildModel(objects, [], objects, undefined, false, undefined, cs);
+      const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
       expect(model.edges.map(e => [e.source, e.target])).toEqual([[key(fullName), key('dbo.Reader')]]);
       expect(model.parseStats?.droppedRefs).toEqual([]);
     },
@@ -223,7 +242,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
       { fullName: '[Sales].[Order"Part]', type: 'table' },
       { fullName: 'dbo.Reader', type: 'view', bodyScript: 'SELECT * FROM "Sales"."Order""Part"' },
     ];
-    const model = buildModel(objects, [], objects, undefined, false, undefined, cs);
+    const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
     expect(model.edges.map(e => [e.source, e.target])).toEqual([[key(objects[0].fullName), key('dbo.Reader')]]);
   });
 
@@ -232,7 +251,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     for (const bodyScript of [`SELECT * FROM ${remote}`, 'SELECT 1']) {
       const objects: ExtractedObject[] = [{ fullName: 'dbo.Reader', type: 'view', bodyScript }];
       const deps = bodyScript === 'SELECT 1' ? [{ sourceName: 'dbo.Reader', targetName: remote }] : [];
-      const model = buildModel(objects, deps, objects, 'CurrentDB', true, undefined, cs);
+      const model = buildModel(PARSE_RULES, objects, deps, objects, 'CurrentDB', true, undefined, cs);
       expect(model.edges.map(e => [e.source, e.target])).toEqual([[key(remote), key('dbo.Reader')]]);
       const database = model.nodes.find(n => n.externalType === 'db')?.externalDatabase;
       expect(cs ? database : database?.toLowerCase()).toBe(cs ? 'Archive.DB' : 'archive.db');
@@ -246,7 +265,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
         { fullName: 'dbo.Reader', type: 'view', bodyScript: `SELECT * FROM ${reference}` },
         { fullName: 'dbo.Writer', type: 'procedure', bodyScript: `INSERT INTO ${reference} (Value) VALUES (1)` },
       ];
-      const model = buildModel(objects, [], objects, 'CurrentDB', true, undefined, cs);
+      const model = buildModel(PARSE_RULES, objects, [], objects, 'CurrentDB', true, undefined, cs);
       expect(model.edges.map(e => [e.source, e.target]).sort()).toEqual(cs && reference.includes('[sales]') ? [] : [
         [key('Sales.Mixed'), key('dbo.Reader')], [key('dbo.Writer'), key('Sales.Mixed')],
       ].sort());
@@ -256,19 +275,19 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
 
   it('does not invent a loaded node or remote node for an unknown current-database object', () => {
     const objects: ExtractedObject[] = [{ fullName: 'dbo.Reader', type: 'view', bodyScript: 'SELECT * FROM CurrentDB.Sales.Unknown' }];
-    const model = buildModel(objects, [], objects, 'CurrentDB', true, undefined, cs);
+    const model = buildModel(PARSE_RULES, objects, [], objects, 'CurrentDB', true, undefined, cs);
     expect(model.edges).toEqual([]);
     expect(model.nodes.map(node => node.id)).toEqual([key('dbo.Reader')]);
   });
 
   it('resolves CTE chains with mixed casing only under CI', () => {
     const sql = 'WITH Mixed AS (SELECT * FROM Sales.Source), Next AS (SELECT * FROM MIXED) UPDATE NEXT SET Value=1';
-    expect(parseSqlBody(sql, undefined, cs).targets).toEqual(cs ? [] : [key('Sales.Source')]);
+    expect(parseSqlBody(PARSE_RULES, sql, undefined, cs).targets).toEqual(cs ? [] : [key('Sales.Source')]);
   });
 
   it('resolves equivalent quoted CTE aliases without folding exact CS casing', () => {
     const sql = 'WITH [Mixed] AS (SELECT * FROM Sales.Source) UPDATE Mixed SET Value=1';
-    expect(parseSqlBody(sql, undefined, cs).targets).toEqual([key('Sales.Source')]);
+    expect(parseSqlBody(PARSE_RULES, sql, undefined, cs).targets).toEqual([key('Sales.Source')]);
   });
 
   it.each([
@@ -280,16 +299,16 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     { sql: 'UPDATE A SET Value=1 FROM [Sales;Dept].[Source] AS A;', target: ['[Sales;Dept].[Source]'] },
     { sql: 'UPDATE A SET Value=1 FROM "Sales;Dept"."Source" AS A;', target: ['[Sales;Dept].[Source]'] },
   ])('binds UPDATE aliases using catalog policy: $sql', ({ sql, target }) => {
-    expect(parseSqlBody(sql, undefined, cs).targets).toEqual(target.map(key));
+    expect(parseSqlBody(PARSE_RULES, sql, undefined, cs).targets).toEqual(target.map(key));
   });
 
   it('resolves the write target after more than ten thousand UPDATE bindings', () => {
     const joins = Array.from({ length: 10_001 }, (_, index) => `JOIN Sales.Detail${index} AS d${index} ON 1=1`).join('\n');
-    const parsed = parseSqlBody(`UPDATE TargetAlias SET Value=1 FROM Sales.Source AS s\n${joins}\nJOIN Sales.Target AS TargetAlias ON 1=1;`, undefined, cs);
+    const parsed = parseSqlBody(PARSE_RULES, `UPDATE TargetAlias SET Value=1 FROM Sales.Source AS s\n${joins}\nJOIN Sales.Target AS TargetAlias ON 1=1;`, undefined, cs);
     expect(parsed.targets).toEqual([key('Sales.Target')]);
     expect(parsed.sources).toHaveLength(10_003);
     expect(parsed.sources).toContain(key('Sales.Target'));
-    expect(parseSqlBody('UPDATE TargetAlias SET Value=1 FROM Sales.Source AS s JOIN Sales.Target AS TargetAlias ON 1=1;', undefined, cs).targets).toEqual([key('Sales.Target')]);
+    expect(parseSqlBody(PARSE_RULES, 'UPDATE TargetAlias SET Value=1 FROM Sales.Source AS s JOIN Sales.Target AS TargetAlias ON 1=1;', undefined, cs).targets).toEqual([key('Sales.Target')]);
   });
 
   it('keeps a dot inside a system-looking user schema as an identifier segment', () => {
@@ -297,7 +316,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
       { fullName: '[sys.Report].[Source]', type: 'table' },
       { fullName: 'dbo.Reader', type: 'view', bodyScript: 'SELECT * FROM [sys.Report].[Source]' },
     ];
-    const model = buildModel(objects, [], objects, undefined, false, undefined, cs);
+    const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
     expect(model.edges.map(edge => [edge.source, edge.target])).toEqual([[key(objects[0].fullName), key('dbo.Reader')]]);
   });
 
@@ -306,9 +325,9 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
       { fullName: `${schema}.Source`, type: 'table' },
       { fullName: 'dbo.Reader', type: 'view', bodyScript: `SELECT * FROM ${schema}.Source` },
     ];
-    const model = buildModel(objects, [], objects, undefined, false, undefined, cs);
+    const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
     expect(model.edges.map(edge => [edge.source, edge.target])).toEqual(cs ? [[key(objects[0].fullName), key('dbo.Reader')]] : []);
-    const filtered = buildModel(objects.slice(1), [], objects, undefined, false, undefined, cs);
+    const filtered = buildModel(PARSE_RULES, objects.slice(1), [], objects, undefined, false, undefined, cs);
     expect(filtered.neighborIndex[key('dbo.Reader')]?.in ?? []).toEqual(cs ? [key(objects[0].fullName)] : []);
   });
 });
@@ -319,7 +338,7 @@ it('CS SQL escapes prevent a literal closing bracket from selecting a differentl
     { fullName: '[dbo].[a]]]]b]', type: 'table', columns: [{ name: 'Second', type: 'money', nullable: 'No', extra: '' }] },
     { fullName: 'dbo.Reader', type: 'view', bodyScript: 'SELECT * FROM [dbo].[a]]b]' },
   ];
-  const model = buildModel(objects, [{ sourceName: 'dbo.Reader', targetName: '[dbo].[a]]]]b]' }], objects, undefined, false, undefined, true);
+  const model = buildModel(PARSE_RULES, objects, [{ sourceName: 'dbo.Reader', targetName: '[dbo].[a]]]]b]' }], objects, undefined, false, undefined, true);
   expect(model.nodes.map(node => node.id)).toEqual(['[dbo].[a]]b]', '[dbo].[a]]]]b]', '[dbo].[Reader]']);
   const nodes = new Map(model.nodes.map(node => [node.id, node]));
   expect(resolveModelNodeId('[dbo].[a]]b]', nodes, true)).toBe('[dbo].[a]]b]');
@@ -332,22 +351,22 @@ it('CS SQL escapes prevent a literal closing bracket from selecting a differentl
 describe('identifier comparison follows checked catalog metadata', () => {
   it.each(['196608', '196609', 'garbled'])(
     'keeps schema, table, function and column twins separate only with checked CS metadata %s', (style) => {
-      const model = buildModelFromDmv({
-        platformInfo: rows(['identifier_collation', 'identifier_comparison_style'], [['Latin1_General_100_CS_AS', style]]),
-        nodes: rows(['schema_name', 'object_name', 'type_code', 'body_script'], [
-          ['Sales', 'Source', 'U', ''], ['sales', 'source', 'U', ''],
+      const model = buildModelFromDmv(PARSE_RULES, {
+        platformInfo: catalogMetadata([['Latin1_General_100_CS_AS', style]]),
+        nodes: makeDmvResult(dmvColumnNames.nodes, [
+          ['Sales', 'Source', 'U', null], ['sales', 'source', 'U', null],
           ['Sales', 'Read', 'IF', 'CREATE FUNCTION Sales.Read() RETURNS TABLE AS RETURN SELECT Value FROM Sales.Source'],
           ['sales', 'read', 'IF', 'CREATE FUNCTION sales.read() RETURNS TABLE AS RETURN SELECT value FROM sales.source'],
           ['dbo', 'Writer', 'P', 'INSERT INTO Sales.Source (Value) SELECT Value FROM Sales.Read() UNION ALL SELECT value FROM sales.read()'],
         ]),
-        columns: rows(['schema_name', 'table_name', 'ordinal', 'column_name', 'type_name', 'max_length', 'precision', 'scale', 'is_nullable', 'is_identity', 'is_computed'], [
+        columns: makeDmvResult(dmvColumnNames.columns, [
           ['Sales', 'Source', '1', 'Value', 'int', '4', '10', '0', '0', '0', '0'],
           ['Sales', 'Source', '2', 'value', 'money', '8', '19', '4', '0', '0', '0'],
           ['sales', 'source', '1', 'value', 'varchar', '20', '0', '0', '0', '0', '0'],
           ['Sales', 'Read', '1', 'Value', 'int', '4', '10', '0', '0', '0', '0'],
           ['sales', 'read', '1', 'value', 'varchar', '20', '0', '0', '0', '0', '0', '0'],
         ]),
-        dependencies: rows(['referencing_schema', 'referencing_name', 'referenced_schema', 'referenced_name'], []),
+        dependencies: makeDmvResult(dmvColumnNames.dependencies, []),
       });
       const cs = style === '196608';
       const key = (name: string) => normalizeName(name, cs);
@@ -365,23 +384,27 @@ describe('identifier comparison follows checked catalog metadata', () => {
 
   it.each(['-1', '1.5', 'NaN', '196608 trailing', '4294967296', '9007199254740993'])(
     'keeps legacy CI for invalid DMV comparison style %s', (style) => {
-      expect(dmv(style).identifierCaseSensitive).not.toBe(true);
-      expect(dmv(style).nodes).toHaveLength(1);
+      const model = dmv(style);
+      expect(model.identifierCaseSensitive).not.toBe(true);
+      expect(model.nodes).toHaveLength(1);
     },
   );
 
   it('does not infer catalog comparison from server or data collation fields', () => {
-    const platform = rows(['database_collation', 'server_collation'], [['Latin1_General_100_CS_AS', 'Latin1_General_100_CS_AS']]);
+    const platform = makeDmvResult(['database_collation', 'server_collation'], [['Latin1_General_100_CS_AS', 'Latin1_General_100_CS_AS']]);
     expect(dmv(undefined, undefined, platform).nodes).toHaveLength(1);
     expect(dmv('0', 'Latin1_General_100_BIN2').nodes).toHaveLength(2);
     expect(dmv('196609', 'Latin1_General_100_CS_AS').nodes).toHaveLength(1);
   });
 
   it('keeps CI when the effective catalog metadata is absent or contradictory', () => {
+    const result = makeDmvResult(['schema_name', 'type_code', 'object_count'], [
+      ['Sales', 'U', '1'], ['sales', 'U', '1'],
+    ]);
     for (const values of [[], [['Latin1_General_100_CS_AS', '196608'], ['Latin1_General_100_CI_AS', '196609']]]) {
-      const platform = rows(['identifier_collation', 'identifier_comparison_style'], values);
+      const platform = catalogMetadata(values);
       expect(dmv(undefined, undefined, platform).nodes).toHaveLength(1);
-      expect(buildSchemaPreview(rows(['schema_name', 'type_code', 'object_count'], [['Sales', 'U', '1'], ['sales', 'U', '1']]), platform).schemas).toHaveLength(1);
+      expect(buildSchemaPreview(result, platform).schemas).toHaveLength(1);
     }
   });
 
@@ -392,14 +415,14 @@ describe('identifier comparison follows checked catalog metadata', () => {
     { containment: 'garbled', catalog: undefined, cs: false },
   ])('uses contained DACPAC catalog comparison for $containment/$catalog', async ({ containment, catalog, cs }) => {
     const buffer = await archive('True', catalog, false, containment);
-    const model = await extractDacpac(buffer);
+    const model = await extractDacpac(PARSE_RULES, buffer);
     expect(model.nodes).toHaveLength(cs ? 2 : 1);
     const preview = await extractSchemaPreview(buffer);
-    expect(extractDacpacFiltered(preview.elements, new Set(['dbo']), preview.dspName, undefined, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive }).nodes).toHaveLength(cs ? 2 : 1);
+    expect(extractDacpacFiltered(PARSE_RULES, preview.elements, new Set(['dbo']), preview.dspName, undefined, { identifierCaseSensitive: preview.identifierCaseSensitive }).nodes).toHaveLength(cs ? 2 : 1);
   });
 
   it('does not allow caller options to override missing checked DACPAC metadata', async () => {
-    const model = await extractDacpac(await archive(undefined, '0', true), undefined, undefined, { identifierCaseSensitive: true });
+    const model = await extractDacpac(PARSE_RULES, await archive(undefined, '0', true), undefined, { identifierCaseSensitive: true });
     expect(model.nodes).toHaveLength(1);
     expect(model.identifierCaseSensitive).not.toBe(true);
   });
@@ -409,7 +432,7 @@ describe('identifier comparison follows checked catalog metadata', () => {
     const xml = await zip.file('model.xml')!.async('string');
     zip.file('model.xml', xml.replace('<Property Name="CatalogCollation" Value="0"/>', '<Property Name="CatalogCollation" Value="0"/><Property Name="CatalogCollation" Value="1"/>'));
     const buffer = await zip.generateAsync({ type: 'uint8array' });
-    expect((await extractDacpac(buffer)).nodes).toHaveLength(1);
+    expect((await extractDacpac(PARSE_RULES, buffer)).nodes).toHaveLength(1);
     expect((await extractSchemaPreview(buffer)).preview.identifierCaseSensitive).not.toBe(true);
   });
 });
@@ -439,7 +462,7 @@ it.each([
       ${cs ? computed('LowerCaseTwin', 'value', `${owner}.[value]`) : ''}
     </Relationship></Element>
   </Model></DataSchemaModel>`);
-  const model = await extractDacpac(await zip.generateAsync({ type: 'uint8array' }));
+  const model = await extractDacpac(PARSE_RULES, await zip.generateAsync({ type: 'uint8array' }));
   const types = new Map(model.nodes[0].columns?.map(column => [column.name, column.type]));
   expect(types.get('Exact')).toBe('int');
   expect(types.get('WrongColumnCase')).toBe(cs ? '—' : 'int');

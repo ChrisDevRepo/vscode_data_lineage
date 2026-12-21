@@ -6,8 +6,8 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { Tooltip } from './ui/Tooltip';
-import { isIndirectOnly, type ColumnTransformClass } from '../engine/shared/bridgeContract';
-import { COLUMN_EDGE_DIM_OPACITY } from '../engine/columnTraceView';
+import { COLUMN_TRANSFORM_DIRECTION, type ColumnTransformClass } from '../engine/shared/bridgeContract';
+import { COLUMN_EDGE_DIM_OPACITY, COLUMN_TRANSFORM_CLASS_LABELS } from '../engine/columnTraceView';
 import type { ColumnLineState } from '../engine/columnTraceView';
 
 /** Stroke width of a column-view edge lit by hover or selection. */
@@ -17,9 +17,8 @@ const LIT_STROKE_WIDTH = 1.6;
 const DIM_STROKE_WIDTH = 1;
 
 /**
- * Dash pattern of an edge that only shaped which rows arrive, never the value (OpenLineage's
- * INDIRECT class, e.g. a WHERE or JOIN predicate column). An INDIRECT-only edge in
- * `COLUMN_TRANSFORM_DIRECTION` is drawn dashed.
+ * Dash pattern for object-level lines, which carry no column value. A combined line of indirect
+ * columns (predicate or co-input) is dashed too.
  */
 const INDIRECT_DASH_PATTERN = '5 4';
 
@@ -33,8 +32,8 @@ const CHIP_GLYPH_SIZE = 20;
 const CHIP_MAX_GLYPHS = 2;
 
 /**
- * Payload a column-view edge carries to its renderer; indexed to satisfy React Flow's edge-data
- * constraint. `lit` is resolved by the canvas, which owns the hovered column path.
+ * Edge payload. The index signature satisfies React Flow's edge-data constraint; the canvas
+ * resolves `lit`.
  */
 export interface ColumnTraceEdgeData extends Record<string, unknown> {
   /** Whether the value changed between the two endpoints. */
@@ -51,44 +50,41 @@ export interface ColumnTraceEdgeData extends Record<string, unknown> {
   transforms?: ColumnTransformClass[];
   /** One-clause model note for the edge; absent whenever the model offered none. */
   note?: string;
-  /**
-   * Object-level dependency rather than a column thread: drawn broken (no column value crosses it)
-   * and never marked with a chip.
-   */
+  /** Object-level dependency, not a column thread; drawn dashed. Chipped only when it combines
+  * indirect columns. */
   objectLevel?: boolean;
+  /** Indirect columns a combined object-level line stands for, named in its tooltip. */
+  columns?: string[];
 }
 
-/** Display name of a transform class, as the first line of the chip tooltip; user-facing. */
-const COLUMN_TRANSFORM_CLASS_LABELS: Readonly<Record<ColumnTransformClass, string>> = {
-  pass_through: 'Pass through',
-  compute: 'Compute',
-  aggregate: 'Aggregate',
-  combine: 'Combine',
-  filter: 'Filter',
-};
+export { COLUMN_TRANSFORM_CLASS_LABELS };
 
-/** The distinct non-identity classes an edge marks — one glyph and one label per class. */
-function markedTransformClasses(transforms: readonly ColumnTransformClass[] | undefined): ColumnTransformClass[] {
-  return [...new Set(transforms ?? [])].filter(c => c !== 'pass_through');
+/**
+ * Distinct classes an edge marks, one glyph and label each. A value-only edge stays unmarked.
+ * `pass_through` is kept only on combined lines and beside a combine or filter class.
+ */
+function markedTransformClasses(transforms: readonly ColumnTransformClass[] | undefined, combinedLine: boolean): ColumnTransformClass[] {
+  const classes = [...new Set(transforms ?? [])];
+  const keepIdentity = combinedLine || classes.some(c => COLUMN_TRANSFORM_DIRECTION[c] === 'INDIRECT');
+  return keepIdentity ? classes : classes.filter(c => c !== 'pass_through');
 }
 
 /**
- * Tooltip text of the marker chip: the class names, then the model's one-clause note when it gave
- * one, else the structural description.
- *
- * A `pass_through`-only edge never reaches here (it renders no chip). `filter`/`combine` are
- * INDIRECT, so the fallback describes what the edge does to the row set, not a value change.
- * Exported so the contract is testable without hover.
- * @internal
+ * Marker chip tooltip: class names, then the model's note or the structural fallback. A
+ * `pass_through`-only column edge renders no chip, so it never reaches here. Exported for tests
+ * without hover.
  */
-export function describeColumnEdge(data: Pick<ColumnTraceEdgeData, 'sourceColumn' | 'targetColumn' | 'transforms' | 'note'>): string {
-  const classes = markedTransformClasses(data.transforms);
+export function describeColumnEdge(data: Pick<ColumnTraceEdgeData, 'sourceColumn' | 'targetColumn' | 'transforms' | 'note' | 'columns'>): string {
+  const classes = markedTransformClasses(data.transforms, !!data.columns);
+  if (data.columns) {
+    const columns = data.columns.join(', ');
+    const role = classes.some(c => COLUMN_TRANSFORM_DIRECTION[c] === 'DIRECT') ? 'used here, off the traced path' : 'shapes which rows reach here';
+    return `${classes.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]).join(' + ')}:\n${data.note ? `${columns}\n${data.note}` : `${columns} — ${role}.`}`;
+  }
   if (classes.length === 0) {
     return data.note ?? `${data.sourceColumn} → ${data.targetColumn} — the value changes here.`;
   }
-  const indirectOnly = isIndirectOnly(classes);
-  const detail = data.note
-    ?? `${data.sourceColumn} → ${data.targetColumn} — ${indirectOnly ? 'shapes which rows reach here.' : 'the value changes here.'}`;
+  const detail = data.note ?? `${data.sourceColumn} → ${data.targetColumn} — the value changes here.`;
   return `${classes.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]).join(' + ')}:\n${detail}`;
 }
 
@@ -112,10 +108,8 @@ function GlyphSvg({ transformClass, children }: { transformClass: ColumnTransfor
 }
 
 /**
- * Mark drawn for one transform class, as inline SVG (the webview ships no icon library): arrow
- * copies, `fx` computes, sigma aggregates, overlapping circles join, funnel filters. Stroked
- * primitives in the shared 24-unit box, so they read as one family; DIRECT vs INDIRECT is the
- * line's dash, never the chip.
+ * Inline SVG glyph per transform class; the webview ships no icon library. Stroked primitives in
+ * a shared 24-unit box. Direction is shown by the line's dash, never by the chip.
  */
 function TransformClassGlyph({ transformClass }: { transformClass: ColumnTransformClass }) {
   switch (transformClass) {
@@ -139,7 +133,7 @@ function TransformClassGlyph({ transformClass }: { transformClass: ColumnTransfo
             fontSize="15"
             fontStyle="italic"
             fontWeight="600"
-            fontFamily="var(--vscode-font-family, sans-serif)"
+            fontFamily="var(--ln-font-family)"
           >
             fx
           </text>
@@ -168,9 +162,8 @@ function TransformClassGlyph({ transformClass }: { transformClass: ColumnTransfo
 }
 
 /**
- * Open ring drawn in an unclassified chip. It has no orientation, so it cannot read as a direction,
- * and stays unfilled because the legend uses a filled dot for a view. r=7 in the 24-unit box lands
- * as a ~5.8px ring in the 20px glyph box.
+ * Open ring for an unclassified chip. It has no orientation and stays unfilled, since a filled
+ * dot means a view in the legend. r=7 in the 24-unit box renders as ~5.8px in the 20px glyph box.
  * @internal
  */
 export function ColumnTransformGlyph() {
@@ -190,12 +183,10 @@ export function ColumnTransformGlyph() {
 }
 
 /**
- * Renders one column-view edge and, where the trace recorded a transformation, its marker chip.
- *
- * A custom edge, not React Flow's `label` (inert text, no pointer callback), because the chip is
- * the hover trigger; the bare line does nothing. A model-classified edge shows one glyph per class
- * (capped, the rest collapsed into a count), an unclassified one the neutral ring, and a
- * `pass_through`-only edge no chip.
+ * Column-view edge with its marker chip when the trace recorded a transform. A custom edge rather
+ * than React Flow's `label`, which has no pointer callback; the chip is the hover trigger.
+ * Classified edges show one glyph per class (capped, the rest as a count); unclassified edges show
+ * the neutral ring.
  */
 export const ColumnTraceEdge = memo(function ColumnTraceEdge({
   sourceX,
@@ -207,7 +198,7 @@ export const ColumnTraceEdge = memo(function ColumnTraceEdge({
   markerEnd,
   data,
 }: EdgeProps) {
-  const { state, lit, focused, sourceColumn, targetColumn, transforms, note, objectLevel } = (data ?? {}) as ColumnTraceEdgeData;
+  const { state, lit, focused, sourceColumn, targetColumn, transforms, note, columns, objectLevel } = (data ?? {}) as ColumnTraceEdgeData;
   const [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
     sourceY,
@@ -217,14 +208,13 @@ export const ColumnTraceEdge = memo(function ColumnTraceEdge({
     targetPosition,
   });
   const opacity = lit ? 1 : COLUMN_EDGE_DIM_OPACITY;
-  const classes = markedTransformClasses(transforms);
+  const classes = markedTransformClasses(transforms, !!columns);
   const identityOnly = (transforms?.length ?? 0) > 0 && classes.length === 0;
-  const indirect = !!objectLevel || isIndirectOnly(classes);
-  const showChip = !objectLevel && !identityOnly && (state === 'transformation' || classes.length > 0);
+  const showChip = objectLevel ? classes.length > 0 : !identityOnly && (state === 'transformation' || classes.length > 0);
   const shown = classes.slice(0, CHIP_MAX_GLYPHS);
   const overflow = classes.length - shown.length;
   const stroke = lit ? 'var(--ln-focus-border)' : 'var(--ln-edge-color)';
-  const description = showChip ? describeColumnEdge({ sourceColumn, targetColumn, transforms, note }) : '';
+  const description = showChip ? describeColumnEdge({ sourceColumn, targetColumn, transforms, note, columns }) : '';
 
   return (
     <>
@@ -235,7 +225,7 @@ export const ColumnTraceEdge = memo(function ColumnTraceEdge({
           stroke,
           strokeWidth: lit ? LIT_STROKE_WIDTH : DIM_STROKE_WIDTH,
           opacity,
-          ...(indirect ? { strokeDasharray: INDIRECT_DASH_PATTERN } : {}),
+          ...(objectLevel ? { strokeDasharray: INDIRECT_DASH_PATTERN } : {}),
         }}
       />
       {showChip && (

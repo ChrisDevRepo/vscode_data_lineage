@@ -86,9 +86,8 @@ function HoverBadge({ label, count, widthClass, children }: {
 }
 
 /**
- * Hoverable In or Out count badge; the popover lists objects grouped by schema, sorted
- * alphabetically. A ⊘ suffix marks an object known but not rendered in the current graph (filtered
- * out by type filter, focus schema or search).
+ * Hoverable In or Out count; the popover lists objects by schema. A ⊘ marks an object hidden by
+ * the current type, schema or search filter.
  */
 function NeighborHoverList({
   label, count, ids, catalog, visibleNodeIds,

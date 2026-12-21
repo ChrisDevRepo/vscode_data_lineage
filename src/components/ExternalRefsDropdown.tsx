@@ -20,10 +20,8 @@ const EXTERNAL_REFS_ICON = (
   </svg>
 );
 
-/**
- * Dropdown for filtering external references: a master toggle for all, and checkboxes per type
- * (file sources, cross-database links).
- */
+/** Filters external references: a master toggle, plus a checkbox per type (file sources,
+* cross-database links). */
 export const ExternalRefsDropdown = memo(function ExternalRefsDropdown({
   showExternalRefs,
   externalRefTypes,

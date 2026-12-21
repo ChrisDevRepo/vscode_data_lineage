@@ -3,7 +3,7 @@ import { searchCatalog } from './modelSearch';
 
 /** Searchable node fields required by autocomplete. */
 export interface AutocompleteNode {
-  /** Unique identifier of the node (schema.object). */
+  /** Unique identifier of the node. */
   id: string;
   /** Name of the database object. */
   name: string;
@@ -13,9 +13,11 @@ export interface AutocompleteNode {
   type: ObjectType;
 }
 
+/** Exact selection or free-text graph search. */
+export type SearchTarget = { nodeId: string } | { name: string };
+
 /**
- * Filters and ranks autocomplete suggestions for a search term, only from 2 characters on, to avoid
- * needless computation and UI noise. `limit` defaults to 10.
+ * Ranks suggestions for a term. Terms under 2 characters yield none (noise, cost).
  */
 export function filterSuggestions(
   nodes: AutocompleteNode[],
@@ -23,5 +25,5 @@ export function filterSuggestions(
   limit = 10,
 ): AutocompleteNode[] {
   if (term.length < 2) return [];
-  return searchCatalog(nodes, term, undefined, undefined, limit);
+  return searchCatalog(nodes, term, limit);
 }

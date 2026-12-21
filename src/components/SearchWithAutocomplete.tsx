@@ -1,18 +1,19 @@
 import { memo, useMemo, useCallback, useState } from 'react';
 import { FloatingPortal, useFloating, offset, flip, shift, size, autoUpdate } from '@floating-ui/react';
 import type { ObjectType } from '../engine/types';
-import { filterSuggestions, type AutocompleteNode } from '../utils/autocomplete';
+import { filterSuggestions, type AutocompleteNode, type SearchTarget } from '../utils/autocomplete';
+import { partitionByVisibility } from '../utils/partitionByVisibility';
 import { useAutocomplete } from '../hooks/useAutocomplete';
-import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
+import { useAppShortcut } from '../hooks/useKeyboardShortcut';
 import { SuggestionList } from './ui/SuggestionList';
 import { Tooltip } from './ui/Tooltip';
 import { CloseIcon } from './ui/CloseIcon';
 import { disabledControl } from './ui/disabledControl';
-import { SHORTCUT_KEYS } from '../ui/keyboardShortcuts';
+import { TraceIcon } from './ui/TraceIcon';
 
 interface SearchWithAutocompleteProps {
-  /** Callback to execute a node search/jump; `schema` disambiguates results with the same name. */
-  onExecuteSearch?: (name: string, schema?: string) => void;
+  /** Callback to focus an exact selection or search free text. */
+  onExecuteSearch?: (target: SearchTarget) => void;
   onStartTrace?: (nodeId: string) => void;
   /** When set, Start Trace renders disabled with this reason instead of starting a trace. */
   startTraceDisabledReason?: string;
@@ -40,17 +41,10 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
     [allNodes, searchTerm],
   );
 
-  const { suggestions, collapsedSuggestions, otherSuggestions } = useMemo(() => {
-    const rendered: typeof allSuggestions = [];
-    const collapsed: typeof allSuggestions = [];
-    const filtered: typeof allSuggestions = [];
-    for (const n of allSuggestions) {
-      if (!visibleNodeIds.has(n.id)) filtered.push(n);
-      else if (collapsedSchemaNodeIds?.has(n.id)) collapsed.push(n);
-      else rendered.push(n);
-    }
-    return { suggestions: rendered, collapsedSuggestions: collapsed, otherSuggestions: filtered };
-  }, [allSuggestions, visibleNodeIds, collapsedSchemaNodeIds]);
+  const { visible: suggestions, clustered: collapsedSuggestions, other: otherSuggestions } = useMemo(
+    () => partitionByVisibility(allSuggestions, n => n.id, visibleNodeIds, collapsedSchemaNodeIds),
+    [allSuggestions, visibleNodeIds, collapsedSchemaNodeIds],
+  );
 
   const allVisibleSuggestions = useMemo(
     () => [...suggestions, ...collapsedSuggestions, ...otherSuggestions],
@@ -64,8 +58,9 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
     inputRef,
     dropdownRef,
     handleArrowKeys,
-  } = useAutocomplete(allVisibleSuggestions, searchTerm);
+  } = useAutocomplete(allVisibleSuggestions, searchTerm, true);
 
+  const showNoResults = isOpen && allSuggestions.length === 0;
   const { refs, floatingStyles } = useFloating({
     open: isOpen,
     placement: 'bottom-start',
@@ -87,20 +82,20 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
     refs.setFloating(node);
   }, [dropdownRef, refs]);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.quickJump, () => inputRef.current?.focus(), true);
+  useAppShortcut('quickJump', () => inputRef.current?.focus(), true);
 
   const closeSearch = useCallback(() => {
     setSearchTerm('');
     setIsOpen(false);
   }, [setIsOpen]);
 
-  const executeSearch = useCallback((name: string, schema?: string) => {
-    onExecuteSearch?.(name, schema);
+  const executeSearch = useCallback((target: SearchTarget) => {
+    onExecuteSearch?.(target);
     closeSearch();
   }, [onExecuteSearch, closeSearch]);
 
   const selectSuggestion = useCallback((node: AutocompleteNode) => {
-    executeSearch(node.name, node.schema);
+    executeSearch({ nodeId: node.id });
   }, [executeSearch]);
 
   return (
@@ -108,6 +103,9 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
       <input
         ref={inputRef}
         type="text"
+        role="combobox"
+        aria-expanded={isOpen}
+        aria-autocomplete="list"
         value={searchTerm}
         onChange={(e) => setSearchTerm(e.target.value)}
         onKeyDown={(e) => {
@@ -117,7 +115,7 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
             if (allVisibleSuggestions.length > 0) {
               selectSuggestion(allVisibleSuggestions[selectedIndex]);
             } else if (searchTerm.trim()) {
-              executeSearch(searchTerm.trim());
+              executeSearch({ name: searchTerm.trim() });
             }
           } else if (e.key === 'Escape') {
             if (searchTerm || isOpen) e.stopPropagation();
@@ -143,7 +141,7 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
         </div>
       )}
 
-      {isOpen && (
+      {isOpen && !showNoResults && (
         <FloatingPortal>
           <SuggestionList
             suggestions={suggestions}
@@ -174,9 +172,7 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
                     aria-label={`Start Trace from ${node.name}`}
                     className="shrink-0 w-7 h-7 flex items-center justify-center rounded-sm hover:opacity-70 ln-text-link disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:opacity-40"
                   >
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672Zm-7.518-.267A8.25 8.25 0 1 1 20.25 10.5M8.288 14.212A5.25 5.25 0 1 1 17.25 10.5" />
-                  </svg>
+                  <TraceIcon />
                 </button>
                 </Tooltip>
               );
@@ -185,10 +181,10 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
         </FloatingPortal>
       )}
 
-      {!isOpen && searchTerm.length >= 2 && allSuggestions.length === 0 && (
+      {showNoResults && (
         <FloatingPortal>
           <div
-            ref={refs.setFloating}
+            ref={mergedDropdownRef}
             role="status"
             style={floatingStyles}
             className="z-50 rounded-md shadow-lg ln-dropdown px-3 py-2 text-xs ln-text-muted"

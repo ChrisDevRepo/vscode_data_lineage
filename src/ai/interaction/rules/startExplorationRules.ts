@@ -1,25 +1,91 @@
-import type { InteractionRuleResult } from '../types';
+import { normalizeNodeReferenceText } from '../../../engine/shared/nodeIdResolution';
+import { normalizeName } from '../../../engine/shared/sqlIdentifier';
+import { ANY_IDENT } from '../../../engine/shared/sqlRegex';
+import { quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../../utils/sql';
 import { DEFAULT_EXPLORATION_QUESTION } from '../../sm/smTypes';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
-import { ISSUES, makeRejection } from '../../support/toolErrorEnvelope';
+import { makeRejection, type ToolRejection } from '../../support/toolErrorEnvelope';
+
+/** `null` means the rule passed. */
+type InteractionRuleResult = ToolRejection | null;
+
+const NAME_PART = `(?:${ANY_IDENT.source}|"(?:[^"]|"")+")`;
+const NAME_REFERENCE = new RegExp(`${NAME_PART}(?:\\s*\\.\\s*${NAME_PART})*`, 'gu');
+const SINGLE_IDENTIFIER = new RegExp(`^(?:${ANY_IDENT.source})$`, 'u');
 
 /**
- * Resolves the canonical user question for an exploration. User-authored text always wins over the
- * model's paraphrase (otherwise the stored question is often the model's restatement or the literal
- * placeholder default, which anchors every hop and synthesis to the wrong text): the retained
- * verbatim discovery prompt covers approve-gate and follow-up flows, the current turn's verbatim
- * prompt covers direct free-text entry, and only then the model-supplied `question`.
- * `pendingInitQuestion` outranks the turn's prompt because callers supply it only while refining a
- * held proposal, where the prompt is the scope change ("skip DimCalendar") and it is the last
- * surviving copy of the question once the sliding-memory wipe removes the original chat turn.
+ * Complete identifier tokens for counting verbatim designation occurrences. A qualified column is
+ * one token (its table prefix is not a second occurrence); the dot stays strict so a sentence-final
+ * period is not read as a qualifier. Same grammar as NAME_REFERENCE.
+ */
+export const NAME_TOKEN = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}_@$#.\[\]"])${NAME_PART}(?:\.${NAME_PART})*(?![\p{L}\p{M}\p{N}_@$#\[\]"])`,
+  'gu',
+);
+
+interface MentionCatalog {
+  readonly nodes: ReadonlyArray<{ id: string; name: string; type: string }>;
+  readonly identifierCaseSensitive?: boolean;
+}
+
+/** Only tables and views are eligible column-trace mentions. */
+export function mentionedCtObjects(prompt: string, model: MentionCatalog): ReadonlySet<string> {
+  return mentionedObjects(prompt, model, 'ct');
+}
+
+/**
+ * All catalog identities the text may name. Qualified spellings resolve against the catalog; bare
+ * names keep every match. A mention alone grants no start or exclusion role.
+ */
+export function mentionedObjects(prompt: string, model: MentionCatalog, mode: 'ct' | 'discovery'): ReadonlySet<string> {
+  const caseSensitive = model.identifierCaseSensitive;
+  const key = (name: string) => schemaKey(name, caseSensitive);
+  const byName = new Map<string, string[]>();
+  const byQualifiedName = new Map<string, string>();
+  for (const node of model.nodes) {
+    if (mode === 'ct' && node.type !== 'table' && node.type !== 'view') continue;
+    const name = key(node.name);
+    const ids = byName.get(name);
+    if (ids) ids.push(node.id);
+    else byName.set(name, [node.id]);
+    byQualifiedName.set(normalizeName(node.id, caseSensitive), node.id);
+  }
+
+  const mentions = new Set<string>();
+  const referenceText = normalizeNodeReferenceText(prompt);
+  for (const [raw] of referenceText.matchAll(NAME_REFERENCE)) {
+    const parts = splitSqlName(raw).map(part => stripBrackets(part.trim()));
+    let qualified = false;
+    for (let index = 1; index < parts.length; index++) {
+      const name = `${quoteIdentifier(parts[index - 1])}.${quoteIdentifier(parts[index])}`;
+      const id = byQualifiedName.get(normalizeName(name, caseSensitive));
+      if (id) { mentions.add(id); qualified = true; }
+    }
+    if (!qualified) {
+      for (const part of parts) for (const id of byName.get(key(part)) ?? []) mentions.add(id);
+    }
+  }
+  // A chat message may use a catalog label with spaces or punctuation without SQL delimiters.
+  const normalizedPrompt = key(referenceText);
+  for (const [name, ids] of byName) {
+    if (!SINGLE_IDENTIFIER.test(name) && normalizedPrompt.includes(name)) {
+      for (const id of ids) mentions.add(id);
+    }
+  }
+  return mentions;
+}
+
+/**
+ * Canonical question from user-authored text only, never the model's paraphrase (it would anchor
+ * every hop and synthesis to the wrong text). `pendingInitQuestion` outranks the turn's prompt:
+ * callers supply it only while refining a held proposal, where the prompt is the scope change
+ * ("skip DimCalendar") and the question's last surviving copy once the sliding-memory wipe runs.
  *
- * @param sources - The candidate question sources in provenance order.
  * @returns The canonical question, or null when no source is available.
  */
 export function resolveCanonicalQuestion(sources: {
   lastDiscoveryQuestion: string | null;
   currentTurnPrompt: string | null;
-  modelQuestion: string | undefined;
   pendingInitQuestion: string | undefined;
 }): string | null {
   const pick = (v: string | null | undefined): string | null =>
@@ -28,32 +94,19 @@ export function resolveCanonicalQuestion(sources: {
       : null;
   return pick(sources.lastDiscoveryQuestion)
     ?? pick(sources.pendingInitQuestion)
-    ?? pick(sources.currentTurnPrompt)
-    ?? pick(sources.modelQuestion);
+    ?? pick(sources.currentTurnPrompt);
 }
 
 /** Rejects named columns inherited into a BB refine without mutating state; `null` if none. */
-export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | undefined): InteractionRuleResult {
+export function evaluateBbTargetColumnsRule(targetColumns: readonly string[] | null | undefined): InteractionRuleResult {
   if (!targetColumns?.length) return null;
-  return makeRejection({ code: REJECTION_CODES.ctFieldForbiddenInBb, hint: ISSUES[REJECTION_CODES.ctFieldForbiddenInBb].correction });
+  return makeRejection({ fault: { code: REJECTION_CODES.ctFieldForbiddenInBb, path: ['targetColumns'], typed: false }, reasonGroup: 'plain' });
 }
 
-/**
- * Duplicate-start guard for live engines in the same session when no refine loop is active; an
- * error when already started without refining, else null.
- */
-export function evaluateAlreadyStartedRule(
-  hasLiveEngine: boolean,
-  sameSession: boolean,
-  isRefining: boolean,
-): InteractionRuleResult {
-  if (!(hasLiveEngine && sameSession && !isRefining)) return null;
-  return makeRejection({
-    code: REJECTION_CODES.alreadyStarted,
-    reason: 'An exploration is already running in this turn.',
-    hint: 'Send lineage_submit_findings for the current object; each accepted finding serves the next queued object.',
-    detail: { next_action: 'submit_findings' },
-  });
+/** Duplicate-start guard: an error when a live engine exists and the turn is not refining. */
+export function evaluateAlreadyStartedRule(hasLiveEngine: boolean, isRefining: boolean): InteractionRuleResult {
+  if (!(hasLiveEngine && !isRefining)) return null;
+  return makeRejection({ fault: { code: REJECTION_CODES.alreadyStarted }, detail: { next_action: 'submit_findings' } });
 }
 
 /**
@@ -65,19 +118,5 @@ export function evaluateParallelStartRule(
   currentRoundId: number,
 ): InteractionRuleResult {
   if (priorStartRoundId === null || priorStartRoundId !== currentRoundId) return null;
-  return makeRejection({
-    code: REJECTION_CODES.parallelCallForbidden,
-    reason: 'lineage_start_exploration was already called in this reply.',
-    hint: 'Send lineage_submit_findings for the current object; each accepted finding serves the next queued object.',
-    detail: { next_action: 'submit_findings' },
-  });
-}
-
-/** A supplement needs a completed engine archive; an error when incomplete, else null. */
-export function evaluateSupplementPrereqRule(engineStatus: string | null): InteractionRuleResult {
-  if (engineStatus === 'complete') return null;
-  return makeRejection({
-    code: REJECTION_CODES.supplementRequiresCompleteEngine,
-    hint: `supplement requires a completed prior exploration. Current engine status: ${engineStatus ?? 'none'}. Start a fresh exploration instead (omit the 'supplement' field, provide 'origin').`,
-  });
+  return makeRejection({ fault: { code: REJECTION_CODES.parallelCallForbidden } });
 }

@@ -1,5 +1,21 @@
-import { useEffect, useRef } from 'react';
-import { isTextEntryTarget, isTextEntryTargetWithContent } from '../ui/keyboardShortcuts';
+import { type RefObject, createContext, useCallback, useContext, useEffect, useRef } from 'react';
+import { DEFAULT_SHORTCUTS, SHORTCUT_KEYS, type AppShortcutId, hasShortcutModifier, isTextEntryTarget, isTextEntryTargetWithContent } from '../ui/keyboardShortcuts';
+
+/** Hosts may restrict graph actions for both shortcut registration and Help. */
+export const ShortcutContext = createContext(DEFAULT_SHORTCUTS);
+
+/** Registers a documented shortcut only when supported by this host. */
+export function useAppShortcut(
+  id: AppShortcutId,
+  callback: () => void,
+  preventDefault = false,
+  options: KeyboardShortcutOptions = {},
+): void {
+  const supported = useContext(ShortcutContext);
+  useKeyboardShortcut(SHORTCUT_KEYS[id], callback, preventDefault, {
+    ...options, active: supported.has(id) && options.active !== false,
+  });
+}
 
 /** Tuning knobs for one {@link useKeyboardShortcut} registration. */
 interface KeyboardShortcutOptions {
@@ -9,16 +25,33 @@ interface KeyboardShortcutOptions {
    */
   priority?: number;
   /**
-   * Passes the text-entry guard when the focused input/textarea/contenteditable is empty, so a
-   * step-back shortcut can exit the mode once the local field has nothing left to clear. Default:
-   * `false` (any text-entry focus blocks).
+   * Lets the text-entry guard pass when the focused field is empty, so a step-back shortcut can
+   * exit a mode once the field has nothing to clear. Default `false`: any text-entry focus blocks.
    */
   allowEmptyTextEntry?: boolean;
   /** Registers the shortcut only while `true`; toggling adds or removes it. Default: `true`. */
   active?: boolean;
 }
 
+/** Restricts document shortcuts to events originating in this embedded graph. */
+export const ShortcutRoot = createContext<RefObject<HTMLElement | null> | null>(null);
+
+/** Return focus to the owning graph when a transient control containing focus unmounts. */
+export function useShortcutFocusReturn() {
+  const root = useContext(ShortcutRoot);
+  return useCallback((element: HTMLElement | null) => {
+    if (!element || !root) return;
+    return () => {
+      const scope = root.current;
+      if (scope?.contains(element) && element.contains(element.ownerDocument.activeElement)) {
+        scope.focus({ preventScroll: true });
+      }
+    };
+  }, [root]);
+}
+
 interface RegisteredShortcut {
+  root: RefObject<HTMLElement | null> | null;
   keys: string[];
   priority: number;
   preventDefault: boolean;
@@ -27,19 +60,18 @@ interface RegisteredShortcut {
 }
 
 /**
- * Live shortcut registrations shared by every `useKeyboardShortcut` call. Competing handlers for
- * one key (an overlay's close vs. the mode-exit handler on Escape) resolve to one winner by
- * {@link KeyboardShortcutOptions.priority} instead of racing listeners with their own
- * `stopPropagation`.
+ * Live registrations shared by every `useKeyboardShortcut` call. Competing handlers for one key
+ * resolve to the highest {@link KeyboardShortcutOptions.priority} match, not to racing listeners.
  */
 const registry = new Set<RegisteredShortcut>();
 
 function dispatch(e: KeyboardEvent): void {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (hasShortcutModifier(e)) return;
   const key = e.key.toLowerCase();
   let winner: RegisteredShortcut | null = null;
   for (const entry of registry) {
     if (!entry.keys.includes(key)) continue;
+    if (entry.root && (!(e.target instanceof Node) || !entry.root.current?.contains(e.target))) continue;
     if (entry.isBlocked(e.target)) continue;
     if (!winner || entry.priority > winner.priority) winner = entry;
   }
@@ -64,13 +96,12 @@ function acquireListener(): () => void {
 }
 
 /**
- * Registers global keyboard shortcuts in the VS Code webview.
+ * Registers global keyboard shortcuts in the document.
  *
- * All registrations share one `document` `keydown` listener. Matching is case-insensitive and
- * ignores events with a Ctrl/Cmd/Alt modifier, so bare letters never collide with chords like
- * Ctrl+C. A match is blocked while a text-entry surface has focus; `allowEmptyTextEntry` relaxes
- * that to "while it holds content". Among active registrations matching a key, only the
- * highest-{@link KeyboardShortcutOptions.priority} unblocked one fires.
+ * All registrations share one `document` `keydown` listener. Matching is case-insensitive and skips
+ * Ctrl/Cmd/Alt chords, so bare letters never collide with Ctrl+C. A match is blocked while a
+ * text-entry surface has focus; `allowEmptyTextEntry` blocks only while it holds content. Only the
+ * highest-{@link KeyboardShortcutOptions.priority} unblocked match fires.
  *
  * @param key - Key or keys that trigger the callback, compared case-insensitively against
  *   `KeyboardEvent.key`.
@@ -92,6 +123,7 @@ export function useKeyboardShortcut(
   preventDefault = false,
   options: KeyboardShortcutOptions = {},
 ): void {
+  const root = useContext(ShortcutRoot);
   const callbackRef = useRef(callback);
   callbackRef.current = callback;
   const { priority = 0, allowEmptyTextEntry = false, active = true } = options;
@@ -101,6 +133,7 @@ export function useKeyboardShortcut(
     if (!active) return;
     const keys = (Array.isArray(key) ? key : [key]).map(k => k.toLowerCase());
     const entry: RegisteredShortcut = {
+      root,
       keys,
       priority,
       preventDefault,
@@ -113,5 +146,5 @@ export function useKeyboardShortcut(
       registry.delete(entry);
       release();
     };
-  }, [keysDep, preventDefault, priority, allowEmptyTextEntry, active]);
+  }, [root, keysDep, preventDefault, priority, allowEmptyTextEntry, active]);
 }

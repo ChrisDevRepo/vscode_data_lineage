@@ -4,7 +4,7 @@
  * Usage: `npm run build && node scripts/generate-third-party-notices.mjs`
  * With `--check`, writes nothing and exits 1 when the committed file differs from the generated one.
  *
- * The package set is read from what the bundlers actually emit: the sourcemaps of the two
+ * The package set is read from what the bundlers actually emit: the sourcemaps of the three
  * esbuild extension bundles (`out/*.js.map`) and the module list of a Vite webview build
  * (in memory, `write: false`). Dev tooling that never reaches a shipped bundle is not listed.
  * Everything above the `BEGIN GENERATED` marker (the vendored-code section) is kept.
@@ -35,7 +35,7 @@ function addModulePath(rawPath) {
   if (fs.existsSync(path.join(dir, 'package.json'))) packageDirs.add(dir);
 }
 
-for (const mapFile of ['out/extension.js.map', 'out/extensionRuntime.js.map']) {
+for (const mapFile of ['out/extension.js.map', 'out/extensionRuntime.js.map', 'out/regexSearch.worker.js.map']) {
   const abs = path.join(root, mapFile);
   if (!fs.existsSync(abs)) throw new Error(`${mapFile} missing — run \`npm run build\` first.`);
   const map = JSON.parse(fs.readFileSync(abs, 'utf8'));
@@ -81,15 +81,19 @@ function authorName(pkg) {
   return typeof a === 'string' ? a.replace(/\s*[<(].*$/, '') : a.name;
 }
 
-const entries = [...packageDirs].flatMap(dir => {
+// One package version can be installed in several node_modules directories; it is listed once.
+const byPackage = new Map();
+for (const dir of packageDirs) {
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-  if (repoOwned.has(pkg.name)) return [];
+  const key = `${pkg.name}@${pkg.version}`;
+  if (repoOwned.has(pkg.name) || byPackage.has(key)) continue;
   const text = licenseText(dir);
   const copyright =
     text?.split('\n').map(l => l.trim()).find(l => /^copyright\b|^\(c\)|^©/i.test(l)) ??
     (authorName(pkg) ? `Copyright (c) ${authorName(pkg)}` : 'Copyright held by the package authors');
-  return [{ name: pkg.name, version: pkg.version, license: licenseId(pkg), copyright, text }];
-}).sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+  byPackage.set(key, { name: pkg.name, version: pkg.version, license: licenseId(pkg), copyright, text });
+}
+const entries = [...byPackage.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 
 const missing = entries.filter(e => !e.text);
 const body = entries.map(e => [

@@ -2,10 +2,11 @@ import { useState, useCallback, useEffect, useMemo, useRef, startTransition } fr
 import Graph from 'graphology';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { TraceState, ExtensionConfig, DEFAULT_CONFIG, AnalysisType, DatabaseModel, type CustomNodeData } from '../engine/types';
-import { traceNodeWithLevels, applyTraceToFlow, computeShortestPath, buildGraphologyGraph } from '../engine/graphBuilder';
+import { applyTraceToFlow, buildGraphologyGraph } from '../engine/graphBuilder';
 import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, unionConnectingPaths } from '../engine/traceScope';
-import { notifyUser } from '../utils/notify';
+import { useHostDiagnostics } from './useHostDiagnostics';
 import { directNeighborIds } from '../engine/graphGuards';
+import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../engine/shared/lineageTrace';
 import { traceSizeByDepth } from '../engine/graphDisplayMode';
 
 /** State and control actions returned by `useInteractiveTrace`. */
@@ -61,6 +62,10 @@ interface UseInteractiveTraceReturn {
   resetTraceToStart: () => void;
   /** Adds a batch of direct scope neighbors in one update (tree level growth). */
   addTraceNeighbors: (nodeIds: string[]) => void;
+  /** Nodes eligible for interactive trace additions under the active outer filters. */
+  growableTraceNodeIds: ReadonlySet<string>;
+  /** Prunes an outer level in one edit through the shared removal policy. */
+  pruneTraceLevel: (nodeIds: string[]) => void;
   /** Traversal graph over the trace scope for tree path lighting and focus paths; null if none. */
   traceScopeGraph: Graph | null;
   /** Unfiltered traversal graph over the whole model; null until a model is loaded. */
@@ -88,6 +93,12 @@ const createTrace = (config: ExtensionConfig, overrides: Partial<TraceState>): T
   ...overrides,
 });
 
+/** Re-scopes `prev` to its base nodes plus the manual additions and prunes. */
+function withScope(prev: TraceState, manualAddedNodeIds: Set<string>, manualPrunedNodeIds: Set<string>, model: DatabaseModel): TraceState {
+  const scope = buildVisibleTraceScope(prev.baseNodeIds, manualAddedNodeIds, manualPrunedNodeIds, model.edges);
+  return { ...prev, manualAddedNodeIds, manualPrunedNodeIds, tracedNodeIds: scope.nodeIds, tracedEdgeIds: scope.edgeIds };
+}
+
 function isDirectNeighborOfScope(
   model: DatabaseModel,
   visibleNodeIds: ReadonlySet<string>,
@@ -98,22 +109,9 @@ function isDirectNeighborOfScope(
     || directNeighborIds(model, candidateNodeId, 'out').some(id => visibleNodeIds.has(id));
 }
 
-/** Pick BFS graph — auto-promotes to fullGraph when node is filtered out. */
-function resolveBfsGraph(
-  nodeId: string,
-  preferFull: boolean,
-  graph: Graph | null,
-  fullGraph: Graph | null,
-): { bfsGraph: Graph | null; autoPromoted: boolean } {
-  const preferred = preferFull ? (fullGraph ?? graph) : graph;
-  if (preferred?.hasNode(nodeId)) return { bfsGraph: preferred, autoPromoted: false };
-  if (!preferFull && fullGraph?.hasNode(nodeId)) return { bfsGraph: fullGraph, autoPromoted: true };
-  return { bfsGraph: preferred, autoPromoted: false };
-}
-
 /**
- * Manages interactive lineage traces and pathfinding. Auto-promotes to `fullGraph` when the
- * selected node is filtered out of the base graph, so the requested lineage is always visible.
+ * Interactive lineage traces and pathfinding. Auto-promotes to `fullGraph` when the selected node
+ * is filtered out of the base graph, so the requested lineage stays visible.
  *
  * @param model - The full model, required for unfiltered pathfinding.
  * @param baseRenderLimited - Whether the render limit blocks the base object graph.
@@ -126,11 +124,13 @@ export function useInteractiveTrace(
   model: DatabaseModel | null = null,
   baseRenderLimited = false,
 ): UseInteractiveTraceReturn {
+  const { webLog, notifyUser, graphDiagnostics } = useHostDiagnostics();
   const [trace, setTrace] = useState<TraceState>(() => createInitialTrace(config));
   const [useFullModel, setUseFullModel] = useState(false);
   const [focus, setFocus] = useState<{ previous: TraceState; targetIds: readonly string[] } | null>(null);
 
-  const fullGraph = useMemo(() => model ? buildGraphologyGraph(model) : null, [model]);
+  const fullGraph = useMemo(() => model ? buildGraphologyGraph(model, graphDiagnostics) : null, [model, graphDiagnostics]);
+  const growableTraceNodeIds = useMemo(() => new Set((useFullModel ? fullGraph : graph)?.nodes()), [useFullModel, fullGraph, graph]);
 
   const useFullModelRef = useRef(useFullModel);
   useFullModelRef.current = useFullModel;
@@ -151,24 +151,18 @@ export function useInteractiveTrace(
     downstreamLevels: number,
   ) => {
     const { bfsGraph, autoPromoted } = resolveBfsGraph(nodeId, useFullModelRef.current, graph, fullGraph);
-    if (!bfsGraph) {
-      window.vscode?.postMessage({ type: 'log', text: `[Trace] ${label} skipped — graph not ready` });
-      return;
-    }
+    if (!bfsGraph) return;
     if (autoPromoted) {
-      window.vscode?.postMessage({ type: 'log', text: `[Trace] "${nodeId}" not in filtered graph — auto-promoting to full model` });
+      webLog('Filter', 'debug', `"${nodeId}" not in filtered graph — auto-promoting to full model`);
     }
 
     const t0 = performance.now();
     const { nodeIds, edgeIds } = traceNodeWithLevels(bfsGraph, nodeId, upstreamLevels, downstreamLevels);
     const ms = (performance.now() - t0).toFixed(1);
-    window.vscode?.postMessage({ type: 'log', text:
-      `[Trace] ${label}: "${nodeId}" up=${upstreamLevels} down=${downstreamLevels} fullModel=${useFullModelRef.current}${autoPromoted ? ' (auto-promoted)' : ''} → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`
-    });
+    webLog('Filter', 'debug', `${label}: "${nodeId}" up=${upstreamLevels} down=${downstreamLevels} fullModel=${useFullModelRef.current}${autoPromoted ? ' (auto-promoted)' : ''} → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`);
 
     if (mode === 'filtered' && nodeIds.size === 0 && fullGraph?.hasNode(nodeId)) {
-      window.vscode?.postMessage({ type: 'log', level: 'warn', text:
-        `[Trace] 0 results for "${nodeId}" — exists in model but has no connections` });
+      webLog('Filter', 'warn', '0 results — node exists in model but has no connections');
     }
 
     setFocus(null);
@@ -185,7 +179,7 @@ export function useInteractiveTrace(
         autoPromoted,
       }));
     });
-  }, [graph, fullGraph, config]);
+  }, [graph, fullGraph, config, webLog]);
 
   const startTraceImmediate = useCallback((nodeId: string) => {
     runTrace('Immediate', 'filtered', nodeId, config.trace.defaultUpstreamLevels, config.trace.defaultDownstreamLevels);
@@ -193,10 +187,7 @@ export function useInteractiveTrace(
 
   const applyTrace = useCallback(
     (upstreamLevels: number, downstreamLevels: number) => {
-      if (!trace.selectedNodeId) {
-        window.vscode?.postMessage({ type: 'log', text: `[Trace] Apply skipped — no selectedNode` });
-        return;
-      }
+      if (!trace.selectedNodeId) return;
       runTrace('Apply', 'applied', trace.selectedNodeId, upstreamLevels, downstreamLevels);
     },
     [runTrace, trace.selectedNodeId]
@@ -213,28 +204,18 @@ export function useInteractiveTrace(
   }, [config]);
 
   const applyPath = useCallback((targetNodeId: string): boolean => {
-    if (!trace.selectedNodeId) {
-      window.vscode?.postMessage({ type: 'log', text: `[Trace] Path skipped — no selectedNode` });
-      return false;
-    }
+    if (!trace.selectedNodeId) return false;
     const { bfsGraph: pathGraph } = resolveBfsGraph(trace.selectedNodeId, true, graph, fullGraph);
-    if (!pathGraph) {
-      window.vscode?.postMessage({ type: 'log', text: `[Trace] Path skipped — graph not ready` });
-      return false;
-    }
+    if (!pathGraph) return false;
 
     const t0 = performance.now();
     const result = computeShortestPath(pathGraph, trace.selectedNodeId, targetNodeId);
     const ms = (performance.now() - t0).toFixed(1);
     if (!result) {
-      window.vscode?.postMessage({ type: 'log', text:
-        `[Trace] Path: "${trace.selectedNodeId}" → "${targetNodeId}" not found (${ms}ms)`
-      });
+      webLog('Filter', 'debug', `Path: "${trace.selectedNodeId}" → "${targetNodeId}" not found (${ms}ms)`);
       return false;
     }
-    window.vscode?.postMessage({ type: 'log', text:
-      `[Trace] Path: "${trace.selectedNodeId}" → "${targetNodeId}" found, ${result.nodeIds.size} nodes (${ms}ms)`
-    });
+    webLog('Filter', 'debug', `Path: "${trace.selectedNodeId}" → "${targetNodeId}" found, ${result.nodeIds.size} nodes (${ms}ms)`);
 
     setFocus(null);
     setTrace(createTrace(config, {
@@ -249,7 +230,7 @@ export function useInteractiveTrace(
       tracedEdgeIds: result.edgeIds,
     }));
     return true;
-  }, [config, fullGraph, graph, trace.selectedNodeId]);
+  }, [config, fullGraph, graph, trace.selectedNodeId, webLog]);
 
   const applyAnalysisSubset = useCallback((
     nodeIds: Set<string>,
@@ -257,9 +238,7 @@ export function useInteractiveTrace(
     originId?: string,
     analysisType?: AnalysisType
   ) => {
-    window.vscode?.postMessage({ type: 'log', text:
-      `[Trace] Analysis subset: ${analysisType ?? 'unknown'} — ${nodeIds.size} nodes, ${edgeIds.size} edges (flowNodes: ${flowNodes.length})`
-    });
+    webLog('Filter', 'debug', `Analysis subset: ${analysisType ?? 'unknown'} — ${nodeIds.size} nodes, ${edgeIds.size} edges (flowNodes: ${flowNodes.length})`);
     setFocus(null);
     setTrace(createTrace(config, {
       mode: 'analysis',
@@ -272,7 +251,7 @@ export function useInteractiveTrace(
       tracedNodeIds: nodeIds,
       tracedEdgeIds: edgeIds,
     }));
-  }, [config, flowNodes.length]);
+  }, [config, flowNodes.length, webLog]);
 
   const toggleUseFullModel = useCallback(() => {
     const next = !useFullModelRef.current;
@@ -292,30 +271,34 @@ export function useInteractiveTrace(
       trace.downstreamLevels
     );
     const ms = (performance.now() - t0).toFixed(1);
-    window.vscode?.postMessage({ type: 'log', text:
-      `[Trace] Toggle fullModel=${next}: "${trace.selectedNodeId}" → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`
-    });
+    webLog('Filter', 'debug', `Toggle fullModel=${next}: "${trace.selectedNodeId}" → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`);
 
     setTrace(prev => {
+      const manualAddedNodeIds = next ? prev.manualAddedNodeIds
+        : new Set([...prev.manualAddedNodeIds].filter(id => graph?.hasNode(id)));
       const scope = model
-        ? buildVisibleTraceScope(nodeIds, prev.manualAddedNodeIds, prev.manualPrunedNodeIds, model.edges)
+        ? buildVisibleTraceScope(nodeIds, manualAddedNodeIds, prev.manualPrunedNodeIds, model.edges)
         : { nodeIds, edgeIds };
       return {
         ...prev,
         baseNodeIds: nodeIds,
         baseEdgeIds: edgeIds,
+        manualAddedNodeIds,
         tracedNodeIds: scope.nodeIds,
         tracedEdgeIds: scope.edgeIds,
         autoPromoted,
       };
     });
-  }, [graph, fullGraph, model, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels]);
+  }, [graph, fullGraph, model, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, webLog]);
 
-  const pruneTraceNode = useCallback((nodeId: string) => {
-    if (!model || !fullGraph) return;
+  const pruneTraceNodes = useCallback((nodeIds: string[]) => {
+    const [nodeId] = nodeIds;
+    if (!model || !fullGraph || nodeId === undefined) return;
     setTrace(prev => {
-      if (!isEditableTraceMode(prev.mode) || nodeId === prev.selectedNodeId) return prev;
-      const check = canPruneTraceNode(fullGraph, prev.selectedNodeId, prev.tracedNodeIds, nodeId, traceRemovalSides(prev.upstreamLevels, prev.downstreamLevels));
+      const originId = prev.selectedNodeId;
+      if (!isEditableTraceMode(prev.mode) || !originId || nodeId === originId) return prev;
+      const sides = traceRemovalSides(prev.upstreamLevels, prev.downstreamLevels);
+      const check = canPruneTraceNode(fullGraph, originId, prev.tracedNodeIds, nodeId, sides, new Set(nodeIds));
       if (!check.safe) return prev;
       const manualAddedNodeIds = new Set(prev.manualAddedNodeIds);
       const manualPrunedNodeIds = new Set(prev.manualPrunedNodeIds);
@@ -325,16 +308,13 @@ export function useInteractiveTrace(
         manualAddedNodeIds.delete(cutId);
         manualPrunedNodeIds.add(cutId);
       }
-      const scope = buildVisibleTraceScope(prev.baseNodeIds, manualAddedNodeIds, manualPrunedNodeIds, model.edges);
-      return {
-        ...prev,
-        manualAddedNodeIds,
-        manualPrunedNodeIds,
-        tracedNodeIds: scope.nodeIds,
-        tracedEdgeIds: scope.edgeIds,
-      };
+      return withScope(prev, manualAddedNodeIds, manualPrunedNodeIds, model);
     });
   }, [model, fullGraph]);
+
+  const pruneTraceNode = useCallback((nodeId: string) => {
+    pruneTraceNodes([nodeId]);
+  }, [pruneTraceNodes]);
 
   const endTrace = useCallback(() => {
     setTrace(createInitialTrace(config));
@@ -364,17 +344,17 @@ export function useInteractiveTrace(
       }
 
       const synthesize = baseRenderLimited || useFullModel || !!trace.autoPromoted || trace.manualAddedNodeIds.size > 0;
-      const { nodes, edges, graph: tGraph, notice } = applyTraceToFlow(flowNodes, flowEdges, trace, config, model, synthesize);
+      const { nodes, edges, graph: tGraph, notice } = applyTraceToFlow(flowNodes, flowEdges, trace, config, model, synthesize, graphDiagnostics);
       return { tracedNodes: nodes as FlowNode<CustomNodeData>[], tracedEdges: edges, traceGraph: tGraph ?? null, notice };
     },
-    [flowNodes, flowEdges, trace, config, model, useFullModel, baseRenderLimited]
+    [flowNodes, flowEdges, trace, config, model, useFullModel, baseRenderLimited, graphDiagnostics]
   );
   const { tracedNodes, tracedEdges, traceGraph } = traced;
 
-  /** Shows the empty/invisible-trace warning once per computed view; the memo stays pure. */
+  /** Shows the empty/invisible-trace warning once per computed view. */
   useEffect(() => {
     if (traced.notice) notifyUser(traced.notice);
-  }, [traced]);
+  }, [traced, notifyUser]);
 
   /**
    * Node count a trace from the current origin at these depths would render; the same BFS graph
@@ -426,12 +406,10 @@ export function useInteractiveTrace(
     if (!base.selectedNodeId || !isEditableTraceMode(base.mode) || !focusBaseGraph) return false;
     const union = unionConnectingPaths(focusBaseGraph, base.selectedNodeId, targetIds);
     if (!union) {
-      window.vscode?.postMessage({ type: 'log', text: `[Trace] Focus paths skipped — a route is unreachable`, level: 'debug' });
+      webLog('Filter', 'debug', `Focus paths skipped — a route is unreachable`);
       return false;
     }
-    window.vscode?.postMessage({ type: 'log', text:
-      `[Trace] Focus paths: "${base.selectedNodeId}" → ${targetIds.length} targets, ${union.nodeIds.size} nodes, ${union.edgeIds.size} edges`
-    });
+    webLog('Filter', 'debug', `Focus paths: "${base.selectedNodeId}" → ${targetIds.length} targets, ${union.nodeIds.size} nodes, ${union.edgeIds.size} edges`);
     setFocus({ previous: base, targetIds });
     setTrace(createTrace(config, {
       mode: 'path-applied',
@@ -445,21 +423,14 @@ export function useInteractiveTrace(
       tracedEdgeIds: union.edgeIds,
     }));
     return true;
-  }, [config, trace, focus, focusBaseGraph, exitFocusPaths]);
+  }, [config, trace, focus, focusBaseGraph, exitFocusPaths, webLog]);
 
   const resetTraceToStart = useCallback(() => {
     if (!model) return;
     setTrace(prev => {
       if (!isEditableTraceMode(prev.mode)) return prev;
       if (prev.manualAddedNodeIds.size === 0 && prev.manualPrunedNodeIds.size === 0) return prev;
-      const scope = buildVisibleTraceScope(prev.baseNodeIds, new Set(), new Set(), model.edges);
-      return {
-        ...prev,
-        manualAddedNodeIds: new Set(),
-        manualPrunedNodeIds: new Set(),
-        tracedNodeIds: scope.nodeIds,
-        tracedEdgeIds: scope.edgeIds,
-      };
+      return withScope(prev, new Set(), new Set(), model);
     });
   }, [model]);
 
@@ -471,24 +442,18 @@ export function useInteractiveTrace(
       const manualPrunedNodeIds = new Set(prev.manualPrunedNodeIds);
       let changed = false;
       for (const nodeId of nodeIds) {
+        if (!growableTraceNodeIds.has(nodeId)) continue;
         if (!isDirectNeighborOfScope(model, prev.tracedNodeIds, nodeId)) continue;
         manualAddedNodeIds.add(nodeId);
         manualPrunedNodeIds.delete(nodeId);
         changed = true;
       }
       if (!changed) return prev;
-      const scope = buildVisibleTraceScope(prev.baseNodeIds, manualAddedNodeIds, manualPrunedNodeIds, model.edges);
-      return {
-        ...prev,
-        manualAddedNodeIds,
-        manualPrunedNodeIds,
-        tracedNodeIds: scope.nodeIds,
-        tracedEdgeIds: scope.edgeIds,
-      };
+      return withScope(prev, manualAddedNodeIds, manualPrunedNodeIds, model);
     });
-  }, [model]);
+  }, [model, growableTraceNodeIds]);
 
   const addTraceNeighbor = useCallback((nodeId: string) => addTraceNeighbors([nodeId]), [addTraceNeighbors]);
 
-  return { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount, addTraceNeighbor, pruneTraceNode, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths: focus !== null, focusTargetIds: focus?.targetIds ?? NO_TARGETS, navigatorTrace: focus?.previous ?? trace, resetTraceToStart, addTraceNeighbors, traceScopeGraph, fullGraph };
+  return { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount, addTraceNeighbor, pruneTraceNode, pruneTraceLevel: pruneTraceNodes, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths: focus !== null, focusTargetIds: focus?.targetIds ?? NO_TARGETS, navigatorTrace: focus?.previous ?? trace, resetTraceToStart, addTraceNeighbors, growableTraceNodeIds, traceScopeGraph, fullGraph };
 }

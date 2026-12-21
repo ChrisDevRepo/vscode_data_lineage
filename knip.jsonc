@@ -1,0 +1,47 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/utils/layout.worker.ts",
+    // Public server-side validation entries consumed by host adapters.
+    "src/ai/providers/hostRequest.ts",
+    "src/engine/catalogQueryGuard.ts",
+    // Browser builds select these through the package browser map and a separate worker entry.
+    "src/ai/support/searchWorker.browser.ts",
+    "src/ai/support/sha256.browser.ts",
+    "src/ai/support/regexSearch.worker.browser.ts",
+    ".vscode-test*.mjs",
+    "tests/integration/**/*.test.ts",
+    "tests/scale/layout.test.ts",
+    "tests/scale/vitest.config.ts",
+    "scripts/generate-third-party-notices.mjs",
+    "scripts/build-search-worker.mjs",
+    "tests/tools/load-test-env.test.mjs",
+    "src/index.css",
+    // gate.mjs runs these as child-process args (node <file>), which knip cannot trace.
+    "tests/tools/assert-no-langsmith.mjs",
+    "tests/tools/assert-no-output-truncation.mjs",
+    "tests/tools/assert-no-tracked-scratch.mjs",
+    "tests/tools/assert-package-contents.mjs",
+    "tests/tools/assert-template-schema-version.mjs",
+    "tests/tools/assert-unit-projects-cover-all.mjs",
+    "tests/tools/gate-status.test.mjs",
+    // run-headless.mjs compiles tests/harness with tsc and requires the compiled cli/shim.
+    "tests/harness/cli.ts",
+    "tests/harness/vscodeHostShim.ts",
+  ],
+  "project": [
+    "src/**/*.{ts,tsx,css}",
+    "tests/**/*.{ts,tsx,mjs,js}",
+    "scripts/*.mjs",
+    "*.{ts,mjs}",
+  ],
+  // Registry source kept as shipped. See src/components/chat/vendor/SOURCE.md.
+  "ignore": [
+    "src/components/chat/vendor/**"
+  ],
+  // Exports tagged @internal are test seams, not product API.
+  "tags": ["-internal"],
+  // VS Code supplies this module; @types/vscode provides the build-time API. langsmith is the
+  // local stub that the overrides entry pins for @langchain/core; nothing imports it directly.
+  "ignoreDependencies": ["@types/vscode", "langsmith"],
+}

@@ -185,21 +185,17 @@ describe('columnTraceView', () => {
   });
 
   describe('resolveVerdictLineState', () => {
-    it('resolves passthrough verdict to passthrough state', () => {
-      expect(resolveVerdictLineState('dbo.p', new Map([['dbo.p', 'passthrough']]))).toBe('passthrough');
-    });
-
-    it('resolves analyze verdict to transformation state', () => {
-      expect(resolveVerdictLineState('dbo.p', new Map([['dbo.p', 'analyze']]))).toBe('transformation');
+    it.each([
+      ['passthrough', 'passthrough'],
+      ['analyze', 'transformation'],
+      ['prune', 'unknown'],
+    ] as const)('resolves %s verdict to %s state', (verdict, expected) => {
+      expect(resolveVerdictLineState('dbo.p', new Map([['dbo.p', verdict]]))).toBe(expected);
     });
 
     it('resolves a missing verdict to unknown state', () => {
       expect(resolveVerdictLineState('dbo.p', new Map())).toBe('unknown');
       expect(resolveVerdictLineState('dbo.p', undefined)).toBe('unknown');
-    });
-
-    it('resolves prune verdict to unknown state', () => {
-      expect(resolveVerdictLineState('dbo.p', new Map([['dbo.p', 'prune']]))).toBe('unknown');
     });
   });
 
@@ -279,18 +275,57 @@ describe('columnTraceView', () => {
     }
   });
 
-  it('merges the notes with the classes on a leg two relations share', () => {
+  it('keeps a filter-only relation off a shared leg as an indirect object line', () => {
     const objects = mkObjects(mkObj('dbo.s'), mkObj('dbo.r'), mkObj('dbo.p', 'procedure'), mkObj('dbo.t'));
     const relations: ColumnTraceRelation[] = [
       { hopNode: 'dbo.p', fromNode: 'dbo.s', fromCol: 'Qty', toNode: 'dbo.t', toCol: 'Total', transforms: ['compute'], note: 'Qty * 2' },
       { hopNode: 'dbo.p', fromNode: 'dbo.r', fromCol: 'Flag', toNode: 'dbo.t', toCol: 'Total', transforms: ['filter'], note: 'WHERE Flag = 1' },
     ];
 
-    const shared = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG }).edges
-      .filter(e => e.source === 'dbo.p' && e.target === 'dbo.t');
-    expect(shared).toHaveLength(1);
-    expect(shared[0].transforms).toEqual(['compute', 'filter']);
-    expect(shared[0].note).toBe('Qty * 2\nWHERE Flag = 1');
+    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    expect(view.edges.filter(e => e.source === 'dbo.p' && e.target === 'dbo.t')).toMatchObject([{ transforms: ['compute'], note: 'Qty * 2' }]);
+    expect(view.objectEdges.filter(e => e.source === 'dbo.r')).toMatchObject([{ target: 'dbo.p', columns: ['Flag'], transforms: ['filter'], note: 'WHERE Flag = 1' }]);
+  });
+
+  it.each([
+    [['pass_through', 'combine'], ['combine']],
+    [['compute', 'filter'], ['filter']],
+  ] as const)('draws a mixed %j relation as one solid edge with every class and no combined line', (transforms, indirect) => {
+    const objects = mkObjects(mkObj('dbo.s'), mkObj('dbo.p', 'procedure'), mkObj('dbo.t'));
+    const relations: ColumnTraceRelation[] = [
+      { hopNode: 'dbo.p', fromNode: 'dbo.s', fromCol: 'CustId', toNode: 'dbo.t', toCol: 'CustId', transforms: [...transforms], note: 'CustId * 1' },
+    ];
+
+    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    expect(view.edges.filter(e => e.source === 'dbo.s' && e.target === 'dbo.p')).toMatchObject([{ transforms: [...transforms] }]);
+    expect(view.objectEdges).toEqual([]);
+    const row = findRow(view, 'dbo.s', 'CustId');
+    expect(row.indirect).toEqual([...indirect]);
+    expect(row.indirectOnly).toBeUndefined();
+    expect(row.clause).toBeUndefined();
+  });
+
+  it('keeps the combined line of a mixed relation whose own edge is not drawn', () => {
+    const objects = mkObjects(mkObj('dbo.s'), mkObj('dbo.p', 'procedure'));
+    const relations: ColumnTraceRelation[] = [
+      { hopNode: 'dbo.p', fromNode: 'dbo.s', fromCol: 'CustId', toNode: 'dbo.t', toCol: 'CustId', transforms: ['pass_through', 'combine'] },
+    ];
+
+    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    expect(view.edges).toEqual([]);
+    expect(view.objectEdges).toMatchObject([{ source: 'dbo.s', target: 'dbo.p', columns: ['CustId'], transforms: ['combine'] }]);
+  });
+
+  it('carries the key class of a repeated relation on its one solid edge', () => {
+    const objects = mkObjects(mkObj('dbo.s'), mkObj('dbo.t'));
+    const relations: ColumnTraceRelation[] = [
+      { hopNode: 'dbo.t', fromNode: 'dbo.s', fromCol: 'CustId', toNode: 'dbo.t', toCol: 'CustId', transforms: ['pass_through'] },
+      { hopNode: 'dbo.t', fromNode: 'dbo.s', fromCol: 'CustId', toNode: 'dbo.t', toCol: 'CustId', transforms: ['pass_through', 'combine'] },
+    ];
+
+    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    expect(view.edges).toMatchObject([{ source: 'dbo.s', target: 'dbo.t', transforms: ['pass_through', 'combine'] }]);
+    expect(view.objectEdges).toEqual([]);
   });
 
   it('sizes a transform super node as a compact circle box, not a port card', () => {
@@ -314,15 +349,18 @@ describe('columnTraceView', () => {
  * as a source.
  */
 describe('buildColumnTraceView — routing through the analysing hop', () => {
-  const objects = mkObjects(mkObj('dbo.s1'), mkObj('dbo.s2'), mkObj('dbo.p', 'procedure'), mkObj('dbo.t'));
-
-  const relations: ColumnTraceRelation[] = [
+  function routedView(relations: ColumnTraceRelation[] = [
     { hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Qty', toNode: 'dbo.t', toCol: 'Total' },
     { hopNode: 'dbo.p', fromNode: 'dbo.s2', fromCol: 'Price', toNode: 'dbo.t', toCol: 'Total' },
-  ];
+  ]) {
+    const objects = mkObjects(
+      mkObj('dbo.s1'), mkObj('dbo.s2'), mkObj('dbo.p', 'procedure'), mkObj('dbo.t'),
+    );
+    return buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+  }
 
   it('draws each relation as two legs through the hop rather than past it', () => {
-    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    const view = routedView();
     const legs = view.edges.map((e) => `${e.source}.${e.sourceColumn}->${e.target}.${e.targetColumn}`);
 
     expect(legs).toContain('dbo.s1.Qty->dbo.p.Qty');
@@ -332,44 +370,38 @@ describe('buildColumnTraceView — routing through the analysing hop', () => {
   });
 
   it('gives the hop an inbound edge, which is what puts it mid-chain', () => {
-    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    const view = routedView();
     expect(view.edges.some((e) => e.target === 'dbo.p')).toBe(true);
   });
 
   it('draws the shared outbound leg once', () => {
-    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    const view = routedView();
     const outbound = view.edges.filter((e) => e.source === 'dbo.p' && e.target === 'dbo.t');
     expect(outbound).toHaveLength(1);
     expect(new Set(view.edges.map((e) => e.id)).size).toBe(view.edges.length);
   });
 
   it('gives the hop one port per name the column carries, so a rename shows two', () => {
-    const renaming = buildColumnTraceView({
-      relations: [{ hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amt', toNode: 'dbo.t', toCol: 'Amount' }],
-      objects,
-      config: DEFAULT_CONFIG,
-    });
+    const renaming = routedView([
+      { hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amt', toNode: 'dbo.t', toCol: 'Amount' },
+    ]);
     expect(findNode(renaming, 'dbo.p').rows.map((r) => r.name)).toEqual(['Amt', 'Amount']);
 
-    const unchanged = buildColumnTraceView({
-      relations: [{ hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amount', toNode: 'dbo.t', toCol: 'Amount' }],
-      objects,
-      config: DEFAULT_CONFIG,
-    });
+    const unchanged = routedView([
+      { hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amount', toNode: 'dbo.t', toCol: 'Amount' },
+    ]);
     expect(findNode(unchanged, 'dbo.p').rows.map((r) => r.name)).toEqual(['Amount']);
   });
 
   it('bridges the hop\'s two ports, so a thread crossing it does not end there', () => {
-    const view = buildColumnTraceView({
-      relations: [{ hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amt', toNode: 'dbo.t', toCol: 'Amount' }],
-      objects,
-      config: DEFAULT_CONFIG,
-    });
+    const view = routedView([
+      { hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amt', toNode: 'dbo.t', toCol: 'Amount' },
+    ]);
     expect(view.portBridges).toEqual([{ nodeId: 'dbo.p', fromColumn: 'Amt', toColumn: 'Amount' }]);
   });
 
   it('bridges each relation separately, so two threads through one hop stay apart', () => {
-    const view = buildColumnTraceView({ relations, objects, config: DEFAULT_CONFIG });
+    const view = routedView();
     expect(view.portBridges).toEqual([
       { nodeId: 'dbo.p', fromColumn: 'Qty', toColumn: 'Total' },
       { nodeId: 'dbo.p', fromColumn: 'Price', toColumn: 'Total' },
@@ -378,11 +410,9 @@ describe('buildColumnTraceView — routing through the analysing hop', () => {
   });
 
   it('records no bridge when the name is unchanged, the one port already carrying the thread', () => {
-    const view = buildColumnTraceView({
-      relations: [{ hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amount', toNode: 'dbo.t', toCol: 'Amount' }],
-      objects,
-      config: DEFAULT_CONFIG,
-    });
+    const view = routedView([
+      { hopNode: 'dbo.p', fromNode: 'dbo.s1', fromCol: 'Amount', toNode: 'dbo.t', toCol: 'Amount' },
+    ]);
     expect(view.portBridges).toEqual([]);
   });
 
@@ -419,12 +449,22 @@ describe('resolveRowLineStates', () => {
     expect(states.get(columnRowKey('dbo.t', 'Amount'))).toBe('passthrough');
   });
 
-  it('resolves an incoming row to transformation when any contributor transforms', () => {
+  it.each([
+    [
+      'resolves an incoming row to transformation when any contributor transforms',
+      'NetAmount', 'transformation', 'transformation',
+    ],
+    ['keeps passthrough only when every contributor agrees', 'Qty', 'passthrough', 'passthrough'],
+    [
+      'degrades a passthrough/unknown disagreement to unknown rather than claiming either',
+      'Qty', 'unknown', 'unknown',
+    ],
+  ] as const)('%s', (_name, column, secondState, expected) => {
     const states = resolveRowLineStates([
-      edge('dbo.t', 'NetAmount', 'passthrough'),
-      edge('dbo.t', 'NetAmount', 'transformation'),
+      edge('dbo.t', column, 'passthrough'),
+      edge('dbo.t', column, secondState),
     ]);
-    expect(states.get(columnRowKey('dbo.t', 'NetAmount'))).toBe('transformation');
+    expect(states.get(columnRowKey('dbo.t', column))).toBe(expected);
   });
 
   it('is independent of edge order — the glyph must not follow hop order', () => {
@@ -438,22 +478,6 @@ describe('resolveRowLineStates', () => {
     ]);
     expect(forward.get(columnRowKey('dbo.t', 'NetAmount')))
       .toBe(reversed.get(columnRowKey('dbo.t', 'NetAmount')));
-  });
-
-  it('keeps passthrough only when every contributor agrees', () => {
-    const states = resolveRowLineStates([
-      edge('dbo.t', 'Qty', 'passthrough'),
-      edge('dbo.t', 'Qty', 'passthrough'),
-    ]);
-    expect(states.get(columnRowKey('dbo.t', 'Qty'))).toBe('passthrough');
-  });
-
-  it('degrades a passthrough/unknown disagreement to unknown rather than claiming either', () => {
-    const states = resolveRowLineStates([
-      edge('dbo.t', 'Qty', 'passthrough'),
-      edge('dbo.t', 'Qty', 'unknown'),
-    ]);
-    expect(states.get(columnRowKey('dbo.t', 'Qty'))).toBe('unknown');
   });
 
   it('keys rows by normalised column identity so a bracketed spelling lands on the same row', () => {
@@ -526,8 +550,8 @@ describe('columnTraceView layout settings', () => {
 
 /**
  * The AI badge and note draw above and below the card through `NodeToolbar`, outside the box Dagre
- * measures. At the default separation of 30 their ~32px band does not fit, and one node's note lands
- * on the next node's badge — so the band is carried by the vertical separation instead.
+ * measures. At the default separation of 30 their ~32px band does not fit, and one node's note
+ * lands on the next node's badge — so the band is carried by the vertical separation instead.
  */
 describe('columnTraceView AI annotation band', () => {
   const objects = mkObjects(mkObj('dbo.s1'), mkObj('dbo.s2'), mkObj('dbo.t'));
@@ -639,13 +663,8 @@ describe('columnThread — directed trace cone', () => {
   });
 
   it('terminates on a cycle', () => {
-    const cyclic = buildColumnThreadIndex({
-      edges: [
-        { source: 'a', sourceColumn: 'x', target: 'b', targetColumn: 'x' },
-        { source: 'b', sourceColumn: 'x', target: 'a', targetColumn: 'x' },
-      ] as ColumnTraceViewEdge[],
-      portBridges: [],
-    });
+    const edges = [['a', 'b'], ['b', 'a']].map(([source, target]) => ({ source, sourceColumn: 'x', target, targetColumn: 'x' })) as ColumnTraceViewEdge[];
+    const cyclic = buildColumnThreadIndex({ edges, nodes: [], objectEdges: [], portBridges: [] });
     expect(columnThread(cyclic, columnRowKey('a', 'x')).size).toBe(2);
   });
 });

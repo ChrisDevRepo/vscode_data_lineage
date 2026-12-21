@@ -9,14 +9,9 @@
 
 import { readFileSync } from 'fs';
 import * as yaml from 'js-yaml';
-import { describe, it, expect, afterAll } from 'vitest';
-import { loadRules, extractExternalRefs, parseSqlBody, type RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
-import { loadParseRules, rootPath } from '../helpers/testUtils';
-
-/** Restores the shipped rule set — `loadRules` replaces a module-global. */
-afterAll(() => {
-  loadParseRules();
-});
+import { describe, it, expect } from 'vitest';
+import { compileParseRules, extractExternalRefs, parseSqlBody, type RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
+import { rootPath } from '../helpers/testUtils';
 
 function externalRefRule(flags: string): RawParseRulesConfig {
   return {
@@ -35,7 +30,7 @@ function externalRefRule(flags: string): RawParseRulesConfig {
 
 describe('parse rule regex flags', () => {
   it('rejects a rule whose flags omit the global flag', () => {
-    const result = loadRules(externalRefRule('i'));
+    const result = compileParseRules(externalRefRule('i'));
 
     expect(result.loaded).toBe(0);
     expect(result.skipped).toEqual(['scan_openrowset']);
@@ -45,14 +40,14 @@ describe('parse rule regex flags', () => {
   });
 
   it('rejects empty flags for the same reason', () => {
-    const result = loadRules(externalRefRule(''));
+    const result = compileParseRules(externalRefRule(''));
 
     expect(result.loaded).toBe(0);
     expect(result.errors[0]).toContain("must include 'g'");
   });
 
   it('accepts the same rule once the global flag is present', () => {
-    const result = loadRules(externalRefRule('gi'));
+    const result = compileParseRules(externalRefRule('gi'));
 
     expect(result.loaded).toBe(1);
     expect(result.skipped).toEqual([]);
@@ -60,20 +55,21 @@ describe('parse rule regex flags', () => {
   });
 
   it.each(['g', 'gu', 'gv'])('advances zero-width matches through Unicode SQL under flags=%s', (flags) => {
-    const result = loadRules({ rules: [{
+    const result = compileParseRules({ rules: [{
       name: 'conditional_zero_width', priority: 1, category: 'source',
       pattern: '\\bFROM\\s+(\\w+\\.\\w+)|(?=.)|(?<=X)$', flags,
       description: 'Captures a reference alongside conditional zero-width branches.',
     }] });
     expect(result.loaded).toBe(1);
-    expect(parseSqlBody('🚀 SELECT * FROM dbo.Match;X').sources).toEqual(['[dbo].[match]']);
+    expect(parseSqlBody(result.rules, '🚀 SELECT * FROM dbo.Match;X').sources).toEqual(['[dbo].[match]']);
   });
 
   it('retains the validated global rule when the caller reuses its configuration object', () => {
     const rule = { name: 'snapshot_source', priority: 1, category: 'source', pattern: '\\bFROM\\s+(\\w+\\.\\w+)', flags: 'g', description: 'Source references.' };
-    expect(loadRules({ rules: [rule] }).loaded).toBe(1);
+    const { rules, loaded } = compileParseRules({ rules: [rule] });
+    expect(loaded).toBe(1);
     rule.flags = 'i';
-    expect(parseSqlBody('SELECT * FROM dbo.First; SELECT * FROM dbo.Last;').sources).toEqual(['[dbo].[first]', '[dbo].[last]']);
+    expect(parseSqlBody(rules, 'SELECT * FROM dbo.First; SELECT * FROM dbo.Last;').sources).toEqual(['[dbo].[first]', '[dbo].[last]']);
   });
 
   const valid = externalRefRule('gi').rules![0] as unknown as Record<string, unknown>;
@@ -88,14 +84,14 @@ describe('parse rule regex flags', () => {
     ['an empty-matching pattern', { ...valid, pattern: 'a*' }, 'matches empty string'],
     ['an uncompilable pattern', { ...valid, pattern: '(' }, 'invalid regex'],
   ])('rejects %s', (_title, rule, error) => {
-    const result = loadRules({ rules: [rule] } as unknown as RawParseRulesConfig);
+    const result = compileParseRules({ rules: [rule] } as unknown as RawParseRulesConfig);
 
     expect(result.loaded).toBe(0);
     expect(result.errors[0]).toContain(error);
   });
 
   it('falls back to defaults when the rules array is missing', () => {
-    const result = loadRules({} as RawParseRulesConfig);
+    const result = compileParseRules({} as RawParseRulesConfig);
 
     expect(result.errors).toEqual(['YAML missing "rules" array']);
     expect(result.usedDefaults).toBe(true);
@@ -113,13 +109,13 @@ describe('parse rule regex flags', () => {
 
 describe('extractExternalRefs', () => {
   it('terminates and deduplicates over a body with many matches', () => {
-    loadRules(externalRefRule('gi'));
+    const rules = compileParseRules(externalRefRule('gi')).rules;
     const body = Array.from(
       { length: 5000 },
       (_, i) => `SELECT * FROM OPENROWSET(BULK 'https://acct.blob.core.windows.net/d/f${i}.parquet', FORMAT='PARQUET') AS r${i}`,
     ).join('\n');
 
-    const refs = extractExternalRefs(body);
+    const refs = extractExternalRefs(rules, body);
 
     expect(refs).toHaveLength(5000);
     expect(refs[0].kind).toBe('openrowset');
@@ -127,10 +123,10 @@ describe('extractExternalRefs', () => {
   });
 
   it('reports a repeated reference once', () => {
-    loadRules(externalRefRule('gi'));
+    const rules = compileParseRules(externalRefRule('gi')).rules;
     const line = "SELECT * FROM OPENROWSET(BULK 'https://acct.blob.core.windows.net/d/same.parquet', FORMAT='PARQUET') AS r";
 
-    const refs = extractExternalRefs(`${line}\n${line}\n${line}`);
+    const refs = extractExternalRefs(rules, `${line}\n${line}\n${line}`);
 
     expect(refs).toHaveLength(1);
     expect(refs[0].url).toContain('same.parquet');
@@ -140,5 +136,5 @@ describe('extractExternalRefs', () => {
 /** Loads the shipped YAML through the same entry point and returns its diagnostics. */
 function loadParseRulesResult() {
   const rulesYaml = readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8');
-  return loadRules(yaml.load(rulesYaml) as RawParseRulesConfig);
+  return compileParseRules(yaml.load(rulesYaml) as RawParseRulesConfig);
 }

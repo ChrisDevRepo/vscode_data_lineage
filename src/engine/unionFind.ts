@@ -1,10 +1,4 @@
-/**
- * Minimal disjoint-set (union-find) over string keys. A pure, zero-import module shared by the
- * schema-level and rendered-graph connectivity summarizers for weakly-connected grouping; safe to
- * bundle in the extension host and the webview.
- */
-
-/** Minimal disjoint-set (union-find) over string keys for weakly-connected grouping. */
+/** Zero-import so it bundles into both the extension host and the webview. */
 class UnionFind {
   private parent = new Map<string, string>();
 
@@ -37,10 +31,8 @@ class UnionFind {
 }
 
 /**
- * Groups items into weakly-connected components: each item starts as a singleton and `edges`
- * (undirected key pairs) merge the sets containing both endpoints. `labelOf` defaults to `keyOf`.
- * Returns label groups with labels sorted ascending, groups sorted largest first then by first
- * label.
+ * Weakly-connected components over undirected `edges`. Labels are sorted ascending within each
+ * group; groups are sorted largest first, then by first label.
  */
 export function groupByWeaklyConnected<T>(
   items: readonly T[],

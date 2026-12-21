@@ -13,39 +13,30 @@ const ELLIPSIS = /…|\\u2026|\.\.\.['"`]/;
 const CUT_MARKERS = /truncated to|\[truncated|…\[\+|\\u2026 ?\[\+|\bcapRejectionText\b|\bcapUtf8Text\b|\bcapPreviewProse\b/;
 const TRUNC_CALL = /\btrunc(?:AtWordBoundary)?\(/;
 const TRUNC_DEFINITION = /\bfunction\s+trunc(?:AtWordBoundary)?\(/;
-const LOG_CALL = /\.(?:debug|info|warn|error|trace|log)\(|\b(?:log|debugLog|onDebugLog|debugLogger)\??\(/;
+const LOG_CALL = /\.(?:debug|info|warn|error|trace|log)\(|\b(?:log|debugLog|debugLogger)\??\(/;
 
 /**
  * Visible elisions accepted as intentional, plus the log helper file. One entry per line: file, a
  * substring that must appear in the offending line, and the reason. Never widened without a
- * register row.
+ * register row; an entry that suppresses no site fails the gate, so a stale exemption cannot linger.
  */
-export const ALLOWLIST = [
-  { file: 'src/ai/prompting/scopeSummaryRenderer.ts', symbol: 'CARD_OBJECT_TYPE_LIMIT', reason: 'card-summary-view: visible "…" line, full list in the full view' },
+const ALLOWLIST = [
   { file: 'src/ai/agent/graph.ts', symbol: "const display = truncAtWordBoundary(committedFinding.value.summary.replace(/\\s+/g, ' ').trim(), 135);", reason: 'chat-preview-display-exception: display only, complete summary stays in memory and model context' },
   { file: 'src/ai/support/text.ts', symbol: 'PROVIDER_ERROR_MAX', reason: 'provider error shown with visible "…", full text in the log' },
   { file: 'src/ai/support/text.ts', symbol: 'slice(0, max - 1)', reason: 'trunc definition; call sites are policed here' },
-  { file: 'src/ai/support/text.ts', symbol: 'slice(0, max - 3)', reason: 'hop-thinking-trim: status preview reserves three visible ellipsis characters; call sites are policed here' },
-  { file: 'src/ai/agent/graph.ts', symbol: 'rejectReason=${trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/ai/model/vscodeModelPort.ts', symbol: 'tool-input-keys-dropped', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/ai/model/vscodeModelPort.ts', symbol: 'tool-input-decoded', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/ai/session/session.ts', symbol: 'const toolName = observation.toolName ? trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/ai/session/session.ts', symbol: 'oldest evidence observation evicted', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/ai/sm/smBase.ts', symbol: 'const excludeNodeIdsLine', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/ai/tools/handlers/presentResult.ts', symbol: 'const expanded = expand(sec.text', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/ai/tools/handlers/presentResult.ts', symbol: '[Presentation] Output assembled', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/ai/tools/toolProvider.ts', symbol: 'const preview = trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/ai/tools/toolProvider.ts', symbol: 'const inputJson = trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/ai/tools/toolProvider.ts', symbol: 'const hintPart = rejection.hint', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/bridge/debugDumpScreenState.ts', symbol: 'return trunc([...ids], cap);', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/bridge/messageHandlers.ts', symbol: 'trunc(sanitizeForLog(msg.componentStack)', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/bridge/messageHandlers.ts', symbol: 'trunc(redactSecrets(sanitizeForLog(msg.stack))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/bridge/messageHandlers.ts', symbol: 'trunc(redactSecrets(JSON.stringify(e.context))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
+  { file: 'src/bridge/handlers/settings.ts', symbol: 'trunc(sanitizeForLog(msg.componentStack)', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
+  { file: 'src/bridge/handlers/settings.ts', symbol: 'trunc(redactSecrets(sanitizeForLog(msg.stack))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
+  { file: 'src/bridge/handlers/settings.ts', symbol: 'trunc(redactSecrets(JSON.stringify(e.context))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/engine/modelBuilder.ts', symbol: 'const sqlPreview = trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/engine/renderConnectivity.ts', symbol: 'members.slice(0, MAX_MEMBERS_PER_COMPONENT)', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/utils/notifications.ts', symbol: 'return trunc(value.map(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/utils/notifications.ts', symbol: 'value instanceof Error) return trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/utils/notifications.ts', symbol: 'return trunc(sanitizeForLog(String(value))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
+  { file: 'src/utils/notifications.ts', symbol: 'return trunc(sanitizeForLog(redactSecrets(String(value)))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/utils/notifications.ts', symbol: '${trunc(parts.join(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/utils/log.ts', symbol: '', reason: 'log helper: logs may truncate' },
 ];
@@ -94,9 +85,10 @@ function statements(lines) {
  *
  * @param {string} file - Repo-relative path, used for the allowlist and the report.
  * @param {string} text - Source text.
+ * @param {Set<object>} [used] - Receives each allowlist entry that suppressed a site.
  * @returns {{file: string, line: number, text: string}[]} Offending sites, allowlist applied.
  */
-export function findSites(file, text) {
+export function findSites(file, text, used = new Set()) {
   if (file.startsWith('src/components/')) return [];
   const lines = text.split('\n');
   const owner = statements(lines);
@@ -112,21 +104,33 @@ export function findSites(file, text) {
       statementHit = (CUT_CALL.test(joined) && ELLIPSIS.test(expr))
         || (TRUNC_CALL.test(joined) && !TRUNC_DEFINITION.test(joined) && !/^import\s/.test(joined) && !LOG_CALL.test(joined));
     }
-    const allowed = (where) => ALLOWLIST.some((a) => a.file === file && where.includes(a.symbol));
+    const allowed = (where) => {
+      const entries = ALLOWLIST.filter((a) => a.file === file && where.includes(a.symbol));
+      for (const entry of entries) used.add(entry);
+      return entries.length > 0;
+    };
     if ((marker && !allowed(raw)) || (statementHit && !allowed(joined))) sites.push({ file, line: i + 1, text: line });
   });
   return sites;
 }
 
-/** Scans the whole source tree. */
-export function scanTree() {
-  return listSourceFiles(SRC_ROOT).flatMap((f) => findSites(f, readFileSync(f, 'utf8')));
+/**
+ * Scans sources and reports both cut sites and allowlist entries that suppressed none of them.
+ *
+ * @param {{file: string, text: string}[]} sources - Repo-relative paths with their text.
+ * @returns {{sites: {file: string, line: number, text: string}[], stale: {file: string, symbol: string}[]}} Verdict inputs.
+ */
+export function scan(sources) {
+  const used = new Set();
+  const sites = sources.flatMap(({ file, text }) => findSites(file, text, used));
+  return { sites, stale: ALLOWLIST.filter((entry) => !used.has(entry)) };
 }
 
 function main() {
-  const sites = scanTree();
+  const { sites, stale } = scan(listSourceFiles(SRC_ROOT).map((file) => ({ file, text: readFileSync(file, 'utf8') })));
   for (const s of sites) console.error(`FAIL  ${s.file}:${s.line}  new output truncation: ${s.text}`);
-  if (sites.length > 0) process.exit(1);
+  for (const a of stale) console.error(`FAIL  ${a.file}  allowlist entry suppresses no site, remove it: ${a.symbol}`);
+  if (sites.length + stale.length > 0) process.exit(1);
   console.log('PASS  no output truncation sites in src/ outside the allowlist.');
 }
 

@@ -1,5 +1,4 @@
 /**
- * @module DacpacExtractor
  * Extracts database metadata and lineage from SQL Server DACPAC archives. Phase one builds the
  * schema preview and object catalog; phase two extracts columns, DDL, constraints, dependencies and
  * platform metadata for the selected schemas.
@@ -28,13 +27,21 @@ import {
   DEFAULT_CONFIG,
 } from './types';
 import { buildModel, parseName, normalizeName } from './modelBuilder';
+import type { CompiledParseRules } from './sqlBodyParser';
 import { quoteIdentifier, stripBrackets, schemaKey, normalizeColName, splitSqlName } from '../utils/sql';
-import { trunc } from '../utils/log';
+import { Logger, trunc } from '../utils/log';
 
 interface DacpacExtractionOptions {
   externalRefsEnabled?: boolean;
   /** Checked metadata returned by this extractor's schema preview; absent preserves CI. */
   identifierCaseSensitive?: boolean;
+  /**
+   * Explicit current-database identity supplied by the caller; package names are not database
+   * identity.
+   */
+  databaseName?: string;
+  /** Uncompressed `model.xml` cap in bytes; overrides the 200 MB limit in tests. @internal */
+  maxModelXmlBytes?: number;
 }
 
 function countObjectsByType(objs: ExtractedObject[]): Record<'table' | 'view' | 'procedure' | 'function', number> {
@@ -51,41 +58,45 @@ function countObjectsByType(objs: ExtractedObject[]): Record<'table' | 'view' | 
  * Accepts `Uint8Array` so callers pass `readFile` output directly: Node pools small reads, so
  * `.buffer` of a small dacpac is a 64KB pool shared with later allocations, not the file's bytes.
  *
- * @param options - Runtime extraction settings from VS Code configuration.
+ * @param options - Runtime extraction settings from the host.
  * @throws If the buffer is not a valid ZIP archive or `model.xml` is missing or corrupted; the
  *   archive error is the `cause`.
  */
 export async function extractDacpac(
+  parseRules: CompiledParseRules,
   buffer: Uint8Array | ArrayBuffer,
-  onDebugLog?: (msg: string) => void,
-  onInfoLog?: (msg: string) => void,
+  logger?: Logger,
   options: DacpacExtractionOptions = {},
 ): Promise<DatabaseModel> {
-  const xml = await extractModelXml(buffer);
-  if (onDebugLog) onDebugLog(`Dacpac: ZIP loaded — model.xml=${xml.length} chars`);
+  const xml = await extractModelXml(buffer, options.maxModelXmlBytes);
+  logger?.debug(`Dacpac: ZIP loaded — model.xml=${xml.length} chars`);
 
   const { elements, dspName, identifierCaseSensitive } = parseElements(xml);
-  if (onDebugLog) onDebugLog(`Dacpac: model.xml parsed — ${elements.length} elements (dsp=${dspName || 'unspecified'})`);
+  logger?.debug(`Dacpac: model.xml parsed — ${elements.length} elements (dsp=${dspName || 'unspecified'})`);
 
   const emptyWarning = elements.length === 0
     ? 'This dacpac appears to be empty.'
     : 'No tables, views, or stored procedures found in this file.';
-  return buildDacpacModel(elements, elements, dspName, { ...options, identifierCaseSensitive }, emptyWarning, onDebugLog, onInfoLog);
+  return buildDacpacModel(parseRules, elements, elements, dspName, { ...options, identifierCaseSensitive }, emptyWarning, logger);
 }
 
 /**
  * Phase 1 extraction: a lightweight preview that counts schemas and object types without parsing
  * body scripts, columns or deep dependencies.
  *
+ * @param options - Optional extraction overrides (such as the `model.xml` byte cap in tests).
  * @returns The schema preview and the pre-parsed XML elements for Phase 2.
  */
-export async function extractSchemaPreview(buffer: Uint8Array | ArrayBuffer): Promise<{
+export async function extractSchemaPreview(
+  buffer: Uint8Array | ArrayBuffer,
+  options?: Pick<DacpacExtractionOptions, 'maxModelXmlBytes'>,
+): Promise<{
   preview: SchemaPreview;
   elements: XmlElement[];
   dspName: string;
   identifierCaseSensitive: boolean;
 }> {
-  const xml = await extractModelXml(buffer);
+  const xml = await extractModelXml(buffer, options?.maxModelXmlBytes);
   const { elements, dspName, identifierCaseSensitive } = parseElements(xml);
   const preview = computeSchemaPreviewFromElements(elements, identifierCaseSensitive);
   return { preview, elements, dspName, identifierCaseSensitive };
@@ -95,19 +106,19 @@ export async function extractSchemaPreview(buffer: Uint8Array | ArrayBuffer): Pr
  * Phase 2 full extraction filtered to a set of schemas, using the pre-parsed elements from Phase 1.
  *
  * @param dspName - Source DSP name from the DACPAC metadata.
- * @param options - Runtime extraction settings from VS Code configuration.
+ * @param options - Runtime extraction settings from the host.
  * @returns A DatabaseModel containing only the filtered objects.
  */
 export function extractDacpacFiltered(
+  parseRules: CompiledParseRules,
   elements: XmlElement[],
   selectedSchemas: Set<string>,
   dspName?: string,
-  onDebugLog?: (msg: string) => void,
-  onInfoLog?: (msg: string) => void,
+  logger?: Logger,
   options: DacpacExtractionOptions = {},
 ): DatabaseModel {
   const identifierCaseSensitive = options.identifierCaseSensitive === true;
-  if (onDebugLog) onDebugLog(`Dacpac: Filtering by schemas=[${trunc(Array.from(selectedSchemas), 20)}]`);
+  logger?.debug(`Dacpac: Filtering by schemas=[${trunc(Array.from(selectedSchemas), 20)}]`);
 
   const lowerSchemas = new Set(Array.from(selectedSchemas).map(s => schemaKey(s, identifierCaseSensitive)));
   const filtered = elements.filter(el => {
@@ -116,9 +127,9 @@ export function extractDacpacFiltered(
     const { schema } = parseName(name);
     return lowerSchemas.has(schemaKey(schema, identifierCaseSensitive));
   });
-  if (onDebugLog) onDebugLog(`Dacpac: Filter — ${elements.length} → ${filtered.length} tracked elements after schema filter`);
+  logger?.debug(`Dacpac: Filter — ${elements.length} → ${filtered.length} tracked elements after schema filter`);
 
-  return buildDacpacModel(filtered, elements, dspName, options, 'No tables, views, or stored procedures found for selected schemas.', onDebugLog, onInfoLog);
+  return buildDacpacModel(parseRules, filtered, elements, dspName, options, 'No tables, views, or stored procedures found for selected schemas.', logger);
 }
 
 /**
@@ -126,28 +137,28 @@ export function extractDacpacFiltered(
  * reported when no node results.
  */
 function buildDacpacModel(
+  parseRules: CompiledParseRules,
   elements: XmlElement[],
   allElements: XmlElement[],
   dspName: string | undefined,
   options: DacpacExtractionOptions,
   emptyWarning: string,
-  onDebugLog?: (msg: string) => void,
-  onInfoLog?: (msg: string) => void,
+  logger?: Logger,
 ): DatabaseModel {
   const identifierCaseSensitive = options.identifierCaseSensitive === true;
   const objects = extractObjects(elements, allElements, identifierCaseSensitive);
   const deps = extractDependencies(elements);
   const c = countObjectsByType(objects);
-  if (onDebugLog) onDebugLog(`Dacpac: Extracted ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function})`);
-  if (onInfoLog) onInfoLog(`Dacpac extracted — ${objects.length} objects (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}) ${deps.length} deps`);
+  logger?.info(`Dacpac extracted — ${objects.length} objects (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}) ${deps.length} deps`);
 
   const model = buildModel(
+    parseRules,
     objects,
     deps,
     extractObjectsLightweight(allElements, identifierCaseSensitive),
-    undefined,
+    options.databaseName,
     options.externalRefsEnabled ?? DEFAULT_CONFIG.externalRefs.enabled,
-    onDebugLog,
+    logger,
     identifierCaseSensitive,
   );
   return {
@@ -213,8 +224,31 @@ function extractObjectsLightweight(elements: XmlElement[], identifierCaseSensiti
   return objects;
 }
 
-/** Loads the dacpac buffer into JSZip and returns the `model.xml` content. */
-async function extractModelXml(buffer: Uint8Array | ArrayBuffer): Promise<string> {
+const MAX_MODEL_XML_BYTES = 200 * 1024 * 1024;
+
+const COLUMN_BEARING_DACPAC_TYPES = new Set([
+  'SqlTable', 'SqlExternalTable', 'SqlView',
+  'SqlInlineTableValuedFunction', 'SqlMultiStatementTableValuedFunction',
+]);
+
+/**
+ * JSZip's documented platform-neutral chunk stream (`ZipObject#internalStream`), which its typings
+ * omit. Unlike `nodeStream`, it needs no Node buffers, so the extraction also runs in a browser.
+ */
+interface ChunkStream {
+  on(event: 'data', listener: (chunk: Uint8Array) => void): ChunkStream;
+  on(event: 'error', listener: (err: unknown) => void): ChunkStream;
+  on(event: 'end', listener: () => void): ChunkStream;
+  pause(): ChunkStream;
+  resume(): ChunkStream;
+}
+type ChunkStreamSource = JSZip.JSZipObject & { internalStream(type: 'uint8array'): ChunkStream };
+
+/** Loads the dacpac buffer into JSZip and returns the `model.xml` content with a size cap. */
+async function extractModelXml(
+  buffer: Uint8Array | ArrayBuffer,
+  maxModelXmlBytes = MAX_MODEL_XML_BYTES,
+): Promise<string> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buffer);
@@ -226,9 +260,45 @@ async function extractModelXml(buffer: Uint8Array | ArrayBuffer): Promise<string
       throw Object.assign(new Error('File appears to be corrupted or truncated'), { cause: err });
     throw new Error(`Invalid .dacpac file: ${msg || 'unknown error'}`);
   }
-  const modelFile = zip.file('model.xml');
+  const modelFile = zip.file('model.xml') as ChunkStreamSource | null;
   if (!modelFile) throw new Error('model.xml not found in .dacpac');
-  return modelFile.async('string');
+  return new Promise<string>((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    const stream = modelFile.internalStream('uint8array');
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      stream.pause();
+      reject(err);
+    };
+    stream.on('data', (chunk: Uint8Array) => {
+      if (settled) return;
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxModelXmlBytes) {
+        const limit = maxModelXmlBytes >= 1024 * 1024
+          ? `${maxModelXmlBytes / (1024 * 1024)} MB`
+          : `${maxModelXmlBytes} bytes`;
+        fail(new Error(`model.xml exceeds maximum uncompressed size of ${limit}`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on('error', (err: unknown) => fail(err instanceof Error ? err : new Error(String(err))));
+    stream.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const merged = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      resolve(new TextDecoder('utf-8').decode(merged));
+    });
+    stream.resume();
+  });
 }
 
 /**
@@ -242,24 +312,31 @@ function parseElements(xml: string): { elements: XmlElement[]; dspName: string; 
     ignoreAttributes: false,
     attributeNamePrefix: '@_',
     isArray: (name) => name === 'Element' || name === 'Entry' || name === 'Property' || name === 'Relationship' || name === 'Annotation',
-    parseTagValue: true,
+    parseTagValue: false,
     trimValues: true,
     processEntities: false,
     attributeValueProcessor: (attrName, value) => (attrName === 'Name' ? decodeXmlText(value) : value),
     cdataPropName: CDATA_PROP,
   });
 
-  let doc: any;
+  let doc: unknown;
   try {
     doc = parser.parse(xml, true);
-  } catch {
-    throw new Error('Failed to parse model.xml — the file may be corrupted');
+  } catch (err) {
+    throw Object.assign(new Error('Failed to parse model.xml — the file may be corrupted'), { cause: err });
   }
-  const model = doc?.DataSchemaModel?.Model;
+  const schemaModel = (doc as {
+    DataSchemaModel?: {
+      Model?: { Element?: unknown };
+      '@_DspName'?: string;
+      '@_CollationCaseSensitive'?: string;
+    };
+  } | undefined)?.DataSchemaModel;
+  const model = schemaModel?.Model;
   if (!model) throw new Error('Invalid model.xml: missing DataSchemaModel/Model');
 
-  const elements: XmlElement[] = asArray(model.Element);
-  const dspName: string = doc.DataSchemaModel?.['@_DspName'] ?? '';
+  const elements: XmlElement[] = asArray(model.Element as XmlElement | XmlElement[] | undefined);
+  const dspName: string = schemaModel?.['@_DspName'] ?? '';
   const optionElements = elements.filter(el => el['@_Type'] === 'SqlDatabaseOptions');
   const databaseOptions = asArray(optionElements[0]?.Property);
   const catalogs = databaseOptions.filter(prop => prop['@_Name'] === 'CatalogCollation');
@@ -269,7 +346,7 @@ function parseElements(xml: string): { elements: XmlElement[]; dspName: string; 
   const containment = containments[0]?.['@_Value'];
   const checkedOptions = optionElements.length <= 1 && catalogs.length <= 1 && containments.length <= 1;
   const catalogUsesModel = (!/SqlAzure|SqlHyperscale|SqlDbFabric/.test(dspName) && (containment === undefined || containment === '0')) || catalog === '0';
-  const identifierCaseSensitive = doc.DataSchemaModel?.['@_CollationCaseSensitive'] === 'True' && checkedOptions && catalogUsesModel && (catalog === undefined || catalog === '0');
+  const identifierCaseSensitive = schemaModel?.['@_CollationCaseSensitive'] === 'True' && checkedOptions && catalogUsesModel && (catalog === undefined || catalog === '0');
   return { elements, dspName, identifierCaseSensitive };
 }
 
@@ -302,17 +379,24 @@ export function parseDspPlatform(dsp: string): string {
 
 /**
  * Extracts deep metadata (DDL, columns, constraints) for tracked objects; `constraintElements` is
- * an optional collection for cross-referencing constraints.
+ * the collection for cross-referencing constraints.
  */
-function extractObjects(elements: XmlElement[], constraintElements: XmlElement[] | undefined, identifierCaseSensitive: boolean): ExtractedObject[] {
+function extractObjects(elements: XmlElement[], constraintElements: XmlElement[], identifierCaseSensitive: boolean): ExtractedObject[] {
   const objects: ExtractedObject[] = [];
   const seen = new Set<string>();
-  const constraintMaps = extractConstraintMaps(constraintElements ?? elements, identifierCaseSensitive);
+  const constraintMaps = extractConstraintMaps(constraintElements, identifierCaseSensitive);
   const computedSources = new Map<string, string>();
+  const columnDefaults = new Map<string, string>();
   const sourceElementTypes = new Map<string, string>();
-  const pendingElements = [...(constraintElements ?? elements)];
+  const pendingElements = [...constraintElements];
   while (pendingElements.length > 0) {
     const element = pendingElements.pop()!;
+    if (element['@_Type'] === 'SqlDefaultConstraint') {
+      const column = getRelRefs(element, 'ForColumn')[0];
+      const script = asArray(element.Property).find(p => p['@_Name'] === 'DefaultExpressionScript');
+      const expression = script && extractPropertyValue(script);
+      if (column && expression) columnDefaults.set(expressionReferenceKey(column, identifierCaseSensitive), expression);
+    }
     if (element['@_Name'] && element['@_ExternalSource'] === undefined) {
       sourceElementTypes.set(expressionReferenceKey(element['@_Name'], identifierCaseSensitive), element['@_Type']);
     }
@@ -335,14 +419,10 @@ function extractObjects(elements: XmlElement[], constraintElements: XmlElement[]
     const { schema, objectName } = parseName(name);
     const bodyScript = getBodyScript(el, type, schema, objectName);
 
-    const COLUMN_BEARING_DACPAC_TYPES = new Set([
-      'SqlTable', 'SqlExternalTable', 'SqlView',
-      'SqlInlineTableValuedFunction', 'SqlMultiStatementTableValuedFunction',
-    ]);
     let columns: ColumnDef[] | undefined;
     let fks: ForeignKeyInfo[] | undefined;
     if (COLUMN_BEARING_DACPAC_TYPES.has(type)) {
-      columns = extractColumnsFromXml(el, computedSources, sourceElementTypes, identifierCaseSensitive);
+      columns = extractColumnsFromXml(el, computedSources, sourceElementTypes, columnDefaults, identifierCaseSensitive);
       if (columns && (type === 'SqlTable' || type === 'SqlExternalTable')) {
         fks = enrichColumnsWithConstraints(columns, normalizeName(name, identifierCaseSensitive), constraintMaps, identifierCaseSensitive);
       }
@@ -383,12 +463,10 @@ function bareColumnReference(script: string | undefined): string | null {
  * Gives a computed column the declared type of the column its expression passes through unchanged.
  * A computed column carries no `TypeSpecifier`, so an unresolved one renders as `—`. Only a
  * bare-column-reference `ExpressionScript` takes the referenced type; other expressions
- * (arithmetic, `CONVERT`, a call) produce a type the model does not state, and a view or function
- * column has no `ExpressionScript`; both keep the `—`.
+ * (arithmetic, `CONVERT`, a call) and view or function columns (no `ExpressionScript`) keep `—`.
  *
- * Iterated to a fixpoint so a reference to a column resolved in an earlier pass is typed in the
- * next; it terminates because each pass only replaces `—` and a pass that resolves nothing ends the
- * loop.
+ * Repeats until a pass resolves nothing, so chains resolve; each pass only replaces `—`, which
+ * guarantees termination.
  *
  * @param objects - Extracted objects, mutated in place.
  * @param computedSources - Computed column key → the column its bare-reference expression names.
@@ -453,23 +531,26 @@ function expressionReferenceKey(reference: string, identifierCaseSensitive: bool
 }
 
 /** Extracts column definitions for tables, views and functions from the XML model. */
-function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, string> | undefined, sourceElementTypes: ReadonlyMap<string, string> | undefined, identifierCaseSensitive: boolean): ColumnDef[] {
+function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, string>, sourceElementTypes: ReadonlyMap<string, string>, columnDefaults: ReadonlyMap<string, string>, identifierCaseSensitive: boolean): ColumnDef[] {
   const cols: ColumnDef[] = [];
   const objectId = normalizeName(el['@_Name'] ?? '', identifierCaseSensitive);
 
   for (const colEl of relatedElements(el, 'Columns')) {
     const colName = lastNamePart(colEl['@_Name'] ?? '');
     const props = asArray(colEl.Property);
-    const isNullable = props.find(p => p['@_Name'] === 'IsNullable')?.['@_Value'] !== 'False';
     const isIdentity = props.find(p => p['@_Name'] === 'IsIdentity')?.['@_Value'] === 'True';
     const isComputed = colEl['@_Type'] === 'SqlComputedColumn';
+    const declaredNullable = props.find(p => p['@_Name'] === 'IsNullable')?.['@_Value'];
+    // A simple column without the property is nullable (DACPAC default); a computed column
+    // (every view column included) without it has no declared nullability.
+    const isNullable = declaredNullable === undefined ? (isComputed ? undefined : true) : declaredNullable !== 'False';
 
     let typeName = '?';
     let length: string | undefined;
     let precision: string | undefined;
     let scale: string | undefined;
 
-    if (isComputed && computedSources) {
+    if (isComputed) {
       const scriptProp = props.find(p => p['@_Name'] === 'ExpressionScript');
       const bareName = bareColumnReference(scriptProp ? extractPropertyValue(scriptProp) : undefined);
       const source = bareName === null ? undefined : relatedReferences(colEl, 'ExpressionDependencies')
@@ -493,12 +574,15 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
     }
 
     const column = buildColumnDef(colName, typeName, isNullable, isIdentity, isComputed, length, precision, scale, true);
+    const fullName = colEl['@_Name'];
+    const defaultExpression = fullName && columnDefaults.get(expressionReferenceKey(fullName, identifierCaseSensitive));
+    if (defaultExpression) column.defaultExpression = defaultExpression;
     const expressionDependencies = relatedReferences(colEl, 'ExpressionDependencies')
       .filter(reference => typeof reference['@_Name'] === 'string' && reference['@_Name'].trim().length > 0)
       .map(reference => {
         const externalSource = reference['@_ExternalSource'];
         const sourceElementType = externalSource === undefined
-          ? sourceElementTypes?.get(expressionReferenceKey(reference['@_Name'], identifierCaseSensitive)) : undefined;
+          ? sourceElementTypes.get(expressionReferenceKey(reference['@_Name'], identifierCaseSensitive)) : undefined;
         return {
           reference: reference['@_Name'],
           ...(sourceElementType !== undefined && { sourceElementType }),
@@ -540,6 +624,20 @@ function getRelRefs(el: XmlElement, relName: string): string[] {
 /** SQL Server foreign-key delete actions, numeric ID to keyword. */
 const FK_DELETE_ACTION: Record<string, string> = { '1': 'CASCADE', '2': 'SET NULL', '3': 'SET DEFAULT' };
 
+/** Normalized key of the table a constraint element is defined on; undefined without one. */
+function tableKeyOf(el: XmlElement, identifierCaseSensitive: boolean): string | undefined {
+  const tableRef = getRelRefs(el, 'DefiningTable')[0];
+  return tableRef ? normalizeName(tableRef, identifierCaseSensitive) : undefined;
+}
+
+/** Ordered column names of a constraint's ColumnSpecifications, skipping specs without a column. */
+function specColumns(el: XmlElement): string[] {
+  return relatedElements(el, 'ColumnSpecifications').flatMap(specEl => {
+    const colRef = getRelRefs(specEl, 'Column')[0];
+    return colRef ? [lastNamePart(colRef)] : [];
+  });
+}
+
 /** Extracts constraint metadata (UQ, CK, FK, PK) for the entire model. */
 function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: boolean): ConstraintMaps {
   const uqColMap      = new Map<string, string>();
@@ -551,25 +649,17 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
     const type = el['@_Type'];
 
     if (type === 'SqlUniqueConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       const ann = asArray(el.Annotation).find(a => a['@_Type'] === 'SqlInlineConstraintAnnotation');
       const constraintName = ann ? parseName(ann['@_Name'] ?? '').objectName : 'UQ';
-      const colSpecRel = asArray(el.Relationship).find(r => r['@_Name'] === 'ColumnSpecifications');
-      for (const entry of asArray(colSpecRel?.Entry)) {
-        for (const specEl of asArray(entry.Element)) {
-          const colRef = getRelRefs(specEl, 'Column')[0];
-          if (!colRef) continue;
-          const colName = lastNamePart(colRef);
-          uqColMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, constraintName);
-        }
+      for (const colName of specColumns(el)) {
+        uqColMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, constraintName);
       }
 
     } else if (type === 'SqlCheckConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       const constraintName = parseName(el['@_Name'] ?? '').objectName;
       if (!constraintName) continue;
       const ckColRefs = getRelRefs(el, 'CheckExpressionDependencies');
@@ -579,9 +669,8 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
       }
 
     } else if (type === 'SqlForeignKeyConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       const constraintName = parseName(el['@_Name'] ?? '').objectName;
       if (!constraintName) continue;
       const foreignTableRef = getRelRefs(el, 'ForeignTable')[0];
@@ -597,18 +686,11 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
       fkMap.set(tableKey, list);
 
     } else if (type === 'SqlPrimaryKeyConstraint') {
-      const tableRef = getRelRefs(el, 'DefiningTable')[0];
-      if (!tableRef) continue;
-      const tableKey = normalizeName(tableRef, identifierCaseSensitive);
-      const colSpecRel = asArray(el.Relationship).find(r => r['@_Name'] === 'ColumnSpecifications');
+      const tableKey = tableKeyOf(el, identifierCaseSensitive);
+      if (!tableKey) continue;
       let ordinal = 1;
-      for (const entry of asArray(colSpecRel?.Entry)) {
-        for (const specEl of asArray(entry.Element)) {
-          const colRef = getRelRefs(specEl, 'Column')[0];
-          if (!colRef) continue;
-          const colName = lastNamePart(colRef);
-          if (colName) pkOrdinalMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, ordinal++);
-        }
+      for (const colName of specColumns(el)) {
+        if (colName) pkOrdinalMap.set(`${tableKey}.${schemaKey(colName, identifierCaseSensitive)}`, ordinal++);
       }
     }
   }
@@ -733,17 +815,17 @@ const CDATA_PROP = '__cdata';
 /** The five entities predefined by XML 1.0 §4.6. */
 const PREDEFINED_ENTITIES: Readonly<Record<string, string>> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
-/**
- * Decodes XML character references and the five predefined entities in attribute or text content.
- * One pass, so decoded text is never decoded again: `&amp;lt;` and `&#38;lt;` both yield the
- * literal `&lt;`.
- */
 /** XML 1.0 `Char` production: a reference to any other code point is not well-formed text. */
 function isXmlChar(cp: number): boolean {
   return cp === 0x9 || cp === 0xA || cp === 0xD
     || (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD) || (cp >= 0x10000 && cp <= 0x10FFFF);
 }
 
+/**
+ * Decodes XML character references and the five predefined entities in attribute or text content.
+ * One pass, so decoded text is never decoded again: `&amp;lt;` and `&#38;lt;` both yield the
+ * literal `&lt;`.
+ */
 function decodeXmlText(raw: string): string {
   return raw.replace(/&(?:#x([0-9A-Fa-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/g, (_, hex, dec, name) => {
     if (name) return PREDEFINED_ENTITIES[name];

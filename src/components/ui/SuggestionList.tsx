@@ -51,11 +51,11 @@ function SuggestionRow({
       onClick={() => onSelect(node)}
       onMouseEnter={() => onHover(index)}
     >
-      <Tooltip content={`${node.schema}.${node.name}`} asChild>
+      <Tooltip content={node.id} asChild>
         <div className="flex-1 min-w-0">
           <div className="text-xs font-medium truncate">{node.name}</div>
-          <div className="text-[10px] leading-tight ln-text-muted">
-            {node.schema} &middot; {TYPE_LABELS[node.type]}
+          <div className="text-[10px] leading-tight ln-text-muted truncate">
+            {node.id} &middot; {TYPE_LABELS[node.type]}
           </div>
         </div>
       </Tooltip>

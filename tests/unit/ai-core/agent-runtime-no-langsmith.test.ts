@@ -1,3 +1,4 @@
+import { runtimeSecurityFromEnvironment } from '../../../src/ai/providers/traceSecurity';
 import http from 'node:http';
 import https from 'node:https';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,10 +6,11 @@ import { TurnEventSink } from '../../../src/ai/runtime/turnEventSink';
 
 const graph = vi.hoisted(() => ({
   invoke: vi.fn(),
+  settled: vi.fn(),
 }));
 
 vi.mock('../../../src/ai/agent/graph', () => ({
-  buildAgentGraph: () => ({ invoke: graph.invoke }),
+  buildAgentGraph: () => ({ graph: { invoke: graph.invoke }, settleRunningNodes: graph.settled }),
   turnRecursionLimit: () => 50,
 }));
 
@@ -51,17 +53,18 @@ describe('AgentRuntime LangSmith egress boundary', () => {
     const runtime = new AgentRuntime({
       threadId: 'thread-no-egress',
       getSession: () => session as never,
-      model: {} as never,
+      model: { identity: { name: 'Test model' } } as never,
       maxRounds: 10,
+      environment: 'node',
+      security: runtimeSecurityFromEnvironment(() => process.env),
       registry: {} as never,
       sink,
-      turnEpoch: 1,
     });
 
     await expect(runtime.run('SECRET-PROMPT-MUST-STAY-LOCAL')).resolves.toBe('error');
-    expect(runtime.lastFailureDetail?.message).toContain(
-      'External LangChain tracing is not supported by @lineage',
-    );
+    expect(runtime.lastFailureDetail?.turnStop).toMatchObject({ source: 'internal', diagnostic: {
+      message: expect.stringContaining('External LangChain tracing is not supported by Data Lineage'),
+    } });
     await new Promise((resolve) => setTimeout(resolve, 25));
 
     expect(graph.invoke).not.toHaveBeenCalled();
@@ -74,6 +77,8 @@ describe('AgentRuntime LangSmith egress boundary', () => {
 describe('AgentRuntime cancellation truth', () => {
   beforeEach(() => {
     graph.invoke.mockReset();
+    graph.settled.mockReset();
+    graph.settled.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -88,9 +93,9 @@ describe('AgentRuntime cancellation truth', () => {
       getSession: () => session as never,
       model: {} as never,
       maxRounds: 10,
+      environment: 'node',
       registry: {} as never,
       sink: new TurnEventSink(() => undefined),
-      turnEpoch: 1,
       signal,
     });
   }

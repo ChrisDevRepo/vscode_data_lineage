@@ -4,14 +4,15 @@ required_permission: "VIEW DEFINITION"
 platforms: [SQL Server 2016+, Azure SQL, Fabric Data Warehouse, Synapse Dedicated SQL Pool]
 
 # Two-phase loading:
-#   Phase 1 — schema-preview + all-objects run first (unfiltered).
+#   Phase 1 — schema-preview runs first, then platform-info (unfiltered).
 #     schema-preview  : counts per schema for the schema-selection wizard.
-#     all-objects     : lightweight full object catalog (no DDL, no columns) used in
-#                       Phase 2 to classify SP dependencies as "cross-schema known" vs
+#   Phase 2 starts with platform-info, then all-objects (both unfiltered).
+#     all-objects     : lightweight full object catalog (no DDL, no columns) used to
+#                       classify SP dependencies as "cross-schema known" vs
 #                       "truly unresolved" and to display correct schema.name pairs in
 #                       the dependency details panel.
-#   Platform/catalog detection — platform-info runs before schema preview and model build.
-#             It keeps `phase: 1` even though it runs at Phase 2 time: the tag means
+#   Platform/catalog detection — platform-info runs after schema preview and before model build.
+#             platform-info and all-objects keep `phase: 1` at Phase 2 time: the tag means
 #             "not schema-filtered", and is what excludes the query from the Phase 2
 #             sweep and its {{SCHEMAS}} expansion. Do not retag it as phase 2.
 #   Phase 2 — nodes/columns/constraints/dependencies run after the user selects schemas.
@@ -49,8 +50,8 @@ queries:
   - name: all-objects
     phase: 1
     description: >
-      Phase 1: complete object catalog across ALL schemas (no DDL, no columns).
-      Runs alongside schema-preview to enable cross-schema reference resolution in Phase 2.
+      Complete object catalog across ALL schemas (no DDL, no columns).
+      Runs at the start of Phase 2 to enable cross-schema reference resolution.
       When a stored procedure in schema A references a table in schema B (not selected),
       this catalog classifies that reference as "cross-schema known" rather than
       "unresolved". Also provides catalog-original schema casing for display in the
@@ -78,6 +79,7 @@ queries:
     phase: 2
     description: "Phase 2: DDL definitions for selected schemas (combined via LEFT JOIN)"
     sql: |
+      SET TEXTSIZE 2147483647;
       SELECT
         s.name AS schema_name,
         o.name AS object_name,
@@ -113,8 +115,10 @@ queries:
         c.is_nullable,
         c.is_identity,
         c.is_computed,
+        MAX(dc.definition) AS default_expression,
         MAX(CASE WHEN i.is_primary_key = 1 THEN ic.key_ordinal ELSE NULL END) AS pk_ordinal
       FROM sys.columns c
+      LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
       INNER JOIN sys.objects o ON c.object_id = o.object_id
       INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
       LEFT JOIN sys.indexes i ON i.object_id = c.object_id AND i.is_primary_key = 1
@@ -279,7 +283,7 @@ queries:
         AND (s1.name IN ({{SCHEMAS}}) OR d.referenced_schema_name IN ({{SCHEMAS}}))
       ORDER BY referencing_schema, referencing_name
 
-  # ── Platform detection (optional, with MSSQL metadata fallback) ──────────────
+  # ── Platform detection (optional; missing metadata yields an unknown platform) ──────────────
   - name: platform-info
     phase: 1
     description: >
@@ -293,7 +297,6 @@ queries:
         CAST(SERVERPROPERTY('EngineEdition')      AS INT)           AS engine_edition,
         CAST(SERVERPROPERTY('ProductMajorVersion') AS INT)          AS major_version,
         CAST(SERVERPROPERTY('Edition')             AS NVARCHAR(50)) AS edition,
-        (SELECT TOP (1) CAST(SQL_VARIANT_PROPERTY(CAST(name AS sql_variant), 'Collation') AS nvarchar(128))
-         FROM sys.schemas ORDER BY schema_id) AS identifier_collation,
-        (SELECT TOP (1) CAST(COLLATIONPROPERTY(CAST(SQL_VARIANT_PROPERTY(CAST(name AS sql_variant), 'Collation') AS nvarchar(128)), 'ComparisonStyle') AS int)
-         FROM sys.schemas ORDER BY schema_id) AS identifier_comparison_style
+        CASE WHEN name = N'DBO' THEN 0 ELSE 1 END AS identifier_case_sensitive
+      FROM sys.schemas
+      WHERE schema_id = 1

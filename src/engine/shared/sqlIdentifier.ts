@@ -11,8 +11,8 @@ export function normalizeName(name: string, identifierCaseSensitive = false): st
   if (parts.length < 2) {
     return quoteIdentifier(parts[0] ?? '');
   }
-  if (parts.length >= 4) {
+  if (parts.length > 4) {
     return `[__external__].${quoteIdentifier(parts[parts.length - 1])}`;
   }
-  return parts.map(quoteIdentifier).join('.');
+  return parts.map(part => part ? quoteIdentifier(part) : '').join('.');
 }

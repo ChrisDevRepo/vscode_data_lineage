@@ -1,99 +1,86 @@
 /**
- * Structured logging for the extension host: the helpers enforce a consistent `[Category] message`
- * format so entries stay traceable across the extension, bridge and engine.
+ * Structured logging in a consistent `[Category] message` format across the host and core.
  */
-import type { LogOutputChannel } from 'vscode';
+import type { LogCategory } from '../engine/shared/bridgeContract';
 import { redactSecrets } from './redact';
 
-/** Categories that tag extension log entries. */
-export type LogCategory =
-  | 'DB'
-  | 'Dacpac'
-  | 'Parse'
-  | 'Config'
-  | 'Project'
-  | 'AI'
-  | 'Stats'
-  | 'Detail'
-  | 'Bridge'
-  | 'Filter'
-  | 'Storage';
+/** Write-only sink for structured log messages. */
+export interface LogChannel {
+  info(message: string): void;
+  debug(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+}
 
-/**
- * The one redaction point for output-channel text: every {@link Logger} line, at every level and
- * for every caller, passes through here, so no call site has to remove a credential itself.
- */
+/** The single redaction point: every Logger line passes here, so call sites never redact. */
 function normalizeLogMessage(msg: string): string {
   return sanitizeForLog(redactSecrets(msg));
 }
 
-/** Removes stale manual category tags before the structured logger adds the canonical one. */
-function normalizeCategorizedLogMessage(cat: LogCategory, msg: string): string {
-  let norm = normalizeLogMessage(msg);
-  const prefix = `[${cat}]`;
-  while (norm === prefix || norm.startsWith(`${prefix} `)) {
-    norm = norm.slice(prefix.length).trimStart();
-  }
-  return norm;
-}
-
-/**
- * Logs a user-meaningful milestone: a major state transition, successful operation or startup
- * event. Keep frequency low (≤ ~20 per session) to keep the signal high.
- *
- * @param msg - Format: `Operation — key result (timing)`
- */
-function logInfo(ch: LogOutputChannel, cat: LogCategory, msg: string): void {
-  const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.info(`[${cat}] ${norm}`);
-}
-
-/**
- * Logs a developer-centric event or state transition, visible only at the 'Debug' log level:
- * internal logic flow, tool calls, payload inspection.
- *
- * @param msg - Format: `Detail — context, parameters, timing`
- */
-function logDebug(ch: LogOutputChannel, cat: LogCategory, msg: string): void {
-  const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.debug(`[${cat}] ${norm}`);
-}
-
-/**
- * Logs a degraded state or non-critical failure: the feature continues with limits, or after a
- * successful fallback.
- *
- * @param msg - Format: `What happened — what system did → recovery hint`
- */
-function logWarn(ch: LogOutputChannel, cat: LogCategory, msg: string): void {
-  const norm = normalizeCategorizedLogMessage(cat, msg);
-  ch.warn(`[${cat}] ${norm}`);
-}
-
 /**
  * Logger scoped to a channel and category, so services and classes need not repeat the parameters.
+ * A logger made by {@link Logger.forTurn} ends every line with the turn's ids; one made by
+ * {@link Logger.scoped} starts every info, debug and warn message with its `[Name] `.
  */
 export class Logger {
   constructor(
-    private readonly ch: LogOutputChannel,
-    private readonly cat: LogCategory
+    private readonly ch: LogChannel,
+    private readonly cat: LogCategory,
+    private readonly tag = '',
+    private readonly scope = '',
   ) {}
 
-  /** Creates a Logger; `cat` is the category prefix (e.g. `'Config'`, `'Bridge'`) of every line. */
-  static create(ch: LogOutputChannel, cat: LogCategory): Logger {
+  /** `cat` is the `[Category]` prefix of every line. */
+  static create(ch: LogChannel, cat: LogCategory): Logger {
     return new Logger(ch, cat);
   }
 
-  info(msg: string): void { logInfo(this.ch, this.cat, msg); }
-  debug(msg: string): void { logDebug(this.ch, this.cat, msg); }
-  warn(msg: string): void { logWarn(this.ch, this.cat, msg); }
   /**
-   * Logs an error-level message with full stack detail; the stack is extracted from `err` when
-   * available.
-   *
-   * @param op - Operation label prepended to the error message.
+   * The same logger with ` turn=<turnId> requestId=<requestId>` ending every line: the log's join
+   * key to the NDJSON trace records, which carry the same `requestId`. Both ids are generated,
+   * never user content.
    */
-  error(op: string, err: unknown): void { logError(this.ch, this.cat, op, err); }
+  forTurn(turnId: string, requestId: string): Logger {
+    return new Logger(this.ch, this.cat, ` turn=${turnId} requestId=${requestId}`, this.scope);
+  }
+
+  private line(msg: string): string {
+    return `[${this.cat}] ${normalizeLogMessage(this.scope + msg)}${this.tag}`;
+  }
+
+  /** The same logger with `[name] ` before each info, debug and warn message (not the error op). */
+  scoped(name: string): Logger {
+    return new Logger(this.ch, this.cat, this.tag, `${this.scope}[${name}] `);
+  }
+
+  /**
+   * Logs a user-meaningful milestone: a major state transition, successful operation or startup
+   * event. Keep frequency low (≤ ~20 per session) to keep the signal high.
+   *
+   * @param msg - Format: `Operation — key result (timing)`
+   */
+  info(msg: string): void { this.ch.info(this.line(msg)); }
+  /**
+   * Logs a developer-centric event or state transition, visible only at the 'Debug' log level:
+   * internal logic flow, tool calls, payload inspection.
+   *
+   * @param msg - Format: `Detail — context, parameters, timing`
+   */
+  debug(msg: string): void { this.ch.debug(this.line(msg)); }
+  /**
+   * Logs a degraded state or non-critical failure: the feature continues with limits, or after a
+   * successful fallback.
+   *
+   * @param msg - Format: `What happened — what system did → recovery hint`
+   */
+  warn(msg: string): void { this.ch.warn(this.line(msg)); }
+  /**
+   * Logs the failed operation at error level (operation, error class, code) and the message and
+   * stack on a companion debug line.
+   *
+   * @param op - Operation label of the error line.
+   */
+  error(op: string, err: unknown): void { logError(this.ch, this.cat, op, err, this.tag); }
 }
 
 /** Truncation cap for content text (prompts, questions, reasoning, SQL previews). */
@@ -106,12 +93,9 @@ export const LOG_TRUNC_JSON = 300;
 export const LOG_TRUNC_LIST = 10;
 
 /**
- * Truncation cap for tool-rejection diagnostics (reason and remediation hint), deliberately above
- * the content/JSON caps. Both are already bounded at construction, and for a turn that *ends* on a
- * rejection this log line is the only complete record of which rule fired: the correction envelope
- * is replayed into the next provider request, and a terminal rejection has none. Truncating below
- * the value's own bound makes such a turn undiagnosable, so this is a safety stop on pathological
- * input, not a formatting budget.
+ * Rejection diagnostics cap, above the content/JSON caps on purpose: a turn that ends on a
+ * rejection has no replayed correction envelope, so this line is its only record of the rule.
+ * A safety stop for pathological input, not a formatting budget.
  */
 export const LOG_TRUNC_REJECTION = 1_000;
 
@@ -126,7 +110,7 @@ export function safeStringifyForLog(value: unknown, max = LOG_TRUNC_JSON): strin
     const serialized = JSON.stringify(value, (_key, candidate: unknown) => {
       if (typeof candidate === 'bigint') return `${candidate.toString()}n`;
       if (typeof candidate === 'string') {
-        return trunc(sanitizeForLog(candidate), Math.max(32, Math.floor(max / 2)));
+        return trunc(normalizeLogMessage(candidate), Math.max(32, Math.floor(max / 2)));
       }
       if (candidate && typeof candidate === 'object') {
         if (seen.has(candidate)) return '[Circular]';
@@ -134,12 +118,13 @@ export function safeStringifyForLog(value: unknown, max = LOG_TRUNC_JSON): strin
       }
       return candidate;
     });
-    if (serialized !== undefined) return trunc(sanitizeForLog(serialized), max);
+    if (serialized !== undefined) return trunc(normalizeLogMessage(serialized), max);
   } catch {
+    // Serialization threw: fall back to String(value) below.
   }
 
   try {
-    return trunc(sanitizeForLog(String(value)), max);
+    return trunc(normalizeLogMessage(String(value)), max);
   } catch {
     return '[Unserializable]';
   }
@@ -149,7 +134,7 @@ export function safeStringifyForLog(value: unknown, max = LOG_TRUNC_JSON): strin
  * Truncates a string or array for log previews, appending the overflow count; `max` is the length
  * (string) or item count (array).
  */
-export function trunc(val: string | any[], max: number): string {
+export function trunc(val: string | unknown[], max: number): string {
   if (Array.isArray(val)) {
     if (val.length <= max) return val.join(', ');
     return `${val.slice(0, max).join(', ')} \u2026 [+${val.length - max} more]`;
@@ -158,9 +143,8 @@ export function trunc(val: string | any[], max: number): string {
 }
 
 /**
- * Normalizes a string to one line for the Output Channel: whitespace, newlines and control
- * characters collapse to single spaces. A backslash sequence like the `\new` in `C:\new\temp` is
- * text and stays as written.
+ * One line for the Output Channel: whitespace and control characters collapse to spaces.
+ * Backslashes are left alone, so `C:\new\temp` stays as written.
  */
 export function sanitizeForLog(s: string): string {
   return s
@@ -169,17 +153,32 @@ export function sanitizeForLog(s: string): string {
     .trim();
 }
 
+/** An error class name or code kept on the error line only when a short identifier, never prose. */
+function identifierOrUndefined(value: unknown): string | undefined {
+  const text = typeof value === 'number' ? String(value) : value;
+  return typeof text === 'string' && /^[A-Za-z0-9_$.-]{1,64}$/.test(text) ? text : undefined;
+}
+
 /**
- * Logs a critical failure or unhandled exception: the message is taken from `Error` objects, and
- * both the `FAILED:` line and the stack go out at **error** level. Format: `[CAT] FAILED: operation
- * — error detail`
+ * The **error** line carries only operation, error class and code (`FAILED: op — Class code=X`),
+ * never message or location. Message, stack and `diagnostic` go to a debug line. A plain
+ * `{ code, number? }` object logs only `code=X number=N`.
  */
-function logError(ch: LogOutputChannel, cat: LogCategory, op: string, err: unknown): void {
-  const detail = normalizeLogMessage(err instanceof Error ? err.message : String(err));
-  const msg = `FAILED: ${normalizeCategorizedLogMessage(cat, op)} — ${detail}`;
-  ch.error(`[${cat}] ${msg}`);
-  if (err instanceof Error && err.stack) {
-    const stackLine = `Stack: ${normalizeLogMessage(err.stack)}`;
-    ch.error(`[${cat}] ${stackLine}`);
-  }
+function logError(ch: LogChannel, cat: LogCategory, op: string, err: unknown, tag = ''): void {
+  const operation = normalizeLogMessage(op);
+  const code = identifierOrUndefined((err as { code?: unknown } | null | undefined)?.code);
+  const detail = code !== undefined && typeof err === 'object' && !(err instanceof Error);
+  const number = (err as { number?: unknown } | null | undefined)?.number;
+  const tail = [err instanceof Error ? identifierOrUndefined(err.name) ?? 'Error' : err === undefined || detail ? '' : 'NonError', code ? `code=${code}` : '', typeof number === 'number' ? `number=${number}` : '']
+    .filter(Boolean).join(' ');
+  ch.error(`[${cat}] FAILED: ${operation}${tail ? ` — ${tail}` : ''}${tag}`);
+  if (detail || err === undefined) return;
+
+  const diagnostic = (err as { diagnostic?: unknown } | null)?.diagnostic;
+  const parts = [
+    err instanceof Error ? err.message : String(err),
+    typeof diagnostic === 'string' && diagnostic ? `diagnostic=${diagnostic}` : '',
+    err instanceof Error && err.stack ? `Stack: ${err.stack}` : '',
+  ].filter(Boolean);
+  ch.debug(`[${cat}] FAILED detail: ${operation} — ${normalizeLogMessage(parts.join(' | '))}${tag}`);
 }

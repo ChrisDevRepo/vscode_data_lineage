@@ -1,11 +1,10 @@
 /** Catalog fallback must compare complete mutation targets, never an identifier prefix. */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildModel, normalizeName } from '../../../src/engine/modelBuilder';
-import { loadParseRules } from '../helpers/testUtils';
+import { PARSE_RULES } from '../helpers/testUtils';
 import { quoteIdentifier } from '../../../src/utils/sql';
 
-beforeAll(() => { loadParseRules(); });
-type BuildObject = Parameters<typeof buildModel>[0][number];
+type BuildObject = Parameters<typeof buildModel>[1][number];
 const procedure = '[dbo].[Build]';
 const key = (name: string, cs: boolean) => normalizeName(name, cs);
 
@@ -14,7 +13,7 @@ function edgesFor(body: string, names: readonly string[], cs: boolean) {
     { fullName: procedure, type: 'procedure', bodyScript: body },
     ...names.map(name => ({ fullName: `[dbo].${quoteIdentifier(name)}`, type: 'table' as const })),
   ];
-  return buildModel(objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, undefined, false, undefined, cs)
+  return buildModel(PARSE_RULES, objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, undefined, false, undefined, cs)
     .edges.map(edge => [edge.source, edge.target]);
 }
 
@@ -71,7 +70,7 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
       { fullName: procedure, type: 'procedure', bodyScript: body },
       ...names.map(name => ({ fullName: `[dbo].${quoteIdentifier(name)}`, type: 'table' as const })),
     ];
-    return buildModel(objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, undefined, false, undefined, cs).edges;
+    return buildModel(PARSE_RULES, objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, 'MyDb', false, undefined, cs).edges;
   };
   const writeEdge = (body: string, names: readonly string[], to: string) =>
     build(body, names).find(edge => edge.source === key(procedure, cs) && edge.target === to);
@@ -120,8 +119,8 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
 });
 
 it('reads and writes the table updated through a CTE that joins it to a GROUP BY derived table', () => {
-  // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so the write
-  // lands on the base table; the CTE name itself is never a target.
+  // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so
+  // the write lands on the base table; the CTE name itself is never a target.
   const body = `WITH InventoryWithSales AS (
     SELECT inv.[ProductID], inv.[QtyOnHand], ISNULL(sold.[QtySold30d], 0) AS QtySold30d
     FROM [dbo].[Inventory] AS inv

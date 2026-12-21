@@ -1,18 +1,41 @@
-import { typeBadgeLabel } from '../engine/profilingEngine';
 import { Tooltip } from './ui/Tooltip';
+import { extractBaseType } from '../utils/sql';
+
+/** Short UI labels for base SQL types. */
+const TYPE_BADGE_LABELS: Record<string, string> = {
+  int: 'INT', bigint: 'INT', smallint: 'INT', tinyint: 'INT',
+  decimal: 'DEC', numeric: 'DEC', float: 'DEC', real: 'DEC',
+  money: 'DEC', smallmoney: 'DEC',
+  varchar: 'STR', nvarchar: 'STR', char: 'STR', nchar: 'STR',
+  date: 'DATE', datetime: 'DATE', datetime2: 'DATE',
+  smalldatetime: 'DATE', datetimeoffset: 'DATE', time: 'TIME',
+  bit: 'BIT',
+  uniqueidentifier: 'UUID',
+  binary: 'BIN', varbinary: 'BIN', image: 'BIN',
+  text: 'TXT', ntext: 'TXT',
+  xml: 'XML',
+  geography: 'GEO', geometry: 'GEO', hierarchyid: 'HIER',
+  sql_variant: 'VAR', timestamp: 'TS', rowversion: 'TS', sysname: 'STR',
+};
 
 /**
- * Theme-aware color per simplified data type label; {@link TypeBadge} uses it to categorize column
- * types.
+ * 3-4 letter badge label for a SQL type: its base type's known label, else its first 4 letters.
+ * @internal
  */
+export function typeBadgeLabel(typeStr: string): string {
+  const base = extractBaseType(typeStr);
+  return TYPE_BADGE_LABELS[base] ?? base.toUpperCase().slice(0, 4);
+}
+
+/** Theme-aware color per {@link TypeBadge} label. */
 const BADGE_COLORS: Record<string, string> = {
   INT: 'var(--ln-analysis-icon)',      // blue
   DEC: 'var(--ln-analysis-icon)',      // blue
   STR: 'var(--ln-ai-gn)',             // green (themed)
-  DATE: 'var(--vscode-charts-purple, #a78bfa)', // purple (themed)
-  TIME: 'var(--vscode-charts-purple, #a78bfa)', // purple (themed)
+  DATE: 'var(--ln-chart-purple)', // purple (themed)
+  TIME: 'var(--ln-chart-purple)', // purple (themed)
   BIT: 'var(--ln-fg-muted)',           // gray
-  UUID: 'var(--vscode-charts-green, #2dd4bf)',   // teal (themed)
+  UUID: 'var(--ln-chart-green)',   // teal (themed)
   XML: 'var(--ln-fg-dim)',             // dim
   BIN: 'var(--ln-fg-dim)',             // dim
   TXT: 'var(--ln-fg-dim)',             // dim
@@ -59,13 +82,17 @@ export function CompletenessBar({ value }: { value: number }) {
   );
 }
 
-/** Classifies a uniqueness ratio as constant, high, medium, or low. */
-export function UniquenessIndicator({ value, distinctCount }: { value: number; distinctCount: number }) {
+/** Labels distinct non-null values and classifies uniqueness for multiple values. */
+export function UniquenessIndicator({ value, distinctCount, allNull }: { value: number; distinctCount: number; allNull: boolean }) {
   let label: string;
   let color: string;
 
-  if (distinctCount <= 1) {
-    label = 'Const';
+  if (distinctCount === 0) {
+    if (!allNull) return null;
+    label = 'All null';
+    color = 'var(--ln-fg-muted)';
+  } else if (distinctCount === 1) {
+    label = 'distinct value';
     color = 'var(--ln-validation-error-border)';
   } else if (value > 0.9) {
     label = 'High';
@@ -79,8 +106,8 @@ export function UniquenessIndicator({ value, distinctCount }: { value: number; d
   }
 
   return (
-    <span className="text-xs ml-1" style={{ color, fontWeight: 500 }}>
-      {label}
+    <span className="text-xs" style={{ color, fontWeight: 500 }}>
+      {' '}{label}
     </span>
   );
 }

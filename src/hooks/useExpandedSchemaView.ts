@@ -3,7 +3,7 @@ import type Graph from 'graphology';
 import { buildExpandedSchemaViewGraph } from '../engine/graphBuilder';
 import { countExpandedSchemaViewRenderedNodes, partitionBySchema } from '../engine/schemaProjection';
 import type { DatabaseModel, ExtensionConfig, GraphMode } from '../engine/types';
-import { notifyUser } from '../utils/notify';
+import { useHostDiagnostics } from './useHostDiagnostics';
 
 /** Which schemas are expanded in Expanded Schema View. */
 export interface ExpandedSchemaViewState {
@@ -27,11 +27,8 @@ interface UseExpandedSchemaViewArgs {
 }
 
 /**
- * Expanded Schema View state transitions and derived render data. Owns only the feature logic;
- * state stays in `App` so reset points and host-sync behavior are unchanged.
- *
- * @returns Expanded-view flow graph, rendered counts, collapsed-cluster IDs and the
- *   expand/collapse/toggle actions.
+ * Expanded Schema View transitions and derived render data. State stays in `App`, so its reset
+ * points and host sync are unchanged.
  */
 export function useExpandedSchemaView({
   config,
@@ -45,12 +42,7 @@ export function useExpandedSchemaView({
   setShowExpandedSchemaClusters,
   showExpandedSchemaClusters,
 }: UseExpandedSchemaViewArgs) {
-  const expandedSchemaNames = useMemo(
-    () => expandedSchemaView ? Array.from(expandedSchemaView.expandedSchemas).sort((a, b) => a.localeCompare(b)) : [],
-    [expandedSchemaView],
-  );
-  const expandedSchemaKey = expandedSchemaNames.join('\u0000');
-
+  const { notifyUser, graphDiagnostics } = useHostDiagnostics();
   const expandedSchemaViewRenderedCount = useMemo(() => {
     if (graphMode !== 'overview' || !expandedSchemaView || !graph) return undefined;
     return countExpandedSchemaViewRenderedNodes(
@@ -58,14 +50,13 @@ export function useExpandedSchemaView({
       expandedSchemaView.expandedSchemas,
       { includeCollapsedSchemaClusters: showExpandedSchemaClusters },
     );
-  }, [expandedSchemaKey, expandedSchemaView, graph, graphMode, showExpandedSchemaClusters]);
+  }, [expandedSchemaView, graph, graphMode, showExpandedSchemaClusters]);
 
   /**
-   * The projected expanded-schema graph, or null when there is none to show. The render limit is
-   * checked here, in the projection's owner, because a restored view or bookmark can bypass
-   * `applyExpandedSchemaViewSchemas` after its graph grew or its limit shrank. Over the limit
-   * nothing is projected, so the webview never lays out an oversized graph and shows the
-   * render-limit notice.
+   * Projected expanded-schema graph, or null when there is none. The render limit is checked here
+   * too: a restored view or bookmark can skip `applyExpandedSchemaViewSchemas` after the graph
+   * grows or the limit shrinks. Over the limit nothing is projected, so no oversized graph is laid
+   * out.
    */
   const expandedSchemaViewGraph = useMemo(() => {
     if (!expandedSchemaView || !graph || expandedSchemaViewRenderedCount === undefined) return null;
@@ -76,15 +67,16 @@ export function useExpandedSchemaView({
       expandedSchemaView.focusNodeId,
       config,
       { hideClusters: !showExpandedSchemaClusters },
+      graphDiagnostics,
     );
-  }, [config, expandedSchemaView, expandedSchemaViewRenderedCount, graph, showExpandedSchemaClusters]);
+  }, [config, expandedSchemaView, expandedSchemaViewRenderedCount, graph, showExpandedSchemaClusters, graphDiagnostics]);
 
   /** Node IDs in the working set that are currently collapsed inside a schema cluster. */
   const collapsedSchemaNodeIds = useMemo(() => {
     if (graphMode !== 'overview' || !graph) return undefined;
     if (!expandedSchemaView) return new Set(graph.nodes());
     return partitionBySchema(graph, expandedSchemaView.expandedSchemas).collapsed;
-  }, [expandedSchemaKey, expandedSchemaView, graph, graphMode]);
+  }, [expandedSchemaView, graph, graphMode]);
 
   const clearExpandedSchemaView = useCallback(() => {
     setExpandedSchemaView(null);
@@ -112,7 +104,7 @@ export function useExpandedSchemaView({
       return;
     }
     setExpandedSchemaView({ focusNodeId, expandedSchemas });
-  }, [config.renderLimit, graph, setExpandedSchemaView, showExpandedSchemaClusters]);
+  }, [config.renderLimit, graph, notifyUser, setExpandedSchemaView, showExpandedSchemaClusters]);
 
   /** Open a node's schema in expanded schema view without changing filters. */
   const openExpandedSchemaViewForNode = useCallback((nodeId: string) => {
@@ -140,9 +132,8 @@ export function useExpandedSchemaView({
     setShowExpandedSchemaClusters((previous) => !previous);
   }, [preserveViewportOnNextGraphChange, setShowExpandedSchemaClusters]);
 
-  /**
-   * Expands all visible schemas at once; rejected with a toast if it would exceed the render limit.
-   */
+  /** Expands all visible schemas at once; rejected with a notice if it would exceed the render
+  * limit. */
   const expandAllSchemas = useCallback((allSchemaNames: string[]) => {
     applyExpandedSchemaViewSchemas(new Set(allSchemaNames), null, 'all');
   }, [applyExpandedSchemaViewSchemas]);

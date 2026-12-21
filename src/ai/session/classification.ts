@@ -1,11 +1,9 @@
 /**
  * Mission-type classification, selecting which synthesis subsections fire. A mechanical contract
  * (Zod enum): `business` omits the "#### Technical" subsection, `technical` treats the section body
- * as the technical write-up, `both` appends the subsection. Declared by the AI as a REQUIRED
- * `start_exploration` parameter; Zod hard-rejects missing or invalid values, so there is no
- * engine-side fallback. `business` and `technical` are chosen only when the user asks for that
- * view; a question in neither terms, or both, is `both`. The value is part of the approved
- * contract, so the gate states it. The selection rule's one model-facing home is the field's
+ * as the technical write-up, `both` appends the subsection. The AI declares it as a REQUIRED
+ * `start_exploration` parameter; Zod rejects missing or invalid values, so there is no engine-side
+ * fallback. The gate states the value. The selection rule's one model-facing home is the field's
  * `.describe()`.
  */
 
@@ -24,14 +22,18 @@ export const CLASSIFICATION_LABEL: Record<ClassificationValue, string> = {
 };
 
 /**
- * `submit_findings.sections[].angle` value(s) a locked classification keeps. The single source for
- * both readers that must never drift: the per-dispatch `submit_findings` schema
- * (`submitFindingsSchemaForMode`) narrows the advertised `angle` enum to this set, and the
- * classification-lock validator (`submitFindingsRules.ts`) checks the required angle(s) are present
- * from the same set.
+ * Capture angle(s) a locked classification keeps. Shared by both readers that must not drift: the
+ * `submit_findings` schema (`submitFindingsSchemaForMode`) and the lock validator
+ * (`submitFindingsRules.ts`).
  */
 export const CLASSIFICATION_KEPT_ANGLES: Record<ClassificationValue, readonly ('business' | 'technical')[]> = {
   business: ['business'],
   technical: ['technical'],
   both: ['business', 'technical'],
 };
+
+/**
+ * The top-level `submit_findings` string field of one angle's section body. A string parameter,
+ * so a provider that writes raw parameter text never JSON-escapes the prose.
+ */
+export const sectionField = (angle: 'business' | 'technical') => `${angle}_section` as const;

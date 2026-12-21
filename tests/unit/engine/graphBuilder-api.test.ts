@@ -1,6 +1,6 @@
 /**
  * Covers the host-side exported `graphBuilder` surface: pathfinding,
- * the layout engine and its cache (including worker-computed seeding), graph metrics, and
+ * the layout engine and its cache (including worker-computed seeding), and
  * the no-layout build.
  *
  * These sit between the BFS trace and what the user sees. A defect here shows as a
@@ -18,24 +18,21 @@ import {
   buildGraphologyGraph,
   buildSchemaGraph,
   buildExpandedSchemaViewGraph,
-  computeShortestPath,
   dagreLayout,
-  getGraphMetrics,
   hasCachedLayout,
   layoutCacheKey,
   objectLayoutInput,
   objectLayoutInputForGraph,
   runDagre,
   seedLayoutCache,
-  traceNodeIdsWithLevels,
-  traceNodeWithLevels,
 } from '../../../src/engine/graphBuilder';
-import { buildWebviewCsp } from '../../../src/utils/cspBuilder';
+import { computeShortestPath, traceNodeIdsWithLevels, traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
+import { buildWebviewCsp } from '../../../src/host-vscode/cspBuilder';
 import { buildModel } from '../../../src/engine/modelBuilder';
 import { buildColumnTraceView, columnRowKey, type ColumnTraceRelation } from '../../../src/engine/columnTraceView';
 import { normalizeColName, schemaKey } from '../../../src/utils/sql';
 import { DEFAULT_CONFIG, type DatabaseModel, type ExtractedObject } from '../../../src/engine/types';
-import { loadAdventureWorksModel, loadParseRules, makeGraph } from '../helpers/testUtils';
+import { PARSE_RULES, loadAdventureWorksModel, makeGraph } from '../helpers/testUtils';
 
 /** `A → B → C`, plus `D` joining at `C`, and an unreachable `Z`. */
 function chain() {
@@ -47,7 +44,6 @@ function chain() {
 
 describe('schema palette source identity', () => {
   it.each([false, true])('carries dirty SQL and metadata identity from parsing through object and column views (CS=%s)', cs => {
-    loadParseRules();
     const columns = (cs ? ['Value', 'value'] : ['Value']).map((name, index) => ({
       name, type: index === 0 ? 'int' : 'money', nullable: 'No', extra: '',
     }));
@@ -61,7 +57,7 @@ describe('schema palette source identity', () => {
       { fullName: '[Sales].[WrongCase]', type: 'view', columns,
         bodyScript: 'CREATE VIEW Sales.WrongCase AS SELECT * FROM [SALES].[SOURCE];' },
     ];
-    const model = buildModel(objects, [], objects, undefined, true, undefined, cs);
+    const model = buildModel(PARSE_RULES, objects, [], objects, undefined, true, undefined, cs);
     const { graph, flowNodes } = buildGraphNoLayout(model);
     expect(model.nodes).toHaveLength(cs ? 5 : 3);
     expect(buildSchemaGraph(graph).nodes).toHaveLength(cs ? 2 : 1);
@@ -104,17 +100,15 @@ describe('schema palette source identity', () => {
     const graph = buildGraphologyGraph(model);
     expect(graph.getAttribute('identifierCaseSensitive')).toBe(cs);
     const overview = buildSchemaGraph(graph);
-    const colors = overview.nodes.map(node => node.data.color);
-    expect(colors[0] === colors[1]).toBe(!cs);
+    const expected = { Sales: cs ? '#FFBE7D' : '#E15759', sales: '#E15759' };
+    expect(Object.fromEntries(overview.nodes.map(node => [node.data.schemaName, node.data.color]))).toEqual(expected);
     const expanded = buildExpandedSchemaViewGraph(graph, new Set(['Sales']), null);
     const object = expanded.flowNodes.find(node => node.type !== 'schemaNode')!;
     const cluster = expanded.flowNodes.find(node => node.type === 'schemaNode')!;
-    expect(object.data.schemaColor).toBe(overview.nodes.find(node => node.data.schemaName === 'Sales')?.data.color);
-    expect(cluster.data.color).toBe(overview.nodes.find(node => node.data.schemaName === 'sales')?.data.color);
-    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG }).size).toBe(0);
+    expect(object.data.schemaColor).toBe(expected.Sales);
+    expect(cluster.data.color).toBe(expected.sales);
   });
 });
-
 
 describe('computeShortestPath', () => {
   it('returns every node and edge along a directed path', () => {
@@ -143,25 +137,6 @@ describe('computeShortestPath', () => {
   });
 });
 
-
-describe('getGraphMetrics', () => {
-  it('counts roots by in-degree and leaves by out-degree', () => {
-    expect(getGraphMetrics(chain())).toEqual({
-      totalNodes: 5,
-      totalEdges: 3,
-      rootNodes: 3,
-      leafNodes: 2,
-    });
-  });
-
-  it('reports an empty graph as all zeroes', () => {
-    expect(getGraphMetrics(makeGraph([], []))).toEqual({
-      totalNodes: 0, totalEdges: 0, rootNodes: 0, leafNodes: 0,
-    });
-  });
-});
-
-
 describe('layout cache seeding (worker prewarm)', () => {
   it('serves buildGraph from positions computed outside the cache', async () => {
     const model = await loadAdventureWorksModel();
@@ -173,10 +148,9 @@ describe('layout cache seeding (worker prewarm)', () => {
     seedLayoutCache(input, computed);
     expect(hasCachedLayout(input)).toBe(true);
     const built = buildGraph(model, config);
-    for (const node of built.flowNodes) {
-      const seeded = computed.get(node.id);
-      if (seeded) expect(node.position).toEqual(seeded);
-    }
+    const seeded = built.flowNodes.filter(node => computed.has(node.id));
+    expect(seeded.length).toBeGreaterThan(0);
+    for (const node of seeded) expect(node.position).toEqual(computed.get(node.id));
   });
 
   it('refuses to cache a layout that misses a node, such as a failed worker run', () => {
@@ -230,7 +204,7 @@ describe('dagreLayout', () => {
   });
 
   it('returns an empty map for no nodes instead of throwing', () => {
-    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG }).size).toBe(0);
+    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG })).toEqual(new Map());
   });
 
   it('serves the same cached layout regardless of node/edge array order', () => {
@@ -254,20 +228,19 @@ describe('dagreLayout', () => {
   });
 });
 
-
 describe('buildGraphNoLayout', () => {
-  it('builds the full node and edge set with positions left at the origin', async () => {
+  it('builds all AdventureWorks nodes with positions left at the origin', async () => {
     const model = await loadAdventureWorksModel();
     const result = buildGraphNoLayout(model);
 
-    expect(result.flowNodes.length).toBeGreaterThan(0);
-    expect(result.graph.order).toBe(result.flowNodes.length);
+    // 90 tables, 26 views, 19 procedures, 12 functions and one external table.
+    expect(result.flowNodes).toHaveLength(148);
+    expect(result.graph.order).toBe(148);
     for (const flowNode of result.flowNodes) {
       expect(flowNode.position).toEqual({ x: 0, y: 0 });
     }
   });
 });
-
 
 describe('traceNodeWithLevels — directional depth caps', () => {
   it('walks upstream only when the downstream cap is zero', () => {
@@ -300,7 +273,6 @@ describe('traceNodeWithLevels — directional depth caps', () => {
   });
 });
 
-
 describe('traceNodeWithLevels — edge membership', () => {
   const withBackEdge = () => makeGraph(
     [{ id: 'ORIGIN' }, { id: 'A' }, { id: 'S' }],
@@ -327,9 +299,9 @@ describe('traceNodeWithLevels — edge membership', () => {
 });
 
 describe('traceNodeIdsWithLevels', () => {
-  it('returns the same node set as traceNodeWithLevels and drops an unknown origin', () => {
+  it('returns the node set one level up and down and drops an unknown origin', () => {
     const graph = chain();
-    expect(traceNodeIdsWithLevels(graph, 'B', 1, 1)).toEqual(traceNodeWithLevels(graph, 'B', 1, 1).nodeIds);
+    expect(traceNodeIdsWithLevels(graph, 'B', 1, 1)).toEqual(new Set(['A', 'B', 'C']));
     expect(traceNodeIdsWithLevels(graph, 'nope', 2, 2).size).toBe(0);
   });
 });

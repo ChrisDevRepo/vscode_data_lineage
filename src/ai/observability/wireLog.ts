@@ -1,12 +1,13 @@
 /**
- * Full-fidelity capture of what the language model receives and returns, plus sanitized provider
- * diagnostics for requests that fail before a response exists. Every record carries schema, table
- * and column names and SQL, so the sink exists only after the user enables AI trace logging for the
- * current extension-host session. Free of `vscode` imports so every model port emits the same
- * records; the VS Code projection is [`vscodeWireLog.ts`](./vscodeWireLog.ts).
+ * Full-fidelity capture of what the model receives and returns, plus sanitized provider diagnostics
+ * for requests that fail before a response exists. Records carry schema, table and column names and
+ * SQL, so the sink exists only once the user enables AI trace logging; that opt-in and the
+ * owner-only file are the privacy control. `wire-request` always carries its messages and `body`
+ * (steering fields, never the HTTP body); the verbatim `system` text needs the verbose switch.
  */
-import { createHash } from 'node:crypto';
+import { sha256 } from '../support/sha256';
 import type { ProviderErrorDiagnostic } from '../support/text';
+import type { ModelLane } from '../providers/modelLanes';
 
 /** One message part, shaped exactly as it sits on the wire. */
 export type WirePart =
@@ -21,46 +22,88 @@ export type WirePart =
       readonly type: 'tool-result';
       readonly callId: string;
       readonly content: readonly WirePart[];
-    }
-  /** Unknown result-part variants, kept so capture stays total across VS Code API changes. */
-  | { readonly type: 'other'; readonly json: string };
+    };
 
 /** One converted message as handed to the provider. */
 export interface WireMessage {
-  /** The role exactly as the lane spells it: the `vscode.lm` role integer or the wire string. */
-  readonly role: number | string;
-  /** Message content parts, shaped exactly as they sit on the wire. */
+  /** The role exactly as the wire spells it. */
+  readonly role: string;
+  /** Content parts as they sit on the wire. */
   readonly parts: readonly WirePart[];
 }
 
 /** Provider-reported token accounting for one generation; an absent field means not reported. */
 export interface TokenUsage {
-  /** Provider-reported prompt (input) token count; absent when not reported. */
   readonly inputTokens?: number;
-  /** Provider-reported completion (output) token count; absent when not reported. */
   readonly outputTokens?: number;
-  /** Provider-reported total token count; absent when not reported. */
   readonly totalTokens?: number;
   /** Reasoning tokens billed separately by reasoning models, when the provider itemizes them. */
   readonly reasoningTokens?: number;
   /** Prompt tokens served from the provider's cache, when the provider itemizes them. */
   readonly cachedTokens?: number;
+  /** Prompt tokens the provider wrote to its cache (billed apart), when it itemizes them. */
+  readonly cacheWriteTokens?: number;
+}
+
+/** The model behind a request, as far as the transport knows it; an absent field is unknown. */
+export interface WireModelFacts {
+  readonly vendor: string;
+  /**
+   * The entry's family; a lane that routes the request itself and whose response names no served
+   * model reports its routing alias.
+   */
+  readonly family: string;
+  readonly version: string;
+  /** Id of the model lane that sends the request. */
+  readonly lane?: ModelLane['id'];
+  /** Thinking level the request carries (the entry's effort, else the setting's). */
+  readonly reasoningEffort?: string;
+  /** Output cap the entry sets (`maxOutputTokens`). */
+  readonly maxOutputTokens?: number;
 }
 
 /** One captured moment of a generation, before the port stamps it with its context. */
 export type WireEvent =
-  | {
+  | ({
       readonly type: 'wire-request';
+      /** The prompts as sent; always captured, since the trace itself is the user's opt-in. */
       readonly messages: readonly WireMessage[];
-      /** Tools offered on the request; the description rides as its {@link systemPromptHash}. */
-      readonly tools: ReadonlyArray<{ readonly name: string; readonly descriptionHash: string; readonly inputSchema: unknown }>;
-      /** `LanguageModelChatToolMode` integer, absent when the request carries no tools. */
+      /**
+       * Tools offered: `descriptionHash` always, the served `description` only on a trace's first
+       * request stating that hash, since the trace writer drops the repeats.
+       */
+      readonly tools: ReadonlyArray<{
+        readonly name: string;
+        readonly descriptionHash: string;
+        readonly description?: string;
+        readonly inputSchema: unknown;
+        /** Whether the request asked for strict arguments on this tool; absent if not stated. */
+        readonly strict?: boolean;
+      }>;
+      /** 1 when the request offers tools, 2 when it forces a call; absent without tools. */
       readonly toolMode?: number;
+      /**
+       * Request fields that steer the model, as the chat model's `invocation_params` state them
+       * (`WIRE_BODY_FIELDS`). Never a header or key, and not the HTTP body.
+       */
+      readonly body?: Readonly<Record<string, unknown>>;
       /** The verbatim system instruction, captured only while the trace runs verbose. */
       readonly system?: string;
       /** SHA-256 of the system instruction; present whenever one was sent. */
       readonly systemHash?: string;
-    }
+      /** Input window the request must fit (`maxInputTokens`; 0 when the model reports none). */
+      readonly maxInputTokens?: number;
+      /** The request's `o200k_base` count times {@link tokenMargin}, rounded up. */
+      readonly estimatedInputTokens?: number;
+      /** The model's token margin the estimate used, start value or calibrated from usage. */
+      readonly tokenMargin?: number;
+      /** `o200k_base` count per message in {@link messages}, before the margin; counts only. */
+      readonly messageTokens?: readonly number[];
+      /**
+       * `o200k_base` count of the offered tools or result schema, before the margin; 0 if none.
+       */
+      readonly toolTokens?: number;
+    } & Partial<WireModelFacts>)
   | {
       readonly type: 'wire-response';
       readonly text: string;
@@ -69,11 +112,9 @@ export type WireEvent =
         readonly name: string;
         readonly input: unknown;
       }>;
-      /** Raw provider stop reason, on lanes whose protocol reports one. */
+      /** The provider's stop reason, or the chat model's stream end when the provider omits it. */
       readonly finishReason?: string;
       readonly usage?: TokenUsage;
-      /** Stream parts that are neither text nor a tool call (reasoning, signatures, usage). */
-      readonly otherParts?: readonly WirePart[];
     }
   | {
       /** Sanitized provider failure paired with the request that did not produce a response. */
@@ -81,31 +122,21 @@ export type WireEvent =
       readonly diagnostic: ProviderErrorDiagnostic;
     }
   | {
-      /**
-       * One completed generation, summarized; `finishReason` is `unknown` when the provider gave
-       * none and sent no usage part (the stream may have been cut).
-       */
+      /** One completed generation; `finishReason` is `unknown` if the stream may have been cut. */
       readonly type: 'generation';
       readonly modelId: string;
       readonly finishReason: string;
       readonly latencyMs: number;
       readonly usage?: TokenUsage;
-    }
-  | {
-      /** One verbatim provider HTTP body, verbose only; request headers are never captured. */
-      readonly type: 'provider-raw';
-      readonly direction: 'request' | 'response';
-      readonly url: string;
-      readonly method?: string;
-      readonly status?: number;
-      /** Response media type, without exposing the response's other headers. */
-      readonly contentType?: string;
-      readonly body: unknown;
+      /**
+       * True when the provider counted under 0.9 x the request's `o200k_base` count: it trimmed it.
+       */
+      readonly inputTruncated?: true;
     };
 
 /** One JSONL line: a captured event plus the generation it belongs to. */
 export type WireRecord = WireEvent & {
-  /** Native request identifier shared with lifecycle and tool records. */
+  /** Request identifier shared with lifecycle and tool records. */
   readonly requestId: string;
   /** 1-based model-call index within the port, matching `[AI] usage call=N`. */
   readonly generation: number;
@@ -116,15 +147,12 @@ export type WireRecord = WireEvent & {
 /** The per-generation measurement row. */
 export type GenerationRecord = Extract<WireRecord, { readonly type: 'generation' }>;
 
-/** One verbatim provider HTTP body, emitted only while the trace runs verbose. */
-export type ProviderRawRecord = Extract<WireRecord, { readonly type: 'provider-raw' }>;
-
 /**
- * Digests a system instruction into the stable identifier the trace records; hex, not base64, so
- * the trace-security guard never reads it as key material.
+ * Stable hex digest of a system instruction. Hex, not base64, so the trace-security guard never
+ * reads it as key material.
  */
 export function systemPromptHash(system: string): string {
-  return createHash('sha256').update(system, 'utf8').digest('hex');
+  return sha256(system);
 }
 
 /** Serializes trace content without throwing or truncating; unrepresentable parts get markers. */
@@ -139,8 +167,8 @@ export function safeTraceStringify(value: unknown): string {
 }
 
 /**
- * Rewrites a value into a JSON-safe shape. `ancestors` holds only the objects on the current path,
- * so a shared reference serializes in full and only a true cycle becomes `[Circular]`.
+ * Rewrites a value into a JSON-safe shape. `ancestors` holds only the current path, so a shared
+ * reference serializes in full and only a true cycle becomes `[Circular]`.
  */
 function toJsonSafeValue(value: unknown, ancestors: Set<object>): unknown {
   if (typeof value === 'bigint') return `[BigInt:${value.toString()}]`;

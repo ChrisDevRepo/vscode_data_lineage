@@ -13,12 +13,12 @@ import {
 import type { ObjectType } from '../engine/types';
 import type { RemoveAction } from '../engine/modeCapabilities';
 import { disabledControl } from './ui/disabledControl';
+import { TraceIcon } from './ui/TraceIcon';
 import { escapeRegexLiteral, quoteIdentifier } from '../utils/sql';
 
 /**
- * Cursor-anchored Floating UI wiring shared by every canvas right-click menu: focus moves into the
- * menu on open, Up/Down/Home/End move between enabled `menuitem`s, Escape or an outside press
- * closes it.
+ * Cursor-anchored Floating UI wiring for canvas context menus. Focus moves into the menu on open;
+ * Up, Down, Home and End move between enabled `menuitem`s; Escape or an outside press closes it.
  */
 function useContextMenuFloating(x: number, y: number, onClose: () => void) {
   const virtualRef = useRef({
@@ -78,20 +78,17 @@ interface NodeContextMenuProps {
   onClose: () => void;
   onTrace: (nodeId: string) => void;
   onFindPath: (nodeId: string) => void;
-  onViewDdl: (nodeId: string) => void;
+  onViewDdl?: (nodeId: string) => void;
   onShowDetails: (nodeId: string) => void;
   /**
-   * What "remove from what is on screen" does for this node, from
-   * {@link import('../engine/modeCapabilities').resolveRemoveAction}. The Remove item is always
-   * shown, disabled with its reason when refused, never omitted.
+   * Remove action for this node. The item is disabled with its reason when refused and omitted
+   * when `null` (AI preview or saved view).
    */
-  removeAction: RemoveAction;
+  removeAction: RemoveAction | null;
   /** Adds an exclusion rule from this node's name (`removeAction.kind === 'exclude'`). */
   onExcludeNode?: (pattern: string) => void;
   /** Callback to prune this node from the active trace (`removeAction.kind === 'trace-prune'`). */
   onTracePruneNode?: (nodeId: string) => void;
-  /** Removes this node from the active curated/bookmark view (`kind === 'curated-remove'`). */
-  onCuratedRemoveNode?: (nodeId: string) => void;
   /** Callback to collapse this node's schema in Expanded Schema View. */
   onCollapseSchema?: (schema: string) => void;
 }
@@ -121,15 +118,13 @@ function removeActionLabel(action: RemoveAction): string {
   switch (action.kind) {
     case 'exclude': return 'Exclude from view';
     case 'trace-prune': return 'Remove from trace';
-    case 'curated-remove': return 'Remove from view';
     case 'refuse': return 'Remove';
   }
 }
 
 /**
- * Context menu for graph nodes, positioned at the cursor with Floating UI: start trace or
- * pathfinding, open DDL and Table Detail, copy qualified names, remove the node from the scope that
- * owns it.
+ * Graph node context menu at the cursor: trace or pathfinding, DDL and Table Detail, copy names,
+ * and remove from the scope that owns the node.
  */
 export const NodeContextMenu = memo(function NodeContextMenu({
   x,
@@ -150,24 +145,25 @@ export const NodeContextMenu = memo(function NodeContextMenu({
   removeAction,
   onExcludeNode,
   onTracePruneNode,
-  onCuratedRemoveNode,
   onCollapseSchema,
 }: NodeContextMenuProps) {
   const [copyFailed, setCopyFailed] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+  }, []);
   const { refs, floatingStyles, context, getFloatingProps } = useContextMenuFloating(x, y, onClose);
 
   const isExternal = externalType === 'file' || externalType === 'db';
-  const effectiveRemoveAction: RemoveAction = removeAction.kind === 'exclude' && isExternal
+  const effectiveRemoveAction: RemoveAction | null = removeAction?.kind === 'exclude' && isExternal
     ? { kind: 'refuse', reason: 'External references cannot be excluded here' }
     : removeAction;
 
   const handleRemove = () => {
-    if (effectiveRemoveAction.kind === 'exclude') {
+    if (effectiveRemoveAction?.kind === 'exclude') {
       onExcludeNode?.(`^${escapeRegexLiteral(schema)}\\.${escapeRegexLiteral(nodeName)}$`);
-    } else if (effectiveRemoveAction.kind === 'trace-prune') {
+    } else if (effectiveRemoveAction?.kind === 'trace-prune') {
       onTracePruneNode?.(nodeId);
-    } else if (effectiveRemoveAction.kind === 'curated-remove') {
-      onCuratedRemoveNode?.(nodeId);
     }
     onClose();
   };
@@ -190,9 +186,7 @@ export const NodeContextMenu = memo(function NodeContextMenu({
         {!isTracing && (
           <>
             <MenuButton onClick={() => { onTrace(nodeId); onClose(); }}>
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672Zm-7.518-.267A8.25 8.25 0 1 1 20.25 10.5M8.288 14.212A5.25 5.25 0 1 1 17.25 10.5" />
-              </svg>
+              <TraceIcon />
               Trace Levels
             </MenuButton>
             <MenuButton onClick={() => { onFindPath(nodeId); onClose(); }}>
@@ -205,7 +199,7 @@ export const NodeContextMenu = memo(function NodeContextMenu({
           </>
         )}
 
-        {(objectType === 'table' || objectType === 'external') ? (
+        {onViewDdl && ((objectType === 'table' || objectType === 'external') ? (
           <MenuButton onClick={() => { onViewDdl(nodeId); onClose(); }}>
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
               <path strokeLinecap="round" strokeLinejoin="round" d="M3.375 19.5h17.25m-17.25 0a1.125 1.125 0 0 1-1.125-1.125M3.375 19.5h7.5c.621 0 1.125-.504 1.125-1.125m-9.75 0V5.625m0 12.75v-1.5c0-.621.504-1.125 1.125-1.125m18.375 2.625V5.625m0 12.75c0 .621-.504 1.125-1.125 1.125m1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125m0 3.75h-7.5A1.125 1.125 0 0 1 12 18.375m9.75-12.75c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125m19.5 0v1.5c0 .621-.504 1.125-1.125 1.125M2.25 5.625v1.5c0 .621.504 1.125 1.125 1.125m0 0h17.25m-17.25 0h7.5c.621 0 1.125.504 1.125 1.125M3.375 8.25c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125m17.25-3.75h-7.5c-.621 0-1.125.504-1.125 1.125m8.625-1.125c.621 0 1.125.504 1.125 1.125v1.5c0 .621-.504 1.125-1.125 1.125m-17.25 0h7.5m-7.5 0c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125M12 10.875v-1.5m0 1.5c0 .621-.504 1.125-1.125 1.125M12 10.875c0 .621.504 1.125 1.125 1.125m-2.25 0c.621 0 1.125.504 1.125 1.125v1.5m2.25-2.625c.621 0 1.125.504 1.125 1.125v1.5m-2.25 0v-1.5m0 1.5c0 .621-.504 1.125-1.125 1.125M11.25 15v-1.5" />
@@ -220,7 +214,7 @@ export const NodeContextMenu = memo(function NodeContextMenu({
             </svg>
             Show DDL
           </MenuButton>
-        )}
+        ))}
 
         <MenuButton onClick={() => { onShowDetails(nodeId); onClose(); }}>
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
@@ -241,13 +235,17 @@ export const NodeContextMenu = memo(function NodeContextMenu({
           </>
         )}
 
-        <div role="separator" className="my-1 ln-border-top" />
-        <MenuButton onClick={handleRemove} disabled={effectiveRemoveAction.kind === 'refuse'} reason={effectiveRemoveAction.kind === 'refuse' ? effectiveRemoveAction.reason : undefined}>
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
-            <path strokeLinecap="round" strokeLinejoin="round" d={REMOVE_ICON} />
-          </svg>
-          {removeActionLabel(effectiveRemoveAction)}
-        </MenuButton>
+        {effectiveRemoveAction && (
+          <>
+            <div role="separator" className="my-1 ln-border-top" />
+            <MenuButton onClick={handleRemove} disabled={effectiveRemoveAction.kind === 'refuse'} reason={effectiveRemoveAction.kind === 'refuse' ? effectiveRemoveAction.reason : undefined}>
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d={REMOVE_ICON} />
+              </svg>
+              {removeActionLabel(effectiveRemoveAction)}
+            </MenuButton>
+          </>
+        )}
 
         <div role="separator" className="my-1 ln-border-top" />
 
@@ -257,7 +255,14 @@ export const NodeContextMenu = memo(function NodeContextMenu({
               : `${quoteIdentifier(schema)}.${quoteIdentifier(nodeName)}`;
             (navigator.clipboard?.writeText(copyText) ?? Promise.reject(new Error('Clipboard unavailable')))
               .then(() => onClose())
-              .catch((_err) => { setCopyFailed(true); setTimeout(() => setCopyFailed(false), 2000); });
+              .catch((_err) => {
+                setCopyFailed(true);
+                if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+                copyTimerRef.current = setTimeout(() => {
+                  copyTimerRef.current = null;
+                  setCopyFailed(false);
+                }, 2000);
+              });
           }}>
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
             <path strokeLinecap="round" strokeLinejoin="round" d="M15.666 3.888A2.25 2.25 0 0 0 13.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 0 1-.75.75H9.75a.75.75 0 0 1-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 0 1-2.25 2.25H6.75A2.25 2.25 0 0 1 4.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 0 1 1.927-.184" />

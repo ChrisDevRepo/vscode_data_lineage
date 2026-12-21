@@ -3,7 +3,7 @@ import type { ColumnDef, ForeignKeyInfo, ObjectType } from '../engine/types';
 import type { StatsMode } from '../engine/profilingEngine';
 import type { TableStats } from '../engine/shared/bridgeContract';
 import { TYPE_COLORS } from '../utils/schemaColors';
-import { CloseIcon } from './ui/CloseIcon';
+import { DetailHeader } from './DetailHeader';
 import { Tooltip } from './ui/Tooltip';
 import { ColumnTable } from './ColumnTable';
 import { ForeignKeysSection } from './ForeignKeysSection';
@@ -24,16 +24,19 @@ export interface TableDetailPanelProps {
   externalType?: 'et' | 'file' | 'db';
   columns: ColumnDef[];
   /** Foreign key relationships where this table is the source. */
-  fks: ForeignKeyInfo[];
-  statsState: TableStatsState;
+  fks?: ForeignKeyInfo[];
   onClose: () => void;
-  onRequestStats: (mode: StatsMode) => void;
-  isDbMode: boolean;
-  statsEnabled: boolean;
-  /** Whether to suppress stats for external tables (polybase, etc.). */
-  excludeExternalTables: boolean;
-  /** Whether deep profiling (standard mode) is permitted. */
-  standardModeEnabled: boolean;
+  /** Profiling inputs; omitted for objects that show columns only. */
+  stats?: {
+    state: TableStatsState;
+    onRequest: (mode: StatsMode) => void;
+    isDbMode: boolean;
+    enabled: boolean;
+    /** Whether to suppress stats for external tables (polybase, etc.). */
+    excludeExternalTables: boolean;
+    /** Whether deep profiling (standard mode) is permitted. */
+    standardModeEnabled: boolean;
+  };
   findQuery?: string;
   /** If true, hides non-essential columns (e.g., Null/Flags) for compact views. */
   compactColumns?: boolean;
@@ -48,13 +51,8 @@ export const TableDetailPanel = memo(function TableDetailPanel({
   externalType,
   columns,
   fks,
-  statsState,
   onClose,
-  onRequestStats,
-  isDbMode,
-  statsEnabled,
-  excludeExternalTables,
-  standardModeEnabled,
+  stats,
   findQuery,
   compactColumns,
 }: TableDetailPanelProps) {
@@ -81,17 +79,7 @@ export const TableDetailPanel = memo(function TableDetailPanel({
       }}
     >
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '6px 12px',
-            background: 'var(--ln-sidebar-header-bg)',
-            borderBottom: '1px solid var(--ln-border)',
-            flexShrink: 0,
-          }}
-        >
+        <DetailHeader onClose={onClose}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}>
             <span style={{ color: 'var(--ln-fg-muted)', fontSize: 12 }}>{typeIcon}</span>
             <Tooltip content={schema ? `[${schema}].[${objectName}]` : objectName} asChild>
@@ -103,17 +91,7 @@ export const TableDetailPanel = memo(function TableDetailPanel({
             </span>
             </Tooltip>
           </div>
-          <Tooltip content="Close">
-            <button
-              onClick={onClose}
-              aria-label="Close detail panel"
-              className="opacity-60 hover:opacity-100 cursor-pointer shrink-0 ml-2"
-              style={{ color: 'var(--ln-fg)', background: 'none', border: 'none', padding: 0 }}
-            >
-            <CloseIcon className="w-3.5 h-3.5" />
-          </button>
-          </Tooltip>
-        </div>
+        </DetailHeader>
 
         <div style={{ flex: 1, overflow: 'auto', padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="ln-section-label">
@@ -122,13 +100,13 @@ export const TableDetailPanel = memo(function TableDetailPanel({
 
           <ColumnTable columns={columns} isVirtualExt={isVirtualExt} findQuery={findQuery} compact={compactColumns} />
 
-          {fks.length > 0 && <ForeignKeysSection fks={fks} findQuery={findQuery} />}
+          {fks && fks.length > 0 && <ForeignKeysSection fks={fks} findQuery={findQuery} />}
 
-          {isDbMode && statsEnabled && !isVirtualExt && !(excludeExternalTables && objectType === 'external') && (
+          {stats?.isDbMode && stats.enabled && !isVirtualExt && !(stats.excludeExternalTables && objectType === 'external') && (
             <StatsSection
-              statsState={statsState}
-              onRequestStats={onRequestStats}
-              standardModeEnabled={standardModeEnabled}
+              statsState={stats.state}
+              onRequestStats={stats.onRequest}
+              standardModeEnabled={stats.standardModeEnabled}
             />
           )}
         </div>

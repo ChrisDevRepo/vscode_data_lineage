@@ -1,0 +1,66 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ErrorBoundary } from './ErrorBoundary';
+import { useHost } from '../contexts/HostContext';
+import type { HostTransport } from '../ports';
+
+/** Delay before the reload request, so the fallback renders and the error report posts first. */
+const RELOAD_DELAY_MS = 800;
+/** How long after the request a surviving page counts as refused: the reload did not come. */
+const RELOAD_STALL_MS = 3000;
+/** Host-state key that remembers the session already asked for its one reload. */
+const RELOAD_REQUESTED_KEY = 'reloadRequested';
+/** Transports that asked, for a host whose state does not outlive the page. */
+const askedThisPage = new WeakSet<HostTransport>();
+
+function reloadSpent(host: HostTransport): boolean {
+  return askedThisPage.has(host) || host.getState?.()?.[RELOAD_REQUESTED_KEY] === true;
+}
+
+/** Asks the host to reload; false when the session already had its one reload. */
+function reloadOnce(host: HostTransport): boolean {
+  if (!host.actions?.reload || reloadSpent(host)) return false;
+  askedThisPage.add(host);
+  host.setState?.({ ...(host.getState?.() ?? {}), [RELOAD_REQUESTED_KEY]: true });
+  setTimeout(() => host.post({ type: 'reload' }), RELOAD_DELAY_MS);
+  return true;
+}
+
+interface ReloadBoundaryProps {
+  children: ReactNode;
+  /** Shown while the one reload is on its way. */
+  recovering: ReactNode;
+  resetKey?: string;
+  context?: Record<string, unknown>;
+}
+
+/**
+ * Recovers a render error with one reload per session. The reload keeps host state, so a repeat
+ * error stays on screen with its message instead of looping. The error always reaches the host
+ * through the ErrorBoundary report.
+ */
+export function ReloadBoundary({ children, recovering, resetKey, context }: ReloadBoundaryProps) {
+  const host = useHost();
+  const scheduled = useRef(false);
+  const [stalled, setStalled] = useState(false);
+  const stallTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(stallTimer.current), []);
+  return (
+    <ErrorBoundary
+      resetKey={resetKey}
+      context={context}
+      onError={() => {
+        if (!reloadOnce(host)) return;
+        scheduled.current = true;
+        // A refused reload leaves this page alive; the error then replaces the notice.
+        stallTimer.current = setTimeout(() => setStalled(true), RELOAD_DELAY_MS + RELOAD_STALL_MS);
+      }}
+      fallback={({ error }) => (host.actions?.reload && !stalled && (scheduled.current || !reloadSpent(host)) ? recovering : (
+        <div className="px-4 py-3 text-xs" role="alert" style={{ color: 'var(--ln-fg-description)' }}>
+          The view hit an error it could not recover from: {error?.message ?? 'unknown error'}
+        </div>
+      ))}
+    >
+      {children}
+    </ErrorBoundary>
+  );
+}

@@ -8,11 +8,9 @@
  * excludes them and model building classifies delete-only writes from catalog metadata.
  * Unqualified, temp (`#`), variable (`@`) and CTE names never become references.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
-import { parseSqlBody } from '../../../src/engine/sqlBodyParser';
-import { loadParseRules } from '../helpers/testUtils';
-
-beforeAll(() => { loadParseRules(); });
+import { describe, expect, it } from 'vitest';
+import { extractExternalRefs, parseSqlBody } from '../../../src/engine/sqlBodyParser';
+import { PARSE_RULES } from '../helpers/testUtils';
 
 /** Expected references as `schema.object`; cross-database ones as `db.schema.object`. */
 type Expect = { s?: string[]; t?: string[]; x?: string[]; xs?: string[]; xt?: string[] };
@@ -22,7 +20,7 @@ const key = (name: string) => `[${name.toLowerCase().replace(/]/g, ']]').replace
 const sorted = (list: string[]) => [...list].sort();
 
 function expectParsed(sql: string, want: Expect): void {
-  const parsed = parseSqlBody(sql);
+  const parsed = parseSqlBody(PARSE_RULES, sql);
   expect({
     s: sorted(parsed.sources), t: sorted(parsed.targets), x: sorted(parsed.execCalls),
     xs: sorted(parsed.crossDbSources), xt: sorted(parsed.crossDbTargets),
@@ -200,7 +198,7 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
   ],
   'names, functions and cross-database references': [
     ['2-part synonym is an ordinary reference', 'SELECT * FROM dbo.SynA', { s: ['dbo.SynA'] }],
-    ['3-part and 4-part names are cross-database', 'SELECT * FROM OtherDb.dbo.A JOIN LinkSrv.Db2.dbo.B ON 1=1; INSERT INTO OtherDb.dbo.T SELECT * FROM dbo.S', { s: ['dbo.S'], xs: ['otherdb.dbo.a', 'db2.dbo.b'], xt: ['otherdb.dbo.t'] }],
+    ['3-part and 4-part names are cross-database', 'SELECT * FROM OtherDb.dbo.A JOIN LinkSrv.Db2.dbo.B ON 1=1; INSERT INTO OtherDb.dbo.T SELECT * FROM dbo.S', { s: ['dbo.S'], xs: ['otherdb.dbo.a', 'linksrv.db2.dbo.b'], xt: ['otherdb.dbo.t'] }],
     ['a schema-qualified system type with a length is no function call', 'DECLARE @a sys.varchar(10), @b sys.decimal(10,2), @c [sys].[nvarchar](max); SELECT CAST(x AS sys.nvarchar(20)), CONVERT(sys.varchar(10), 1), TRY_CAST(1 AS SYS.DateTime2(3)) FROM dbo.A', { s: ['dbo.A'] }],
     ['a system type in parameters, RETURNS, a table variable and OPENJSON WITH is no function call', "CREATE PROCEDURE dbo.p @a sys.varchar(10), @b sys.varbinary(max) AS DECLARE @t TABLE (c sys.char(1)); SELECT * FROM dbo.A a CROSS APPLY OPENJSON(a.js) WITH (c sys.char(1) '$.x', d sys.decimal(5,2) '$.y') j; GO CREATE FUNCTION dbo.f (@a sys.nchar(3)) RETURNS sys.nvarchar(5) AS BEGIN RETURN 1 END", { s: ['dbo.A'] }],
     ['a function call in a JOIN condition after a GRANT without ON or a semicolon is still a read', 'GRANT CONNECT TO u SELECT 1 FROM t JOIN v ON dbo.fnKey(1)=1; GRANT EXECUTE TO u2\nSELECT 1\nFROM t2\nINNER JOIN v2 ON dbo.fnK2(v2.id)=1', { s: ['dbo.fnKey', 'dbo.fnK2'] }],
@@ -278,7 +276,7 @@ describe('case-sensitive catalogs keep identifier case for the fixed constructs'
     ['WITH c AS (SELECT * FROM Sales.Target) UPDATE c SET x=1', ['[Sales].[Target]']],
     ['CREATE TABLE Sales.Target WITH (DISTRIBUTION = ROUND_ROBIN) AS WITH c AS (SELECT 1 x) SELECT * FROM c', ['[Sales].[Target]']],
   ])('%s', (sql, targets) => {
-    expect(parseSqlBody(sql, undefined, true).targets).toEqual(targets);
+    expect(parseSqlBody(PARSE_RULES, sql, undefined, true).targets).toEqual(targets);
   });
 });
 
@@ -303,7 +301,7 @@ describe('the ANSI-89 comma-list scan is linear in the size of the body', () => 
       return match;
     };
     try {
-      parseSqlBody(sql);
+      parseSqlBody(PARSE_RULES, sql);
     } finally {
       RegExp.prototype.exec = exec;
     }
@@ -323,4 +321,36 @@ describe('the ANSI-89 comma-list scan is linear in the size of the body', () => 
       expect(units / work[i]).toBeLessThan(MAX_RATIO_PER_DOUBLING);
     });
   });
+});
+
+describe('the external-reference scan is linear in the size of the body', () => {
+  const SIZES_KB = [25, 50, 100, 200];
+  // doubling the body doubles linear work (ratio 2); a quadratic scan quadruples it
+  const MAX_RATIO_PER_DOUBLING = 3;
+  // below this a run is too short to time reliably, so the ratio is taken against this floor
+  const FLOOR_MS = 25;
+
+  const body = (unit: string, kb: number) => unit.repeat(Math.ceil(kb * 1024 / unit.length));
+  // Measure only the parser thread to exclude concurrent GC and compilation.
+  const scanCpuMs = (sql: string): number => Math.min(...[1, 2, 3].map(() => {
+    const start = process.threadCpuUsage();
+    extractExternalRefs(PARSE_RULES, sql);
+    const { user, system } = process.threadCpuUsage(start);
+    return (user + system) / 1000;
+  }));
+  const inputs: Array<[string, (kb: number) => string]> = [
+    ['a long whitespace run', kb => `SELECT 1${body(' ', kb)}FROM dbo.A`],
+    ['a long block comment, blanked to whitespace', kb => `SELECT 1 /*${body('x', kb)}*/ FROM dbo.A`],
+    ['a long IN list of string literals', kb => `SELECT 1 FROM dbo.A WHERE a IN (${body("'abc', ", kb)}'z')`],
+    ['one long COPY INTO source list', kb => `COPY INTO dbo.T FROM ${body("'https://l/f.csv', ", kb)}'https://l/z.csv'`],
+  ];
+
+  it.each(inputs)('%s', (_name, build) => {
+    let previous = 0;
+    for (const kb of SIZES_KB) {
+      const current = scanCpuMs(build(kb));
+      if (previous) expect(current / Math.max(previous, FLOOR_MS)).toBeLessThan(MAX_RATIO_PER_DOUBLING);
+      previous = current;
+    }
+  }, 120_000);
 });

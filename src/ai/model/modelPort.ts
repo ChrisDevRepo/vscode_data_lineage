@@ -1,18 +1,16 @@
+import type { LifecycleReporter } from '../observability/lineageLifecycle';
 import {
   AIMessage,
   HumanMessage,
   ToolMessage,
   type BaseMessage,
-  type MessageContent,
 } from '@langchain/core/messages';
-import type { ToolCall } from '@langchain/core/messages/tool';
 import type { ZodType } from 'zod';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import {
-  describeProviderErrorForUser,
-  type ProviderErrorDiagnostic,
-} from '../support/text';
+import type { Fault, TextFault } from '../support/toolErrorEnvelope';
+import { causeCodes, isTransportProviderError, type ProviderErrorDiagnostic, type TurnStop } from '../support/text';
 import type { TurnTokenBudget } from '../support/tokenBudget';
+import { isRecord } from '../../utils/isRecord';
 
 /** LangChain's provider-neutral message hierarchy is the graph's sole history type. */
 export type ModelMessage = BaseMessage;
@@ -28,58 +26,10 @@ export function modelAssistantMessage(text: string): AIMessage {
 }
 
 /**
- * `AIMessage.additional_kwargs` key carrying a generation's provider stream parts: every part the
- * bridge does not interpret as text or a tool call (reasoning, thought signatures, provider data),
- * as the original objects in stream order. The array rides exactly one stream chunk:
- * `AIMessageChunk.concat` keeps it untouched, whereas two chunks carrying the key would have their
- * items merged by `id` into plain objects.
- */
-export const PROVIDER_PARTS_KEY = 'providerParts';
-
-/** Reads a message's provider stream parts ({@link PROVIDER_PARTS_KEY}); empty if none. */
-export function messageProviderParts(message: BaseMessage): readonly unknown[] {
-  const parts = message.additional_kwargs?.[PROVIDER_PARTS_KEY];
-  return Array.isArray(parts) ? parts : [];
-}
-
-/**
- * The assistant turn to append for one generation: its message plus each call it lacks (a call
- * whose input was no JSON object) with empty arguments, so every call keeps the tool result that
- * answers it.
- *
- * @param projectArgs - Replaces the arguments of a call it returns arguments for, so the transcript
- *   shows that call reduced; `null` keeps the call as sent. The message keeps its content, call ids
- *   and provider parts.
- */
-export function transcriptTurn(
-  message: AIMessage,
-  calls: readonly GeneratedToolCall[],
-  projectArgs?: (call: ToolCall) => Record<string, unknown> | null,
-): AIMessage {
-  const kept = message.tool_calls ?? [];
-  const keptIds = new Set(kept.map((call) => call.id));
-  const missing = calls.filter((call) => !keptIds.has(call.callId));
-  const projected = kept.map((call) => {
-    const args = projectArgs?.(call);
-    return args ? { ...call, args } : call;
-  });
-  if (missing.length === 0 && projected.every((call, index) => call === kept[index])) return message;
-  return new AIMessage({
-    content: message.content,
-    additional_kwargs: message.additional_kwargs,
-    tool_calls: [
-      ...projected,
-      ...missing.map((call) => ({ id: call.callId, name: call.toolName, args: {}, type: 'tool_call' as const })),
-    ].sort((a, b) => calls.findIndex((call) => call.callId === a.id) - calls.findIndex((call) => call.callId === b.id)),
-  });
-}
-
-/**
  * Creates an assistant message containing validated JSON-object tool calls.
  *
- * @param providerParts - Provider stream parts of the generation that emitted these calls, replayed
- *   verbatim before them so a provider that signs its own turn receives it unchanged.
  * @throws {@link ModelPortError} when a call input is not a JSON object.
+ * @internal
  */
 export function modelToolCallMessage(
   calls: readonly {
@@ -88,7 +38,6 @@ export function modelToolCallMessage(
     readonly input: unknown;
   }[],
   text = '',
-  providerParts: readonly unknown[] = [],
 ): AIMessage {
   return new AIMessage({
     content: text,
@@ -98,7 +47,6 @@ export function modelToolCallMessage(
       args: modelToolArgs(call.input),
       type: 'tool_call' as const,
     })),
-    ...(providerParts.length > 0 ? { additional_kwargs: { [PROVIDER_PARTS_KEY]: [...providerParts] } } : {}),
   });
 }
 
@@ -110,11 +58,6 @@ function modelToolArgs(input: unknown): Record<string, unknown> {
     );
   }
   return input;
-}
-
-/** Whether a value is a JSON object: not null and not an array. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -148,25 +91,23 @@ export type ModelPortErrorCode =
   | 'model_not_found'
   | 'invalid_request'
   | 'unsupported_response'
+  /** The provider cut the reply at the request's output cap. */
+  | 'output_limit'
   | 'provider_error';
 
 /**
- * Bounded provider-neutral error safe to retain in graph state. `cause` retains the original
- * provider exception; `sanitizeProviderErrorDiagnostic` walks it to recover the connection-level
- * `code` (`ECONNRESET`/`ETIMEDOUT`/...) transport classification keys off. Declared here, not via
- * the ES2022 `Error(message, { cause })` overload, because the project compiles against `lib:
- * ES2020`. Every sink sanitizes before emitting, so the raw exception never reaches a log or the
- * UI.
+ * Bounded provider-neutral error safe to retain in graph state. `cause` keeps the provider
+ * exception; `sanitizeProviderErrorDiagnostic` walks it for the connection `code` (`ECONNRESET`,
+ * `ETIMEDOUT`) that transport classification keys off. Sinks sanitize before emitting, so the raw
+ * exception never reaches a log or the UI.
  */
 export class ModelPortError extends Error {
   public constructor(
     public readonly code: ModelPortErrorCode,
     message: string,
-    public readonly cause?: unknown,
-    /** True once the provider emitted any reply part, including buffered or opaque output. */
-    public readonly replyReceived = false,
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, { cause });
     this.name = 'ModelPortError';
   }
 }
@@ -177,34 +118,12 @@ export function cancelledError(): ModelPortError {
 }
 
 /**
- * Whether a thrown value is a port-level cancellation ({@link ModelPortError} with code
- * `'cancelled'`). The one predicate callers above the port use; pair it with
- * `isCancellationOutcome` (`support/cancellation.ts`) for signal/transport aborts instead of
- * re-rolling the check per caller.
+ * Whether a thrown value is a port-level cancellation (code `'cancelled'`). The one predicate
+ * callers above the port use; signal and transport aborts go through `isCancellationOutcome`
+ * (`support/cancellation.ts`).
  */
 export function isPortCancellation(error: unknown): boolean {
   return error instanceof ModelPortError && error.code === 'cancelled';
-}
-
-/**
- * Error names the VS Code language-model host raises on cancellation: `Canceled` (platform
- * spelling, `vscode.CancellationError`), `Cancelled` (providers using two `l`s) and `AbortError`
- * (fetch-level abort). Declared once because the bridge and the port both classify the raw
- * transport error and a copy of the list drifts silently.
- */
-const HOST_CANCELLATION_ERROR_NAMES: ReadonlySet<string> = new Set([
-  'AbortError',
-  'Canceled',
-  'Cancelled',
-]);
-
-/**
- * Whether a thrown value carries one of the host's cancellation error names. Name-based by
- * necessity: the host raises a plain `Error` with no code. Pair with {@link isPortCancellation} for
- * a normalized port error, and with `isCancellationOutcome` for the `ABORT_ERR`/`20` code forms.
- */
-export function isHostCancellationError(error: unknown): boolean {
-  return error instanceof Error && HOST_CANCELLATION_ERROR_NAMES.has(error.name);
 }
 
 /** Model-facing context used to audit which instruction fragments reached a generation. */
@@ -259,7 +178,10 @@ export interface ToolGenerationInput {
   readonly onTextDelta?: (text: string) => void;
 }
 
-/** A registered native tool call ready for argument validation at its execution boundary. @internal */
+/**
+ * A registered tool call ready for argument validation at its execution boundary.
+ * @internal
+ */
 export interface ValidGeneratedToolCall {
   readonly valid: true;
   /** Provider call identifier, echoed into the paired tool-result message. */
@@ -270,7 +192,7 @@ export interface ValidGeneratedToolCall {
   readonly input: unknown;
 }
 
-/** A provider tool call rejected before dispatch. @internal */
+/** A provider tool call rejected before dispatch. */
 export interface InvalidGeneratedToolCall {
   readonly valid: false;
   /** Provider call identifier exactly as the provider emitted it. */
@@ -278,29 +200,25 @@ export interface InvalidGeneratedToolCall {
   /** Tool name as the provider spelled it; it may name no registered tool. */
   readonly toolName: string;
   /**
-   * The rejected payload exactly as the provider sent it, so retry-budget guards can compare a
-   * follow-up call against it (by fingerprint, never retained) and tell a genuine repair from an
-   * unproductive resend. Never dispatched, replayed or logged raw.
+   * The payload as the provider sent it. Retry-budget guards compare a follow-up by fingerprint
+   * (never retained) to tell a genuine repair from an unproductive resend. Never dispatched,
+   * replayed or logged raw.
    */
   readonly input?: unknown;
-  /** Rejection category: invalid schema, tool-call notation in text, unknown tool, duplicate id. */
+  /**
+   * Rejection category: tool-call notation in text, unknown tool, or a call of a reply the
+   * transcript cannot record whole.
+   */
   readonly code:
-    | typeof REJECTION_CODES.invalidToolInput
     | typeof REJECTION_CODES.toolCallNotation
     | typeof REJECTION_CODES.unknownTool
-    | typeof REJECTION_CODES.duplicateCallId;
-  /** Human-readable rejection prose returned to the model for repair. */
-  readonly reason: string;
-  /**
-   * Repair instruction naming the fix for this rejection, when the producer derived one from the
-   * issue shape (e.g. an `unrecognized_keys` issue names removal, not the standing resend-unchanged
-   * instruction). Absent otherwise; the dispatcher then applies its own fixed per-code hint.
-   */
-  readonly hint?: string;
-  /** Paths of the schema issues that rejected the input, when known. */
+    | typeof REJECTION_CODES.duplicateCallId
+    | typeof REJECTION_CODES.replyNotRecorded
+    | typeof REJECTION_CODES.callNotRecorded;
+  /** The faults its rejection states: the notation found per path, else the code's own fault. */
+  readonly faults: readonly TextFault<typeof REJECTION_CODES.toolCallNotation>[] | readonly (Fault<typeof REJECTION_CODES.unknownTool> | Fault<typeof REJECTION_CODES.duplicateCallId> | Fault<typeof REJECTION_CODES.replyNotRecorded> | Fault<typeof REJECTION_CODES.callNotRecorded>)[];
+  /** Paths of the offending fields that rejected the input, when known. */
   readonly issuePaths?: readonly string[];
-  /** Offending key(s) when the rejection carries a Zod `unrecognized_keys` issue. */
-  readonly unrecognizedKeys?: readonly string[];
 }
 
 /** Validation result for a provider-emitted tool call. */
@@ -313,7 +231,7 @@ export type ToolGenerationContent =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'tool-call'; readonly call: GeneratedToolCall };
 
-/** Stable metadata copied from the exact model selected for the native request. */
+/** Stable metadata copied from the exact model selected for the request. */
 export interface ModelIdentity {
   /** Model identifier as the hosting platform reports it. */
   readonly id: string;
@@ -329,13 +247,14 @@ export type ToolGenerationResult =
   | {
       readonly status: 'completed';
       /**
-       * The model's own turn exactly as the provider returned it (text, every tool call with its
-       * own arguments, and the provider stream parts {@link PROVIDER_PARTS_KEY}), appended to the
-       * transcript unchanged, except that a call whose input is no JSON object is recorded with
-       * `{}` (tool-call arguments must be an object; its paired rejection names the input kind).
+       * The model's turn as the provider returned it (text, every call with its arguments, provider
+       * metadata), appended unchanged. A call whose input is no JSON object is filed apart by
+       * LangChain, so the caller appends the message only when it holds every call as sent.
        * {@link text} and {@link toolCalls} are views of it (`toolCalls` adds each call's outcome).
        */
       readonly message: AIMessage;
+      /** The message carries replayable provider state outside its standard content blocks. */
+      readonly hasProviderState?: true;
       readonly content: readonly ToolGenerationContent[];
       readonly text: string;
       readonly toolCalls: readonly GeneratedToolCall[];
@@ -352,8 +271,11 @@ export type ToolGenerationResult =
       readonly content: readonly [];
       readonly text: '';
       readonly toolCalls: readonly [];
-      readonly error: string;
-      readonly providerError: ProviderErrorDiagnostic;
+      /**
+       * Source, code and sanitized chain of the failure, decided once by
+       * {@link classifyTurnStop}.
+       */
+      readonly turnStop: TurnStop;
     };
 
 /** Input contract for one schema-constrained generation. */
@@ -388,36 +310,26 @@ export interface SingleGenerationModelPort {
   readonly id: string;
   /** Metadata copied from the exact model this port wraps. */
   readonly identity: ModelIdentity;
-  /** Provider requests attempted through this port so far. */
+  /**
+   * Generations started through this port: one per generate or complete call. The lenient
+   * strict-schema resend and SDK transport retries are not counted.
+   */
   readonly modelCalls: number;
   /**
-   * Token budget this request runs under, fixed when the turn built the port. It rides the port
-   * because every generation path already receives it and the window half is a property of the
-   * exact model the port wraps, so a superseded turn still executing keeps measuring against its
-   * own model's window and caps.
+   * Token budget this request runs under, fixed when the turn built the port. The window belongs
+   * to the exact model the port wraps, so a superseded turn keeps its own model's window and caps.
    */
   readonly budget: TurnTokenBudget;
   /** Runs one tool-capable generation and validates emitted calls against the supplied tools. */
-  generateToolTurn(input: ToolGenerationInput): Promise<ToolGenerationResult>;
-  /**
-   * Counts tokens for one message's content on the exact model this port wraps; the same
-   * provider-reported count `trimMessages` uses to bound the retry transcript.
-   */
-  getNumTokens(content: MessageContent): Promise<number>;
-}
-
-/** Flattens LangChain `MessageContent` (string or content blocks) into text for a token counter. */
-export function messageContentToText(content: MessageContent): string {
-  if (typeof content === 'string') return content;
-  return content.map((block) => (typeof block === 'string' ? block : 'text' in block && typeof block.text === 'string' ? block.text : '')).join('');
+  generateToolTurn(input: ToolGenerationInput, report?: LifecycleReporter): Promise<ToolGenerationResult>;
 }
 
 /** Full provider-neutral model boundary used by the lineage runtime. */
 export interface ModelPort extends SingleGenerationModelPort {
   /** Runs one schema-constrained generation and returns the parsed value. */
-  generateStructured<T>(input: GenerateStructuredInput<T>): Promise<T>;
+  generateStructured<T>(input: GenerateStructuredInput<T>, report?: LifecycleReporter): Promise<T>;
   /** Runs one text-only completion and returns its concatenated text. */
-  completeText(input: CompleteTextInput): Promise<string>;
+  completeText(input: CompleteTextInput, report?: LifecycleReporter): Promise<string>;
 }
 
 /** Creates the canonical cancellation result for a tool-capable generation. */
@@ -433,18 +345,33 @@ export function cancelledToolTurnResult(): ToolGenerationResult {
 /**
  * Creates the canonical provider-error result without retaining raw provider output.
  *
- * @param userMessage - Optional user-facing message; derived from `diagnostic` when omitted.
+ * @param error - The thrown value, classified once by {@link classifyTurnStop}.
+ * @param diagnostic - Its sanitized chain, as the caller's sink already redacted it.
  */
-export function errorToolTurnResult(
-  diagnostic: ProviderErrorDiagnostic,
-  userMessage?: string,
-): ToolGenerationResult {
+export function errorToolTurnResult(error: unknown, diagnostic: ProviderErrorDiagnostic): ToolGenerationResult {
   return {
     status: 'error',
     content: [],
     text: '',
     toolCalls: [],
-    error: userMessage ?? describeProviderErrorForUser(diagnostic),
-    providerError: diagnostic,
+    turnStop: classifyTurnStop(error, diagnostic),
   };
+}
+
+/**
+ * Classifies a turn-ending error once, by class, keeping the error untouched (the
+ * `DbConnectionError`/`describeConnectionError` split; the text is added by `describeTurnStop`).
+ * Every provider failure reaches the runtime as a {@link ModelPortError}: a transport code on its
+ * chain makes it a network error, `unsupported_response` rejected model replies, `invalid_request`
+ * a malformed request of Data Lineage. Any other throw is Data Lineage's own code: internal.
+ */
+export function classifyTurnStop(error: unknown, diagnostic: ProviderErrorDiagnostic): TurnStop {
+  const base = { phase: diagnostic.phase, diagnostic };
+  if (!(error instanceof ModelPortError)) return { ...base, source: 'internal', code: diagnostic.code ?? diagnostic.name };
+  if (isTransportProviderError(diagnostic)) return { ...base, source: 'network', code: causeCodes(diagnostic)[0] ?? error.code };
+  if (error.code === 'unsupported_response') {
+    return { ...base, source: 'model_replies', code: error.code, detail: `(${error.message.replace(/\.$/, '')})` };
+  }
+  if (error.code === 'invalid_request') return { ...base, source: 'internal', code: error.code, detail: error.message };
+  return { ...base, source: 'provider', code: error.code };
 }

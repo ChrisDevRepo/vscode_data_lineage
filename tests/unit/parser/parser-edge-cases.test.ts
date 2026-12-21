@@ -10,11 +10,9 @@
  * gets its own `it`.
  */
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { extractExternalRefs, parseSqlBody } from '../../../src/engine/sqlBodyParser';
-import { hasName, loadParseRules } from '../helpers/testUtils';
-
-beforeAll(() => { loadParseRules(); });
+import { PARSE_RULES, hasName } from '../helpers/testUtils';
 
 /** Exact match including schema, ignoring brackets and case. */
 function hasExact(list: string[], name: string): boolean {
@@ -52,7 +50,7 @@ type ParseCase = {
 };
 
 function check(testCase: ParseCase): void {
-  const result = parseSqlBody(testCase.sql);
+  const result = parseSqlBody(PARSE_RULES, testCase.sql);
 
   for (const name of testCase.sources ?? []) {
     expect(hasName(result.sources, name), `source ${name}`).toBe(true);
@@ -87,7 +85,6 @@ function check(testCase: ParseCase): void {
 }
 
 const table = (cases: ParseCase[]) => it.each(cases)('$name', check);
-
 
 describe('preprocessing — comments and strings', () => {
   table([
@@ -168,7 +165,6 @@ describe('preprocessing — nested block comments', () => {
   ]);
 });
 
-
 describe('source extraction', () => {
   table([
     { name: 'FROM with a bracketed two-part name', sql: 'SELECT * FROM [dbo].[Orders]', exactSources: ['dbo.Orders'] },
@@ -237,7 +233,6 @@ describe('source extraction', () => {
     },
   ]);
 });
-
 
 describe('target extraction', () => {
   table([
@@ -328,25 +323,24 @@ describe('target extraction', () => {
   ]);
 
   it('does not treat a column list as a UDF call that reads the target', () => {
-    const result = parseSqlBody(`INSERT INTO [dbo].[Audit](msg, ts) VALUES('test', GETDATE())`);
+    const result = parseSqlBody(PARSE_RULES, `INSERT INTO [dbo].[Audit](msg, ts) VALUES('test', GETDATE())`);
     expect(hasName(result.targets, 'Audit')).toBe(true);
     expect(hasExact(result.sources, 'dbo.Audit')).toBe(false);
   });
 
   it('does not report the target of a column-list INSERT as a source', () => {
-    const result = parseSqlBody('INSERT [staging].[Orders](id, amount) SELECT id, amt FROM [dbo].[Raw]');
+    const result = parseSqlBody(PARSE_RULES, 'INSERT [staging].[Orders](id, amount) SELECT id, amt FROM [dbo].[Raw]');
     expect(hasName(result.targets, 'Orders')).toBe(true);
     expect(hasExact(result.sources, 'staging.Orders')).toBe(false);
     expect(hasName(result.sources, 'Raw')).toBe(true);
   });
 
   it('does not make DELETE FROM a target — it removes rows, writing no column data', () => {
-    const result = parseSqlBody('DELETE FROM [dbo].[Target] WHERE Id = 1');
+    const result = parseSqlBody(PARSE_RULES, 'DELETE FROM [dbo].[Target] WHERE Id = 1');
     expect(hasName(result.targets, 'Target')).toBe(false);
     expect(hasName(result.sources, 'Target')).toBe(true);
   });
 });
-
 
 describe('procedure calls', () => {
   table([
@@ -370,16 +364,15 @@ describe('procedure calls', () => {
   ]);
 
   it('preserves a dot inside a bracketed procedure name as part of the identifier', () => {
-    expect(parseSqlBody('EXEC [dbo].[spLoad_Case4.5]').execCalls
+    expect(parseSqlBody(PARSE_RULES, 'EXEC [dbo].[spLoad_Case4.5]').execCalls
       .map(entry => entry.toLowerCase())).toContain('[dbo].[spload_case4.5]');
   });
 
   it('preserves a dot inside a bracketed table name as part of the identifier', () => {
-    expect(parseSqlBody('SELECT * FROM [staging].[view.name]').sources
+    expect(parseSqlBody(PARSE_RULES, 'SELECT * FROM [staging].[view.name]').sources
       .map(entry => entry.toLowerCase())).toContain('[staging].[view.name]');
   });
 });
-
 
 describe('UDF extraction', () => {
   table([
@@ -415,7 +408,6 @@ describe('UDF extraction', () => {
     },
   ]);
 });
-
 
 describe('CTE exclusion', () => {
   table([
@@ -463,7 +455,7 @@ describe('CTE exclusion', () => {
   ]);
 
   it('excludes every CTE name when several are declared', () => {
-    const result = parseSqlBody(
+    const result = parseSqlBody(PARSE_RULES, 
       'WITH A AS (SELECT 1), B AS (SELECT 2) SELECT * FROM A JOIN B ON 1=1 JOIN [dbo].[T1] ON 1=1',
     );
     expect(hasName(result.sources, 'T1')).toBe(true);
@@ -471,7 +463,6 @@ describe('CTE exclusion', () => {
       .toEqual([]);
   });
 });
-
 
 describe('extraction boundaries', () => {
   table([
@@ -515,7 +506,7 @@ describe('extraction boundaries', () => {
   ]);
 
   it('does not capture a single-character table alias as a source', () => {
-    const result = parseSqlBody('SELECT * FROM [dbo].[Orders] o');
+    const result = parseSqlBody(PARSE_RULES, 'SELECT * FROM [dbo].[Orders] o');
     expect(hasExact(result.sources, 'dbo.Orders')).toBe(true);
     expect(result.sources.map(entry => entry.replace(/\[|\]/g, ''))).not.toContain('o');
   });
@@ -524,13 +515,12 @@ describe('extraction boundaries', () => {
     ['an empty body', ''],
     ['a whitespace-only body', '   \n\t  '],
   ])('returns no dependencies for %s', (_label, sql) => {
-    const result = parseSqlBody(sql);
+    const result = parseSqlBody(PARSE_RULES, sql);
     expect(result.sources).toEqual([]);
     expect(result.targets).toEqual([]);
     expect(result.execCalls).toEqual([]);
   });
 });
-
 
 describe('a complete procedure body', () => {
   const sql = `
@@ -556,7 +546,6 @@ EXEC [dbo].[LogComplete]
   ]);
 });
 
-
 describe('cross-database references', () => {
   table([
     {
@@ -575,9 +564,9 @@ describe('cross-database references', () => {
       crossDbTargets: ['mydb.staging.orders'], noTargets: ['orders'],
     },
     {
-      name: 'a four-part linked-server name drops the server and keeps the last three parts',
+      name: 'a four-part linked-server name keeps the server',
       sql: 'SELECT * FROM [Server].[DB].[dbo].[Orders]',
-      crossDbSources: ['db.dbo.orders'], noSources: ['orders'],
+      crossDbSources: ['server.db.dbo.orders'], noSources: ['orders'],
     },
     {
       name: 'two cross-database joins are both captured',
@@ -591,24 +580,23 @@ describe('cross-database references', () => {
       crossDbSources: ['salesdb.dbo.factsales', 'productdb.catalog.dimproduct'],
     },
     {
-      name: 'a four-part linked-server reference in a procedure strips the server name',
+      name: 'a four-part linked-server reference in a procedure keeps the server name',
       sql: `
         CREATE PROCEDURE [dbo].[spRemoteLoad] AS
         SELECT * FROM LinkedSrv.RemoteDB.dbo.Customers
       `,
-      crossDbSources: ['remotedb.dbo.customers'],
+      crossDbSources: ['linkedsrv.remotedb.dbo.customers'],
     },
   ]);
 
-  it('does not leave the linked-server name anywhere in the cross-database sources', () => {
-    const result = parseSqlBody(`
+  it('does not invent a separate three-part source for a linked server', () => {
+    const result = parseSqlBody(PARSE_RULES, `
       CREATE PROCEDURE [dbo].[spRemoteLoad] AS
       SELECT * FROM LinkedSrv.RemoteDB.dbo.Customers
     `);
-    expect(mentions(result.crossDbSources, 'linkedsrv')).toBe(false);
+    expect(result.crossDbSources).toEqual(['linkedsrv.remotedb.dbo.customers']);
   });
 });
-
 
 describe('CLR method calls are not cross-database references', () => {
   table([
@@ -671,14 +659,14 @@ describe('CLR method calls are not cross-database references', () => {
       SELECT x.n.value('text()[1]', 'nvarchar(100)') AS Val
       FROM dbo.XmlTable CROSS APPLY xmlcol.nodes('/root/item') x(n)`, ['value', 'nodes']],
   ])('%s produces no cross-database source', (_label, sql, fragments) => {
-    const { crossDbSources } = parseSqlBody(sql);
+    const { crossDbSources } = parseSqlBody(PARSE_RULES, sql);
     for (const fragment of fragments as string[]) {
       expect(mentions(crossDbSources, fragment), `${fragment} must not be a cross-DB source`).toBe(false);
     }
   });
 
   it('still captures a genuine three-part FROM and JOIN', () => {
-    const result = parseSqlBody(`
+    const result = parseSqlBody(PARSE_RULES, `
       SELECT * FROM OtherDB.dbo.RemoteTable t
       INNER JOIN OtherDB.dbo.Lookup l ON t.id = l.id
     `);
@@ -687,7 +675,7 @@ describe('CLR method calls are not cross-database references', () => {
   });
 
   it('still captures a cross-database table-valued function reached through CROSS APPLY', () => {
-    const result = parseSqlBody(`
+    const result = parseSqlBody(PARSE_RULES, `
       SELECT * FROM dbo.FactSales s
       CROSS APPLY OtherDB.dbo.fn_tvf(s.key) t
     `);
@@ -695,7 +683,6 @@ describe('CLR method calls are not cross-database references', () => {
     expect(mentions(result.crossDbSources, 'fn_tvf')).toBe(true);
   });
 });
-
 
 describe('CETAS', () => {
   table([
@@ -750,7 +737,6 @@ describe('CETAS', () => {
     },
   ]);
 });
-
 
 describe('extractExternalRefs', () => {
   const REFS: Array<{ name: string; sql: string; count: number; kind?: string }> = [
@@ -858,17 +844,98 @@ describe('extractExternalRefs', () => {
   ];
 
   it.each(REFS)('$name', ({ sql, count, kind }) => {
-    const refs = extractExternalRefs(sql);
+    const refs = extractExternalRefs(PARSE_RULES, sql);
     expect(refs).toHaveLength(count);
     if (kind) expect(refs[0].kind).toBe(kind);
   });
 
+  it('decodes SQL quotes without splitting a comma inside a file path', () => {
+    expect(extractExternalRefs(PARSE_RULES, `COPY INTO dbo.T FROM N'O''Brien'',''s.csv', n'"quoted".csv';
+      BULK INSERT dbo.T FROM 'O''Brien.dat';
+      SELECT * FROM OPENROWSET(BULK "a""b.parquet", SINGLE_BLOB) AS f`)).toEqual([
+      { url: 'a"b.parquet', kind: 'openrowset' },
+      { url: "O'Brien','s.csv", kind: 'copy_from' },
+      { url: '"quoted".csv', kind: 'copy_from' },
+      { url: "O'Brien.dat", kind: 'bulk_from' },
+    ]);
+  });
+
   it('captures the URL itself, not merely the fact of a reference', () => {
-    const [ref] = extractExternalRefs(`
+    const [ref] = extractExternalRefs(PARSE_RULES, `
       SELECT * FROM OPENROWSET(BULK 'https://storage.blob.core.windows.net/data/sales.parquet',
       FORMAT = 'PARQUET') AS r
     `);
     expect(ref.url).toContain('sales.parquet');
+  });
+
+  const FABRIC_URLS: Array<{ name: string; sql: string; refs: Array<{ url: string; kind: string }> }> = [
+    {
+      name: 'external SQL text inside an identifier or a string is data',
+      sql: `SELECT [BULK INSERT dbo.Fake FROM 'fake.csv'], 'COPY INTO dbo.Fake FROM "fake.csv"';
+            BULK INSERT dbo.Real FROM 'real.csv'`,
+      refs: [{ url: 'real.csv', kind: 'bulk_from' }],
+    },
+    {
+      name: 'COPY INTO with the documented column list',
+      sql: `COPY INTO dbo.Target (OrderId 1, Amount 3) FROM 'https://lake/a.csv' WITH (FILE_TYPE = 'CSV')`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO with column defaults and a bracketed target holding a space',
+      sql: `COPY INTO [Ext Lab].[Target Orders] (OrderId 1, Region DEFAULT 'EU' 2) FROM 'https://lake/a.csv'`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO naming a bracketed target holding a space, without a column list',
+      sql: `COPY INTO [Ext Lab].[Target Orders] FROM 'https://lake/a.csv'`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO naming a table through an empty part',
+      sql: `COPY INTO wh..Target FROM 'https://lake/a.csv'`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'COPY INTO with several source URLs',
+      sql: `COPY INTO dbo.Target FROM 'https://lake/a.csv', 'https://lake/b.csv',\n 'https://lake/c.csv' WITH (FILE_TYPE = 'CSV', FIELDTERMINATOR = ',')`,
+      refs: [
+        { url: 'https://lake/a.csv', kind: 'copy_from' },
+        { url: 'https://lake/b.csv', kind: 'copy_from' },
+        { url: 'https://lake/c.csv', kind: 'copy_from' },
+      ],
+    },
+    {
+      name: 'COPY INTO whose WITH options hold further string literals',
+      sql: `COPY INTO dbo.Target FROM 'https://lake/a.csv' WITH (FILE_TYPE = 'CSV', ERRORFILE = 'https://lake/errors')`,
+      refs: [{ url: 'https://lake/a.csv', kind: 'copy_from' }],
+    },
+    {
+      name: 'OPENROWSET with an N-prefixed BULK literal',
+      sql: `SELECT * FROM OPENROWSET(BULK N'https://lake/a.parquet', FORMAT = 'PARQUET') AS r`,
+      refs: [{ url: 'https://lake/a.parquet', kind: 'openrowset' }],
+    },
+    {
+      name: 'OPENROWSET with a DATA_SOURCE option still names its BULK path',
+      sql: `SELECT * FROM OPENROWSET(BULK 'relative/file.csv', DATA_SOURCE = 'MyDS', FORMAT = 'CSV') AS r`,
+      refs: [{ url: 'relative/file.csv', kind: 'openrowset' }],
+    },
+    {
+      name: 'COPY INTO with N-prefixed source URLs',
+      sql: `COPY INTO dbo.Target FROM N'https://lake/a.csv', N'https://lake/b.csv'`,
+      refs: [
+        { url: 'https://lake/a.csv', kind: 'copy_from' },
+        { url: 'https://lake/b.csv', kind: 'copy_from' },
+      ],
+    },
+    {
+      name: 'BULK INSERT from an N-prefixed path',
+      sql: `BULK INSERT dbo.Target FROM N'C:\\Data\\import.csv'`,
+      refs: [{ url: 'C:\\Data\\import.csv', kind: 'bulk_from' }],
+    },
+  ];
+
+  it.each(FABRIC_URLS)('$name', ({ sql, refs }) => {
+    expect(extractExternalRefs(PARSE_RULES, sql)).toEqual(refs);
   });
 
   it('finds both an external file and a cross-database reference in one body', () => {
@@ -879,11 +946,10 @@ describe('extractExternalRefs', () => {
       UNION ALL
       SELECT * FROM ArchiveDB.dbo.HistoricalData
     `;
-    expect(extractExternalRefs(body)).toHaveLength(1);
-    expect(mentions(parseSqlBody(body).crossDbSources, 'archivedb')).toBe(true);
+    expect(extractExternalRefs(PARSE_RULES, body)).toHaveLength(1);
+    expect(mentions(parseSqlBody(PARSE_RULES, body).crossDbSources, 'archivedb')).toBe(true);
   });
 });
-
 
 describe('PIVOT and UNPIVOT', () => {
   table([
@@ -922,7 +988,7 @@ describe('OPENJSON and OPENXML', () => {
   ]);
 
   it('OPENXML and its preparedocument handle produce no source, target, or exec call', () => {
-    const result = parseSqlBody(`
+    const result = parseSqlBody(PARSE_RULES, `
       EXEC sp_xml_preparedocument @hdoc OUTPUT, @xml
       SELECT * FROM OPENXML(@hdoc, '/root/row', 2) WITH (id INT, name NVARCHAR(50))
     `);
@@ -947,8 +1013,8 @@ describe('OPENQUERY and OPENDATASOURCE', () => {
   ]);
 
   it('neither OPENQUERY nor OPENDATASOURCE is picked up as an external file/URL reference', () => {
-    expect(extractExternalRefs(`SELECT * FROM OPENQUERY(LinkedServer, 'SELECT * FROM dbo.Remote')`)).toEqual([]);
-    expect(extractExternalRefs(
+    expect(extractExternalRefs(PARSE_RULES, `SELECT * FROM OPENQUERY(LinkedServer, 'SELECT * FROM dbo.Remote')`)).toEqual([]);
+    expect(extractExternalRefs(PARSE_RULES, 
       `SELECT * FROM OPENDATASOURCE('SQLNCLI', 'Server=Remote;Trusted_Connection=yes').dbo.RemoteTable`,
     )).toEqual([]);
   });
@@ -1059,7 +1125,6 @@ describe('TABLESAMPLE', () => {
     },
   ]);
 });
-
 
 describe('UPDATE alias target does not cross a statement boundary', () => {
   table([
@@ -1184,12 +1249,12 @@ describe('a bracketed identifier is not a string literal', () => {
   ]);
 
   it('an escaped bracket in a source name is captured, not the fragment before it', () => {
-    const result = parseSqlBody('SELECT * FROM [dbo].[a]]b]');
+    const result = parseSqlBody(PARSE_RULES, 'SELECT * FROM [dbo].[a]]b]');
     expect(result.sources).toContain('[dbo].[a]]b]');
   });
 
   it('an escaped bracket in a target name is captured, not the fragment before it', () => {
-    const result = parseSqlBody('INSERT INTO [dbo].[x]]y] SELECT 1');
+    const result = parseSqlBody(PARSE_RULES, 'INSERT INTO [dbo].[x]]y] SELECT 1');
     expect(result.targets).toContain('[dbo].[x]]y]');
   });
 });
@@ -1226,7 +1291,7 @@ describe('CTAS carries its distribution clause', () => {
 describe('complete dependency extraction', () => {
   it('collects every reference in a body with more than ten thousand matches', () => {
     const selects = Array.from({ length: 10_001 }, (_, i) => `SELECT * FROM [dbo].[T${i}]`).join('\n');
-    const parsed = parseSqlBody(selects);
+    const parsed = parseSqlBody(PARSE_RULES, selects);
     expect(parsed.sources).toHaveLength(10_001);
     expect(parsed.sources.at(-1)).toBe('[dbo].[t10000]');
     expect(parsed.targets).toEqual([]);

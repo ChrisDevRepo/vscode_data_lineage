@@ -1,24 +1,33 @@
-import * as monacoEditor from 'monaco-editor/editor/editor.api';
+import { editor } from 'monaco-editor/editor/editor.api';
 import 'monaco-editor/languages/definitions/sql/register';
-import { getMonacoTheme } from '../../detail/monacoTheme';
 
-/** Attribute `renderAiMarkdown` puts on a SQL block not yet colored. */
-const SQL_BLOCK_ATTRIBUTE = 'data-lang';
+let sqlReady: Promise<string> | undefined;
 
-/**
- * Colors every SQL block under `root` that `renderAiMarkdown` marked, with the Monaco SQL tokenizer
- * the detail view uses and the current VS Code theme. A block is colored once: its mark is removed first.
- */
+/** Adds semantic SQL token spans to marked blocks while keeping the original text. */
 export async function colorizeSqlBlocks(root: ParentNode): Promise<void> {
-  const theme = getMonacoTheme();
-  const blocks = [...root.querySelectorAll<HTMLElement>(`code[${SQL_BLOCK_ATTRIBUTE}="sql"]`)];
-  await Promise.all(blocks.map(block => {
-    block.removeAttribute(SQL_BLOCK_ATTRIBUTE);
-    return monacoEditor.editor.colorizeElement(block, { theme, mimeType: 'sql' });
-  }));
-}
-
-/** Re-applies the current VS Code theme to colored SQL blocks after a theme change. */
-export function applySqlTheme(): void {
-  monacoEditor.editor.setTheme(getMonacoTheme());
+  // Monaco's synchronous tokenizer needs the lazy SQL definition to finish loading first.
+  await (sqlReady ??= editor.colorize('', 'sql', {}));
+  for (const block of root.querySelectorAll('code[data-lang="sql"]')) {
+    const sql = block.textContent;
+    const lines = sql.split(/\r\n|\r|\n/);
+    const document = block.ownerDocument;
+    const rendered = document.createDocumentFragment();
+    for (const [row, tokens] of editor.tokenize(sql, 'sql').entries()) {
+      if (row > 0) rendered.append('\n');
+      for (const [index, token] of tokens.entries()) {
+        const text = lines[row].slice(token.offset, tokens[index + 1]?.offset);
+        const [role] = token.type.split('.', 1);
+        if (role) {
+          const span = document.createElement('span');
+          span.className = `ln-sql-${role}`;
+          span.textContent = text;
+          rendered.append(span);
+        } else {
+          rendered.append(text);
+        }
+      }
+    }
+    block.replaceChildren(rendered);
+    block.removeAttribute('data-lang');
+  }
 }

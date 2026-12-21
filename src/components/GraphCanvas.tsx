@@ -1,14 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { useKeyboardShortcut } from '../hooks/useKeyboardShortcut';
+import { useAppShortcut } from '../hooks/useKeyboardShortcut';
+import type { SearchTarget } from '../utils/autocomplete';
 import {
   ReactFlow,
   Background,
   Controls,
   MiniMap,
+  type MiniMapProps,
   useReactFlow,
   useNodesInitialized,
-  applyNodeChanges,
-  applyEdgeChanges,
   MarkerType,
   type Node as FlowNode,
   type Edge as FlowEdge,
@@ -22,22 +22,24 @@ import {
   Panel,
   getNodesBounds,
   getViewportForBounds,
-  useStore,
+  useViewportStore,
 } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
 import Graph from 'graphology';
-import { useVsCode } from '../contexts/VsCodeContext';
+import { useHost } from '../contexts/HostContext';
 
 import { CustomNode } from './CustomNode';
 import { Spinner } from './ui/Spinner';
 import { SchemaNode } from './SchemaNode';
-import type { AiBadge, ColumnTraceNodeData, CustomNodeData, SchemaNodeData, GraphMode, TraceAffordanceSnapshot, TraceAffordanceSideSnapshot, TraceNeighborOption, TraceNodeControls, TraceSideControls } from '../engine/types';
+import type { AiBadge, AiHighlight, LineageNode, ColumnTraceNodeData, CustomNodeData, SchemaNodeData, GraphMode, TraceAffordanceSnapshot, TraceAffordanceSideSnapshot, TraceNeighborOption, TraceNodeControls, TraceSideControls } from '../engine/types';
 import { ColumnTraceEdge, type ColumnTraceEdgeData } from './ColumnTraceEdge';
 import { Legend } from './Legend';
+import { parseSectionBadge } from './AiNodeAnnotations';
 import { deriveLegendSchemas, deriveLegendColorMap } from './legendDerivation';
-import { ErrorBoundary } from './ErrorBoundary';
+import { ReloadBoundary } from './ReloadBoundary';
+import { RenderStateReporter } from './RenderStateReporter';
 import { InlineTraceControls } from './InlineTraceControls';
-import { TracedFilterBanner, TRACE_ICON } from './TracedFilterBanner';
+import { TracedFilterBanner } from './TracedFilterBanner';
+import { TRACE_ICON } from './ui/TraceIcon';
 import { ModeBanner } from './ModeBanner';
 import { PathFinderBar } from './PathFinderBar';
 import { TRACE_NAVIGATOR_WIDTH, TraceTreePanel } from './TraceTreePanel';
@@ -47,10 +49,11 @@ import { AnalysisSidebar } from './AnalysisSidebar';
 import { AiViewBanner } from './AiViewBanner';
 import { BookmarkBanner } from './BookmarkBanner';
 import { BookmarkInfoCard } from './BookmarkInfoCard';
-import { Toolbar } from './Toolbar';
+import { Toolbar, type ForwardedToolbarProps } from './Toolbar';
 import { NodeInfoBar } from './NodeInfoBar';
-import { DetailSearchSidebar } from './DetailSearchSidebar';
+import { DetailSearchSidebar, type SearchSqlBodies } from './DetailSearchSidebar';
 import type { FilterState, TraceState, ObjectType, ExtensionConfig, DatabaseModel, AnalysisMode, AnalysisType } from '../engine/types';
+import type { DrawioNode } from '../export/drawioExporter';
 import type { FilterProfile, AIViewMetadata } from '../engine/projectStore';
 import { getSchemaColor, getExternalNodeColor, AI_COLOR_HEX, AI_COLOR_GLOW, resolveAiColor } from '../utils/schemaColors';
 import { NODE_WIDTH, NODE_HEIGHT } from '../engine/graphBuilder';
@@ -78,19 +81,17 @@ import {
 
 import { createEdgeDecorationCache, decorateFlowEdges, edgeDensity } from '../engine/edgeDecoration';
 import { ColumnHoverProvider, type ColumnHoverState } from '../contexts/ColumnHoverContext';
-import { canPruneTraceNode, isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, unionConnectingPaths, type TracePruneCheck } from '../engine/traceScope';
+import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths } from '../engine/traceScope';
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
-import { notifyUser } from '../utils/notify';
 import { normalizeColName, schemaKey } from '../utils/sql';
-import { SHORTCUT_KEYS, ESC_PRIORITY } from '../ui/keyboardShortcuts';
-import type { AiReportSection, AiDockPosition } from './AiDescriptionOverlay';
-import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
+import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
+import type { AiReportSection, AiDockPosition, ReportAction } from './AiDescriptionOverlay';
+import { subscribeMainView } from '../contexts/mainViewFrames';
 import { errorMessage } from '../utils/errorMessage';
+import { useHostDiagnostics } from '../hooks/useHostDiagnostics';
 
-/**
- * Custom node types for React Flow. Must stay at module level: defined inside the component, React
- * Flow remounts every node on each render, losing state and performance.
- */
+/** Custom node types for React Flow. Module-level: an inline object remounts every node each
+* render. */
 const nodeTypes = { lineageNode: CustomNode, schemaNode: SchemaNode, columnTraceNode: ColumnTraceNode } satisfies NodeTypes;
 
 /** Custom edge types for React Flow; module-level for the same reason as {@link nodeTypes}. */
@@ -105,10 +106,13 @@ const AiDescriptionOverlay = lazy(async () => {
 const AI_PANEL_DEFAULT_WIDTH = 'min(440px, 55vw)';
 const AI_PANEL_DEFAULT_HEIGHT = 'min(360px, 45vh)';
 
-/** `window.vscode` state key the dock position is persisted under, beside other keys. */
+/** Host state key for the persisted AI dock position. */
 const AI_DOCK_STATE_KEY = 'aiDockPosition';
 
-/** Reverse of `aiSections`' per-section `nodeIds`: every section that badged `nodeId`, in order. @internal */
+/**
+ * Reverse of `aiSections`' per-section `nodeIds`: every section that badged `nodeId`, in order.
+ * @internal
+ */
 export function sectionsForNode(sections: readonly AiReportSection[], nodeId: string): number[] {
   return sections.filter(s => s.nodeIds.includes(nodeId)).map(s => s.n);
 }
@@ -121,8 +125,11 @@ export function aiLayoutCacheKey(originId: string | undefined, viewName: string)
   return `${originId ?? 'preview'}::${viewName}`;
 }
 
-/** Padding factor applied when fitting the graph view. */
-const FIT_VIEW_PADDING = 0.15;
+/**
+ * Padding applied when fitting the graph view; a percentage keeps the v12 relative factor (v13
+ * reads a unitless number as pixels).
+ */
+const FIT_VIEW_PADDING = '15%';
 
 type FitViewPadding = NonNullable<FitViewOptions['padding']>;
 
@@ -136,12 +143,6 @@ const TRACE_NAVIGATOR_FIT_PADDING: FitViewPadding = { x: FIT_VIEW_PADDING, y: FI
 const FIT_VIEW_DURATION = 250;
 
 /**
- * Delay in ms before an AI panel dock/open change re-fits: one frame past the panel's CSS size
- * transition, so the fit reads the settled canvas box.
- */
-const AI_PANEL_REFIT_DELAY = 80;
-
-/**
  * Arms `fire` through `schedule` (`requestAnimationFrame`/`setTimeout`), claiming the next value of
  * `generationRef`; `fire` runs only if `generationRef` still holds it, since a later user gesture
  * or fit bumps it and this one becomes a no-op.
@@ -153,7 +154,7 @@ const AI_PANEL_REFIT_DELAY = 80;
  * @returns A cancel that clears the latest scheduled callback (effect cleanup / unmount).
  * @internal
  */
-export function scheduleFit(
+export function scheduleGraphFrame(
   generationRef: { current: number },
   fire: () => void,
   schedule: (run: () => void) => number = (run) => requestAnimationFrame(run),
@@ -218,7 +219,10 @@ export function useRebuildResumableFit(
   }, [armFit, generationRef]);
 }
 
-/** Reframes pane size changes unless a saved camera restore owns the view; user gestures win. @internal */
+/**
+ * Reframes pane size changes unless a saved camera restore owns the view; user gestures win.
+ * @internal
+ */
 export function useCanvasResizeFit(width: number, height: number, fitGraph: () => () => void, restoringViewport = false): void {
   const previousSize = useRef({ width, height });
   useEffect(() => {
@@ -260,14 +264,22 @@ export function skipFitForPendingViewport(
   return true;
 }
 
-/** Largest zoom the canvas allows. */
 const MAX_CANVAS_ZOOM = 2;
 
+/** Keep the map in the bottom-right corner, within a quarter of the visible pane. */
+function CanvasMinimap(props: MiniMapProps) {
+  const width = useViewportStore(s => Number.isFinite(s.width) && Number.isFinite(s.height)
+    ? Math.min(200, s.width / 4, s.height / 3) : 0);
+  // React Flow divides by the map dimensions before the first pane measurement arrives.
+  if (width <= 0) return null;
+  return <MiniMap {...props} position="bottom-right"
+    style={{ width, height: width * 0.75 }} />;
+}
+
 /**
- * The canvas `minZoom`: {@link MIN_CANVAS_ZOOM}, lowered to the zoom a fit of every visible node
- * needs in a `paneWidth` × `paneHeight` pane at `padding`, so a fit is never clamped short of the
- * graph. Bounds come from `getNodesBounds` (measured, else declared, else zero size), so an
- * unmeasured node still contributes its position.
+ * The canvas `minZoom`: {@link MIN_CANVAS_ZOOM}, lowered so a fit of every visible node fits a
+ * `paneWidth` × `paneHeight` pane at `padding` without clamping. Unmeasured nodes count by
+ * position.
  * @internal
  */
 export function canvasMinZoom(
@@ -309,24 +321,43 @@ export function applyPendingViewport(
   return true;
 }
 
-/** Zoom below which AI notes are hidden once they are showing. */
-const NOTES_ZOOM_OUT = 0.18;
-
-/** Zoom above which AI notes are shown once they are hidden. */
-const NOTES_ZOOM_IN = 0.28;
-
-/** Arrow-head width and height, in px, of a column-view edge. */
 const COLUMN_EDGE_MARKER_SIZE = 14;
+
+const NO_NODES: LineageNode[] = [];
+
+/** Column-view edge shell shared by object-level and column-level edges. */
+function columnTraceFlowEdge(
+  edge: { id: string; source: string; target: string; sourceHandle?: string; targetHandle?: string },
+  lit: boolean,
+  focused: boolean,
+  data: Pick<ColumnTraceEdgeData, 'state' | 'sourceColumn' | 'targetColumn' | 'transforms' | 'note' | 'objectLevel' | 'columns'>,
+) {
+  return {
+    id: edge.id,
+    type: 'columnTraceEdge',
+    source: edge.source,
+    target: edge.target,
+    sourceHandle: edge.sourceHandle,
+    targetHandle: edge.targetHandle,
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: COLUMN_EDGE_MARKER_SIZE,
+      height: COLUMN_EDGE_MARKER_SIZE,
+      color: lit ? 'var(--ln-focus-border)' : 'var(--ln-edge-color)',
+    },
+    data: { ...data, lit, focused } satisfies ColumnTraceEdgeData,
+  };
+}
 
 
 /** Max time (ms) to wait for a pending zoom target to appear in flowNodes before warning. */
 const PENDING_ZOOM_TIMEOUT_MS = 5000;
 
 /**
- * Class on the React Flow root while object view has an active node selection. With
- * `LIT_CLASS_NAME` (`src/engine/nodeDecoration.ts`, `src/engine/edgeDecoration.ts`), the CSS rule
- * in `src/index.css` dims every node/edge not marked lit, so a click gives most of the canvas no
- * new object identity. Column view keeps its own dim/hover styling and never gets this class.
+ * Class on the React Flow root during an object-view node selection. The rule in `src/index.css`
+ * dims every node and edge not marked lit, so a click gives most of the canvas no new object
+ * identity.
+ * Column view keeps its own styling and never gets this class.
  */
 const SELECTION_ACTIVE_CLASS_NAME = 'ln-has-selection';
 
@@ -378,10 +409,6 @@ export function mergeIncomingNodesPreservingDrag(
 
 type ModelNode = DatabaseModel['nodes'][number];
 
-/** Separator that cannot appear in schema/object names, for composite lookup keys. */
-const SEARCH_KEY_SEP = '\u0000';
-const searchKey = (schema: string, name: string) => `${schema}${SEARCH_KEY_SEP}${name}`;
-
 function traceNeighborSortKey(option: TraceNeighborOption): string {
   return `[${option.schema}].${option.label}`;
 }
@@ -407,23 +434,6 @@ function buildTraceNeighborOptions(
     .sort((a, b) => traceNeighborSortKey(a).localeCompare(traceNeighborSortKey(b)));
 }
 
-/**
- * Human-readable reason the prune control is unavailable. Every candidate is visible and a prune
- * cascade-removes its subtree, so {@link canPruneTraceNode} refuses only the trace origin; the
- * blocking cases are nothing to remove on this side, or only the origin.
- *
- * @param sideLabel - "upstream" or "downstream", for the empty-context message.
- * @returns Empty string when at least one neighbor is prunable, else the reason.
- */
-function derivePruneDisabledReason(
-  pruneChecks: ReadonlyArray<{ check: TracePruneCheck }>,
-  sideLabel: string,
-): string {
-  if (pruneChecks.some(p => p.check.safe)) return '';
-  if (pruneChecks.length === 0) return `No ${sideLabel} node in the trace to remove`;
-  return 'This is the trace source — it cannot be removed';
-}
-
 function buildTraceSideControls(
   model: DatabaseModel,
   graph: Graph,
@@ -434,28 +444,41 @@ function buildTraceSideControls(
   modelNodeMap: ReadonlyMap<string, ModelNode>,
   modelNodeMapLower: ReadonlyMap<string, ModelNode>,
   sides: ReadonlyArray<RemovalSide>,
+  growableTraceNodeIds: ReadonlySet<string> | undefined,
 ): TraceNodeControls['in'] {
   const neighborOptions = buildTraceNeighborOptions(
     directNeighborIds(model, nodeId, side),
     modelNodeMap,
     modelNodeMapLower,
   );
-  const add = neighborOptions.filter(option => !visibleIds.has(option.id));
+  const add = neighborOptions.filter(option => !visibleIds.has(option.id)).map(option => (
+    growableTraceNodeIds && !growableTraceNodeIds.has(option.id)
+      ? { ...option, disabledReason: 'Outside filters' }
+      : option
+  ));
   const visibleNeighbors = neighborOptions.filter(option => visibleIds.has(option.id));
-  const pruneChecks = visibleNeighbors.map(option => ({
-    option,
-    check: canPruneTraceNode(graph, originNodeId, visibleIds, option.id, sides),
+  const pruneChecks = traceSidePruneChoices(
+    graph, originNodeId, visibleIds, nodeId, visibleNeighbors.map(option => option.id), sides,
+  );
+  const prune = buildTraceNeighborOptions(
+    [...pruneChecks].filter(([, check]) => check.safe).map(([id]) => id), modelNodeMap, modelNodeMapLower,
+  ).map(option => ({
+    ...option,
+    cutCount: pruneChecks.get(option.id)?.cutNodeIds?.length,
+    selfPrune: option.id === nodeId,
   }));
-  const prune = pruneChecks
-    .filter(p => p.check.safe)
-    .map(p => ({ ...p.option, cutCount: p.check.cutNodeIds?.length }));
   const sideLabel = side === 'in' ? 'upstream' : 'downstream';
+  const noPruneReason = visibleNeighbors.length === 0
+    ? `No ${sideLabel} node in the trace to remove`
+    : 'This is the trace source — it cannot be removed';
+  const addDisabledReason = add.length === 0 ? `All ${sideLabel} neighbors are already shown`
+    : add.every(option => option.disabledReason) ? 'Neighbors are outside the filters' : '';
 
   return {
     add,
     prune,
-    addDisabledReason: `All ${sideLabel} neighbors are already shown`,
-    pruneDisabledReason: derivePruneDisabledReason(pruneChecks, sideLabel),
+    addDisabledReason,
+    pruneDisabledReason: prune.length > 0 ? '' : noPruneReason,
     neighborCount: neighborOptions.length,
     visibleNeighborCount: visibleNeighbors.length,
   };
@@ -463,7 +486,7 @@ function buildTraceSideControls(
 
 function serializeSideAffordance(side: TraceSideControls): TraceAffordanceSideSnapshot {
   return {
-    add: side.add.map(o => o.id),
+    add: side.add.filter(option => !option.disabledReason).map(option => option.id),
     prune: side.prune.map(o => o.id),
     addDisabledReason: side.addDisabledReason,
     pruneDisabledReason: side.pruneDisabledReason,
@@ -480,18 +503,17 @@ function serializeTraceAffordances(nodeId: string, controls: TraceNodeControls):
   return { nodeId, in: serializeSideAffordance(controls.in), out: serializeSideAffordance(controls.out) };
 }
 
-interface GraphCanvasProps {
+interface GraphCanvasProps extends ForwardedToolbarProps {
   flowNodes: FlowNode[];
   flowEdges: FlowEdge[];
   trace: TraceState;
   filter: FilterState;
-  metrics: { totalNodes: number; totalEdges: number; rootNodes: number; leafNodes: number } | null;
   highlightedNodeId?: string | null;
   /** The underlying graphology instance for structural analysis. */
   graph?: Graph | null;
   config: ExtensionConfig;
   onNodeClick: (nodeId: string, findQuery?: string) => void;
-  /** Callback that drops the node selection — the canvas's click-away reset. */
+  /** Clears the node selection when the canvas is clicked away. */
   onClearSelection?: () => void;
   onSchemaNodeSelect?: (nodeId: string) => void;
   onNodeContextMenu: (node: FlowNode, x: number, y: number) => void;
@@ -500,23 +522,9 @@ interface GraphCanvasProps {
    */
   onShowDetails?: (nodeId: string) => void;
   onStartTraceImmediate: (nodeId: string) => void;
-  /** Callback to apply a trace configuration (upstream/downstream levels). */
   onTraceApply: (config: { upstreamLevels: number; downstreamLevels: number }) => void;
   onTraceEnd: (onComplete?: () => void) => void;
-  /** Callback to reset all filters and traces. */
   onResetAll: () => void;
-  onToggleType: (type: ObjectType) => void;
-  /** Callback to toggle 'Isolated Nodes' filter. */
-  onToggleIsolated: () => void;
-  onToggleFocusSchema: (schema: string) => void;
-  onToggleSchema?: (schema: string) => void;
-  onSelectAllSchemas?: (schemas: string[]) => void;
-  onSelectNoneSchemas?: (schemas: string[]) => void;
-  onToggleExternalRefs?: () => void;
-  onToggleExternalRefType?: (subType: 'file' | 'db') => void;
-  exclusionPatterns?: string[];
-  onAddExclusionPattern?: (pattern: string) => void;
-  onRemoveExclusionPattern?: (pattern: string) => void;
   availableSchemas?: string[];
   /** Schemas with at least one node after all filters — for legend display. */
   renderedSchemas?: string[];
@@ -524,14 +532,13 @@ interface GraphCanvasProps {
   graphErrorContext?: Record<string, unknown>;
   /** Reset key that clears the canvas ErrorBoundary when the rendered scope changes. */
   graphErrorResetKey?: string;
-  /** Callback to refresh the current project data. */
-  onRefresh: () => void;
-  /** Callback to trigger a full graph rebuild (e.g. after filter change). */
-  onRebuild?: () => void;
-  onBack: () => void;
-  onOpenDdlViewer?: () => void;
   isDetailSearchOpen?: boolean;
   onToggleDetailSearch?: () => void;
+  searchSqlBodies?: SearchSqlBodies;
+  /** The AI report's action; `false` omits it. Passed to the report column. */
+  reportAction?: ReportAction | false;
+  /** Whether the host handles Draw.io exports. Defaults to enabled. */
+  drawioExport?: boolean;
   /** Whether the trace navigator is collapsed to its reopen button. */
   isTraceTreeCollapsed?: boolean;
   onToggleTraceTreeCollapsed?: () => void;
@@ -549,10 +556,10 @@ interface GraphCanvasProps {
   focusTargetIds?: readonly string[];
   /** The pre-focus trace while routes are shown, else the trace; the navigator lists it. */
   navigatorTrace?: TraceState;
-  /** Restores the trace's starting scope. */
   onResetTrace?: () => void;
-  /** Loads one level from the given grow candidates. */
   onAddTraceNeighbors?: (candidateIds: string[]) => void;
+  onShrinkTraceLevel?: (nodeIds: string[]) => void;
+  growableTraceNodeIds?: ReadonlySet<string>;
   model?: DatabaseModel | null;
   infoBarNodeId?: string | null;
   onCloseInfoBar?: () => void;
@@ -562,45 +569,16 @@ interface GraphCanvasProps {
   onCloseAnalysis?: () => void;
   onSelectAnalysisGroup?: (groupId: string) => void;
   onClearAnalysisGroup?: () => void;
-  /** Callback to find and apply a path between two nodes. */
   onApplyPath?: (targetNodeId: string) => boolean;
   isRebuilding?: boolean;
   /** Node count a trace at the given upstream/downstream depth would render, before it runs. */
   estimateTraceSize?: (upstreamLevels: number, downstreamLevels: number) => number;
   /** Display name of the active source (e.g. dacpac filename). */
   sourceName?: string;
-  /** List of saved filter profiles (bookmarks). */
-  filterProfiles?: FilterProfile[];
-  activeProjectId?: string | null;
-  activeViewId?: string | null;
-  /** Whether the current view has unsaved changes. */
-  isViewModified?: boolean;
-  onSaveView?: (name: string) => void;
-  onApplyView?: (profile: FilterProfile) => void;
-  onDeleteView?: (profileId: string) => void;
-  onUpdateView?: (profileId: string) => void;
-  /** Whether any filters have changed relative to the default or last saved state. */
-  isFilterDirty?: boolean;
-  /** Increments when the extension asks to go back; passed to the toolbar. */
-  backRequest?: number;
-  /** When true, analysis and trace-start are disabled (trace/analysis/bookmark mode active). */
-  isModeLocked?: boolean;
-  /** Whether the current scoped view supports removing individual nodes via the node X. */
-  canRemoveNodeFromScopedView?: boolean;
   /** Whether the current trace scope supports manual add/prune controls. */
   canEditTraceScope?: boolean;
-  /** Whether a fresh trace/path/analysis mode can be started from the current view. */
-  canStartNewScopedMode?: boolean;
-  /** Whether Object View / Schema View can be toggled from the current view. */
-  canSwitchGraphMode?: boolean;
   /** The current graph abstraction level (full object graph or overview schema graph). */
   graphMode?: GraphMode;
-  onGraphModeChange?: (mode: GraphMode) => void;
-  /**
-   * Set on initial load/reset: `true` when the model is below the overview threshold. Disables the
-   * Schema View button; never re-derived from filter changes.
-   */
-  schemaViewSoftDisabled?: boolean;
   /**
    * Object-level node IDs that passed all filters (from useGraphology flowNodes). In overview mode
    * flowNodes are schema aggregates; this keeps the object-level truth.
@@ -614,16 +592,19 @@ interface GraphCanvasProps {
     nodeIds: string[],
   ) => void;
   /** Transient AI preview — shown before user decides to save. */
-  aiPreview?: { name: string; nodeIds: Set<string>; aiMetadata: AIViewMetadata } | null;
+  aiPreview?: {
+    name: string;
+    nodeIds: Set<string>;
+    aiMetadata: AIViewMetadata;
+    /** Reports the scoped nodes committed to React Flow, once per preview. */
+    onRendered?: (count: number, exact: boolean) => void;
+  } | null;
   onSaveAiBookmark?: (name: string) => void;
   onDiscardAiPreview?: () => void;
-  /** Called when user clicks the "×" remove-from-view button (advanced bookmark mode). */
-  onRemoveFromView?: (nodeId: string) => void;
   /** The active advanced bookmark profile (when allowlist mode is on). */
   activeAdvancedProfile?: FilterProfile | null;
-  /** Names of allowlist node IDs that no longer exist in the model. */
+  /** Allowlist node IDs missing from the model. */
   bookmarkStaleNames?: string[];
-  /** Called when user clicks "Exit View" in the bookmark banner. */
   onExitAdvancedBookmark?: () => void;
   /** Incremented when the next graph-data update should keep the current viewport. */
   viewportPreserveVersion?: number;
@@ -635,12 +616,9 @@ interface GraphCanvasProps {
   onPendingViewportApplied?: () => void;
   /** Whether trace BFS uses the full (unfiltered) model. */
   useFullModel?: boolean;
-  /** Toggle between filtered and full-model trace. */
   onToggleFullModel?: () => void;
-  /** Number of trace nodes hidden by the active filter. */
   filteredOutCount?: number;
   onTraceAddNeighbor?: (nodeId: string) => void;
-  /** Prunes one safe node from the current trace scope. */
   onTracePruneNode?: (nodeId: string) => void;
   /** Opens expanded schema view for a node's schema without changing the schema filter. */
   onOpenExpandedSchemaViewForNode?: (nodeId: string) => void;
@@ -652,16 +630,6 @@ interface GraphCanvasProps {
   isExpandedSchemaViewActive?: boolean;
   /** Schemas currently expanded into object nodes in Expanded Schema View. */
   expandedSchemas?: ReadonlySet<string>;
-  /** Collapses all expanded schemas and returns to Schema View. */
-  onResetExpandedSchemaView?: () => void;
-  /** Whether collapsed schema clusters are currently rendered beside expanded object nodes. */
-  showExpandedSchemaClusters?: boolean;
-  /** Toggles the visual-only rendering of collapsed schema clusters in Expanded Schema View. */
-  onToggleExpandedSchemaClusters?: () => void;
-  /** Schemas currently expanded in expanded schema view; shown in compact control tooltips. */
-  expandedSchemaCount?: number;
-  /** Expands all schemas at once and enters Expanded Schema View. */
-  onExpandAllSchemas?: () => void;
   /**
    * IDs of working-set nodes collapsed inside a schema cluster, passed to the toolbar search for
    * three-state partitioning.
@@ -672,118 +640,91 @@ interface GraphCanvasProps {
 }
 
 /** Renders the lineage graph and coordinates viewport, selection, filtering and graph modes. */
-export function GraphCanvas({
-  flowNodes,
-  flowEdges,
-  trace,
-  filter,
-  metrics,
-  highlightedNodeId,
-  graph,
-  config,
-  onNodeClick,
-  onClearSelection,
-  onSchemaNodeSelect,
-  onNodeContextMenu,
-  onShowDetails,
-  onStartTraceImmediate,
-  onTraceApply,
-  onTraceEnd,
-  onResetAll,
-  onToggleType,
-  onToggleIsolated,
-  onToggleFocusSchema,
-  onToggleSchema,
-  onSelectAllSchemas,
-  onSelectNoneSchemas,
-  onToggleExternalRefs,
-  onToggleExternalRefType,
-  exclusionPatterns,
-  onAddExclusionPattern,
-  onRemoveExclusionPattern,
-  availableSchemas,
-  renderedSchemas,
-  graphErrorContext,
-  graphErrorResetKey,
-  onRefresh,
-  onRebuild,
-  onBack,
-  onOpenDdlViewer,
-  isDetailSearchOpen,
-  onToggleDetailSearch,
-  isTraceTreeCollapsed,
-  onToggleTraceTreeCollapsed,
-  traceScopeGraph,
-  modelGraph = null,
-  setFocusTargets,
-  exitFocusPaths,
-  isFocusPaths,
-  focusTargetIds,
-  navigatorTrace,
-  onResetTrace,
-  onAddTraceNeighbors,
-  model,
-  infoBarNodeId,
-  onCloseInfoBar,
-  analysisMode,
-  onOpenAnalysis,
-  onCloseAnalysis,
-  onSelectAnalysisGroup,
-  onClearAnalysisGroup,
-  onApplyPath,
-  isRebuilding = false,
-  estimateTraceSize,
-  sourceName,
-  filterProfiles,
-  activeProjectId,
-  activeViewId,
-  isViewModified,
-  onSaveView,
-  onApplyView,
-  onDeleteView,
-  onUpdateView,
-  isFilterDirty,
-  backRequest,
-  isModeLocked = false,
-  canRemoveNodeFromScopedView = false,
-  canEditTraceScope = false,
-  canStartNewScopedMode = false,
-  canSwitchGraphMode = false,
-  graphMode = 'full',
-  onGraphModeChange,
-  schemaViewSoftDisabled = false,
-  filteredObjectIds,
-  onSaveTraceBookmark,
-  onSaveAnalysisBookmark,
-  aiPreview,
-  onSaveAiBookmark,
-  onDiscardAiPreview,
-  onRemoveFromView,
-  activeAdvancedProfile,
-  bookmarkStaleNames,
-  onExitAdvancedBookmark,
-  viewportPreserveVersion = 0,
-  onCameraChange,
-  pendingViewport,
-  onPendingViewportApplied,
-  useFullModel,
-  onToggleFullModel,
-  filteredOutCount,
-  onTraceAddNeighbor,
-  onTracePruneNode,
-  onOpenExpandedSchemaViewForNode,
-  onExpandExpandedSchemaViewSchema,
-  onCenterExpandedSchemaViewSchema,
-  isExpandedSchemaViewActive,
-  expandedSchemas,
-  onResetExpandedSchemaView,
-  showExpandedSchemaClusters = true,
-  onToggleExpandedSchemaClusters,
-  expandedSchemaCount = 0,
-  onExpandAllSchemas,
-  collapsedSchemaNodeIds,
-  renderLimitNotice,
-}: GraphCanvasProps) {
+export function GraphCanvas(props: GraphCanvasProps) {
+  const {
+    flowNodes,
+    flowEdges,
+    trace,
+    filter,
+    highlightedNodeId,
+    graph,
+    config,
+    onNodeClick,
+    onClearSelection,
+    onSchemaNodeSelect,
+    onNodeContextMenu,
+    onShowDetails,
+    onStartTraceImmediate,
+    onTraceApply,
+    onTraceEnd,
+    onResetAll,
+    availableSchemas,
+    renderedSchemas,
+    graphErrorContext,
+    graphErrorResetKey,
+    isDetailSearchOpen,
+    onToggleDetailSearch,
+    searchSqlBodies,
+    reportAction,
+    isTraceTreeCollapsed,
+    onToggleTraceTreeCollapsed,
+    traceScopeGraph,
+    modelGraph = null,
+    setFocusTargets,
+    exitFocusPaths,
+    isFocusPaths,
+    focusTargetIds,
+    navigatorTrace,
+    onResetTrace,
+    onAddTraceNeighbors,
+    onShrinkTraceLevel,
+    growableTraceNodeIds,
+    model,
+    infoBarNodeId,
+    onCloseInfoBar,
+    analysisMode,
+    onOpenAnalysis,
+    onCloseAnalysis,
+    onSelectAnalysisGroup,
+    onClearAnalysisGroup,
+    onApplyPath,
+    isRebuilding = false,
+    estimateTraceSize,
+    sourceName,
+    isModeLocked = false,
+    canEditTraceScope = false,
+    canStartNewScopedMode = false,
+    canSwitchGraphMode = false,
+    graphMode = 'full',
+    schemaViewSoftDisabled = false,
+    filteredObjectIds,
+    onSaveTraceBookmark,
+    onSaveAnalysisBookmark,
+    aiPreview,
+    onSaveAiBookmark,
+    onDiscardAiPreview,
+    activeAdvancedProfile,
+    bookmarkStaleNames,
+    onExitAdvancedBookmark,
+    viewportPreserveVersion = 0,
+    onCameraChange,
+    pendingViewport,
+    onPendingViewportApplied,
+    useFullModel,
+    onToggleFullModel,
+    filteredOutCount,
+    onTraceAddNeighbor,
+    onTracePruneNode,
+    onOpenExpandedSchemaViewForNode,
+    onExpandExpandedSchemaViewSchema,
+    onCenterExpandedSchemaViewSchema,
+    isExpandedSchemaViewActive,
+    expandedSchemas,
+    showExpandedSchemaClusters = true,
+    expandedSchemaCount = 0,
+    collapsedSchemaNodeIds,
+    renderLimitNotice,
+  } = props;
   const { fitView, getNode, setCenter, getNodes, getEdges, setViewport } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
   const graphRebuildingRef = useRef(isRebuilding);
@@ -791,7 +732,8 @@ export function GraphCanvas({
   const nodesInitializedRef = useRef(nodesInitialized);
   nodesInitializedRef.current = nodesInitialized;
   const displayedGraphRef = useRef({ nodes: flowNodes, edges: flowEdges, sourceNodes: flowNodes, sourceEdges: flowEdges });
-  const vscodeApi = useVsCode();
+  const host = useHost();
+  const { webLog, notifyUser, graphDiagnostics } = useHostDiagnostics();
 
   /** Schema colours of the current graph, collision-resolved across its schemas. */
   const graphSchemaColors = useMemo(
@@ -837,9 +779,9 @@ export function GraphCanvas({
   const aiSectionsRef = useRef<AiReportSection[]>([]);
 
   /**
-   * Generation of every pending programmatic camera fit (AI-panel refit, section-focus, column-view
-   * toggle, AI description and graph-change fits). Each fit claims the next value on scheduling; a
-   * user pan/zoom (`onMoveStart` with a real event) bumps it so fits in flight no-op.
+   * Generation of every pending programmatic camera fit (section focus, column-view toggle, AI
+   * description and graph change). Each fit claims the next value when scheduled; a user pan or
+   * zoom bumps it so fits in flight no-op.
    */
   const fitGenerationRef = useRef(0);
   /** `ReactFlow`'s `onMoveStart` — bumps the fit generation only for a real user gesture. */
@@ -858,13 +800,13 @@ export function GraphCanvas({
     const nodeIds = aiSectionsRef.current.find(section => section.n === n)?.nodeIds;
     if (!nodeIds?.length) return;
     const nodes = nodeIds.map(id => ({ id }));
-    scheduleFit(
+    scheduleGraphFrame(
       fitGenerationRef,
       () => { void fitView({ nodes, padding: FIT_VIEW_PADDING, duration: FIT_VIEW_DURATION }); },
     );
   }, [fitView]);
   const [dockPosition, setDockPositionState] = useState<AiDockPosition>(() => {
-    const saved = (vscodeApi.getState() as Record<string, unknown> | undefined)?.[AI_DOCK_STATE_KEY];
+    const saved = host.getState?.()?.[AI_DOCK_STATE_KEY];
     return saved === 'left' || saved === 'bottom' ? saved : 'right';
   });
   /** The report panel's measured size on the current dock edge; null until it reports there. */
@@ -874,8 +816,8 @@ export function GraphCanvas({
     if (position === dockPosition) return;
     setDockPositionState(position);
     setPanelSizePx(null);
-    vscodeApi.setState({ ...(vscodeApi.getState() ?? {}), [AI_DOCK_STATE_KEY]: position });
-  }, [vscodeApi, dockPosition]);
+    host.setState?.({ ...(host.getState?.() ?? {}), [AI_DOCK_STATE_KEY]: position });
+  }, [host, dockPosition]);
   const handleAiPanelResize = useCallback((width: number, height: number) => {
     setPanelSizePx(prev => (prev && prev.width === width && prev.height === height) ? prev : { width, height });
   }, []);
@@ -886,15 +828,6 @@ export function GraphCanvas({
       : dockPosition === 'left'
         ? { top: 0, bottom: 0, right: 0, left: panelSizePx ? panelSizePx.width : AI_PANEL_DEFAULT_WIDTH }
         : { top: 0, bottom: 0, left: 0, right: panelSizePx ? panelSizePx.width : AI_PANEL_DEFAULT_WIDTH };
-  useEffect(() => {
-    if (!aiDescription) return;
-    return scheduleFit(
-      fitGenerationRef,
-      () => { void fitView({ padding: FIT_VIEW_PADDING, duration: FIT_VIEW_DURATION }); },
-      (run) => window.setTimeout(run, AI_PANEL_REFIT_DELAY),
-      (id) => window.clearTimeout(id),
-    );
-  }, [aiPanelOpen, dockPosition, aiDescription, fitView]);
 
   /**
    * Column-level rendering of the active trace; null when the run recorded no column findings.
@@ -938,16 +871,12 @@ export function GraphCanvas({
         verdicts,
         config,
         layoutDirection: activeAiMetadata?.layoutDirection,
-      });
+      }, graphDiagnostics);
     } catch (err) {
-      vscodeApi.postMessage({
-        type: 'log',
-        level: 'warn',
-        text: `[Graph] Column view unavailable: ${errorMessage(err)}`,
-      });
+      webLog('Bridge', 'warn', `Column view unavailable: ${errorMessage(err)}`);
       return null;
     }
-  }, [activeAiMetadata, config, flowNodes, flowEdges, model, vscodeApi]);
+  }, [activeAiMetadata, config, flowNodes, flowEdges, model, webLog, graphDiagnostics]);
 
   /** Whether the column view — not the object view — is the rendering currently on stage. */
   const columnViewActive = columnView && !!columnTraceView;
@@ -963,7 +892,7 @@ export function GraphCanvas({
   const pendingClickRef = useRef<{ id: string; searchTerm?: string } | null>(null);
   /** When pendingZoomRef was set; stale refs expire after PENDING_ZOOM_TIMEOUT_MS. */
   const pendingZoomSetAt = useRef<number>(0);
-  /** Active timer — guarantees the pendingZoom warning fires even if flowNodes stops changing. */
+  /** Guarantees the pending-zoom warning fires even if flowNodes stops changing. */
   const pendingZoomTimerRef = useRef<number | null>(null);
   const clearPendingZoomTimer = useCallback(() => {
     if (!pendingZoomTimerRef.current) return;
@@ -990,7 +919,7 @@ export function GraphCanvas({
       pendingZoomRef.current = null;
       pendingClickRef.current = null;
     }, PENDING_ZOOM_TIMEOUT_MS);
-  }, [clearPendingZoomTimer]);
+  }, [notifyUser, clearPendingZoomTimer]);
   const onNodeClickRef = useRef(onNodeClick);
   onNodeClickRef.current = onNodeClick;
   const currentTraceRef = useRef(trace);
@@ -1006,12 +935,11 @@ export function GraphCanvas({
     if (!badges?.length) return [];
     const byNumber = new Map<number, AiReportSection>();
     for (const badge of badges) {
-      const match = /^(\d+)\s+(.+)$/.exec(badge.text);
-      if (!match) continue;
-      const n = Number(match[1]);
-      const existing = byNumber.get(n);
+      const section = parseSectionBadge(badge.text);
+      if (!section) continue;
+      const existing = byNumber.get(section.n);
       if (existing) existing.nodeIds.push(badge.nodeId);
-      else byNumber.set(n, { n, label: match[2], nodeIds: [badge.nodeId] });
+      else byNumber.set(section.n, { ...section, nodeIds: [badge.nodeId] });
     }
     return [...byNumber.values()].sort((a, b) => a.n - b.n);
   }, [activeAiMetadata]);
@@ -1082,7 +1010,7 @@ export function GraphCanvas({
     onSaveAiBookmark?.(name);
   }, [onSaveAiBookmark]);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.fitView, handleFitView);
+  useAppShortcut('fitView', handleFitView);
 
   const minimapNodeColor = useCallback(
     (node: FlowNode) => {
@@ -1135,7 +1063,7 @@ export function GraphCanvas({
         notifyUser(`Could not focus "${nodeId}". The node may have been filtered out during a view transition.`);
       }
     });
-  }, [getNode, setCenter]);
+  }, [notifyUser, getNode, setCenter]);
 
   const handleAiFocusNode = useCallback((nodeId: string) => {
     zoomToNode(nodeId);
@@ -1199,34 +1127,35 @@ export function GraphCanvas({
     const ids = new Set<string>();
     const byId = new Map<string, FlowNode>();
     const byLabel = new Map<string, FlowNode>();
-    const bySchemaLabel = new Map<string, FlowNode>();
     for (const n of flowNodes) {
       ids.add(n.id);
       if (!byId.has(n.id)) byId.set(n.id, n);
       const label = String(n.data.label ?? '');
       if (!byLabel.has(label)) byLabel.set(label, n);
-      const key = searchKey(String(n.data.schema ?? ''), label);
-      if (!bySchemaLabel.has(key)) bySchemaLabel.set(key, n);
     }
-    return { ids, byId, byLabel, bySchemaLabel };
+    return { ids, byId, byLabel };
   }, [flowNodes]);
+
+  const modelNodeMap = useMemo(() => {
+    if (!model) return new Map<string, DatabaseModel['nodes'][number]>();
+    const map = new Map<string, DatabaseModel['nodes'][number]>();
+    for (const n of model.nodes) map.set(n.id, n);
+    return map;
+  }, [model]);
 
   const modelNodeNameLookup = useMemo(() => {
     const byName = new Map<string, ModelNode>();
-    const bySchemaName = new Map<string, ModelNode>();
     for (const n of model?.nodes ?? []) {
       if (!byName.has(n.name)) byName.set(n.name, n);
-      const key = searchKey(n.schema, n.name);
-      if (!bySchemaName.has(key)) bySchemaName.set(key, n);
     }
-    return { byName, bySchemaName };
+    return byName;
   }, [model]);
 
-  const handleExecuteSearch = useCallback((name: string, schema?: string) => {
-    const label = schema ? `[${schema}].[${name}]` : name;
-    const foundNode = schema
-      ? flowNodeLookup.bySchemaLabel.get(searchKey(schema, name))
-      : flowNodeLookup.byLabel.get(name);
+  const handleExecuteSearch = useCallback((target: SearchTarget) => {
+    const label = 'nodeId' in target ? target.nodeId : target.name;
+    const foundNode = 'nodeId' in target
+      ? flowNodeLookup.byId.get(target.nodeId)
+      : flowNodeLookup.byLabel.get(target.name);
 
     if (foundNode) {
       onNodeClick(foundNode.id);
@@ -1235,9 +1164,9 @@ export function GraphCanvas({
     }
 
     if (graphMode === 'overview' && model) {
-      const modelNode = schema
-        ? modelNodeNameLookup.bySchemaName.get(searchKey(schema, name))
-        : modelNodeNameLookup.byName.get(name);
+      const modelNode = 'nodeId' in target
+        ? modelNodeMap.get(target.nodeId)
+        : modelNodeNameLookup.get(target.name);
       if (modelNode) {
         armPendingZoom(modelNode.id);
         onOpenExpandedSchemaViewForNode?.(modelNode.id);
@@ -1247,40 +1176,26 @@ export function GraphCanvas({
     } else {
       notifyUser(`"${label}" is not visible in the current view. Adjust your schema or type filters to include it.`);
     }
-  }, [armPendingZoom, flowNodeLookup, zoomToNode, onNodeClick, graphMode, model, modelNodeNameLookup, onOpenExpandedSchemaViewForNode]);
+  }, [notifyUser, armPendingZoom, flowNodeLookup, zoomToNode, onNodeClick, graphMode, model, modelNodeMap, modelNodeNameLookup, onOpenExpandedSchemaViewForNode]);
 
-  /** Host `focus-object` requests (the Search Objects quick pick) take the Quick Jump path. */
-  useEffect(() => {
-    const handler = (e: MessageEvent) => {
-      if ((e.data as { type?: unknown } | null)?.type !== 'focus-object') return;
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, e.data);
-      if (frame.ok && frame.data.type === 'focus-object') handleExecuteSearch(frame.data.name, frame.data.schema);
-    };
-    window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
-  }, [handleExecuteSearch]);
+  /** Host `focus-object` requests take the Quick Jump path. */
+  useEffect(() => subscribeMainView(host, msg => {
+    if (msg.type === 'focus-object') handleExecuteSearch({ nodeId: msg.nodeId });
+  }), [host, handleExecuteSearch]);
 
   const handleExportDrawio = useCallback(() => {
-    const exportObjectNodes: FlowNode<CustomNodeData>[] = [];
-    const clusterNodes: FlowNode<SchemaNodeData>[] = [];
-    const exportNodes = objectNodes();
+    const exportNodes = objectNodes() as DrawioNode[];
     const exportEdges = columnViewActive ? localEdges : getEdges();
-    for (const n of exportNodes) {
-      if (n.type === 'schemaNode') clusterNodes.push(n as FlowNode<SchemaNodeData>);
-      else exportObjectNodes.push(n as FlowNode<CustomNodeData>);
-    }
-    import('../export/drawioExporter').then(({ exportToDrawio, exportSchemaOverviewToDrawio }) => {
+    import('../export/drawioExporter').then(({ exportToDrawio }) => {
       const schemas = (availableSchemas || []).filter(s => filter.schemas.has(s));
-      const xml = (exportObjectNodes.length === 0 && clusterNodes.length > 0)
-        ? exportSchemaOverviewToDrawio(clusterNodes, exportEdges, schemas, model?.identifierCaseSensitive)
-        : exportToDrawio(exportObjectNodes, exportEdges, schemas, clusterNodes, model?.identifierCaseSensitive);
+      const xml = exportToDrawio(exportNodes, exportEdges, schemas, model?.identifierCaseSensitive);
       if (!xml) return;
       const base = (sourceName?.replace(/\.dacpac$/i, '') || 'lineage').trim().replace(/[\\/:*?"<>|]/g, '_');
-      vscodeApi.postMessage({ type: 'export-file', data: xml, defaultName: `${base}_lineage.drawio` });
+      host.post({ type: 'export-file', data: xml, defaultName: `${base}_lineage.drawio` });
     }).catch((err) => {
-      vscodeApi.postMessage({ type: 'error', error: `Draw.io export failed: ${err instanceof Error ? err.message : err}` });
+      host.post({ type: 'error', error: `Draw.io export failed: ${err instanceof Error ? err.message : err}` });
     });
-  }, [objectNodes, columnViewActive, localEdges, getEdges, availableSchemas, filter.schemas, sourceName, vscodeApi, model?.identifierCaseSensitive]);
+  }, [objectNodes, columnViewActive, localEdges, getEdges, availableSchemas, filter.schemas, sourceName, host, model?.identifierCaseSensitive]);
 
   /**
    * The one auto-fit: frames every node once the displayed graph is ready, with the shared padding
@@ -1291,27 +1206,30 @@ export function GraphCanvas({
    *
    * @returns A cancel to return directly as an effect's cleanup.
    */
-  const armGraphFit = useCallback((): (() => void) => scheduleFit(
+  const flowNodesRef = useRef(flowNodes);
+  flowNodesRef.current = flowNodes;
+  const flowEdgesRef = useRef(flowEdges);
+  flowEdgesRef.current = flowEdges;
+  const armGraphFit = useCallback((): (() => void) => scheduleGraphFrame(
     fitGenerationRef,
     () => { void fitView({ padding: fitPaddingRef.current, duration: FIT_VIEW_DURATION }); },
     undefined, undefined,
     () => {
       const displayed = displayedGraphRef.current;
-      return displayed.sourceNodes === flowNodes && displayed.sourceEdges === flowEdges
+      return displayed.sourceNodes === flowNodesRef.current && displayed.sourceEdges === flowEdgesRef.current
         && !graphRebuildingRef.current && (nodesInitializedRef.current || displayed.nodes.every(node => node.hidden))
         && graphReadyForFit(displayed.nodes, displayed.edges, getNodes(), getEdges());
     },
-  ), [fitView, flowNodes, flowEdges, getNodes, getEdges, columnViewActive]);
+  ), [fitView, getNodes, getEdges]);
   const fitGraph = useRebuildResumableFit(isRebuilding, fitGenerationRef, armGraphFit);
 
   const nodesAtLastFitEffectRef = useRef(flowNodes);
   const shownTraceMode = ['applied', 'filtered', 'path-applied', 'analysis'].includes(trace.mode) ? trace.mode : null;
 
   /**
-   * Fits graph changes and newly shown AI, trace and analytics views, including repeated shows with
-   * unchanged node membership; a stored viewport restoration takes precedence. A manual add/prune
-   * trace-scope edit is not reframed, since the edited node is on screen and a fit would move the
-   * view from under the click.
+   * Fits graph changes and newly shown AI, trace and analytics views, including repeats with
+   * unchanged node membership. A stored viewport restore takes precedence, and a manual add/prune
+   * edit is not reframed so the view stays under the click.
    */
   useEffect(() => {
     const nodeDataChanged = nodesAtLastFitEffectRef.current !== flowNodes;
@@ -1332,7 +1250,7 @@ export function GraphCanvas({
           pendingClickRef.current = null;
           clearPendingZoomTimer();
         } else {
-          return; // Don't consume — wait for the next flowNodes update (silent; fires every render)
+          return; // Keep the pending zoom until a flowNodes update includes the node.
         }
       } else {
         pendingZoomRef.current = null;
@@ -1348,11 +1266,10 @@ export function GraphCanvas({
     if (skipFitForPendingViewport(viewportPreserveVersionRef.current, consumedViewportPreserveVersionRef, nodeDataChanged)) return;
     if (isManualTraceScopeEdit(previousTrace, currentTrace)) return;
     return fitGraph();
-  }, [clearPendingZoomTimer, flowNodes, fitGraph, zoomToNode, aiPreview, analysisMode,
+  }, [notifyUser, clearPendingZoomTimer, flowNodes, fitGraph, zoomToNode, aiPreview, analysisMode,
     shownTraceMode, trace.tracedNodeIds]);
   // onNodeClickRef is intentionally excluded from the deps: the effect reads it at run time.
 
-  const [notesVisible, setNotesVisible] = useState(true);
   const [hoveredColumn, setHoveredColumn] = useState<{ nodeId: string; column: string } | null>(null);
   const [pinnedColumn, setPinnedColumn] = useState<{ nodeId: string; column: string } | null>(null);
   const [columnPositions, setColumnPositions] = useState<Record<string, { x: number; y: number }>>({});
@@ -1403,11 +1320,10 @@ export function GraphCanvas({
   setViewportRef.current = setViewport;
 
   /**
-   * Applies a restored viewport once after the graph-data update it was captured for, then clears
-   * it. Runs after the {@link fitGraph} owner; the caller pairs a `pendingViewport` with
-   * `preserveViewportOnNextGraphChange` so that owner skips its fit for this update. The update is
-   * often deferred via `startTransition`, so {@link applyPendingViewport} gates it: a user pan/zoom
-   * in that gap must win over the stale camera.
+   * Applies a restored viewport once, after the graph-data update it was captured for, then clears
+   * it. Runs after the {@link fitGraph} owner, which the paired preserve flag makes skip this
+   * update. A transition can defer the update, so {@link applyPendingViewport} drops the viewport
+   * if the user moved the camera in that gap.
    */
   useEffect(() => {
     const pending = pendingViewportRef.current;
@@ -1417,13 +1333,13 @@ export function GraphCanvas({
   }, [flowNodes]);
 
   const onNodesChange: OnNodesChange = useCallback(
-    (changes) => setLocalNodes((nds) => applyNodeChanges(changes, nds)),
+    (changes) => setLocalNodes((nds) => changes.applyTo(nds)),
     []
   );
 
   /**
    * Marks a drag live so the `localNodes` sync effect defers a rebuild landing mid-drag, rather
-   * than deriving drag state from `applyNodeChanges` position events (one frame late).
+   * than deriving drag state from position change events (one frame late).
    */
   const handleNodeDragStart: OnNodeDrag = useCallback((_event, node, nodes) => {
     fitGenerationRef.current++;
@@ -1463,34 +1379,16 @@ export function GraphCanvas({
   }, []);
 
   const onEdgesChange: OnEdgesChange = useCallback(
-    (changes) => setLocalEdges((eds) => applyEdgeChanges(changes, eds)),
+    (changes) => setLocalEdges((eds) => changes.applyTo(eds)),
     []
   );
 
   const onCameraChangeRef = useRef(onCameraChange);
   onCameraChangeRef.current = onCameraChange;
 
-  /**
-   * Shows or hides AI notes as the canvas crosses the legibility zoom. The band is wider than one
-   * threshold, since `notesVisible` feeds every node's decoration and a gesture resting on one zoom
-   * value would rebuild the node set on each crossing. Off below {@link NOTES_ZOOM_OUT}, on above
-   * {@link NOTES_ZOOM_IN}.
-   */
   const handleViewportChange = useCallback((vp: { x: number; y: number; zoom: number }) => {
-    setNotesVisible(prev => {
-      if (prev && vp.zoom < NOTES_ZOOM_OUT) return false;
-      if (!prev && vp.zoom > NOTES_ZOOM_IN) return true;
-      return prev;
-    });
     onCameraChangeRef.current?.(vp);
   }, []);
-
-  const modelNodeMap = useMemo(() => {
-    if (!model) return new Map<string, DatabaseModel['nodes'][number]>();
-    const map = new Map<string, DatabaseModel['nodes'][number]>();
-    for (const n of model.nodes) map.set(n.id, n);
-    return map;
-  }, [model]);
 
   const modelNodeMapLower = useMemo(() => {
     const map = new Map<string, DatabaseModel['nodes'][number]>();
@@ -1508,16 +1406,16 @@ export function GraphCanvas({
     return neighbors;
   }, [highlightedNodeId, graph]);
 
-  const isBookmarkMode = (filter.allowlistNodeIds?.size ?? 0) > 0;
+  const isBookmarkMode = filter.allowlistNodeIds !== undefined;
 
-  const aiHighlightMap = useMemo((): Map<string, { color: string; glow: string; shadow: string }> => {
-    const m = new Map<string, { color: string; glow: string; shadow: string }>();
+  const aiHighlightMap = useMemo((): Map<string, AiHighlight> => {
+    const m = new Map<string, AiHighlight>();
     const groups = activeAiMetadata?.highlightGroups;
     if (!groups) return m;
     for (const g of groups) {
       const code = resolveAiColor(g.color || 'bu');
       const glowEntry = AI_COLOR_GLOW[code] ?? AI_COLOR_GLOW.gy;
-      const entry = { color: AI_COLOR_HEX[code] ?? AI_COLOR_HEX.gy, glow: glowEntry.glow, shadow: glowEntry.shadow };
+      const entry = { label: g.label, color: AI_COLOR_HEX[code] ?? AI_COLOR_HEX.gy, glow: glowEntry.glow, shadow: glowEntry.shadow };
       for (const id of g.nodeIds) m.set(id, entry);
     }
     return m;
@@ -1571,7 +1469,7 @@ export function GraphCanvas({
       return controls;
     }
     const targetNode = highlightedNodeId
-      ? localNodes.find(n => n.id === highlightedNodeId && n.type === 'lineageNode')
+      ? syncedGraph.nodes.find(n => n.id === highlightedNodeId && n.type === 'lineageNode')
       : undefined;
     if (!targetNode) return controls;
 
@@ -1579,13 +1477,13 @@ export function GraphCanvas({
     const sides = traceRemovalSides(trace.upstreamLevels, trace.downstreamLevels);
 
     controls.set(targetNode.id, {
-      in: buildTraceSideControls(model, modelGraph, targetNode.id, 'in', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides),
-      out: buildTraceSideControls(model, modelGraph, targetNode.id, 'out', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides),
+      in: buildTraceSideControls(model, modelGraph, targetNode.id, 'in', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides, growableTraceNodeIds),
+      out: buildTraceSideControls(model, modelGraph, targetNode.id, 'out', visibleIds, trace.selectedNodeId, modelNodeMap, modelNodeMapLower, sides, growableTraceNodeIds),
       onAdd: onTraceAddNeighbor,
       onPrune: onTracePruneNode,
     });
     return controls;
-  }, [localNodes, model, modelGraph, modelNodeMap, modelNodeMapLower, onTraceAddNeighbor, onTracePruneNode, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.tracedNodeIds, highlightedNodeId, canEditTraceScope]);
+  }, [syncedGraph.nodes, model, modelGraph, modelNodeMap, modelNodeMapLower, onTraceAddNeighbor, onTracePruneNode, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.tracedNodeIds, highlightedNodeId, canEditTraceScope, growableTraceNodeIds]);
 
   const handleColumnHover = useCallback((nodeId: string, column: string | null) => {
     setHoveredColumn(column === null ? null : { nodeId, column });
@@ -1597,7 +1495,7 @@ export function GraphCanvas({
     setPinnedColumn(current => (current?.nodeId === nodeId && current.column === column ? null : { nodeId, column }));
   }, [onClearSelection]);
 
-  useKeyboardShortcut(SHORTCUT_KEYS.exitMode, () => setPinnedColumn(null), false, {
+  useAppShortcut('exitMode', () => setPinnedColumn(null), false, {
     priority: ESC_PRIORITY.overlay,
     active: !!pinnedColumn,
   });
@@ -1673,10 +1571,6 @@ export function GraphCanvas({
       level1Neighbors,
       traceMode: trace.mode,
       traceSelectedNodeId: trace.selectedNodeId,
-      isBookmarkMode,
-      canRemoveNodeFromScopedView,
-      notesVisible,
-      onRemoveFromView,
       traceControlsByNode,
       aiHighlightMap,
       aiBadgeMap,
@@ -1698,14 +1592,12 @@ export function GraphCanvas({
         aiHighlight: d.aiHighlight,
         aiBadge: d.aiBadge,
         aiNote: d.aiNote,
-        showRemoveButton: d.removable,
-        onRemoveFromView: d.onRemoveFromView,
         traceControls: d.traceControls,
         schemaColor: resolveNodeColor(view.schema, view.objectType),
       });
     }
     return byNode;
-  }, [columnTraceView, notesVisible, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, isBookmarkMode, canRemoveNodeFromScopedView, onRemoveFromView, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
+  }, [columnTraceView, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
 
   const displayNodes = useMemo((): FlowNode[] => {
     if (columnViewActive && columnTraceView) {
@@ -1718,10 +1610,6 @@ export function GraphCanvas({
       litOverride: activeRoute?.nodeIds ?? (isFocusPaths ? trace.tracedNodeIds : undefined),
       traceMode: trace.mode,
       traceSelectedNodeId: trace.selectedNodeId,
-      isBookmarkMode,
-      canRemoveNodeFromScopedView,
-      notesVisible,
-      onRemoveFromView,
       traceControlsByNode,
       aiHighlightMap,
       aiBadgeMap,
@@ -1729,7 +1617,7 @@ export function GraphCanvas({
       onExpandSchema: onExpandExpandedSchemaViewSchema,
       onMakeSchemaCenter: onCenterExpandedSchemaViewSchema,
     }, nodeDecorationCache.current);
-  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, isBookmarkMode, canRemoveNodeFromScopedView, onRemoveFromView, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, notesVisible, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, columnNodeData, columnPositions]);
+  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, columnNodeData, columnPositions]);
 
   const displayEdges = useMemo(() => {
     if (columnViewActive && columnTraceView) {
@@ -1741,55 +1629,26 @@ export function GraphCanvas({
         !highlightedNodeId || edge.source === highlightedNodeId || edge.target === highlightedNodeId;
 
       const objectEdges = columnTraceView.objectEdges.map(edge => {
-        const lit = !hoveredColumnPath && litBySelection(edge);
-        return {
-          id: edge.id,
-          type: 'columnTraceEdge',
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: edge.sourceHandle,
-          targetHandle: edge.targetHandle,
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            width: COLUMN_EDGE_MARKER_SIZE,
-            height: COLUMN_EDGE_MARKER_SIZE,
-            color: lit ? 'var(--ln-focus-border)' : 'var(--ln-edge-color)',
-          },
-          data: {
-            state: 'unknown',
-            lit,
-            focused: lit && !!highlightedNodeId,
-            sourceColumn: '',
-            targetColumn: '',
-            objectLevel: true,
-          } satisfies ColumnTraceEdgeData,
-        };
+        const lit = hoveredColumnPath
+          ? !!edge.columns?.some(column => hoveredColumnPath.has(columnRowKey(edge.source, column, model?.identifierCaseSensitive)))
+          : litBySelection(edge);
+        return columnTraceFlowEdge(edge, lit, lit && (!!hoveredColumnPath || !!highlightedNodeId), {
+          state: 'unknown',
+          sourceColumn: '',
+          targetColumn: '',
+          objectLevel: true,
+          ...(edge.columns ? { columns: edge.columns, transforms: edge.transforms, ...(edge.note ? { note: edge.note } : {}) } : {}),
+        });
       });
       return [...objectEdges, ...columnTraceView.edges.map(edge => {
         const lit = hoveredColumnPath ? litByHover(edge) : litBySelection(edge);
-        return {
-          id: edge.id,
-          type: 'columnTraceEdge',
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: edge.sourceHandle,
-          targetHandle: edge.targetHandle,
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            width: COLUMN_EDGE_MARKER_SIZE,
-            height: COLUMN_EDGE_MARKER_SIZE,
-            color: lit ? 'var(--ln-focus-border)' : 'var(--ln-edge-color)',
-          },
-          data: {
-            state: edge.state,
-            lit,
-            focused: lit && (!!hoveredColumnPath || !!highlightedNodeId),
-            sourceColumn: edge.sourceColumn,
-            targetColumn: edge.targetColumn,
-            ...(edge.transforms?.length ? { transforms: edge.transforms } : {}),
-            ...(edge.note ? { note: edge.note } : {}),
-          } satisfies ColumnTraceEdgeData,
-        };
+        return columnTraceFlowEdge(edge, lit, lit && (!!hoveredColumnPath || !!highlightedNodeId), {
+          state: edge.state,
+          sourceColumn: edge.sourceColumn,
+          targetColumn: edge.targetColumn,
+          ...(edge.transforms?.length ? { transforms: edge.transforms } : {}),
+          ...(edge.note ? { note: edge.note } : {}),
+        });
       })];
     }
     if (!highlightedNodeId && !isFocusPaths) return localEdges;
@@ -1802,23 +1661,6 @@ export function GraphCanvas({
   }, [localEdges, highlightedNodeId, activeRoute, isFocusPaths, trace.tracedEdgeIds, config.layout.edgeAnimation, config.layout.highlightAnimation, trace.mode, columnViewActive, columnTraceView, hoveredColumnPath, model?.identifierCaseSensitive]);
   displayedGraphRef.current = { nodes: displayNodes, edges: displayEdges, sourceNodes: syncedGraph.nodes, sourceEdges: syncedGraph.edges };
 
-  const allNodes = useMemo(
-    () => (model?.nodes ?? []).map(n => ({ id: n.id, name: n.name, schema: n.schema, type: n.type })),
-    [model],
-  );
-
-  const detailSearchNodes = useMemo(
-    () => (model?.nodes ?? []).map(n => ({
-      id: n.id,
-      name: n.name,
-      schema: n.schema,
-      type: n.type,
-      bodyScript: n.bodyScript,
-      columns: n.columns,
-    })),
-    [model],
-  );
-
   const listedTrace = navigatorTrace ?? trace;
   const traceTree = useMemo(() => buildTraceTree(
     { originId: listedTrace.selectedNodeId, visibleNodeIds: listedTrace.tracedNodeIds, prunedNodeIds: listedTrace.manualPrunedNodeIds },
@@ -1826,13 +1668,31 @@ export function GraphCanvas({
   ), [listedTrace.selectedNodeId, listedTrace.tracedNodeIds, listedTrace.manualPrunedNodeIds, modelGraph]);
 
   const showTraceNavigator = (trace.mode === 'applied' || trace.mode === 'filtered' || trace.mode === 'path-applied')
-    && !!trace.selectedNodeId && !!traceTree && !!onToggleTraceTreeCollapsed;
+    && !!trace.selectedNodeId && !!traceTree && !!onToggleTraceTreeCollapsed
+    && !!onResetTrace && !!onAddTraceNeighbors && !!onShrinkTraceLevel && !!setFocusTargets;
   const isTraceNavigatorOpen = showTraceNavigator && !isDetailSearchOpen && !analysisMode && !isTraceTreeCollapsed;
   const fitPadding = isTraceNavigatorOpen ? TRACE_NAVIGATOR_FIT_PADDING : FIT_VIEW_PADDING;
   fitPaddingRef.current = fitPadding;
-  const paneWidth = useStore((s) => s.width);
-  const paneHeight = useStore((s) => s.height);
+  const paneWidth = useViewportStore((s) => s.width);
+  const paneHeight = useViewportStore((s) => s.height);
   useCanvasResizeFit(paneWidth, paneHeight, fitGraph, !!pendingViewport);
+
+  const receiptGeneration = useRef(0);
+  const reportedPreview = useRef<typeof aiPreview>(null);
+  useEffect(() => {
+    if (!aiPreview?.onRendered || aiPreview === reportedPreview.current || isRebuilding) return;
+    if (syncedGraph.nodes !== flowNodes || syncedGraph.edges !== flowEdges) return;
+    if (flowNodes.length && (!nodesInitialized || !paneWidth || !paneHeight)) return;
+    return scheduleGraphFrame(receiptGeneration, () => {
+      const nodes = getNodes();
+      reportedPreview.current = aiPreview;
+      const visible = flowNodes.length ? nodes.filter(n => !n.hidden) : [];
+      const matched = visible.filter(node => aiPreview.nodeIds.has(node.id)).length;
+      aiPreview.onRendered?.(matched, matched === visible.length && matched === aiPreview.nodeIds.size);
+    }, undefined, undefined, () => !flowNodes.length
+      || graphReadyForFit(displayNodes, displayEdges, getNodes(), getEdges()));
+  }, [aiPreview, isRebuilding, syncedGraph, flowNodes, flowEdges, displayNodes, displayEdges,
+    nodesInitialized, paneWidth, paneHeight, getNodes, getEdges]);
   const minZoom = useMemo(
     () => canvasMinZoom(displayNodes, paneWidth, paneHeight, fitPadding),
     [displayNodes, paneWidth, paneHeight, fitPadding],
@@ -1860,8 +1720,8 @@ export function GraphCanvas({
   );
 
   const visibleNodeIds = useMemo(
-    () => (graphMode === 'overview' && filteredObjectIds) ? filteredObjectIds : new Set(localNodes.map(n => n.id)),
-    [localNodes, graphMode, filteredObjectIds],
+    () => (graphMode === 'overview' && filteredObjectIds) ? filteredObjectIds : new Set(syncedGraph.nodes.map(n => n.id)),
+    [syncedGraph.nodes, graphMode, filteredObjectIds],
   );
 
   const selectedNodeLabel = useMemo(() => {
@@ -1869,14 +1729,10 @@ export function GraphCanvas({
     return (flowNodeLookup.byId.get(trace.selectedNodeId)?.data as CustomNodeData | undefined)?.label || trace.selectedNodeId;
   }, [trace.selectedNodeId, flowNodeLookup]);
 
+  /** Listed from the nodes `graphSchemaColors` colours, so every listed schema has a colour. */
   const legendSchemas = useMemo(
-    () => deriveLegendSchemas(localNodes, graphMode, trace.mode, renderedSchemas),
-    [graphMode, trace.mode, localNodes, renderedSchemas],
-  );
-
-  const legendColorMap = useMemo(
-    () => deriveLegendColorMap(localNodes, model?.identifierCaseSensitive),
-    [localNodes, model?.identifierCaseSensitive],
+    () => deriveLegendSchemas(flowNodes, graphMode, trace.mode, renderedSchemas),
+    [graphMode, trace.mode, flowNodes, renderedSchemas],
   );
 
   /**
@@ -1888,7 +1744,7 @@ export function GraphCanvas({
    * Info-card scope count: rendered nodes (a trace narrows them), or the view's objects while the
    * render-limit notice withholds them.
    */
-  const infoCardObjectCount = renderLimitNotice ? viewObjectCount : localNodes.length;
+  const infoCardObjectCount = renderLimitNotice ? viewObjectCount : syncedGraph.nodes.length;
 
   /**
    * Info-card profile for an unsaved AI preview; memoized so the card skips unrelated canvas
@@ -1929,30 +1785,28 @@ export function GraphCanvas({
     };
   }, [graphErrorContext, highlightedNodeId, traceControlsByNode, trace]);
 
-  useEffect(() => {
-    if (renderStateMessage) vscodeApi.postMessage(renderStateMessage);
-  }, [renderStateMessage, vscodeApi]);
-
   return (
-    <div className="flex flex-col h-screen">
+    <div className="flex flex-col h-full">
       <Toolbar
         types={filter.types}
-        onToggleType={onToggleType}
+        onToggleType={props.onToggleType}
         hideIsolated={filter.hideIsolated}
-        onToggleIsolated={onToggleIsolated}
+        onToggleIsolated={props.onToggleIsolated}
         focusSchemas={filter.focusSchemas}
-        onToggleFocusSchema={onToggleFocusSchema}
+        onToggleFocusSchema={props.onToggleFocusSchema}
         selectedSchemas={filter.schemas}
-        onToggleSchema={onToggleSchema}
-        onSelectAllSchemas={onSelectAllSchemas}
-        onSelectNoneSchemas={onSelectNoneSchemas}
+        onToggleSchema={props.onToggleSchema}
+        onSelectAllSchemas={props.onSelectAllSchemas}
+        onSelectNoneSchemas={props.onSelectNoneSchemas}
         availableSchemas={availableSchemas}
-        onRefresh={onRefresh}
-        onRebuild={onRebuild}
+        onRefresh={props.onRefresh}
+        onRebuild={props.onRebuild}
+        rebuildLabel={props.rebuildLabel}
         isRebuilding={isRebuilding}
-        onBack={onBack}
-        onOpenDdlViewer={onOpenDdlViewer}
-        onExportDrawio={handleExportDrawio}
+        onBack={props.onBack}
+        onHelp={props.onHelp}
+        onOpenDdlViewer={props.onOpenDdlViewer}
+        onExportDrawio={props.drawioExport === false ? undefined : handleExportDrawio}
         hasHighlightedNode={!!highlightedNodeId}
         onToggleDetailSearch={onToggleDetailSearch}
         isDetailSearchOpen={isDetailSearchOpen}
@@ -1961,50 +1815,49 @@ export function GraphCanvas({
         onOpenAnalysis={onOpenAnalysis}
         showExternalRefs={filter.showExternalRefs}
         externalRefTypes={filter.externalRefTypes}
-        onToggleExternalRefs={onToggleExternalRefs}
-        onToggleExternalRefType={onToggleExternalRefType}
-        exclusionPatterns={exclusionPatterns}
-        onAddExclusionPattern={onAddExclusionPattern}
-        onRemoveExclusionPattern={onRemoveExclusionPattern}
+        onToggleExternalRefs={props.onToggleExternalRefs}
+        onToggleExternalRefType={props.onToggleExternalRefType}
+        exclusionPatterns={props.exclusionPatterns}
+        onAddExclusionPattern={props.onAddExclusionPattern}
+        onRemoveExclusionPattern={props.onRemoveExclusionPattern}
         onExecuteSearch={handleExecuteSearch}
         onStartTrace={onStartTraceImmediate}
-        allNodes={allNodes}
+        allNodes={model?.nodes ?? NO_NODES}
         visibleNodeIds={visibleNodeIds}
-        metrics={metrics}
+        filteredNodeCount={props.filteredNodeCount}
         renderedNodeCount={flowNodes.length}
         overviewThreshold={effectiveOverviewThreshold(config)}
         renderLimit={config.renderLimit}
-        filterProfiles={filterProfiles}
-        activeProjectId={activeProjectId}
-        activeViewId={activeViewId}
-        isViewModified={isViewModified}
-        onSaveView={onSaveView}
-        onApplyView={onApplyView}
-        onDeleteView={onDeleteView}
-        onUpdateView={onUpdateView}
-        isFilterDirty={isFilterDirty}
-        backRequest={backRequest}
+        filterProfiles={props.filterProfiles}
+        activeProjectId={props.activeProjectId}
+        activeViewId={props.activeViewId}
+        isViewModified={props.isViewModified}
+        onSaveView={props.onSaveView}
+        onApplyView={props.onApplyView}
+        onDeleteView={props.onDeleteView}
+        onUpdateView={props.onUpdateView}
+        isFilterDirty={props.isFilterDirty}
+        backRequest={props.backRequest}
         isModeLocked={isModeLocked}
         canStartNewScopedMode={canStartNewScopedMode}
         canSwitchGraphMode={canSwitchGraphMode}
-        isOverview={graphMode === 'overview'}
         graphMode={graphMode}
-        onGraphModeChange={onGraphModeChange}
+        onGraphModeChange={props.onGraphModeChange}
         schemaViewSoftDisabled={schemaViewSoftDisabled}
         isExpandedSchemaViewActive={!!isExpandedSchemaViewActive}
-        onResetExpandedSchemaView={onResetExpandedSchemaView}
+        onResetExpandedSchemaView={props.onResetExpandedSchemaView}
         showExpandedSchemaClusters={showExpandedSchemaClusters}
-        onToggleExpandedSchemaClusters={onToggleExpandedSchemaClusters}
+        onToggleExpandedSchemaClusters={props.onToggleExpandedSchemaClusters}
         expandedSchemaCount={expandedSchemaCount}
-        onExpandAllSchemas={onExpandAllSchemas}
+        onExpandAllSchemas={props.onExpandAllSchemas}
         collapsedSchemaNodeIds={collapsedSchemaNodeIds}
       />
 
-      {/* Advanced bookmark banner — shown whenever an allowlist view is active */}
+      {/* Allowlist (advanced bookmark) view */}
       {activeAdvancedProfile && isBookmarkMode && onExitAdvancedBookmark && (
         <BookmarkBanner
           profile={activeAdvancedProfile}
-          shownCount={localNodes.filter(n => n.type === 'lineageNode').length}
+          shownCount={syncedGraph.nodes.filter(n => n.type === 'lineageNode').length}
           totalCount={activeAdvancedProfile.filter.allowlistNodeIds?.length ?? 0}
           onExit={onExitAdvancedBookmark}
           columnViewAvailable={!!columnTraceView}
@@ -2013,7 +1866,7 @@ export function GraphCanvas({
         />
       )}
 
-      {/* Inline Trace Controls - shown during configuration phase */}
+      {/* Shown during trace configuration */}
       {trace.mode === 'configuring' && trace.selectedNodeId && (
         <InlineTraceControls
           startNodeId={trace.selectedNodeId}
@@ -2028,7 +1881,7 @@ export function GraphCanvas({
       )}
 
       {/* Traced Filter Banner - shown during applied or filtered (immediate) mode */}
-      {(trace.mode === 'applied' || trace.mode === 'filtered') && trace.selectedNodeId && (
+      {(trace.mode === 'applied' || trace.mode === 'filtered') && trace.selectedNodeId && onToggleFullModel && (
         <TracedFilterBanner
           startNodeName={selectedNodeLabel ?? trace.selectedNodeId}
           upstreamLevels={trace.upstreamLevels}
@@ -2040,7 +1893,7 @@ export function GraphCanvas({
           onReset={() => onResetAll()}
           onSaveAsBookmark={onSaveTraceBookmark ? handleSaveTraceAsBookmark : undefined}
           useFullModel={useFullModel ?? false}
-          onToggleFullModel={onToggleFullModel ?? (() => {})}
+          onToggleFullModel={onToggleFullModel}
           filteredOutCount={filteredOutCount ?? 0}
         />
       )}
@@ -2065,7 +1918,7 @@ export function GraphCanvas({
       {(trace.mode === 'pathfinding' || (trace.mode === 'path-applied' && !isFocusPaths)) && trace.selectedNodeId && onApplyPath && (
         <PathFinderBar
           sourceNodeName={selectedNodeLabel ?? trace.selectedNodeId}
-          allNodes={allNodes}
+          allNodes={model?.nodes ?? NO_NODES}
           pathResult={trace.mode === 'path-applied' ? {
             found: true,
             nodeCount: trace.tracedNodeIds.size,
@@ -2098,19 +1951,17 @@ export function GraphCanvas({
         />
       )}
 
-      <ErrorBoundary
+      <ReloadBoundary
         resetKey={`${graphErrorResetKey ?? ''}|col:${columnViewActive}`}
         context={graphErrorContext}
-        onError={() => {
-          setTimeout(() => vscodeApi.postMessage({ type: 'reload' }), 800);
-        }}
-        fallback={
+        recovering={
           <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--ln-fg-muted)' }}>
             The graph view hit an error and is reloading…
           </div>
         }
       >
       <div className="flex-1 flex flex-row overflow-hidden min-h-0">
+        <RenderStateReporter message={renderStateMessage} />
         <div className="flex-1 relative overflow-hidden min-w-0">
         {renderLimitNotice}
         {isRebuilding && (
@@ -2175,6 +2026,7 @@ export function GraphCanvas({
                 onViewportChange={handleViewportChange}
                 onMoveStart={handleMoveStart}
                 selectNodesOnDrag={false}
+                elevateEdgesOnSelect={false}
                 deleteKeyCode={null}
                 panOnDrag={true}
                 panOnScroll={false}
@@ -2188,10 +2040,9 @@ export function GraphCanvas({
                 <Background gap={16} />
                 <Controls showInteractive={true} position="bottom-left" />
                 {config.layout.minimapEnabled && (
-                  <MiniMap
+                  <CanvasMinimap
                     pannable
                     zoomable
-                    position="bottom-right"
                     nodeColor={minimapNodeColor}
                     nodeStrokeColor={minimapNodeStrokeColor}
                     nodeStrokeWidth={2}
@@ -2216,7 +2067,8 @@ export function GraphCanvas({
                     ) : isDetailSearchOpen && onToggleDetailSearch ? (
                         <DetailSearchSidebar
                           onClose={onToggleDetailSearch}
-                          allNodes={detailSearchNodes}
+                          allNodes={model?.nodes ?? NO_NODES}
+                          searchSqlBodies={searchSqlBodies}
                           visibleNodeIds={visibleNodeIds}
                           collapsedSchemaNodeIds={collapsedSchemaNodeIds}
                           onResultClick={(nodeId, searchTerm) => {
@@ -2229,7 +2081,7 @@ export function GraphCanvas({
                             zoomToNode(nodeId);
                           }}
                       />
-                    ) : showTraceNavigator && traceTree && trace.selectedNodeId && onToggleTraceTreeCollapsed ? (
+                    ) : showTraceNavigator && traceTree && trace.selectedNodeId ? (
                       <TraceTreePanel
                         tree={traceTree}
                         originName={selectedNodeLabel ?? trace.selectedNodeId}
@@ -2241,12 +2093,14 @@ export function GraphCanvas({
                         onFocusNode={selectTreeNode}
                         onShowWhole={handleTraceShowWhole}
                         focusTargetIds={focusTargetIds ?? NO_FOCUS_TARGETS}
-                        onFocusTargets={setFocusTargets ?? (() => false)}
+                        onFocusTargets={setFocusTargets}
                         onStageIds={isFocusPaths ? trace.tracedNodeIds : null}
                         editCounts={traceEditCounts}
-                        onResetTrace={onResetTrace ?? (() => {})}
-                        onGrowLevel={onAddTraceNeighbors ?? (() => {})}
-                        canGrow={isEditableTraceMode(trace.mode)}
+                        onResetTrace={onResetTrace}
+                        onGrowLevel={onAddTraceNeighbors}
+                        onShrinkLevel={onShrinkTraceLevel}
+                        growableNodeIds={growableTraceNodeIds}
+                        levelEditsEnabled={canEditTraceScope}
                       />
                     ) : null}
                   </Panel>
@@ -2258,14 +2112,14 @@ export function GraphCanvas({
 
         <Legend
           schemas={legendSchemas}
-          schemaColorMap={legendColorMap}
+          schemaColorMap={graphSchemaColors}
           identifierCaseSensitive={model?.identifierCaseSensitive}
           isExpandedSchemaViewActive={!!isExpandedSchemaViewActive}
           expandedSchemas={expandedSchemas}
           inset={isDetailSearchOpen || analysisMode ? 'sidebar' : isTraceNavigatorOpen ? 'navigator' : showTraceNavigator && isTraceTreeCollapsed ? 'rail' : undefined}
         />
 
-        {/* Bookmark info card — floating bottom-left, in advanced bookmark or AI preview mode */}
+        {/* Floating bottom-left in advanced bookmark or AI preview mode */}
         {activeAdvancedProfile && isBookmarkMode && (
           <BookmarkInfoCard
             profile={activeAdvancedProfile}
@@ -2282,7 +2136,7 @@ export function GraphCanvas({
             staleNodeNames={NO_STALE_NAMES}
           />
         )}
-        {/* AI report column — docked to the chosen edge, collapsible to a slim rail; section chips scroll and highlight that section's nodes */}
+        {/* AI report column, docked to an edge; section chips highlight their nodes */}
         {activeAiMetadata?.description && (
           <Suspense fallback={null}>
             <AiDescriptionOverlay
@@ -2297,14 +2151,15 @@ export function GraphCanvas({
               dockPosition={dockPosition}
               onDockPositionChange={setDockPosition}
               onPanelResize={handleAiPanelResize}
+              reportAction={reportAction}
             />
           </Suspense>
         )}
         </div>
       </div>
-      </ErrorBoundary>
+      </ReloadBoundary>
 
-      {infoBarNodeId && model && (
+      {infoBarNodeId && model && onCloseInfoBar && (
         <NodeInfoBar
           identifierCaseSensitive={model?.identifierCaseSensitive}
           nodeId={infoBarNodeId}
@@ -2312,7 +2167,7 @@ export function GraphCanvas({
           neighborIndex={model.neighborIndex}
           visibleNodeIds={visibleNodeIds}
           parseStats={model.parseStats}
-          onClose={onCloseInfoBar || (() => {})}
+          onClose={onCloseInfoBar}
         />
       )}
     </div>

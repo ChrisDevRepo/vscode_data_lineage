@@ -1,35 +1,63 @@
 # Repository Guide
 
-Instructions for a coding agent working in a clone of Data Lineage Viz. Stack, versions and scripts are in `package.json`.
+Instructions for a coding agent working in a clone of Data Lineage Viz. Stack, versions and scripts are in `package.json`; human setup is in [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md).
 
 ## What this is
 
 A VS Code extension that draws SQL lineage for SQL Server, Azure SQL, Fabric Data Warehouse and Synapse Dedicated SQL Pool. Single package, TypeScript, esbuild extension host, Vite and React webview. It owns no database schema and has no migration command.
 
+Data flow: a `.dacpac` file or a live database catalog → regex SQL parser (rules in `assets/defaultParseRules.yaml`, queries in `assets/dmvQueries.yaml`) → one database model → directed graph → React webview. The AI tools (`lineage_*`) answer from that loaded model only. The product needs no database, model provider or credentials to build, run or test; the demo is `assets/demo.dacpac`.
+
+## Setup
+
+Node `^22.22.2 || ^24.15.0 || >=26.0.0` and npm 10 or newer (`engines` in `package.json`; CI uses Node 22). Install with `npm ci` (it follows `package-lock.json`).
+
 ## Commands
 
 ```sh
 npm ci
-npm run build        # extension and webview
+npm run build              # extension (out/) and webview (dist/)
 npm run typecheck
-npm test             # deterministic unit tests
-npm run gate         # every deterministic check; run before reporting a change done
-npm run package      # create the VSIX
+npm run lint
+npm test                   # all deterministic unit tests (tests/unit/)
+npm test -- tests/unit/parser/<file>.test.ts   # one file; arguments go to Vitest
+npm run test:parser        # parser, DACPAC and DMV extraction; run after any parse-rule change
+npm run test:bfs           # graph engine
+npm run test:runtime       # AI runtime, tools and security
+npm run gate               # every deterministic check
+npm run package            # build and write the VSIX
 ```
 
-The gate includes `npm run lint` (errors only).
+The gate runs typecheck (product, unit tests, harness), `npm run lint`, knip, repository checks, core coverage floors, runtime tests, the build, and the package-content, LangSmith-absence and third-party-notice checks. CI runs the same `npm run gate` on pull requests and `testing*` branches.
+
+Optional tiers need a display or a `.env` (copy `.env.example`; git ignores `.env`): `npm run test:edh` (VS Code host), `test:ai:headless` (model provider), `test:db:smoke` (disposable database), `test:gui:host` with `test:gui:smoke` (Playwright).
 
 ## Map
 
-Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Build: [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md). Prompts and templates: [`docs/AI_PROMPTS.md`](docs/AI_PROMPTS.md).
+| Path | Holds |
+|---|---|
+| `src/engine/` | Parser, DACPAC and DMV extraction, model and graph builders; no VS Code, no React |
+| `src/ai/` | Agent runtime, `lineage_*` tools, providers, prompting |
+| `src/host-vscode/` | The only place that imports the VS Code API (adapter) |
+| `src/components/`, `src/hooks/`, `src/webview/` | React webview |
+| `src/engine/shared/bridgeContract.ts` | Zod-validated host and webview message contract |
+| `assets/` | Tunable YAML (parse rules, DMV queries, AI output templates), demo DACPAC |
+| `tests/unit/` | Vitest (`parser`, `engine`, `webview`, `ai-core`); `tests/integration/` runs in a VS Code host; `tests/tools/` holds gate and runners |
 
-## Rules
+Deeper docs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md), prompts and templates [`docs/AI_PROMPTS.md`](docs/AI_PROMPTS.md), parse rules [`docs/PARSE_RULES.md`](docs/PARSE_RULES.md).
 
-- Change behavior in the layer that owns the contract. `src/engine/` never imports `src/components/` or `src/hooks/`; `src/engine/shared/bridgeContract.ts` is the Zod-validated webview message contract, so update it and both ends together.
-- Validate untrusted input (workspace files, database metadata, model output, tool arguments, webview messages) at the receiving boundary with the existing schema. A boundary check accepts or rejects; it never repairs a model-supplied value.
-- Keep credentials in VS Code SecretStorage. Log through `src/utils/log.ts`, single-line, with no database identifiers or SQL at info level and above. Add no telemetry SDK, and keep external tracing off. Keep the LangSmith stub (`stubs/langsmith`, the `overrides` entry and the `assert-no-langsmith` gate step).
-- `@lineage` tools read the loaded model only; they cannot connect to a database, run SQL, import or profile.
-- Add a focused test for changed behavior, including failure and malformed input, in `*.test.ts` or `*.test.tsx`. Use the demo DACPAC or synthetic SQL. A fixed-response model fixture proves API wiring, not answer quality.
-- Never put credentials, customer data, raw conversations, traces or generated test output in tracked files. Optional test settings live in `.env` (git-ignored; tracked template `.env.example`); report a tier whose prerequisites are missing as not runnable.
-- Do not change `package.json` or lockfile versions unless asked. After changing a tool description or schema, run `npm run generate:tool-manifest`.
-- Bug reports and forking: [`CONTRIBUTING.md`](CONTRIBUTING.md).
+## Build and package
+
+- `npm run package` runs `vsce package --no-dependencies` (production dependencies are bundled first). The VSIX holds only the `files` allowlist in `package.json`.
+- Install the result with **Extensions: Install from VSIX...**; run from source with `F5` (**Run Extension**) in VS Code.
+- Bug reports are welcome; the project does not take pull requests ([`CONTRIBUTING.md`](CONTRIBUTING.md)).
+
+## Design notes
+
+- The lineage core is independent of VS Code. VS Code APIs live in `src/host-vscode/`; shared capabilities go through typed interfaces, and other applications can supply their own GUI, adapter and services.
+- Layers: `src/engine/` never imports `src/components/` or `src/hooks/`. `bridgeContract.ts` is the Zod-validated host and webview message contract.
+- Every tool and output contract is defined in Zod; the served JSON Schema is generated by `z.toJSONSchema`. User-tunable instruction and formatting text lives in `assets/aiOutputTemplates.yaml`; TypeScript keeps schemas, tool descriptions, rejection texts and routing.
+- Untrusted input (workspace files, database metadata, model output, tool arguments, webview messages) is validated at the receiving boundary. A check accepts or rejects; it never repairs a model-supplied value.
+- Credentials live in VS Code SecretStorage. Logging goes through `src/utils/log.ts`, single-line, with no database identifiers or SQL at info level and above. There is no telemetry SDK, and LangSmith is replaced by an inert stub (`stubs/langsmith`).
+- The `lineage_*` AI tools read the loaded model only; they cannot connect to a database, run SQL, import or profile.
+- Tests are `*.test.ts` and `*.test.tsx` and use the demo DACPAC or synthetic SQL. Optional settings live in `.env`.

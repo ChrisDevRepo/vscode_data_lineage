@@ -1,0 +1,147 @@
+/**
+ * Creates the port for a configured model or a live model. For a locally keyed entry, it reads
+ * the key from the host's secret store. Port errors identify the entry by id.
+ */
+import { z } from 'zod';
+import { ModelPortError } from '../model/modelPort';
+import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
+import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type ModelEntry, type NamedModelEntry } from './modelEntries';
+import { liveLaneOf, type ModelLane } from './modelLanes';
+import { NAMED_PROVIDERS, createNamedModelPort, type HostFetch, type Credential } from './namedProviders';
+import type { BackgroundAccess } from './backgroundSynthesis';
+import { createProviderModelPort } from './openAiTransport';
+import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
+import type { HostEnvironment, SecretStore } from '../../ports';
+
+/** @public Hosts can reject a transport request with a viewer-safe reason. */
+export { ModelPortError };
+
+const retryCount = z.int().nonnegative().optional();
+const retryPolicy = z.strictObject({
+  submissionRetries: retryCount,
+  statusReadRetries: retryCount,
+}).optional();
+
+/** What the host supplies to resolve a model selection and its transport. */
+export interface ModelPortSources {
+  /** Retry limits after the initial attempt. Omit a limit to keep its transport default. */
+  readonly retryPolicy?: Readonly<z.infer<typeof retryPolicy>>;
+  /** Opt in to background synthesis for verified, storage-authorized deployments. */
+  readonly asyncSynthesis?: boolean;
+  /**
+   * Recheck viewer, deployment, turn and storage permissions without prompting.
+   * Keep this function stable for the live grant. Replace it on revocation and refresh the chat.
+   */
+  readonly authorizeSynthesis?: (entry: NamedModelEntry) => ReturnType<BackgroundAccess['authorize']>;
+  /**
+   * Active transport mode, read once from the host's settings: `api-key`, or the id of a
+   * registered lane with live models.
+   */
+  readonly provider: string;
+  /** The optional lanes this host registers; none leaves the API-key providers only. */
+  readonly lanes?: readonly ModelLane[];
+  /** Where the host runs. Only `node` reads a stored key. */
+  readonly environment: HostEnvironment;
+  /** Set to false when the viewer can add and manage models in chat. */
+  readonly readOnlyCatalog?: boolean;
+  /**
+   * The thinking level of a named entry that sets no `effort`, read from the host's
+   * `ai.reasoningEffort`; absent: `medium`. Use `default` to leave the level to the provider.
+   * Live-model lanes and generic entries never get this option.
+   */
+  readonly reasoningEffort?: string;
+  /** The raw configured model list, omitted when the host only lists live models. */
+  readonly models?: unknown;
+  /**
+   * Routes every request of a named entry through the host, which holds the provider key and
+   * endpoint. Capabilities are scoped to this function and entry within the chat session. Without
+   * it the core uses the entry's stored key. Errors follow the {@link HostFetch} contract.
+   */
+  readonly hostFetch?: HostFetch;
+  readonly secrets?: Pick<SecretStore, 'get'>;
+}
+
+/** Whether a configured entry has a supported transport on this host. */
+export function canUseModelEntry(entry: ModelEntry, sources: ModelPortSources): boolean {
+  return sources.environment === 'node' || (isNamedEntry(entry) && !!sources.hostFetch);
+}
+
+/**
+ * What {@link createConfiguredModelPort} takes: the port's options, the selected entry and the
+ * pause hook.
+ */
+export type ConfiguredModelPortOptions = ProviderModelPortOptions & {
+  readonly entryId: string;
+  /** Stable identity of the authorized session. Omit for a standalone model port. */
+  readonly providerSession?: object;
+  /** Wait for a user action on the same live turn after a status read fails repeatedly. */
+  readonly pauseSynthesis?: (signal?: AbortSignal) => Promise<void>;
+};
+
+/**
+ * Builds the port for `entryId`, the model the chat picker selected.
+ *
+ * An `entryId` with the live-model prefix names a model the active live lane lists, which needs no
+ * entry and sends no `modelOptions`.
+ *
+ * @throws `ModelPortError` `invalid_request` when no valid entry is selected, `no_permission` when
+ * the entry has no stored key or browser transport, `model_not_found` when no live model matches
+ * a live selection.
+ */
+export async function createConfiguredModelPort(
+  sources: ModelPortSources,
+  options: ConfiguredModelPortOptions,
+): Promise<ProviderModelPort> {
+  const { asyncSynthesis, authorizeSynthesis } = sources;
+  const lanes = sources.lanes ?? [];
+  const live = liveLaneOf(lanes, sources.provider);
+  const policy = retryPolicy.safeParse(sources.retryPolicy);
+  if (!policy.success) throw new ModelPortError('invalid_request', 'Invalid host retry policy.');
+  const submissionRetries = policy.data?.submissionRetries;
+  const canEditCatalog = sources.readOnlyCatalog === false;
+  const missingModel = canEditCatalog ? live?.emptyNotice ?? NO_MODEL_MESSAGE : NO_AVAILABLE_MODELS;
+  const { entryId, providerSession = {}, pauseSynthesis, ...portOptions } = options;
+  if (entryId.startsWith(LIVE_MODEL_ID_PREFIX)) {
+    if (!live) throw new ModelPortError('invalid_request', missingModel);
+    const chat = live.chat(entryId);
+    if (!chat) throw new ModelPortError('model_not_found', `No live language model matches model entry "${entryId}".`);
+    return new ProviderModelPort(chat, portOptions);
+  }
+  const { entries, invalid } = parseModelEntries(sources.models, !!sources.hostFetch);
+  const entry = live ? undefined : entries.find((candidate) => candidate.id === entryId);
+  if (!entry) {
+    const named = invalid.find((candidate) => candidate.name === entryId);
+    throw new ModelPortError('invalid_request', named
+      ? `Model entry "${named.name}" is invalid in ai.models.`
+      : missingModel);
+  }
+  // Browser pages and workers must never request stored API keys.
+  if (!canUseModelEntry(entry, sources)) {
+    throw new ModelPortError('no_permission', 'Browser inference requires a host-authorized transport.');
+  }
+  const named = async (model: NamedModelEntry, credential: Credential) => {
+    const capabilities = await NAMED_PROVIDERS[model.provider].capabilities?.(
+      model, credential, providerSession, options.logger, sources.environment,
+    );
+    const background = asyncSynthesis === true && authorizeSynthesis && pauseSynthesis
+      ? { authorize: () => authorizeSynthesis(model), pause: pauseSynthesis, statusReadRetries: policy.data?.statusReadRetries ?? 0 }
+      : undefined;
+    return createNamedModelPort(model, credential, portOptions, {
+      submissionRetries, background, environment: sources.environment, defaultEffort: sources.reasoningEffort, capabilities,
+    });
+  };
+  if (isNamedEntry(entry) && sources.hostFetch) {
+    return named(entry, { kind: 'host', send: sources.hostFetch });
+  }
+  const apiKey = (await sources.secrets?.get(apiKeySecretName(entry)))?.trim();
+  if (!apiKey) {
+    throw new ModelPortError(
+      'no_permission',
+      `No API key is stored for model entry "${entry.id}".`
+        + (canEditCatalog ? ' Use Manage models in the chat model picker to update the key.' : ''),
+    );
+  }
+  return isNamedEntry(entry)
+    ? named(entry, { kind: 'api-key', apiKey })
+    : createProviderModelPort(entry, apiKey, portOptions, submissionRetries);
+}

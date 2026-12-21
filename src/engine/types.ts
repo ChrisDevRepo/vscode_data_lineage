@@ -2,30 +2,27 @@
 import type { ColumnLineState, ColumnTraceViewNode } from './columnTraceView';
 import { schemaKey } from '../utils/sql';
 
-/**
- * Canonical list of supported lineage object kinds. Single source of truth: {@link ObjectType} is
- * derived from it and the bridge contract's `ObjectTypeSchema` reuses it, so the runtime schema
- * cannot drift from the type.
- */
+/** Supported lineage object kinds. The bridge contract's `ObjectTypeSchema` reuses this list. */
 export const OBJECT_TYPES = ['table', 'view', 'procedure', 'function', 'external'] as const;
 
 export type ObjectType = typeof OBJECT_TYPES[number];
 
 /**
- * A single node in the lineage graph: a physical table, view, procedure, or a virtual object such
- * as a cross-database reference or an external file.
+ * Object types whose body carries lineage. Tables and externals expose columns and foreign keys,
+ * not bodies, so they are excluded.
  */
+export const SCRIPT_TYPES: ReadonlySet<ObjectType> = new Set<ObjectType>(['view', 'procedure', 'function']);
+
+/** A node in the lineage graph: a physical object or a virtual cross-database or file reference. */
 export interface LineageNode {
   /**
    * Unique identifier: `[schema].[name]` (local), `[db].[schema].[name]` (cross-DB), or
-   * `[__ext__].[hash]` (file; the hash is the SHA-256 hex of the URL).
+   * `[__ext__].[hash]` (file; the hash is the SHA-256 hex of the sanitized URL).
    */
   id: string;
-  /** SQL schema name (e.g., "dbo", "SalesLT"). Empty for virtual nodes. */
+  /** SQL schema name (e.g., "dbo", "SalesLT"). Empty for virtual file nodes. */
   schema: string;
-  /** Short object name without delimiters or schema. */
   name: string;
-  /** Full schema-qualified name as found in the source (e.g., `[dbo].[Table]`). */
   fullName: string;
   type: ObjectType;
   /** True if the ColumnStore contains DDL source for this node. */
@@ -40,8 +37,10 @@ export interface LineageNode {
   fks?: ForeignKeyInfo[];
   /** Sub-classification for external objects. */
   externalType?: 'et' | 'file' | 'db';
-  /** Full URL for file-based virtual nodes, shown in UI tooltips. */
+  /** Sanitized URL for file-based virtual nodes, shown in UI tooltips. */
   externalUrl?: string;
+  /** Older IDs of the file's original URL spellings, for saved views. */
+  externalFileIdAliases?: string[];
   /** Database name for cross-database virtual nodes, shown in UI tooltips. */
   externalDatabase?: string;
   /**
@@ -81,7 +80,7 @@ export interface SchemaInfo {
 }
 
 /** Detailed parsing metrics for a single scripted object (procedure, view, function). */
-interface SpParseDetail {
+export interface SpParseDetail {
   /** Full schema-qualified name of the object. */
   name: string;
   /** Count of successfully resolved source (read) references. */
@@ -100,16 +99,15 @@ interface SpParseDetail {
 
 /** Aggregated statistics for the model construction and parsing phase. */
 export interface ParseStats {
-  /** Total number of potential object references discovered by regex. */
   parsedRefs: number;
-  /** Number of references successfully matched against the source catalog. */
   resolvedEdges: number;
-  /** References discovered but dropped (e.g., CTEs, internal aliases). */
+  /** Dropped as non-objects, e.g. CTEs or internal aliases. */
   droppedRefs: string[];
-  /** Detailed breakdown for each analyzed script. */
   spDetails: SpParseDetail[];
   /** Full names of modules loaded without edges because their definition is not readable. */
   unreadableDefinitions?: string[];
+  /** Full names of modules per construct that is not fully supported, such as a cursor. */
+  unsupported?: Record<string, string[]>;
 }
 
 /** Lightweight entry for the global object catalog. */
@@ -149,6 +147,8 @@ export interface DatabaseModel {
    * DSP. Optional so `buildModel` stays lane-agnostic; both production extractors always set it.
    */
   source?: ModelSource;
+  /** Live connection the model came from; absent for a DACPAC. Not in the webview schema. */
+  sourceIdentity?: { server: string; database: string };
 }
 
 /** Ingestion lane that produced a {@link DatabaseModel}. */
@@ -256,10 +256,12 @@ export interface ColumnDef {
   name: string;
   /** The formatted SQL data type (e.g., 'nvarchar(50)'). */
   type: string;
-  /** Whether the column allows nulls ('NULL' or 'NOT NULL'). */
+  /** 'NULL' or 'NOT NULL'; '' when the source declares none (computed and view columns). */
   nullable: string;
   /** Additional flags like 'IDENTITY' or 'COMPUTED'. */
   extra: string;
+  /** SQL expression declared by the column DEFAULT constraint. */
+  defaultExpression?: string;
   /** Compiler-declared expression references; their presence does not establish contribution. */
   expressionDependencies?: ColumnExpressionDependency[];
   /** Name of the unique constraint if the column participates in one. */
@@ -295,37 +297,41 @@ export interface ForeignKeyInfo {
 }
 
 
+const BARE_SQL_TYPES = new Set([
+  'int', 'bigint', 'smallint', 'tinyint', 'bit', 'float', 'real',
+  'money', 'smallmoney', 'date', 'datetime', 'datetime2', 'smalldatetime',
+  'datetimeoffset', 'time', 'timestamp', 'uniqueidentifier', 'xml',
+  'text', 'ntext', 'image', 'sql_variant', 'geography', 'geometry',
+  'hierarchyid', 'sysname',
+]);
+const SIZED_SQL_TYPES = new Set(['varchar', 'nvarchar', 'char', 'nchar', 'varbinary', 'binary']);
+const DECIMAL_SQL_TYPES = new Set(['decimal', 'numeric']);
+
 /**
- * Formats a SQL type name with length/precision/scale modifiers, handling nvarchar/nchar byte→char
- * conversion and fixed-type detection.
+ * Formats a SQL type with length/precision/scale modifiers.
  *
- * @param maxLength - Declared max length; unit depends on `lengthInChars`.
- * @param lengthInChars - True when `maxLength` is already a character count (dacpac
- *   `TypeSpecifier.Length`). False (default) when it is a byte count (DMV `max_length`), which
- *   nvarchar/nchar must still halve.
+ * @param lengthInChars - True when `maxLength` is a character count (dacpac
+ * `TypeSpecifier.Length`).
+ *   False (default) for a byte count (DMV `max_length`), which nvarchar/nchar must halve.
  */
 export function formatColumnType(
   typeName: string, maxLength: string, precision: string, scale: string, lengthInChars = false
 ): string {
   const t = typeName.toLowerCase();
 
-  if (['int', 'bigint', 'smallint', 'tinyint', 'bit', 'float', 'real',
-    'money', 'smallmoney', 'date', 'datetime', 'datetime2', 'smalldatetime',
-    'datetimeoffset', 'time', 'timestamp', 'uniqueidentifier', 'xml',
-    'text', 'ntext', 'image', 'sql_variant', 'geography', 'geometry',
-    'hierarchyid', 'sysname'].includes(t)) {
-    return typeName;
-  }
+  if (BARE_SQL_TYPES.has(t)) return typeName;
 
-  if (['varchar', 'nvarchar', 'char', 'nchar', 'varbinary', 'binary'].includes(t)) {
+  if (SIZED_SQL_TYPES.has(t)) {
     if (maxLength === '-1') return `${typeName}(max)`;
-    const len = (t.startsWith('n') && maxLength && !lengthInChars)
-      ? String(Math.floor(parseInt(maxLength, 10) / 2))
-      : maxLength;
+    let len = maxLength;
+    if (t.startsWith('n') && maxLength && !lengthInChars) {
+      const parsed = parseInt(maxLength, 10);
+      len = Number.isFinite(parsed) ? String(Math.floor(parsed / 2)) : '';
+    }
     return len ? `${typeName}(${len})` : typeName;
   }
 
-  if (['decimal', 'numeric'].includes(t)) {
+  if (DECIMAL_SQL_TYPES.has(t)) {
     if (precision && scale) return `${typeName}(${precision},${scale})`;
     if (precision) return `${typeName}(${precision})`;
     return typeName;
@@ -335,22 +341,16 @@ export function formatColumnType(
 }
 
 /**
- * The type a column shows when the source model declares none (a computed column whose expression
- * the model did not resolve). One home for the placeholder, so a later pass recognises its own
- * unresolved rows instead of string-matching a dash.
+ * Type shown for a computed column whose expression was not resolved. One constant so later passes
+ * do not string-match a dash.
  */
 export const UNRESOLVED_COLUMN_TYPE = '—';
 
-/**
- * Builds a ColumnDef from raw metadata; the single code path for dacpac and DMV.
- *
- * @param lengthInChars - True when `maxLength` is a character count (dacpac); false (default) for a
- *   byte count (DMV), see `formatColumnType`.
- */
+/** Builds a ColumnDef from raw metadata; the single code path for dacpac and DMV. */
 export function buildColumnDef(
   name: string,
   typeName: string,
-  nullable: boolean,
+  nullable: boolean | undefined,
   isIdentity: boolean,
   isComputed: boolean,
   maxLength?: string,
@@ -363,7 +363,7 @@ export function buildColumnDef(
     type: isComputed
       ? (typeName !== '?' ? formatColumnType(typeName, maxLength ?? '', precision ?? '', scale ?? '', lengthInChars) : UNRESOLVED_COLUMN_TYPE)
       : formatColumnType(typeName, maxLength ?? '', precision ?? '', scale ?? '', lengthInChars),
-    nullable: nullable ? 'NULL' : 'NOT NULL',
+    nullable: nullable === undefined ? '' : nullable ? 'NULL' : 'NOT NULL',
     extra: isIdentity ? 'IDENTITY' : isComputed ? 'COMPUTED' : '',
   };
 }
@@ -479,7 +479,7 @@ export interface AnalysisConfig {
 }
 
 /** Configuration for the table profiling/statistics engine. */
-interface TableStatsConfig {
+export interface TableStatsConfig {
   enabled: boolean;
   /** Whether standard profiling (MIN/MAX, string length range, AVG, STDEV, empty counts) is on. */
   standardModeEnabled: boolean;
@@ -535,6 +535,9 @@ export interface ExtensionConfig {
 /** Fabric Data Warehouse engineEditionId — used for platform-specific query branching. */
 export const ENGINE_EDITION_FABRIC = 11;
 
+/** Azure Synapse dedicated SQL pool engineEditionId; like Fabric it has no `TABLESAMPLE`. */
+export const ENGINE_EDITION_SYNAPSE_DEDICATED = 6;
+
 export const DEFAULT_CONFIG = {
   excludePatterns: [],
   maxNodes: 2000,
@@ -547,6 +550,23 @@ export const DEFAULT_CONFIG = {
   overview: { enabled: true, threshold: 150, schemaDoubleClickBehavior: 'expandOnly' },
   renderLimit: 750,
 } satisfies ExtensionConfig;
+
+/** Fills a partial host config with `DEFAULT_CONFIG`, including its nested sections. */
+export function mergeConfig(raw: Partial<ExtensionConfig>): ExtensionConfig {
+  const defined = Object.fromEntries(
+    Object.entries(raw).filter(([, value]) => value !== undefined),
+  ) as Partial<ExtensionConfig>;
+  return {
+    ...DEFAULT_CONFIG,
+    ...defined,
+    layout: { ...DEFAULT_CONFIG.layout, ...raw.layout },
+    overview: { ...DEFAULT_CONFIG.overview, ...raw.overview },
+    trace: { ...DEFAULT_CONFIG.trace, ...raw.trace },
+    analysis: { ...DEFAULT_CONFIG.analysis, ...raw.analysis },
+    tableStatistics: { ...DEFAULT_CONFIG.tableStatistics, ...raw.tableStatistics },
+    externalRefs: { ...DEFAULT_CONFIG.externalRefs, ...raw.externalRefs },
+  };
+}
 
 
 /** Supported top-level graph display modes for Object View and Schema View. */
@@ -567,7 +587,7 @@ export interface SchemaNodeData extends Record<string, unknown> {
   toolbarActive?: boolean;
 }
 
-/** One selectable direct neighbor for interactive trace add/prune controls. */
+/** One selectable node for interactive trace add/prune controls. */
 export type TraceNeighborOption = {
   /** Stable node ID passed back to trace edit handlers. */
   id: string;
@@ -575,13 +595,17 @@ export type TraceNeighborOption = {
   schema: string;
   /** Object kind used for compact type badges in the picker. */
   objectType: ObjectType;
-  /** For a prune candidate, the number of other visible trace nodes reachable only through it. */
+  /** For a prune candidate, the number of other visible trace nodes removed along with it. */
   cutCount?: number;
+  /** Whether the candidate is the selected node itself. */
+  selfPrune?: boolean;
+  /** Reason an add candidate is unavailable under the active filters. */
+  disabledReason?: string;
 };
 
 /** Add/prune candidates and disabled-copy for one lineage side of a node. */
 export type TraceSideControls = {
-  /** Direct neighbors that can be added on this side. */
+  /** Out-of-scope direct neighbors, with filtered neighbors disabled. */
   add: TraceNeighborOption[];
   /** Visible trace nodes that can be pruned on this side. */
   prune: TraceNeighborOption[];
@@ -632,20 +656,28 @@ export type CustomNodeData = {
   aiBadge?: AiBadge;
   /** AI-authored note rendered below the node. */
   aiNote?: { text: string };
-  /** AI-authored highlight styling applied to the node border and glow. */
-  aiHighlight?: { color: string; glow: string; shadow: string };
-  /** Whether the scoped-view remove control is shown. */
-  showRemoveButton?: boolean;
-  /** Removes the node from the active allowlist-backed view. */
-  onRemoveFromView?: (nodeId: string) => void;
+  /**
+   * AI highlight group: colour for the node border and glow, label for the title hover text and
+   * accessible name.
+   */
+  aiHighlight?: AiHighlight;
   traceControls?: TraceNodeControls;
 };
 
 /**
- * An AI-authored section label rendered above a node. `emphasis` is the report's section focus, not
- * a node state: node bodies keep what the selection and column thread already say. The channels
- * stay separate because a section focus that dimmed nodes would overwrite the answer the user is
- * looking at.
+ * A node's AI highlight: its group's label, with the theme colour, glow and shadow of the group's
+ * role.
+ */
+export type AiHighlight = {
+  label: string;
+  color: string;
+  glow: string;
+  shadow: string;
+};
+
+/**
+ * AI section label above a node. `emphasis` is the report's section focus, deliberately separate
+ * from node dimming so a section focus does not overwrite the selection the user is looking at.
  */
 export type AiBadge = {
   text: string;
@@ -659,10 +691,6 @@ export type ColumnTraceNodeData = {
   identifierCaseSensitive?: boolean;
   /** Positioned view node computed by `buildColumnTraceView` (`src/engine/columnTraceView.ts`). */
   view: ColumnTraceViewNode;
-  /** Whether the scoped-view remove control is shown — same chrome as {@link CustomNodeData}. */
-  showRemoveButton?: boolean;
-  /** Removes the node from the active allowlist-backed view. */
-  onRemoveFromView?: (nodeId: string) => void;
   traceControls?: TraceNodeControls;
   /**
    * Per-row line state for the state dot, keyed by row name; populated by the caller from edges
@@ -673,8 +701,11 @@ export type ColumnTraceNodeData = {
   highlighted?: boolean | 'yellow';
   /** Whether the node is de-emphasized because a different node is selected. */
   dimmed?: boolean;
-  /** AI-authored highlight styling applied to the node border and glow. */
-  aiHighlight?: { color: string; glow: string; shadow: string };
+  /**
+   * AI highlight group: colour for the node border and glow, label for the title hover text and
+   * accessible name.
+   */
+  aiHighlight?: AiHighlight;
   /** AI-authored badge rendered above the node. */
   aiBadge?: AiBadge;
   /** AI-authored note rendered below the node. */
@@ -697,8 +728,9 @@ export interface FilterState {
   externalRefTypes: Set<'file' | 'db'>;
   exclusionPatterns: string[];
   /**
-   * When non-empty, only these node IDs are shown (applied after all other filters); empty or
-   * absent means no restriction. Set by advanced bookmarks (trace-save, analysis-save, AI view).
+   * When defined, only these node IDs are shown (applied after all other filters); an empty set
+   * keeps no node, and `undefined` means no restriction. Set by advanced bookmarks (trace-save,
+   * analysis-save, AI view).
    */
   allowlistNodeIds?: Set<string>;
 }
@@ -728,9 +760,8 @@ export interface TraceState {
 }
 
 /**
- * One side (in/out) of the highlighted node's serialized add/prune trace affordances. Function-free
- * so it survives postMessage; shared by the webview serializer and the host-side debug dump so the
- * two cannot drift.
+ * One side of the highlighted node's add/prune affordances. Function-free so it survives
+ * postMessage.
  */
 export interface TraceAffordanceSideSnapshot {
   /** Direct-neighbor node IDs that can be added on this lineage side. */
@@ -748,7 +779,7 @@ export interface TraceAffordanceSideSnapshot {
 }
 
 /**
- * Serializable snapshot of the highlighted node's add/prune affordances, mirrored host-side via
+ * Serializable add/prune affordances of the highlighted node, mirrored host-side via
  * `render-state`.
  */
 export interface TraceAffordanceSnapshot {

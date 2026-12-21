@@ -7,54 +7,54 @@ import {
   isManualTraceScopeEdit,
   unionConnectingPaths,
 } from '../../../src/engine/traceScope';
-import {
-  bfsReachable,
-  findShortestPathOrdered,
-  analyzeRemoval,
-} from '../../../src/engine/graphGuards';
-import type { TraceState } from '../../../src/engine/types';
-import type { DatabaseModel, LineageEdge, LineageNode } from '../../../src/engine/types';
+import { analyzeRemoval, bfsReachable } from '../../../src/engine/graphGuards';
+import { findShortestPathOrdered } from '../../../src/engine/shared/lineageTrace';
+import type { DatabaseModel, LineageEdge, LineageNode, TraceState } from '../../../src/engine/types';
 import { describe, expect, it } from 'vitest';
 
 describe("Trace Scope Safety Tests", () => {
+  const chain = () => makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
+  const diamond = () => makeGraph(
+    [{ id: 'A' }, { id: 'B' }, { id: 'C' }, { id: 'D' }],
+    [['A', 'B'], ['A', 'D'], ['B', 'C'], ['D', 'C']],
+  );
+
   function edges(...pairs: Array<[string, string]>): LineageEdge[] {
     return pairs.map(([source, target]) => ({ source, target, type: 'body' as const }));
   }
-  it("buildVisibleTraceScope", () => {
-  const base = new Set(['A', 'B', 'C']);
-  const { nodeIds } = buildVisibleTraceScope(base, new Set(), new Set(), []);
-  expect(nodeIds.has('A') && nodeIds.has('B') && nodeIds.has('C'), 'base only: all base nodes present').toBe(true);
-  expect(nodeIds.size, 'base only: exact count 3').toBe(3);
-});
-
-  it("add: A B C all present", () => {
-  const base = new Set(['A', 'B']);
-  const added = new Set(['C']);
-  const { nodeIds } = buildVisibleTraceScope(base, added, new Set(), []);
-  expect(nodeIds.has('A') && nodeIds.has('B') && nodeIds.has('C'), 'add: A B C all present').toBe(true);
-  expect(nodeIds.size, 'add: exact count 3').toBe(3);
-});
-
-  it("prune: A and C remain", () => {
-  const base = new Set(['A', 'B', 'C']);
-  const pruned = new Set(['B']);
-  const { nodeIds } = buildVisibleTraceScope(base, new Set(), pruned, []);
-  expect(nodeIds.has('A') && nodeIds.has('C'), 'prune: A and C remain').toBe(true);
-  expect(!nodeIds.has('B'), 'prune: B is gone').toBe(true);
-  expect(nodeIds.size, 'prune: exact count 2').toBe(2);
-});
-
-  it("add+prune: A present", () => {
-  const base = new Set(['A', 'B']);
-  const added = new Set(['C', 'D']);
-  const pruned = new Set(['B', 'C']); // C added then pruned → absent
-  const { nodeIds } = buildVisibleTraceScope(base, added, pruned, []);
-  expect(nodeIds.has('A'), 'add+prune: A present').toBe(true);
-  expect(nodeIds.has('D'), 'add+prune: D present (added, not pruned)').toBe(true);
-  expect(!nodeIds.has('B'), 'add+prune: B absent (base then pruned)').toBe(true);
-  expect(!nodeIds.has('C'), 'add+prune: C absent (added then pruned)').toBe(true);
-  expect(nodeIds.size, 'add+prune: exact count 2').toBe(2);
-});
+  it.each([
+    {
+      name: 'buildVisibleTraceScope',
+      base: ['A', 'B', 'C'],
+      added: [],
+      pruned: [],
+      expected: ['A', 'B', 'C'],
+    },
+    {
+      name: 'add: A B C all present',
+      base: ['A', 'B'],
+      added: ['C'],
+      pruned: [],
+      expected: ['A', 'B', 'C'],
+    },
+    {
+      name: 'prune: A and C remain',
+      base: ['A', 'B', 'C'],
+      added: [],
+      pruned: ['B'],
+      expected: ['A', 'C'],
+    },
+    {
+      name: 'add+prune: A present',
+      base: ['A', 'B'],
+      added: ['C', 'D'],
+      pruned: ['B', 'C'],
+      expected: ['A', 'D'],
+    },
+  ])('$name', ({ base, added, pruned, expected }) => {
+    const { nodeIds } = buildVisibleTraceScope(new Set(base), new Set(added), new Set(pruned), []);
+    expect(nodeIds).toEqual(new Set(expected));
+  });
 
   it("edge collection: 3 nodes", () => {
   const base = new Set(['A', 'B', 'C']);
@@ -79,33 +79,25 @@ describe("Trace Scope Safety Tests", () => {
 });
 
   it("bfsReachable", () => {
-  const g = makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
-  const reach = bfsReachable(g, 'A', new Set());
-  expect(reach.has('A') && reach.has('B') && reach.has('C'), 'chain: A B C reachable from A').toBe(true);
-  expect(reach.size, 'chain: exact count 3').toBe(3);
-});
+    const reach = bfsReachable(chain(), 'A', new Set());
+    expect(reach).toEqual(new Set(['A', 'B', 'C']));
+  });
 
   it("removed B: A still reachable from A (start)", () => {
-  const g = makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
-  const reach = bfsReachable(g, 'A', new Set(['B']));
-  expect(reach.has('A'), 'removed B: A still reachable from A (start)').toBe(true);
-  expect(!reach.has('B'), 'removed B: B not in result').toBe(true);
-  expect(!reach.has('C'), 'removed B: C cut off').toBe(true);
-});
+    const reach = bfsReachable(chain(), 'A', new Set(['B']));
+    expect(reach).toEqual(new Set(['A']));
+  });
 
   it("candidateId B excluded", () => {
-  const g = makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
-  const reach = bfsReachable(g, 'A', new Set(), 'B');
-  expect(!reach.has('B'), 'candidateId B excluded').toBe(true);
-  expect(!reach.has('C'), 'C cut off by candidateId exclusion').toBe(true);
-});
+    const reach = bfsReachable(chain(), 'A', new Set(), 'B');
+    expect(!reach.has('B'), 'candidateId B excluded').toBe(true);
+    expect(!reach.has('C'), 'C cut off by candidateId exclusion').toBe(true);
+  });
 
   it("scope A+B: both reachable", () => {
-  const g = makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
-  const reach = bfsReachable(g, 'A', new Set(), undefined, new Set(['A', 'B']));
-  expect(reach.has('A') && reach.has('B'), 'scope A+B: both reachable').toBe(true);
-  expect(!reach.has('C'), 'scope A+B: C outside scope, not reached').toBe(true);
-});
+    const reach = bfsReachable(chain(), 'A', new Set(), undefined, new Set(['A', 'B']));
+    expect(reach).toEqual(new Set(['A', 'B']));
+  });
 
   it("missing start → empty set", () => {
   const g = makeGraph([{ id: 'A' }], []);
@@ -113,26 +105,22 @@ describe("Trace Scope Safety Tests", () => {
   expect(reach.size, 'missing start → empty set').toBe(0);
 });
 
-  it("analyzeRemoval: bridge removal cuts its subtree", () => {
-  const g = makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
-  const cut = analyzeRemoval(g, {originId:'A',scope:new Set(g.nodes()),removedBefore:new Set(),removedAfter:new Set(['B']),visited:new Set(),sides:['downstream','upstream']}).cutIds;
-  expect(cut, 'analyzeRemoval: C cut, B excluded as removedAfter').toEqual(['C']);
-});
-
-  it("analyzeRemoval: diamond keeps C reachable through the other branch", () => {
-  const g = makeGraph(
-    [{ id: 'A' }, { id: 'B' }, { id: 'C' }, { id: 'D' }],
-    [['A', 'B'], ['A', 'D'], ['B', 'C'], ['D', 'C']]
-  );
-  const cut = analyzeRemoval(g, {originId:'A',scope:new Set(g.nodes()),removedBefore:new Set(),removedAfter:new Set(['B']),visited:new Set(),sides:['downstream','upstream']}).cutIds;
-  expect(cut, 'analyzeRemoval: C survives through D').toEqual([]);
-});
-
-  it("analyzeRemoval: keep set excludes an already-visited node from the cut", () => {
-  const g = makeGraph([{ id: 'A' }, { id: 'B' }, { id: 'C' }], [['A', 'B'], ['B', 'C']]);
-  const cut = analyzeRemoval(g, {originId:'A',scope:new Set(g.nodes()),removedBefore:new Set(),removedAfter:new Set(['B']),visited:new Set(['C']),sides:['downstream','upstream']}).cutIds;
-  expect(cut, 'analyzeRemoval: C kept even though it would otherwise be cut').toEqual([]);
-});
+  it.each([
+    ['analyzeRemoval: bridge removal cuts its subtree', chain, [], ['C']],
+    ['analyzeRemoval: diamond keeps C reachable through the other branch', diamond, [], []],
+    ['analyzeRemoval: keep set excludes an already-visited node from the cut', chain, ['C'], []],
+  ] as const)('%s', (_name, makeFixture, visited, expectedCut) => {
+    const graph = makeFixture();
+    const { cutIds } = analyzeRemoval(graph, {
+      originId: 'A',
+      scope: new Set(graph.nodes()),
+      removedBefore: new Set(),
+      removedAfter: new Set(['B']),
+      visited: new Set(visited),
+      sides: ['downstream', 'upstream'],
+    });
+    expect(cutIds).toEqual(expectedCut);
+  });
 
   it("canPruneTraceNode", () => {
   const g = makeGraph([{ id: 'O' }, { id: 'A' }, { id: 'B' }], [['O', 'A'], ['A', 'B']]);
@@ -322,17 +310,13 @@ describe("Trace Scope Safety Tests", () => {
 });
 
   it("forward path: result not null", () => {
-  const g = makeGraph(
-    [{ id: 'A' }, { id: 'B' }, { id: 'C' }],
-    [['A', 'B'], ['B', 'C']]
-  );
-  const result = findShortestPathOrdered(g, 'A', 'C');
-  expect(result !== null, 'forward path: result not null').toBe(true);
-  expect(result!.direction, "forward path: direction='source_to_target'").toBe('source_to_target');
-  expect(result!.path[0], 'forward path: starts at A').toBe('A');
-  expect(result!.path[result!.path.length - 1], 'forward path: ends at C').toBe('C');
-  expect(result!.path.length, 'forward path: length=3 (A-B-C)').toBe(3);
-});
+    const result = findShortestPathOrdered(chain(), 'A', 'C');
+    expect(result !== null, 'forward path: result not null').toBe(true);
+    expect(result!.direction, "forward path: direction='source_to_target'").toBe('source_to_target');
+    expect(result!.path[0], 'forward path: starts at A').toBe('A');
+    expect(result!.path.at(-1), 'forward path: ends at C').toBe('C');
+    expect(result!.path.length, 'forward path: length=3 (A-B-C)').toBe(3);
+  });
 
   it("reverse path: result not null", () => {
   const g = makeGraph(
@@ -382,46 +366,30 @@ describe("isManualTraceScopeEdit", () => {
 });
 
   it("previous.mode='none': false (non-editable previous mode short-circuits)", () => {
-  const previous = baseState({ mode: 'none' });
-  const next = baseState({ manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "previous.mode='none': false").toBe(false);
-});
+    const previous = baseState({ mode: 'none' });
+    const next = baseState({ manualAddedNodeIds: new Set(['C']) });
+    expect(isManualTraceScopeEdit(previous, next)).toBe(false);
+  });
 
-  it("previous.mode='configuring': false (non-editable previous mode)", () => {
-  const previous = baseState({ mode: 'configuring' });
-  const next = baseState({ manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "previous.mode='configuring': false").toBe(false);
-});
+  it.each([
+    ['configuring', 'applied'],
+    ['pathfinding', 'pathfinding'],
+    ['path-applied', 'path-applied'],
+    ['analysis', 'analysis'],
+  ] as const)("previous.mode='%s': false (non-editable previous mode)", (previousMode, nextMode) => {
+    const previous = baseState({ mode: previousMode });
+    const next = baseState({ mode: nextMode, manualAddedNodeIds: new Set(['C']) });
+    expect(isManualTraceScopeEdit(previous, next)).toBe(false);
+  });
 
-  it("previous.mode='pathfinding': false (non-editable previous mode)", () => {
-  const previous = baseState({ mode: 'pathfinding' });
-  const next = baseState({ mode: 'pathfinding', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "previous.mode='pathfinding': false").toBe(false);
-});
-
-  it("previous.mode='path-applied': false (non-editable previous mode)", () => {
-  const previous = baseState({ mode: 'path-applied' });
-  const next = baseState({ mode: 'path-applied', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "previous.mode='path-applied': false").toBe(false);
-});
-
-  it("previous.mode='analysis': false (non-editable previous mode)", () => {
-  const previous = baseState({ mode: 'analysis' });
-  const next = baseState({ mode: 'analysis', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "previous.mode='analysis': false").toBe(false);
-});
-
-  it("next.mode='none': false (non-editable next mode short-circuits)", () => {
-  const previous = baseState();
-  const next = baseState({ mode: 'none', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "next.mode='none': false").toBe(false);
-});
-
-  it("next.mode='analysis': false (non-editable next mode)", () => {
-  const previous = baseState();
-  const next = baseState({ mode: 'analysis', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "next.mode='analysis': false").toBe(false);
-});
+  it.each([
+    ["next.mode='none': false (non-editable next mode short-circuits)", 'none'],
+    ["next.mode='analysis': false (non-editable next mode)", 'analysis'],
+  ] as const)('%s', (_name, mode) => {
+    const previous = baseState();
+    const next = baseState({ mode, manualAddedNodeIds: new Set(['C']) });
+    expect(isManualTraceScopeEdit(previous, next)).toBe(false);
+  });
 
   it("mode 'applied' -> 'filtered', otherwise identical: false (both editable, no manual delta)", () => {
   const previous = baseState({ mode: 'applied' });
@@ -453,17 +421,14 @@ describe("isManualTraceScopeEdit", () => {
   expect(isManualTraceScopeEdit(previous, next), 'targetNodeId differs: false').toBe(false);
 });
 
-  it("upstreamLevels differs: false (depth change is not a manual scope edit)", () => {
-  const previous = baseState({ upstreamLevels: 2 });
-  const next = baseState({ upstreamLevels: 3, manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'upstreamLevels differs: false').toBe(false);
-});
-
-  it("downstreamLevels differs: false (depth change is not a manual scope edit)", () => {
-  const previous = baseState({ downstreamLevels: 2 });
-  const next = baseState({ downstreamLevels: 3, manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'downstreamLevels differs: false').toBe(false);
-});
+  it.each(['upstreamLevels', 'downstreamLevels'] as const)(
+    '%s differs: false (depth change is not a manual scope edit)',
+    (field) => {
+      const previous = baseState({ [field]: 2 });
+      const next = baseState({ [field]: 3, manualAddedNodeIds: new Set(['C']) });
+      expect(isManualTraceScopeEdit(previous, next)).toBe(false);
+    },
+  );
 
   it("autoPromoted differs (false -> true): false (promotion is a fresh scope, not a manual edit)", () => {
   const previous = baseState({ autoPromoted: false });

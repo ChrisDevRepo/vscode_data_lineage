@@ -1,12 +1,11 @@
 import type { Node as FlowNode } from '@xyflow/react';
 import type { ColumnTraceViewNode } from './columnTraceView';
-import type { AiBadge, ColumnTraceNodeData, CustomNodeData, GraphMode, TraceNodeControls, TraceState } from './types';
+import type { AiBadge, AiHighlight, ColumnTraceNodeData, CustomNodeData, GraphMode, TraceNodeControls, TraceState } from './types';
 
 /**
- * Per-node display state that depends on the current selection, trace and AI overlay, not on where
- * the node sits. Position is deliberately absent: React Flow emits a position change per drag
- * frame, so a position-derived decoration would rebuild every node's `data` each frame and defeat
- * `React.memo` on the node renderers.
+ * Per-node display state from selection, trace and AI overlay. Position is deliberately absent: a
+ * drag emits a position change per frame, which would rebuild every node's `data` and defeat
+ * `React.memo`.
  */
 export interface NodeDecorationInputs {
   /** Whether the canvas renders schema clusters or individual objects. */
@@ -23,18 +22,10 @@ export interface NodeDecorationInputs {
   /** Current trace mode, which decides whether the trace origin keeps its highlight. */
   traceMode: TraceState['mode'];
   traceSelectedNodeId: string | null;
-  /** Whether an allowlist-backed bookmark view is on stage. */
-  isBookmarkMode: boolean;
-  /** Whether the active view permits removing a node from its scope. */
-  canRemoveNodeFromScopedView: boolean;
-  /** Whether the zoom level is close enough to show AI notes. */
-  notesVisible: boolean;
-  /** Removes a node from the active allowlist-backed view. */
-  onRemoveFromView?: (nodeId: string) => void;
   /** Interactive trace controls, populated for the highlighted node only. */
   traceControlsByNode: ReadonlyMap<string, TraceNodeControls>;
   /** AI-authored highlight styling by node id. */
-  aiHighlightMap: ReadonlyMap<string, { color: string; glow: string; shadow: string }>;
+  aiHighlightMap: ReadonlyMap<string, AiHighlight>;
   /** AI-authored badges by node id. */
   aiBadgeMap: ReadonlyMap<string, AiBadge>;
   /** AI-authored notes by node id. */
@@ -55,17 +46,14 @@ interface CacheEntry {
 /** Retains the decorated node produced for each id across renders. */
 type NodeDecorationCache = Map<string, CacheEntry>;
 
-/** Retention map {@link decorateFlowNodes} reuses across renders; the caller owns it. */
+/** Retention map {@link decorateFlowNodes} reuses across renders. */
 export function createNodeDecorationCache(): NodeDecorationCache {
   return new Map();
 }
 
 /**
- * Class marking a node exempt from the active-selection dim: the node itself, a level-1 neighbour,
- * or the trace origin. Paired with the `.ln-has-selection` wrapper class by one rule in
- * `src/index.css` that dims everything outside the lit set, so an ordinary node's `data` never
- * changes because another node was clicked. {@link decorateFlowEdges} applies the same class to an
- * edge's incident set.
+ * Class for nodes exempt from the selection dim. `src/index.css` dims everything outside it, so an
+ * ordinary node's `data` never changes when another node is clicked.
  */
 export const LIT_CLASS_NAME = 'ln-lit';
 
@@ -101,10 +89,8 @@ export function shouldAnimateEdges(renderedEdgeCount: number, configAllowsAnimat
 export const SIMPLE_NODE_ZOOM_THRESHOLD = 0.15;
 
 /**
- * Default for React Flow's `minZoom`; the canvas lowers it when fitting the laid-out graph needs
- * more, so a fit never clamps and leaves nodes outside the pane. Well below
- * {@link SIMPLE_NODE_ZOOM_THRESHOLD}: every node this small is already a plain box, so a small
- * `minZoom` still reads as a legible map.
+ * Default for React Flow's `minZoom`. The canvas lowers it when a fit needs more, so a fit never
+ * clamps and leaves nodes outside the pane.
  */
 export const MIN_CANVAS_ZOOM = 0.02;
 
@@ -140,12 +126,9 @@ export interface NodeDecoration {
    * {@link LIT_CLASS_NAME}) that changes identity only for nodes entering or leaving the lit set.
    */
   lit: boolean;
-  removable: boolean;
-  /** Remove-from-view callback, attached only while the control is shown. */
-  onRemoveFromView: ((nodeId: string) => void) | undefined;
   /** Interactive trace controls, populated for the highlighted node only. */
   traceControls: TraceNodeControls | undefined;
-  aiHighlight: { color: string; glow: string; shadow: string } | undefined;
+  aiHighlight: AiHighlight | undefined;
   aiBadge: AiBadge | undefined;
   /** AI-authored note for this node, dropped while notes are hidden. */
   aiNote: { text: string } | undefined;
@@ -183,11 +166,9 @@ function isTraceOriginNode(
 }
 
 /**
- * Selection, trace and AI decoration for one non-schema node: the one rule both canvas views apply
- * (object view through {@link decorateFlowNodes}, column view per column node). The trace origin is
- * highlighted and never dimmed; otherwise the clicked node is `'yellow'` and any other keeps
- * `ownHighlight`. The object view computes it once per node per pass and derives both the retention
- * key and the emitted `data` from that result, so the key cannot describe another decoration.
+ * Selection, trace and AI decoration for one non-schema node, shared by both canvas views. The
+ * trace origin is highlighted and never dimmed. Computed once per pass, so the retention key cannot
+ * describe a different decoration than the emitted `data`.
  *
  * @param ownHighlight - The node's own highlight state, kept when neither selection rule applies.
  */
@@ -202,17 +183,14 @@ export function computeNodeDecoration(
   const lit = override
     ? override.has(nodeId) || isTraceOrigin
     : isHighlighted || isNeighbor || isTraceOrigin;
-  const removable = inputs.isBookmarkMode && inputs.canRemoveNodeFromScopedView;
   return {
     highlighted: isTraceOrigin ? true : isHighlighted ? 'yellow' : ownHighlight,
     dimmed: override ? !lit : baseDimmed && !isTraceOrigin,
     lit,
-    removable,
-    onRemoveFromView: removable ? inputs.onRemoveFromView : undefined,
     traceControls: inputs.traceControlsByNode.get(nodeId),
     aiHighlight: inputs.aiHighlightMap.get(nodeId),
     aiBadge: inputs.aiBadgeMap.get(nodeId),
-    aiNote: inputs.notesVisible ? inputs.aiNoteMap.get(nodeId) : undefined,
+    aiNote: inputs.aiNoteMap.get(nodeId),
   };
 }
 
@@ -255,8 +233,6 @@ function applyDecoration(node: FlowNode, d: NodeDecoration): FlowNode {
     data: {
       ...node.data,
       highlighted: d.highlighted,
-      showRemoveButton: d.removable,
-      onRemoveFromView: d.onRemoveFromView,
       traceControls: d.traceControls,
       aiHighlight: d.aiHighlight,
       aiBadge: d.aiBadge,
@@ -266,13 +242,10 @@ function applyDecoration(node: FlowNode, d: NodeDecoration): FlowNode {
 }
 
 /**
- * Applies selection, trace and AI decoration to each node, reusing the previous result whenever
- * that node's inputs are unchanged. A drag emits a position change for one node and
- * `applyNodeChanges` keeps every other reference; reusing the cached result keeps their `data`
- * stable so `React.memo` skips them, instead of one drag frame re-rendering the whole canvas.
- * Entries for ids absent from `nodes` are dropped so the cache tracks the rendered set.
+ * Applies decoration to each node, reusing the previous result when its inputs are unchanged. This
+ * keeps untouched nodes' `data` stable so a drag frame does not re-render the whole canvas.
  *
- * @param cache - Retention map from {@link createNodeDecorationCache}, mutated in place.
+ * @param cache - Mutated in place; entries for ids absent from `nodes` are dropped.
  */
 export function decorateFlowNodes(
   nodes: readonly FlowNode[],
@@ -294,7 +267,7 @@ export function decorateFlowNodes(
     const decoration = computeNodeDecoration(node.id, (node.data as CustomNodeData).highlighted, inputs);
     return reuseOrBuild(
       node,
-      [decoration.lit, decoration.highlighted, decoration.removable, decoration.onRemoveFromView, decoration.traceControls, decoration.aiHighlight, decoration.aiBadge, decoration.aiNote],
+      [decoration.lit, decoration.highlighted, decoration.traceControls, decoration.aiHighlight, decoration.aiBadge, decoration.aiNote],
       cache,
       () => applyDecoration(node, decoration),
     );
@@ -320,18 +293,15 @@ export function createColumnNodeCache(): ColumnNodeCache {
 }
 
 /**
- * Projects the column-trace view onto React Flow nodes, reusing the previous object for every node
- * whose data and position are unchanged. React Flow resets and re-measures a node whose identity
- * changed, so rebuilding the array each render would re-measure the canvas on every hover and drag
- * frame.
+ * Projects the column-trace view onto React Flow nodes, reusing objects whose data and position are
+ * unchanged: React Flow re-measures any node whose identity changed.
  *
- * Width and height are declared from the view box, not measured: a column node's height is `header
- * + rows`, known before layout (the number dagre used), so the minimap can draw it on first render.
- * Entries for ids absent from `views` are dropped.
+ * `measured` repeats the declared size. React Flow takes `nodesInitialized` and fit bounds from it,
+ * and the column canvas drops DOM-measured `dimensions` changes, so without it no fit can fire.
  *
- * @param dataById - Per-node render data by node id; must cover every id in `views`.
- * @param positions - Hand-placed positions by node id, overriding the laid-out position.
- * @param cache - Retention map from {@link createColumnNodeCache}, mutated in place.
+ * @param dataById - Render data by node id; must cover every id in `views`.
+ * @param positions - Hand-placed positions overriding the laid-out ones.
+ * @param cache - Mutated in place; entries for ids absent from `views` are dropped.
  */
 export function projectColumnNodes(
   views: readonly ColumnTraceViewNode[],
@@ -357,6 +327,7 @@ export function projectColumnNodes(
       position,
       width: view.width,
       height: view.height,
+      measured: { width: view.width, height: view.height },
       data,
     };
     cache.set(view.id, { data, x: position.x, y: position.y, result });

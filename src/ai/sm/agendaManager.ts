@@ -1,21 +1,20 @@
 import Graph from 'graphology';
 import { stronglyConnectedComponents } from 'graphology-components';
-import type { ColumnCarry } from './smTypes';
+import type { ColumnCarry } from './navigationSnapshotSchema';
 import { uniqueScalarReturnTargets } from './scalarReturnBinding';
 import { schemaKey } from '../../utils/sql';
 
 /**
- * An entry in the navigation agenda: a node scheduled for investigation. Each entry references a
- * typed task in the engine-owned ledger instead of encoding question history in a string.
+ * An entry in the navigation agenda: a node scheduled for investigation. It references a typed
+ * ledger task instead of encoding question history in a string.
  */
 export interface AgendaEntry {
   /** Stable task identities answered by this node's single hop. */
   taskIds: string[];
   nodeId: string;
   /**
-   * Priority of this visit: 0 default BFS discovery, 2 AI-requested detour, 3 origin/root node or
-   * post-delivery follow-up. Only tier 3 affects dispatch order ({@link worklistRank}); 0 and 2 are
-   * kept for the persisted snapshot shape.
+   * Visit priority: 0 BFS discovery, 2 AI detour, 3 origin/root or post-delivery follow-up. Only
+   * tier 3 affects dispatch ({@link worklistRank}); 0 and 2 persist for the snapshot shape.
    */
   priority: number;
   /** The topological depth relative to the origin node. */
@@ -23,25 +22,22 @@ export interface AgendaEntry {
   /** Specific columns of interest for this node (primarily used in Column Trace mode). */
   activeColumns?: string[];
   /**
-   * The router's per-neighbor column decision for this hop, as authored; distinct from
-   * `activeColumns`, the engine's resolved projection rewritten at dispatch. Only `row_role_only`
-   * changes dispatch; `carry` is already expressed by `activeColumns`. Absent on a checkpoint
-   * written before this field existed and on a BB entry, which carries no column state.
+   * The router's per-neighbor column decision for this hop, as authored. Distinct from
+   * `activeColumns`, the engine's projection rewritten at dispatch. Absent on checkpoints written
+   * before this field existed and on BB entries.
    */
   columnCarry?: ColumnCarry;
   /**
-   * CT chain-continuation questions opened for this node by an earlier hop's `column_flow` edges;
-   * rendered as `<lineage_questions>` only when this entry is dispatched, never by whichever node
-   * dequeues next.
+   * CT chain-continuation questions from earlier hops' `column_flow` edges. Rendered as
+   * `<lineage_questions>` only when this entry is dispatched, not by whichever node dequeues next.
    */
   lineageQuestions?: string[];
 }
 
 /**
- * Unions column demands; a row-only arrival cannot erase an existing demand. A scalar-return demand
- * on either side selects the entry's carry (only the qualified scalar outputs); the other side's
- * ordinary demand stays on its own task, kept in `taskIds`, and {@link ordinaryColumnsBeside} names
- * those columns.
+ * Unions column demands; an arrival with no column cannot erase one. A scalar-return demand on
+ * either side selects the carry (only the qualified scalar outputs); the other side's ordinary
+ * demand stays on its own task in `taskIds` ({@link ordinaryColumnsBeside}).
  */
 function mergeColumnCarry(existing: ColumnCarry | undefined, incoming: ColumnCarry | undefined, identifierCaseSensitive = false): ColumnCarry | undefined {
   if (existing?.kind === 'scalar_return' || incoming?.kind === 'scalar_return') {
@@ -77,14 +73,11 @@ function mergeUnique(existing: readonly string[] | undefined, incoming: readonly
 
 /**
  * The engine's view of the note graph, read fresh on every {@link AgendaManager.dequeue}. A note
- * written at `u`'s hop can reach `v` (`u ⇒ v`) along the routing direction, contracted through
- * non-bodied carriers. The engine owns that definition; the scheduler only orders.
+ * written at `u`'s hop reaches `v` (`u ⇒ v`) along routing, through non-bodied carriers. The engine
+ * owns that definition; the scheduler only orders.
  */
 export interface WorklistView {
-  /**
-   * Unfinished note-graph successors of `nodeId`: the not-yet-visited, not-removed, in-scope nodes
-   * a note written at its hop can still reach. A finished node is never returned.
-   */
+  /** Unfinished note-graph successors of `nodeId`; a finished node is never returned. */
   successors(nodeId: string): Iterable<string>;
   /** Directed distance from the origin used as the second tie-break key. */
   distance(entry: AgendaEntry): number;
@@ -108,7 +101,6 @@ function worklistRank(entry: AgendaEntry, view: WorklistView, prerequisites: Rea
 
 /** Only this arrival's persisted demand selects CT; global provenance never selects a tier. */
 function hasColumnWork(entry: AgendaEntry): boolean {
-  if (entry.columnCarry?.kind === 'row_role_only') return false;
   return entry.columnCarry?.kind === 'scalar_return'
     || (entry.activeColumns?.length ?? 0) > 0;
 }
@@ -122,15 +114,13 @@ function compareWorklistRank(a: WorklistRank, b: WorklistRank): number {
 }
 
 /**
- * Readiness of the queued node ids (Kahn readiness over the live note graph, each strongly
- * connected component one unit) plus the queued predecessors pending CT work waits on.
+ * Readiness of the queued node ids (Kahn over the live note graph, each strongly connected
+ * component one unit) plus the queued predecessors pending CT work waits on.
  *
- * Live = the queued nodes plus every unfinished node reachable from one along `⇒` (`successors`
- * returns unfinished nodes only, so visited, removed and out-of-scope nodes count as finished). A
- * queued node is ready when its SCC (Tarjan, via `graphology-components`) has no incoming edge from
- * another live SCC. Live's condensation is a DAG, and a source SCC either contains a queued node or
- * is unreachable from the queue (hence not live), so the ready set is non-empty whenever `queued`
- * is.
+ * Live = the queued nodes plus every unfinished node reachable along `⇒`; `successors` returns
+ * unfinished nodes only, so visited, removed and out-of-scope nodes count as finished. A queued
+ * node is ready when its SCC (Tarjan, via `graphology-components`) has no incoming edge from
+ * another live SCC. The condensation is a DAG, so the ready set is non-empty whenever `queued` is.
  *
  * @param columnNodes - Queued ids with column work; their live predecessors become `prerequisites`.
  * @returns The ready subset of `queued`, in `queued` order, and the queued CT prerequisites.
@@ -182,13 +172,12 @@ function analyzeWorklist(queued: readonly string[], successors: (nodeId: string)
 }
 
 /**
- * Manages the NavigationEngine's agenda queue: one executable hop per node, with distinct questions
- * independently addressable in the task ledger.
+ * Agenda queue: one executable hop per node; distinct questions are addressable in the task ledger.
  */
 export class AgendaManager {
   /**
-   * @param identifierCaseSensitive - Source policy used when merging qualified column destinations.
-   * @param onSeparateCarry - Told when a merge keeps ordinary columns on their own task beside a
+   * @param identifierCaseSensitive - Source identifier policy for merging qualified destinations.
+   * @param onSeparateCarry - Called when a merge keeps ordinary columns on their own task beside a
    *   scalar-return carry, so the split is never silent.
    */
   constructor(
@@ -219,9 +208,9 @@ export class AgendaManager {
   }
 
   /**
-   * Adds or updates an entry. A node consumes at most one hop: a re-push merges task identities and
-   * columns onto the existing entry, priority keeps the highest tier and depth the shortest known
-   * path. An ordinary carry beside a scalar-return carry stays on its own task and is reported.
+   * Adds or updates an entry; a node consumes at most one hop. A re-push merges task ids and
+   * columns and keeps the highest priority and shortest depth. An ordinary carry beside a
+   * scalar-return carry stays on its own task and is reported.
    */
   public push(entry: AgendaEntry): void {
     const existing = this._byId.get(entry.nodeId);
@@ -233,9 +222,7 @@ export class AgendaManager {
       if (beside.length > 0) this.onSeparateCarry?.(entry.nodeId, beside);
       const carry = mergeColumnCarry(existing.columnCarry, entry.columnCarry, this.identifierCaseSensitive);
       if (carry) existing.columnCarry = carry;
-      if (carry?.kind === 'row_role_only') {
-        existing.activeColumns = [];
-      } else if (carry?.kind === 'scalar_return') {
+      if (carry?.kind === 'scalar_return') {
         existing.activeColumns = mergeUnique(carry.outputs.map(o => o.col), [], this.identifierCaseSensitive);
       } else if (entry.activeColumns) {
         existing.activeColumns = mergeUnique(existing.activeColumns, entry.activeColumns, this.identifierCaseSensitive);
@@ -252,14 +239,14 @@ export class AgendaManager {
   }
 
   /**
-   * Removes and returns the next entry in worklist order: the dynamic topological schedule,
-   * recomputed from `view` on every call so scope growth, contraction admits and prunes take effect
-   * immediately. Among the {@link analyzeWorklist ready} entries the smallest {@link worklistRank}
-   * wins, shared by both modes; column work changes rank only after structural readiness.
+   * Removes and returns the next entry in worklist order. The schedule is recomputed from `view` on
+   * every call so scope growth, contraction admits and prunes apply immediately. The smallest
+   * {@link worklistRank} among ready entries wins; column work changes rank only after structural
+   * readiness.
    *
    * @returns The next entry, or `undefined` when the agenda is empty.
-   * @throws Error when entries remain but none is ready: impossible by the progress argument in
-   *   {@link analyzeWorklist}, so an engine defect, not a state to recover from.
+   * @throws Error when entries remain but none is ready: an engine defect (see the progress
+   *   argument in {@link analyzeWorklist}), not a recoverable state.
    */
   public dequeue(view: WorklistView): AgendaEntry | undefined {
     if (this._entries.length === 0) return undefined;

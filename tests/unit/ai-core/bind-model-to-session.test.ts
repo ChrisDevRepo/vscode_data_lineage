@@ -1,0 +1,51 @@
+/** Binding a model to an AiSession is one browser-safe function a host calls, not copies. */
+import { build } from 'esbuild';
+import { describe, expect, it } from 'vitest';
+import { AiSession } from '../../../src/ai/session/session';
+import { bindModelToSession } from '../../../src/bridge/bindModel';
+import type { DatabaseModel } from '../../../src/engine/types';
+import { rootPath } from '../helpers/testUtils';
+
+const model = (): DatabaseModel => ({
+  nodes: [{
+    id: '[s].[t]', schema: 's', name: 't', fullName: '[s].[t]', type: 'table',
+    columns: [{ name: 'id', type: 'int', nullable: 'NOT NULL', extra: '' }], bodyScript: 'CREATE TABLE s.t (id int)',
+  }],
+  edges: [],
+  schemas: [{ name: 's', nodeCount: 1, types: { table: 1, view: 0, procedure: 0, function: 0, external: 0 } }],
+  neighborIndex: { '[s].[t]': { in: [], out: [] } },
+  catalog: {},
+});
+
+describe('bindModelToSession', () => {
+  it('installs the model, graph, column store, label and project id', () => {
+    const session = new AiSession();
+    session.columnStore.setDdl('[old].[x]', 'stale');
+    const m = model();
+    bindModelToSession(session, m, { isDb: true, sourceLabel: 'database (srv / db)', projectId: 'p1' });
+    expect(session.model).toBe(m);
+    expect(session.graph?.hasNode('[s].[t]')).toBe(true);
+    expect(session.columnStore.getDdl('[s].[t]')).toBe('CREATE TABLE s.t (id int)');
+    expect(session.columnStore.getDdl('[old].[x]')).toBeUndefined();
+    expect(session.isDbSession).toBe(true);
+    expect(session.sourceLabel).toBe('database (srv / db)');
+    expect(session.currentProjectId).toBe('p1');
+  });
+
+  it('leaves no project id when none is given', () => {
+    const session = new AiSession();
+    session.currentProjectId = 'p1';
+    bindModelToSession(session, model(), { isDb: false, sourceLabel: 'dacpac' });
+    expect(session.currentProjectId).toBeNull();
+    expect(session.isDbSession).toBe(false);
+  });
+
+  it('bundles for a browser with no node module', async () => {
+    const result = await build({
+      entryPoints: [rootPath('src/bridge/bindModel.ts')],
+      bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent', metafile: true,
+    });
+    const nodeInputs = Object.values(result.metafile.inputs).flatMap(i => i.imports.map(e => e.path)).filter(p => /^node:|^(path|fs|crypto|os)$/.test(p));
+    expect(nodeInputs).toEqual([]);
+  });
+});

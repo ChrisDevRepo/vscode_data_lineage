@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from 'react';
+import { useShortcutFocusReturn } from '../hooks/useKeyboardShortcut';
 import { CloseIcon } from './ui/CloseIcon';
 import { Tooltip } from './ui/Tooltip';
 import { TRACE_ALL_LEVELS } from '../engine/shared/bridgeContract';
@@ -16,15 +17,11 @@ interface InlineTraceControlsProps {
     downstreamLevels: number;
   }) => void;
   onClose: () => void;
-  /**
-   * BFS-only probe of the object count the current upstream/downstream choice would produce (count
-   * before the click); omitted when the caller cannot resolve a graph yet.
-   */
+  /** Object count the current depth choice would produce, computed before the click; omitted until
+  * a graph resolves. */
   estimateCount?: (upstreamLevels: number, downstreamLevels: number) => number;
-  /**
-   * Render limit the count is checked against for the "over limit" hint; the choice stays
-   * clickable, and the render-limit notice handles it once applied.
-   */
+  /** Render limit for the over-limit hint. The choice stays clickable; the render-limit notice
+  * handles it. */
   renderLimit?: number;
 }
 
@@ -78,6 +75,7 @@ export const InlineTraceControls = memo(function InlineTraceControls({
   estimateCount,
   renderLimit,
 }: InlineTraceControlsProps) {
+  const returnFocus = useShortcutFocusReturn();
   const [upstream, setUpstream] = useState(defaultUpstream);
   const [isUpstreamAll, setIsUpstreamAll] = useState(false);
   const [downstream, setDownstream] = useState(defaultDownstream);
@@ -96,7 +94,7 @@ export const InlineTraceControls = memo(function InlineTraceControls({
   };
 
   return (
-    <div className="ln-trace-config flex items-center justify-between gap-4 px-4 py-2.5">
+    <div ref={returnFocus} className="ln-trace-config flex items-center justify-between gap-4 px-4 py-2.5">
       <div className="flex items-center gap-4 shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium ln-text">From:</span>

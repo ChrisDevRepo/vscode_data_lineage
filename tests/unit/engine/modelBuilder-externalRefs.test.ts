@@ -1,6 +1,6 @@
 /**
  * Virtual external nodes built by `modelBuilder` from SQL bodies: OPENROWSET and
- * COPY INTO / BULK INSERT file references, three-part cross-database references, and
+ * COPY INTO / BULK INSERT file references, qualified cross-database references, and
  * the CETAS external-table target.
  *
  * @remarks
@@ -9,22 +9,20 @@
  * `[db].[schema].[object]`, and admitting one invents a database that does not exist.
  */
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { computeNeighborSchemas, filterBySchemas } from '../../../src/engine/shared/modelFilters';
 import { buildModel } from '../../../src/engine/modelBuilder';
-import { loadParseRules } from '../helpers/testUtils';
+import { PARSE_RULES } from '../helpers/testUtils';
 
-beforeAll(() => { loadParseRules(); });
-
-type BuildObject = Parameters<typeof buildModel>[0][number];
+type BuildObject = Parameters<typeof buildModel>[1][number];
 
 const procedure = (fullName: string, bodyScript: string): BuildObject =>
   ({ fullName, type: 'procedure' as const, bodyScript }) as BuildObject;
 const table = (fullName: string): BuildObject => ({ fullName, type: 'table' as const }) as BuildObject;
 
-
 describe('external file references — OPENROWSET', () => {
   const url = 'https://storage.blob.core.windows.net/data/sales_2024.parquet';
-  const model = () => buildModel(
+  const model = () => buildModel(PARSE_RULES, 
     [
       procedure('[dbo].[spLoadSales]', `
         CREATE PROCEDURE [dbo].[spLoadSales] AS
@@ -69,7 +67,7 @@ describe('external file references — OPENROWSET', () => {
 
   it('creates one node for a URL referenced by two procedures, with an edge to each', () => {
     const shared = 'https://storage.blob.core.windows.net/data/shared.csv';
-    const built = buildModel([
+    const built = buildModel(PARSE_RULES, [
       procedure('[dbo].[spA]', `CREATE PROCEDURE [dbo].[spA] AS SELECT * FROM OPENROWSET(BULK '${shared}', FORMAT = 'CSV') AS r`),
       procedure('[dbo].[spB]', `CREATE PROCEDURE [dbo].[spB] AS SELECT * FROM OPENROWSET(BULK '${shared}', FORMAT = 'CSV') AS r`),
     ], []);
@@ -80,9 +78,8 @@ describe('external file references — OPENROWSET', () => {
   });
 });
 
-
 describe('external file references — COPY INTO and BULK INSERT', () => {
-  const built = () => buildModel([
+  const built = () => buildModel(PARSE_RULES, [
     procedure('[dbo].[spCopy]', `
       CREATE PROCEDURE [dbo].[spCopy] AS
       COPY INTO dbo.FactSales
@@ -112,10 +109,9 @@ describe('external file references — COPY INTO and BULK INSERT', () => {
   });
 });
 
-
 describe('cross-database references', () => {
-  it('creates a db node holding the database name and schema-qualified object', () => {
-    const built = buildModel(
+  it('preserves the separate database, schema and object names of a cross-database reference', () => {
+    const built = buildModel(PARSE_RULES, 
       [
         procedure('[dbo].[spLoadSales]', `
           CREATE PROCEDURE [dbo].[spLoadSales] AS SELECT * FROM Staging.dbo.Orders
@@ -125,13 +121,27 @@ describe('cross-database references', () => {
     );
     const crossDb = built.nodes.find(node => node.externalType === 'db');
     expect(crossDb).toBeDefined();
-    expect(crossDb!.schema).toBe('');
+    expect(crossDb!.schema).toBe('dbo');
     expect(crossDb!.externalDatabase).toBe('staging');
-    expect(crossDb!.name).toBe('dbo.orders');
+    expect(crossDb!.name).toBe('orders');
+    expect(built.catalog[crossDb!.id]).toMatchObject({ schema: 'dbo', name: 'orders' });
+  });
+
+  it('keeps remote schemas out of local schema focus and neighbor expansion', () => {
+    const built = buildModel(PARSE_RULES, [
+      procedure('[dbo].[V]', "SELECT * FROM [OtherDb].[sales].[T] UNION ALL SELECT * FROM OPENROWSET(BULK 'https://host/path.csv', FORMAT='CSV') AS f"),
+      table('[sales].[Unrelated]'),
+    ], []);
+    const neighbors = computeNeighborSchemas(built, 'dbo');
+    expect([...neighbors]).toEqual(['dbo']);
+    expect([...computeNeighborSchemas(built, 'sales')]).toEqual(['sales']);
+    expect(filterBySchemas(built, neighbors).nodes.map(node => node.externalType ?? node.schema).sort())
+      .toEqual(['db', 'dbo', 'file']);
+    expect(filterBySchemas(built, new Set(['sales'])).nodes.map(node => node.name)).toEqual(['Unrelated']);
   });
 
   it('points a written cross-database target outward from the procedure', () => {
-    const built = buildModel(
+    const built = buildModel(PARSE_RULES, 
       [
         table('[dbo].[LocalData]'),
         procedure('[dbo].[spArchive]', `
@@ -159,20 +169,19 @@ describe('cross-database references', () => {
   const sameDbDeps = [{ sourceName: '[dbo].[spLoad]', targetName: '[dbo].[Sales]' }];
 
   it('resolves a same-database reference locally when the current database is known (DMV path)', () => {
-    const built = buildModel(sameDbObjects(), sameDbDeps, undefined, 'MyDB');
+    const built = buildModel(PARSE_RULES, sameDbObjects(), sameDbDeps, undefined, 'MyDB');
     expect(built.nodes.find(node => node.externalType === 'db')).toBeUndefined();
   });
 
   it('resolves a same-database reference locally when the local object exists (dacpac path)', () => {
-    const built = buildModel(sameDbObjects(), sameDbDeps);
+    const built = buildModel(PARSE_RULES, sameDbObjects(), sameDbDeps);
     expect(built.nodes.find(node => node.externalType === 'db')).toBeUndefined();
   });
 });
 
-
 describe('CETAS external-table target', () => {
   it('links the procedure to the external table it writes', () => {
-    const built = buildModel(
+    const built = buildModel(PARSE_RULES, 
       [
         procedure('[dbo].[spExport]', `
           CREATE PROCEDURE [dbo].[spExport] AS
@@ -195,9 +204,8 @@ describe('CETAS external-table target', () => {
   });
 });
 
-
 describe('mixed local, file and cross-database references', () => {
-  const built = () => buildModel(
+  const built = () => buildModel(PARSE_RULES, 
     [
       table('[dbo].[FactSales]'),
       table('[dim].[Product]'),
@@ -247,13 +255,13 @@ describe('virtual-node suppression', () => {
   const externalDeps = [{ sourceName: '[dbo].[spLoad]', targetName: '[dbo].[Sales]' }];
 
   it('creates none when externalRefsEnabled is false', () => {
-    const built = buildModel(externalObjects(), externalDeps, undefined, undefined, false);
+    const built = buildModel(PARSE_RULES, externalObjects(), externalDeps, undefined, undefined, false);
     expect(built.nodes.filter(node => node.externalType === 'file' || node.externalType === 'db')).toEqual([]);
     expect(built.nodes).toHaveLength(2);
   });
 
   it('creates virtual nodes regardless of real node count — no admission budget', () => {
-    const built = buildModel(
+    const built = buildModel(PARSE_RULES, 
       [table('[dbo].[Sales]'), table('[dbo].[Products]'), externalObjects()[1]],
       [{ sourceName: '[dbo].[spLoad]', targetName: '[dbo].[Sales]' }],
       undefined, undefined, true,
@@ -264,7 +272,6 @@ describe('virtual-node suppression', () => {
   });
 });
 
-
 describe('CLR method suppression', () => {
   it.each([
     ['HierarchyID GetAncestor', '[EMP_cte].[OrganizationNode].[GetAncestor]'],
@@ -274,7 +281,7 @@ describe('CLR method suppression', () => {
     ['XML value', '[ref].[col].[value]'],
     ['Geometry STDistance', '[loc].[point].[STDistance]'],
   ])('creates no cross-database node for a DMV-reported %s call', (_label, targetName) => {
-    const built = buildModel(
+    const built = buildModel(PARSE_RULES, 
       [procedure('[dbo].[spTest]', 'CREATE PROCEDURE [dbo].[spTest] AS SELECT 1')],
       [{ sourceName: '[dbo].[spTest]', targetName }],
     );
@@ -282,7 +289,7 @@ describe('CLR method suppression', () => {
   });
 
   it('creates no cross-database node for CLR method calls captured from a SQL body', () => {
-    const built = buildModel(
+    const built = buildModel(PARSE_RULES, 
       [
         procedure('[dbo].[spHierarchy]', `
           CREATE PROCEDURE [dbo].[spHierarchy] AS
@@ -300,7 +307,7 @@ describe('CLR method suppression', () => {
   });
 
   it('still creates a node for a genuine cross-database INSERT — the filter is name-based', () => {
-    const built = buildModel(
+    const built = buildModel(PARSE_RULES, 
       [
         procedure('[dbo].[spArchive]', `
           CREATE PROCEDURE [dbo].[spArchive] AS
@@ -317,7 +324,7 @@ describe('CLR method suppression', () => {
   });
 
   it('still creates a node for a genuine bracketed three-part reference', () => {
-    const built = buildModel(
+    const built = buildModel(PARSE_RULES, 
       [procedure('[dbo].[spCrossDb]', 'CREATE PROCEDURE [dbo].[spCrossDb] AS SELECT * FROM [OtherDB].[dbo].[FactSales]')],
       [],
     );
@@ -327,21 +334,26 @@ describe('CLR method suppression', () => {
   });
 });
 
-describe('three-part self-reference in the current database', () => {
+describe('qualified names matching a local object', () => {
   it.each([
-    ['procedure calling itself recursively', 'procedure', 'CREATE PROCEDURE [dbo].[pSelf] AS EXEC MyDb.dbo.pSelf', '[dbo].[pSelf]'],
-    ['view reading itself by three-part name', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM MyDb.dbo.vSelf', '[dbo].[vSelf]'],
-    ['view reading itself by four-part name', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM Srv.MyDb.dbo.vSelf', '[dbo].[vSelf]'],
-  ] as const)('creates no self-loop edge for a %s', (_label, type, bodyScript, fullName) => {
+    ['procedure calling itself recursively', 'procedure', 'CREATE PROCEDURE [dbo].[pSelf] AS EXEC MyDb.dbo.pSelf', '[dbo].[pSelf]', null],
+    ['view reading itself by three-part name', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM MyDb.dbo.vSelf', '[dbo].[vSelf]', null],
+    ['view reading its remote namesake', 'view', 'CREATE VIEW [dbo].[vSelf] AS SELECT * FROM Srv.MyDb.dbo.vSelf', '[dbo].[vSelf]', '[Srv].[MyDb].[dbo].[vSelf]'],
+  ] as const)('creates no self-loop edge for a %s', (_label, type, bodyScript, fullName, remote) => {
     for (const caseSensitive of [false, true]) {
-      const model = buildModel([{ fullName, type, bodyScript } as BuildObject], [], undefined, 'MyDb', false, undefined, caseSensitive);
-      expect(model.edges.filter(edge => edge.source === edge.target)).toEqual([]);
-      expect(model.nodes.filter(node => node.externalType === 'db')).toEqual([]);
+      const objects = [{ fullName, type, bodyScript } as BuildObject];
+      const disabled = buildModel(PARSE_RULES, objects, [], undefined, 'MyDb', false, undefined, caseSensitive);
+      expect(disabled.edges).toEqual([]);
+      expect(disabled.nodes.filter(node => node.externalType === 'db')).toEqual([]);
+      const enabled = buildModel(PARSE_RULES, objects, [], undefined, 'MyDb', true, undefined, caseSensitive);
+      expect(enabled.edges.map(e => [e.source, e.target])).toEqual(remote ? [
+        caseSensitive ? [remote, fullName] : [remote.toLowerCase(), fullName.toLowerCase()],
+      ] : []);
     }
   });
 
   it('still links a three-part reference to another local object', () => {
-    const model = buildModel(
+    const model = buildModel(PARSE_RULES, 
       [procedure('[dbo].[pLoad]', 'CREATE PROCEDURE [dbo].[pLoad] AS SELECT * FROM MyDb.dbo.Src'), table('[dbo].[Src]')],
       [], undefined, 'MyDb');
     expect(model.edges.some(edge => edge.source === '[dbo].[src]' && edge.target === '[dbo].[pload]')).toBe(true);

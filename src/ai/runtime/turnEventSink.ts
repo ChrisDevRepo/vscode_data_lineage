@@ -1,40 +1,23 @@
-/** Non-terminal progress phases exposed to native chat surfaces. */
-export type TurnStatusPhase = 'thinking' | 'scoping' | 'tool' | 'synthesizing';
+import type { TurnEvent } from '../../engine/shared/chatContract';
+
+export type { TurnEvent };
+
+/** Non-terminal progress phases exposed to chat surfaces. */
+export type TurnStatusPhase = Extract<TurnEvent, { type: 'status' }>['phase'];
 
 /** Terminal status of a graph-owned turn. */
-export type TurnResultStatus = 'ok' | 'error' | 'cancelled';
+export type TurnResultStatus = Extract<TurnEvent, { type: 'terminal' }>['status'];
 
-/** Provider-neutral payload for a native consent gate. */
-export interface NativeGateEvent {
-  /** Identifier the user's decision reply carries so the paused turn can be resumed. */
-  readonly gateId: string;
-  /** Engine consent gate that fired, as named by the engine's gate envelope. */
-  readonly gate: string;
-  /** One-line human-readable summary of what needs the user's approval. */
-  readonly summary: string;
-  /** Optional exposure classes from the gate payload; an approve decision echoes them back. */
-  readonly classes?: readonly string[];
+/** Provider-neutral payload for a consent gate; `gateId` is what a user's decision carries. */
+export type GateEvent = Omit<Extract<TurnEvent, { type: 'gate' }>, 'type'>;
+
+/** Host-owned directions for finding diagnostics, omitted when no viewer is available. */
+export interface ChatDiagnostics {
+  /** Plain text destination after “Details”. */
+  readonly location: string;
+  /** A short clause directing the user to the destination, without trailing punctuation. */
+  readonly pointer: string;
 }
-
-/** Native, provider-neutral output events emitted by one graph-owned turn. */
-export type TurnEvent =
-  | {
-      readonly type: 'status';
-      readonly phase: TurnStatusPhase;
-      readonly label: string;
-    }
-  | { readonly type: 'text'; readonly delta: string }
-  | ({ readonly type: 'gate' } & NativeGateEvent)
-  | {
-      readonly type: 'error';
-      readonly message: string;
-      readonly recoverable?: boolean;
-    }
-  | {
-      readonly type: 'terminal';
-      readonly status: TurnResultStatus;
-      readonly error?: string;
-    };
 
 /** Callback that receives each accepted turn event. */
 export type TurnEventConsumer = (event: TurnEvent) => void;
@@ -43,16 +26,18 @@ export type TurnEventConsumer = (event: TurnEvent) => void;
 export type TurnEventObserver = (event: TurnEvent, sequence: number) => void;
 
 /**
- * Provider-neutral event sink for exactly one runtime turn. The terminal outcome is claimed before
- * the external callback runs, so synchronous re-entry cannot emit a second terminal or a late
- * event.
+ * Provider-neutral event sink for one runtime turn. The terminal is claimed before the consumer
+ * runs, so synchronous re-entry cannot emit a second terminal or a late event.
  */
 export class TurnEventSink {
   private eventCount = 0;
   private terminal: TurnResultStatus | null = null;
   private readonly observers = new Set<TurnEventObserver>();
 
-  public constructor(private readonly consumer: TurnEventConsumer) {}
+  public constructor(
+    private readonly consumer: TurnEventConsumer,
+    public readonly diagnostics?: ChatDiagnostics,
+  ) {}
 
   /** Claimed terminal status, or `null` while the turn remains open. */
   public get terminalStatus(): TurnResultStatus | null {
@@ -75,8 +60,8 @@ export class TurnEventSink {
     return this.emit({ type: 'text', delta });
   }
 
-  /** Emits a native consent gate unless the turn is closed. */
-  public gate(gate: NativeGateEvent): boolean {
+  /** Emits a consent gate unless the turn is closed. */
+  public gate(gate: GateEvent): boolean {
     return this.emit({ type: 'gate', ...gate });
   }
 
@@ -86,19 +71,19 @@ export class TurnEventSink {
   }
 
   /** Claims and emits the terminal result; returns `false` if already closed. */
-  public result(status: TurnResultStatus, error?: string): boolean {
+  public result(status: TurnResultStatus): boolean {
     if (!this.claimTerminal(status)) return false;
-    this.send({ type: 'terminal', status, error });
+    this.send({ type: 'terminal', status });
     return true;
   }
 
-  /** Emits an unrecoverable error followed by the terminal error result. */
+  /** Emits the turn's one error text as an unrecoverable error, then the terminal error status. */
   public fail(message: string): boolean {
     if (!this.claimTerminal('error')) return false;
     try {
       this.send({ type: 'error', message, recoverable: false });
     } finally {
-      this.send({ type: 'terminal', status: 'error', error: message });
+      this.send({ type: 'terminal', status: 'error' });
     }
     return true;
   }

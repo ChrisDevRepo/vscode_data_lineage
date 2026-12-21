@@ -11,11 +11,12 @@ import { readFileSync } from 'fs';
 import Graph from 'graphology';
 import { bfsFromNode } from 'graphology-traversal';
 import dagre from '@dagrejs/dagre';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { extractDacpac } from '../../../src/engine/dacpacExtractor';
-import { AI_BADGE_BAND, AI_NOTE_BAND, NODE_HEIGHT, buildGraph, dagreLayout, setGraphLogSink, traceNodeWithLevels } from '../../../src/engine/graphBuilder';
+import { AI_BADGE_BAND, AI_NOTE_BAND, NODE_HEIGHT, buildGraph, buildGraphologyGraph, buildSchemaGraph, dagreLayout, hasCachedLayout, runDagre, type GraphDiagnostics, type LayoutInput } from '../../../src/engine/graphBuilder';
+import { traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
 import { DEFAULT_CONFIG, type DatabaseModel } from '../../../src/engine/types';
-import { loadAdventureWorksModel, testPath } from '../helpers/testUtils';
+import { PARSE_RULES, loadAdventureWorksModel, testPath } from '../helpers/testUtils';
 
 function directedGraph(
   nodeIds: string[],
@@ -30,6 +31,9 @@ function directedGraph(
   return graph;
 }
 
+vi.mock('../../../src/utils/notify', () => {
+  throw new Error('Graph engines and workers must not import webview notifications');
+});
 
 describe('buildGraph', () => {
   let model: DatabaseModel;
@@ -46,7 +50,6 @@ describe('buildGraph', () => {
     expect(result.graph.order).toBe(model.nodes.length);
   });
 });
-
 
 describe('traceNodeWithLevels — siblings and shortcuts', () => {
   const graph = () => directedGraph(
@@ -87,7 +90,6 @@ describe('traceNodeWithLevels — siblings and shortcuts', () => {
     expect([...traced.edgeIds].sort()).toEqual(['X→C1', 'X→C2']);
   });
 });
-
 
 describe('traceNodeWithLevels — bidirectional edges', () => {
   const graph = () => directedGraph(
@@ -146,7 +148,6 @@ describe('traceNodeWithLevels — bidirectional edges', () => {
   });
 });
 
-
 describe('traceNodeWithLevels — virtual external nodes', () => {
   const graph = () => directedGraph(
     ['FileNode', 'SP1', 'Table1'],
@@ -173,10 +174,9 @@ describe('traceNodeWithLevels — virtual external nodes', () => {
   });
 });
 
-
 describe('traceNodeWithLevels — Synapse dacpac', () => {
   it('never returns an edge whose endpoint is outside the traced node set', async () => {
-    const model = await extractDacpac(readFileSync(testPath('AdventureWorks_sdk-style.dacpac')));
+    const model = await extractDacpac(PARSE_RULES, readFileSync(testPath('AdventureWorks_sdk-style.dacpac')));
     const { graph } = buildGraph(model);
 
     const phantoms: string[] = [];
@@ -202,7 +202,7 @@ describe('traceNodeWithLevels — Synapse dacpac', () => {
   });
 
   it('reaches the same node set as a raw graphology BFS at the same depth', async () => {
-    const model = await extractDacpac(readFileSync(testPath('AdventureWorks_sdk-style.dacpac')));
+    const model = await extractDacpac(PARSE_RULES, readFileSync(testPath('AdventureWorks_sdk-style.dacpac')));
     const { graph } = buildGraph(model);
     const origin = model.nodes.find(node => node.type === 'procedure' && graph.hasNode(node.id)
       && graph.inDegree(node.id) >= 2 && graph.outDegree(node.id) >= 1);
@@ -220,39 +220,84 @@ describe('traceNodeWithLevels — Synapse dacpac', () => {
   });
 });
 
-describe('dagreLayout — layout failure', () => {
-  function layoutThrowing(nodeIds: string[]): Map<string, { x: number; y: number }> {
-    const spy = vi.spyOn(dagre, 'layout').mockImplementation(() => {
+describe('layout failure', () => {
+  function throwingLayout(): ReturnType<typeof vi.spyOn> {
+    return vi.spyOn(dagre, 'layout').mockImplementation(() => {
       throw new Error('rank assignment failed');
     });
+  }
+
+  function layoutInput(nodeIds: string[]): LayoutInput {
+    return { nodeIds, edges: [{ source: nodeIds[0], target: nodeIds[1] }], config: DEFAULT_CONFIG };
+  }
+
+  const onLayoutFailure = vi.fn();
+  const diagnostics: GraphDiagnostics = { log: vi.fn(), onLayoutFailure };
+  beforeEach(() => { onLayoutFailure.mockClear(); });
+
+  it('dagreLayout rethrows, stores no cache entry and notifies the caller', () => {
+    const input = layoutInput(['fail.a', 'fail.b']);
+    const spy = throwingLayout();
     try {
-      return dagreLayout({
-        nodeIds,
-        edges: [{ source: nodeIds[0], target: nodeIds[1] }],
-        config: DEFAULT_CONFIG,
-      });
+      expect(() => dagreLayout(input, diagnostics)).toThrow('rank assignment failed');
     } finally {
       spy.mockRestore();
     }
-  }
 
-  it('returns an empty map and warns the installed sink, naming the error', () => {
-    const lines: Array<{ level: string; text: string }> = [];
-    setGraphLogSink((level, text) => lines.push({ level, text }));
-    try {
-      expect(layoutThrowing(['sink.a', 'sink.b']).size).toBe(0);
-    } finally {
-      setGraphLogSink(() => {});
-    }
-
-    expect(lines).toHaveLength(1);
-    expect(lines[0].level).toBe('warn');
-    expect(lines[0].text).toContain('[Graph] Dagre layout failed');
-    expect(lines[0].text).toContain('rank assignment failed');
+    expect(hasCachedLayout(input)).toBe(false);
+    expect([...dagreLayout(input).keys()].sort()).toEqual(['fail.a', 'fail.b']);
+    expect(onLayoutFailure).toHaveBeenCalledTimes(1);
+    expect(onLayoutFailure).toHaveBeenCalledWith('Dagre layout');
   });
 
-  it('swallows the failure when no sink is installed', () => {
-    expect(() => layoutThrowing(['default.a', 'default.b'])).not.toThrow();
+  it('dagreLayout reports the failure to the supplied sink at error level, the message at debug', () => {
+    const lines: Array<{ category: string; level: string; text: string }> = [];
+    const sink: GraphDiagnostics = { log: (category, level, text) => lines.push({ category, level, text }) };
+    const spy = throwingLayout();
+    try {
+      expect(() => dagreLayout(layoutInput(['sink.a', 'sink.b']), sink)).toThrow();
+      expect(() => dagreLayout(layoutInput(['silent.a', 'silent.b']))).toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toEqual({ category: 'Bridge', level: 'error', text: 'Dagre layout failed' });
+    expect(lines[1].level).toBe('debug');
+    expect(lines[1].text).toContain('rank assignment failed');
+  });
+
+  it('runDagre throws without notifying, so a layout worker rejects instead of returning an empty map', () => {
+    const spy = throwingLayout();
+    try {
+      expect(() => runDagre(layoutInput(['worker.a', 'worker.b']))).toThrow('rank assignment failed');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('buildGraph throws and notifies the caller instead of placing every node at the origin', async () => {
+    const model = await loadAdventureWorksModel();
+    const spy = throwingLayout();
+    try {
+      expect(() => buildGraph({ ...model, nodes: model.nodes.slice(0, 5), edges: model.edges }, DEFAULT_CONFIG, undefined, diagnostics)).toThrow('rank assignment failed');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(onLayoutFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it('buildSchemaGraph throws and notifies the caller instead of placing every schema at the origin', async () => {
+    const model = await loadAdventureWorksModel();
+    const graph = buildGraphologyGraph(model);
+    const spy = throwingLayout();
+    try {
+      expect(() => buildSchemaGraph(graph, DEFAULT_CONFIG, diagnostics)).toThrow('rank assignment failed');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(onLayoutFailure).toHaveBeenCalledWith('Schema layout');
+    expect(onLayoutFailure).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -268,7 +313,7 @@ describe('dagreLayout — AI badge/footnote band', () => {
     });
   }
 
-  /** Vertical space between the two nodes' real boxes, independent of which one dagre stacked on top. */
+  /** Vertical space between two nodes' real boxes, independent of which dagre stacked on top. */
   function realGap(positions: Map<string, { x: number; y: number }>): number {
     const a = positions.get('a')!;
     const b = positions.get('b')!;

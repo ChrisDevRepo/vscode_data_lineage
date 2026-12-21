@@ -9,16 +9,16 @@ import type { AutocompleteNode } from '../utils/autocomplete';
  * @param inputValue - Raw value of the search input.
  * @returns Indices, open state, refs and key handlers.
  */
-export function useAutocomplete(suggestions: AutocompleteNode[], inputValue: string) {
+export function useAutocomplete(suggestions: AutocompleteNode[], inputValue: string, showEmpty = false) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setIsOpen(inputValue.length >= 2 && suggestions.length > 0);
+    setIsOpen(inputValue.length >= 2 && (showEmpty || suggestions.length > 0));
     setSelectedIndex(0);
-  }, [inputValue, suggestions.length]);
+  }, [inputValue, suggestions.length, showEmpty]);
 
   const close = useCallback(() => setIsOpen(false), []);
 
@@ -38,7 +38,7 @@ export function useAutocomplete(suggestions: AutocompleteNode[], inputValue: str
     (e: React.KeyboardEvent) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex((prev) => Math.min(prev + 1, suggestions.length - 1));
+        setSelectedIndex((prev) => Math.min(prev + 1, Math.max(0, suggestions.length - 1)));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setSelectedIndex((prev) => Math.max(prev - 1, 0));

@@ -3,18 +3,25 @@
  */
 
 import { readFileSync } from 'fs';
+import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered, parseDspPlatform } from '../../../src/engine/dacpacExtractor';
-import { loadParseRules, testPath, loadAdventureWorksModel } from '../helpers/testUtils';
+import { PARSE_RULES, testPath, loadAdventureWorksModel } from '../helpers/testUtils';
 
 describe('DACPAC Extractor', () => {
-  loadParseRules();
 
-/** Builds a minimal in-memory dacpac with a single procedure referencing an external file (OPENROWSET). */
-async function makeExternalRefDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
+function packModelXml(xml: string): Promise<Uint8Array> {
   const zip = new JSZip();
-  zip.file('model.xml', `<?xml version="1.0"?>
+  zip.file('model.xml', xml);
+  return zip.generateAsync({ type: 'uint8array' });
+}
+
+/**
+ * Builds a minimal in-memory dacpac with a single procedure referencing an external file
+ * (OPENROWSET).
+ */
+function makeExternalRefDacpac(): Promise<Uint8Array> {
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlProcedure" Name="[dbo].[LoadExternal]">
@@ -22,12 +29,9 @@ async function makeExternalRefDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  const bytes = await zip.generateAsync({ type: 'uint8array' });
-  return bytes;
 }
 
-
-/** A DACPAC foreign key keeps its ON DELETE action and a view column keeps a dotted bracketed name. */
+/** A DACPAC foreign key keeps its ON DELETE action; a view column keeps a dotted bracketed name. */
 async function testFkDeleteActionAndDottedColumns() {
   const model = await loadAdventureWorksModel();
   const detail = model.nodes.find(n => n.id === '[sales].[salesorderdetail]');
@@ -41,7 +45,6 @@ async function testFkDeleteActionAndDottedColumns() {
   expect(names, 'dotted column name is kept whole').toContain('Name.Prefix');
   expect(names, 'dotted column name is not cut at the dot').not.toContain('Prefix');
 }
-
 
 async function testExtraction() {
   const model = await loadAdventureWorksModel();
@@ -58,10 +61,7 @@ async function testExtraction() {
 
   expect(Object.keys(model.catalog).length >= model.nodes.length, 'Catalog populated').toBe(true);
   expect(Object.keys(model.neighborIndex).length > 0, 'NeighborIndex populated').toBe(true);
-
-  return model;
 }
-
 
 /**
  * Pins the exact edge set the SQL-body parser derives for two AdventureWorks procedures.
@@ -97,8 +97,8 @@ async function testNamedProcedureEdges() {
   ]);
 }
 
-
-function testEdgeIntegrity(model: Awaited<ReturnType<typeof extractDacpac>>) {
+async function testEdgeIntegrity() {
+  const model = await loadAdventureWorksModel();
 
   const nodeIds = new Set(model.nodes.map(n => n.id));
 
@@ -113,11 +113,10 @@ function testEdgeIntegrity(model: Awaited<ReturnType<typeof extractDacpac>>) {
   expect(uniqueEdges.size === edgeKeys.length, `No duplicate edges (${edgeKeys.length} total, ${uniqueEdges.size} unique)`).toBe(true);
 }
 
-
 async function testFabricDacpac() {
   const fabricPath = testPath('AdventureWorks_sdk-style.dacpac');
   const buffer = readFileSync(fabricPath);
-  const model = await extractDacpac(buffer);
+  const model = await extractDacpac(PARSE_RULES, buffer);
 
   const views = model.nodes.filter(n => n.type === 'view');
   const tables = model.nodes.filter(n => n.type === 'table');
@@ -148,7 +147,6 @@ async function testFabricDacpac() {
   const dangling = model.edges.filter(e => !nodeIds.has(e.source) || !nodeIds.has(e.target));
   expect(dangling.length === 0, `No dangling edges (found ${dangling.length})`).toBe(true);
 }
-
 
 async function testNumericEntitySecurity() {
 
@@ -222,12 +220,9 @@ async function testNumericEntitySecurity() {
   expect(entHexOk, 'processEntities + out-of-range hex does not RangeError').toBe(true);
 }
 
-
 async function testImportErrorHandling() {
-  const JSZip = (await import('jszip')).default;
-
   try {
-    await extractDacpac(new TextEncoder().encode('this is not a zip file'));
+    await extractDacpac(PARSE_RULES, new TextEncoder().encode('this is not a zip file'));
     expect(false, 'Non-ZIP should throw').toBe(true);
   } catch (err: unknown) {
     const msg = (err as Error).message;
@@ -236,7 +231,7 @@ async function testImportErrorHandling() {
   }
 
   try {
-    await extractDacpac(new ArrayBuffer(0));
+    await extractDacpac(PARSE_RULES, new ArrayBuffer(0));
     expect(false, 'Empty file should throw').toBe(true);
   } catch (err: unknown) {
     const msg = (err as Error).message;
@@ -247,7 +242,7 @@ async function testImportErrorHandling() {
   zip.file('other.xml', '<root/>');
   const noModelBuf = await zip.generateAsync({ type: 'arraybuffer' });
   try {
-    await extractDacpac(noModelBuf);
+    await extractDacpac(PARSE_RULES, noModelBuf);
     expect(false, 'ZIP without model.xml should throw').toBe(true);
   } catch (err: unknown) {
     const msg = (err as Error).message;
@@ -262,7 +257,7 @@ async function testImportErrorHandling() {
       </Model>
     </DataSchemaModel>`);
   const emptyBuf = await emptyZip.generateAsync({ type: 'arraybuffer' });
-  const emptyModel = await extractDacpac(emptyBuf);
+  const emptyModel = await extractDacpac(PARSE_RULES, emptyBuf);
   expect(emptyModel.nodes.length === 0, 'Empty dacpac has 0 nodes').toBe(true);
   expect(emptyModel.warnings !== undefined && emptyModel.warnings.length > 0, 'Empty dacpac has warnings').toBe(true);
   expect(emptyModel.warnings![0].includes('No tables, views, or stored procedures'), `Warning explains why: "${emptyModel.warnings![0]}"`).toBe(true);
@@ -270,7 +265,6 @@ async function testImportErrorHandling() {
   const model = await loadAdventureWorksModel();
   expect(model.warnings === undefined, 'Successful extraction has no warnings').toBe(true);
 }
-
 
 async function testConstraints() {
   const model = await loadAdventureWorksModel();
@@ -291,7 +285,7 @@ async function testConstraints() {
 
   const buffer2 = readFileSync(testPath('AdventureWorks2025_AI.dacpac'));
   const { elements } = await extractSchemaPreview(buffer2);
-  const filteredModel = extractDacpacFiltered(elements, new Set(['HumanResources', 'Person']));
+  const filteredModel = extractDacpacFiltered(PARSE_RULES, elements, new Set(['HumanResources', 'Person']));
   const empFiltered = filteredModel.nodes.find(n => n.schema === 'HumanResources' && n.name === 'Employee');
   expect(!!empFiltered, 'Phase 2: HumanResources.Employee found after schema filter').toBe(true);
   expect((empFiltered?.fks?.length ?? 0) > 0, 'Phase 2: Employee has FK constraints (not dropped by filter)').toBe(true);
@@ -301,12 +295,11 @@ async function testConstraints() {
 
   const fabricPath = testPath('AdventureWorks_sdk-style.dacpac');
   const fabricBuf = readFileSync(fabricPath);
-  const fabricModel = await extractDacpac(fabricBuf);
+  const fabricModel = await extractDacpac(PARSE_RULES, fabricBuf);
   const fabricTable = fabricModel.nodes.find(n => n.type === 'table');
   expect(!!fabricTable, 'SDK-style dacpac has at least one table').toBe(true);
   expect(fabricTable?.columns !== undefined, 'SDK-style table has columns').toBe(true);
 }
-
 
 function testParseDspPlatform() {
 
@@ -335,23 +328,22 @@ function testParseDspPlatform() {
   expect(parseDspPlatform('some-unknown-provider'), 'Completely unknown: return raw string').toBe('some-unknown-provider');
 }
 
-
 async function testDbPlatformInModel() {
 
   const awModel = await loadAdventureWorksModel();
   expect(awModel.dbPlatform, 'AdventureWorks dacpac: dbPlatform = SQL Server 2025').toBe('SQL Server 2025');
 
   const fabricBuf = readFileSync(testPath('AdventureWorks_sdk-style.dacpac'));
-  const fabricModel = await extractDacpac(fabricBuf);
+  const fabricModel = await extractDacpac(PARSE_RULES, fabricBuf);
   expect(fabricModel.dbPlatform, 'SDK-style dacpac: dbPlatform = Fabric Data Warehouse').toBe('Fabric Data Warehouse');
 
   const awBuf = readFileSync(testPath('AdventureWorks2025_AI.dacpac'));
   const { elements, dspName } = await extractSchemaPreview(awBuf);
   expect(dspName.includes('Sql170'), `Phase 1 dspName contains Sql170 (got: "${dspName}")`).toBe(true);
-  const filteredModel = extractDacpacFiltered(elements, new Set(['HumanResources', 'Person']), dspName);
+  const filteredModel = extractDacpacFiltered(PARSE_RULES, elements, new Set(['HumanResources', 'Person']), dspName);
   expect(filteredModel.dbPlatform, 'Phase 2 filtered model: dbPlatform preserved from dspName').toBe('SQL Server 2025');
 
-  const filteredNoPlat = extractDacpacFiltered(elements, new Set(['HumanResources']));
+  const filteredNoPlat = extractDacpacFiltered(PARSE_RULES, elements, new Set(['HumanResources']));
   expect(filteredNoPlat.dbPlatform === undefined || filteredNoPlat.dbPlatform === '',
     'Phase 2 without dspName: dbPlatform absent').toBe(true);
 
@@ -361,7 +353,6 @@ async function testDbPlatformInModel() {
   expect(filteredNoPlat.source,
     'Phase 2 dacpac without platform: source still dacpac, not inferred from dbPlatform').toBe('dacpac');
 }
-
 
 async function testPkOrdinalInModel() {
   const model = await loadAdventureWorksModel();
@@ -400,7 +391,6 @@ async function testPkOrdinalInModel() {
   expect(procPkCols.length, 'Procedure: no pkOrdinal columns').toBe(0);
 }
 
-
 async function testPhase1Phase2Bridge() {
 
   const buf = readFileSync(testPath('AdventureWorks2025_AI.dacpac'));
@@ -413,7 +403,7 @@ async function testPhase1Phase2Bridge() {
   expect(Array.isArray(elements) && elements.length > 0, 'Phase 1: elements array non-empty (bridge cache)').toBe(true);
 
   const allSchemas = new Set(preview.schemas.map(s => s.name));
-  const phase2Model = extractDacpacFiltered(elements, allSchemas, dspName);
+  const phase2Model = extractDacpacFiltered(PARSE_RULES, elements, allSchemas, dspName);
   const fullModel = await loadAdventureWorksModel();
 
   expect(phase2Model.nodes.length,
@@ -423,7 +413,7 @@ async function testPhase1Phase2Bridge() {
   expect(phase2Model.dbPlatform,
     'Phase 2: dbPlatform matches full extract').toBe(fullModel.dbPlatform);
 
-  const hrOnly = extractDacpacFiltered(elements, new Set(['HumanResources']), dspName);
+  const hrOnly = extractDacpacFiltered(PARSE_RULES, elements, new Set(['HumanResources']), dspName);
   expect(hrOnly.nodes.length < fullModel.nodes.length,
     'Phase 2 schema subset: fewer nodes than full model').toBe(true);
   expect(hrOnly.nodes.every(n => n.schema === 'HumanResources' || n.externalType !== undefined),
@@ -431,22 +421,22 @@ async function testPhase1Phase2Bridge() {
   expect(hrOnly.dbPlatform,
     'Phase 2 schema subset: dbPlatform still set from dspName').toBe('SQL Server 2025');
 
-  const emptyModel = extractDacpacFiltered(elements, new Set(), dspName);
+  const emptyModel = extractDacpacFiltered(PARSE_RULES, elements, new Set(), dspName);
   expect(emptyModel.nodes.length, 'Phase 2 empty schema set: 0 nodes (no crash)').toBe(0);
 }
 
-
-/** Builds an in-memory dacpac whose single table exercises entity-encoded names, `IsMax` types and a `sys`-qualified CLR type. */
-async function makeNameAndTypeDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
-  const zip = new JSZip();
+/**
+ * Builds an in-memory dacpac whose single table exercises entity-encoded names, `IsMax` types and a
+ * `sys`-qualified CLR type.
+ */
+function makeNameAndTypeDacpac(): Promise<Uint8Array> {
   const column = (name: string, type: string, props = '') => `
         <Entry><Element Type="SqlSimpleColumn" Name="[my schema].[r&amp;d &lt;t&gt;].[${name}]">
           <Relationship Name="TypeSpecifier"><Entry><Element Type="SqlTypeSpecifier">${props}
             <Relationship Name="Type"><Entry><References ExternalSource="BuiltIns" Name="${type}" /></Entry></Relationship>
           </Element></Entry></Relationship>
         </Element></Entry>`;
-  zip.file('model.xml', `<?xml version="1.0"?>
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlTable" Name="[my schema].[r&amp;d &lt;t&gt;]">
@@ -455,11 +445,10 @@ async function makeNameAndTypeDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  return zip.generateAsync({ type: 'uint8array' });
 }
 
 async function testNamesAndTypesRoundTrip() {
-  const model = await extractDacpac(await makeNameAndTypeDacpac());
+  const model = await extractDacpac(PARSE_RULES, await makeNameAndTypeDacpac());
   const table = model.nodes.find(n => n.type === 'table');
   expect(table?.name, 'XML entities in an object name are decoded').toBe('r&d <t>');
   expect(table?.schema).toBe('my schema');
@@ -473,32 +462,30 @@ async function testNamesAndTypesRoundTrip() {
   expect([...byName.keys()], 'a reference to a code point XML forbids decodes to U+FFFD').toContain('bad\uFFFDx\uFFFDy');
 }
 
-
 async function testDacpacExtractionOptions() {
   const buffer = await makeExternalRefDacpac();
 
-  const enabled = await extractDacpac(buffer, undefined, undefined, { externalRefsEnabled: true });
+  const enabled = await extractDacpac(PARSE_RULES, buffer, undefined, { externalRefsEnabled: true });
   expect(enabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),
     'Full extract: externalRefsEnabled=true creates virtual file node').toBe(true);
 
-  const disabled = await extractDacpac(buffer, undefined, undefined, { externalRefsEnabled: false });
+  const disabled = await extractDacpac(PARSE_RULES, buffer, undefined, { externalRefsEnabled: false });
   expect(!disabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),
     'Full extract: externalRefsEnabled=false suppresses virtual file node').toBe(true);
 
   const { elements, dspName } = await extractSchemaPreview(buffer);
-  const filteredEnabled = extractDacpacFiltered(elements, new Set(['dbo']), dspName, undefined, undefined, {
+  const filteredEnabled = extractDacpacFiltered(PARSE_RULES, elements, new Set(['dbo']), dspName, undefined, {
     externalRefsEnabled: true,
   });
   expect(filteredEnabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),
     'Filtered extract: externalRefsEnabled=true creates virtual file node').toBe(true);
 
-  const filteredDisabled = extractDacpacFiltered(elements, new Set(['dbo']), dspName, undefined, undefined, {
+  const filteredDisabled = extractDacpacFiltered(PARSE_RULES, elements, new Set(['dbo']), dspName, undefined, {
     externalRefsEnabled: false,
   });
   expect(!filteredDisabled.nodes.some(n => n.type === 'external' && n.externalType === 'file'),
     'Filtered extract: externalRefsEnabled=false suppresses virtual file node').toBe(true);
 }
-
 
 /**
  * Covers the `allObjects`-defined branch of `buildModel` — `buildCatalog(allObjects ?? objects)`
@@ -513,7 +500,7 @@ async function testCrossSchemaCatalogUnderFilter() {
 
   const buf = readFileSync(testPath('AdventureWorks2025_AI.dacpac'));
   const { elements } = await extractSchemaPreview(buf);
-  const model = extractDacpacFiltered(elements, new Set(['HumanResources']));
+  const model = extractDacpacFiltered(PARSE_RULES, elements, new Set(['HumanResources']));
 
   expect(model.nodes.length > 0, 'Filtered model has nodes').toBe(true);
   expect(model.nodes.every(n => n.schema === 'HumanResources'),
@@ -547,16 +534,13 @@ async function testCrossSchemaCatalogUnderFilter() {
     `Reverse neighbor entry: ${targetId}.in includes ${sourceId}`).toBe(true);
 }
 
-
 /**
  * Builds a dacpac whose property values carry the five predefined XML entities, a numeric
  * character reference, and a double-escaped `&amp;lt;`, plus a CDATA body whose literal
  * entity-like text must be served verbatim.
  */
-async function makeEntityDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
-  const zip = new JSZip();
-  zip.file('model.xml', `<?xml version="1.0"?>
+function makeEntityDacpac(): Promise<Uint8Array> {
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlProcedure" Name="[dbo].[spHeader]">
@@ -574,11 +558,10 @@ async function makeEntityDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  return zip.generateAsync({ type: 'uint8array' });
 }
 
 async function testPredefinedEntityDecoding() {
-  const model = await extractDacpac(await makeEntityDacpac());
+  const model = await extractDacpac(PARSE_RULES, await makeEntityDacpac());
   const proc = model.nodes.find(n => n.name === 'spHeader');
   const view = model.nodes.find(n => n.name === 'vText');
   expect(proc?.bodyScript).toBeDefined();
@@ -590,7 +573,6 @@ async function testPredefinedEntityDecoding() {
   expect(view?.bodyScript?.includes(`WHERE 2 > 1 AND 'x' <> 'y'`),
     'Element text value is XML-decoded').toBe(true);
 }
-
 
 /** A declared-type column element for the computed-column fixture. */
 function simpleColumnXml(owner: string, name: string, type: string): string {
@@ -613,12 +595,10 @@ function computedColumnXml(owner: string, name: string, script: string | undefin
  * Builds a dacpac with a table whose computed columns are bare references or expressions, and a
  * view whose columns (no ExpressionScript, as DacFx emits them) each read one table column.
  */
-async function makeComputedColumnDacpac(): Promise<Uint8Array> {
-  const JSZip = (await import('jszip')).default;
-  const zip = new JSZip();
+function makeComputedColumnDacpac(): Promise<Uint8Array> {
   const t = '[dbo].[OrderLine]';
   const v = '[dbo].[vOrderLine]';
-  zip.file('model.xml', `<?xml version="1.0"?>
+  return packModelXml(`<?xml version="1.0"?>
     <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
       <Model>
         <Element Type="SqlTable" Name="${t}">
@@ -642,11 +622,10 @@ async function makeComputedColumnDacpac(): Promise<Uint8Array> {
         </Element>
       </Model>
     </DataSchemaModel>`);
-  return zip.generateAsync({ type: 'uint8array' });
 }
 
 async function testComputedColumnTypeBorrowing() {
-  const model = await extractDacpac(await makeComputedColumnDacpac());
+  const model = await extractDacpac(PARSE_RULES, await makeComputedColumnDacpac());
   const typeOf = (node: string, column: string) =>
     model.nodes.find(n => n.name === node)?.columns?.find(c => c.name === column)?.type;
   expect(typeOf('OrderLine', 'QtyBracketed'), 'bracketed bare reference borrows').toBe('int');
@@ -659,14 +638,10 @@ async function testComputedColumnTypeBorrowing() {
   expect(typeOf('vOrderLine', 'PriceText'), 'view expression column does not borrow').toBe('—');
 }
 
-  it('extracts the AdventureWorks model', async () => { await testExtraction(); });
+  it('extracts the AdventureWorks model', testExtraction);
   it('gives a computed column a type only when its expression is a bare column reference', testComputedColumnTypeBorrowing);
-  it('derives the expected edges for named AdventureWorks procedures', async () => {
-    await testNamedProcedureEdges();
-  });
-  it('preserves edge integrity', async () => {
-    await testEdgeIntegrity(await loadAdventureWorksModel());
-  });
+  it('derives the expected edges for named AdventureWorks procedures', testNamedProcedureEdges);
+  it('preserves edge integrity', testEdgeIntegrity);
   it('extracts Fabric DACPACs', testFabricDacpac);
   it('handles numeric XML entities safely', testNumericEntitySecurity);
   it('decodes predefined XML entities in served text, never inside CDATA', testPredefinedEntityDecoding);
@@ -685,7 +660,7 @@ async function testComputedColumnTypeBorrowing() {
     const file = readFileSync(testPath('AdventureWorks_sdk-style.dacpac'));
     const padded = new Uint8Array(64 * 1024);
     padded.set(file, 104);
-    const model = await extractDacpac(padded.subarray(104, 104 + file.length));
+    const model = await extractDacpac(PARSE_RULES, padded.subarray(104, 104 + file.length));
     expect(model.nodes.length > 0, `Offset view extracts ${model.nodes.length} nodes`).toBe(true);
   });
 });

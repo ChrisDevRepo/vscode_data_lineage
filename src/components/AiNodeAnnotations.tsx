@@ -1,13 +1,12 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactElement } from 'react';
 import { Tooltip } from './ui/Tooltip';
-import type { AiBadge } from '../engine/types';
+import type { AiBadge, AiHighlight } from '../engine/types';
 
 /**
- * Gap in pixels between the node box and the AI badge or footnote outside it. `AI_BADGE_BAND` /
- * `AI_NOTE_BAND` in `src/engine/graphBuilder.ts` reserve the layout space this offset draws into,
- * so a change needs a matching change there. The badge or footnote is a child of the node's own
- * `position: relative` box (not a `NodeToolbar` portal), so the gap is a CSS pixel value in the
- * node's zoom-scaled space, not a screen value that matches the reservation only at zoom 1.
+ * Gap in CSS px between the node box and its AI badge or footnote. `AI_BADGE_BAND` and
+ * `AI_NOTE_BAND` in `src/engine/graphBuilder.ts` reserve layout space for this offset; change both
+ * together. The gap is in the node's zoom-scaled space because the annotations are children of
+ * the node box, not portals.
  * @internal
  */
 export const AI_ANNOTATION_NODE_GAP = 6;
@@ -26,26 +25,29 @@ const noteStyle: CSSProperties = {
   transform: 'translateX(-50%)',
 };
 
+/** Splits an AI section badge `"N label"` into number and label; null for other text. */
+export function parseSectionBadge(text: string): { n: number; label: string } | null {
+  const match = /^(\d+)\s+(.+)$/.exec(text);
+  return match ? { n: Number(match[1]), label: match[2] } : null;
+}
+
 /**
- * Top-of-node AI badge shared by object and column view renderers. `emphasis` carries the report's
- * section focus: the focused section's labels read lit and the rest step back, without touching how
- * nodes are drawn. A child of the node's positioned box, so it scales and pans with the node.
+ * Top-of-node AI badge for object and column views. Labels wider than 180px truncate with an
+ * ellipsis; the tooltip and accessible name carry the full text. `emphasis` dims the badges of
+ * sections that are not focused.
  */
 export function AiBadgeToolbar({ text, emphasis }: AiBadge) {
   const className = `ln-ai-badge${emphasis ? ` ln-ai-badge-${emphasis}` : ''}`;
   return (
     <div style={badgeStyle}>
       <Tooltip content={text} placement="top">
-        <div className={className}>{text}</div>
+        <div className={className} role="note" aria-label={text}>{text}</div>
       </Tooltip>
     </div>
   );
 }
 
-/**
- * Bottom-of-node AI footnote shared by object and column view renderers; rendered as a child of the
- * node's positioned box, see {@link AiBadgeToolbar}.
- */
+/** Bottom-of-node AI footnote for object and column views; first line only, full text on hover. */
 export function AiNoteToolbar({ text }: { text: string }) {
   return (
     <div style={noteStyle}>
@@ -54,4 +56,14 @@ export function AiNoteToolbar({ text }: { text: string }) {
       </Tooltip>
     </div>
   );
+}
+
+/** Group role and accessible name for a highlighted node; empty without an AI highlight. */
+export function aiHighlightGroupProps(highlight: AiHighlight | undefined) {
+  return highlight ? { role: 'group', 'aria-label': highlight.label } : {};
+}
+
+/** Wraps a highlighted node's title with its group label as tooltip; passthrough without one. */
+export function AiHighlightTooltip({ highlight, children }: { highlight: AiHighlight | undefined; children: ReactElement }) {
+  return highlight ? <Tooltip content={highlight.label} placement="top" asChild>{children}</Tooltip> : children;
 }

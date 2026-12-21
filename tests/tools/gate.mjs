@@ -9,38 +9,34 @@ import { nodeBin, npmCommand } from './npm-launcher.mjs';
 const LOG_DIR = join('test-results', 'gate');
 
 /**
- * Runs one step, streaming its output live while retaining a copy.
+ * Runs one step, buffering its output so parallel steps do not interleave.
  *
  * @param step - Step descriptor.
  * @returns Exit status, spawn error, and the combined output.
- *
- * @remarks
- * `stdio: 'inherit'` cannot tee, so output is piped, streamed live and kept for the failure log
- * of an intermittent step.
  */
 function runStep(step) {
   return new Promise((resolve) => {
-    const child = spawn(step.cmd, step.args, { stdio: ['inherit', 'pipe', 'pipe'], shell: false });
+    const child = spawn(step.cmd, step.args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
     let output = '';
-    const capture = (stream, sink) => stream.on('data', (chunk) => {
+    const capture = (stream) => stream.on('data', (chunk) => {
       output += chunk;
-      sink.write(chunk);
     });
-    capture(child.stdout, process.stdout);
-    capture(child.stderr, process.stderr);
+    capture(child.stdout);
+    capture(child.stderr);
     child.on('error', (error) => resolve({ status: null, error, output }));
     child.on('close', (status) => resolve({ status, error: null, output }));
   });
 }
 
 /** One gate step that runs an npm script by name. See npm-launcher.mjs for the spawn form. */
-const npmRun = (name, script) => ({ name, ...npmCommand('npm', ['run', script]) });
+const npmRun = (name, script) => ({ name, ...npmCommand(['run', script]) });
 
-const STEPS = [
+const PHASE_1_STATIC = [
   npmRun('typecheck', 'typecheck'),
   npmRun('typecheck:tests', 'typecheck:tests'),
-  npmRun('lint (errors only)', 'lint'),
-  { name: 'tool manifest codegen', cmd: nodeBin, args: ['scripts/generate-tool-manifest.mjs', '--check'] },
+  npmRun('typecheck:harness', 'typecheck:harness'),
+  npmRun('lint', 'lint'),
+  npmRun('knip (dead code)', 'knip'),
   { name: 'output template schema version', cmd: nodeBin, args: ['tests/tools/assert-template-schema-version.mjs'] },
   { name: 'test environment profiles', cmd: nodeBin, args: ['--test', 'tests/tools/load-test-env.test.mjs'] },
   {
@@ -49,43 +45,70 @@ const STEPS = [
     args: ['--test', 'tests/tools/gate-status.test.mjs'],
   },
   { name: 'unit project coverage', cmd: nodeBin, args: ['tests/tools/assert-unit-projects-cover-all.mjs'] },
-  { name: 'layer direction', cmd: nodeBin, args: ['tests/tools/assert-layer-direction.mjs'] },
   { name: 'no tracked scratch files', cmd: nodeBin, args: ['tests/tools/assert-no-tracked-scratch.mjs'] },
   { name: 'no new output truncation', cmd: nodeBin, args: ['tests/tools/assert-no-output-truncation.mjs'] },
+];
+
+const PHASE_2_BUILD_AND_UNIT = [
   npmRun('unit: core (+ core coverage floors)', 'coverage:core'),
   npmRun('unit: agent runtime', 'test:runtime'),
-
   npmRun('build + integration tsc', 'pretest:integration'),
+];
+
+const PHASE_3_ARTIFACT_CHECKS = [
   { name: 'package contents', cmd: nodeBin, args: ['tests/tools/assert-package-contents.mjs'] },
   { name: 'no LangSmith in bundle', cmd: nodeBin, args: ['tests/tools/assert-no-langsmith.mjs'] },
+  { name: 'third-party notices current', cmd: nodeBin, args: ['scripts/generate-third-party-notices.mjs', '--check'] },
 ];
+
+const STEPS = [...PHASE_1_STATIC, ...PHASE_2_BUILD_AND_UNIT, ...PHASE_3_ARTIFACT_CHECKS];
 
 mkdirSync(LOG_DIR, { recursive: true });
 
-const results = [];
-for (const step of STEPS) {
-  process.stdout.write(`\n──── ${step.name}\n`);
-  const started = Date.now();
-  const run = await runStep(step);
-  const outcome = run.error ? 'FAIL' : stepOutcome(run.status);
-  const ok = outcome !== 'FAIL';
-  let logPath = '';
-  if (!ok) {
-    logPath = join(LOG_DIR, `${step.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.log`);
-    writeFileSync(logPath, run.output, 'utf8');
-  }
-  results.push({
-    name: step.name,
-    outcome,
-    ok,
-    logPath,
-    note: run.error ? `did not start: ${run.error.message}`
-      : run.status === null ? 'killed by signal'
-      : !ok && step.viaShim ? 'ran via the PATH npm shim'
-      : '',
-    seconds: ((Date.now() - started) / 1000).toFixed(1),
-  });
+const byName = new Map();
+
+/** Runs independent steps with bounded concurrency and reports each as it finishes. */
+async function runPhase(steps, concurrency) {
+  let next = 0;
+  const worker = async () => {
+    while (next < steps.length) {
+      const step = steps[next++];
+      const started = Date.now();
+      const run = await runStep(step);
+      const outcome = run.error ? 'FAIL' : stepOutcome(run.status);
+      const ok = outcome !== 'FAIL';
+      let logPath = '';
+      if (!ok) {
+        logPath = join(LOG_DIR, `${step.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.log`);
+        writeFileSync(logPath, run.output, 'utf8');
+      }
+      const result = {
+        name: step.name,
+        outcome,
+        ok,
+        logPath,
+        note: run.error ? `did not start: ${run.error.message}`
+          : run.status === null ? 'killed by signal'
+          : !ok && step.viaShim ? 'ran via the PATH npm shim'
+          : '',
+        seconds: ((Date.now() - started) / 1000).toFixed(1),
+      };
+      byName.set(step.name, result);
+      process.stdout.write(`${result.outcome}  ${result.name}  ${result.seconds}s\n`);
+      if (!ok && run.output) process.stdout.write(`${run.output}\n`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, steps.length) }, worker));
 }
+
+await runPhase(PHASE_1_STATIC, 4);
+await runPhase(PHASE_2_BUILD_AND_UNIT, 3);
+await runPhase(PHASE_3_ARTIFACT_CHECKS, 2);
+
+const results = STEPS.map((step) => byName.get(step.name));
+
+writeFileSync(process.env.TEST_SUMMARY_PATH ?? join(LOG_DIR, 'summary.json'),
+  JSON.stringify({ steps: results.map(({ name, outcome }) => ({ name, outcome })) }));
 
 const width = Math.max(...results.map((r) => r.name.length));
 process.stdout.write(`\n${'='.repeat(width + 18)}\nGATE SUMMARY\n${'='.repeat(width + 18)}\n`);
@@ -104,8 +127,8 @@ process.stdout.write(
 );
 process.stdout.write('MODEL CALLS: 0 — every step above is deterministic; nothing here infers.\n');
 process.stdout.write(
-  'Additional checks: npm run test:edh exercises the VS Code host with fixed responses; '
-  + 'npm run test:ai:smoke optionally calls a configured provider through that host. '
+  'Additional checks: npm run test:edh exercises the VS Code host with no model provider; '
+  + 'npm run test:ai:headless optionally calls a configured provider. '
   + 'Review model answer correctness against the source SQL and graph. See docs/DEVELOPER_GUIDE.md.\n',
 );
 

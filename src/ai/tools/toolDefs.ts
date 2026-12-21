@@ -1,119 +1,100 @@
 /**
- * The AI tool catalog: one entry per registered `languageModelTool`, pairing the model-facing name
- * with its single Zod input schema. The authoritative **VS Code-free** list that drives host
- * registration (`registerAiTools` builds a {@link ToolRegistry} from it and binds each handler).
+ * The AI tool catalog: one entry per lineage tool, pairing the model-facing name with its single
+ * Zod input schema. `buildAiToolRegistry` binds each entry to its handler.
  */
-import type { z } from 'zod';
 import type { ToolDefinition } from './registry';
 import {
   GetContextInputSchema,
   GetScreenStateInputSchema,
   SearchObjectsInputSchema,
   GetScopeBundleModelSchema,
-  StartExplorationProviderInputSchema,
+  StartExplorationFreshProviderInputSchema,
   SubmitFindingsModelSchema,
+  PruneCurrentInputSchema,
   PresentResultModelSchema,
   GetObjectDetailInputSchema,
   DetectGraphPatternsInputSchema,
   SearchDdlInputSchema,
   GetNeighborColumnsInputSchema,
+  GetPathInputSchema,
+  CreateGraphPreviewInputSchema,
 } from './toolSchemas';
 
-/** Lifecycle effect of a tool invocation after successful validation. */
-type ToolEffect = NonNullable<ToolDefinition['effect']>;
-
-/** Canonical user- and model-facing contract for one registered lineage tool. */
-export interface ToolContract<TSchema extends z.ZodType = z.ZodType> {
-  /** Stable provider-visible tool name. */
-  readonly name: string;
-  /** Concise text shown to users by the host manifest. */
-  readonly userDescription: string;
-  /** Selection and behavior guidance sent to language models. */
-  readonly modelDescription: string;
-  /** Zod source for provider schema generation and boundary validation. */
-  readonly inputSchema: TSchema;
-  /**
-   * Progress label shown while the tool executes. Omitted on tools that run repeatedly inside one
-   * user-visible operation (per-hop commits): a tool without a label emits no status update, so the
-   * operation-level status stays visible instead of flickering per call.
-   */
-  readonly progressLabel?: string;
-  /** Lifecycle mutation class used for execution serialization. */
-  readonly effect: ToolEffect;
-  /** Manifest grouping labels retained for registration parity. */
-  readonly tags?: readonly string[];
-}
+/** Canonical contract for one lineage tool: a {@link ToolDefinition} that declares its effect. */
+type ToolContract = ToolDefinition & Required<Pick<ToolDefinition, 'effect'>>;
 
 /**
- * The canonical tool catalog, in registration order. The model descriptions mirror the public
- * manifest and are used directly by API adapters; `submit_findings` and `present_result` use
- * model-facing schemas whose runtime dispatch narrows to the strict phase/mode-specific variants.
+ * The canonical tool catalog, in registration order. The model descriptions are used directly
+ * by API adapters; `submit_findings` and `present_result` use model-facing
+ * schemas whose runtime dispatch narrows to the strict phase/mode-specific variants.
  */
 export const TOOL_DEFS = [
   {
-    name: 'lineage_get_context', inputSchema: GetContextInputSchema, tags: ['lineage', 'lineage-research'], effect: 'read',
-    userDescription: 'Shows what is currently loaded and visible in the lineage graph.',
+    name: 'lineage_get_context', inputSchema: GetContextInputSchema, effect: 'read', defaultRead: {},
     modelDescription: 'Returns the current database context including loaded schemas, stats, and active UI filters.',
     progressLabel: 'Reading graph context…',
   },
   {
-    name: 'lineage_search_objects', inputSchema: SearchObjectsInputSchema, tags: ['lineage', 'lineage-research'], effect: 'read',
-    userDescription: 'Search for database objects by name or column.',
-    modelDescription: 'Search database objects by name (substring or regex) or by column (substring only). Returns object IDs, metadata, per-kind `by_type` counts, `in_user_filter`, and `name_match` `{status: unique|ambiguous, ids}` for an exact name.',
+    name: 'lineage_search_objects', inputSchema: SearchObjectsInputSchema, effect: 'read',
+    modelDescription: 'Search database objects by name or by column (substring). Returns object IDs, metadata, per-kind `by_type` counts, `in_user_filter`, and `name_match` `{status: unique|ambiguous, ids}` for an exact name.',
     progressLabel: 'Searching database objects…',
   },
   {
-    name: 'lineage_get_scope_bundle', inputSchema: GetScopeBundleModelSchema, tags: ['lineage', 'lineage-research'], effect: 'scope_store',
-    userDescription: 'Get a bounded BFS scope in one call, with optional DDL for all nodes in scope.',
-    modelDescription: 'Graph-scope retrieval for multi-object lineage questions. In `nodes[]`, the origin carries `in` (upstream neighbors) and `out` (downstream neighbors), each with edge verb `e`; every node carries `uh`/`dh`, its hop distance upstream/downstream from the origin on the side(s) it was reached (the origin is 0 on both; a node reached on both sides carries both) — read this instead of re-deriving reach from edge order. `edges` are positional [source, target, type]. Keep lineage_get_object_detail for one object.',
+    name: 'lineage_get_scope_bundle', inputSchema: GetScopeBundleModelSchema, effect: 'scope_store',
+    modelDescription: 'Graph-scope retrieval for multi-object lineage questions: the graph view\'s trace by level from `origin`, within the user filter (the whole model when the origin is outside it), each object marked `in_user_filter`. In `nodes[]`, the origin carries `in` (upstream neighbors) and `out` (downstream neighbors) over every edge type, each with edge verb `e`; every node carries `uh`/`dh`, its hop distance upstream/downstream from the origin on the side(s) it was reached (the origin is 0 on both; a node reached on both sides carries both) — read this instead of re-deriving reach from edge order. `edges` are the walked edges, positional [source, target, type]. Keep lineage_get_object_detail for one object.',
     progressLabel: 'Gathering object dependencies…',
   },
   {
-    name: 'lineage_start_exploration', inputSchema: StartExplorationProviderInputSchema, tags: ['lineage', 'lineage-engine'], effect: 'session_start',
-    userDescription: 'Start an autonomous exploration of database objects for data flow, business rules, or investigations.',
-    modelDescription: 'Proposes a hop-by-hop exploration for the user to approve: a fresh one from origin, or a supplement of named objects after a completed exploration.',
+    name: 'lineage_start_exploration', inputSchema: StartExplorationFreshProviderInputSchema, effect: 'session_start',
+    modelDescription: 'Proposes a hop-by-hop exploration from origin for the user to approve.',
     progressLabel: 'Starting exploration…',
   },
   {
-    name: 'lineage_submit_findings', inputSchema: SubmitFindingsModelSchema, tags: ['lineage', 'lineage-engine'], effect: 'hop_commit',
-    userDescription: 'Submit analysis of the current node and each neighbor\'s prune or question decision.',
+    name: 'lineage_submit_findings', inputSchema: SubmitFindingsModelSchema, effect: 'hop_commit', oneCallPerReply: true,
     modelDescription: 'Commits this hop: the focus node\'s verdict and analysis, and its neighbor decisions.',
   },
+  // No oneCallPerReply (unlike submit_findings): a prune holds no draft a second call replaces.
   {
-    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, tags: ['lineage-presentation'], effect: 'presentation_commit',
-    userDescription: 'Generate a report and visualization for the current lineage scope.',
-    modelDescription: 'Authors the presentation layer for the current engine-owned scope: required report sections, node badges, notes, and graph role/color highlights such as source/transform/target. Completed exploration follow-ups may also prune or add nodes. Use this for presentation-only changes.',
+    name: 'lineage_prune_current', inputSchema: PruneCurrentInputSchema, effect: 'hop_commit',
+    modelDescription: 'Remove the current SQL node if its SQL is irrelevant to the question.',
+  },
+  {
+    name: 'lineage_present_result', inputSchema: PresentResultModelSchema, effect: 'presentation_commit', holdsRepairDraft: true, oneCallPerReply: true,
+    modelDescription: 'Authors or edits the report and graph preview.',
     progressLabel: 'Formatting final report…',
   },
   {
-    name: 'lineage_get_object_detail', inputSchema: GetObjectDetailInputSchema, tags: ['lineage', 'lineage-research'], effect: 'read',
-    userDescription: 'Get full details for a specific database object.',
+    name: 'lineage_get_object_detail', inputSchema: GetObjectDetailInputSchema, effect: 'read',
     modelDescription: 'Primary single-object lookup. Use this when the user asks about one specific object (DDL, columns, direct neighbors).',
     progressLabel: 'Fetching object details…',
   },
   {
-    name: 'lineage_detect_graph_patterns', inputSchema: DetectGraphPatternsInputSchema, tags: ['lineage', 'lineage-research'], effect: 'read',
-    userDescription: 'Find structural patterns like hubs, cycles, or orphans in the graph.',
-    modelDescription: 'Analyzes the entire graph for specific structural patterns such as hubs, islands, orphans, longest paths, cycles, or external references.',
+    name: 'lineage_detect_graph_patterns', inputSchema: DetectGraphPatternsInputSchema, effect: 'read',
+    modelDescription: 'Detect structural patterns in the visible graph using the current filter and sidebar thresholds.',
     progressLabel: 'Detecting graph patterns…',
   },
   {
-    name: 'lineage_search_ddl', inputSchema: SearchDdlInputSchema, tags: ['lineage', 'lineage-research'], effect: 'read',
-    userDescription: 'Search SQL body scripts for a text pattern.',
-    modelDescription: 'Grep view, procedure and function bodies. Each hit has object, line, matched line, context, `commented: true` when the match sits in a SQL comment, and `enclosing_predicate` with the governing IF/WHILE condition when the match is inside one. `by_object` is the per-object hit count. No matches is `total: 0`; a bad pattern is `invalid_regex` with the repair. Use lineage_search_objects for names.',
+    name: 'lineage_search_ddl', inputSchema: SearchDdlInputSchema, effect: 'read',
+    modelDescription: 'Grep view, procedure and function bodies. `by_object` lists each object with its `hits` count and its hits under `matches`. Each hit has line, context, `commented: true` when the match sits in a SQL comment, and `enclosing_predicate` with the governing IF/WHILE condition when the match is inside one. No matches is `total: 0`; a bad pattern is `invalid_regex` with the repair. Use lineage_search_objects for names.',
     progressLabel: 'Searching SQL bodies…',
   },
   {
-    name: 'lineage_get_neighbor_columns', inputSchema: GetNeighborColumnsInputSchema, tags: ['lineage'], effect: 'read',
-    userDescription: 'Inspect a neighbor\'s columns for pruning decisions during an approved deep analysis.',
-    modelDescription: 'Column metadata (types, keys) for direct neighbors of the focus, without SQL. Use it only when the focus SQL hides which neighbor columns it reads (SELECT *, dynamic SQL); a neighbor shown without cols needs no call.',
+    name: 'lineage_get_neighbor_columns', inputSchema: GetNeighborColumnsInputSchema, effect: 'read',
+    modelDescription: 'Look up direct in-scope neighbor columns only for explicitly requested metadata (names, types or keys) or a mapping the SQL cannot resolve. Skip for object dependencies shown by SQL, including single-source SELECT *.',
     progressLabel: 'Inspecting neighbor columns…',
   },
   {
-    name: 'lineage_get_screen_state', inputSchema: GetScreenStateInputSchema, tags: ['lineage', 'lineage-research'], effect: 'read',
-    userDescription: 'Shows what is currently on screen: active trace, analysis, or applied bookmark.',
-    modelDescription: 'Returns what is on screen: active trace, graph analysis, applied bookmark, and view. `ids` or `filter` recall the stored run.',
+    name: 'lineage_get_screen_state', inputSchema: GetScreenStateInputSchema, effect: 'read', defaultRead: { target: 'screen', ids: [] },
+    modelDescription: 'Returns the screen card (active trace, graph analysis, applied bookmark, view) or recalls the stored run.',
     progressLabel: 'Reading screen state…',
+  },
+  {
+    name: 'lineage_get_path', inputSchema: GetPathInputSchema, effect: 'read',
+    modelDescription: 'The graph view\'s Find Path on the whole model: the shortest directed path between `start` and `end`, tried in both directions. `nodes` in path order with `in_user_filter`, `edges` positional [source, target, type]; `found: false` when neither direction connects them. Use lineage_get_scope_bundle for everything around one object.',
+  },
+  {
+    name: 'lineage_create_graph_preview', inputSchema: CreateGraphPreviewInputSchema, effect: 'preview_commit',
+    modelDescription: 'Shows the `ids` objects and every edge between them as the AI graph preview in the graph view, optionally styled. Returns the objects and edges shown, `edges` positional [source, target, type]. Use lineage_search_objects for ids.',
   },
 ] as const satisfies readonly ToolContract[];
 

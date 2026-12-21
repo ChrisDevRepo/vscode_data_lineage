@@ -10,7 +10,8 @@
 import { describe, it, expect } from 'vitest';
 import { applyExclusionFilter } from '../../../src/engine/modelFilters';
 import { applyExclusionPatterns } from '../../../src/engine/modelFilters';
-import type { DatabaseModel, LineageNode, LineageEdge, ParseStats } from '../../../src/engine/types';
+import type { LineageNode, LineageEdge, ParseStats } from '../../../src/engine/types';
+import { modelOf } from '../helpers/testUtils';
 
 const node = (schema: string, name: string): LineageNode =>
   ({ id: `${schema}.${name}`.toLowerCase(), schema, name, fullName: `[${schema}].[${name}]`, type: 'table' });
@@ -18,22 +19,15 @@ const node = (schema: string, name: string): LineageNode =>
 const edge = (source: string, target: string): LineageEdge =>
   ({ source, target, type: 'body' });
 
-function model(nodes: LineageNode[], edges: LineageEdge[], parseStats?: ParseStats): DatabaseModel {
-  const counts = new Map<string, number>();
-  for (const n of nodes) counts.set(n.schema, (counts.get(n.schema) ?? 0) + 1);
-  const schemas = [...counts].map(([name, nodeCount]) => ({ name, nodeCount }));
-  return { nodes, edges, schemas, parseStats } as unknown as DatabaseModel;
-}
-
 const sample = () =>
-  model(
-    [node('dbo', 'Orders'), node('dbo', 'Customers'), node('staging', 'Orders_TEST'), node('staging', 'Raw')],
-    [
+  modelOf({
+    nodes: [node('dbo', 'Orders'), node('dbo', 'Customers'), node('staging', 'Orders_TEST'), node('staging', 'Raw')],
+    edges: [
       edge('dbo.orders', 'dbo.customers'),
       edge('staging.orders_test', 'dbo.orders'),
       edge('staging.raw', 'staging.orders_test'),
     ],
-  );
+  });
 
 describe('exclusion filters', () => {
   it('removes matching nodes and every edge touching them', () => {
@@ -78,12 +72,20 @@ describe('exclusion filters', () => {
   });
 
   it('excludes the same nodes and edges on both the load-time and graph-time paths', () => {
-    for (const patterns of [['_TEST$'], ['^staging\\.'], ['^\\[staging\\]'], ['dbo\\.Orders$'], ['nomatch']]) {
-      const viaFilter = applyExclusionFilter(sample(), patterns);
-      const viaPatterns = applyExclusionPatterns(sample(), patterns);
-
-      expect(viaPatterns.nodes.map((n) => n.id)).toEqual(viaFilter.nodes.map((n) => n.id));
-      expect(viaPatterns.edges).toEqual(viaFilter.edges);
+    const e1 = 'dbo.orders>dbo.customers';
+    const e2 = 'staging.orders_test>dbo.orders';
+    const e3 = 'staging.raw>staging.orders_test';
+    for (const [patterns, nodes, edges] of [
+      [['_TEST$'], ['dbo.orders', 'dbo.customers', 'staging.raw'], [e1]],
+      [['^staging\\.'], ['dbo.orders', 'dbo.customers'], [e1]],
+      [['^\\[staging\\]'], ['dbo.orders', 'dbo.customers'], [e1]],
+      [['dbo\\.Orders$'], ['dbo.customers', 'staging.orders_test', 'staging.raw'], [e3]],
+      [['nomatch'], ['dbo.orders', 'dbo.customers', 'staging.orders_test', 'staging.raw'], [e1, e2, e3]],
+    ] as const) {
+      for (const filtered of [applyExclusionFilter(sample(), [...patterns]), applyExclusionPatterns(sample(), [...patterns])]) {
+        expect(filtered.nodes.map((n) => n.id)).toEqual(nodes);
+        expect(filtered.edges.map((e) => `${e.source}>${e.target}`)).toEqual(edges);
+      }
     }
   });
 
@@ -94,11 +96,11 @@ describe('exclusion filters', () => {
       droppedRefs: [],
       spDetails: [{ name: 'dbo.Orders', inCount: 1, outCount: 1, unrelated: [] }],
     };
-    const input = model(
-      [node('dbo', 'Orders'), node('staging', 'Raw_TEST')],
-      [edge('staging.raw_test', 'dbo.orders')],
-      stats,
-    );
+    const input = modelOf({
+      nodes: [node('dbo', 'Orders'), node('staging', 'Raw_TEST')],
+      edges: [edge('staging.raw_test', 'dbo.orders')],
+      parseStats: stats,
+    });
 
     const filtered = applyExclusionPatterns(input, ['_TEST$']);
 
@@ -113,7 +115,7 @@ describe('exclusion filters', () => {
       droppedRefs: [],
       spDetails: [{ name: 'dbo.Orders', inCount: 1, outCount: 0, unrelated: [] }],
     };
-    const input = model([node('dbo', 'Orders')], [], stats);
+    const input = modelOf({ nodes: [node('dbo', 'Orders')], edges: [], parseStats: stats });
 
     const filtered = applyExclusionPatterns(input, ['nomatch']);
 

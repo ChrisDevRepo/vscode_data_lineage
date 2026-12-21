@@ -15,11 +15,7 @@ import {
 const DROPDOWN_OPEN_EVENT = 'ln:dropdown:open';
 
 /**
- * Positioned dropdown state, dismissal, and mutual exclusion with other dropdowns: a window event
- * closes other active dropdowns when one opens. Floating UI supplies placement, collision handling,
- * dismissal and interaction props.
- *
- * @param placement - Floating UI placement; defaults to `bottom-start`.
+ * Floating UI dropdown state. Opening one dispatches a window event that closes the others.
  */
 export function useDropdown(placement: Placement = 'bottom-start') {
   const [isOpen, setIsOpen] = useState(false);

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "new-york",
+  "rsc": false,
+  "tsx": true,
+  "tailwind": { "config": "", "css": "src/index.css", "baseColor": "neutral", "cssVariables": true, "prefix": "" },
+  "aliases": { "components": "@ln-chat-vendor/components", "utils": "@ln-chat-vendor/lib/utils", "ui": "@ln-chat-vendor/components/ui", "lib": "@ln-chat-vendor/lib", "hooks": "@ln-chat-vendor/hooks" },
+  "iconLibrary": "lucide"
+}

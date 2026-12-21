@@ -9,10 +9,12 @@ import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import * as yaml from 'js-yaml';
 import Graph from 'graphology';
-import { loadRules } from '../../../src/engine/sqlBodyParser';
+import { compileParseRules } from '../../../src/engine/sqlBodyParser';
 import type { RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
 import { extractDacpac } from '../../../src/engine/dacpacExtractor';
+import { computeSchemas } from '../../../src/engine/shared/modelSchemas';
 import type { DatabaseModel } from '../../../src/engine/types';
+import type { SimpleExecuteResult } from '../../../src/types/database';
 
 // ─── Directory resolution ────────────────────────────────────────────────────
 
@@ -37,17 +39,36 @@ export function rootPath(...segments: string[]): string {
  * Uses the AI dacpac (superset of AdventureWorks + [ai] schema).
  */
 export async function loadAdventureWorksModel(): Promise<DatabaseModel> {
-  loadParseRules();
   const buffer = readFileSync(testPath('AdventureWorks2025_AI.dacpac'));
-  return extractDacpac(buffer);
+  return extractDacpac(PARSE_RULES, buffer);
 }
 
 // ─── Parse Rules Loading ────────────────────────────────────────────────────
 
-/** Load parse rules from assets/defaultParseRules.yaml (single source of truth) */
-export function loadParseRules() {
-  const rulesYaml = readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8');
-  loadRules(yaml.load(rulesYaml) as RawParseRulesConfig);
+/** Compiled parse rules of assets/defaultParseRules.yaml (single source of truth). */
+export const PARSE_RULES = compileParseRules(
+  yaml.load(readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8')) as RawParseRulesConfig,
+).rules;
+
+export const dmvColumnNames = {
+  nodes: ['schema_name', 'object_name', 'type_code', 'body_script'],
+  columns: [
+    'schema_name', 'table_name', 'ordinal', 'column_name', 'type_name', 'max_length',
+    'precision', 'scale', 'is_nullable', 'is_identity', 'is_computed',
+  ],
+  dependencies: ['referencing_schema', 'referencing_name', 'referenced_schema', 'referenced_name'],
+} as const;
+
+/** Build DMV results with explicit SQL NULL cells and literal display values. */
+export function makeDmvResult(
+  names: readonly string[], values: (string | null)[][],
+): SimpleExecuteResult {
+  const columnInfo = names.map(columnName => ({ columnName }));
+  const rows = values.map(row => row.map(value => ({
+    displayValue: value ?? '',
+    isNull: value === null,
+  })));
+  return { rowCount: rows.length, columnInfo, rows };
 }
 
 // ─── Graph Helper ───────────────────────────────────────────────────────────
@@ -72,6 +93,18 @@ export function makeGraph(
     }
   }
   return g;
+}
+
+/** Build a typed `DatabaseModel` from nodes + edges; schemas default to those of the nodes. */
+export function modelOf(
+  parts: Pick<DatabaseModel, 'nodes' | 'edges'> & Partial<DatabaseModel>,
+): DatabaseModel {
+  return {
+    schemas: computeSchemas(parts.nodes, parts.identifierCaseSensitive),
+    catalog: {},
+    neighborIndex: {},
+    ...parts,
+  };
 }
 
 // ─── Parser Helpers ─────────────────────────────────────────────────────────

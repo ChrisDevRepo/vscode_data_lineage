@@ -1,12 +1,22 @@
+/* React Flow 13 ships its styles in the `xyflow` layer: after Tailwind's base reset, below
+   utilities. The import lives here, after the layer statement: a separate vendor stylesheet would
+   load first in the HTML and pin `xyflow` below Tailwind's base layer. */
+@layer theme, base, xyflow, components, utilities;
+
 @import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@xyflow/react/style.css';
+
+/* Scope of every global rule below: the mount root (`ln-root`), the floating-ui portal nodes and
+   the shadcn `[data-slot]` portals of the chat. Portals render into `document.body`, outside the
+   mount root; `body:has(.ln-root)` keeps the `data-slot` selectors off pages that do not mount
+   this app, so an embedding page's own elements keep their look. */
 
 /* Implicit borders use the neutral theme token instead of inheriting text color. */
 @layer base {
-  *,
-  ::after,
-  ::before,
-  ::backdrop,
-  ::file-selector-button {
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) ::after,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) ::before {
     border-color: var(--color-gray-200, currentcolor);
   }
 }
@@ -14,82 +24,26 @@
 /* #region Theme Variables */
 
 :root {
-  /* Background colors */
-  --ln-bg: var(--vscode-editor-background, #ffffff);
-  --ln-bg-secondary: var(--vscode-sideBar-background, #f3f4f6);
-  --ln-bg-elevated: var(--vscode-dropdown-background, #ffffff);
-  /* High-contrast themes leave editorGroupHeader.tabsBackground unset: fall back to the editor background, never a fixed light colour (the HC foreground is white). */
-  --ln-toolbar-bg: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-editor-background, #f8f8f8));
-  --ln-widget-bg: var(--vscode-editorWidget-background, #ffffff);
-  --ln-widget-border: var(--vscode-editorWidget-border, #c8c8c8);
-  --ln-sidebar-header-bg: var(--vscode-sideBarSectionHeader-background, var(--vscode-sideBar-background, #e8e8e8));
-  --ln-sidebar-header-fg: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-sideBar-foreground, var(--vscode-foreground, #1f2937)));
 
-  /* Foreground colors */
-  --ln-fg: var(--vscode-editor-foreground, #1f2937);
-  --ln-fg-muted: var(--vscode-descriptionForeground, #6b7280);
-  /* Tertiary text and glyphs (counts, separators, close marks) must meet AA: --vscode-disabledForeground is a
+  /* Tertiary text and glyphs (counts, separators, close marks) must meet AA: the host's disabled-foreground colour is a
      translucent grey (2.1:1 on the light toolbar) and stays only for decoration and disabled looks. */
   --ln-fg-dim: var(--ln-fg-muted);
-  --ln-fg-disabled: var(--vscode-disabledForeground, #9ca3af);
-  --ln-text-link: var(--vscode-textLink-foreground, #2563eb);
 
-  /* Border colors */
-  --ln-border: var(--vscode-panel-border, #e5e7eb);
-  --ln-border-light: var(--vscode-widget-border, #e5e7eb);
-
-  /* Input colors */
-  --ln-input-bg: var(--vscode-input-background, #ffffff);
-  /* Input boundaries need 3:1 against the surroundings (WCAG 1.4.11); the Modern themes' own --vscode-input-border
+  /* Input boundaries need 3:1 against the surroundings (WCAG 1.4.11); the Modern themes' own input border
      is about 1.5:1, so the boundary is the input text colour mixed into its background. HC themes use their border. */
   --ln-input-border: color-mix(in srgb, var(--ln-input-fg) 60%, var(--ln-input-bg));
-  --ln-input-fg: var(--vscode-input-foreground, #1f2937);
-  --ln-input-placeholder: var(--vscode-input-placeholderForeground, #9ca3af);
-
-  /* Checkbox colors */
-  --ln-checkbox-bg: var(--vscode-checkbox-background, #ffffff);
-  --ln-checkbox-border: var(--vscode-checkbox-border, #d1d5db);
-
-  /* Button colors */
-  --ln-button-bg: var(--vscode-button-background, #2563eb);
-  --ln-button-fg: var(--vscode-button-foreground, #ffffff);
-  --ln-button-hover-bg: var(--vscode-button-hoverBackground, #1d4ed8);
-  /* HC themes leave the secondary button colours unset but set a white/black foreground: transparent, never a light fallback. */
-  --ln-button-secondary-bg: var(--vscode-button-secondaryBackground, transparent);
-  --ln-button-secondary-fg: var(--vscode-button-secondaryForeground, #374151);
-  --ln-button-secondary-hover-bg: var(--vscode-button-secondaryHoverBackground, var(--ln-hover-bg));
-
-  /* Interactive colors */
-  --ln-focus-border: var(--vscode-focusBorder, #2563eb);
-  --ln-hover-bg: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.04));
-  --ln-selection-bg: var(--vscode-list-activeSelectionBackground, #2563eb);
-
-  /* Warning colors */
-  --ln-warning-bg: var(--vscode-editorWarning-background, rgba(255, 200, 0, 0.1));
-  --ln-warning-border: var(--vscode-editorWarning-border, #cca700);
-  /* List text token: readable on light themes; high contrast has none, so it falls back. */
-  --ln-warning-fg: var(--vscode-list-warningForeground, var(--vscode-editorWarning-foreground, #cca700));
-
-  /* Analysis colors */
-  --ln-analysis-bg: var(--vscode-editorInfo-background, rgba(0, 120, 215, 0.08));
-  --ln-analysis-border: var(--vscode-editorInfo-border, #3794ff);
-  --ln-analysis-icon: var(--vscode-editorInfo-foreground, #3794ff);
 
   /* AI colors (purple) */
-  --ln-ai-bg: rgba(136, 71, 255, 0.08);
-  --ln-ai-border: #8847ff;
-  --ln-ai-icon: #8847ff;
+  --ln-ai-accent: #8847ff;
+  --ln-ai-bg: color-mix(in srgb, var(--ln-ai-accent) 8%, transparent);
+  --ln-ai-border: var(--ln-ai-accent);
+  --ln-ai-icon: var(--ln-ai-accent);
 
-  /* Error foreground (inline text errors, delete confirmations) */
-  --ln-error-fg: var(--vscode-editorError-foreground, var(--vscode-inputValidation-errorBorder, #be1100));
-
-  /* Validation colors */
-  --ln-validation-error-bg: var(--vscode-inputValidation-errorBackground, rgba(255, 0, 0, 0.1));
-  --ln-validation-error-border: var(--vscode-inputValidation-errorBorder, #be1100);
-  --ln-validation-warning-bg: var(--vscode-inputValidation-warningBackground, rgba(255, 200, 0, 0.1));
-  --ln-validation-warning-border: var(--vscode-inputValidation-warningBorder, #c8a000);
-  --ln-validation-info-bg: var(--vscode-inputValidation-infoBackground, rgba(0, 120, 255, 0.08));
-  --ln-validation-info-border: var(--vscode-inputValidation-infoBorder, #007acc);
+  /* SQL token colours of the code block (--ln-input-bg): each is mixed toward the foreground, the
+     colour with the most contrast against that background, so it holds in any theme. */
+  --ln-sql-keyword: color-mix(in srgb, var(--ln-text-link) 60%, var(--ln-fg));
+  --ln-sql-operator: color-mix(in srgb, var(--ln-fg-muted) 50%, var(--ln-fg));
+  --ln-sql-function: color-mix(in srgb, var(--ln-ai-icon) 35%, var(--ln-fg));
 
   /* Node colors */
   --ln-node-bg: rgba(255, 255, 255, 0.95);
@@ -126,35 +80,30 @@
   --ln-lit-edge-width-boost: 0.6px;
   --ln-lit-edge-min-width: 2px;
 
-  /* Wizard (start screen) — always dark/black palette regardless of VS Code theme.
-     Use --ln-wizard-* for ALL start screen + modal colors. Never use --vscode-* tokens
-     or --ln-* theme vars here — the wizard background is always #000000. */
-  --ln-wizard-bg: #000000;
+  /* The wizard and its modals use the logo's dark palette across host themes. */
+  --ln-wizard-bg: #010302;
   --ln-wizard-fg: #ffffff;
   --ln-wizard-border: #2a2a3a;
   --ln-wizard-input-bg: #1a1a24;
   --ln-wizard-btn-bg: #2a2a3a;
   --ln-wizard-btn-border: #3a3a4a;
   --ln-wizard-btn-hover-bg: #3a3a4e;
-  --ln-wizard-input-border: #6a6a80;  /* 4.0:1 on the black panel (WCAG 1.4.11) */
+  --ln-wizard-input-border: #6a6a80;  /* 3.9:1 on the dark panel (WCAG 1.4.11) */
   --ln-wizard-hover-bg: rgba(255, 255, 255, 0.06);
   --ln-wizard-link: #60a5fa;
   --ln-wizard-fg-dim: rgba(255, 255, 255, 0.55);
-  --ln-wizard-fg-muted: rgba(255, 255, 255, 0.7); /* muted text that must meet AA on black */
-  --ln-wizard-error: #f87171;   /* red-400 — legible on black, no theme fallback needed */
+  --ln-wizard-fg-muted: rgba(255, 255, 255, 0.7); /* muted text that must meet AA on the panel */
+  --ln-wizard-error: #f87171;   /* red-400 — legible on the panel, no theme fallback needed */
   --ln-wizard-warning: #fbbf24; /* amber-400 */
   --ln-wizard-success: #34d399; /* emerald-400 */
   --ln-wizard-info: #94a3b8;    /* slate-400 */
 
-  /* Toolbar active */
-  --ln-toolbar-active-bg: var(--vscode-toolbar-activeBackground, rgba(0, 0, 0, 0.1));
+  /* Fallbacks of --ln-ai-gn and --ln-ai-or, and the shadows of the AI badge chip and the legend (none in HC themes, which draw a border). */
+  --ln-success-border: #22c55e;
+  --ln-orange-border: #f97316;
+  --ln-chip-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --ln-legend-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 
-  /* AI highlight/badge colors — two-letter codes, themed via --vscode-charts-* tokens */
-  --ln-ai-bu: var(--vscode-charts-blue,   var(--ln-analysis-border));
-  --ln-ai-gn: var(--vscode-charts-green,  #22c55e);
-  --ln-ai-rd: var(--vscode-charts-red,    var(--ln-validation-error-border));
-  --ln-ai-ye: var(--vscode-charts-yellow, var(--ln-warning-border));
-  --ln-ai-or: var(--vscode-charts-orange, #f97316);
   --ln-ai-gy: var(--ln-fg-muted);
 
   /* AI glow/shadow — pre-computed rgba for boxShadow (can't append alpha to var()) */
@@ -179,8 +128,95 @@
   --ln-minimap-cluster-stroke: rgba(0, 0, 0, 0.78);
 }
 
+/* The host contract: a neutral light default for every token a host maps. A host stylesheet
+   overrides these on `:root` (the VS Code mapping is `host-vscode/webview/theme.css`); a host
+   that maps none still renders. */
+:root {
+  --ln-bg: #ffffff;
+  --ln-bg-secondary: #f3f4f6;
+  --ln-bg-elevated: #ffffff;
+  --ln-toolbar-bg: #f8f8f8;
+  --ln-widget-bg: #ffffff;
+  --ln-widget-border: #c8c8c8;
+  --ln-sidebar-header-bg: #e8e8e8;
+  --ln-sidebar-header-fg: #1f2937;
+  --ln-fg: #1f2937;
+  --ln-fg-muted: #6b7280;
+  --ln-fg-disabled: #9ca3af;
+  --ln-fg-description: var(--ln-fg-muted);
+  --ln-text-link: #2563eb;
+  --ln-border: #e5e7eb;
+  --ln-border-light: #e5e7eb;
+  --ln-input-bg: #ffffff;
+  --ln-input-fg: #1f2937;
+  --ln-input-placeholder: #9ca3af;
+  --ln-checkbox-bg: #ffffff;
+  --ln-checkbox-border: #d1d5db;
+  --ln-button-bg: #2563eb;
+  --ln-button-fg: #ffffff;
+  --ln-button-hover-bg: #1d4ed8;
+  --ln-button-secondary-bg: transparent;
+  --ln-button-secondary-fg: #374151;
+  --ln-button-secondary-hover-bg: var(--ln-hover-bg);
+  --ln-focus-border: #2563eb;
+  --ln-focus-outline: var(--ln-focus-border);
+  --ln-hover-bg: rgba(0, 0, 0, 0.04);
+  --ln-selection-bg: #2563eb;
+  --ln-warning-bg: rgba(255, 200, 0, 0.1);
+  --ln-warning-border: #cca700;
+  --ln-warning-fg: #cca700;
+  --ln-analysis-bg: rgba(0, 120, 215, 0.08);
+  --ln-analysis-border: #3794ff;
+  --ln-analysis-icon: #3794ff;
+  --ln-sql-string: var(--ln-fg);
+  --ln-sql-number: var(--ln-fg);
+  --ln-error-fg: #be1100;
+  --ln-error-text: var(--ln-error-fg);
+  --ln-editor-error-fg: #f14c4c;
+  --ln-validation-error-bg: rgba(255, 0, 0, 0.1);
+  --ln-validation-error-border: #be1100;
+  --ln-validation-error-fg: var(--ln-error-fg);
+  --ln-validation-error-outline: var(--ln-validation-error-border);
+  --ln-validation-warning-bg: rgba(255, 200, 0, 0.1);
+  --ln-validation-warning-border: #c8a000;
+  --ln-validation-info-bg: rgba(0, 120, 255, 0.08);
+  --ln-validation-info-border: #007acc;
+  --ln-success-fg: #73c991;
+  --ln-chat-font-size: 13px;
+  --ln-toolbar-active-bg: rgba(0, 0, 0, 0.1);
+  --ln-ai-bu: var(--ln-analysis-border);
+  --ln-ai-gn: var(--ln-success-border);
+  --ln-ai-rd: var(--ln-validation-error-border);
+  --ln-ai-ye: var(--ln-warning-border);
+  --ln-ai-or: var(--ln-orange-border);
+  --ln-chart-purple: #a78bfa;
+  --ln-chart-green: #2dd4bf;
+  --ln-symbol-function: var(--ln-fg);
+  --ln-font-family: sans-serif;
+  --ln-font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --ln-font-ui: var(--ln-font-body);
+  --ln-font-editor: monospace;
+  --ln-font-editor-mono: monospace;
+  --ln-detail-tab-border: #444;
+  --ln-detail-tab-bg: var(--ln-bg);
+  --ln-detail-tab-button-bg: var(--ln-button-secondary-bg);
+  --ln-detail-tab-button-fg: var(--ln-button-secondary-fg);
+  --ln-detail-tab-active-bg: var(--ln-button-bg);
+  --ln-detail-tab-active-fg: var(--ln-button-fg);
+  --ln-trace-action-border: rgba(255, 255, 255, 0.72);
+  --ln-trace-action-disabled-bg: #9aa0a6;
+  --ln-trace-action-disabled-border: rgba(255, 255, 255, 0.4);
+  --ln-trace-add-bg: #188038;
+  --ln-trace-prune-bg: #c5221f;
+  --ln-picker-disabled-fg: var(--ln-fg-muted);
+  --ln-trace-config-bg: var(--ln-bg);
+  --ln-find-match-bg: #ea5c0055;
+}
+
+/* Theme variants, keyed on the `data-ln-theme` the host sets on the body (`dark`, `contrast-dark`,
+   `contrast-light`, `light`). */
 /* Dark Theme Overrides */
-body[data-vscode-theme-kind="vscode-dark"] {
+body[data-ln-theme="dark"] {
   --ln-edge-min-strength: 0.5;
   --ln-input-border: color-mix(in srgb, var(--ln-input-fg) 50%, var(--ln-input-bg));
   --ln-node-bg: rgba(30, 30, 30, 0.95);
@@ -189,7 +225,7 @@ body[data-vscode-theme-kind="vscode-dark"] {
   --ln-node-shadow-dimmed: 0 1px 2px rgba(0, 0, 0, 0.15);
   --ln-node-shadow-elevated: 0 4px 14px rgba(0, 0, 0, 0.55);
   --ln-dropdown-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
-  --ln-hover-bg: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.08));
+  --ln-hover-bg: rgba(255, 255, 255, 0.08);
   --ln-highlight-yellow: #b25000;
   --ln-highlight-yellow-glow: rgba(178, 80, 0, 0.5);
   --ln-highlight-yellow-shadow: rgba(178, 80, 0, 0.35);
@@ -213,17 +249,17 @@ body[data-vscode-theme-kind="vscode-dark"] {
 }
 
 /* High Contrast Theme Overrides */
-body[data-vscode-theme-kind="vscode-high-contrast"] {
-  --ln-input-border: var(--vscode-input-border, var(--vscode-contrastBorder, #6fc3df));
+body[data-ln-theme="contrast-dark"] {
+  --ln-input-border: var(--ln-contrast-input-border, #6fc3df);
   --ln-edge-min-strength: 1;
   --ln-edge-min-width-scale: 1;
-  --ln-node-bg: var(--vscode-editor-background, #000000);
-  --ln-node-border: var(--vscode-contrastBorder, #6fc3df);
-  --ln-node-shadow: 0 0 0 2px var(--vscode-contrastBorder, #6fc3df);
+  --ln-node-bg: var(--ln-bg);
+  --ln-node-border: var(--ln-contrast-border, #6fc3df);
+  --ln-node-shadow: 0 0 0 2px var(--ln-contrast-border, #6fc3df);
   --ln-node-shadow-dimmed: none;
-  --ln-node-shadow-elevated: 0 0 0 3px var(--vscode-contrastBorder, #6fc3df);
-  --ln-dropdown-shadow: 0 0 0 2px var(--vscode-contrastBorder, #6fc3df);
-  --ln-border: var(--vscode-contrastBorder, #6fc3df);
+  --ln-node-shadow-elevated: 0 0 0 3px var(--ln-contrast-border, #6fc3df);
+  --ln-dropdown-shadow: 0 0 0 2px var(--ln-contrast-border, #6fc3df);
+  --ln-border: var(--ln-contrast-border, #6fc3df);
   --ln-highlight-yellow: #fbbf24;
   --ln-highlight-yellow-glow: rgba(251, 191, 36, 0.6);
   --ln-highlight-yellow-shadow: rgba(251, 191, 36, 0.4);
@@ -234,6 +270,11 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
   --ln-ai-bu-shadow: rgba(96, 165, 250, 0.4);
   --ln-ai-gn-glow: rgba(74, 222, 128, 0.6);
   --ln-ai-gn-shadow: rgba(74, 222, 128, 0.4);
+  --ln-ai-accent: #b794ff;
+  --ln-success-border: #4ade80;
+  --ln-orange-border: #fb923c;
+  --ln-chip-shadow: none;
+  --ln-legend-shadow: none;
   --ln-ai-rd-glow: rgba(248, 113, 113, 0.6);
   --ln-ai-rd-shadow: rgba(248, 113, 113, 0.4);
   --ln-ai-ye-glow: rgba(250, 204, 21, 0.6);
@@ -243,21 +284,22 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
   --ln-ai-gy-glow: rgba(209, 213, 219, 0.6);
   --ln-ai-gy-shadow: rgba(209, 213, 219, 0.4);
   --ln-minimap-mask: rgba(255, 255, 255, 0.2);
-  --ln-minimap-mask-stroke: var(--vscode-contrastBorder);
+  --ln-minimap-mask-stroke: var(--ln-contrast-border);
   --ln-minimap-mask-stroke-width: 2;
-  --ln-minimap-cluster-stroke: var(--vscode-contrastBorder);
+  --ln-minimap-cluster-stroke: var(--ln-contrast-border);
 }
-body[data-vscode-theme-kind="vscode-high-contrast-light"] {
-  --ln-input-border: var(--vscode-input-border, var(--vscode-contrastBorder, #0f4a85));
+
+body[data-ln-theme="contrast-light"] {
+  --ln-input-border: var(--ln-contrast-input-border, #0f4a85);
   --ln-edge-min-strength: 1;
   --ln-edge-min-width-scale: 1;
-  --ln-node-bg: var(--vscode-editor-background, #ffffff);
-  --ln-node-border: var(--vscode-contrastBorder, #0f4a85);
-  --ln-node-shadow: 0 0 0 2px var(--vscode-contrastBorder, #0f4a85);
+  --ln-node-bg: var(--ln-bg);
+  --ln-node-border: var(--ln-contrast-border, #0f4a85);
+  --ln-node-shadow: 0 0 0 2px var(--ln-contrast-border, #0f4a85);
   --ln-node-shadow-dimmed: none;
-  --ln-node-shadow-elevated: 0 0 0 3px var(--vscode-contrastBorder, #0f4a85);
-  --ln-dropdown-shadow: 0 0 0 2px var(--vscode-contrastBorder, #0f4a85);
-  --ln-border: var(--vscode-contrastBorder, #0f4a85);
+  --ln-node-shadow-elevated: 0 0 0 3px var(--ln-contrast-border, #0f4a85);
+  --ln-dropdown-shadow: 0 0 0 2px var(--ln-contrast-border, #0f4a85);
+  --ln-border: var(--ln-contrast-border, #0f4a85);
   --ln-highlight-yellow: #ca8a04;
   --ln-highlight-yellow-glow: rgba(202, 138, 4, 0.5);
   --ln-highlight-yellow-shadow: rgba(202, 138, 4, 0.35);
@@ -268,6 +310,11 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] {
   --ln-ai-bu-shadow: rgba(37, 99, 235, 0.35);
   --ln-ai-gn-glow: rgba(22, 163, 74, 0.5);
   --ln-ai-gn-shadow: rgba(22, 163, 74, 0.35);
+  --ln-ai-accent: #5b21b6;
+  --ln-success-border: #16a34a;
+  --ln-orange-border: #ea580c;
+  --ln-chip-shadow: none;
+  --ln-legend-shadow: none;
   --ln-ai-rd-glow: rgba(190, 17, 0, 0.5);
   --ln-ai-rd-shadow: rgba(190, 17, 0, 0.35);
   --ln-ai-ye-glow: rgba(161, 98, 7, 0.5);
@@ -277,15 +324,16 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] {
   --ln-ai-gy-glow: rgba(75, 85, 99, 0.5);
   --ln-ai-gy-shadow: rgba(75, 85, 99, 0.35);
   --ln-minimap-mask: rgba(0, 0, 0, 0.2);
-  --ln-minimap-mask-stroke: var(--vscode-contrastBorder);
+  --ln-minimap-mask-stroke: var(--ln-contrast-border);
   --ln-minimap-mask-stroke-width: 2;
-  --ln-minimap-cluster-stroke: var(--vscode-contrastBorder);
+  --ln-minimap-cluster-stroke: var(--ln-contrast-border);
 }
 
-/* Light theme graph contrast (WCAG 2.2 SC 1.4.11): the default node border (15% black) and slate edges
-   sit near 1.4:1 and 2.6:1 on a white canvas. Both stay fixed light-theme colours: a neutral grey node border
-   at 3:1 and the slate edge hue darkened to 3.5:1 on white; the edge density fade still softens dense graphs. */
-body[data-vscode-theme-kind="vscode-light"] {
+/* Light theme graph contrast (WCAG 2.2 SC 1.4.11): the default node border (15% black) and slate
+   edges sit near 1.4:1 and 2.6:1 on a white canvas. Both stay fixed light-theme colours: a
+   neutral grey node border at 3:1 and the slate edge hue darkened to 3.5:1 on white; the edge
+   density fade still softens dense graphs. */
+body[data-ln-theme="light"] {
   --ln-node-border: #939393;
   --ln-edge-color-base: #7c8ba1;
   --ln-edge-color: var(--ln-edge-color-base);
@@ -293,34 +341,60 @@ body[data-vscode-theme-kind="vscode-light"] {
 
 /* #endregion */
 
+/* #region Chat (assistant-ui) theme */
+
+/* The shipped chat components (src/components/chat/vendor) use shadcn's colour names. They exist
+   nowhere else in the app, so one global @theme maps each to a --ln-* theme token. These utilities
+   look the same in every view. */
+@theme {
+  --color-background: var(--ln-bg);
+  --color-foreground: var(--ln-fg);
+  --color-muted: var(--ln-bg-secondary);
+  --color-muted-foreground: var(--ln-fg-muted);
+  --color-accent: var(--ln-hover-bg);
+  --color-accent-foreground: var(--ln-fg);
+  --color-primary: var(--ln-button-bg);
+  --color-primary-foreground: var(--ln-button-fg);
+  --color-secondary: var(--ln-button-secondary-bg);
+  --color-secondary-foreground: var(--ln-button-secondary-fg);
+  --color-destructive: var(--ln-error-fg);
+  --color-border: var(--ln-border);
+  --color-input: var(--ln-input-border);
+  --color-ring: var(--ln-focus-border);
+  --color-popover: var(--ln-widget-bg);
+  --color-popover-foreground: var(--ln-fg);
+}
+
+/* Variants the chat components declare; no graph component uses `dark:` or `data-open`. `dark:` follows the host's `data-ln-theme` on the body, not the OS; Tailwind reads variants only from this stylesheet, so its theme selector stays here. */
+@custom-variant dark (&:is(body[data-ln-theme="dark"] *, body[data-ln-theme="contrast-dark"] *));
+@custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
+@custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+/* #endregion */
+
 /* #region Global Resets */
 
-* {
-  box-sizing: border-box;
+.ln-root, [data-floating-ui-portal],
+body:has(.ln-root) [data-slot$="-content"] {
+  font-family: var(--ln-font-body);
 }
 
-html, body, #root {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-}
-
-body {
-  font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
-}
-
-/* `workbench.reduceMotion` — VS Code sets this class on the body. Transitions here are
-   decorative and are dropped; the loading spinner keeps its animation, because a frozen
-   spinner reads as a hung view rather than as reduced motion. */
-body.vscode-reduce-motion *,
-body.vscode-reduce-motion *::before,
-body.vscode-reduce-motion *::after {
+/* A host enables reduced motion with `data-ln-reduce-motion` on the body. The spinner keeps its
+   animation to distinguish loading from an unresponsive view. */
+body[data-ln-reduce-motion] *,
+body[data-ln-reduce-motion] *::before,
+body[data-ln-reduce-motion] *::after {
   transition: none !important;
 }
+body[data-ln-reduce-motion] *:not(.animate-spin),
+body[data-ln-reduce-motion] *:not(.animate-spin)::before,
+body[data-ln-reduce-motion] *:not(.animate-spin)::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}
 
-/* The same rule for the OS preference, which VS Code does not mirror into the class above: a user
-   who asked the system for reduced motion gets it whether or not `workbench.reduceMotion` is set. */
+/* The same rule for the OS preference: a user who asked the system for reduced motion gets it whether or not the host sets
+   the attribute above. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -328,11 +402,23 @@ body.vscode-reduce-motion *::after {
     transition: none !important;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *:not(.animate-spin)::before,
+  *:not(.animate-spin)::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
 
-/* Keyboard focus ring for every control that has no component-specific ring. The UA default colour is the OS
-   accent (orange on some Macs, 2.3:1 on the light banner); the theme's focusBorder reaches 3:1 in all themes
-   (WCAG 2.4.7, 1.4.11). `:where` keeps this at zero specificity so any component ring below still wins; `.ln-input` keeps its own border ring and `tabindex=-1` containers (menus, dialogs) take focus by script, not by Tab. */
-:where(button, a[href], input:not(.ln-input), select, textarea, summary, [tabindex]:not([tabindex='-1'])):focus-visible {
+/* Keyboard focus ring for every control that has no component-specific ring. The UA default
+   colour is the OS accent (orange on some Macs, 2.3:1 on the light banner); the theme's
+   focusBorder reaches 3:1 in all themes (WCAG 2.4.7, 1.4.11). `:where` keeps this at zero
+   specificity so any component ring below still wins; `.ln-input` keeps its own border ring and
+   `tabindex=-1` containers (menus, dialogs) take focus by script, not by Tab. */
+:where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])
+  :where(button, a[href], input:not(.ln-input), select, textarea, summary,
+    [tabindex]:not([tabindex='-1'])):focus-visible {
   outline: 2px solid var(--ln-focus-border);
   outline-offset: 1px;
 }
@@ -356,7 +442,7 @@ body.vscode-reduce-motion *::after {
   background: var(--ln-bg-elevated);
   color: var(--ln-fg);
   border: 1px solid var(--ln-border-light);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--ln-chip-shadow);
 }
 
 /* Report-section focus, on the labels only: the focused section's badges read lit and every other
@@ -417,6 +503,177 @@ body.vscode-reduce-motion *::after {
 
 /* #endregion */
 
+/* #region Chat dock */
+
+/* Tailwind's own palette and fonts are used by the graph too (`font-mono`, `shadow-lg`, ...), so they
+   are redefined only inside the chat pane. Chat utilities resolve to --ln-* theme tokens, while
+   the graph keeps Tailwind's defaults. white and black are the on-scrim pair (inverse of
+   the theme), blue the live indicator, amber and red the warning and error tints. Radix renders the
+   popover, tooltip and dialog into `document.body`, outside the pane, so the shipped components'
+   `data-slot` hooks carry the same remap while this app is mounted. */
+.ln-chat-dock-pane,
+:where(body:has(.ln-root)) :is([data-slot="popover-content"], [data-slot="model-selector-content"],
+  [data-slot="tooltip-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"]) {
+  --font-sans: var(--ln-font-ui);
+  --font-mono: var(--ln-font-editor);
+  --text-xs: calc(var(--ln-chat-font-size) * 0.85);
+  --text-sm: var(--ln-chat-font-size);
+  --text-base: calc(var(--ln-chat-font-size) * 1.1);
+  --text-lg: calc(var(--ln-chat-font-size) * 1.25);
+  --color-white: var(--ln-bg);
+  --color-black: var(--ln-fg);
+  --color-blue-400: var(--ln-text-link);
+  --color-blue-500: var(--ln-text-link);
+  --color-amber-200: var(--ln-warning-fg);
+  --color-amber-400: var(--ln-warning-border);
+  --color-amber-500: var(--ln-warning-border);
+  --color-amber-800: var(--ln-warning-fg);
+  --color-red-200: var(--ln-error-fg);
+}
+/* Shadow utilities fall back to `var(--tw-shadow-color, <black literal>)`, and Tailwind registers
+   `--tw-shadow-color` as non-inherited, so it is set on each element, in the base layer so an explicit
+   `shadow-<color>` utility still wins. */
+@layer base {
+  .ln-chat-dock-pane *,
+  :where(body:has(.ln-root)) :is([data-slot="popover-content"], [data-slot="model-selector-content"],
+  [data-slot="tooltip-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"]),
+  :where(body:has(.ln-root)) :is([data-slot="popover-content"], [data-slot="model-selector-content"],
+  [data-slot="tooltip-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"]) * {
+    --tw-shadow-color: color-mix(in srgb, var(--ln-fg) 20%, transparent);
+  }
+}
+
+/* The graph with the chat pane docked on its right edge. ChatDock sets --ln-chat-width (the
+   user's width) and the limits; the rail is that width held between them, and it is both the
+   space the graph column leaves free and the pane's width. The column scrolls when its content
+   is wider than the space left. Collapsed, the chat takes no room: its tab lies over the column's
+   right edge, and `--ln-chat-cover` is the width of that strip (0 while the pane is open, which
+   sits beside the column). The report panel and its rail end at the strip, so the tab never
+   lies over their controls. */
+.ln-chat-dock-host {
+  --ln-chat-rail: clamp(var(--ln-chat-min), var(--ln-chat-width), var(--ln-chat-max));
+  --ln-chat-tab: 2.25rem;
+  --ln-chat-cover: var(--ln-chat-tab);
+  position: relative;
+  height: 100%;
+  box-sizing: border-box;
+}
+.ln-chat-dock-host[data-open] {
+  --ln-chat-cover: 0px;
+  padding-right: var(--ln-chat-rail);
+}
+.ln-chat-dock-main {
+  height: 100%;
+  overflow: auto;
+}
+.ln-chat-dock-pane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--ln-chat-rail);
+  display: flex;
+  flex-direction: column;
+  background: var(--ln-bg);
+  border-left: 1px solid var(--ln-border);
+  z-index: 20;
+  overflow: hidden;
+}
+/* The pane's text while the host's chat switch is off. */
+.ln-chat-dock-off {
+  margin: 0;
+  padding: 16px 36px 16px 12px;
+  color: var(--ln-fg-muted);
+  font-size: var(--text-sm);
+}
+.ln-chat-dock-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  z-index: 22;
+  cursor: col-resize;
+  touch-action: none;
+}
+.ln-chat-dock-handle:hover,
+.ln-chat-dock-host[data-resizing] .ln-chat-dock-handle {
+  background: var(--ln-focus-border);
+}
+/* A drag over the graph must not select text or reach the canvas. */
+.ln-chat-dock-host[data-resizing] {
+  user-select: none;
+  cursor: col-resize;
+}
+.ln-chat-dock-host[data-resizing] .ln-chat-dock-main {
+  pointer-events: none;
+}
+/* The composer's border is the input boundary (3:1 against the pane, WCAG 1.4.11); the template's
+   own 10 % foreground tint is about 1.1:1. */
+.ln-chat-dock-pane [data-slot="aui_composer-shell"] {
+  border-color: var(--ln-input-border);
+}
+.ln-chat-dock-pane [data-slot="aui_composer-shell"]:focus-within {
+  border-color: var(--ln-focus-border);
+}
+/* The working dot pulses between full and half opacity; at half the foreground drops below 3:1 on
+   the pane, so it pulses between full and three quarters. */
+.ln-chat-dock-pane [data-slot="aui_assistant-message-indicator"] {
+  animation-name: ln-chat-working-pulse;
+}
+@keyframes ln-chat-working-pulse {
+  50% { opacity: 0.75; }
+}
+/* The action row's left group may shrink, so a long model name in the picker trigger truncates inside
+   the pane instead of widening the composer (the template's group has no min-width). */
+.ln-chat-dock-pane .aui-composer-action-start {
+  min-width: 0;
+}
+/* The composer stays at the bottom of the pane also in an empty thread (the template centres it there). */
+.ln-chat-dock-pane .aui-thread-viewport-footer {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+}
+.ln-chat-dock-close {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  z-index: 21;
+  padding: 4px 8px;
+  color: var(--ln-fg-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.ln-chat-dock-close:hover {
+  color: var(--ln-fg);
+}
+.ln-chat-dock-rail {
+  position: absolute;
+  top: 96px;
+  right: 0;
+  z-index: 20;
+  writing-mode: vertical-rl;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--ln-chat-tab);
+  padding: 14px 0;
+  border: 1px solid var(--ln-border-light);
+  border-right: none;
+  border-radius: 8px 0 0 8px;
+  background: var(--ln-widget-bg);
+  color: var(--ln-fg);
+  cursor: pointer;
+}
+.ln-chat-dock-rail:hover {
+  background: var(--ln-hover-bg);
+}
+
+/* #endregion */
+
 /* #region AI Description Overlay */
 
 /* Anchor — docked column of the graph canvas. `resize: horizontal` gives a native drag handle at
@@ -431,7 +688,10 @@ body.vscode-reduce-motion *::after {
   max-width: 75vw;
   display: flex;
   flex-direction: column;
-  padding: 8px 0;
+  /* The right padding is the strip under the collapsed chat tab. The overlay measures the panel's
+     border box (panelBorderBox), so the inset GraphCanvas leaves beside the panel is the whole box,
+     this strip and the 8px padding included: the graph never reaches under the panel or the tab. */
+  padding: 8px var(--ln-chat-cover) 8px 0;
   z-index: 10;
   pointer-events: auto;
   resize: horizontal;
@@ -441,6 +701,7 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-anchor-left {
   left: 0;
   right: auto;
+  padding-right: 0;
 }
 .ln-ai-description-anchor-bottom {
   top: auto;
@@ -474,7 +735,7 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-railwrap {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: var(--ln-chat-cover);
   transform: translateY(-50%);
   z-index: 10;
 }
@@ -552,7 +813,7 @@ body.vscode-reduce-motion *::after {
 }
 .ln-ai-description-overlay-maximized {
   position: fixed;
-  inset: 12px;
+  inset: 12px calc(var(--ln-chat-cover) + 12px) 12px 12px;
   flex: none;
   width: auto;
   max-width: none;
@@ -585,10 +846,9 @@ body.vscode-reduce-motion *::after {
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--ln-fg-muted);
+  color: var(--ln-fg);
   padding: 2px 5px;
   border-radius: 3px;
-  opacity: 0.7;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -597,13 +857,8 @@ body.vscode-reduce-motion *::after {
   cursor: default;
   opacity: 0.35;
 }
-.ln-ai-description-action:hover {
-  opacity: 1;
+.ln-ai-description-action:hover:not(:disabled) {
   background: var(--ln-hover-bg);
-}
-.ln-ai-description-action:disabled:hover {
-  background: none;
-  opacity: 0.35;
 }
 
 /* Dock dropdown — one trigger showing the current edge; the menu lists all three positions */
@@ -664,8 +919,8 @@ body.vscode-reduce-motion *::after {
   display: flex;
   gap: 4px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, #444));
-  background: var(--vscode-editor-background);
+  border-bottom: 1px solid var(--ln-detail-tab-border);
+  background: var(--ln-detail-tab-bg);
 }
 .ln-detail-tab-button {
   padding: 3px 10px;
@@ -673,12 +928,12 @@ body.vscode-reduce-motion *::after {
   cursor: pointer;
   border: none;
   border-radius: 3px;
-  background: var(--vscode-button-secondaryBackground);
-  color: var(--vscode-button-secondaryForeground);
+  background: var(--ln-detail-tab-button-bg);
+  color: var(--ln-detail-tab-button-fg);
 }
 .ln-detail-tab-button.active {
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
+  background: var(--ln-detail-tab-active-bg);
+  color: var(--ln-detail-tab-active-fg);
 }
 
 /* Section chips — sticky navigation strip under the report header; a chip scrolls to its
@@ -715,35 +970,24 @@ body.vscode-reduce-motion *::after {
 
 /* Markdown content styling */
 .ln-ai-description-md {
-  font-size: var(--ln-ai-description-font-size, 12px);
+  /* Sizes derive from the chat font size; the overlay's A-/A+ add a step (font-0, font-1, font-2).
+     Code and headings are relative to the text, so each follows it. */
+  --ln-ai-description-font-size: calc(var(--ln-chat-font-size) + var(--ln-ai-description-step));
+  --ln-ai-description-code-font-size: calc(var(--ln-ai-description-font-size) * 0.92);
+  --ln-ai-description-h1-font-size: calc(var(--ln-ai-description-font-size) * 1.33);
+  --ln-ai-description-h2-font-size: calc(var(--ln-ai-description-font-size) * 1.17);
+  --ln-ai-description-h3-font-size: calc(var(--ln-ai-description-font-size) * 1.08);
+  font-size: var(--ln-ai-description-font-size);
   line-height: 1.6;
   color: var(--ln-fg);
   overflow-wrap: break-word;
 }
-.ln-ai-description-font-0 {
-  --ln-ai-description-font-size: 12px;
-  --ln-ai-description-code-font-size: 11px;
-  --ln-ai-description-h1-font-size: 16px;
-  --ln-ai-description-h2-font-size: 14px;
-  --ln-ai-description-h3-font-size: 13px;
-}
-.ln-ai-description-font-1 {
-  --ln-ai-description-font-size: 14px;
-  --ln-ai-description-code-font-size: 12px;
-  --ln-ai-description-h1-font-size: 18px;
-  --ln-ai-description-h2-font-size: 16px;
-  --ln-ai-description-h3-font-size: 15px;
-}
-.ln-ai-description-font-2 {
-  --ln-ai-description-font-size: 16px;
-  --ln-ai-description-code-font-size: 14px;
-  --ln-ai-description-h1-font-size: 21px;
-  --ln-ai-description-h2-font-size: 18px;
-  --ln-ai-description-h3-font-size: 17px;
-}
-/* Wrapper the KaTeX extension emits around every expression; carries the original LaTeX in
+.ln-ai-description-font-0 { --ln-ai-description-step: 0px; }
+.ln-ai-description-font-1 { --ln-ai-description-step: 2px; }
+.ln-ai-description-font-2 { --ln-ai-description-step: 4px; }
+/* Wrapper the KaTeX extension emits around every expression (the class name is its own, not a theme value); carries the original LaTeX in
    `data-latex`. Kept inline so an expression flows with the sentence around it. */
-.ln-ai-description-md .vscode-katex-container {
+.ln-ai-description-md .ln-katex-container {
   display: inline;
   max-width: 100%;
 }
@@ -751,7 +995,7 @@ body.vscode-reduce-motion *::after {
   overflow-wrap: normal;
   overflow-x: auto;
 }
-/* Display math renders as its own centred block, matching VS Code chat. */
+/* Display math renders as its own centred block. */
 .ln-ai-description-md .katex-display {
   margin: 8px 0;
   overflow-x: auto;
@@ -764,9 +1008,9 @@ body.vscode-reduce-motion *::after {
   font-weight: 600;
   color: var(--ln-fg);
 }
-.ln-ai-description-md h1 { font-size: var(--ln-ai-description-h1-font-size, 16px); }
-.ln-ai-description-md h2 { font-size: var(--ln-ai-description-h2-font-size, 14px); }
-.ln-ai-description-md h3 { font-size: var(--ln-ai-description-h3-font-size, 13px); }
+.ln-ai-description-md h1 { font-size: var(--ln-ai-description-h1-font-size); }
+.ln-ai-description-md h2 { font-size: var(--ln-ai-description-h2-font-size); }
+.ln-ai-description-md h3 { font-size: var(--ln-ai-description-h3-font-size); }
 .ln-ai-description-md p {
   margin: 6px 0;
 }
@@ -775,6 +1019,9 @@ body.vscode-reduce-motion *::after {
   margin: 6px 0;
   padding-left: 20px;
 }
+/* Tailwind's preflight resets list markers; the answers need them back. */
+.ln-ai-description-md ul { list-style-type: disc; }
+.ln-ai-description-md ol { list-style-type: decimal; }
 .ln-ai-description-md li {
   margin: 3px 0;
 }
@@ -782,8 +1029,8 @@ body.vscode-reduce-motion *::after {
   background: var(--ln-input-bg);
   padding: 1px 5px;
   border-radius: 3px;
-  font-size: var(--ln-ai-description-code-font-size, 11px);
-  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: var(--ln-ai-description-code-font-size);
+  font-family: var(--ln-font-editor-mono);
 }
 .ln-ai-description-md pre {
   background: var(--ln-input-bg);
@@ -796,6 +1043,14 @@ body.vscode-reduce-motion *::after {
   background: none;
   padding: 0;
 }
+.ln-ai-description-md code.language-sql { color: var(--ln-fg); tab-size: 4; }
+.ln-ai-description-md .ln-sql-operator,
+.ln-ai-description-md .ln-sql-comment { color: var(--ln-sql-operator); }
+.ln-ai-description-md .ln-sql-comment { font-style: italic; }
+.ln-ai-description-md .ln-sql-keyword { color: var(--ln-sql-keyword); }
+.ln-ai-description-md .ln-sql-number { color: var(--ln-sql-number); }
+.ln-ai-description-md .ln-sql-predefined { color: var(--ln-sql-function); }
+.ln-ai-description-md .ln-sql-string { color: var(--ln-sql-string); }
 .ln-ai-description-md table {
   border-collapse: collapse;
   width: 100%;
@@ -805,7 +1060,7 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-md td {
   border: 1px solid var(--ln-border);
   padding: 4px 8px;
-  font-size: var(--ln-ai-description-code-font-size, 11px);
+  font-size: var(--ln-ai-description-code-font-size);
   text-align: left;
 }
 .ln-ai-description-md th {
@@ -815,22 +1070,16 @@ body.vscode-reduce-motion *::after {
 .ln-ai-description-md strong {
   font-weight: 600;
 }
-.ln-ai-description-md a {
+.ln-ai-description-md a[href] {
   color: var(--ln-text-link);
 }
-/* Engine-assembled Objects footnote — one small muted line at section end; label and links
-   share the same small size */
+/* Engine-assembled object line. Size is the `<small>` tag the assembler writes; this rule only
+   mutes the line so it stays quieter than the section title. */
 .ln-ai-description-md .ln-ai-objects {
-  font-size: var(--ln-ai-description-code-font-size, 11px);
   color: var(--ln-fg-muted);
   border-top: 1px solid var(--ln-border-light);
   margin: 12px 0 2px;
   padding-top: 6px;
-}
-.ln-ai-description-md .ln-ai-objects .ln-ai-objects-label {
-  font-weight: 600;
-  margin-right: 6px;
-  color: var(--ln-fg-muted);
 }
 /* Engine-assembled CT column chain: collapsed supporting evidence, smaller and muted so the
    written report leads. The summary keeps the global focus ring. */
@@ -848,11 +1097,6 @@ body.vscode-reduce-motion *::after {
 }
 .ln-ai-description-md .ln-ai-column-evidence :is(th, td, code) {
   font-size: inherit;
-}
-
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-ai-description-overlay,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-ai-description-overlay {
-  border-color: var(--vscode-contrastBorder);
 }
 
 /* #endregion */
@@ -873,7 +1117,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-ai-description-ove
 }
 
 .react-flow__node.selected {
-  outline: 2px solid var(--vscode-focusBorder);
+  outline: 2px solid var(--ln-focus-outline);
   outline-offset: 2px;
 }
 
@@ -943,11 +1187,6 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-ai-description-ove
   stroke-width: var(--ln-minimap-mask-stroke-width) !important;
 }
 
-body[data-vscode-theme-kind="vscode-high-contrast"] .react-flow__minimap,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
-  border: 2px solid var(--vscode-contrastBorder);
-}
-
 .react-flow__controls {
   border-radius: 8px;
   border: 1px solid var(--ln-border);
@@ -974,20 +1213,6 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
 /* Node handle dots */
 .ln-handle {
   background: var(--ln-fg-disabled) !important;
-}
-
-/* Remove-from-view button (advanced bookmark mode) */
-.ln-node-remove-btn {
-  background: var(--ln-bg-elevated);
-  color: var(--ln-fg-muted);
-  border: 1px solid var(--ln-border-light);
-  cursor: pointer;
-  opacity: 0.6;
-  transition: opacity 0.15s, color 0.15s;
-}
-.ln-node-remove-btn:hover {
-  opacity: 1;
-  color: var(--ln-validation-error-border);
 }
 
 /* Schema cluster (expanded schema view): elevate on hover/selection so the two node kinds read apart.
@@ -1030,8 +1255,8 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
   width: 14px;
   height: 14px;
   border-radius: 999px;
-  border: 1px solid var(--vscode-button-border, rgba(255, 255, 255, 0.72));
-  color: var(--vscode-button-foreground, #ffffff);
+  border: 1px solid var(--ln-trace-action-border);
+  color: var(--ln-button-fg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1055,8 +1280,8 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
 }
 /* Grayed, non-interactive state — shown (not hidden) so the tooltip can explain why. */
 .ln-trace-node-action--disabled {
-  background: var(--vscode-disabledForeground, #9aa0a6);
-  border-color: var(--vscode-contrastBorder, rgba(255, 255, 255, 0.4));
+  background: var(--ln-trace-action-disabled-bg);
+  border-color: var(--ln-trace-action-disabled-border);
   opacity: 0.55;
   cursor: not-allowed;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18), 0 0 0 2px var(--ln-node-bg);
@@ -1073,11 +1298,11 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
 }
 .ln-trace-node-action--add {
   top: 11px;
-  background: var(--vscode-charts-green, #188038);
+  background: var(--ln-trace-add-bg);
 }
 .ln-trace-node-action--prune {
   top: 31px;
-  background: var(--vscode-charts-red, #c5221f);
+  background: var(--ln-trace-prune-bg);
 }
 .ln-trace-node-action-count {
   position: absolute;
@@ -1141,8 +1366,15 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
   font-size: 12px;
   color: var(--ln-fg);
 }
-.ln-trace-node-picker__row:hover {
+.ln-trace-node-picker__row:not(:disabled):hover {
   background: var(--ln-hover-bg);
+}
+.ln-trace-node-picker__row:disabled {
+  color: var(--ln-picker-disabled-fg);
+}
+.ln-trace-node-picker__reason {
+  margin-left: 6px;
+  font-size: 10px;
 }
 .ln-trace-node-picker__type {
   flex-shrink: 0;
@@ -1174,10 +1406,6 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .react-flow__minimap {
   z-index: 9999;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
 }
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-tooltip,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-tooltip {
-  border-color: var(--vscode-contrastBorder);
-}
 /* Wizard tooltip — forced dark (FloatingPortal escapes wizard DOM) */
 .ln-tooltip--wizard {
   background: var(--ln-wizard-input-bg);
@@ -1195,25 +1423,16 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-tooltip {
 }
 .ln-popover .ln-text { color: var(--ln-fg); }
 .ln-popover .ln-text-dim { color: var(--ln-fg-dim); }
-.ln-popover .ln-border { border-color: var(--ln-border); }
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-popover,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-popover {
-  border-color: var(--vscode-contrastBorder);
-}
+.ln-border { border-color: var(--ln-border); }
 
-/* Toolbar bar */
+/* Toolbar bar: it never wraps or scrolls; the controls that do not fit move into the "…" menu
+   (see toolbarOverflow.tsx). */
 .ln-toolbar {
   background: var(--ln-toolbar-bg);
   border-bottom: 1px solid var(--ln-border);
   position: relative;
   z-index: 50;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ln-border) transparent;
 }
-.ln-toolbar::-webkit-scrollbar { height: 3px; }
-.ln-toolbar::-webkit-scrollbar-track { background: transparent; }
-.ln-toolbar::-webkit-scrollbar-thumb { background: var(--ln-border); border-radius: 2px; }
 
 /* Text utilities */
 .ln-text { color: var(--ln-fg); }
@@ -1234,8 +1453,10 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-popover {
   border-color: var(--ln-focus-border);
   box-shadow: 0 0 0 1px var(--ln-focus-border);
 }
-.ln-input::placeholder {
+.ln-input::placeholder,
+.aui-composer-input::placeholder {
   color: var(--ln-input-placeholder);
+  opacity: 1;
 }
 
 /* Checkboxes */
@@ -1310,24 +1531,13 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-popover {
 }
 
 /* Focus ring colour on surfaces where the theme's focusBorder falls below 3:1: the mode banners (a tinted
-   warning/info/AI fill) take the text colour, the always-black wizard and help modal take the wizard link blue. */
+   warning/info/AI fill) take the text colour, the dark wizard and help modal take the wizard link blue. */
 .ln-mode-banner :focus-visible {
   outline-color: var(--ln-fg);
 }
 .ln-start-screen .ln-panel :focus-visible,
 .ln-modal :focus-visible {
   outline-color: var(--ln-wizard-link);
-}
-
-/* High contrast: the secondary button has no fill, so it gets its boundary from the contrast border, and
-   every button kind shows hover through the contrast active border (VS Code HC convention). */
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-btn-secondary,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-btn-secondary {
-  border-color: var(--vscode-contrastBorder);
-}
-body[data-vscode-theme-kind="vscode-high-contrast"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn-ghost, .ln-btn-icon):hover:not(:disabled),
-body[data-vscode-theme-kind="vscode-high-contrast-light"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn-ghost, .ln-btn-icon):hover:not(:disabled) {
-  border-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
 }
 
 /* Filter-narrowed dot indicator */
@@ -1389,10 +1599,6 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] :is(.ln-btn-primary, .
   color: var(--ln-fg);
   border: 1px solid var(--ln-widget-border);
 }
-body[data-vscode-theme-kind="vscode-high-contrast"] .ln-dropdown,
-body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
-  border-color: var(--vscode-contrastBorder);
-}
 
 /* List items with hover */
 .ln-list-item {
@@ -1410,7 +1616,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
 }
 
 /* Monaco inline search highlights (decorations API) */
-.monaco-search-highlight {
+.ln-root .monaco-search-highlight {
   background: var(--ln-highlight-yellow);
   border-radius: 2px;
 }
@@ -1492,12 +1698,6 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
   color: inherit;
 }
 
-/* HelpModal — code/pattern example block */
-.ln-help-code-block {
-  background: var(--ln-wizard-input-bg);
-  border: 1px solid var(--ln-wizard-border);
-}
-
 /* HelpModal — analysis type card */
 .ln-help-analysis-card {
   background: var(--ln-wizard-input-bg);
@@ -1524,7 +1724,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
 .ln-legend {
   background: color-mix(in srgb, var(--ln-bg-secondary) 75%, transparent);
   border: 1px solid color-mix(in srgb, var(--ln-border) 60%, transparent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--ln-legend-shadow);
 }
 .ln-legend-header {
   background: transparent;
@@ -1555,7 +1755,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
 
 /* Trace config bar */
 .ln-trace-config {
-  background: var(--vscode-editorWidget-background, var(--ln-bg));
+  background: var(--ln-trace-config-bg);
   border-bottom: 1px solid var(--ln-border);
   overflow-x: auto;
   scrollbar-width: thin;
@@ -1601,7 +1801,27 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
   background: var(--ln-bg);
 }
 
-/* Wizard panel — always black to match the logo banner */
+/* In a bounded wizard the list owns scrolling while actions keep their natural height. */
+.ln-wizard-fill {
+  height: 100%;
+}
+.ln-wizard-fill > .ln-wizard-body,
+.ln-wizard-fill .ln-schema-selector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ln-wizard-fill > .ln-wizard-body > *,
+.ln-wizard-fill .ln-schema-selector > * {
+  flex-shrink: 0;
+}
+.ln-wizard-fill > .ln-wizard-body > .ln-schema-selector,
+.ln-wizard-fill .ln-schema-selector > .ln-schema-list {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* Wizard panel */
 .ln-start-screen .ln-panel {
   background: var(--ln-wizard-bg);
   border-color: var(--ln-wizard-border);
@@ -1656,7 +1876,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
 .ln-start-screen .ln-panel .ln-btn-disabled:disabled {
   background: var(--ln-wizard-btn-bg);
   color: var(--ln-wizard-fg);
-  opacity: 1;
+  opacity: 0.45;
   border-color: var(--ln-wizard-btn-border);
 }
 .ln-start-screen .ln-panel .ln-input {
@@ -1716,7 +1936,7 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
 .ln-start-screen .ln-panel .ln-status-info svg {
   color: inherit;
 }
-/* Wizard error — always-dark-palette red, use instead of --vscode-editorError-foreground in start screen */
+/* Wizard error — always-dark-palette red, use instead of the editor error colour in start screen */
 .ln-wizard-text-error  { color: var(--ln-wizard-error); }
 .ln-wizard-error-btn   { color: var(--ln-wizard-error); border: 1px solid var(--ln-wizard-error); }
 
@@ -1742,8 +1962,8 @@ body[data-vscode-theme-kind="vscode-high-contrast-light"] .ln-dropdown {
   color-scheme: light;
 }
 
-body[data-vscode-theme-kind="vscode-dark"],
-body[data-vscode-theme-kind="vscode-high-contrast"] {
+body[data-ln-theme="dark"],
+body[data-ln-theme="contrast-dark"] {
   color-scheme: dark;
 }
 
@@ -1784,7 +2004,7 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
 }
 
 .ln-detail-search-snippet {
-  font-family: var(--vscode-editor-font-family, monospace);
+  font-family: var(--ln-font-editor-mono);
   font-size: 11px;
   color: var(--ln-fg-muted);
   white-space: pre;
@@ -1795,7 +2015,7 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
 }
 
 .ln-detail-search-result mark {
-  background: var(--vscode-editor-findMatchHighlightBackground, #ea5c0055);
+  background: var(--ln-find-match-bg);
   color: var(--ln-fg);
   border-radius: 2px;
   padding: 0 1px;
@@ -1834,6 +2054,7 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
 /* Trace tree navigator — the analysis sidebar's shell, sections, active row and footer */
 /** Card as tall as its rows, up to the canvas height; the transparent panel beneath passes pointer events through. */
 .ln-trace-tree {
+  max-width: calc(100vw - 32px);
   max-height: 100%;
   overflow: hidden;
   display: flex;
@@ -1942,18 +2163,24 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
 }
 .ln-tree-section {
   flex: 1;
-  font-size: 10px;
+  padding-left: 8px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--ln-fg-muted);
 }
-.ln-tree-grow {
+.ln-tree-level-actions {
+  display: flex;
+  align-items: center;
   flex: none;
+  margin-left: 4px;
+  border: 1px solid var(--ln-border-light);
+  border-radius: 4px;
 }
-.ln-tree-grow:disabled {
+.ln-tree-level-actions button:disabled {
   opacity: 0.35;
-  cursor: default;
+  pointer-events: none;
 }
 .ln-tree-chevron {
   width: 20px;
@@ -2000,8 +2227,28 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
   max-width: 100%;
   font-size: 12px;
 }
+.ln-tree-object {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+}
+.ln-tree-schema {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 35%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--ln-fg-muted);
+}
 .ln-tree-row[data-trace-tree-kind="level"] .ln-tree-name {
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ln-fg-muted);
 }
 .ln-tree-detail {
   font-size: 11px;
@@ -2037,6 +2284,31 @@ body[data-vscode-theme-kind="vscode-high-contrast"] {
 .ln-tree-action:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* #endregion */
+
+/* #region High contrast */
+
+/* Under a contrast theme (`data-ln-theme` `contrast-light` or `contrast-dark`) surfaces get a visible boundary from
+   `--ln-contrast-border`, the host's contrast border colour; a host that sets none keeps the text colour. The rules sit
+   last so they win over the surface rules above at equal specificity. */
+body[data-ln-theme^="contrast-"] :is(.ln-ai-description-overlay, .ln-tooltip, .ln-popover, .ln-dropdown) {
+  border-color: var(--ln-contrast-border, currentColor);
+}
+
+body[data-ln-theme^="contrast-"] .react-flow__minimap {
+  border: 2px solid var(--ln-contrast-border, currentColor);
+}
+
+/* The secondary button has no fill, so it gets its boundary from the contrast border, and every button kind shows
+   hover through the contrast active border. */
+body[data-ln-theme^="contrast-"] .ln-btn-secondary {
+  border-color: var(--ln-contrast-border, currentColor);
+}
+
+body[data-ln-theme^="contrast-"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn-ghost, .ln-btn-icon):hover:not(:disabled) {
+  border-color: var(--ln-contrast-active-border, var(--ln-focus-border));
 }
 
 /* #endregion */

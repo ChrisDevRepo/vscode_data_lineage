@@ -3,27 +3,21 @@ import { SQL_CODE, sqlCommentMask } from '../engine/shared/sqlSpans';
 
 /** Node fields required by catalog, DDL, and column search. */
 export interface SearchableNode {
-  /** Unique identifier of the node (schema.object). */
+  /** `schema.object`. */
   id: string;
-  /** Name of the database object. */
   name: string;
-  /** Schema name the object belongs to. */
   schema: string;
-  /** The type of database object (e.g., Table, View). */
   type: ObjectType;
-  /** Optional secondary type for external references. */
+  /** Secondary type for external references. */
   externalType?: string;
-  /** The raw SQL definition or body script of the object. */
+  /** Raw SQL definition or body script. */
   bodyScript?: string;
-  /** The collection of columns belonging to the object. */
   columns?: ColumnDef[];
 }
 
 /** A match inside a DDL body script or column list. */
 interface DdlMatch {
-  /** The node that contains the match. */
   node: SearchableNode;
-  /** A formatted snippet showing the context of the match. */
   snippet: string;
 }
 
@@ -31,7 +25,7 @@ interface DdlMatch {
  * One match in a body script, shaped like a grep result. A body with several matches yields one
  * entry per match; `snippet` adds the context lines around `line`/`text`.
  */
-export interface BodyMatch extends DdlMatch {
+interface BodyMatch extends DdlMatch {
   /** 1-based line number of the match within the body script. */
   line: number;
   /** The matching line, right-trimmed. */
@@ -51,11 +45,8 @@ export interface BodyMatch extends DdlMatch {
   enclosingPredicate?: string;
 }
 
-/** Context lines around a match from {@link searchBodyScripts}; one governor for both callers. */
+/** Default context lines around a match in {@link scanBodyMatches}. */
 const DEFAULT_SNIPPET_CONTEXT_LINES = 2;
-
-/** Characters the detail sidebar renders on one line before a match needs a window. */
-const SIDEBAR_LINE_CAP = 50;
 
 /**
  * Prefix of a snippet line whose non-whitespace characters all sit inside a comment. `commented`
@@ -77,9 +68,8 @@ type SearchRegexResult =
 type SearchRegexRejection = Extract<SearchRegexResult, { ok: false }>;
 
 /**
- * Longest body line, in characters, served as result text. Matching runs over the whole line; a
- * longer matching line yields no row but an {@link OversizedLineHit} locator from
- * {@link scanBodyMatches}, so a line is never cut to an excerpt.
+ * Longest body line served as result text. Without `shape.lineCap` (grep's contract), a longer
+ * matching line yields an {@link OversizedLineHit} locator instead of a row, never a cut excerpt.
  */
 export const SEARCH_LINE_MAX_CHARS = 1000;
 
@@ -97,12 +87,9 @@ interface OversizedLineHit {
 const SEARCH_REGEX_FLAGS = 'im';
 
 /**
- * Strips a leading inline-flag group whose flags are a subset of {@link SEARCH_REGEX_FLAGS}, or
- * returns `null` when there is nothing to strip.
- *
- * `compileSearchRegex` always compiles with `i` and `m`, so a leading `(?i)`, `(?m)` or `(?im)` is
- * a lossless no-op. Other flags and the scoped form `(?i:...)` reach the engine untouched. A group
- * that is the whole pattern stays, so the normal syntax rejection reports the empty regex.
+ * Strips a leading `(?i)`, `(?m)` or `(?im)`, which are no-ops since {@link SEARCH_REGEX_FLAGS} is
+ * always in force. Other flags and scoped `(?i:...)` pass through. A group that is the whole
+ * pattern stays, so the syntax rejection reports it.
  */
 function stripRedundantInlineFlags(pattern: string): string | null {
   const match = /^\(\?([im]+)\)/.exec(pattern);
@@ -112,11 +99,9 @@ function stripRedundantInlineFlags(pattern: string): string | null {
 }
 
 /**
- * Compiles a search pattern with grep's flags ({@link SEARCH_REGEX_FLAGS}); returns the regex or
- * the rejection reason {@link regexRejectHint} turns into advice.
- *
- * Never executes the pattern or classifies its cost. A redundant leading `(?i)`/`(?m)`/`(?im)` is
- * normalized away (reported to `onNormalize`), see {@link stripRedundantInlineFlags}.
+ * Compiles a pattern with grep's flags. Never executes the pattern (untrusted input runs in the
+ * isolated search worker). A redundant leading inline-flag group is stripped and reported to
+ * `onNormalize`.
  */
 export function compileSearchRegex(pattern: string, onNormalize?: (msg: string) => void): SearchRegexResult {
   const stripped = stripRedundantInlineFlags(pattern);
@@ -133,12 +118,7 @@ export function compileSearchRegex(pattern: string, onNormalize?: (msg: string) 
   return { ok: true, regex };
 }
 
-/**
- * Names the edit that fixes a pattern {@link compileSearchRegex} refused, keyed on V8's own
- * message.
- *
- * A redundant `(?i)`/`(?m)`/`(?im)` never arrives here; `compileSearchRegex` strips it first.
- */
+/** Advice for a pattern {@link compileSearchRegex} refused, keyed on V8's message text. */
 export function regexRejectHint(pattern: string, rejection: SearchRegexRejection): string {
   const message = rejection.error.message;
   if (/\(\?P</.test(pattern) && message.includes('Invalid group')) {
@@ -181,35 +161,18 @@ export function regexRejectHint(pattern: string, rejection: SearchRegexRejection
 }
 
 /**
- * Searches the flat node catalog by object name, ranked and filtered; `limit` defaults to 20 and
- * `mode` to 'substring'.
- *
- * In substring mode, names that START with the query rank before names that merely contain it.
+ * Searches the flat node catalog by object name, ranked; `limit` defaults to 20.
+ * Names that START with the query rank before names that merely contain it.
  */
 export function searchCatalog(
   nodes: SearchableNode[],
   query: string,
-  types?: Set<ObjectType>,
-  schemas?: Set<string>,
   limit = 20,
-  mode: 'substring' | 'regex' = 'substring',
 ): SearchableNode[] {
   if (query.length < 1) return [];
-  let filtered = nodes;
-  if (types && types.size > 0) filtered = filtered.filter(n => types.has(n.type));
-  if (schemas && schemas.size > 0) filtered = filtered.filter(n => schemas.has(n.schema));
-
-  if (mode === 'regex') {
-    const compiled = compileSearchRegex(query);
-    if (!compiled.ok) return [];
-    const re = compiled.regex;
-    return filtered
-      .filter(n => re.test(n.name) || re.test(`${n.schema}.${n.name}`))
-      .slice(0, limit);
-  }
 
   const lower = query.toLowerCase();
-  const matches = filtered
+  const matches = nodes
     .map(n => ({ node: n, nameLower: n.name.toLowerCase(), idLower: n.id.toLowerCase() }))
     .filter(m => m.nameLower.includes(lower) || m.idLower.includes(lower));
 
@@ -224,58 +187,7 @@ export function searchCatalog(
   return matches.slice(0, limit).map(m => m.node);
 }
 
-/**
- * Searches SQL DDL body scripts for a term; `limit` omitted means unbounded.
- *
- * The two query forms are two contracts. A string is the detail sidebar's case-insensitive
- * substring: one match per object, the panel's line width and its own display cap. A RegExp is a
- * pattern `compileSearchRegex` accepted for `lineage_search_ddl`, with grep's contract: every match
- * in every body with its line number, no truncation. A matching line longer than
- * {@link SEARCH_LINE_MAX_CHARS} yields no row here; {@link scanBodyMatches} locates it.
- */
-export function searchBodyScripts(
-  nodes: SearchableNode[],
-  query: string | RegExp,
-  types?: Set<ObjectType>,
-  contextLines = DEFAULT_SNIPPET_CONTEXT_LINES,
-  limit?: number,
-): BodyMatch[] {
-  const regex = typeof query === 'string' ? null : query;
-  if (typeof query === 'string' && query.length < 2) return [];
-  const lower = typeof query === 'string' ? query.toLowerCase() : '';
-  const lineCap = regex === null ? SIDEBAR_LINE_CAP : Number.POSITIVE_INFINITY;
-  const cap = limit ?? Number.POSITIVE_INFINITY;
-  let filtered = nodes;
-  if (types && types.size > 0) filtered = filtered.filter(n => n.bodyScript && types.has(n.type));
-
-  const scanner = regex === null ? null : globalScanner(regex);
-
-  const matches: BodyMatch[] = [];
-  for (const node of filtered) {
-    const body = node.bodyScript;
-    if (!body) continue;
-    const matchAt = bodyMatcher(node, body, contextLines, lineCap);
-
-    if (scanner === null) {
-      const idx = body.toLowerCase().indexOf(lower);
-      if (idx < 0) continue;
-      matches.push(matchAt(idx, query as string));
-      if (matches.length >= cap) break;
-      continue;
-    }
-
-    let capped = false;
-    forEachLineMatch(scanner, body, (index, text) => {
-      matches.push(matchAt(index, text));
-      capped = matches.length >= cap;
-      return !capped;
-    });
-    if (capped) break;
-  }
-  return matches;
-}
-
-/** Complete DDL search result, including whole-line locators and admission counts. */
+/** DDL search result, including whole-line locators and counts. */
 export interface BodyScanResult {
   matches: BodyMatch[];
   total: number;
@@ -283,42 +195,61 @@ export interface BodyScanResult {
   oversized: { node: SearchableNode; lines: OversizedLineHit[] }[];
 }
 
+/** Row shape for a body scan. Omitted, the contract is grep's: every match, no truncation. */
+export interface BodyScanShape {
+  /** Context lines around a match; defaults to {@link DEFAULT_SNIPPET_CONTEXT_LINES}. */
+  contextLines?: number;
+  /** One row per object, its first match; counts then count objects, not lines. */
+  firstPerObject?: boolean;
+  /**
+   * Window width for an excerpt. With it set, a long line is windowed rather than located; without
+   * it, a line over {@link SEARCH_LINE_MAX_CHARS} is located instead.
+   */
+  lineCap?: number;
+  /** Stops the sweep once this many rows are built; counts then end at the same point. */
+  limit?: number;
+}
+
 /**
- * Sweeps a compiled pattern over every body once, building rows only while `admits(count)` holds
- * and counting the rest. Once `admits` is `false` for a count it must be `false` for every larger
- * one.
+ * The in-memory body search behind Detail Search and `lineage_search_ddl`; they differ only in
+ * `shape` and in how they use the rows. An empty or omitted `types` admits every node with a body.
+ * Where the host holds a body apart from the node (the column store), the caller fills
+ * `bodyScript` first.
  *
- * Returns the rows, the total match count, the number of objects with a match, and every matching
- * line longer than {@link SEARCH_LINE_MAX_CHARS} as a locator in `oversized` (no row, no count).
- * `matches` is complete exactly when `admits(total)` holds; otherwise it holds only the rows built
- * before the count failed and must not be served.
- *
- * Lets `lineage_search_ddl` answer an over-budget pattern from counts alone in the same pass,
- * instead of allocating a row per match only to discard it.
+ * Returns the rows, the total match count, the number of objects with a match, and (without
+ * `shape.lineCap`) each matching line over {@link SEARCH_LINE_MAX_CHARS} as an `oversized`
+ * locator, with no row and no count.
  */
 export function scanBodyMatches(
   nodes: SearchableNode[],
   regex: RegExp,
-  types: Set<ObjectType> | undefined,
-  admits: (count: number) => boolean,
+  types: ReadonlySet<ObjectType> | undefined,
+  shape: BodyScanShape = {},
 ): BodyScanResult {
+  const {
+    contextLines = DEFAULT_SNIPPET_CONTEXT_LINES,
+    firstPerObject = false,
+    lineCap = Number.POSITIVE_INFINITY,
+    limit = Number.POSITIVE_INFINITY,
+  } = shape;
+  const maxLineChars = lineCap === Number.POSITIVE_INFINITY ? SEARCH_LINE_MAX_CHARS : Number.POSITIVE_INFINITY;
   const scanner = globalScanner(regex);
   const matches: BodyMatch[] = [];
   const oversized: { node: SearchableNode; lines: OversizedLineHit[] }[] = [];
-  let building = true;
   let total = 0;
   let objects = 0;
   for (const node of nodes) {
+    if (matches.length >= limit) break;
     const body = node.bodyScript;
     if (!body || (types && types.size > 0 && !types.has(node.type))) continue;
-    const matchAt = bodyMatcher(node, body, DEFAULT_SNIPPET_CONTEXT_LINES, Number.POSITIVE_INFINITY);
+    const matchAt = bodyMatcher(node, body, contextLines, lineCap);
     const before = total;
     const longLines: OversizedLineHit[] = [];
     forEachLineMatch(scanner, body, (index, text) => {
       total++;
-      building &&= admits(total);
-      if (building) matches.push(matchAt(index, text));
-    }, hit => longLines.push(hit));
+      matches.push(matchAt(index, text));
+      return !firstPerObject && matches.length < limit;
+    }, maxLineChars, hit => longLines.push(hit));
     if (total > before) objects++;
     if (longLines.length > 0) oversized.push({ node, lines: longLines });
   }
@@ -358,28 +289,30 @@ function globalScanner(regex: RegExp): RegExp {
 }
 
 /**
- * Visits every non-empty match of a `g`-flagged `scanner` in `body`, line by line in order, until
- * `visit` returns `false`. No match spans a line break (grep's contract).
+ * Visits non-empty matches of a `g`-flagged `scanner` line by line until `visit` returns `false`.
+ * No match spans a line break (grep's contract).
  *
- * A zero-length match (`x*`, `^`) skips its position, not the line, or it would hide the real
- * matches later on that line.
+ * A zero-length match skips its position, not the line, or it would hide later real matches.
  *
- * @param onOversized - Receives a locator for each matching line longer than
- * {@link   SEARCH_LINE_MAX_CHARS}; `visit` is not called for it.
+ * @param maxLineChars - Longer matching lines go to `onOversized` and are not visited.
  */
 function forEachLineMatch(
   scanner: RegExp,
   body: string,
   visit: (index: number, text: string) => boolean | void,
+  maxLineChars: number,
   onOversized?: (hit: OversizedLineHit) => void,
 ): void {
   let lineStart = 0;
   for (let line = 1; ; line++) {
     const newline = body.indexOf('\n', lineStart);
     const lineEnd = newline < 0 ? body.length : newline;
-    const length = lineEnd - lineStart;
-    const oversized = length > SEARCH_LINE_MAX_CHARS;
-    const segment = body.slice(lineStart, lineEnd);
+    const contentEnd = lineEnd > lineStart && body.charCodeAt(lineEnd - 1) === 13
+      ? lineEnd - 1
+      : lineEnd;
+    const length = contentEnd - lineStart;
+    const oversized = length > maxLineChars;
+    const segment = body.slice(lineStart, contentEnd);
     scanner.lastIndex = 0;
     let hit: RegExpExecArray | null;
     while ((hit = scanner.exec(segment)) !== null) {
@@ -448,19 +381,19 @@ const IF_WHILE_LINE_RE = /^(IF|WHILE)\b(.*)$/i;
 
 /**
  * Block-opening `BEGIN`, block-closing `END` or `CASE` on a live-code line, see
- * {@link deriveEnclosingPredicates}. `BEGIN TRAN[SACTION]`, `BEGIN DISTRIBUTED TRANSACTION`, `BEGIN
- * DIALOG`/`CONVERSATION` and `END CONVERSATION` open or close no block, so they are excluded.
+ * {@link deriveEnclosingPredicates}. `BEGIN TRAN[SACTION]`, `BEGIN DISTRIBUTED TRANSACTION`,
+ * `BEGIN DIALOG`/`CONVERSATION` and `END CONVERSATION` open or close no block, so they are
+ * excluded.
  */
 const BLOCK_KEYWORD_RE = /\b(BEGIN(?!\s+(?:TRAN|TRANSACTION|DISTRIBUTED|DIALOG|CONVERSATION)\b)|END(?!\s+CONVERSATION\b)|CASE)\b/gi;
 
 /**
  * Derives, per line, the innermost `IF`/`WHILE` condition governing it, or `undefined` outside one.
  *
- * One pass tracks a stack of open blocks. `BEGIN` and `CASE` open frames; only a `BEGIN` right
- * after an `IF`/`WHILE` carries that condition, so it never leaks past its block. `CASE` is tracked
- * only so its `END` is not taken for an outer `BEGIN`'s, and is never reported (it guards an
- * expression). An `IF`/`WHILE` without `BEGIN…END` governs the next live line only. Comments and
- * string or bracketed literals are never scanned for keywords.
+ * A single pass keeps a stack of open blocks. Only a `BEGIN` right after an `IF`/`WHILE` carries
+ * the condition. `CASE` frames exist so their `END` is not taken for a `BEGIN`'s, and are never
+ * reported. An `IF`/`WHILE` without `BEGIN…END` governs only the next live line. Comments and
+ * literals are never scanned for keywords.
  *
  * @param lineStarts - Start offset of each line, as {@link buildLineStarts} computes it.
  * @param commentMask - The per-character mask {@link sqlCommentMask} produced for this body.
@@ -528,7 +461,10 @@ function deriveEnclosingPredicates(
   return result;
 }
 
-/** Finds nodes by column name; returns each node with its matching columns. */
+/**
+ * Finds nodes by column name; returns each node with its matching columns (tables, views, functions
+ * and external tables alike: any object with stored columns).
+ */
 export function searchColumns(
   nodes: SearchableNode[],
   query: string,
@@ -538,7 +474,6 @@ export function searchColumns(
   const lower = query.toLowerCase();
   const matches: DdlMatch[] = [];
   for (const node of nodes) {
-    if (node.type !== 'table' && node.type !== 'external') continue;
     if (!node.columns?.length) continue;
     const matching = node.columns.filter(c => c.name.toLowerCase().includes(lower));
     if (matching.length === 0) continue;
@@ -550,8 +485,22 @@ export function searchColumns(
 }
 
 /**
- * Characters of lead-in kept before the match when a line is windowed to {@link SIDEBAR_LINE_CAP}.
+ * One row per node, in body-then-column order. A node matching both keeps its body row and gets
+ * the column snippet appended, so the id stays unique for the sidebar's row keys.
  */
+export function mergeBodyAndColumnHits<T extends { node: { id: string }; snippet: string }>(
+  bodyHits: readonly T[],
+  columnHits: readonly T[],
+): T[] {
+  const merged = new Map<string, T>();
+  for (const hit of [...bodyHits, ...columnHits]) {
+    const earlier = merged.get(hit.node.id);
+    merged.set(hit.node.id, earlier ? { ...earlier, snippet: `${earlier.snippet}\n${hit.snippet}` } : hit);
+  }
+  return [...merged.values()];
+}
+
+/** Characters kept before a match in a windowed snippet. */
 const SIDEBAR_WINDOW_LEAD = 10;
 
 /**
@@ -566,8 +515,8 @@ function buildSnippet(
   lineCap: number,
   deadLine: Uint8Array,
 ): string {
-  const start = Math.max(0, matchLine - (contextLines - 1));
-  const end = Math.min(lines.length, matchLine + contextLines);
+  const start = contextLines <= 0 ? matchLine : Math.max(0, matchLine - (contextLines - 1));
+  const end = contextLines <= 0 ? matchLine + 1 : Math.min(lines.length, matchLine + contextLines);
   const termLower = matchText.toLowerCase();
   const mark = (lineIndex: number, rendered: string): string =>
     deadLine[lineIndex] === 1 ? `${DEAD_LINE_PREFIX}${rendered}` : rendered;
@@ -586,11 +535,8 @@ function buildSnippet(
 }
 
 /**
- * Projects the per-character comment mask onto lines: `1` when the line has content and all its
- * non-whitespace characters lie in comments, else `0`.
- *
- * A line mixing live code with a trailing `--` is not dead (part of it executes), and a blank line
- * is not dead (nothing to mislabel). Classification stays in the mask; T-SQL is not re-read here.
+ * `1` when a line has content and all its non-whitespace characters lie in comments. A line with
+ * live code before a trailing `--` is not dead, and neither is a blank line.
  *
  * @param lineStarts - Start offset of each line, as {@link buildLineStarts} computes it.
  * @param commentMask - The per-character mask {@link sqlCommentMask} produced for this body.

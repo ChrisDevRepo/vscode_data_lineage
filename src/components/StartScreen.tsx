@@ -12,6 +12,7 @@ interface StartScreenProps {
   projects: Project[];
   lastOpenedId: string | null;
   initialShowProjects?: boolean;
+  logoUri?: string;
   loadingProjectId: string | null;
   startMessage: string | null;
   onCreateNew: () => void;
@@ -104,6 +105,7 @@ export const StartScreen = memo(function StartScreen({
   projects,
   lastOpenedId,
   initialShowProjects = false,
+  logoUri,
   loadingProjectId,
   startMessage,
   onCreateNew,
@@ -143,7 +145,7 @@ export const StartScreen = memo(function StartScreen({
 
   if (showProjects) {
     return (
-      <WizardPanel footer={footer}>
+      <WizardPanel footer={footer} logoUri={logoUri}>
         <div className="flex items-center gap-2">
           <Tooltip content="Back" className="ln-tooltip--wizard">
             <button
@@ -264,7 +266,7 @@ export const StartScreen = memo(function StartScreen({
   }
 
   return (
-    <WizardPanel footer={footer}>
+    <WizardPanel footer={footer} logoUri={logoUri}>
       {startMessage && (
         <StatusMessage text={startMessage} type="error" />
       )}
@@ -273,7 +275,7 @@ export const StartScreen = memo(function StartScreen({
         + Create New Project
       </Button>
 
-      {/* Latest quick-action — always visible, grayed when no recent project */}
+      {/* Disabled, not hidden, when there is no recent project */}
       <Tooltip
         content={latestProject ? projectTooltip(latestProject) : 'No recent project'}
         maxWidth={320}
@@ -296,7 +298,7 @@ export const StartScreen = memo(function StartScreen({
       </button>
       </Tooltip>
 
-      {/* Load Projects button — only shown when projects exist */}
+      {/* Shown only when projects exist */}
       {sorted.length > 0 && (
         <button
           className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-sm text-sm text-left ln-file-picker ln-list-item"

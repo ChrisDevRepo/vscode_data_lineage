@@ -1,8 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useVsCode } from '../contexts/VsCodeContext';
-import type { DatabaseModel, SchemaInfo, SchemaPreview, ExtensionConfig } from '../engine/types';
-import { ExtensionToWebviewMsgSchema, validateBridgeFrame } from '../engine/shared/bridgeContract';
-import { DEFAULT_CONFIG } from '../engine/types';
+import { useHost } from '../contexts/HostContext';
+import { mergeConfig, type DatabaseModel, type SchemaInfo, type SchemaPreview, type ExtensionConfig } from '../engine/types';
+import { subscribeMainView } from '../contexts/mainViewFrames';
 
 /** Status notification shown during project loading or processing. */
 type StatusMessage = {
@@ -10,19 +9,19 @@ type StatusMessage = {
   text: string;
   /** The semantic type of the message, affecting UI styling (color, icons). */
   type: 'info' | 'success' | 'warning' | 'error';
+  /** Set when the host classifies the error as transient (server may still be starting). */
+  transient?: boolean;
 };
 
 /** The source context currently being loaded. */
 type LoadingContext = 'dacpac' | 'database' | null;
 
-/**
- * State and actions of the project loader hook, bridging the webview and the extension host for
- * extraction and project lifecycle events.
- */
+/** State and actions of the project loader, bridging the webview and host for extraction and
+* lifecycle events. */
 export interface DacpacLoaderState {
-  /** The fully extracted database model (Phase 2 result). */
+  /** The fully extracted database model. */
   model: DatabaseModel | null;
-  /** The lightweight schema preview (Phase 1 result). */
+  /** The lightweight schema preview, available before extraction. */
   schemaPreview: SchemaPreview | null;
   selectedSchemas: Set<string>;
   /** Whether an extraction or connection process is active. */
@@ -43,7 +42,7 @@ export interface DacpacLoaderState {
   isDemo: boolean;
   /** The saved project the last `dacpac-model` named as its source; null when it named none. */
   projectId: string | null;
-  /** Triggers the VS Code file picker to open a .dacpac. */
+  /** Opens the host's file picker for a .dacpac. */
   openFile: () => void;
   /** Resets the internal loader state to the starting screen. */
   resetToStart: () => void;
@@ -55,11 +54,8 @@ export interface DacpacLoaderState {
   cancelLoading: () => void;
   clearAutoVisualize: () => void;
   clearPendingVisualize: () => void;
-  /** Starts the Phase 2 extraction for the selected schemas. */
+  /** Starts the extraction for the selected schemas. */
   visualize: (selectedSchemas: Set<string>, projectName?: string, projectId?: string) => void;
-  toggleSchema: (name: string) => void;
-  selectAllSchemas: (names: string[]) => void;
-  clearAllSchemas: (names: string[]) => void;
 }
 
 /**
@@ -68,7 +64,7 @@ export interface DacpacLoaderState {
  * build.
  */
 export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => void): DacpacLoaderState {
-  const vscodeApi = useVsCode();
+  const host = useHost();
   const [model, setModel] = useState<DatabaseModel | null>(null);
   const [schemaPreview, setSchemaPreview] = useState<SchemaPreview | null>(null);
   const [selectedSchemas, setSelectedSchemas] = useState<Set<string>>(new Set());
@@ -80,23 +76,26 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
   const [pendingAutoVisualize, setPendingAutoVisualize] = useState(false);
   const [pendingVisualize, setPendingVisualize] = useState(false);
   const isDemoRef = useRef(false);
+  /**
+   * True once a live database offers its schemas. `loadingContext` clears on error or cancel, so
+   * `visualize` reads this to keep a failed or cancelled database load on the database path.
+   */
+  const isDatabaseSourceRef = useRef(false);
   const projectIdRef = useRef<string | null>(null);
   /**
-   * The last load this webview sent, and whether the user cancelled it. A result naming another
-   * load or the cancelled one is dropped; with no load sent yet (fresh webview after reload) or a
-   * result naming none, every result applies.
+   * The last load sent and whether the user cancelled it. Results naming another or the cancelled
+   * load are dropped; with no load sent, or a result naming none, every result applies.
    */
   const loadRef = useRef<{ id: string | null; cancelled: boolean }>({ id: null, cancelled: false });
-  /** Names a new load; the id travels on the request and comes back on its results. */
+  /** Starts a load and returns its id; the id travels on the request and comes back on its results.
+   */
   const beginLoad = useCallback((): string => {
     const id = crypto.randomUUID();
     loadRef.current = { id, cancelled: false };
     return id;
   }, []);
-  /**
-   * Status auto-clear: transient info messages (progress, connecting, loading) clear 6 s after
-   * loading ends; success, warning and error messages stay until the next status replaces them.
-   */
+  /** Info messages clear 6 s after loading ends; success, warning and error messages stay until
+  * replaced. */
   useEffect(() => {
     if (status && status.type === 'info' && !isLoading) {
       const timer = setTimeout(() => setStatus(null), 6000);
@@ -134,29 +133,10 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
   }, []);
 
   useEffect(() => {
-    const handler = (event: MessageEvent) => {
-      const frame = validateBridgeFrame(ExtensionToWebviewMsgSchema, event.data);
-      // `App` listens to the same frames and reports an invalid one; reporting it here too would show two toasts.
-      if (!frame.ok) return;
-      const msg = frame.data;
+    const unsubscribe = subscribeMainView(host, msg => {
 
       const { id: sentId, cancelled } = loadRef.current;
       if ('loadId' in msg && msg.loadId !== undefined && sentId !== null && (msg.loadId !== sentId || cancelled)) return;
-
-      const applyConfig = (raw: Partial<ExtensionConfig>) => {
-        onConfigReceived({
-          ...DEFAULT_CONFIG,
-          ...raw,
-          layout: { ...DEFAULT_CONFIG.layout, ...raw.layout },
-          overview: { ...DEFAULT_CONFIG.overview, ...raw.overview },
-          trace: { ...DEFAULT_CONFIG.trace, ...raw.trace },
-          analysis: { ...DEFAULT_CONFIG.analysis, ...raw.analysis },
-        });
-      };
-
-      if (msg.type === 'projects-list') {
-        return; // Handled at App.tsx level
-      }
 
       if (msg.type === 'last-dacpac-gone') {
         setIsLoading(false);
@@ -166,7 +146,8 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       }
 
       if (msg.type === 'db-progress') {
-        setStatus({ text: `${msg.label} (${msg.step}/${msg.total})`, type: 'info' });
+        setStatus({ text: msg.step !== undefined && msg.total !== undefined ? `${msg.label} (${msg.step}/${msg.total})` : msg.label, type: 'info' });
+        setLoadingContext('database');
         return;
       }
 
@@ -178,9 +159,10 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       }
 
       if (msg.type === 'dacpac-schema-preview') {
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'dacpac';
-        setModel(null);  // clear stale model so visualize() routes to dacpac path
+        isDatabaseSourceRef.current = false;
+        setModel(null); // a stale model would route visualize() to the wrong path
         setFilePath(msg.filePath ?? null);
         applySchemaPreview(msg.preview, name);
         setIsLoading(false);
@@ -191,10 +173,10 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       if (msg.type === 'dacpac-model') {
         isDemoRef.current = msg.isDemo === true;
         projectIdRef.current = msg.projectId ?? null;
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'dacpac';
-        setSchemaPreview(null);  // clear Phase 1 state once Phase 2 model arrives
-        applyModel(msg.model as DatabaseModel, name);
+        setSchemaPreview(null); // the extracted model supersedes the preview
+        applyModel(msg.model, name);
         setIsLoading(false);
         setLoadingContext(null);
         if (msg.autoVisualize) {
@@ -206,19 +188,24 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       }
 
       if (msg.type === 'db-schema-preview') {
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'Database';
+        setModel(null);
+        setFilePath(null);
         applySchemaPreview(msg.preview, name);
+        isDatabaseSourceRef.current = true;
         setIsLoading(false);
         setLoadingContext('database');
         return;
       }
 
       if (msg.type === 'db-model') {
+        isDemoRef.current = false;
         projectIdRef.current = msg.projectId ?? null;
-        if (msg.config) applyConfig(msg.config);
+        onConfigReceived(mergeConfig(msg.config));
         const name = msg.sourceName || 'Database';
-        applyModel(msg.model as DatabaseModel, name);
+        setSchemaPreview(null);
+        applyModel(msg.model, name);
         setIsLoading(false);
         setLoadingContext(null);
         setPendingVisualize(true);
@@ -226,85 +213,87 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
       }
 
       if (msg.type === 'db-error') {
-        setStatus({ text: msg.message, type: 'error' });
+        setStatus({ text: msg.message, type: 'error', transient: msg.transient });
         setIsLoading(false);
         setLoadingContext(null);
-        return;
       }
-    };
-
-    window.addEventListener('message', handler);
-    vscodeApi.postMessage({ type: 'ready' });
-    return () => window.removeEventListener('message', handler);
-  }, [onConfigReceived, applyModel, applySchemaPreview, vscodeApi]);
+    });
+    host.post({ type: 'ready' });
+    return unsubscribe;
+  }, [onConfigReceived, applyModel, applySchemaPreview, host]);
 
   const visualize = useCallback((schemas: Set<string>, projectName?: string, projectId?: string) => {
+    setSelectedSchemas(schemas);
     const named = projectName ? { projectName } : {};
-    if (schemaPreview !== null && model === null && loadingContext !== 'database') {
-      vscodeApi.postMessage({ type: 'dacpac-visualize', schemas: Array.from(schemas), ...named, ...(projectId ? { projectId } : {}), loadId: beginLoad() });
+    if (schemaPreview !== null && model === null && !isDatabaseSourceRef.current) {
+      host.post({ type: 'dacpac-visualize', schemas: Array.from(schemas), ...named, ...(projectId ? { projectId } : {}), loadId: beginLoad() });
       setIsLoading(true);
       setLoadingContext('dacpac');
       return;
     }
 
-    vscodeApi.postMessage({ type: 'db-visualize', schemas: Array.from(schemas), ...named, loadId: beginLoad() });
+    host.post({ type: 'db-visualize', schemas: Array.from(schemas), ...named, loadId: beginLoad() });
     setIsLoading(true);
     setLoadingContext('database');
     setStatus({ text: 'Loading selected schemas from database...', type: 'info' });
-  }, [vscodeApi, beginLoad, schemaPreview, model, loadingContext]);
+  }, [host, beginLoad, schemaPreview, model]);
 
   const openFile = useCallback(() => {
     isDemoRef.current = false;
-    vscodeApi.postMessage({ type: 'open-dacpac', loadId: beginLoad() });
-  }, [vscodeApi, beginLoad]);
+    setIsLoading(true);
+    setLoadingContext('dacpac');
+    setStatus(null);
+    host.post({ type: 'open-dacpac', loadId: beginLoad() });
+  }, [host, beginLoad]);
+
+  const cancelLoading = useCallback(() => {
+    const { id, cancelled } = loadRef.current;
+    if (id && !cancelled) {
+      loadRef.current = { id, cancelled: true };
+      host.post({ type: 'cancel-load', loadId: id });
+    }
+    setIsLoading(false);
+    setLoadingContext(null);
+    setStatus(null);
+  }, [host]);
 
   const resetToStart = useCallback(() => {
+    cancelLoading();
+    isDemoRef.current = false;
+    projectIdRef.current = null;
+    isDatabaseSourceRef.current = false;
     setModel(null);
     setSchemaPreview(null);
     setSelectedSchemas(new Set());
-    setIsLoading(false);
-    setLoadingContext(null);
     setFileName(null);
     setFilePath(null);
-    setStatus(null);
     setPendingAutoVisualize(false);
     setPendingVisualize(false);
-  }, []);
+  }, [cancelLoading]);
 
   const loadProject = useCallback((id: string) => {
     isDemoRef.current = false;
     setIsLoading(true);
     setStatus(null);
     setLoadingContext(null); // set when response message type is known
-    vscodeApi.postMessage({ type: 'load-project', id, loadId: beginLoad() });
-  }, [vscodeApi, beginLoad]);
+    host.post({ type: 'load-project', id, loadId: beginLoad() });
+  }, [host, beginLoad]);
 
   const loadDemo = useCallback(() => {
     isDemoRef.current = true;
     setIsLoading(true);
     setLoadingContext('dacpac');
     setStatus(null);
-    vscodeApi.postMessage({ type: 'load-demo', loadId: beginLoad() });
-  }, [vscodeApi, beginLoad]);
+    host.post({ type: 'load-demo', loadId: beginLoad() });
+  }, [host, beginLoad]);
 
   const connectToDatabase = useCallback(() => {
     isDemoRef.current = false;
     setIsLoading(true);
     setLoadingContext('database');
     setStatus({ text: 'Connecting to database...', type: 'info' });
-    vscodeApi.postMessage({ type: 'db-connect', loadId: beginLoad() });
-  }, [vscodeApi, beginLoad]);
-
-  const cancelLoading = useCallback(() => {
-    const { id } = loadRef.current;
-    if (id) {
-      loadRef.current = { id, cancelled: true };
-      vscodeApi.postMessage({ type: 'cancel-load', loadId: id });
-    }
-    setIsLoading(false);
-    setLoadingContext(null);
-    setStatus(null);
-  }, [vscodeApi]);
+    host.post({ type: 'db-connect', loadId: beginLoad() });
+  }, [host, beginLoad]);
 
   const clearAutoVisualize = useCallback(() => {
     setPendingAutoVisualize(false);
@@ -314,32 +303,10 @@ export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => v
     setPendingVisualize(false);
   }, []);
 
-  const toggleSchema = useCallback((name: string) => {
-    setSelectedSchemas((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
-  }, []);
-
-  const selectAllSchemas = useCallback((names: string[]) => {
-    setSelectedSchemas(prev => new Set([...prev, ...names]));
-  }, []);
-
-  const clearAllSchemas = useCallback((names: string[]) => {
-    setSelectedSchemas(prev => {
-      const next = new Set(prev);
-      names.forEach(n => next.delete(n));
-      return next;
-    });
-  }, []);
-
   return {
     model, schemaPreview, selectedSchemas, isLoading, loadingContext, fileName, filePath, status,
     pendingAutoVisualize, pendingVisualize, isDemo: isDemoRef.current, projectId: projectIdRef.current,
     openFile, resetToStart, loadProject, loadDemo, connectToDatabase, cancelLoading,
     clearAutoVisualize, clearPendingVisualize, visualize,
-    toggleSchema, selectAllSchemas, clearAllSchemas,
   };
 }

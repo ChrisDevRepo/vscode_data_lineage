@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { useHost } from '../contexts/HostContext';
+import { reportFrameRejection } from '../contexts/bridgeRejection';
+import { webLog } from '../utils/webLog';
 import type { LineageNode } from '../engine/types';
 import type { TableStatsState } from '../components/TableDetailPanel';
 import type { StatsMode } from '../engine/profilingEngine';
 import { TableDetailPanel } from '../components/TableDetailPanel';
 import { MonacoSqlView } from './MonacoSqlView';
-import { BRIDGE_PROTOCOL_VERSION, ExtensionToDetailMsgSchema, parseRejectionLogs, validateBridgeFrame, type DetailConfig } from '../engine/shared/bridgeContract';
+import { HostToDetailMsgSchema, validateBridgeFrame, type DetailConfig } from '../engine/shared/bridgeContract';
 
 /** Represents the complete state of the detail panel for a specific node. */
 interface DetailState {
@@ -16,22 +19,31 @@ interface DetailState {
   config: DetailConfig;
 }
 
-/** VS Code API acquired once for the detail webview lifecycle. */
-const _vscodeApi = acquireVsCodeApi();
+/**
+ * Coordinates detail messages, DDL, columns and profiling. Enable window error reporting only
+ * when this panel owns the window. An embedded panel shares its host's error handling.
+ */
+export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors?: boolean }) {
+  const host = useHost();
+  useEffect(() => {
+    if (!captureWindowErrors) return;
+    const onError = (event: ErrorEvent) => {
+      // A browser notice with nothing thrown behind it goes to the log, not a toast.
+      if (!(event.error instanceof Error)) {
+        webLog('Detail', 'debug', 'Window notice', host);
+        return;
+      }
+      host.post({ type: 'error', source: 'window-error', error: '[Detail] Uncaught error' });
+    };
+    const onRejection = () => host.post({ type: 'error', source: 'unhandled-rejection', error: '[Detail] Unhandled rejection' });
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, [captureWindowErrors, host]);
 
-window.vscode = _vscodeApi;
-
-window.addEventListener('unhandledrejection', (event) => {
-  const msg = event.reason instanceof Error ? event.reason.message : String(event.reason);
-  _vscodeApi.postMessage({ type: 'error', error: `[Detail] Unhandled rejection: ${msg}` });
-});
-window.addEventListener('error', (event) => {
-  _vscodeApi.postMessage({ type: 'error', error: `[Detail] Uncaught error: ${event.message}` });
-});
-
-/** Coordinates detail-webview messages, DDL/column views, and profiling state. */
-export function DetailApp() {
-  const vscodeApi  = useRef(_vscodeApi);
   const nodeRef    = useRef<DetailState['node'] | undefined>(undefined);
   const [detail, setDetail] = useState<DetailState | null>(null);
   const [statsState, setStatsState] = useState<TableStatsState>({ phase: 'idle' });
@@ -40,17 +52,10 @@ export function DetailApp() {
   nodeRef.current = detail?.node;
 
   useEffect(() => {
-    function handler(e: MessageEvent) {
-      const frame = validateBridgeFrame(ExtensionToDetailMsgSchema, e.data);
+    function handler(data: unknown) {
+      const frame = validateBridgeFrame(HostToDetailMsgSchema, data);
       if (!frame.ok) {
-        if (frame.reason === 'version') {
-          vscodeApi.current.postMessage({
-            type: 'error',
-            error: `[Detail] Bridge protocol mismatch on "${frame.msgType}": host sent v${String(frame.version)}, webview expects v${BRIDGE_PROTOCOL_VERSION}. Reload the window.`,
-          });
-        } else {
-          for (const line of parseRejectionLogs('Detail', frame)) vscodeApi.current.postMessage(line);
-        }
+        reportFrameRejection(host, 'Detail', frame);
         return;
       }
       const msg = frame.data;
@@ -73,10 +78,10 @@ export function DetailApp() {
           : { phase: 'error', message: msg.message });
       }
     }
-    window.addEventListener('message', handler);
-    vscodeApi.current.postMessage({ type: 'detail-ready' });
-    return () => window.removeEventListener('message', handler);
-  }, []);
+    const unsubscribe = host.subscribe(handler);
+    host.post({ type: 'detail-ready' });
+    return unsubscribe;
+  }, [host]);
 
   useEffect(() => { setDetailMode('ddl'); }, [detail?.node?.id]);
 
@@ -99,18 +104,17 @@ export function DetailApp() {
   const hasColumnsAndDdl = !!(node.columns?.length && node.bodyScript);
 
   function handleRequestStats(mode: StatsMode) {
-    vscodeApi.current.postMessage({
+    host.post({
       type: 'table-stats-request',
       schema: node.schema,
       objectName: node.name,
       mode,
-      columns: node.columns ?? [],
     });
     setStatsState({ phase: 'loading', mode });
   }
 
   function handleClose() {
-    vscodeApi.current.postMessage({ type: 'close-detail' });
+    host.post({ type: 'close-detail' });
   }
 
   if (isTable) {
@@ -122,13 +126,15 @@ export function DetailApp() {
         externalType={node.externalType}
         columns={node.columns ?? []}
         fks={node.fks ?? []}
-        statsState={statsState}
         onClose={handleClose}
-        onRequestStats={handleRequestStats}
-        isDbMode={config.isDbMode}
-        statsEnabled={config.statsEnabled}
-        excludeExternalTables={config.excludeExternalTables}
-        standardModeEnabled={config.standardModeEnabled}
+        stats={{
+          state: statsState,
+          onRequest: handleRequestStats,
+          isDbMode: config.isDbMode,
+          enabled: config.statsEnabled,
+          excludeExternalTables: config.excludeExternalTables,
+          standardModeEnabled: config.standardModeEnabled,
+        }}
         findQuery={findQuery}
       />
     );
@@ -154,24 +160,17 @@ export function DetailApp() {
               objectName={node.name}
               objectType={node.type as 'view' | 'function'}
               columns={node.columns ?? []}
-              fks={[]}
-              statsState={{ phase: 'idle' }}
               onClose={handleClose}
-              onRequestStats={() => {}}
-              isDbMode={false}
-              statsEnabled={false}
-              excludeExternalTables={false}
-              standardModeEnabled={false}
-                    findQuery={findQuery}
+              findQuery={findQuery}
               compactColumns
             />
           ) : (
-            <MonacoSqlView node={node} findQuery={findQuery} />
+            <MonacoSqlView node={node} findQuery={findQuery} onClose={handleClose} />
           )}
         </div>
       </div>
     );
   }
 
-  return <MonacoSqlView node={node} findQuery={findQuery} />;
+  return <MonacoSqlView node={node} findQuery={findQuery} onClose={handleClose} />;
 }

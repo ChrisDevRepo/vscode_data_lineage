@@ -1,4 +1,5 @@
-import { Component, type ReactNode, type ErrorInfo } from 'react';
+import { Component, type ReactNode, type ContextType, type ErrorInfo } from 'react';
+import { HostContext } from '../contexts/HostContext';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -17,11 +18,13 @@ interface ErrorBoundaryState {
 }
 
 /**
- * React Error Boundary that captures runtime errors in the component tree: it switches to a
- * fallback UI (`getDerivedStateFromError`), logs the error to the extension host via `postMessage`,
- * and calls the optional `onError` (`componentDidCatch`).
+ * Shows a fallback UI on render errors, logs them through the host transport and calls the
+ * optional `onError`.
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  static contextType = HostContext;
+  declare context: ContextType<typeof HostContext>;
+
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, error: null, resetKey: props.resetKey };
@@ -44,18 +47,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    const vscodeApi = window.vscode;
-    if (vscodeApi && typeof vscodeApi.postMessage === 'function') {
-      vscodeApi.postMessage({
-        type: 'error',
-        source: 'error-boundary',
-        error: error.message,
-        stack: error.stack,
-        componentStack: errorInfo.componentStack ?? undefined,
-        context: this.props.context,
-        timestamp: Date.now()
-      });
-    }
+    if (!this.context) throw new Error('ErrorBoundary needs a HostContext provider above it');
+    this.context.post({
+      type: 'error',
+      source: 'error-boundary',
+      error: error.message,
+      stack: error.stack,
+      componentStack: errorInfo.componentStack ?? undefined,
+      context: this.props.context,
+      timestamp: Date.now()
+    });
 
     this.props.onError?.(error, errorInfo);
   }

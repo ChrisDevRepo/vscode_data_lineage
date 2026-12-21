@@ -1,7 +1,8 @@
-// Covers how gate steps report a skipped comparison, and when the template-version step may skip.
+// Covers how gate steps report a skipped comparison, when the template-version step may skip, and which
+// template changes it demands a schemaVersion bump for.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -10,7 +11,8 @@ import { isCi, SKIP_EXIT_CODE, stepOutcome } from './gate-status.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = join(repoRoot, 'tests', 'tools', 'assert-template-schema-version.mjs');
-const TRACKED = ['assets/aiOutputTemplates.yaml', 'src/ai/session/types.ts'];
+const DEFINITIONS = 'src/ai/prompting/outputDefinitions.generated.json';
+const TRACKED = ['assets/aiOutputTemplates.yaml', 'src/ai/session/types.ts', DEFINITIONS];
 
 test('step outcome distinguishes pass, skip and failure', () => {
   assert.equal(stepOutcome(0), 'PASS');
@@ -28,7 +30,7 @@ test('CI detection follows the conventional CI variable', () => {
   assert.equal(isCi({ CI: '1' }), true);
 });
 
-/** A throwaway repository holding the two files the template-version check reads, with no remote or tags. */
+/** A throwaway repository holding the template-version inputs, with no remote or tags. */
 function withRepo(run) {
   const dir = mkdtempSync(join(tmpdir(), 'dlv-gate-'));
   try {
@@ -65,9 +67,49 @@ test('without a release tag or origin/main the check fails under CI', () => with
   assert.match(run.stderr, /^FAIL .*fetch/);
 }));
 
+test('a stale generated fallback fails before checking the release baseline', () => withRepo((dir) => {
+  writeFileSync(join(dir, DEFINITIONS), '{}\n');
+  const run = runCheck(dir);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /--write-definitions/);
+}));
+
 test('with origin/main present the comparison runs and passes', () => withRepo((dir, git) => {
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const run = runCheck(dir, 'true');
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /^PASS .*unchanged since origin\/main/);
 }));
+
+/** Runs the check on a repository whose baseline and working asset are the real asset plus these extra templates. */
+function runWithTemplates(baselineExtra, currentExtra) {
+  return withRepo((dir, git) => {
+    const asset = join(dir, TRACKED[0]);
+    const original = readFileSync(asset, 'utf8');
+    writeFileSync(asset, `${original}\n${baselineExtra}`);
+    git('add', '.');
+    git('-c', 'user.name=gate', '-c', 'user.email=gate@example.invalid', 'commit', '-q', '-m', 'baseline templates');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    writeFileSync(asset, `${original}\n${currentExtra}`);
+    return runCheck(dir, 'true');
+  });
+}
+
+const FIELDS = 'legacy:\n  instruction: text\n  stages: [active]\n';
+
+const HEAD = 'legacy:\n  instruction: text\n';
+const BUMP_CASES = [
+  ['a removed template needs no schemaVersion bump', FIELDS, '', 0, 'stdout', /^PASS /],
+  ['an added template needs no schemaVersion bump', '', FIELDS, 0, 'stdout', /^PASS /],
+  ['an added field needs no schemaVersion bump', HEAD, FIELDS, 0, 'stdout', /^PASS /],
+  ['a removed field demands a schemaVersion bump', FIELDS, HEAD, 1, 'stderr', /- legacy\.stages: array/],
+  ['a retyped field demands a schemaVersion bump', FIELDS, `${HEAD}  stages: active\n`, 1, 'stderr', /~ legacy\.stages: array → string/],
+];
+
+for (const [name, baseline, current, status, stream, pattern] of BUMP_CASES) {
+  test(name, () => {
+    const run = runWithTemplates(baseline, current);
+    assert.equal(run.status, status, run.stdout + run.stderr);
+    assert.match(run[stream], pattern);
+  });
+}

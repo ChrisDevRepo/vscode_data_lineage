@@ -1,41 +1,53 @@
-import { useState, useMemo, useDeferredValue, memo } from 'react';
-import type { ObjectType, ColumnDef } from '../engine/types';
+import { useState, useMemo, useDeferredValue, useEffect, memo } from 'react';
+import { SCRIPT_TYPES, type ObjectType } from '../engine/types';
 import { SidePanel } from './SidePanel';
-import { searchBodyScripts, searchColumns } from '../utils/modelSearch';
+import {
+  compileSearchRegex, mergeBodyAndColumnHits, scanBodyMatches, searchColumns,
+  type BodyScanShape, type SearchableNode,
+} from '../utils/modelSearch';
+import { useHostDiagnostics } from '../hooks/useHostDiagnostics';
+import { errorMessage } from '../utils/errorMessage';
+import { escapeRegexLiteral } from '../utils/sql';
+import { partitionByVisibility } from '../utils/partitionByVisibility';
 import { highlightText } from './highlight';
 
-/** Search projection containing the node fields used by the detail sidebar. */
-interface DetailSearchNode {
-  id: string;
-  name: string;
-  schema: string;
-  type: ObjectType;
-  /** The raw SQL body script (stored procedure definition, view definition, etc.). */
-  bodyScript?: string;
-  columns?: ColumnDef[];
-}
+/**
+ * Searches SQL bodies for a trimmed literal of at least two characters. Keep the callback stable
+ * per source. Return snippets keyed by exact node IDs; reject with a user-facing error on failure.
+ */
+export type SearchSqlBodies = (
+  query: string, signal: AbortSignal,
+) => Promise<readonly { nodeId: string; snippet: string }[]>;
 
-interface DetailSearchSidebarProps {
+/** Detail Search controls and optional host search for SQL bodies. */
+export interface DetailSearchSidebarProps {
   onClose: () => void;
-  allNodes: DetailSearchNode[];
+  allNodes: SearchableNode[];
   /** Called when a search result is clicked, with the target node ID and the searched term. */
   onResultClick: (nodeId: string, searchTerm: string) => void;
-  /**
-   * IDs of nodes rendered in the graph after all filters. When provided, results whose node is
-   * absent render dimmed under a "Not in Current Filter" separator, as in Quick Jump.
-   */
+  /** Uses local SQL bodies when omitted. */
+  searchSqlBodies?: SearchSqlBodies;
+  /** Nodes rendered after all filters. Results outside this set render dimmed below a separator. */
   visibleNodeIds?: Set<string>;
-  /**
-   * IDs of filter-visible nodes collapsed into a schema cluster; their results stay actionable and
-   * expand the schema when selected.
-   */
+  /** Filter-visible nodes collapsed into a schema cluster; selecting a result expands it. */
   collapsedSchemaNodeIds?: Set<string>;
 }
 
 interface SearchResult {
-  node: DetailSearchNode;
+  node: SearchableNode;
   snippet: string;
 }
+
+interface BodySearchRequest {
+  query: string;
+  nodes: SearchableNode[];
+  search: SearchSqlBodies;
+}
+
+type BodySearchResult = { request: BodySearchRequest } & (
+  | { status: 'ready'; hits: SearchResult[] }
+  | { status: 'error'; message: string }
+);
 
 interface ResultRowProps {
   result: SearchResult;
@@ -50,18 +62,16 @@ interface ResultRowProps {
 const TYPE_LABELS: Partial<Record<ObjectType, string>> = {
   procedure: 'Procedures',
   view: 'Views',
+  function: 'Functions',
   table: 'Tables',
   external: 'External Tables',
 };
 
-/** Set of object types that typically contain a SQL body script. */
-const BODY_TYPES = new Set<ObjectType>(['procedure', 'view']);
-
 /**
- * Body matches this panel renders for one term. A display cap of this panel, stated here rather
- * than defaulted in `searchBodyScripts`, which the AI's grep tool shares and must never cap.
+ * Display limits for the shared body search (`scanBodyMatches`): one row per object, lines
+ * windowed to the panel width, at most 100 rows. These are panel choices, not engine defaults.
  */
-const BODY_RESULT_LIMIT = 100;
+const BODY_ROW_SHAPE: BodyScanShape = { firstPerObject: true, lineCap: 50, limit: 100 };
 
 /** Groups search results by display label, preserving insertion order. */
 function groupByType(items: SearchResult[]): Map<string, SearchResult[]> {
@@ -75,35 +85,22 @@ function groupByType(items: SearchResult[]): Map<string, SearchResult[]> {
   return map;
 }
 
-/** Wraps every case-insensitive occurrence of `term` in `snippet` with a `<mark>` element. */
-function highlightSnippet(snippet: string, term: string): React.ReactNode[] {
-  if (!term) return [snippet];
-  const parts: React.ReactNode[] = [];
-  const lower = snippet.toLowerCase();
-  const termLower = term.toLowerCase();
-  let lastIdx = 0;
-  let idx = lower.indexOf(termLower);
-  let key = 0;
-  while (idx >= 0) {
-    if (idx > lastIdx) parts.push(snippet.slice(lastIdx, idx));
-    parts.push(<mark key={key++}>{snippet.slice(idx, idx + term.length)}</mark>);
-    lastIdx = idx + term.length;
-    idx = lower.indexOf(termLower, lastIdx);
-  }
-  if (lastIdx < snippet.length) parts.push(snippet.slice(lastIdx));
-  return parts;
-}
-
-/**
- * Single Detail Search result row. `clustered`: in filter scope but collapsed into a schema
- * cluster. `dimmed`: outside the active graph filter.
- */
+/** One result row. `clustered`: collapsed into a schema cluster. `dimmed`: outside the graph
+* filter. */
 function ResultRow({ result, term, onResultClick, dimmed = false, clustered = false }: ResultRowProps) {
   return (
     <div
+      role="button"
+      tabIndex={0}
       className="ln-detail-search-result"
       style={dimmed ? { opacity: 0.5 } : undefined}
       onClick={() => onResultClick(result.node.id, term)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onResultClick(result.node.id, term);
+        }
+      }}
     >
       <div className="text-xs font-medium" style={{ color: 'var(--ln-fg)' }}>
         {dimmed && (
@@ -125,17 +122,42 @@ function ResultRow({ result, term, onResultClick, dimmed = false, clustered = fa
         {highlightText(`[${result.node.schema}].${result.node.name}`, term)}
       </div>
       <div className="ln-detail-search-snippet">
-        {highlightSnippet(result.snippet, term)}
+        {highlightText(result.snippet, term, true)}
       </div>
     </div>
   );
 }
 
+/** Type-labelled groups of result rows; `clustered` and `dimmed` pass through to each row. */
+function ResultGroups({ groups, term, onResultClick, dimmed = false, clustered = false }: {
+  groups: Map<string, SearchResult[]>;
+  term: string;
+  onResultClick: (nodeId: string, searchTerm: string) => void;
+  dimmed?: boolean;
+  clustered?: boolean;
+}) {
+  return (
+    <>
+      {[...groups.entries()].map(([label, items]) => (
+        <div key={label} className="mb-2">
+          <div
+            className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
+            style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)', opacity: dimmed ? 0.5 : undefined }}
+          >
+            {label} ({items.length})
+          </div>
+          {items.map(r => (
+            <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} dimmed={dimmed} clustered={clustered} />
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
 /**
- * Sidebar for full-text search across object definitions and column metadata: stored procedure /
- * view body scripts and column names. With `visibleNodeIds`, results outside the active filter
- * render dimmed under a "Not in Current Filter" separator, as in Quick Jump. `useDeferredValue`
- * keeps the UI responsive during heavy searches.
+ * Full-text search over object bodies and column names. With `visibleNodeIds`, results outside the
+ * active filter render dimmed. `useDeferredValue` keeps typing responsive during heavy searches.
  */
 export const DetailSearchSidebar = memo(function DetailSearchSidebar({
   onClose,
@@ -143,30 +165,69 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
   onResultClick,
   visibleNodeIds,
   collapsedSchemaNodeIds,
+  searchSqlBodies,
 }: DetailSearchSidebarProps) {
+  const { webLog } = useHostDiagnostics();
   const [input, setInput] = useState('');
   const deferredInput = useDeferredValue(input);
-  const term = deferredInput.trim();
+  const term = (searchSqlBodies ? input : deferredInput).trim();
+  const request = useMemo<BodySearchRequest | null>(() => (
+    searchSqlBodies && term.length >= 2
+      ? { query: term, nodes: allNodes, search: searchSqlBodies }
+      : null
+  ), [searchSqlBodies, term, allNodes]);
+  const [hostResult, setHostResult] = useState<BodySearchResult | null>(null);
+  const currentResult = hostResult?.request === request ? hostResult : null;
+  const pending = request !== null && currentResult === null;
+  const showEmpty = !pending && currentResult?.status !== 'error';
 
-  const results = useMemo<SearchResult[]>(() => {
-    const q = term;
-    const bodyResults = searchBodyScripts(allNodes, q, BODY_TYPES, undefined, BODY_RESULT_LIMIT);
-    const colResults = searchColumns(allNodes, q);
-    return [...bodyResults, ...colResults];
-  }, [term, allNodes]);
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    const { signal } = controller;
 
-  const { visible, clustered, outOfScope } = useMemo(() => {
-    if (!visibleNodeIds) return { visible: results, clustered: [] as SearchResult[], outOfScope: [] as SearchResult[] };
-    const visible: SearchResult[] = [];
-    const clustered: SearchResult[] = [];
-    const outOfScope: SearchResult[] = [];
-    for (const r of results) {
-      if (!visibleNodeIds.has(r.node.id)) outOfScope.push(r);
-      else if (collapsedSchemaNodeIds?.has(r.node.id)) clustered.push(r);
-      else visible.push(r);
+    async function run(pendingRequest: BodySearchRequest) {
+      try {
+        const matches = await pendingRequest.search(pendingRequest.query, signal);
+        if (signal.aborted) return;
+        const nodesById = new Map(pendingRequest.nodes.map(node => [node.id, node]));
+        const dropped: string[] = [];
+        const hits = matches.flatMap(({ nodeId, snippet }) => {
+          const node = nodesById.get(nodeId);
+          if (!node) dropped.push(nodeId);
+          return node ? [{ node, snippet }] : [];
+        });
+        if (dropped.length > 0) webLog('Detail', 'debug', `Search dropped ${dropped.length} hit(s) not in the model: ${dropped.join(', ')}`);
+        setHostResult({ request: pendingRequest, status: 'ready', hits });
+      } catch (error) {
+        if (!signal.aborted) {
+          setHostResult({ request: pendingRequest, status: 'error', message: errorMessage(error) });
+        }
+      }
     }
-    return { visible, clustered, outOfScope };
-  }, [results, visibleNodeIds, collapsedSchemaNodeIds]);
+
+    void run(request);
+    return () => controller.abort();
+  }, [request, webLog]);
+
+  const columnResults = useMemo(() => searchColumns(allNodes, term), [allNodes, term]);
+  const results = useMemo<SearchResult[]>(() => {
+    if (searchSqlBodies) {
+      const hits = currentResult?.status === 'ready' ? currentResult.hits : [];
+      return mergeBodyAndColumnHits(hits, columnResults);
+    }
+    const literal = term.length >= 2 ? compileSearchRegex(escapeRegexLiteral(term)) : null;
+    const bodyResults = literal?.ok
+      ? scanBodyMatches(allNodes, literal.regex, SCRIPT_TYPES, BODY_ROW_SHAPE).matches : [];
+    return mergeBodyAndColumnHits(bodyResults, columnResults);
+  }, [term, allNodes, searchSqlBodies, currentResult, columnResults]);
+
+  const { visible, clustered, other: outOfScope } = useMemo(
+    () => visibleNodeIds
+      ? partitionByVisibility(results, r => r.node.id, visibleNodeIds, collapsedSchemaNodeIds)
+      : { visible: results, clustered: [] as SearchResult[], other: [] as SearchResult[] },
+    [results, visibleNodeIds, collapsedSchemaNodeIds],
+  );
 
   const groupedVisible  = useMemo(() => groupByType(visible),    [visible]);
   const groupedClustered = useMemo(() => groupByType(clustered), [clustered]);
@@ -185,7 +246,15 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
         />
       </div>
 
-      {term.length >= 2 && (
+      {pending && (
+        <div role="status" className="px-3 py-2 text-xs ln-text-muted">Searching SQL bodies…</div>
+      )}
+      {currentResult?.status === 'error' && (
+        <div role="alert" className="px-3 py-2 text-xs ln-status-error">
+          SQL body search failed. {currentResult.message}
+        </div>
+      )}
+      {term.length >= 2 && (results.length > 0 || showEmpty) && (
         <>
           {results.length === 0 ? (
             <div className="px-3 py-4 text-xs text-center" style={{ color: 'var(--ln-fg-muted)' }}>
@@ -199,19 +268,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
                     Visible
                   </div>
                 )}
-                {[...groupedVisible.entries()].map(([label, items]) => (
-                  <div key={label} className="mb-2">
-                    <div
-                      className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
-                      style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)' }}
-                    >
-                      {label} ({items.length})
-                    </div>
-                    {items.map(r => (
-                      <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} />
-                    ))}
-                  </div>
-                ))}
+                <ResultGroups groups={groupedVisible} term={term} onResultClick={onResultClick} />
 
                 {clustered.length > 0 && (
                   <>
@@ -221,19 +278,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
                     >
                       In Schema Cluster {'⊞'}
                     </div>
-                    {[...groupedClustered.entries()].map(([label, items]) => (
-                      <div key={label} className="mb-2">
-                        <div
-                          className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
-                          style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)' }}
-                        >
-                          {label} ({items.length})
-                        </div>
-                        {items.map(r => (
-                          <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} clustered />
-                        ))}
-                      </div>
-                    ))}
+                    <ResultGroups groups={groupedClustered} term={term} onResultClick={onResultClick} clustered />
                   </>
                 )}
 
@@ -245,19 +290,7 @@ export const DetailSearchSidebar = memo(function DetailSearchSidebar({
                     >
                       Not in Current Filter {'⊘'}
                     </div>
-                    {[...groupedOutScope.entries()].map(([label, items]) => (
-                      <div key={label} className="mb-2">
-                        <div
-                          className="text-[10px] font-semibold uppercase tracking-wide py-1.5 mb-1"
-                          style={{ color: 'var(--ln-fg-muted)', borderBottom: '1px solid var(--ln-border-light)', opacity: 0.5 }}
-                        >
-                          {label} ({items.length})
-                        </div>
-                        {items.map(r => (
-                          <ResultRow key={r.node.id} result={r} term={term} onResultClick={onResultClick} dimmed />
-                        ))}
-                      </div>
-                    ))}
+                    <ResultGroups groups={groupedOutScope} term={term} onResultClick={onResultClick} dimmed />
                   </>
                 )}
               </div>

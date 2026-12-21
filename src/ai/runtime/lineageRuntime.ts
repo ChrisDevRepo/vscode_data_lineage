@@ -1,138 +1,126 @@
-import { createHash } from 'node:crypto';
+import type { RuntimeSecurity } from '../providers/traceSecurity';
+import { canonicalJson } from '../support/canonicalJson';
+import { observeTurn, type LineageLifecycleEvent, type ObservedTurn } from '../observability/lineageLifecycle';
+import { sha256 } from '../support/sha256';
 import type { Logger } from '../../utils/log';
-import type { AgentFailureDetail } from '../host/agentRuntime';
-import { modelUserMessage } from '../model/modelPort';
+import type { HostEnvironment } from '../../ports';
+import type { AgentFailureDetail, PausedTurn, TurnSegment } from '../host/agentRuntime';
 import { AgentRuntime } from '../host/agentRuntime';
-import type {
-  ModelMessage,
-  ModelPort,
-} from '../model/modelPort';
+import type { ModelPort } from '../model/modelPort';
 import type { AiTraceWriter } from '../observability/aiTraceWriter';
 import type { AiSession } from '../session/session';
-import type { TurnLease } from '../session/turnLease';
 import type { IToolRegistry } from '../tools/registry';
-import type { TurnEventSink } from './turnEventSink';
-import type { GateDecision } from '../agent/state';
-import type { TurnOutcome } from '../core/agentCore';
-import type { ToolRejection } from '../support/toolErrorEnvelope';
-import { readToolError, isConsentGateRejection } from '../support/toolErrorEnvelope';
+import type { TurnEventSink, TurnResultStatus } from './turnEventSink';
+import type { SaveCommittedHop } from './turnCheckpoint';
+import type { DiscoveryFollowupTrigger, GateDecision } from '../agent/state';
+import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
-/** Immutable request identity, prompt, and optional history for one lineage turn. */
+/** Immutable request identity and input for one lineage turn. */
 interface LineageRuntimeRequest {
-  /** Request identifier; must be unique among this session's currently active turns. */
+  /** Request identifier, used in log and trace correlation. */
   readonly id: string;
-  /** Verbatim user prompt for this turn. */
+  /** Prompt sent to the model for this turn. */
   readonly prompt: string;
-  /** Optional prior-turn conversation, oldest first; if given, the transcript is cleared after. */
-  readonly priorMessages?: readonly ModelMessage[];
+  /** Explicit post-discovery action supplied by the host. */
+  readonly executionTrigger?: DiscoveryFollowupTrigger;
 }
 
 /** Request-scoped dependencies required to execute one lineage turn. */
 export interface LineageRuntimeRunInput {
-  /** The exact native request model, already wrapped as a provider-neutral port. */
+  /** The exact request model, already wrapped as a provider-neutral port. */
   readonly model: ModelPort;
   readonly request: LineageRuntimeRequest;
-  /** Native event sink that receives this turn's events and its one terminal result. */
+  /** Event sink that receives this turn's events and its one terminal result. */
   readonly sink: TurnEventSink;
-  /** Optional abort signal cancelling the turn; rides the captured turn lease. */
+  /** Optional abort signal cancelling the turn. */
   readonly signal?: AbortSignal;
+  /**
+   * Awaited after each accepted finding; a rejection stops the turn without retry. The host checks
+   * cancellation at commit and clears protected progress on disposal.
+   */
+  readonly saveCommittedHop?: SaveCommittedHop;
 }
 
-/** Terminal runtime outcome and provider-call accounting for one lineage turn. */
-export interface LineageRuntimeResult {
-  /** Terminal status of the turn. */
-  readonly outcome: TurnOutcome;
-  /** Provider calls attempted through the request's model port. */
+/** Terminal runtime outcome and generation accounting for one lineage turn. */
+export type LineageRuntimeResult = {
+  /** The request model port's `modelCalls` at turn end (port generations, not provider retries). */
   readonly modelCalls: number;
-  /** Diagnostic detail when the turn ended other than `ok`. */
-  readonly failure?: AgentFailureDetail;
-}
+} & (
+  | { readonly outcome: Exclude<TurnResultStatus, 'error'> }
+  /** An error outcome always carries its rendered stop. */
+  | { readonly outcome: 'error'; readonly failure: AgentFailureDetail }
+);
+
+export type { TurnSegment };
+export type SegmentResult = LineageRuntimeResult | (PausedTurn & { readonly modelCalls: number });
 
 /** Long-lived dependencies used to construct request-scoped lineage turns. */
 export interface LineageRuntimeDeps {
   /** Session accessor for the {@link AiSession} singleton. */
   readonly getSession: () => AiSession;
-  /** Builds the strict direct-dispatch registry for the captured turn lease and request model. */
-  readonly createRegistry: (lease: TurnLease, model: ModelPort) => IToolRegistry<string>;
+  /**
+   * Builds the turn's direct-dispatch registry for its model and cancel signal; `turn` carries the
+   * ids that end the registry's log lines.
+   */
+  readonly createRegistry: (
+    model: ModelPort,
+    signal: AbortSignal | undefined,
+    turn: { readonly turnId: string; readonly requestId: string },
+  ) => IToolRegistry;
   readonly logger?: Logger;
-  /** Optional per-turn model-step cap forwarded to the agent runtime. */
-  readonly maxRounds?: number;
+  /** Receives content-free events per turn independently of file tracing. */
+  readonly observer?: (event: LineageLifecycleEvent) => void;
   /** Optional trace writer receiving this runtime's lifecycle and tool records. */
   readonly traceWriter?: AiTraceWriter;
-  readonly clearPreview?: () => void;
+  /** Capture the current mount at turn start, before a later approval can clear its preview. */
+  readonly capturePreviewClear?: () => (() => void) | undefined;
+  readonly environment: HostEnvironment;
+  readonly security?: RuntimeSecurity;
 }
 
 /**
- * Single production facade for native lineage turns: owns turn setup and active-request
+ * Single production facade for lineage turns: owns turn setup and active-request
  * coordination, while the outer LangGraph owns phase/hop routing and `AgentRuntime` owns
  * interrupt/resume and the one terminal event.
  */
 export class LineageRuntime {
-  private readonly active = new Map<string, {
-    readonly runtime: AgentRuntime;
-    readonly completed: Promise<void>;
-  }>();
+  /** The turn in flight; the chat host runs one turn at a time. */
+  private activeRun: { readonly runtime: AgentRuntime; readonly completed: Promise<void> } | undefined;
 
   public constructor(private readonly deps: LineageRuntimeDeps) {}
 
-  /**
-   * Generates suggestions from compact facts without tools, history replay or session mutation.
-   * Writes the same `turn-start`/`turn-terminal` lifecycle pair as {@link run}, so the trace joins
-   * this turn's wire records to a turn like any other request.
-   */
-  public async runSuggestions(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
-    const session = this.deps.getSession();
-    const runFingerprint = fingerprint(`${session.id}:${input.request.id}`);
-    const startedAt = performance.now();
-    void this.writeLifecycle({
-      type: 'turn-start',
-      requestId: input.request.id,
-      runFingerprint,
-      sessionFingerprint: fingerprint(session.id),
-      modelFingerprint: fingerprint(input.model.identity.id),
-    });
-    const result = await input.model.generateToolTurn({
-      messages: [modelUserMessage(input.request.prompt)], tools: [], toolChoice: 'none',
-      phase: 'suggestions', signal: input.signal,
-      onTextDelta: text => input.sink.stream(text),
-    });
-    const outcome = result.status === 'completed' ? 'ok' : result.status;
-    await this.writeLifecycle({
-      type: 'turn-terminal',
-      requestId: input.request.id,
-      runFingerprint,
-      status: outcome,
-      modelCalls: input.model.modelCalls,
-      durationMs: elapsedMs(startedAt),
-    });
-    input.sink.result(outcome);
-    return { outcome, modelCalls: input.model.modelCalls, ...(result.status === 'error'
-      ? { failure: { message: result.error } } : {}) };
+  /** Executes one request with its request-selected model. */
+  public async run(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
+    return observeTurn(this.deps.observer, input, turn => {
+      const session = this.deps.getSession();
+      return session.withOutputTemplates(() => this.runTurn(session, turn));
+    }, undefined, this.deps.logger);
   }
 
-  /**
-   * Executes one request against a captured session epoch and request-selected model.
-   *
-   * @throws When the same session/request identifier is already active.
-   */
-  public async run(input: LineageRuntimeRunInput): Promise<LineageRuntimeResult> {
+  /** Run until completion, approval, or a host-selected boundary between committed findings. */
+  public async runSegment(input: LineageRuntimeRunInput, segment: TurnSegment): Promise<SegmentResult> {
+    if (!segment.binding || !segment.threadId) throw new Error('Missing turn authority.');
     const session = this.deps.getSession();
-    const requestKey = `${session.id}:${input.request.id}`;
-    if (this.active.has(requestKey)) {
-      throw new Error(`LineageRuntime: request ${input.request.id} is already active.`);
-    }
+    const binding = sha256(canonicalJson([segment.binding, input.request, input.model.identity, session.filter]));
+    return observeTurn(this.deps.observer, input, turn =>
+      session.withOutputTemplates(() => this.runTurn(session, turn, { ...segment, binding })), sha256(segment.threadId),
+      this.deps.logger);
+  }
 
-    const turnEpoch = session.beginTurn();
-    session.beginTurnState();
-    session.modelName = input.model.identity.name;
-    const lease: TurnLease = Object.freeze({
-      sessionId: session.id,
-      epoch: turnEpoch,
-      signal: input.signal ?? new AbortController().signal,
-    });
+  private runTurn(session: AiSession, input: ObservedTurn): Promise<LineageRuntimeResult>;
+  private runTurn(session: AiSession, input: ObservedTurn, segment: TurnSegment): Promise<SegmentResult>;
+  private async runTurn(session: AiSession, input: ObservedTurn, segment?: TurnSegment): Promise<SegmentResult> {
+    const requestKey = segment?.threadId ?? `${session.id}:${input.request.id}`;
+
+    const beginTurn = () => {
+      session.beginTurnState();
+      session.modelName = input.model.identity.name;
+      segment?.onAccepted?.();
+    };
+    if (!segment) beginTurn();
     const startedAt = performance.now();
-    const runFingerprint = fingerprint(requestKey);
+    const runFingerprint = sha256(requestKey);
     let phase = 'turn';
     let toolSequence = 0;
     const eventObserver = input.sink.addObserver((event, sequence) => {
@@ -146,7 +134,7 @@ export class LineageRuntime {
         elapsedMs(startedAt),
       );
     });
-    const registry = this.deps.createRegistry(lease, input.model);
+    const registry = this.deps.createRegistry(input.model, input.signal, { turnId: requestKey, requestId: input.request.id });
     const traceWriter = this.deps.traceWriter;
     const instrumentedRegistry = traceWriter
       ? instrumentRegistry(registry, {
@@ -157,8 +145,8 @@ export class LineageRuntime {
           nextSequence: () => ++toolSequence,
         })
       : registry;
-    const traceSyntheticRejection = traceWriter
-      ? (rejection: { callId?: string; toolName: string; code: string }): void => {
+    const traceSyntheticRejection: SyntheticRejectionTrace | undefined = traceWriter
+      ? (rejection): void => {
           void traceWriter.write({
             type: 'tool',
             requestId: input.request.id,
@@ -167,7 +155,7 @@ export class LineageRuntime {
             phase,
             ...(rejection.callId ? { callId: rejection.callId } : {}),
             toolName: rejection.toolName,
-            status: 'rejected',
+            status: rejection.status ?? 'rejected',
             rejectionCode: rejection.code,
             durationMs: 0,
           }).catch(() => {});
@@ -175,68 +163,67 @@ export class LineageRuntime {
       : undefined;
     const runtime = new AgentRuntime({
       threadId: requestKey,
-      getSession: this.deps.getSession,
+      reportLifecycle: input.reportLifecycle,
+      segment: segment && { ...segment, onAccepted: beginTurn },
+      hopProgress: input.saveCommittedHop && {
+        binding: segment?.binding ?? runFingerprint,
+        save: input.saveCommittedHop,
+      },
+      getSession: () => session,
       model: input.model,
       registry: instrumentedRegistry,
       sink: input.sink,
       signal: input.signal,
-      maxRounds: this.deps.maxRounds,
-      turnEpoch,
-      priorMessages: input.request.priorMessages ?? session.getDiscoveryHistory(),
-      logger: this.deps.logger,
+      environment: this.deps.environment,
+      security: this.deps.security,
+      priorMessages: session.getDiscoveryHistory(),
+      logger: this.deps.logger?.forTurn(requestKey, input.request.id),
       traceSyntheticRejection,
-      clearPreview: this.deps.clearPreview,
+      clearPreview: this.deps.capturePreviewClear?.(),
     });
     let completeRun!: () => void;
     const completed = new Promise<void>((resolve) => { completeRun = resolve; });
     const activeRun = { runtime, completed };
-    this.active.set(requestKey, activeRun);
-    void this.writeLifecycle({
+    this.activeRun = activeRun;
+    if (!segment?.resume) void this.writeLifecycle({
       type: 'turn-start',
       requestId: input.request.id,
       runFingerprint,
-      sessionFingerprint: fingerprint(session.id),
-      modelFingerprint: fingerprint(input.model.identity.id),
+      sessionFingerprint: sha256(session.id),
+      modelFingerprint: sha256(input.model.identity.id),
+      ...(this.deps.traceWriter?.isVerbose() ? { prompt: input.request.prompt } : {}),
     });
 
     try {
-      const outcome = await runtime.run(input.request.prompt);
+      const outcome = await runtime.run(input.request.prompt, input.request.executionTrigger);
+      if (typeof outcome === 'object') return { ...outcome, modelCalls: input.model.modelCalls };
       const failure = runtime.lastFailureDetail;
-      // The append chain is serial: awaiting the terminal record makes every earlier record durable
-      // before the turn settles, so a host that exits right after the turn keeps the trace tail.
+      // Serial append chain: awaiting the terminal record makes earlier records durable before the
+      // turn settles, so a host that exits right after the turn keeps the trace tail.
       await this.writeLifecycle({
         type: 'turn-terminal',
         requestId: input.request.id,
         runFingerprint,
         status: outcome,
         ...(failure?.stop ? { reason: failure.stop } : {}),
-        ...(failure?.code ? { errorCode: failure.code } : {}),
         modelCalls: input.model.modelCalls,
         durationMs: elapsedMs(startedAt),
       });
-      return {
-        outcome,
-        modelCalls: input.model.modelCalls,
-        ...(runtime.lastFailureDetail
-          ? { failure: runtime.lastFailureDetail }
-          : {}),
-      };
+      // Only an error close records a failure, and every error close records one.
+      return failure ? { outcome: 'error', modelCalls: input.model.modelCalls, failure }
+        : { outcome: outcome === 'cancelled' ? 'cancelled' : 'ok', modelCalls: input.model.modelCalls };
     } finally {
-      if (input.request.priorMessages !== undefined) session.clearDiscoveryTranscript();
       eventObserver.dispose();
       completeRun();
-      if (this.active.get(requestKey) === activeRun) this.active.delete(requestKey);
+      if (this.activeRun === activeRun) this.activeRun = undefined;
     }
   }
 
-  /** Routes a consent decision and resolves after its owning turn reaches terminal state. */
+  /** Delivers a consent decision to the running turn and resolves once that turn ends. */
   public async resumeGate(gateId: string, decision: GateDecision): Promise<boolean> {
-    const matchingRuns: Promise<void>[] = [];
-    for (const activeRun of this.active.values()) {
-      if (activeRun.runtime.resumeGate(gateId, decision)) matchingRuns.push(activeRun.completed);
-    }
-    if (matchingRuns.length === 0) return false;
-    await Promise.all(matchingRuns);
+    const active = this.activeRun;
+    if (!active || !active.runtime.resumeGate(gateId, decision)) return false;
+    await active.completed;
     return true;
   }
 
@@ -260,10 +247,6 @@ export class LineageRuntime {
   }
 }
 
-function fingerprint(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
 function elapsedMs(startedAt: number): number {
   return Math.max(0, Math.round(performance.now() - startedAt));
 }
@@ -277,15 +260,15 @@ interface RegistryInstrumentation {
 }
 
 function instrumentRegistry(
-  registry: IToolRegistry<string>,
+  registry: IToolRegistry,
   instrumentation: RegistryInstrumentation,
-): IToolRegistry<string> {
+): IToolRegistry {
   return {
     register: (tool) => registry.register(tool),
     getTools: () => registry.getTools(),
     get: (name) => registry.get(name),
     has: (name) => registry.has(name),
-    invoke: async (name, payload, callId) => {
+    invoke: async (name, payload, callId, context) => {
       const startedAt = performance.now();
       const sequence = instrumentation.nextSequence();
       const base = {
@@ -298,13 +281,13 @@ function instrumentRegistry(
         toolName: name,
       };
       try {
-        const result = await registry.invoke(name, payload, callId);
-        const rejection = parseRejection(result);
+        const result = await registry.invoke(name, payload, callId, context);
+        const { rejection } = result;
         const issuePaths = rejection?.issuePaths ?? [];
         void instrumentation.writer.write({
           ...base,
           status: rejection
-            ? (isConsentGateRejection(rejection.code) ? 'gate' : 'rejected')
+            ? (result.control?.kind === 'gate' ? 'gate' : 'rejected')
             : 'accepted',
           ...(rejection ? { rejectionCode: rejection.code } : {}),
           ...(issuePaths.length > 0 ? { issuePaths } : {}),
@@ -322,13 +305,4 @@ function instrumentRegistry(
       }
     },
   };
-}
-
-function parseRejection(result: string): ToolRejection | null {
-  try {
-    const parsed: unknown = JSON.parse(result);
-    return readToolError(parsed);
-  } catch {
-    return null;
-  }
 }

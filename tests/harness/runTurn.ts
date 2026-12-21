@@ -1,120 +1,64 @@
-/** Runs the production runtime with a simulated gate policy and writes ignored diagnostic artifacts. */
+/** Runs the production runtime with a simulated gate policy and writes ignored diagnostic files. */
+import { runtimeSecurityFromEnvironment } from '../../src/ai/providers/traceSecurity';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelPort } from '../../src/ai/model/modelPort';
 import type { AiTraceWriter } from '../../src/ai/observability/aiTraceWriter';
-import { LineageRuntime } from '../../src/ai/runtime/lineageRuntime';
+import { LineageRuntime, type LineageRuntimeRunInput } from '../../src/ai/runtime/lineageRuntime';
 import { TurnEventSink, type TurnEvent } from '../../src/ai/runtime/turnEventSink';
 import type { AiSession } from '../../src/ai/session/session';
+import { applyFilterChanged, type FilterChangedState } from '../../src/bridge/handlers/settings';
 import type { StoredAiRun } from '../../src/ai/session/runStore';
 import type { NavigationEngine } from '../../src/ai/sm/smBase';
 import { buildAiToolRegistry } from '../../src/ai/tools/toolProvider';
-import { Logger } from '../../src/utils/log';
-import type { HeadlessLogChannel } from './headlessLogger';
+import { DEFAULT_CONFIG } from '../../src/engine/types';
+import { Logger, type LogChannel } from '../../src/utils/log';
+import {
+  answerExpectation,
+  approvalWorkload,
+  type ApprovalWorkload,
+  type GateExpectationReceipt,
+  type GateRoundPolicy,
+} from './gatePolicy';
 
-/**
- * Reads `uiState.screenState.bookmark.id` out of a parsed `--ui-state` buffer.
- *
- * @remarks
- * The buffer is an opaque passthrough by contract (see `AiSession.uiState`), so every step is
- * defensive rather than typed — a foreign or malformed shape resolves to `undefined` instead of
- * throwing, matching how the production presenter itself treats the same buffer.
- */
-function bookmarkIdFromUiState(uiState: unknown): string | undefined {
-  if (typeof uiState !== 'object' || uiState === null) return undefined;
-  const screenState = (uiState as Record<string, unknown>).screenState;
-  if (typeof screenState !== 'object' || screenState === null) return undefined;
-  const bookmark = (screenState as Record<string, unknown>).bookmark;
-  if (typeof bookmark !== 'object' || bookmark === null) return undefined;
-  const id = (bookmark as Record<string, unknown>).id;
-  return typeof id === 'string' ? id : undefined;
-}
+/** The answer of a run with no `--gate` list: every card is approved. */
+const APPROVE: GateRoundPolicy = { kind: 'approve' };
 
-/**
- * How one gate round is answered.
- *
- * @remarks
- * `--gate` supplies an ordered, comma-separated list of these; round *N* of a turn is answered by
- * entry *N*, clamped to the last entry once the list is exhausted, so a trailing `approve` or `deny`
- * terminates any further round without needing one entry per possible gate.
- */
-type GateRoundPolicy =
-  | { readonly kind: 'approve'; readonly expect?: string }
-  | { readonly kind: 'deny' }
-  | { readonly kind: 'refine'; readonly instruction: string };
-
-/**
- * Evaluates one `approve:<expect>` assertion against the pending proposal.
- *
- * @param expr - `[!]<field>~<substring>` for membership, or `<field>=<number>` for a count.
- * @param session - The session carrying `pendingExploration` at gate time.
- * @returns Whether the proposal satisfies the assertion.
- * @remarks
- * The gate is where the proposal becomes binding, so an expectation is checked here rather than on
- * the finished graph: approving a proposal that contradicts the instruction and then scoring the
- * result conflates a wrong proposal with a wrongly accepted one.
- */
-function evaluateGateExpectation(expr: string, session: AiSession): boolean {
-  const proposal = session.pendingExploration;
-  if (!proposal) return false;
-  const negated = expr.startsWith('!');
-  const body = negated ? expr.slice(1) : expr;
-
-  const countMatch = /^([A-Za-z]+)=(\d+)$/.exec(body);
-  if (countMatch) {
-    const counts: Record<string, number | undefined> = {
-      scopeCount: proposal.summary.scopeCount,
-      hopCount: proposal.summary.hopCount,
-    };
-    const actual = counts[countMatch[1]];
-    const ok = actual !== undefined && actual === Number(countMatch[2]);
-    return negated ? !ok : ok;
-  }
-
-  const hasMatch = /^([A-Za-z]+)~(.+)$/.exec(body);
-  if (!hasMatch) throw new Error(`--gate expect "${expr}" is invalid. Use field~substring or field=count.`);
-  const [, field, needle] = hasMatch;
-  const init = proposal.init as unknown as Record<string, unknown>;
-  const raw = init[field];
-  const values = Array.isArray(raw) ? raw.map((v) => String(v)) : raw === undefined ? [] : [String(raw)];
-  const ok = values.some((v) => v.toLowerCase().includes(needle.toLowerCase()));
-  return negated ? !ok : ok;
-}
+type GateEvent = Extract<TurnEvent, { type: 'gate' }>;
 
 /** Everything one headless turn needs; nothing here is VS Code specific. */
-export interface HarnessTurnOptions {
+export interface HarnessTurnOptions extends Omit<LineageRuntimeRunInput['request'], 'id'> {
   readonly session: AiSession;
   /** The lane's model port, supplied by its scripted or HTTP transport. */
   readonly model: ModelPort;
-  readonly prompt: string;
   /** Directory the post-run artifacts are written to; created if absent. */
   readonly runDir: string;
-  readonly logger: HeadlessLogChannel;
+  readonly logger: LogChannel;
   readonly requestId?: string;
-  readonly maxRounds?: number;
   /**
-   * How each consent gate this turn raises is answered, in round order.
+   * The run's gate rounds: card *N* is answered by `gate[N]`; a card past the list is held
+   * unanswered.
    *
    * @remarks
    * A run-level policy, not a human-in-the-loop decision: the harness has no human to ask, and a
    * lane that silently varied its answer between otherwise-identical runs would make them
-   * incomparable. Round *N* (1-based) is answered by `gate[N-1]`, clamped to the last entry once the
-   * list is exhausted. Defaults to a single `approve` entry.
+   * incomparable. Absent, every card is approved.
    */
   readonly gate?: readonly GateRoundPolicy[];
+  /**
+   * Cards the run's earlier turns answered: this turn's first card reads `gate[gateOffset]`, so
+   * the list continues across follow-ups.
+   */
+  readonly gateOffset?: number;
   readonly signal?: AbortSignal;
   /** Session trace sink; when present the runtime writes lifecycle and tool records to it. */
   readonly traceWriter?: AiTraceWriter;
   /**
-   * Parsed `--ui-state` buffer, assigned to `session.uiState` verbatim before the turn.
-   *
-   * @remarks
-   * A top-level `renderState` key is additionally lifted onto `session.renderState`, and a
-   * top-level `filter` key onto `session.filter` — mirroring the two extra webview messages a real
-   * screen posts alongside `filter-changed`.
+   * The `filter-changed` buffer of the screen the user has open, applied to the session before the
+   * turn by the bridge's own `applyFilterChanged` (the `filter-changed` handler's body).
    */
-  readonly uiState?: unknown;
+  readonly uiState?: FilterChangedState;
   /**
    * Parsed `--stored-run` buffer. Resolved by `lineage_get_screen_state` only for the bookmark id
    * found at `uiState.screenState.bookmark.id`, matching how a real save keys one run per bookmark.
@@ -122,19 +66,20 @@ export interface HarnessTurnOptions {
   readonly storedRun?: StoredAiRun;
 }
 
-/** One consent gate and the decision the run policy applied to it. */
-interface HarnessGateDecision {
+/** One gate round and the decision applied to its card (revised card when `mismatch` is set). */
+interface HarnessGateDecision extends Pick<GateExpectationReceipt, 'expectation' | 'mismatch'> {
   readonly gateId: string;
   readonly gate: string;
-  readonly decision: 'approve' | 'deny' | 'refine';
+  /** Index of the round in the gate list. */
+  readonly policyIndex: number;
+  readonly decision: GateRoundPolicy['kind'];
   /** The refine instruction sent, present only when `decision` is `'refine'`. */
   readonly instruction?: string;
   /**
-   * The `approve:<expect>` assertion evaluated at this gate, and whether the proposal satisfied it.
-   * A failed expectation is answered `deny`, so the run records a refusal at the gate instead of
-   * measuring a graph nobody would have approved.
+   * The workload of the card the round answered, as shown before the decision: the revised card
+   * when `mismatch` is set, otherwise the card a `refine` or `deny` round turned down.
    */
-  readonly expectation?: { readonly expr: string; readonly ok: boolean };
+  readonly approval: { readonly actual: ApprovalWorkload };
 }
 
 /** Terminal outcome plus everything observable about the turn that produced it. */
@@ -143,9 +88,9 @@ export interface HarnessTurnResult {
   readonly events: readonly TurnEvent[];
   /** Concatenated streamed deltas — the user-visible answer. */
   readonly text: string;
-  /** Terminal status claimed by the sink, or `null` when no terminal event was emitted. */
-  readonly terminalStatus: string | null;
   readonly gates: readonly HarnessGateDecision[];
+  /** A card with no declared round was held open; the caller judges it. */
+  readonly unansweredCard: boolean;
   /** Absolute paths of the artifacts written, keyed by artifact name. */
   readonly artifacts: Readonly<Record<string, string>>;
 }
@@ -162,50 +107,48 @@ function writeArtifact(
 }
 
 /**
- * Executes one turn and dumps `sm-state.json`, `answer.md`, `present-result.json`, `hop-log.json`.
+ * Executes one turn and dumps `sm-state.json`, `answer.md`, `present-result.json`,
+ * `final-snapshot.json`, `hop-log.json`.
  *
  * @param options - Session, model port, prompt, run directory, and gate policy.
  * @returns The terminal outcome plus the observed events, answer text, and artifact paths.
  */
 export async function runHarnessTurn(options: HarnessTurnOptions): Promise<HarnessTurnResult> {
   mkdirSync(options.runDir, { recursive: true });
-  if (options.uiState !== undefined) {
-    options.session.uiState = options.uiState;
-    const buffer = options.uiState as Record<string, unknown>;
-    if ('renderState' in buffer) options.session.renderState = buffer.renderState;
-    if ('filter' in buffer) options.session.filter = buffer.filter as AiSession['filter'];
-    if (buffer.graphMode === 'full' || buffer.graphMode === 'overview') options.session.graphMode = buffer.graphMode;
-  }
-  const bookmarkId = bookmarkIdFromUiState(options.uiState);
+  if (options.uiState !== undefined) applyFilterChanged(options.session, options.uiState);
+  const bookmarkId = options.uiState?.screenState?.bookmark?.id;
   const storedRun = options.storedRun;
   const requestId = options.requestId ?? randomUUID();
-  const gatePolicy: readonly GateRoundPolicy[] =
-    options.gate && options.gate.length > 0 ? options.gate : [{ kind: 'approve' }];
   const events: TurnEvent[] = [];
   const gates: HarnessGateDecision[] = [];
-  let gateRound = 0;
+  const answering: Promise<void>[] = [];
+  /** Waits for the card an onMismatch Change revises: next gate event, or `null` at turn end. */
+  let revisedCard: ((gate: GateEvent | null) => void) | null = null;
+  let unansweredCard = false;
   let text = '';
   let engine: NavigationEngine | null = null;
 
   const runtime = new LineageRuntime({
+    environment: 'node',
+    security: runtimeSecurityFromEnvironment(() => process.env),
     getSession: () => options.session,
-    createRegistry: (lease, model) => buildAiToolRegistry(
+    createRegistry: (model, signal) => buildAiToolRegistry(
       () => options.session,
-      options.logger as unknown as import('vscode').LogOutputChannel,
+      options.logger,
       () => undefined,
-      lease,
       {
+        analysisConfig: () => DEFAULT_CONFIG,
         model,
         budget: model.budget,
-        signal: lease.signal,
+        authorName: model.identity.name,
+        signal,
         ...(storedRun ? { getStoredRun: (id: string) => (id === bookmarkId ? storedRun : undefined) } : {}),
       },
     ),
-    // Without a logger the graph's `deps.logger` is undefined, so toolAttempt.ts debugLog calls
+    // Without a logger the graph's `deps.logger` is undefined, so toolAttempt.ts log calls
     // are optional-chained away and rejection codes are counted in run.json but never written to
     // host.log.
-    logger: Logger.create(options.logger as unknown as import('vscode').LogOutputChannel, 'AI'),
-    ...(options.maxRounds !== undefined ? { maxRounds: options.maxRounds } : {}),
+    logger: Logger.create(options.logger, 'AI'),
     ...(options.traceWriter ? { traceWriter: options.traceWriter } : {}),
   });
 
@@ -213,58 +156,87 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     events.push(event);
     if (event.type === 'text') text += event.delta;
     if (!engine && options.session.stateMachine) {
-      engine = options.session.stateMachine as NavigationEngine;
+      engine = options.session.stateMachine;
     }
+    if (event.type === 'terminal') revisedCard?.(null);
     if (event.type !== 'gate') return;
-    const round = gatePolicy[Math.min(gateRound, gatePolicy.length - 1)];
-    gateRound += 1;
-    // A proposal that contradicts the instruction is what a user refuses at the gate, so the harness
-    // refuses it too rather than approving and scoring the graph that follows.
-    const expectation = round.kind === 'approve' && round.expect !== undefined
-      ? { expr: round.expect, ok: evaluateGateExpectation(round.expect, options.session) }
-      : undefined;
-    const decision = expectation && !expectation.ok ? 'deny' : round.kind;
-    gates.push({
-      gateId: event.gateId,
-      gate: event.gate,
-      decision,
-      ...(round.kind === 'refine' ? { instruction: round.instruction } : {}),
-      ...(expectation ? { expectation } : {}),
-    });
-    if (expectation && !expectation.ok) {
-      options.logger.error(
-        `[harness] gate ${event.gate} expectation FAILED (${expectation.expr}) — denying instead of approving`,
-      );
+    if (revisedCard) {
+      revisedCard(event);
+      return;
     }
-    options.logger.info(
-      `[harness] gate ${event.gate} → ${decision}${round.kind === 'refine' ? `: ${round.instruction}` : ''}`
-      + (expectation ? ` [expect ${expectation.expr} ${expectation.ok ? 'ok' : 'FAILED'}]` : ''),
-    );
-    // FIRE-AND-FORGET, never awaited. `resumeGate` resolves only after the owning turn reaches its
-    // terminal state, and this callback runs inside that turn — awaiting it here deadlocks the turn
-    // that is waiting for the decision being made.
-    void runtime.resumeGate(
-      event.gateId,
-      decision === 'approve'
-        ? { kind: 'approve', classes: [] }
-        : decision === 'refine'
-          ? { kind: 'refine', refine: { instruction: (round as { instruction: string }).instruction } }
-          : { kind: 'cancel' },
-    ).catch((error: unknown) => {
+    answering.push(answerCard(event));
+  });
+
+  /**
+   * Resolves a gate without awaiting it: `resumeGate` settles only after the owning turn reaches
+   * its terminal state, and this runs inside that turn, so awaiting would deadlock the turn that
+   * is waiting for the decision being made.
+   */
+  const resume = (gateId: string, decision: Parameters<LineageRuntime['resumeGate']>[1]): void => {
+    void runtime.resumeGate(gateId, decision).catch((error: unknown) => {
       options.logger.error(`[harness] gate resume failed: ${String(error)}`);
     });
-  });
+  };
+
+  /** Answers a card with the next declared round: a missed `expect` is recorded, never refused. */
+  async function answerCard(event: GateEvent): Promise<void> {
+    const policyIndex = (options.gateOffset ?? 0) + gates.length;
+    const round = options.gate === undefined ? APPROVE : options.gate[policyIndex];
+    if (!round) {
+      // `hold` ends the turn with the card open, as a user who leaves it: the caller sees
+      // `unansweredCard`.
+      unansweredCard = true;
+      options.logger.info(`[harness] gate ${event.gate} has no declared round ${policyIndex + 1} — held unanswered`);
+      resume(event.gateId, { kind: 'hold' });
+      return;
+    }
+    let gateId = event.gateId;
+    // Read before the first await: the round's decision may replace the pending card.
+    const shown = options.session.pendingExploration;
+    const answered = await answerExpectation(round, () => options.session, async (instruction) => {
+      const revised = new Promise<GateEvent | null>((resolve) => { revisedCard = resolve; });
+      options.logger.info(`[harness] gate ${event.gate} expectation missed — sending the onMismatch Change: ${instruction}`);
+      resume(gateId, { kind: 'refine', refine: { instruction } });
+      const card = await revised;
+      revisedCard = null;
+      if (card) gateId = card.gateId;
+    });
+    const card = (answered.mismatch && options.session.pendingExploration) || shown;
+    if (!card) throw new Error(`gate ${event.gate} raised with no pending proposal`);
+    const decision = answered.decision ?? round.kind;
+    const instruction = answered.answer ?? (round.kind === 'refine' ? round.instruction : undefined);
+    gates.push({
+      gateId,
+      gate: event.gate,
+      policyIndex,
+      decision,
+      ...(instruction !== undefined ? { instruction } : {}),
+      ...(answered.expectation ? { expectation: answered.expectation } : {}),
+      ...(answered.mismatch ? { mismatch: answered.mismatch } : {}),
+      approval: { actual: approvalWorkload(card) },
+    });
+    options.logger.info(
+      `[harness] gate ${event.gate} round ${policyIndex + 1} → ${decision}${instruction !== undefined ? `: ${instruction}` : ''}`
+      + (answered.expectation ? ` [expect ${answered.expectation.expr} ${answered.expectation.ok ? 'ok' : 'FAILED'}]` : ''),
+    );
+    // A Change that left no card was the round's last answer: nothing is left to resume.
+    if (answered.decision) return;
+    resume(gateId, round.kind === 'approve'
+      ? { kind: 'approve' }
+      : round.kind === 'refine' ? { kind: 'refine', refine: { instruction: round.instruction } } : { kind: 'cancel' });
+  }
 
   options.logger.info(`[harness] turn start request=${requestId} model=${options.model.identity.id}`);
   const outcome = await runtime.run({
     model: options.model,
-    request: { id: requestId, prompt: options.prompt },
+    request: { id: requestId, prompt: options.prompt, executionTrigger: options.executionTrigger },
     sink,
     ...(options.signal ? { signal: options.signal } : {}),
   });
+  await Promise.all(answering);
   // A post-run read catches an engine published by a node that emitted no further event.
   if (!engine && options.session.stateMachine) {
-    engine = options.session.stateMachine as NavigationEngine;
+    engine = options.session.stateMachine;
   }
   options.logger.info(
     `[harness] turn terminal outcome=${outcome.outcome} modelCalls=${outcome.modelCalls}`,
@@ -273,8 +245,9 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
   const artifacts: Record<string, string> = {};
   writeArtifact(options.runDir, artifacts, 'answer.md', text);
   writeArtifact(options.runDir, artifacts, 'hop-log.json', JSON.stringify(options.session.hopLog, null, 2));
-  // Absent rather than empty when the phase never ran: `sm-state.json` missing means "no exploration
-  // happened", which a `{}` placeholder would hide behind a file that looks like a failed one.
+  // Absent rather than empty when the phase never ran: `sm-state.json` missing means "no
+  // exploration happened", which a `{}` placeholder would hide behind a file that looks like a
+  // failed one.
   if (engine) {
     writeArtifact(options.runDir, artifacts, 'sm-state.json', JSON.stringify(engine.toJSON(), null, 2));
   }
@@ -287,13 +260,25 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     );
   }
 
-  const terminal = events.filter((event) => event.type === 'terminal');
+  // No result graph means no final graph, not an empty one: the file is absent.
+  if (options.session.resultGraph) {
+    writeArtifact(
+      options.runDir,
+      artifacts,
+      'final-snapshot.json',
+      JSON.stringify({
+        nodes: options.session.resultGraph.nodeIds,
+        columnEdges: options.session.stateMachine?.columnAspect?.edges ?? null,
+      }, null, 2),
+    );
+  }
+
   return {
     outcome,
     events,
     text,
-    terminalStatus: terminal.length === 1 && terminal[0].type === 'terminal' ? terminal[0].status : null,
     gates,
+    unansweredCard,
     artifacts,
   };
 }

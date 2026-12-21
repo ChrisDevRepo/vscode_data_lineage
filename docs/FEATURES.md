@@ -1,32 +1,24 @@
 # Features
 
-Capabilities of Data Lineage Viz, with the VS Code settings that control them. For installation and quick start, see the [README](../README.md).
+Explore the loaded graph, follow dependencies and ask questions about the SQL. For setup, see [VS Code commands](#in-vs-code).
 
 ---
 
 ## Commands and entry points
 
-Open the Command Palette and filter for **Data Lineage**. Commands cover data
-loading and refresh, object search, settings, customization-file scaffolding,
-AI graph results, and diagnostics. The activity-bar view exposes the common
-loading and settings actions.
+Use the graph toolbar to search, filter, trace and export the current view. Press **?** in the graph to open Help.
 
 ---
 
 ## Database connections
 
-A live database is read through connections saved by Data Lineage. They use SQL login or Microsoft Entra ID; Windows authentication is not supported. Entra sign-in uses VS Code's Microsoft account picker. Passwords, certificate trust and the other connection details are in [`SECURITY.md`](../SECURITY.md#connections).
-
-Manage connections through **Data Lineage: Add / Edit / Remove Database Connection** and **Update Database Password** in the Command Palette. Enter the database name directly; a database-scoped login may not be able to list databases.
-
-Import runs read-only metadata queries, documented in [`DMV_QUERIES.md`](DMV_QUERIES.md). For connection errors and projects saved with the retired SQL Server (mssql) extension connection, see [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md#import-and-connection).
+The built-in [catalog queries](DMV_QUERIES.md) read metadata. Import permissions depend on the connection the host uses. A custom query file is [validated](DMV_QUERIES.md#what-must-stay-fixed) as read-only `sys.*` catalog SQL before it runs with that connection’s permissions.
 
 ---
 
 ## Keyboard shortcuts
 
-All shortcuts are local to the graph webview. The extension registers no VS Code
-global keybindings.
+Shortcuts apply while the graph has focus.
 
 | Key | Action |
 |-----|--------|
@@ -34,24 +26,25 @@ global keybindings.
 | <kbd>f</kbd> | Fit the graph to the viewport |
 | <kbd>?</kbd> | Open Help |
 | <kbd>s</kbd> | Toggle Schema View |
-| <kbd>h</kbd> | Hide schema clusters in Expanded Schema View |
+| <kbd>h</kbd> | Toggle schema clusters in Expanded Schema View |
 | <kbd>Delete</kbd> | Exclude the selected node from the view (plain graph only) |
 | <kbd>Esc</kbd> | Close active input, then exit the current mode |
 | <kbd>[</kbd> / <kbd>]</kbd> | Previous / next AI report section, while the report pane has focus |
 
 Bare-key shortcuts are ignored while typing in an input and with a Ctrl, Cmd or
 Alt modifier. <kbd>Esc</kbd> closes the active input, dropdown or help panel
-first, then exits one graph mode per press (AI preview, bookmark, analysis,
-trace).
+first, then steps back one level per press (AI preview, saved trace/analysis/AI
+bookmark, selected analysis group, analysis, trace, and expanded schemas one at
+a time).
 
 ---
 
 ## Schema View
 
-When a loaded graph has more objects than `dataLineageViz.overview.threshold` (capped at `renderLimit`), the extension starts in **Schema View**: one cluster node per schema, with object counts and type distribution. Otherwise it starts in Object View. After that, the toolbar **Schema View** toggle switches between the two views, except while a trace, analysis, bookmark or AI preview is active or when the model has no more objects than the threshold, where it is disabled; filters and exclusions do not re-check the threshold.
+When a loaded graph has more objects than `dataLineageViz.overview.threshold` (capped at `renderLimit`), the workbench starts in **Schema View**: one cluster node per schema, with object counts and type distribution. Otherwise it starts in Object View. After that, the toolbar **Schema View** toggle switches between the two views, except while a trace, analysis, saved trace/analysis/AI bookmark or AI preview is active, when `overview.enabled` is off, or when the model has no more objects than the threshold, where it is disabled; filters and exclusions do not re-check the threshold.
 
 - Double-clicking a schema cluster expands that schema as object nodes. By default (`expandOnly`) the clicked schema becomes the only expanded one; set `dataLineageViz.overview.schemaDoubleClickBehavior` to `expand` to add it alongside schemas already expanded.
-- Selecting a schema cluster shows **Expand** (keeps other expanded schemas open) and **Expand Only** (collapses the others).
+- Selecting a schema cluster shows **Expand** (keeps other expanded schemas open) and **Expand Only** (collapses the others) on its toolbar; right-click offers **Expand schema** / **Collapse schema**.
 - Quick Jump and Detail Search group results as **Visible**, **In Schema Cluster**, and **Not in Current Filter**. Selecting an object in a schema cluster expands that schema.
 - **Refresh View** resets the schema, type, external-reference, and focus schema filters, collapses expanded schemas, and re-applies the initial Object View / Schema View decision. Exclusion rules and the Hide Isolated toggle persist.
 - Settings: `dataLineageViz.overview.enabled`, `dataLineageViz.overview.threshold`, `dataLineageViz.overview.schemaDoubleClickBehavior`.
@@ -60,7 +53,7 @@ When a loaded graph has more objects than `dataLineageViz.overview.threshold` (c
 
 `dataLineageViz.maxNodes` limits the objects (including virtual external-reference nodes) loaded. A selection above it is refused: nothing is loaded, the prior view stays, and an error names the count, the limit and the setting.
 
-`dataLineageViz.renderLimit` limits the nodes drawn at once. When a selection would draw more, the graph shows a *Render limit reached* notice instead. A trace, path, analysis or AI preview counts only its own nodes; in Schema View each collapsed schema counts as one. Search, DDL and `@lineage` use the whole loaded model.
+`dataLineageViz.renderLimit` limits the nodes drawn at once. When a selection would draw more, the graph shows a *Render limit reached* notice instead. A trace, path, analysis or AI preview counts only its own nodes; in Schema View each collapsed schema counts as one. Search, DDL and the AI tools use the whole loaded model.
 
 ---
 
@@ -75,9 +68,9 @@ When a loaded graph has more objects than `dataLineageViz.overview.threshold` (c
 
 ### Bookmarks
 
-Save the current filter state as a named bookmark. Bookmarks keep schema, object-type, isolation, external-reference, focus, and exclusion choices; trace, analysis, and AI views can also be saved. Restore them from the toolbar dropdown. Bookmarks are saved per project.
+Save the current filter state as a named bookmark. Bookmarks keep schema, object-type, isolation, external-reference, focus, and exclusion choices; trace, analysis, and AI views can also be saved. Restore them from the toolbar dropdown.
 
-A bookmark saved from an AI view also keeps that run's findings. With that bookmark applied, `@lineage` can recall them instead of repeating the work. Findings on objects whose DDL changed since are flagged as stale. Older bookmarks may have no saved run. Deleting a bookmark or its project deletes its run record.
+A bookmark saved from a completed AI exploration also keeps the run. With that bookmark applied, the assistant can recall the findings instead of repeating the work. Findings on objects whose DDL changed since are flagged as stale. Older bookmarks may have no saved run. Deleting a bookmark or its project deletes its run record.
 
 ---
 
@@ -90,8 +83,8 @@ To hide objects on every load, list the same patterns in `dataLineageViz.exclude
 ### Three ways to add a rule
 
 1. Open the exclusion dropdown (ban icon in toolbar) and type a pattern.
-2. Right-click any object node and select **Exclude from view**.
-3. Select a node and press <kbd>Delete</kbd>.
+2. In the plain graph, right-click a catalog object and select **Exclude from view**. This option is unavailable for virtual external references.
+3. In the plain graph, select a node and press <kbd>Delete</kbd>.
 
 ### Pattern syntax
 
@@ -122,19 +115,19 @@ Right-click a node and select **Trace Levels** to explore upstream (inputs) or d
 
 After running **Trace Levels**, refine the result on the graph without re-running it:
 
-- **Add a neighbour** — the **+** control on a node adds one of its direct upstream/downstream neighbours that the trace did not include.
-- **Prune** — the **−** control on a node removes one of its neighbours; right-click **Remove from trace** removes the node itself. Objects that are reachable only through the removed node leave with it. The trace origin cannot be removed.
+- **Add a neighbour** — the **+** control adds a direct upstream or downstream neighbour. Filtered neighbours are greyed out. Enable **Include objects outside the filters** in the trace banner to allow them.
+- **Prune** — a **−** facing the origin removes the clicked object, never one between it and the origin, whether it has one route or several. A **−** facing away removes the chosen neighbour. **Remove from trace** in the context menu removes the clicked object directly. The origin stays, and objects that lose their last path to it leave with the cut.
 - The trace navigator footer lists the edit counts and a **Reset** button that restores the starting scope. <kbd>Esc</kbd> exits the trace.
 
 Editing applies to Trace Levels results, not to a computed shortest path.
 
 ### Trace navigator
 
-While a trace or path is shown, the navigator panel (top left) lists it as a tree of **Upstream** and **Downstream** hop levels, plus a **Connected** group for objects neither direction reaches. Its close button collapses it to a small button that reopens it. It is not shown while Detail Search or an analysis is open.
+While a trace or path is shown, the navigator panel (opened from its top-left button; its close button collapses it back) lists it as a tree of **Upstream** and **Downstream** hop levels, plus a **Connected** group for objects neither direction reaches. It is not shown while Detail Search or an analysis is open.
 
 - Click a row to light up the routes from the starting point to that node.
-- Check rows (or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+click) to show only the routes to the checked nodes. **Show all** restores the trace.
-- **+** on a section loads one more level (Trace Levels results only); **Expand all** / **Collapse all** open or close every level.
+- In a Trace Levels result, check rows (or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+click) to show only the routes to the checked nodes. **Show all** restores the trace.
+- **+** on a section loads one more level through the active filters. **−** removes that side's outermost level. **Expand all** and **Collapse all** control which levels are open in the tree.
 - <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>F</kbd> in the panel finds objects.
 
 ### Find path
@@ -145,7 +138,7 @@ Right-click a node and select **Find Path**, then type the name of a second node
 
 ## Detail search
 
-Case-insensitive search inside SQL bodies (procedures, views) and column names (tables, external tables). Toolbar search icon. This is distinct from **Quick Jump** (<kbd>/</kbd>), which matches object names only, and from Command Palette **Data Lineage: Search Objects**, which opens a VS Code Quick Pick over loaded object names.
+Use the toolbar search icon for a case-insensitive search inside SQL bodies (views, procedures, functions) and column names (tables, external tables, views, table-valued functions). **Quick Jump** (<kbd>/</kbd>) matches object names and qualified IDs.
 
 ---
 
@@ -155,9 +148,9 @@ Right-click a node and select **Show Details** to open an info bar for it.
 
 - **In / Out** — count of connected input / output nodes (hover for the full list).
 - **Unresolved** — references the parser found that match no object in the loaded catalog.
-- **Excluded** — objects it references that your exclusion patterns removed.
+- **Excluded** — objects it references that load-time `dataLineageViz.excludePatterns` removed.
 
-**Show Table Details** (tables and external tables) and **Show DDL** (other objects) open a detail panel beside the graph. It shows column metadata (name, data type, nullability, primary key) and, for tables from a `.dacpac`, foreign keys. Views and functions that have both columns and a definition get **DDL** and **Columns** tabs.
+**Show Table Details** (tables and external tables) and **Show DDL** (other objects) open a detail panel beside the graph. It shows column metadata (name, data type, nullability, primary key, unique/check flags) and foreign keys. Views and functions that have both columns and a definition get **DDL** and **Columns** tabs.
 
 ---
 
@@ -165,8 +158,7 @@ Right-click a node and select **Show Details** to open an info bar for it.
 
 The analysis dropdown finds disconnected groups, hubs, unconnected objects,
 long dependency paths, cycles, and external references. Select a result group
-to focus the graph on that subset. Thresholds are set under **Data Lineage**
-settings ([Layout, trace and analysis](#layout-trace-and-analysis)).
+to focus the graph on that subset. Adjust the [analysis thresholds](#layout-trace-and-analysis) in Settings.
 
 ---
 
@@ -183,7 +175,7 @@ Export the current graph to a `.drawio` file with coloured nodes, directed edges
 On-demand column statistics for one table, over a separate database connection. Profiling runs only when you request it. It issues read-only row-count and aggregate `SELECT` queries and needs `SELECT` permission on the profiled tables.
 
 - **Quick** — row count, null count and distinct count per column, plus completeness and uniqueness percentages.
-- **Standard** — adds min/max, average and standard deviation for numbers, min/max for dates, string length and empty-string counts, and zero counts.
+- **Standard** — adds min/max, average and standard deviation for numbers, min/max for dates, string length and empty-string counts, and zero counts for nullable numeric columns.
 
 Standard mode can be disabled with `dataLineageViz.tableStatistics.standardModeEnabled`.
 
@@ -191,35 +183,25 @@ Tables above `tableStatistics.sampleThreshold` rows are sampled instead of fully
 
 ---
 
-## `@lineage` AI
+## AI chat panel
 
-`@lineage` is an optional VS Code Chat participant. It uses the model selected in VS Code for the chat request, reads the loaded model and the SQL definitions in it, and records column mappings for the question asked. It does not connect to the database. The answers are the model's reading of that material: best-effort and not complete.
+Use **Chat** on the right edge of the graph to ask about the loaded model. The composer accepts text. When chat is disabled, opening the collapsed tab explains why. Toolbar controls that do not fit beside the pane move into the **…** menu. The graph scrolls to keep the view accessible.
 
-How to use it:
+- **Open and use.** Click **Chat**. Drag the pane’s left edge or focus it and use the arrow keys to resize it. Press **Esc** to collapse it. A running answer keeps streaming while it is collapsed. **New chat** starts a fresh conversation and stops a running answer.
+- **Commands.** Type `/` in the composer to list them. `/search` answers from the lookup tools only; `/trace` (optionally with `[schema].[table].[column]`) plans a hop-by-hop exploration; `/clear` (alias `/new`) starts a new chat, like **New chat**, with no model call.
+- **Model picker text.** Each model in the picker ends with a bracketed note of what is known about it, for example `Sonnet (Medium · 200K input)`. The note holds the thinking level in use and the input capacity, the most text the model accepts in one request, which is not its total context. A value that is not known is left out, and a model with neither shows no brackets. Hover over a truncated name to read it in full. Models with the same display name are told apart by `[id]` after the name.
+- **Approval.** Before a hop-by-hop exploration reads any object, an approval card shows the plan, with **Show full plan (N objects)** for the full list: **Approve**, **Refine** (describe the change, then **Send change**) or **Cancel**. When the exploration replaces the analysis shown now, the card says so.
+- **Hop-by-hop switch.** A question whose discovery would pull more than `ai.discoveryNodeCap` objects or `ai.discoveryTokenBudget` tokens of DDL is not answered directly; it is offered as a hop-by-hop exploration for your approval.
+- **Follow-up buttons.** **Start deeper hop-by-hop analysis** (when an exploration is offered), **Show graph preview** (when such an answer drew none) and **Show full description** (when the answer has a longer description).
+- **Output templates.** [AI output templates](AI_PROMPTS.md) control the summary, report text, highlights and notes.
 
-- Load a graph, then type `@lineage` in VS Code Chat and ask a question, for example *"what does spProcA do?"* or *"what reads from the Employee table?"*. The answer appears in chat.
-- `/search` looks up objects by name. `/trace` starts a deeper analysis of an object or column.
-- **Show graph preview** opens a temporary **AI Preview** in the graph view. **Save as Bookmark** keeps it; **Data Lineage: Show AI Trace in Graph** reopens the session's current AI view. When a run records column findings, the preview offers an **Objects / Detail** switch that shows traced columns and their connections.
-- Deep analysis (`/trace`, the **Start deeper hop-by-hop analysis** follow-up, or a question over the discovery budget) shows a plan first. A hop is one procedure, view or function read in one step. The plan lists depth, scope (estimated hops and nodes), schemas, objects in scope, exclusions, the tracing type (object or column trace) and the analysis type (business, technical or both, which sets the sections of the written result). Choose **Approve & Proceed**, **Change scope** or **Cancel**, or reply in words. After approval, chat shows a hop counter and a short finding per hop.
-- The plan shows upstream and downstream depth separately; `0` turns a direction off. A level count you give is the limit; if you give none, the assistant picks a starting depth. The trace-level settings do not affect AI depth.
-- A deep analysis must fit `dataLineageViz.ai.maxRounds` and, for column traces, `dataLineageViz.ai.maxTraceColumns`. Otherwise chat names the setting so you can narrow the scope or raise the limit. Discovery answers are limited by `dataLineageViz.ai.discoveryNodeCap` and `dataLineageViz.ai.discoveryTokenBudget`; larger requests are offered as a deep analysis. See the [settings reference](#settings-reference).
-- The assistant sees the trace, analysis or bookmark on screen. Type `#lineageView` in the chat input to attach it explicitly, then ask *"explain this"*.
-- **Data Lineage: Create AI Output Templates** scaffolds [`aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml), which controls the summary, badges and notes. See [`AI_PROMPTS.md`](AI_PROMPTS.md).
-
-Requirements: a VS Code Language Model Chat provider, such as
-[GitHub Copilot](https://marketplace.visualstudio.com/items?itemName=GitHub.copilot)
-or a compatible BYOK provider. Your question, recent `@lineage` chat and the SQL or metadata the tools read are passed to that model, including for a local DACPAC.
-
-To turn `@lineage` off, set `dataLineageViz.ai.enabled` to `false` and reload the window. The participant and the AI tools are then not registered.
+The selected model receives the SQL and metadata returned by the tools, including SQL from a local DACPAC.
 
 ---
 
 ## Advanced settings
 
-Run **Data Lineage: Settings** or search "dataLineageViz" in VS Code Settings.
-
-- Reload the data source after changing `maxNodes`, `excludePatterns`, `externalRefs.enabled`, `parseRulesFile` or `dmvQueriesFile`.
-- `ai.enabled` needs a window reload; the other `ai.*` limits are read on every request.
+See [VS Code settings](#settings-and-diagnostics).
 
 Customization files are documented separately:
 
@@ -228,11 +210,9 @@ Customization files are documented separately:
 - [`AI_PROMPTS.md`](AI_PROMPTS.md) for AI output templates; and
 - [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md) for profiling behavior.
 
-To debug AI answers, run **Data Lineage: Enable AI Trace Logging for This Session** (needs an open workspace folder). The trace is saved under the folder's `tmp/lm-trace/` directory and the file path is shown in a notification. It can contain schema, table, column, SQL, prompt and response text, so review it before sharing and do not commit it. Logging stops when the extension host restarts.
-
 ### Settings reference
 
-All keys start with `dataLineageViz.`.
+All keys start with `dataLineageViz.`. See [chat and model setup](#chat-and-model-setup) for provider-specific options.
 
 #### Import and parsing
 
@@ -241,19 +221,19 @@ All keys start with `dataLineageViz.`.
 | `maxNodes` | 2000 (10–5000) | Objects, including virtual external-reference nodes, loaded. A selection over the limit is refused. See [Rendering limits](#rendering-limits). |
 | `renderLimit` | 750 (100–1500) | Nodes drawn at once. Above it, the graph shows a *Render limit reached* notice. |
 | `excludePatterns` | `[]` | Case-insensitive regular expressions, matched against `schema.name` and the full name; `%` is a wildcard. Applied when a source is opened. For filtering without a reload use the toolbar exclusion rules ([Exclusion rules](#exclusion-rules)). |
-| `externalRefs.enabled` | on | Draws `OPENROWSET` file paths and cross-database three-part names as virtual external nodes. Off creates none. External tables are unaffected. |
-| `overview.enabled` | on | Allows Schema View. Off keeps every load in Object View and hides the Schema View toggle. |
+| `externalRefs.enabled` | on | Draws `OPENROWSET`, `COPY INTO` and `BULK INSERT` file paths and cross-database three- and four-part names as virtual external nodes. Off creates none. External tables are unaffected. |
+| `overview.enabled` | on | Allows Schema View. Off keeps every load in Object View and disables the Schema View toggle. |
 | `overview.threshold` | 150 (10–1000) | Object count above which a new load starts in Schema View. Values above `renderLimit` count as `renderLimit`. |
 | `overview.schemaDoubleClickBehavior` | `expandOnly` | `expand` adds the double-clicked schema to the expanded schemas; `expandOnly` makes it the only expanded one. |
-| `parseRulesFile` | empty | Custom parse rules YAML; empty uses the built-in rules. Scaffold with **Data Lineage: Create Parse Rules**; see [`PARSE_RULES.md`](PARSE_RULES.md). Applies after reload. |
+| `parseRulesFile` | empty | Path to custom [parse rules](PARSE_RULES.md). Empty uses the built-in rules. |
 
 #### Database connection
 
 | Setting | Default | Detail |
 |---|---|---|
-| `database.connections` | `[]` | Saved connections. Passwords are kept in VS Code secret storage. Manage entries with the connection commands. |
+| `database.connections` | `[]` | Saved connection definitions. The host manages passwords separately. |
 | `dmvQueryTimeout` | 120 s (10–600) | Time allowed per metadata query; raise for large databases. |
-| `dmvQueriesFile` | empty | Custom DMV queries YAML; empty uses the built-in queries. Scaffold with **Data Lineage: Create DMV Queries**; see [`DMV_QUERIES.md`](DMV_QUERIES.md). Read at each import. |
+| `dmvQueriesFile` | empty | Path to [custom catalog queries](DMV_QUERIES.md). Empty uses the built-in queries. |
 
 #### Table statistics
 
@@ -276,7 +256,7 @@ Database import only; see [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md).
 |---|---|---|
 | `layout.direction` | `LR` | `LR` left to right, `TB` top to bottom. |
 | `layout.edgeStyle` | `default` | `default` bezier curves, `smoothstep` rounded steps, `step` sharp steps, `straight` straight lines. |
-| `layout.edgeAnimation` | on | Animates edges while a trace runs. |
+| `layout.edgeAnimation` | on | Animates highlighted or focused route edges in an active trace or path (up to 200 edges). |
 | `layout.highlightAnimation` | off | Animates edges when a node is clicked. |
 | `layout.minimapEnabled` | on | Shows the minimap. |
 | `layout.rankSeparation` | 120 px (20–300) | Gap between dependency layers. |
@@ -287,13 +267,67 @@ Database import only; see [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md).
 | `analysis.islandMaxSize` | 500 (2–1000) | Largest connected group reported as an island; lower it to list only small isolated groups. |
 | `analysis.longestPathMinNodes` | 5 (2–50) | Objects a chain needs to appear in longest-path analysis. |
 
-#### `@lineage`
+The `analysis.*` settings apply to the filtered graph in both the analysis panel and the AI's pattern detection.
+
+#### AI
 
 | Setting | Default | Detail |
 |---|---|---|
-| `ai.enabled` | on | Registers the `@lineage` participant and the AI tools. Reload the window after changing it. |
+| `ai.enabled` | on | Turns the chat panel and its tools on or off. |
 | `ai.maxRounds` | 50 (5–100) | Rounds per deep analysis, one for each procedure, view or function it reads. An analysis that needs more is not started. |
 | `ai.maxTraceColumns` | 10 (min 1) | Starting columns one column trace may follow. A trace that selects more is not started. |
 | `ai.discoveryNodeCap` | 10 (1–30) | Scope nodes a discovery answer may pull in one request before it is offered as a deep analysis for approval. |
-| `ai.discoveryTokenBudget` | 10000 (1000–32000) | Estimated DDL tokens for one discovery request, capped at one eighth of the selected model's input window. Exceeding it or the node cap offers a deep analysis for approval. |
-| `ai.outputTemplateFile` | empty | Custom output templates YAML; empty uses the built-in templates. Scaffold with **Data Lineage: Create AI Output Templates**; keys in [`AI_PROMPTS.md`](AI_PROMPTS.md). |
+| `ai.discoveryTokenBudget` | 10000 (1000–32000) | Estimated DDL tokens for one discovery request. Exceeding it or the node cap offers a deep analysis for approval. |
+| `ai.outputTemplateFile` | empty | Path to [custom AI output templates](AI_PROMPTS.md). Empty uses the built-in templates. |
+
+## In VS Code
+
+Open the Command Palette and filter for **Data Lineage**. Commands cover data
+loading and refresh, object search, settings, customization-file scaffolding,
+AI graph results, and diagnostics. The activity-bar view exposes the common
+loading and settings actions.
+Open the [README](../README.md) for installation and quick start.
+
+### Connections and search
+
+Saved database connections use SQL login or Microsoft Entra ID. Windows authentication is not supported. Entra sign-in uses VS Code's Microsoft account picker. Passwords, certificate trust and the other connection details are in [`SECURITY.md`](../SECURITY.md#connections).
+
+Manage connections through **Add Database Connection**, **Edit Database Connection**, **Remove Database Connection**, and **Update Database Password** in the Command Palette. Enter the database name directly. A database-scoped login may not be able to list databases.
+
+See [Troubleshooting](TROUBLESHOOTING.md#import-and-connection) for connection errors and saved projects that need a new connection.
+
+**Data Lineage: Search Objects** in the Command Palette opens a Quick Pick with up to 20 matches over loaded object names and qualified IDs. Graph shortcuts are local to the webview. The extension registers no global keybindings. Bookmarks are saved per project.
+
+### Settings and diagnostics
+
+Run **Data Lineage: Settings** or search "dataLineageViz" in VS Code Settings.
+
+- Reload the data source after changing `maxNodes`, `excludePatterns`, `externalRefs.enabled`, `parseRulesFile` or `dmvQueriesFile`.
+- `ai.enabled` needs a window reload. The other `ai.*` limits are read on every request.
+- Create custom files with **Data Lineage: Create Parse Rules**, **Data Lineage: Create DMV Queries** or **Data Lineage: Create AI Output Templates**. Follow the [customization guides](#advanced-settings) to select your file.
+
+To debug AI answers, run **Data Lineage: Enable AI Trace Logging for This Session** (needs an open workspace folder). The trace is saved under the folder's `tmp/lm-trace/` directory and the file path is shown in the status bar. It can contain schema, table, column, SQL, prompt and response text, so review it before sharing and do not commit it. Logging stops when the extension host restarts.
+
+### Chat and model setup
+
+Closing the graph panel ends the chat. **Refresh View** keeps the current chat and any pending approval. A full webview reload cancels the active turn and restores completed discovery messages. To turn chat off, set `dataLineageViz.ai.enabled` to `false` and reload the window.
+
+- **Two-mode transport switch (`dataLineageViz.ai.provider`).** Choose between **`vscode-lm`** (default: VS Code language models from your Copilot subscription, **Chat: Manage Language Models** or provider extensions) and **`api-key`** (your own models in `dataLineageViz.ai.models`, with API keys in VS Code secret storage). A compact footer at the bottom of the chat pane shows the active mode (`Mode: VS Code LM` or `Mode: Direct API key`).
+- **Your own models.** Set `dataLineageViz.ai.provider` to `api-key`. Run **Add AI Model** or choose **Add model** in chat. Choose a provider and give the entry a display name.
+  - **Azure AI Foundry.** Enter the resource endpoint, an existing deployment name and an API key for that resource.
+  - **OpenAI.** Enter an API key and pick a listed model.
+  - **Anthropic.** Enter a key and pick a listed model.
+  - **Other OpenAI-compatible.** Supply the base URL, model name, key, wire format and both token limits. Then look up the model vendor's recommended settings, such as `temperature`, `top_p` and the thinking level, and add them to the entry's `requestBody` in `dataLineageViz.ai.models`; the extension sends none of its own.
+- **Connection test.** The wizard asks for token limits only when the provider and model library leave them unknown. It sends a short test request before saving. If the test fails, choose **Edit**, **Save and open settings.json** to fix the entry there, or **Cancel**.
+- **Thinking level.** The level comes from the setting or the model entry. For a named Azure, OpenAI or Anthropic entry, the setting `ai.reasoningEffort` (`medium` by default) sets the level; an entry's `effort` (for example `"effort": "high"`) overrides it. Set either to `default` to leave the level to the provider. Where a model takes no such level (Claude Haiku 4.5, `gpt-4.1`), it is sent without it and the log has a warning; for Anthropic the Models API says what a model takes. For an Other OpenAI-compatible entry, set it in the entry's `requestBody` with the key the endpoint documents, for example `"reasoning_effort": "low"` (Chat Completions) or `"reasoning": {"effort": "low"}` (Responses). For VS Code models, thinking levels are set in **Chat: Manage Language Models**.
+- **VS Code language models (`vscode-lm` mode).** The picker lists supported chat models available through VS Code. VS Code handles Copilot sign-in. These models display only the input capacity reported by VS Code, with no thinking level. The first request shows the provider's consent dialog, and its quota or billing applies. The chat starts on your last pick, else the first entry of the list. With no model, the chat shows a no-model message.
+- **Models: `dataLineageViz.ai.models`.** In `api-key` mode, `dataLineageViz.ai.models` holds Azure AI Foundry, OpenAI and Anthropic models (`provider`: `azure`, `openai`, `anthropic`) and OpenAI-compatible endpoints (`provider` omitted or `openai-compatible`; Chat Completions or Responses), with keys in VS Code secret storage. VS Code language models are never `ai.models` entries; the picker lists them from VS Code when `dataLineageViz.ai.provider` is `vscode-lm`. An invalid entry is named in a warning and not offered.
+- **Manage models.** In `vscode-lm` mode the picker groups models under **GitHub Copilot** and **VS Code BYOK**. Choose **Manage in VS Code** to edit them. **Add AI Model** and **Update AI Model Key** only show a message in this mode. In `api-key` mode the picker shows **Add model** when empty. Otherwise it groups entries under **Azure AI Foundry**, **OpenAI**, **Anthropic** and **Other endpoints**. Empty groups are hidden.
+- **Change or remove an entry.** Open **Manage models…** at the end of the picker. **Edit AI Model** changes the display name, model name or deployment, and the endpoint for Azure or other OpenAI-compatible entries. Choose **Update AI Model Key** to replace a key. **Remove AI Model** deletes the entry and its key.
+- **API keys.** The key is stored in VS Code's secret storage, bound to the entry's id, provider and base URL, by **Add AI Model** or **Update AI Model Key**. **Edit AI Model** has no key step: it keeps the saved key, and changing the base URL deletes it (run **Update AI Model Key** for the new URL). A key is never in settings, logs or the webview.
+
+| Setting | Default | Detail |
+|---|---|---|
+| `ai.provider` | `vscode-lm` (`vscode-lm` \| `api-key`) | Chooses where chat models come from: `vscode-lm` (VS Code language models / Copilot subscription) or `api-key` (your own models in `ai.models`, with API keys in VS Code secret storage). |
+| `ai.reasoningEffort` | `medium` (`low` \| `medium` \| `high` \| `default`) | Default thinking level of your own Azure AI Foundry, OpenAI and Anthropic models; an entry's `effort` overrides it. Other OpenAI-compatible endpoints use `requestBody`; VS Code language models use VS Code's own model settings. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), it is omitted with a warning in the log. |
+| `ai.models` | empty list | Models used when `ai.provider` is `api-key`. A named entry (`provider` `azure`, `openai` or `anthropic`) has `id`, `name`, `model` (the deployment name on Azure), `maxInputTokens`, `maxOutputTokens`, `url` (the Azure resource endpoint or an optional override for OpenAI and Anthropic) and optionally `effort` (defaults to `ai.reasoningEffort`). Use `requestBody` for extra parameters such as `temperature`; the port owns the prompt, tools, structured output, token cap, conversation state and reasoning level. An OpenAI-compatible entry (`provider` omitted or `openai-compatible`; Chat Completions or Responses) has: `id`, `name`, `url`, `model`, `apiType`, `maxInputTokens`, `maxOutputTokens` (sent as the output cap; extension-owned keys such as `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens` or `max_output_tokens` in `requestBody` make the entry invalid), optional `forcedToolChoice` (`true` sends a forced tool choice; absent or `false` sends `auto`), `requestBody` (extra parameters such as the thinking level and the `temperature` and `top_p` the model vendor recommends, sent unchanged; `null` for `temperature` or `top_p` omits it; a reasoning model spends its thinking within `maxOutputTokens`) and `requestHeaders`. An invalid entry is named and not offered. Store keys with **Add AI Model** or **Update AI Model Key**. |

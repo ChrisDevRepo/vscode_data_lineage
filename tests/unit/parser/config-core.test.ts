@@ -19,15 +19,30 @@ import {
   parseParseRulesYaml,
   REQUIRED_AI_TEMPLATE_KEYS,
 } from '../../../src/configCore';
+import { createConfigLoader } from '../../../src/configLoader';
 import { AI_TEMPLATE_SCHEMA_VERSION } from '../../../src/ai/session/types';
+
+describe('custom YAML loading', () => {
+  it('uses the configured DMV queries even when the host cannot save the resolved path', async () => {
+    const file = (tag: string) => ({
+      path: tag,
+      read: async () => `version: 1\nqueries: [{name: schema-preview, phase: 1, sql: "SELECT '${tag}' AS schema_name FROM sys.schemas"}]`,
+    });
+    const loader = createConfigLoader({
+      bundled: () => file('bundled'),
+      custom: () => ({
+        name: 'custom', path: './custom', file: file('custom'),
+        remember: async () => { throw new Error('Settings file is read-only'); },
+      }),
+    });
+    expect(await loader.loadDmvQueries()).toEqual([
+      { name: 'schema-preview', phase: 1, sql: "SELECT 'custom' AS schema_name FROM sys.schemas" },
+    ]);
+  });
+});
 
 describe('parseAiOutputTemplatesYaml (assets/aiOutputTemplates.yaml)', () => {
   const text = readFileSync(rootPath('assets/aiOutputTemplates.yaml'), 'utf-8');
-
-  it('parses the built-in file without throwing', () => {
-    expect(() => parseAiOutputTemplatesYaml(text)).not.toThrow();
-    expect(parseAiOutputTemplatesYaml(text)).toBeDefined();
-  });
 
   it('declares the schemaVersion the loader enforces', () => {
     expect(parseAiOutputTemplatesYaml(text).schemaVersion).toBe(AI_TEMPLATE_SCHEMA_VERSION);
@@ -48,10 +63,6 @@ describe('parseAiOutputTemplatesYaml (assets/aiOutputTemplates.yaml)', () => {
 
 describe('parseParseRulesYaml (assets/defaultParseRules.yaml)', () => {
   const text = readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8');
-
-  it('parses the built-in file without throwing', () => {
-    expect(() => parseParseRulesYaml(text)).not.toThrow();
-  });
 
   it('yields the full shipped rule inventory', () => {
     const parsed = parseParseRulesYaml(text);

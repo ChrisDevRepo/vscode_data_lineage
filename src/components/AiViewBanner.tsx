@@ -4,14 +4,11 @@ import { ColumnViewToggle } from './ColumnViewToggle';
 
 interface AiViewBannerProps {
   name: string;
-  /** Total number of objects currently visible in the AI preview. */
+  /** Objects visible in the AI preview. */
   nodeCount: number;
   onDiscard: () => void;
   onSaveAsBookmark?: (name: string) => void;
-  /**
-   * Whether the run recorded column-level findings, which the column view renders. The switch is
-   * offered only then; otherwise the object view is the only view.
-   */
+  /** The view switch is shown only when the run recorded column-level findings. */
   columnViewAvailable?: boolean;
   columnView?: boolean;
   /** Switches between the object view and the column view of the same scope. */
@@ -43,7 +40,7 @@ export const AiViewBanner = memo(function AiViewBanner({
         <>
           <span className="font-bold">{nodeCount} objects</span>
           {' — '}
-          <span className="font-mono font-semibold">"{name}"</span>
+          <span className="font-semibold">{name}</span>
         </>
       }
       onClose={onDiscard}

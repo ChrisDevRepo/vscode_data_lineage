@@ -1,7 +1,6 @@
 /**
- * Shared helpers for aggregating object-level edges into schema-level edges. A pure, zero-import
- * module used by the webview projection layer (`schemaProjection`) and the host-side connectivity
- * summarizer (`schemaAdjacency`) so the bidirectional-collapse rules cannot drift.
+ * Shared by `schemaProjection` (webview) and `schemaAdjacency` (host) so the bidirectional-collapse
+ * rules cannot drift.
  */
 
 /** Separator that cannot appear in schema names, for composite edge keys. */
@@ -12,13 +11,9 @@ export interface CollapsedSchemaEdge {
   /** Source schema (lexicographically first when bidirectional). */
   sourceSchema: string;
   targetSchema: string;
-  /** Directed edge count from `sourceSchema` to `targetSchema`. */
   count: number;
-  /** Directed edge count in the opposite direction. */
   reverseCount: number;
-  /** Total count across both directions. */
   totalCount: number;
-  /** Whether edges exist in both directions between the schemas. */
   bidirectional: boolean;
 }
 
@@ -39,10 +34,8 @@ export function addRawSchemaEdge(rawEdges: Map<string, number>, sourceSchema: st
 }
 
 /**
- * Collapses a raw directed schema→schema count map (keyed by {@link schemaEdgeKey}) into
- * deduplicated edges, merging antiparallel pairs into single bidirectional entries. Edges come in
- * sorted-key encounter order; a bidirectional entry uses the lexicographically first schema as the
- * source.
+ * Collapses raw directed counts (keyed by {@link schemaEdgeKey}) into edges, merging antiparallel
+ * pairs. Output follows sorted-key order.
  */
 export function collapseRawSchemaEdges(rawEdges: ReadonlyMap<string, number>): CollapsedSchemaEdge[] {
   const consumed = new Set<string>();

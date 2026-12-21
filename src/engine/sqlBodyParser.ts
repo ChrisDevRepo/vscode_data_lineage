@@ -1,64 +1,54 @@
 /**
- * ─── SQL Body Parser ────────────────────────────────────────────────────────
- *
- * Regex-based T-SQL dependency extraction engine.
- *
- * @remarks
- * This parser uses a high-performance, multi-pass cleansing pipeline to
- * neutralize comments, strings, and complex SQL structures (like CTEs and
- * comma-joins) before applying rule-based extraction for lineage analysis.
- *
- * Extraction rules are loaded from YAML at runtime to allow for extensibility
- * without modifying the core engine logic.
+ * Regex-based T-SQL dependency extraction. A multi-pass cleansing pipeline neutralizes comments,
+ * strings, CTEs and comma-joins before rule-based extraction; rules load from YAML at runtime.
  *
  * @packageDocumentation
  */
 
 import { normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../utils/sql';
 import { CLR_TYPE_METHODS } from './shared/sqlMetadata';
-import { SQL_BLOCK_COMMENT, SQL_CODE, sqlCommentMask } from './shared/sqlSpans';
+import { SQL_BLOCK_COMMENT, SQL_CODE, SQL_LINE_COMMENT, sqlCommentMask } from './shared/sqlSpans';
 import {
   QUALIFIED_NAME, ANY_IDENT, KEYWORDS_RE,
   PASS1_CLEANSE_RE, NAME_PERIOD_SPACING_RE
 } from './shared/sqlRegex';
 import type { ExternalRef } from './types';
 
-/**
- * Represents the extracted SQL dependencies from a parsed SQL body.
- *
- * @remarks
- * Categorizes discovered database objects into read/write operations and
- * execution calls.
- */
+/** Dependencies extracted from one parsed SQL body. */
 interface ParsedDependencies {
   /** Schema-qualified names of objects read from (e.g. `[dbo].[Table]`), from SELECT and JOIN. */
   sources: string[];
   /** Schema-qualified names of objects written to (e.g. `[dbo].[Table]`), from INSERT/UPDATE. */
   targets: string[];
+  /** Physical mutations on decoded, qualified components; catalog binding decides identity. */
+  mutations: Array<{ parts: string[]; kind: 'write' | 'delete' }>;
   /** Schema-qualified names of procedures executed (e.g. `[dbo].[Proc]`), from EXEC/EXECUTE. */
   execCalls: string[];
-  /** Full 3-part names of cross-database sources (`db.schema.object`), apart from local reads. */
+  /** Database- or server-qualified sources, apart from local reads. */
   crossDbSources: string[];
-  /** Full 3-part names of cross-database targets (`db.schema.object`), for cross-DB lineage. */
+  /** Database- or server-qualified targets. */
   crossDbTargets: string[];
+  /** Labels of {@link PARTIAL_SUPPORT} constructs in the body. */
+  unsupported: string[];
 }
 
 /**
- * Defines a single regex-based extraction rule for SQL parsing.
- *
- * @remarks
- * Rules are the atomic unit of extraction in the engine. They use named capture
- * groups to identify pertinent identifiers in the SQL text.
+ * Body constructs that are not analysed; the references the other rules capture around them still
+ * count.
  */
+const PARTIAL_SUPPORT: ReadonlyArray<readonly [label: string, pattern: RegExp]> = [
+  ['Cursor', /(?<![[@\w])CURSOR\b(?!\])/i],
+  ['Dynamic SQL', /\bEXEC(?:UTE)?\s*\(|\bsp_executesql\b/i],
+];
+
+/** One regex-based extraction rule. */
 interface ParseRule {
-  /** Unique identifier for the rule. Used for debugging and configuration overrides. */
   name: string;
   enabled: boolean;
-  /** Execution order (lower runs earlier); matters for rules depending on earlier preprocessing. */
+  /** Lower runs earlier; matters for rules that depend on preprocessing. */
   priority: number;
-  /** Categorizes how the rule's matches are classified in {@link ParsedDependencies}. */
   category: 'preprocessing' | 'source' | 'target' | 'exec' | 'external_ref';
-  /** Regex string evaluated against the SQL body; needs one capture group for the identifier. */
+  /** Needs one capture group for the identifier. */
   pattern: string;
   /**
    * Regex flags (e.g., 'gi') applied to the pattern. Must include `g`: every consumer scans or
@@ -73,34 +63,28 @@ interface ParseRule {
 }
 
 /**
- * Raw, unvalidated configuration accepted by {@link loadRules}. `loadRules` is the per-rule
- * validator, so its input is loose (YAML-shaped candidates; invalid entries are skipped with
- * diagnostics).
+ * Raw, unvalidated configuration accepted by {@link compileParseRules}, the per-rule validator, so
+ * its input is loose (YAML-shaped candidates; invalid entries are skipped with diagnostics).
  */
 export interface RawParseRulesConfig {
   /** Candidate rules; each entry stays `unknown` until `validateRule` accepts it. */
   readonly rules?: readonly unknown[];
 }
 
-/**
- * Result of attempting to load and validate a set of parse rules.
- *
- * @remarks
- * Provides telemetry on how many rules were successfully loaded and
- * details on any validation failures.
- */
-interface LoadRulesResult {
+interface CompileRulesResult {
+  /** The valid rules, sorted by priority; pass it to every parse. */
+  rules: CompiledParseRules;
   loaded: number;
-  /** Names of rules that failed validation and were skipped. */
   skipped: string[];
-  /** Detailed error messages for the rules that failed validation. */
   errors: string[];
   /** True when the configuration held no valid rule, so the fallback rules (if any) were loaded. */
   usedDefaults: boolean;
 }
 
-/** Active parsing rules, replaced atomically by {@link loadRules}. */
-let activeRules: ParseRule[] = [];
+type CompiledParseRule = ParseRule & { readonly regex: RegExp };
+
+/** Validated parse rules with pre-compiled regexes; the host passes one to each parse. */
+export type CompiledParseRules = readonly CompiledParseRule[];
 
 /** Rule categories accepted by the configuration boundary. */
 const VALID_CATEGORIES = new Set(['preprocessing', 'source', 'target', 'exec', 'external_ref']);
@@ -145,15 +129,15 @@ function validateRule(rule: unknown, index: number): { valid: true; name: string
 }
 
 /**
- * Loads and validates rules from a parsed configuration (built-in or custom), sorted by priority so
- * execution order is independent of source-file order. A configuration with no valid rule loads
- * `fallback` instead; with none, no rule stays active.
+ * Validates and compiles rules from a parsed configuration (built-in or custom), sorted by priority
+ * so execution order is independent of source-file order. A configuration with no valid rule
+ * compiles `fallback` instead; with none, the rule set is empty.
  *
- * @returns Success counts and any validation errors, the fallback's included.
+ * @returns The rules, success counts and any validation errors, the fallback's included.
  */
-export function loadRules(config: RawParseRulesConfig, fallback?: RawParseRulesConfig): LoadRulesResult {
-  const result: LoadRulesResult = { loaded: 0, skipped: [], errors: [], usedDefaults: false };
-  const validRules: ParseRule[] = [];
+export function compileParseRules(config: RawParseRulesConfig, fallback?: RawParseRulesConfig): CompileRulesResult {
+  const result: CompileRulesResult = { rules: Object.freeze([]), loaded: 0, skipped: [], errors: [], usedDefaults: false };
+  const validRules: CompiledParseRule[] = [];
 
   if (!config?.rules || !Array.isArray(config.rules)) {
     result.errors.push('YAML missing "rules" array');
@@ -165,7 +149,8 @@ export function loadRules(config: RawParseRulesConfig, fallback?: RawParseRulesC
 
       const check = validateRule(raw, i);
       if (check.valid) {
-        validRules.push({ ...(raw as ParseRule) });
+        const rule = raw as ParseRule;
+        validRules.push({ ...rule, regex: new RegExp(rule.pattern, rule.flags) });
       } else {
         result.skipped.push(check.name);
         result.errors.push(check.error);
@@ -176,11 +161,8 @@ export function loadRules(config: RawParseRulesConfig, fallback?: RawParseRulesC
 
   if (validRules.length === 0) {
     result.usedDefaults = true;
-    if (!fallback) {
-      activeRules = [];
-      return result;
-    }
-    const replacement = loadRules(fallback);
+    if (!fallback) return result;
+    const replacement = compileParseRules(fallback);
     return {
       ...replacement,
       skipped: [...result.skipped, ...replacement.skipped],
@@ -189,7 +171,7 @@ export function loadRules(config: RawParseRulesConfig, fallback?: RawParseRulesC
     };
   }
 
-  activeRules = validRules.sort((a, b) => a.priority - b.priority);
+  result.rules = Object.freeze(validRules.sort((a, b) => a.priority - b.priority));
   result.loaded = validRules.length;
   return result;
 }
@@ -245,11 +227,9 @@ function applyEdits(sql: string, edits: TextEdit[]): string {
 }
 
 /**
- * Preprocessing pass that rewrites the `FROM` of `IS [NOT] DISTINCT FROM` and of `TRIM([LEADING |
- * TRAILING | BOTH] characters FROM string)` to a comma: there `FROM` separates two operands and
- * opens no FROM clause, so no later pass or rule may read the operand after it as a table source.
- * One scan tracks open parentheses, so `FROM` belongs to `TRIM` only when the innermost open
- * parenthesis is the one `TRIM` opened.
+ * Rewrites the `FROM` of `IS [NOT] DISTINCT FROM` and `TRIM(... FROM ...)` to a comma, so no rule
+ * reads the operand after it as a table source. `FROM` counts as TRIM's only when TRIM's own
+ * parenthesis is the innermost open one.
  *
  * @param sql - Cleaned SQL text.
  */
@@ -277,10 +257,8 @@ function neutraliseOperandFrom(sql: string): string {
 }
 
 /**
- * Preprocessing pass that takes `TOP (expression) [PERCENT]` out of INSERT, UPDATE and MERGE, so
- * later passes and rules read the target directly after the statement keyword. The expression may
- * nest parentheses and hold a subquery or call; each is appended as a statement of its own so its
- * reads stay visible. An unbalanced parenthesis ends the pass.
+ * Lifts `TOP (expression) [PERCENT]` out of INSERT/UPDATE/MERGE. The expression is appended as its
+ * own statement so its reads stay visible. An unbalanced parenthesis ends the pass.
  *
  * @param sql - Cleaned SQL text.
  */
@@ -304,10 +282,9 @@ function liftDmlTop(sql: string): string {
 }
 
 /**
- * Preprocessing pass that removes the column list and WITH options between the table name of
- * `CREATE [EXTERNAL] TABLE` and `AS SELECT` / `AS WITH`. Only those two parenthesised groups may
- * stand there, so the CTAS rules match the name directly before `AS` and a plain `CREATE TABLE`
- * never pairs with a later statement's `AS`. An unbalanced parenthesis ends the pass.
+ * Removes the column list and WITH options between `CREATE [EXTERNAL] TABLE` and `AS SELECT` /
+ * `AS WITH`, so a plain `CREATE TABLE` never pairs with a later statement's `AS`. An unbalanced
+ * parenthesis ends the pass.
  *
  * @param sql - Cleaned SQL text.
  */
@@ -333,20 +310,14 @@ function dropCtasOptions(sql: string): string {
   return applyEdits(sql, edits);
 }
 
-/**
- * Clauses that end a single-query FROM clause. WINDOW is left out: it is also a legal alias, and a
- * WINDOW clause after the table list adds no member.
- */
+/** Clauses ending a FROM list. WINDOW is left out: it is also a legal alias. */
 const FROM_CLAUSE_END_RE = /\b(?:WHERE|GROUP|HAVING|ORDER|OPTION|FOR)\b/iu;
 
 /**
- * The one table a query expression reads in its own FROM clause, or `null` when its text names no
- * single table. Pure syntax: `sql[from, to)` must have exactly one FROM at its own level, no set
- * operator, and a FROM without APPLY, PIVOT or comma. A lone derived table resolves the same way. A
- * join list resolves only when exactly one member is a table reference and every other is a derived
- * table that cannot be written through ({@link isReadOnlyQuery}). Subqueries elsewhere never supply
- * the table. Returned as written: schema-qualified, or an unqualified name the caller may resolve
- * as an earlier CTE of the same list.
+ * The one table a query expression reads in its own FROM clause, or `null` when none is named.
+ * Pure syntax. A join list resolves only when exactly one member is a table and every other is a
+ * read-only derived table ({@link isReadOnlyQuery}). Returned as written; an unqualified name may
+ * be an earlier CTE the caller resolves.
  */
 function singleQueryTable(sql: string, mask: Uint8Array, from: number, to: number): string | null {
   const flat = topLevelText(sql, mask, from, to);
@@ -432,12 +403,9 @@ function readCteList(sql: string, mask: Uint8Array, withAt: number): { definitio
 }
 
 /**
- * Scans one statement from its leading keyword to the first top-level `;` or statement keyword.
+ * Scans one statement to the first top-level `;` or next statement keyword.
  *
- * @param start - Index of the leading keyword.
- * @param keywordLength - Length of that keyword, which is not itself a boundary.
- * @returns The end index, the spans outside any parentheses, and whether every opened parenthesis
- *   is closed.
+ * @returns The end index, the spans outside any parentheses, and whether every parenthesis closed.
  */
 function scanStatement(sql: string, codeMask: Uint8Array, start: number, keywordLength: number): { end: number; depth0Spans: Array<[number, number]>; closed: boolean } {
   let end = start + keywordLength;
@@ -468,12 +436,9 @@ function scanStatement(sql: string, codeMask: Uint8Array, start: number, keyword
 }
 
 /**
- * Preprocessing pass that rewrites a CTE named by the UPDATE statement its WITH list introduces to
- * that CTE's single base table. A CTE is visible only to the statement directly after its WITH
- * list, so the rewrite is confined to that UPDATE: the name after `UPDATE`, `FROM` or `JOIN`, with
- * or without hint or alias. It resolves only when {@link singleQueryTable} finds one table in the
- * CTE's query (followed through earlier CTEs of the same list); joins, set operators and other
- * shapes stay unresolved, and the same name in another statement is never rewritten.
+ * Rewrites a CTE used as the target of the UPDATE its WITH list introduces to that CTE's single
+ * base table. Scoped to that one statement, since a CTE is visible only there. Shapes with no
+ * single base table stay unresolved.
  *
  * @param sql - Cleaned SQL text.
  */
@@ -539,15 +504,10 @@ const ALIAS_START_RE = /^[\p{L}_@#[]/u;
 type ListState = 'source' | 'name' | 'as' | 'alias';
 
 /**
- * Normalizes ANSI comma-join FROM clauses to JOIN syntax (`FROM t1, t2 WHERE` to `FROM t1 JOIN t2
- * WHERE`), whatever each member is (aliased or hinted table, function call, derived table). One
- * left-to-right pass keeps a list state per parenthesis depth. A member is a name, an optional `AS
- * alias` or bare alias, and parenthesised tails (arguments, `WITH (` hint, column list; `PIVOT
- * (`/`UNPIVOT (` too). The list ends at the first token continuing no member: a reserved word other
- * than `AS` or `WITH (`, a word after the alias, any operator, `;` or the closing parenthesis. The
- * member-position word is a name, so `output.T` and `window` stay tables, and a non-reserved clause
- * word after the alias (`OUTPUT`, `WINDOW`) ends the list. A comma after a `JOIN ... ON` condition
- * or an `APPLY` is not rewritten.
+ * Rewrites ANSI comma-joins to JOIN (`FROM t1, t2` to `FROM t1 JOIN t2`). One left-to-right pass
+ * keeps a list state per parenthesis depth. The list ends at the first token that continues no
+ * member, so `output.T` and `window` stay tables and a comma after `JOIN ... ON` or `APPLY` is
+ * kept.
  *
  * @param sql - Cleaned SQL text.
  */
@@ -597,36 +557,45 @@ function normalizeAnsiCommaJoins(sql: string): string {
 }
 
 /**
- * Masks every block comment, nested ones included, with spaces (line breaks kept), so a comment
- * between two tokens still separates them. Line comments and literals stay in place.
+ * Masks comments in `sql` with spaces (preserving `\r` and `\n` and UTF-16 code-unit length).
  *
- * @param sql - Raw SQL text.
- * @returns SQL of the same length with every block comment blanked.
+ * @param includeLineComments - True to blank `--` line comments as well as `/* … *\/` blocks.
  */
-function maskBlockComments(sql: string): string {
-  const mask = sqlCommentMask(sql);
-  return sql.replace(/[^\r\n]/g, (ch, i: number) => (mask[i] === SQL_BLOCK_COMMENT ? ' ' : ch));
+function blankComments(sql: string, includeLineComments: boolean, mask = sqlCommentMask(sql)): string {
+  const parts: string[] = [];
+  let start = 0;
+  const isBlanked = (i: number) =>
+    mask[i] === SQL_BLOCK_COMMENT || (includeLineComments && mask[i] === SQL_LINE_COMMENT);
+  for (let i = 0; i < mask.length; i++) {
+    if (!isBlanked(i) || sql[i] === '\n' || sql[i] === '\r') continue;
+    if (i > start) parts.push(sql.slice(start, i));
+    let end = i + 1;
+    while (end < mask.length && isBlanked(end) && sql[end] !== '\n' && sql[end] !== '\r') end++;
+    parts.push(' '.repeat(end - i));
+    start = end;
+    i = end - 1;
+  }
+  return start === 0 ? sql : parts.join('') + sql.slice(start);
 }
 
 /**
- * Distance from a masked character to its original: masks lie in Supplementary Private Use Area-A.
+ * Blanks every block comment, nested ones included, keeping line breaks so a comment still
+ * separates the tokens around it.
  */
+function maskBlockComments(sql: string): string {
+  return blankComments(sql, false);
+}
+
+/** Offset of a masked character into Supplementary Private Use Area-A. */
 const MASK_OFFSET = 0xF0000;
-/**
- * Characters of a delimited identifier that no rule may read as SQL: every BMP character that
- * cannot be part of a regular identifier, except `]` whose doubling is the escape.
- */
+/** Characters inside a delimited identifier that no rule may read as SQL; `]` is the escape. */
 const MASKABLE_RE = /[^\p{L}\p{Nd}_@$#\]\u{10000}-\u{10FFFF}]/gu;
 const MASKED_RE = /[\u{F0000}-\u{FFFFF}]/gu;
 
 /**
- * Hides the content of a delimited identifier from the extraction rules: whitespace, periods,
- * parentheses and any other character that cannot belong to a regular identifier move one-to-one
- * into a private-use range, so `[x FROM dbo.X ok]` holds no keyword, name or call, and a
- * case-insensitive comparison of two masked names is unchanged. {@link unmaskIdentifier} restores
- * them when a captured name is read.
- *
- * @param delimited - A `[bracket]` identifier, delimiters included.
+ * Hides a delimited identifier's content from the rules: each structural character moves one-to-one
+ * into a private-use range, so `[x FROM dbo.X ok]` holds no keyword or name. {@link
+ * unmaskIdentifier} restores them on read.
  */
 function maskDelimitedContent(delimited: string): string {
   return `[${maskText(delimited.slice(1, -1))}]`;
@@ -646,20 +615,15 @@ function unmaskIdentifier(text: string): string {
 }
 
 /**
- * Parses a raw T-SQL string to extract dependencies using the active ruleset. Passes, in order: 0
- * nested-aware block comment masking; 1 neutralization of string literals and line comments
- * (leftmost match; delimited identifier content masked); 1.4 whitespace around the period of a
- * multipart name removed (`dbo . T` to `dbo.T`); 1.45 `IS DISTINCT FROM` / `TRIM(... FROM ...)`
- * `FROM` becomes a comma; 1.47 `TOP (expression) [PERCENT]` leaves INSERT/UPDATE/MERGE; 1.48
- * CTAS/CETAS column list and WITH options removed; 1.5 ANSI-92 comma-join normalization; 1.6 CTE
- * alias substitution for UPDATE targets; then rule-based extraction on the cleaned SQL.
+ * Extracts dependencies from a raw T-SQL body. Cleansing passes run in order (block and line
+ * comments, literals, multipart-name spacing, operand `FROM`, `TOP`, CTAS options, comma-joins,
+ * CTE update aliases), then `rules` run on the cleaned text.
  *
- * @param sql - The raw SQL statement or script body.
- * @param onRuleFire - Optional `(ruleName, category, addedCount)` callback for each extraction rule
- *   that added at least one new ref (sample-mode diagnostics).
- * @param identifierCaseSensitive - Checked source catalog policy; absent retains CI normalization.
+ * @param onRuleFire - Called per rule that added a new ref (sample-mode diagnostics).
+ * @param identifierCaseSensitive - Checked catalog policy; absent keeps CI normalization.
  */
 export function parseSqlBody(
+  rules: CompiledParseRules,
   sql: string,
   onRuleFire?: (ruleName: string, category: string, added: number) => void,
   identifierCaseSensitive = false,
@@ -674,6 +638,7 @@ export function parseSqlBody(
   });
 
   clean = clean.replace(NAME_PERIOD_SPACING_RE, (_match, bracketed: string | undefined) => bracketed ?? '.');
+  const unsupported = PARTIAL_SUPPORT.filter(([, pattern]) => pattern.test(clean)).map(([label]) => label);
 
   clean = neutraliseOperandFrom(clean);
 
@@ -684,10 +649,11 @@ export function parseSqlBody(
   clean = normalizeAnsiCommaJoins(clean);
 
   clean = substituteCteUpdateAliases(clean, identifierCaseSensitive);
+  const mutations = collectMutations(clean, identifierCaseSensitive);
 
-  for (const rule of activeRules) {
+  for (const rule of rules) {
     if (rule.category === 'preprocessing' && rule.name !== 'clean_sql' && rule.replacement !== undefined) {
-      clean = clean.replace(new RegExp(rule.pattern, rule.flags), rule.replacement);
+      clean = clean.replace(rule.regex, rule.replacement);
     }
   }
 
@@ -701,10 +667,8 @@ export function parseSqlBody(
   const crossDbUdfSources = new Set<string>();
   let aliasScan: AliasScan | undefined;
 
-  for (const rule of activeRules) {
+  for (const rule of rules) {
     if (rule.category === 'preprocessing') continue;
-
-    const regex = new RegExp(rule.pattern, rule.flags);
 
     const dest =
       rule.name === 'extract_udf_calls' ? udfSources :
@@ -715,7 +679,7 @@ export function parseSqlBody(
     const before = dest.size;
     const capture = (raw: string, match: RegExpExecArray): string | null => rule.name === 'extract_update_alias_target'
       ? resolveUpdateAliasTarget(clean, aliasScan ??= { mask: sqlCommentMask(clean, { markLiterals: true }), unclosedFrom: Infinity }, match, identifierCaseSensitive) : raw;
-    collectMatchesWith(clean, regex, dest, (raw, match) => {
+    collectMatchesWith(clean, rule.regex, dest, (raw, match) => {
       const reference = capture(raw, match);
       return reference === null ? null : normalizeCaptured(reference, identifierCaseSensitive);
     });
@@ -725,7 +689,7 @@ export function parseSqlBody(
       : rule.category === 'source' ? crossDbSources
       : rule.category === 'target' ? crossDbTargets
       : null;
-    if (crossDbDest) collectMatchesWith(clean, new RegExp(rule.pattern, rule.flags), crossDbDest, (raw, match) => {
+    if (crossDbDest) collectMatchesWith(clean, rule.regex, crossDbDest, (raw, match) => {
       const reference = capture(raw, match);
       return reference === null ? null : normalizeCrossDb(reference, identifierCaseSensitive);
     });
@@ -743,9 +707,11 @@ export function parseSqlBody(
   return {
     sources: Array.from(sources),
     targets: Array.from(targets),
+    mutations,
     execCalls: Array.from(execCalls),
     crossDbSources: Array.from(crossDbSources),
     crossDbTargets: Array.from(crossDbTargets),
+    unsupported,
   };
 }
 
@@ -774,8 +740,7 @@ function collectMatchesWith(
 }
 
 /**
- * Code mask of the cleaned text, and the index of the first UPDATE that leaves a parenthesis open:
- * every later UPDATE lies inside that parenthesis and is no statement of its own.
+ * Code mask of the cleaned text; `unclosedFrom` is the first UPDATE that leaves a parenthesis open.
  */
 interface AliasScan { mask: Uint8Array; unclosedFrom: number }
 
@@ -783,22 +748,34 @@ interface AliasScan { mask: Uint8Array; unclosedFrom: number }
 const UNRESOLVED_BINDING = '\0';
 
 /**
- * Resolves an UPDATE's alias against the FROM/JOIN bindings in its own statement: a table
- * reference, or a derived table whose query names one table ({@link singleQueryTable}). Any
- * other count of bindings leaves the alias unresolved.
+ * Resolves an UPDATE alias against the FROM/JOIN bindings of its own statement. Any count other
+ * than one leaves it unresolved.
  */
 function resolveUpdateAliasTarget(sql: string, scan: AliasScan, match: RegExpExecArray, identifierCaseSensitive: boolean): string | null {
-  if (match.index > scan.unclosedFrom) return null;
-  const codeMask = scan.mask;
   // Read from the matched text, not a capture group: a custom rule file may capture something else.
   const alias = match[0].match(new RegExp(`^UPDATE(?:\\s+|\\s*(?=\\[))(${ANY_IDENT.source})(?:\\s+|(?<=\\])\\s*)SET\\b`, 'iu'))?.[1];
-  if (!alias) return null;
+  return alias ? resolveAliasTarget(sql, scan, match.index, 'UPDATE'.length, alias, identifierCaseSensitive) : null;
+}
+
+/**
+ * Resolves a statement-local UPDATE/DELETE target. `allowDirect` keeps a bare name raw for
+ * metadata binding.
+ */
+function resolveAliasTarget(
+  sql: string, scan: AliasScan, start: number, keywordLength: number, alias: string,
+  identifierCaseSensitive: boolean, allowDirect = false, targetEnd = start + keywordLength,
+): string | null {
+  if (start > scan.unclosedFrom) return null;
+  const codeMask = scan.mask;
   const aliasKey = normalizeColName(alias, identifierCaseSensitive);
-  const { depth0Spans, closed } = scanStatement(sql, codeMask, match.index, 'UPDATE'.length);
-  if (!closed) scan.unclosedFrom = match.index;
-  const bindings = new RegExp(`\\b(?:FROM|JOIN)(?:\\s+|\\s*(?=\\[))(${QUALIFIED_NAME.source})(?:(?:\\s+(?:AS\\s+)?|(?<=\\])\\s*(?=\\[))(${ANY_IDENT.source}))?`, 'giu');
+  const { depth0Spans, closed } = scanStatement(sql, codeMask, start, keywordLength);
+  if (!closed) scan.unclosedFrom = start;
+  const bindingName = allowDirect ? `(?:${QUALIFIED_NAME.source}|${ANY_IDENT.source})` : QUALIFIED_NAME.source;
+  const bindings = new RegExp(`\\b(?:FROM|JOIN)(?:\\s+|\\s*(?=\\[))(${bindingName})(?:(?:\\s+(?:AS\\s+)?|(?<=\\])\\s*(?=\\[))(${ANY_IDENT.source}))?`, 'giu');
   const targets = new Set<string>();
-  for (const [from, to] of depth0Spans) {
+  for (const [spanStart, to] of depth0Spans) {
+    // The optional FROM before a DELETE target is not a source binding.
+    const from = Math.max(spanStart, targetEnd);
     if (from >= to) continue;
     collectMatchesWith(sql.slice(from, to), bindings, targets, (reference, binding) => {
       const hasAlias = binding[2] && !KEYWORDS_RE.test(binding[2]);
@@ -817,20 +794,70 @@ function resolveUpdateAliasTarget(sql: string, scan: AliasScan, match: RegExpExe
     targets.add(singleQueryTable(sql, codeMask, to + 1, close) ?? UNRESOLVED_BINDING);
   }
   const [target, ...others] = targets;
-  return target !== undefined && others.length === 0 && target !== UNRESOLVED_BINDING ? target : null;
+  if (target === undefined) return allowDirect ? alias : null;
+  return others.length === 0 && target !== UNRESOLVED_BINDING ? target : null;
 }
 
-/**
- * Whether the object part of a name is a temp table (`dbo.#t`, `tempdb.dbo.##g`), never a lineage
- * node.
- */
+/** Captures physical mutation facts on the existing cleansed surface, before custom rewrites. */
+function collectMutations(sql: string, identifierCaseSensitive: boolean): ParsedDependencies['mutations'] {
+  const scan: AliasScan = { mask: sqlCommentMask(sql, { markLiterals: true }), unclosedFrom: Infinity };
+  const mutations = new Map<string, ParsedDependencies['mutations'][number]>();
+  const completeName = new RegExp(`^(?:${QUALIFIED_NAME.source}|${ANY_IDENT.source})$`, 'u');
+  const cteScopes: Array<{ from: number; to: number; names: Set<string> }> = [];
+  for (const withMatch of sql.matchAll(/\bWITH\b/giu)) {
+    if (scan.mask[withMatch.index!] !== SQL_CODE) continue;
+    const list = readCteList(sql, scan.mask, withMatch.index!);
+    if (!list) continue;
+    const from = skip(sql, '\\s*', list.end);
+    const statement = /^(?:UPDATE|DELETE|INSERT|MERGE)\b/iu.exec(sql.slice(from));
+    if (!statement) continue;
+    cteScopes.push({
+      from,
+      to: scanStatement(sql, scan.mask, from, statement[0].length).end,
+      names: new Set(list.definitions.map(item => normalizeColName(item.name, identifierCaseSensitive))),
+    });
+  }
+  const clause = /(?<![\p{L}\p{Nd}_@$#.])(?:THEN\s+DELETE|UPDATE|INSERT|MERGE|DELETE|TRUNCATE\s+TABLE|INTO)\b/giu;
+  for (const match of sql.matchAll(clause)) {
+    if (scan.mask[match.index!] !== SQL_CODE || /^THEN\b/iu.test(match[0])) continue;
+    let at = skip(sql, '(?:\\s+|\\s*(?=\\[))', match.index! + match[0].length);
+    if (at < 0) continue;
+    const top = skip(sql, 'TOP\\s*(?=\\()', at);
+    if (top >= 0) {
+      const close = closingParen(sql, scan.mask, top);
+      if (close < 0) continue;
+      at = skip(sql, '\\s*(?:PERCENT\\s*)?', close + 1);
+    }
+    const qualifier = skip(sql, '(?:INTO|FROM)(?:\\s+|\\s*(?=\\[))', at);
+    if (qualifier >= 0) at = qualifier;
+    TABLE_NAME_RE.lastIndex = at;
+    const name = TABLE_NAME_RE.exec(sql)?.[0];
+    if (!name || !completeName.test(name) || KEYWORDS_RE.test(name)) continue;
+    if (sql[skip(sql, '\\s*', at + name.length)] === '.') continue;
+    let reference = name;
+    if (/^(?:UPDATE|DELETE)$/iu.test(match[0]) && splitSqlName(name).length === 1) {
+      const resolved = resolveAliasTarget(sql, scan, match.index!, match[0].length, name, identifierCaseSensitive, true, at + name.length);
+      if (resolved === null) continue;
+      reference = resolved;
+    }
+    const parts = splitSqlName(reference).map(part => unmaskIdentifier(stripBrackets(part)));
+    if (!parts.at(-1) || (parts.length === 1 && parts[0].startsWith('@')) || isTempObject(parts)) continue;
+    if (parts.length === 1 && cteScopes.some(scope => match.index! >= scope.from && match.index! < scope.to
+      && scope.names.has(normalizeColName(reference, identifierCaseSensitive)))) continue;
+    const kind = /^(?:DELETE|TRUNCATE)/iu.test(match[0]) ? 'delete' : 'write';
+    mutations.set(JSON.stringify([parts, kind]), { parts, kind });
+  }
+  return [...mutations.values()];
+}
+
+/** Temp tables (`dbo.#t`, `##g`) are never lineage nodes. */
 function isTempObject(parts: string[]): boolean {
   return parts.at(-1)?.startsWith('#') ?? false;
 }
 
 /**
- * Normalizes a raw regex capture to `[schema].[object]` for catalog lookup: brackets and quotes
- * removed, parts split, local variables and temporary tables excluded. `null` if invalid.
+ * Normalizes a capture to `[schema].[object]` for catalog lookup; `null` for variables, temp
+ * tables or invalid names.
  */
 function normalizeCaptured(raw: string, identifierCaseSensitive: boolean): string | null {
   const parts = splitSqlName(raw).map(p => unmaskIdentifier(stripBrackets(p)));
@@ -844,42 +871,55 @@ function normalizeCaptured(raw: string, identifierCaseSensitive: boolean): strin
   return schemaKey(`${quoteIdentifier(schema)}.${quoteIdentifier(obj)}`, identifierCaseSensitive);
 }
 
-/** Normalizes a 3+ part name to `db.schema.object`, dropping CLR/XML calls; `null` if invalid. */
+/** Normalizes database- or server-qualified references, excluding CLR/XML calls. */
 function normalizeCrossDb(raw: string, identifierCaseSensitive: boolean): string | null {
   const parts = splitSqlName(raw).map(p => unmaskIdentifier(stripBrackets(p)));
   const first = parts[0] ?? '';
   if (first.startsWith('@') || first.startsWith('#') || isTempObject(parts)) return null;
-  if (parts.length < 3) return null;
-  const pertinent = parts.length >= 4 ? parts.slice(-3) : parts;
-  const object = pertinent[pertinent.length - 1];
+  if (parts.length < 3 || parts.length > 4) return null;
+  const object = parts[parts.length - 1];
   if (CLR_TYPE_METHODS.has(object.toLowerCase())) return null;
-  return pertinent.map(p => {
+  return parts.map(p => {
     const name = schemaKey(p, identifierCaseSensitive);
     return /[.\[\]"]/.test(name) ? quoteIdentifier(name) : name;
   }).join('.');
 }
 
+/** Legacy external rules capture paths inside the delimiters, including the separators in lists. */
+const LITERAL_SEPARATOR = /['"]\s*,\s*N?['"]/;
+
+/** Decode complete SQL literals before treating punctuation as a list separator. */
+function externalPaths(match: RegExpMatchArray): string[] {
+  const literals = match.groups?.sqlLiterals;
+  if (literals === undefined) return match[1].split(LITERAL_SEPARATOR);
+  return Array.from(literals.matchAll(/'((?:''|[^'])+)'|"((?:""|[^"])+)"/g), ([, single, double]) =>
+    single === undefined ? double.replaceAll('""', '"') : single.replaceAll("''", "'"));
+}
+
 /**
- * Extracts external file or URL references from raw SQL. Runs before the cleansing pipeline
- * neutralizes string literals, since references (like BULK INSERT paths) sit inside single quotes.
- * Scans through {@link collectMatchesWith} so every rule shares forward progress over zero-length
- * matches; the capture is verbatim because a path or URL is the reference, with no catalog
- * identifier to normalize.
+ * Extracts external file or URL references before cleansing neutralizes literal content.
  *
  * @param rawSql - Raw SQL before any preprocessing.
  */
-export function extractExternalRefs(rawSql: string): ExternalRef[] {
+export function extractExternalRefs(rules: CompiledParseRules, rawSql: string): ExternalRef[] {
   const seen = new Set<string>();
   const results: ExternalRef[] = [];
-  const extRules = activeRules.filter(r => r.category === 'external_ref');
+  const extRules = rules.filter(r => r.category === 'external_ref');
+  if (extRules.length === 0) return results;
+
+  // Blank line/block comments while keeping single-quoted strings intact so commented-out
+  // BULK/OPENROWSET statements never emit phantom external file nodes.
+  const mask = sqlCommentMask(rawSql, { markLiterals: true });
+  const uncommentedSql = blankComments(rawSql, true, mask);
 
   for (const rule of extRules) {
-    const urls = new Set<string>();
-    collectMatchesWith(rawSql, new RegExp(rule.pattern, rule.flags), urls, raw => raw);
-    for (const url of urls) {
-      if (seen.has(url)) continue;
-      seen.add(url);
-      results.push({ url, kind: rule.kind! });
+    for (const match of uncommentedSql.matchAll(rule.regex)) {
+      if (!match[0] || !match[1] || mask[match.index] !== SQL_CODE) continue;
+      for (const url of externalPaths(match)) {
+        if (seen.has(url)) continue;
+        seen.add(url);
+        results.push({ url, kind: rule.kind! });
+      }
     }
   }
 

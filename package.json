@@ -3,7 +3,7 @@
   "displayName": "Data Lineage Viz",
   "preview": false,
   "description": "Visualize object dependencies and data lineage from .dacpac files or by importing from SQL Server, Azure SQL, Fabric DW, and Synapse Dedicated SQL Pool databases",
-  "version": "1.2.6",
+  "version": "1.3.0",
   "publisher": "datahelper-chwagner",
   "license": "MIT",
   "pricing": "Free",
@@ -12,7 +12,7 @@
   "extensionDependencies": [],
   "engines": {
     "vscode": "^1.101.0",
-    "node": ">=20",
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
     "npm": ">=10"
   },
   "categories": [
@@ -64,6 +64,20 @@
     }
   },
   "main": "./out/extension.js",
+  "files": [
+    "out/extension.js",
+    "out/extensionRuntime.js",
+    "out/extensionRuntime.js.LEGAL.txt",
+    "out/regexSearch.worker.js",
+    "dist/index.html",
+    "dist/assets/*.{js,css,woff,woff2}",
+    "assets/*.{yaml,dacpac}",
+    "images/icon.{png,svg}",
+    "images/logo.png",
+    "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -163,6 +177,31 @@
         "command": "dataLineageViz.updateDatabasePassword",
         "title": "Update Database Password",
         "category": "Data Lineage"
+      },
+      {
+        "command": "dataLineageViz.ai.addModel",
+        "title": "Add AI Model",
+        "category": "Data Lineage"
+      },
+      {
+        "command": "dataLineageViz.ai.editModel",
+        "title": "Edit AI Model",
+        "category": "Data Lineage"
+      },
+      {
+        "command": "dataLineageViz.ai.removeModel",
+        "title": "Remove AI Model",
+        "category": "Data Lineage"
+      },
+      {
+        "command": "dataLineageViz.ai.updateModelKey",
+        "title": "Update AI Model Key",
+        "category": "Data Lineage"
+      },
+      {
+        "command": "dataLineageViz.ai.manageModels",
+        "title": "Manage AI Models",
+        "category": "Data Lineage"
       }
     ],
     "keybindings": [],
@@ -177,6 +216,7 @@
     },
     "configuration": [
       {
+        "id": "dataLineageViz.import",
         "title": "Import",
         "properties": {
           "dataLineageViz.maxNodes": {
@@ -201,7 +241,7 @@
               "type": "string"
             },
             "default": [],
-            "markdownDescription": "Case-insensitive regular expressions for objects to hide on every load, matched against `schema.name`; `%` matches any text. Reload the data source to apply. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)",
+            "markdownDescription": "Case-insensitive regular expressions for objects to hide on every load, matched against `schema.name` and the object's full name; `%` matches any text. Reload the data source to apply. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)",
             "scope": "resource"
           },
           "dataLineageViz.externalRefs.enabled": {
@@ -247,6 +287,7 @@
         }
       },
       {
+        "id": "dataLineageViz.databaseConnection",
         "title": "Database Connection",
         "properties": {
           "dataLineageViz.dmvQueryTimeout": {
@@ -343,6 +384,7 @@
         }
       },
       {
+        "id": "dataLineageViz.tableStatistics",
         "title": "Table Statistics",
         "properties": {
           "dataLineageViz.tableStatistics.enabled": {
@@ -404,6 +446,7 @@
         }
       },
       {
+        "id": "dataLineageViz.layout",
         "title": "Layout",
         "properties": {
           "dataLineageViz.layout.direction": {
@@ -441,7 +484,7 @@
           "dataLineageViz.layout.edgeAnimation": {
             "type": "boolean",
             "default": true,
-            "markdownDescription": "Animate edges while a trace runs.",
+            "markdownDescription": "Animates highlighted or focused route edges in an active trace or path (up to 200 edges).",
             "scope": "resource"
           },
           "dataLineageViz.layout.highlightAnimation": {
@@ -475,6 +518,7 @@
         }
       },
       {
+        "id": "dataLineageViz.trace",
         "title": "Trace",
         "properties": {
           "dataLineageViz.trace.defaultUpstreamLevels": {
@@ -496,6 +540,7 @@
         }
       },
       {
+        "id": "dataLineageViz.analysis",
         "title": "Analysis",
         "properties": {
           "dataLineageViz.analysis.hubMinDegree": {
@@ -525,348 +570,116 @@
         }
       },
       {
+        "id": "dataLineageViz.ai",
         "title": "AI Assistant",
         "properties": {
           "dataLineageViz.ai.enabled": {
             "type": "boolean",
             "default": true,
-            "description": "Turn the @lineage chat participant and its AI tools on or off. Reload the window after changing."
+            "order": 1,
+            "markdownDescription": "Applies always. Turns the AI chat panel and its tools on or off. Reload the window after changing. The other AI settings apply only while this is on."
           },
           "dataLineageViz.ai.maxRounds": {
             "type": "integer",
             "default": 50,
             "minimum": 5,
             "maximum": 100,
-            "markdownDescription": "Maximum rounds per `@lineage` deep analysis; each procedure, view or function it reads takes one round."
+            "order": 4,
+            "markdownDescription": "Applies when AI is on. Maximum rounds per AI deep analysis; each procedure, view or function it reads takes one round."
           },
           "dataLineageViz.ai.maxTraceColumns": {
             "type": "integer",
             "default": 10,
             "minimum": 1,
-            "markdownDescription": "Maximum starting columns one `@lineage` column trace may follow."
+            "order": 5,
+            "markdownDescription": "Applies when AI is on. Maximum starting columns one AI column trace may follow."
           },
           "dataLineageViz.ai.discoveryNodeCap": {
             "type": "integer",
             "default": 10,
             "minimum": 1,
             "maximum": 30,
-            "markdownDescription": "Maximum scope objects in one `@lineage` catalog request; above it, a deep analysis is offered for your approval."
+            "order": 6,
+            "markdownDescription": "Applies when AI is on. Maximum scope objects in one AI catalog request; above it, a deep analysis is offered for your approval."
           },
           "dataLineageViz.ai.discoveryTokenBudget": {
             "type": "integer",
             "default": 10000,
             "minimum": 1000,
             "maximum": 32000,
-            "markdownDescription": "Estimated DDL token limit for one `@lineage` catalog request, capped at one eighth of the model's input window; above it, a deep analysis is offered for your approval. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)"
+            "order": 7,
+            "markdownDescription": "Applies when AI is on. Estimated DDL token limit for one AI catalog request; above it, a deep analysis is offered for your approval. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)"
           },
           "dataLineageViz.ai.outputTemplateFile": {
             "type": "string",
             "default": "",
-            "markdownDescription": "Path to a custom AI output templates YAML file; empty uses the built-in templates. [Customization guide](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/AI_PROMPTS.md)"
-          }
-        }
-      }
-    ],
-    "chatParticipants": [
-      {
-        "id": "dataLineageViz.lineage",
-        "name": "lineage",
-        "fullName": "Data Lineage Assistant",
-        "when": "config.dataLineageViz.ai.enabled",
-        "description": "Ask questions about your loaded lineage graph — tables, procedures, dependencies, data flow.",
-        "isSticky": true,
-        "commands": [
-          {
-            "name": "trace",
-            "description": "Trace data lineage for an object or column"
+            "order": 8,
+            "markdownDescription": "Applies when AI is on. Path to a custom AI output templates YAML file; empty uses the built-in templates. [Customization guide](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/AI_PROMPTS.md)"
           },
-          {
-            "name": "search",
-            "description": "Search for database objects by name or schema"
-          }
-        ],
-        "disambiguation": [
-          {
-            "category": "lineage",
-            "description": "Questions about database dependencies, data flow, stored procedures, table lineage, SQL object relationships, where data comes from or goes to",
-            "examples": [
-              "Where does revenue come from",
-              "Trace the data flow for orders",
-              "What tables does this procedure read from",
-              "Show me the lineage for the sales schema",
-              "What are the upstream sources of this table"
-            ]
-          }
-        ]
-      }
-    ],
-    "languageModelTools": [
-      {
-        "name": "lineage_get_context",
-        "toolReferenceName": "lineage_get_context",
-        "displayName": "Get Lineage Context",
-        "userDescription": "Shows what is currently loaded and visible in the lineage graph.",
-        "modelDescription": "Returns the current database context including loaded schemas, stats, and active UI filters.",
-        "canBeReferencedInPrompt": true,
-        "tags": [
-          "lineage",
-          "lineage-research"
-        ],
-        "icon": "$(info)",
-        "when": "dataLineageViz.modelLoaded && config.dataLineageViz.ai.enabled",
-        "inputSchema": {
-          "type": "object",
-          "properties": {},
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "lineage_search_objects",
-        "toolReferenceName": "lineage_search_objects",
-        "displayName": "Search Objects",
-        "userDescription": "Search for database objects by name or column.",
-        "modelDescription": "Search database objects by name (substring or regex) or by column (substring only). Returns object IDs, metadata, per-kind `by_type` counts, `in_user_filter`, and `name_match` `{status: unique|ambiguous, ids}` for an exact name.",
-        "canBeReferencedInPrompt": true,
-        "tags": [
-          "lineage",
-          "lineage-research"
-        ],
-        "icon": "$(search)",
-        "when": "dataLineageViz.modelLoaded && config.dataLineageViz.ai.enabled",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "query": {
-              "type": "string",
-              "description": "In substring mode: any part of an object or column name, without a schema prefix like '[dbo].'. In regex mode: the pattern, used verbatim. May be empty ONLY together with schemas[] to list everything in those schemas."
-            },
-            "types": {
-              "description": "Object-type filter.",
-              "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "table",
-                  "view",
-                  "procedure",
-                  "function",
-                  "external"
-                ]
-              }
-            },
-            "schemas": {
-              "description": "Schema-name filter.",
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "mode": {
-              "description": "\"substring\" (default) or \"regex\" (case-insensitive, matched against name and schema.name).",
-              "type": "string",
-              "enum": [
-                "substring",
-                "regex"
-              ]
-            },
-            "cursor": {
-              "type": "string",
-              "pattern": "^\\d+$",
-              "description": "Page cursor: the next_cursor of the previous result, sent unchanged to read the next page of the same list. Omit for the first page."
-            }
+          "dataLineageViz.ai.provider": {
+            "type": "string",
+            "enum": ["vscode-lm", "api-key"],
+            "default": "vscode-lm",
+            "scope": "application",
+            "order": 2,
+            "enumDescriptions": [
+              "VS Code Language Models (Copilot subscription, Chat: Manage Language Models, or provider extensions via vscode.lm).",
+              "Your own models configured in dataLineageViz.ai.models (Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint), using keys in VS Code SecretStorage (vscode.lm is bypassed)."
+            ],
+            "markdownDescription": "Applies when AI is on. Hard switch choosing the AI transport mode: `vscode-lm` (default, using the language models VS Code lists through `vscode.lm`, such as a Copilot subscription; no model setting is needed) or `api-key` (using your own models in `dataLineageViz.ai.models`, using keys in VS Code secret storage, completely bypassing `vscode.lm`)."
           },
-          "required": [
-            "query"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "lineage_get_object_detail",
-        "toolReferenceName": "lineage_get_object_detail",
-        "displayName": "Get Object Detail",
-        "userDescription": "Get full details for a specific database object.",
-        "modelDescription": "Primary single-object lookup. Use this when the user asks about one specific object (DDL, columns, direct neighbors).",
-        "canBeReferencedInPrompt": true,
-        "tags": [
-          "lineage",
-          "lineage-research"
-        ],
-        "icon": "$(symbol-class)",
-        "when": "dataLineageViz.modelLoaded && config.dataLineageViz.ai.enabled",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "description": "Canonical object ID returned by a lineage search or scope tool."
-            },
-            "cursor": {
-              "type": "string",
-              "pattern": "^\\d+$",
-              "description": "Page cursor: the next_cursor of the previous result, sent unchanged to read the next page of the same list. Omit for the first page."
-            }
+          "dataLineageViz.ai.reasoningEffort": {
+            "type": "string",
+            "enum": ["low", "medium", "high", "default"],
+            "default": "medium",
+            "order": 9,
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Default thinking level of your own Azure AI Foundry, OpenAI and Anthropic models; `default` sends none and leaves the provider default. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`; VS Code language models use VS Code's own model settings. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
           },
-          "required": [
-            "id"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "lineage_detect_graph_patterns",
-        "toolReferenceName": "lineage_detect_graph_patterns",
-        "displayName": "Detect Graph Patterns",
-        "userDescription": "Find structural patterns like hubs, cycles, or orphans in the graph.",
-        "modelDescription": "Analyzes the entire graph for specific structural patterns such as hubs, islands, orphans, longest paths, cycles, or external references.",
-        "canBeReferencedInPrompt": true,
-        "tags": [
-          "lineage",
-          "lineage-research"
-        ],
-        "icon": "$(graph)",
-        "when": "dataLineageViz.modelLoaded && config.dataLineageViz.ai.enabled",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "hubs",
-                "islands",
-                "orphans",
-                "longest-path",
-                "cycles",
-                "external-refs"
+          "dataLineageViz.ai.models": {
+            "type": "array",
+            "default": [],
+            "scope": "application",
+            "order": 3,
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`. Models the assistant can use. `provider` is `azure` (Azure AI Foundry), `openai`, `anthropic`, or absent for any other OpenAI-compatible endpoint (Chat Completions or Responses). **Add** walks you through it. VS Code language models are not listed here; the chat offers the ones VS Code provides. API keys stay in VS Code secret storage. An invalid entry is named and not offered.\n\n**Manage:** [Add](command:dataLineageViz.ai.addModel) · [Edit](command:dataLineageViz.ai.editModel) · [Update Key](command:dataLineageViz.ai.updateModelKey) · [Remove](command:dataLineageViz.ai.removeModel)",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name", "model", "maxInputTokens", "maxOutputTokens"],
+              "allOf": [
+                {
+                  "if": { "anyOf": [{ "not": { "required": ["provider"] } }, { "properties": { "provider": { "const": "openai-compatible" } } }] },
+                  "then": {
+                    "required": ["url", "apiType"],
+                    "not": { "required": ["effort"] }
+                  }
+                },
+                {
+                  "if": { "properties": { "provider": { "enum": ["azure", "openai", "anthropic"] } }, "required": ["provider"] },
+                  "then": {
+                    "not": { "anyOf": [{ "required": ["apiType"] }, { "required": ["forcedToolChoice"] }, { "required": ["requestHeaders"] }] }
+                  }
+                },
+                {
+                  "if": { "properties": { "provider": { "const": "azure" } }, "required": ["provider"] },
+                  "then": { "required": ["url"] }
+                }
               ],
-              "description": "Structural graph pattern to detect."
-            },
-            "min_degree": {
-              "description": "Minimum node degree for hub detection.",
-              "type": "number"
-            },
-            "max_size": {
-              "description": "Maximum number of pattern results to return.",
-              "type": "number"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "lineage_search_ddl",
-        "toolReferenceName": "lineage_search_ddl",
-        "displayName": "Search DDL",
-        "userDescription": "Search SQL body scripts for a text pattern.",
-        "modelDescription": "Grep view, procedure and function bodies. Each hit has object, line, matched line, context, `commented: true` when the match sits in a SQL comment, and `enclosing_predicate` with the governing IF/WHILE condition when the match is inside one. `by_object` is the per-object hit count. No matches is `total: 0`; a bad pattern is `invalid_regex` with the repair. Use lineage_search_objects for names.",
-        "canBeReferencedInPrompt": true,
-        "tags": [
-          "lineage",
-          "lineage-research"
-        ],
-        "icon": "$(file-code)",
-        "when": "dataLineageViz.modelLoaded && config.dataLineageViz.ai.enabled",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "query": {
-              "type": "string",
-              "description": "Regular expression against SQL body text; case-insensitive; `^` and `$` match per line."
-            },
-            "types": {
-              "description": "Optional body-type filter; omit to search all three.",
-              "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "view",
-                  "procedure",
-                  "function"
-                ]
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^(?!lm:)", "markdownDescription": "Stable identifier; also names the secret-store entry of the key. Must not start with `lm:`." },
+                "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Display name." },
+                "provider": { "type": "string", "enum": ["openai-compatible", "azure", "openai", "anthropic"], "default": "openai-compatible", "description": "The provider of the model; absent means an OpenAI-compatible endpoint." },
+                "url": { "type": "string", "markdownDescription": "Use the Azure resource endpoint without an API path, an optional OpenAI or Anthropic override, or the generic API base URL. Use HTTPS (HTTP only on loopback) without a query or fragment." },
+                "model": { "type": "string", "minLength": 1, "markdownDescription": "Model name sent in the request; on Azure, the deployment name." },
+                "effort": { "type": "string", "minLength": 1, "markdownDescription": "Named providers: the thinking level sent with each request, in the provider's own words (for example `low`, `medium`, `high`). Overrides `dataLineageViz.ai.reasoningEffort`. Use `default` to omit the effort level. Omitted, with a warning in the log, where the model takes no thinking level." },
+                "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },
+                "maxInputTokens": { "type": "integer", "minimum": 1, "description": "Input window of the model in tokens." },
+                "maxOutputTokens": { "type": "integer", "minimum": 1, "description": "Output limit of the model in tokens; sent as the API's output cap. A cap key in `requestBody` (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) makes the entry invalid." },
+                "forcedToolChoice": { "type": "boolean", "description": "Generic endpoints: true sends a forced tool choice (Responses and Chat Completions); absent or false sends `auto`." },
+                "requestBody": { "type": "object", "markdownDescription": "Extra provider request parameters. Named entries also reserve reasoning, prompt, tool, output-format and conversation-state fields. On generic endpoints, use `null` for `temperature` or `top_p` to omit that parameter. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension. For generic endpoints the thinking level is a key here (`reasoning_effort`, `reasoning.effort` or `thinking.budget_tokens`) and shows in brackets after the name in the chat's model picker." },
+                "requestHeaders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Generic endpoints: extra request headers. Never a key." }
               }
             }
-          },
-          "required": [
-            "query"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "lineage_get_neighbor_columns",
-        "toolReferenceName": "lineage_get_neighbor_columns",
-        "displayName": "Get Neighbor Columns",
-        "userDescription": "Inspect a neighbor's columns for pruning decisions during an approved deep analysis.",
-        "modelDescription": "Column metadata (types, keys) for direct neighbors of the focus, without SQL. Use it only when the focus SQL hides which neighbor columns it reads (SELECT *, dynamic SQL); a neighbor shown without cols needs no call.",
-        "canBeReferencedInPrompt": true,
-        "tags": [
-          "lineage"
-        ],
-        "icon": "$(symbol-field)",
-        "when": "dataLineageViz.modelLoaded && config.dataLineageViz.ai.enabled",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "ids": {
-              "minItems": 1,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "description": "Neighbor ids, not the focus."
-            }
-          },
-          "required": [
-            "ids"
-          ],
-          "additionalProperties": false
-        }
-      },
-      {
-        "name": "lineage_get_screen_state",
-        "toolReferenceName": "lineageView",
-        "displayName": "Get Screen State",
-        "userDescription": "Shows what is currently on screen: active trace, analysis, or applied bookmark.",
-        "modelDescription": "Returns what is on screen: active trace, graph analysis, applied bookmark, and view. `ids` or `filter` recall the stored run.",
-        "canBeReferencedInPrompt": true,
-        "tags": [
-          "lineage",
-          "lineage-research"
-        ],
-        "icon": "$(eye)",
-        "when": "dataLineageViz.modelLoaded && config.dataLineageViz.ai.enabled",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "ids": {
-              "description": "Canonical object ids to recall, taken from the screen card's ai_run.analyzed_ids or node_ids.",
-              "minItems": 1,
-              "maxItems": 20,
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "filter": {
-              "description": "Class of the stored run to list.",
-              "type": "string",
-              "enum": [
-                "pruned",
-                "open_leads",
-                "stale"
-              ]
-            },
-            "cursor": {
-              "type": "string",
-              "pattern": "^\\d+$",
-              "description": "Page cursor: the next_cursor of the previous result, sent unchanged to read the next page of the same list. Omit for the first page."
-            }
-          },
-          "additionalProperties": false
+          }
         }
       }
     ]
@@ -886,48 +699,63 @@
     "test:bfs": "node tests/tools/run-vitest.mjs run tests/unit/engine",
     "coverage:core": "node tests/tools/run-vitest.mjs run --coverage tests/unit/parser tests/unit/engine tests/unit/webview",
     "lint": "eslint .",
+    "knip": "knip",
     "typecheck": "tsc --noEmit",
     "typecheck:tests": "tsc -p tests/unit/tsconfig.json --noEmit",
-    "generate:tool-manifest": "node scripts/generate-tool-manifest.mjs",
+    "typecheck:harness": "tsc -p tests/harness/tsconfig.json --noEmit",
     "pretest:integration": "npm run build && tsc -p tsconfig.integration.json",
     "pretest:edh": "npm run pretest:integration",
     "test:edh": "vscode-test",
     "test:bare-environment": "vscode-test --label bare-environment",
-    "test:tools": "vscode-test --label tools",
-    "test:ai:smoke": "npm run pretest:integration && vscode-test --config .vscode-test.ai.mjs",
     "test:gui:host": "node tests/tools/gui-test-host.mjs",
     "test:gui:smoke": "node tests/tools/playwright-smoke.mjs",
     "package": "vsce package --no-dependencies",
     "gate": "node tests/tools/gate.mjs",
-    "postinstall": "node scripts/repair-langsmith-stub.mjs",
+    "postinstall": "patch-package",
     "test:scale": "node tests/tools/run-vitest.mjs run --config tests/scale/vitest.config.ts",
     "test:ai:headless": "node tests/tools/run-headless.mjs ai",
     "test:db:smoke": "node tests/tools/run-headless.mjs db"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.17.0",
+    "@assistant-ui/react": "0.15.38",
     "@dagrejs/dagre": "3.1.3",
     "@floating-ui/react": "0.27.20",
-    "@langchain/core": "1.2.3",
-    "@langchain/langgraph": "1.4.10",
+    "@langchain/anthropic": "1.6.7",
+    "@langchain/core": "1.5.2",
+    "@langchain/langgraph": "1.7.5",
+    "@langchain/openai": "1.8.6",
     "@microsoft/vscode-azext-azureauth": "5.1.1",
     "@monaco-editor/react": "4.7.0",
-    "@xyflow/react": "12.11.6",
+    "@xyflow/react": "13.0.2",
+    "class-variance-authority": "0.7.1",
+    "cmdk": "1.1.1",
+    "cn": "0.5.2",
     "comlink": "4.4.2",
-    "dompurify": "3.4.18",
+    "dompurify": "3.5.1",
+    "fast-sha256": "1.3.0",
+    "fast-xml-builder": "1.3.2",
     "fast-xml-parser": "5.12.1",
+    "gpt-tokenizer": "4.1.2",
     "graphology": "0.26.0",
     "graphology-components": "1.5.4",
     "graphology-shortest-path": "2.1.0",
     "graphology-traversal": "0.3.1",
     "js-yaml": "5.5.0",
     "jszip": "3.10.2",
-    "katex": "0.18.2",
+    "katex": "0.19.1",
+    "langsmith": "file:./stubs/langsmith",
+    "lucide-react": "1.79.0",
     "marked": "18.2.1",
     "monaco-editor": "0.57.0",
+    "openai": "7.69.0",
+    "radix-ui": "1.8.1",
     "react": "19.3.1",
-    "react-arborist": "3.16.0",
+    "react-arborist": "4.0.1",
+    "react-dnd": "16.0.1",
+    "react-dnd-html5-backend": "16.0.1",
     "react-dom": "19.3.1",
-    "tedious": "20.3.9",
+    "tedious": "20.4.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -937,34 +765,33 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/vscode": "1.101.0",
-    "@vitejs/plugin-react": "^4.3.0",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitejs/plugin-react": "^6.1.2",
+    "@vitest/coverage-v8": "^5.1.1",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "3.9.2",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "10.15.0",
+    "eslint-plugin-sonarjs": "4.2.3",
     "eslint-plugin-tsdoc": "0.5.4",
-    "jsdom": "^30.1.3",
-    "mocha": "^11.8.0",
+    "jsdom": "^31.0.1",
+    "knip": "6.44.0",
+    "patch-package": "^8.0.1",
     "playwright-core": "^1.65.1",
     "tailwindcss": "^4.3.5",
-    "typescript": "^5.7.0",
+    "tw-animate-css": "1.4.0",
+    "typescript": "^6.0.3",
     "typescript-eslint": "8.73.0",
-    "undici": "^7.30.2",
-    "vite": "^6.4.4",
-    "vitest": "^4.1.12"
+    "vite": "^8.3.5",
+    "vitest": "^5.1.1"
   },
   "overrides": {
-    "langsmith": "file:./stubs/langsmith",
-    "esbuild": "^0.28.2",
+    "langsmith": "$langsmith",
     "dompurify": "$dompurify",
     "serialize-javascript": "^7.1.3",
     "diff": "^8.0.3",
     "js-yaml@4": "4.3.2",
     "fast-uri": "3.1.9",
-    "browserslist": "4.28.8",
-    "baseline-browser-mapping": "2.11.21",
     "minimatch": "^11.0.3",
     "glob": "^14.0.3"
   },
