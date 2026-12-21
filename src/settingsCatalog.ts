@@ -361,13 +361,13 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       {
         key: 'ai.reasoningEffort',
         type: 'string',
-        enum: ['low', 'medium', 'high', 'default'],
-        enumLabels: ['Low', 'Medium', 'High', 'Default'],
-        default: 'medium',
+        enum: ['default', 'low', 'medium', 'high'],
+        enumLabels: ['Default', 'Low', 'Medium', 'High'],
+        default: 'default',
         order: 4,
         dependsOn: AI_ENABLED,
         description:
-          'Default thinking level of configured Azure AI Foundry, OpenAI and Anthropic models; default sends none and leaves the provider default. An entry effort setting overrides it. Other OpenAI-compatible endpoints set it in requestBody. Where a model takes no thinking level (such as gpt-4.1, an Azure deployment named prod-llm or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic Models API says what an Anthropic model takes.',
+          'Thinking level of configured Azure AI Foundry, OpenAI and Anthropic models. Default sends none, so each provider default applies; low, medium or high sends that level. An entry effort setting overrides it. Other OpenAI-compatible endpoints set it in requestBody. Where a model takes no thinking level (such as gpt-4.1, an Azure deployment named prod-llm or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic Models API says what an Anthropic model takes.',
       },
       {
         key: 'ai.automaticContinuationInterval',

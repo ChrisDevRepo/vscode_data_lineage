@@ -630,10 +630,10 @@
           },
           "dataLineageViz.ai.reasoningEffort": {
             "type": "string",
-            "enum": ["low", "medium", "high", "default"],
-            "default": "medium",
+            "enum": ["default", "low", "medium", "high"],
+            "default": "default",
             "order": 4,
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`: only your own API-key models, never VS Code language models such as GitHub Copilot. Default thinking level of your own Azure AI Foundry, OpenAI and Anthropic models; `default` sends none and leaves the provider default. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`. Copilot models use the thinking effort chosen in the Copilot Chat model picker. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
+            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`: only your own API-key models, never VS Code language models such as GitHub Copilot. Thinking level of your own Azure AI Foundry, OpenAI and Anthropic models. `default` (the default) sends none, so each provider's own default applies; `low`, `medium` or `high` sends that level. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`. Copilot models use the thinking effort chosen in the Copilot Chat model picker. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
           },
           "dataLineageViz.ai.models": {
             "type": "array",

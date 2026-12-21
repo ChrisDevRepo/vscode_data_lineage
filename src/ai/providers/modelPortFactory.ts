@@ -46,7 +46,7 @@ export interface ModelPortSources {
   readonly readOnlyCatalog?: boolean;
   /**
    * The thinking level of a named entry that sets no `effort`, read from the host's
-   * `ai.reasoningEffort`; absent: `medium`. Use `default` to leave the level to the provider.
+   * `ai.reasoningEffort`; absent or `default`: none, so the provider's own default applies.
    * Live-model lanes and generic entries never get this option.
    */
   readonly reasoningEffort?: string;

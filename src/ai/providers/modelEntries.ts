@@ -161,7 +161,7 @@ export type OpenAiModelEntry = z.output<typeof OpenAiEntrySchema>;
 const NamedEntrySchema = EntryBase.extend({
   provider: z.enum(NAMED_PROVIDER_IDS),
   url: z.string().min(1).optional(),
-  /** Requested thinking level. Defaults to the host setting or medium. */
+  /** Requested thinking level. Defaults to the host setting, else none (the provider default). */
   effort: z.string().min(1).optional(),
 }).superRefine((entry, ctx) => {
   checkUrl(entry.url, ctx, entry.provider === 'azure' ? azureEndpoint.fault : baseUrlFault);
@@ -171,8 +171,8 @@ const NamedEntrySchema = EntryBase.extend({
 /** A valid named-provider entry. */
 export type NamedModelEntry = z.output<typeof NamedEntrySchema>;
 
-/** The thinking level of a named entry without an entry or host setting. */
-export const DEFAULT_EFFORT = 'medium';
+/** Thinking level of a named entry without an entry or host setting: none (provider default). */
+export const DEFAULT_EFFORT = 'default';
 
 /** The entry's thinking level, else the host setting's, else the core default. */
 export function effortOf(entry: NamedModelEntry, policy?: { readonly defaultEffort?: string }): string | undefined {
