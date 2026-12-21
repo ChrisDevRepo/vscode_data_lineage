@@ -152,6 +152,11 @@ export interface ProviderChat {
    * unknown.
    */
   readonly wire?: Pick<WireModelFacts, 'lane' | 'reasoningEffort' | 'maxOutputTokens'>;
+  /**
+   * Smallest request prefix (tools + system, in tokens) the provider caches. Set only by an adapter
+   * whose minimum is fixed; absent, the `[AI] usage` line states no `cache_min_met`.
+   */
+  readonly cacheMinPrefixTokens?: number;
   /** How the port asks for a structured result; absent for `functionCalling`. */
   readonly structuredOutput?: StructuredOutputOptions;
   /**
@@ -230,6 +235,13 @@ export class ProviderModelPort implements ModelPort {
   /** {@inheritDoc SingleGenerationModelPort.modelCalls} */
   public modelCalls = 0;
 
+  /**
+   * The cacheable prefix of the last request the provider answered, as hashes; the next
+   * `[AI] usage` line compares to it. A port's calls run one at a time (the graph awaits each;
+   * `call=N` assumes it).
+   */
+  private previousPrefix?: CachePrefix;
+
   /** {@inheritDoc SingleGenerationModelPort.budget} */
   public readonly budget: TurnTokenBudget;
 
@@ -295,12 +307,7 @@ export class ProviderModelPort implements ModelPort {
         );
       }
 
-      this.options.logger?.debug(
-        `usage phase=${input.phase} outcome=${finishReason} call=${this.modelCalls}`
-        + ` observed_parts=${content.length} observed_text_chars=${text.length}`
-        + ` tool_calls=${toolCalls.length} duration_ms=${Date.now() - startedAt}`
-        + fitFields + usageFields(usage),
-      );
+      this.logUsage({ phase: input.phase, finishReason, text, toolCalls: toolCalls.length, startedAt, fitFields, usage });
       return {
         status: 'completed',
         message,
@@ -326,7 +333,8 @@ export class ProviderModelPort implements ModelPort {
     // A `jsonSchema` lane answers in reply text: its format description and rejections name no
     // tool call.
     const jsonReply = this.chat.structuredOutput?.method === 'jsonSchema';
-    const { toolCalls, message } = await this.collectGeneration({
+    const startedAt = Date.now();
+    const { toolCalls, message, finishReason, usage, fitFields } = await this.collectGeneration({
       history: input.messages,
       system: input.system,
       tools: [],
@@ -334,6 +342,7 @@ export class ProviderModelPort implements ModelPort {
       phase: input.phase,
       structured: { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.instructionContext?.schemaId },
     }, report);
+    this.logUsage({ phase: input.phase, finishReason, text: message.text, toolCalls: toolCalls.length, startedAt, fitFields, usage });
     const hasExtraCalls = jsonReply
       ? toolCalls.length > 0 || message.response_metadata.normalized_finish_reason === 'tool_call'
       : toolCalls.length > 1;
@@ -376,7 +385,8 @@ export class ProviderModelPort implements ModelPort {
   public async completeText(input: CompleteTextInput, report?: LifecycleReporter): Promise<string> {
     if (input.signal?.aborted) throw cancelledError();
     this.modelCalls += 1;
-    const { message, toolCalls } = await this.collectGeneration({
+    const startedAt = Date.now();
+    const { message, toolCalls, finishReason, usage, fitFields } = await this.collectGeneration({
       history: input.messages,
       system: input.system,
       tools: [],
@@ -384,6 +394,7 @@ export class ProviderModelPort implements ModelPort {
       signal: input.signal,
       phase: input.phase,
     }, report);
+    this.logUsage({ phase: input.phase, finishReason, text: message.text, toolCalls: toolCalls.length, startedAt, fitFields, usage });
     if (toolCalls.length > 0) {
       throw new ModelPortError(
         'unsupported_response',
@@ -391,6 +402,24 @@ export class ProviderModelPort implements ModelPort {
       );
     }
     return message.text.trim();
+  }
+
+  /** The one `[AI] usage` success line of a generation, whichever method made it. */
+  private logUsage(call: {
+    readonly phase: string | undefined;
+    readonly finishReason: string;
+    readonly text: string;
+    readonly toolCalls: number;
+    readonly startedAt: number;
+    readonly fitFields: string;
+    readonly usage?: TokenUsage;
+  }): void {
+    this.options.logger?.debug(
+      `usage phase=${call.phase ?? 'unknown'} outcome=${call.finishReason} call=${this.modelCalls}`
+      + ` observed_parts=${(call.text ? 1 : 0) + call.toolCalls} observed_text_chars=${call.text.length}`
+      + ` tool_calls=${call.toolCalls} duration_ms=${Date.now() - call.startedAt}`
+      + call.fitFields + usageFields(call.usage),
+    );
   }
 
   private async collectGeneration(params: GenerationRequest, report?: LifecycleReporter): Promise<{
@@ -433,7 +462,8 @@ export class ProviderModelPort implements ModelPort {
     // Counted as countTokens counts, so the margin scales to the provider's tokens. Each message is
     // counted alone (a held text is encoded once) plus one token per join; the margin absorbs what
     // a join merges or splits.
-    const toolTokens = structured || tools.length > 0 ? rawTokens(JSON.stringify(structured ?? tools)) : 0;
+    const offered = structured || tools.length > 0 ? JSON.stringify(structured ?? tools) : '';
+    const toolTokens = offered ? rawTokens(offered) : 0;
     const requestTokens = messageTokens(sentMessages).reduce((sum, count) => sum + count, Math.max(0, sentMessages.length - 1)) + toolTokens;
     const fit = {
       maxInputTokens: this.budget.modelWindowTokens,
@@ -441,8 +471,19 @@ export class ProviderModelPort implements ModelPort {
       tokenMargin: this.budget.tokenMargin.value,
       toolTokens,
     };
+    const prefix: CachePrefix = {
+      tools: offered ? systemPromptHash(offered) : '',
+      system: system ? systemPromptHash(system) : '',
+      format: structured ? `${this.chat.structuredOutput?.method ?? 'functionCalling'}:${strict}` : '',
+    };
+    // `cache_prefix_tokens` is the upper estimate (margin applied); the minimum uses the raw count.
+    const rawPrefixTokens = rawTokens(system ?? '') + toolTokens;
+    const prefixTokens = Math.ceil(rawPrefixTokens * this.budget.tokenMargin.value);
+    const minimum = this.chat.cacheMinPrefixTokens;
     const fitFields = ` max_output_tokens=${this.chat.wire?.maxOutputTokens ?? 'n/a'} window=${fit.maxInputTokens || 'n/a'}`
-      + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`;
+      + ` estimated_input_tokens=${fit.estimatedInputTokens} margin=${Math.round(fit.tokenMargin * 1000) / 1000}`
+      + ` cache_prefix_tokens=${prefixTokens} cache_prefix=${cachePrefixChange(this.previousPrefix, prefix)}`
+      + (minimum === undefined ? '' : ` cache_min_met=${rawPrefixTokens >= minimum}`);
     let carriedStrict = false;
     let received = false;
     try {
@@ -493,6 +534,8 @@ export class ProviderModelPort implements ModelPort {
         const { chunk, calls } = readReply(value);
         completeCalls = calls ?? completeCalls;
         received = true;
+        // The next call compares to the last request the provider answered, not a refused one.
+        this.previousPrefix = prefix;
         // Joined before the check, so a chunk the check refuses still reaches the failure's usage
         // line. A complete message is the whole reply: joining it would merge its calls that share
         // an ID.
@@ -601,6 +644,21 @@ function readReply(reply: ProviderReply): { readonly chunk: AIMessageChunk; read
     ...invalid.map((call) => ({ id: call.id, name: call.name ?? '', args: parseStreamedArguments(call.args) })),
   ].sort((first, second) => position(first) - position(second));
   return { chunk: new AIMessageChunk({ content, tool_calls: valid, usage_metadata, response_metadata, additional_kwargs, id }), calls };
+}
+
+/** Hashes of what a provider caches before the conversation: tools, system text, reply format. */
+interface CachePrefix {
+  readonly tools: string;
+  readonly system: string;
+  readonly format: string;
+}
+
+/** How a call's cacheable prefix differs from the port's previous call (`[AI] usage` line). */
+function cachePrefixChange(previous: CachePrefix | undefined, current: CachePrefix): string {
+  if (!previous) return 'first';
+  if (previous.tools !== current.tools) return 'tools_changed';
+  if (previous.system !== current.system) return 'system_changed';
+  return previous.format !== current.format ? 'format_changed' : 'same';
 }
 
 /** The provider-reported token counts as the `[AI] usage` line states them. */
