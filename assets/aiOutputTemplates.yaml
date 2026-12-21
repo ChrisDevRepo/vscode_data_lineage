@@ -392,7 +392,7 @@ definitions:
     text: 'A chain node that does not carry, persist or terminate the traced column gets one line on what it does to the rows: join, filter, predicate or set operation.'
   synthesis_kept_node_facts:
     scope: shared
-    text: 'Kept nodes without a detail slot (engine flow facts). Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer''s or reader''s captured SQL — and give it a `sections[].node_ids` entry and a `notes[].node_id` entry:'
+    text: 'Kept nodes without a detail slot (engine flow facts). `written by (none)`: no object in the loaded SQL writes the node; state that as its load, not as an unknown. Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer''s or reader''s captured SQL — and give it a `sections[].node_ids` entry and a `notes[].node_id` entry:'
   capture_recipe:
     scope: shared
     text: |-
