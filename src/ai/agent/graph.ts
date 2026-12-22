@@ -44,7 +44,7 @@ import { bindCtStartClaim, designatedStarts, resolveCtExplicitOrigin, turnCtStar
 import { mentionedObjects, NAME_TOKEN } from '../interaction/rules/startExplorationRules';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { CT_START_CLARIFICATION, TRACE_START_CLARIFICATION, type ToolRejection } from '../support/toolErrorEnvelope';
-import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
+import { buildNodeMap, foreignQualifiedColumns, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
 import { normalizeName } from '../../engine/shared/sqlIdentifier';
@@ -250,8 +250,6 @@ function resolveTraceOrigins(origins: string[], model: ReturnType<AgentGraphDeps
     return [resolved ?? normalizeName(id, caseSensitive), resolved];
   }));
 }
-
-const COLUMN_CHAINS = new RegExp(String.raw`${BRACKET_IDENTIFIER}(?:\.${BRACKET_IDENTIFIER}){2,}`, 'g');
 
 /** Declared columns on the trace start in the currently loaded model. */
 function traceStartColumnNames(session: AiSession, origin: string): string[] {
@@ -640,18 +638,10 @@ export function buildAgentGraph(
         const traceOrigin = sess.model?.nodes.find(node => node.id === resolvedOrigin);
         if (traceOrigin?.type !== 'table' && traceOrigin?.type !== 'view') {
           reply = CT_START_CLARIFICATION;
-        } else {
+        } else if (read) {
           const declared = traceStartColumnNames(sess, traceOrigin.id);
-          const { resolved, unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive, read ? 'reference' : 'literal');
-          // A written [schema].[object].[column] on this start must exist; words are the AI's.
-          const written = (state.prompt.match(COLUMN_CHAINS) ?? []).map(chain => detectSlashRoute(`/trace ${chain}`))
-            .flatMap(route => resolveTraceOrigins(route?.origins ?? [], sess.model).has(traceOrigin.id) ? route?.targetColumns ?? [] : []);
-          const absent = matchDeclaredColumns(written, declared, sess.model?.identifierCaseSensitive, 'literal').unmatched;
-          if (read) slash = { ...slash, targetColumns: [...resolved, ...unmatched] };
-          if (absent.length) {
-            const missing = [...new Set(absent)].map(escapeMarkdownText).join(', ');
-            reply = `The loaded model could not resolve ${missing} on ${escapeMarkdownText(traceOrigin.id)}. Name existing columns to trace.`;
-          }
+          const { resolved, unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive);
+          slash = { ...slash, targetColumns: [...resolved, ...unmatched] };
         }
       }
       if (reply) {
@@ -818,8 +808,11 @@ export function buildAgentGraph(
     const messages = state.messages;
     const sess = deps.getSession();
     const commandOrigin = state.executionTrigger === 'slash_trace' && targetColumns?.length ? state.resolvedOrigin : null;
-    const declared = commandOrigin ? traceStartColumnNames(sess, commandOrigin) : [];
+    const declared = targetColumns?.length && state.resolvedOrigin ? traceStartColumnNames(sess, state.resolvedOrigin) : [];
     // Words naming no declared column are the AI's to map: no start could satisfy the binding.
+    const unmapped = declared.length > 0
+      && (matchDeclaredColumns(targetColumns!, declared, sess.model?.identifierCaseSensitive).unmatched.length > 0
+        || foreignQualifiedColumns(state.resolvedOrigin!, targetColumns!, declared, sess.model?.identifierCaseSensitive).length > 0);
     const commandStart = commandOrigin && targetColumns
       && !matchDeclaredColumns(targetColumns, declared, sess.model?.identifierCaseSensitive, 'literal').unmatched.length
       ? columnTraceCommandStartSchema(commandOrigin, targetColumns, declared, sess.model?.identifierCaseSensitive)
@@ -833,7 +826,7 @@ export function buildAgentGraph(
         ...(commandStart ? { toolSchemaOverrides: new Map([['lineage_start_exploration', commandStart]]) } : {}),
         facts: explorationFacts(targetColumns?.length ? 'ct' : 'bb', targetColumns, { memorySections: ['conversation_history'] }),
         messages,
-        system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin, state.entryTask),
+        system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin, state.entryTask, unmapped ? declared : undefined),
         sink: deps.sink,
         signal: deps.signal,
         controls: ['gate', 'refusal'],

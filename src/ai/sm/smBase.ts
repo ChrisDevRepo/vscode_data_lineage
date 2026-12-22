@@ -24,6 +24,7 @@ import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } fr
 import { RepairDraftStore } from '../support/repairDraftStore';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { sha256 } from '../support/sha256';
+import { quoteIds } from '../support/text';
 import { isRecord } from '../../utils/isRecord';
 import type { ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
 import type { ProposedScope } from '../support/tokenBudget';
@@ -1823,7 +1824,7 @@ export class NavigationEngine {
         const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : requestedColumns);
         this.log?.debug(`[CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
         return startFault(REJECTION_CODES.unknownColumns, 'targetColumns', {
-          facts: { origin: originNode.id, columns: declaredNames.join(', ') },
+          facts: { origin: originNode.id, columns: declaredNames.join(', '), missing: quoteIds(offending) },
           checks: declaredNames.length > 0 ? [{ path: 'targetColumns', object: originNode.id, columns: declaredNames }] : undefined,
         });
       }

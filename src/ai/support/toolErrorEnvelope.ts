@@ -739,8 +739,12 @@ export const ISSUES = {
     fact: true,
     label: 'not a declared column of the origin',
     text: {
-      reason: (_p, f) => `/targetColumns names columns that are not on ${f.origin}${f.columns ? '' : ', which exposes no column metadata of its own'}.`,
-      hint: (_p, f) => `${f.columns ? `${columnsLine(f.origin, f.columns)} Send the declared column name.` : 'Send the declared column name; lineage_get_object_detail lists them.'} When none matches, ask the user which column is meant.`,
+      reason: (_p, f) => (f.columns
+        ? `No column ${f.missing} exists in ${f.origin}.`
+        : `/targetColumns names columns that are not on ${f.origin}, which exposes no column metadata of its own.`),
+      hint: (_p, f) => (f.columns
+        ? `${columnsLine(f.origin, f.columns)} Find the column the user means with the lookup tools and resend the call; ask the user only when none fits.`
+        : 'Send the declared column name; lineage_get_object_detail lists them. When none matches, ask the user which column is meant.'),
     },
   },
   [REJECTION_CODES.targetColumnsNameObjects]: {
@@ -2182,7 +2186,9 @@ export function renderRejectionLines(rejection: ToolRejection, call: RejectedCal
     ...levelTwo,
     ...added('example', renderFeedbackExample(rejection, call.schema)),
     ...renderFeedbackSteps(rejection, call.schema, context, joined(levelTwo)),
-    ...lines('exit', renderFeedbackExit(faultClasses(rejection).facts, call.schema, context)),
+    // A column trace refuses an empty list: the way out of unknown columns is an answer in text.
+    ...lines('exit', renderFeedbackExit(faultClasses(rejection).facts, call.schema,
+      rejection.code === REJECTION_CODES.unknownColumns ? { ...context, endsStep: false, terminal: undefined } : context)),
   ];
 }
 

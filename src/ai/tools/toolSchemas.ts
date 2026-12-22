@@ -23,6 +23,10 @@ export const ColumnIdentifierSchema = z.string().trim().min(1).superRefine((valu
 }).describe(
   'A column name as the user wrote it; a wildcard is not a column name.',
 );
+/** A start names the column itself; only the entry detector copies the user's words. */
+const StartColumnSchema = ColumnIdentifierSchema.describe(
+  'The declared column of the origin that the user means, never their paraphrase; a wildcard is not a column name.',
+);
 
 export const StartObjectSpansSchema = z.array(z.object({
   text: z.string().min(1).describe('Complete SQL identifier copied verbatim, including a column if the user wrote a qualified column name.'),
@@ -125,7 +129,7 @@ export const StartExplorationRefineProviderInputSchema = z.object({
   analysisMode: z.enum(['bb', 'ct']).nullable().describe(
     REFINE_ANALYSIS_MODE_DESCRIPTION,
   ),
-  targetColumns: z.array(ColumnIdentifierSchema).nullable().describe(
+  targetColumns: z.array(StartColumnSchema).nullable().describe(
     TARGET_COLUMNS_PHASE_DESCRIPTION,
   ),
 }).strict().superRefine((data, ctx) => {
@@ -147,7 +151,7 @@ export const StartExplorationFreshProviderInputSchema = z.object({
   analysisMode: z.enum(['bb', 'ct']).describe(
     ANALYSIS_MODE_DESCRIPTION,
   ),
-  targetColumns: z.array(ColumnIdentifierSchema).describe(
+  targetColumns: z.array(StartColumnSchema).describe(
     TARGET_COLUMNS_PHASE_DESCRIPTION,
   ),
 }).strict().superRefine((data, ctx) => {

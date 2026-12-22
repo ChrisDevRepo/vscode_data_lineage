@@ -115,6 +115,7 @@ export function buildEntryDetectorSystemPrompt(ctx: StagePromptContext): string 
  * @param resolvedOrigin - Canonical node id already resolved for this turn; replaces the
  *   search-and-resolve rule.
  * @param entry - The origin and goal a completed follow-up handed over; they seed the proposal.
+ * @param declaredColumns - The origin's columns, set when `targetColumns` holds an undeclared word.
  */
 export function buildSmEntrySystemPrompt(
   ctx: StagePromptContext,
@@ -122,11 +123,14 @@ export function buildSmEntrySystemPrompt(
   discoveryBudget = false,
   resolvedOrigin?: string | null,
   entry?: EntryTask | null,
+  declaredColumns?: readonly string[],
 ): string {
   const base = buildGeneralSystemPrompt(ctx, true);
-  const ctLine = targetColumns?.length
-    ? `Column trace: analysisMode "ct", targetColumns [${targetColumns.map((c) => `"${escapePromptText(c)}"`).join(', ')}].`
-    : '';
+  const quoted = (names: readonly string[]) => names.map((c) => `"${escapePromptText(c)}"`).join(', ');
+  const ctLine = !targetColumns?.length ? ''
+    : declaredColumns
+    ? `Column trace: analysisMode "ct"; the user asked for [${quoted(targetColumns)}], and the object declares [${quoted(declaredColumns)}]. targetColumns takes the matching declared names; when a requested column matches none, reply in text asking which is meant, with no tool call.`
+    : `Column trace: analysisMode "ct", targetColumns [${quoted(targetColumns)}]${resolvedOrigin || entry ? '' : '; where the object declares a name differently, send the declared one, from the search result or `lineage_get_object_detail`'}.`;
   const resolutionRule = entry
     ? `The follow-up named \`${escapePromptText(entry.origin)}\`, already resolved: call \`lineage_start_exploration\` once with it as \`origin\`, without searching; its goal "${escapePromptText(entry.missionBrief)}" is the default \`mission_brief\`.`
     : resolvedOrigin
