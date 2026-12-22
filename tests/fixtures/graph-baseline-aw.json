@@ -1,8 +1,8 @@
 {
   "model": "AdventureWorks2025_AI.dacpac",
   "stats": {
-    "nodes": 148,
-    "edges": 170
+    "nodes": 165,
+    "edges": 186
   },
   "analysis": {
     "cycles": {
@@ -10,8 +10,8 @@
       "totalNodes": 9
     },
     "islands": {
-      "groupCount": 6,
-      "totalNodes": 104
+      "groupCount": 7,
+      "totalNodes": 121
     },
     "hubs": {
       "topId": "hub-[person].[person]",

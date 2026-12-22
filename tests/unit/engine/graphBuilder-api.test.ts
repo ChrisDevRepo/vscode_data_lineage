@@ -233,9 +233,9 @@ describe('buildGraphNoLayout', () => {
     const model = await loadAdventureWorksModel();
     const result = buildGraphNoLayout(model);
 
-    // 90 tables, 26 views, 19 procedures, 12 functions and one external table.
-    expect(result.flowNodes).toHaveLength(148);
-    expect(result.graph.order).toBe(148);
+    // 100 tables, 28 views, 24 procedures, 12 functions and one external table.
+    expect(result.flowNodes).toHaveLength(165);
+    expect(result.graph.order).toBe(165);
     for (const flowNode of result.flowNodes) {
       expect(flowNode.position).toEqual({ x: 0, y: 0 });
     }
