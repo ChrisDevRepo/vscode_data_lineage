@@ -17,7 +17,7 @@ import { REJECTION_CODES } from '../support/rejectionCodes';
 import { codeSpan } from '../support/text';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
-import type { PresentationArtifact } from '../session/types';
+import type { PresentationArtifact, ResultGraph } from '../session/types';
 import { isRecord } from '../../utils/isRecord';
 import { z } from 'zod';
 import Graph from 'graphology';
@@ -414,16 +414,23 @@ export function presentResultHeldCheck(
 
 /**
  * The view fields the committed presentation retains: what a completed-stage call keeps when it
- * sends their empty form (`""` name or summary, `[]` highlight groups).
+ * sends their empty form (`""` for a text, `[]` highlight groups).
+ *
+ * @param report - The result graph, which stores title, intro and closing as authored (evidence
+ *   references expanded), apart from the engine-built parts of the description.
  */
 export function committedViewFields(
   artifact: PresentationArtifact | null,
+  report: Pick<ResultGraph, 'title' | 'intro' | 'closing'> | null,
 ): Partial<PresentResultInput> {
   if (!artifact) return {};
   const { summary, highlightGroups } = artifact.aiMetadata;
   return {
     ...(artifact.name ? { name: artifact.name } : {}),
     ...(summary ? { summary } : {}),
+    ...(report?.title ? { title: report.title } : {}),
+    ...(report?.intro ? { intro: report.intro } : {}),
+    ...(report?.closing ? { closing: report.closing } : {}),
     ...(highlightGroups.length > 0
       ? {
         highlight_groups: highlightGroups.map(group => (

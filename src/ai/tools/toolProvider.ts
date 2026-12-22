@@ -227,6 +227,7 @@ class ToolHandler implements ToolServices {
       liveRun,
       previewIds,
       getDdl,
+      pendingOrigin: sess.pendingExploration?.summary.origin,
     });
     return this.logAndReturn('lineage_get_screen_state', screen, input);
   }

@@ -423,9 +423,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     highlightLabelIndexes: heldAuthorization?.highlightLabelIndexes,
     sectionTextLeaves: heldAuthorization?.sectionTextLeaves,
   });
-  // A completed-stage call keeps the committed name, summary and highlight groups, as sections.
+  // A completed-stage call keeps the committed view fields it sends empty, as it keeps sections.
   const committedView = presentResultStage === 'completed'
-    ? committedViewFields(sess.presentationArtifact)
+    ? committedViewFields(sess.presentationArtifact, sess.resultGraph)
     : {};
   const schema = presentResultSchemaForPhase(presentResultStage, columnTrace);
   const graphEdits = 'add_node_ids' in schema.shape;

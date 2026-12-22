@@ -40,6 +40,8 @@ export interface ScreenStateInput {
    * `undefined` when no bookmark is applied.
    */
   readonly bookmarkEdges: readonly (readonly [string, string, string])[] | undefined;
+  /** Origin of the exploration proposal awaiting approval; `undefined` when none is held. */
+  readonly pendingOrigin?: string;
 }
 
 /** Inputs of one stored-run recall query. */
@@ -237,7 +239,8 @@ export function appliedBookmarkNodeIds(uiState: unknown): ReadonlySet<string> | 
 /**
  * Renders what the user currently sees: the active trace, graph analysis, applied bookmark, the AI
  * run behind the graph (the applied AI bookmark's, else the session's completed one) and view
- * level; absent sections render `null`.
+ * level; absent sections render `null`. A held proposal adds `exploration_awaiting_approval`,
+ * omitted when none is.
  */
 export function presentScreenState(input: ScreenStateInput): { screen: Record<string, unknown> } {
   const { ui, extras } = screenStateParts(input.uiState);
@@ -250,6 +253,7 @@ export function presentScreenState(input: ScreenStateInput): { screen: Record<st
     analysis: presentAnalysis(asRecord(extras?.analytics) as ScreenStateExtras['analytics']),
     bookmark: presentBookmark(asRecord(extras?.bookmark) as ScreenStateExtras['bookmark'], input.bookmarkEdges),
     ai_run: presentAiRun(resolveAppliedRun(input), input.getDdl, livePreviewIds(input)),
+    ...(input.pendingOrigin !== undefined && { exploration_awaiting_approval: { origin: input.pendingOrigin } }),
     view: {
       level: input.graphMode === 'overview' ? 'overview' : 'object',
       visible_nodes: asCount(input.visibleNodes),
