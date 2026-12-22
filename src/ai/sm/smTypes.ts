@@ -43,12 +43,6 @@ export interface ColumnFlowEntry {
    * destination is never inferred from topology or column names.
    */
   writes_to?: { node: string; col: string; assignment?: 'explicit' | 'omitted' } | null;
-  /**
-   * The written value comes from a source outside the approved scope that `upstream_columns`
-   * cannot name. No writer edge is staged for it: only a value the procedure creates starts at
-   * the procedure.
-   */
-  source_outside_scope?: boolean;
   /** Declared real caller output supplied by a scalar-return task; never a table write. */
   returns_to?: ScalarReturnTarget | null;
   /**

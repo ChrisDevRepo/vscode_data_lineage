@@ -355,8 +355,6 @@ const ColumnFlowWritesToObject = z.object({
 /** One closed `column_flow` entry; provider projection and runtime parsing reject surplus keys. */
 const OUT_COL_DESCRIPTION = 'Output column resolved from this hop\'s column task; for a procedure write, the column named in that entry\'s writes_to.';
 
-const OUTSIDE_SCOPE_SOURCE_DESCRIPTION = 'true when the written value comes from a column on a neighbor with in_approved_scope: false, which upstream_columns cannot list; false otherwise.';
-
 const WriteDestination = ColumnFlowWritesToObject.extend({
   assignment: z.enum(['explicit', 'omitted']).describe(
     'explicit when SQL supplies the value, including a literal; omitted when the INSERT omits the column or SQL requests DEFAULT.',
@@ -368,14 +366,13 @@ const ColumnFlowEntrySchema = z.object({
   upstream_columns: z.array(ColumnRefSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.upstream_column_kinds),
   writes_to: WriteDestination.nullable().describe('The in-scope destination of a procedure write. Send null without a destination or on any other object.'),
   returns_to: ColumnFlowWritesToObject.nullable().describe('The caller output from caller_output_targets this scalar-return task supplies; null on any other hop.'),
-  source_outside_scope: z.boolean().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
 }).strict();
 
 /**
  * The engine's form of a `column_flow` list (`ColumnFlowEntry`, also a held draft's): a part the
- * served entry sends as null or false may be absent.
+ * served entry sends as null may be absent.
  */
-const EngineColumnFlowSchema = z.array(ColumnFlowEntrySchema.partial({ writes_to: true, returns_to: true, source_outside_scope: true })
+const EngineColumnFlowSchema = z.array(ColumnFlowEntrySchema.partial({ writes_to: true, returns_to: true })
   .extend({
     writes_to: WriteDestination.partial({ assignment: true }).nullable().optional(),
     upstream_columns: z.array(ColumnRefSchema.partial({ transforms: true, note: true })),
@@ -592,9 +589,6 @@ export function hopColumnFlowSchema(
           code: 'custom', path: ['upstream_columns', index, 'transforms'],
           message: 'An omitted assignment has only indirect sources (combine or filter).',
         });
-      });
-      if (value.source_outside_scope) ctx.addIssue({
-        code: 'invalid_value', values: [false], path: ['source_outside_scope'],
       });
     }
     if (!hop) return;
