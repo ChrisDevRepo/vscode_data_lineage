@@ -25,7 +25,7 @@ const SLASH_RE = /^\s*\/(trace|search)\b[ \t]*/i;
 /** `/clear` and its alias `/new`, as the whole message. */
 const CLEAR_RE = /^\s*\/(?:clear|new)\s*$/i;
 /** One bracketed identifier; `]]` inside is an escaped `]`. */
-const BRACKET_IDENTIFIER = String.raw`\[(?:[^\]]|\]\])+\]`;
+export const BRACKET_IDENTIFIER = String.raw`\[(?:[^\]]|\]\])+\]`;
 const BRACKET_TOKEN_RE = new RegExp(BRACKET_IDENTIFIER, 'g');
 /**
  * One contiguous dot-joined bracket chain of 2+ parts, e.g. `[schema].[table]` or

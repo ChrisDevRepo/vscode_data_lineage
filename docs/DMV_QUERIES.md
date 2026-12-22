@@ -185,7 +185,8 @@ identifiers are case-insensitive.
 | 9 | Azure SQL Edge |
 | 11 | Fabric Data Warehouse |
 | 12 | SQL Database in Fabric |
-| any other value | Resolved from `major_version` to an on-prem SQL Server year (2000-2025); an unrecognised version falls back to `edition`, then to unknown |
+| any other number | Resolved from `major_version` to an on-prem SQL Server year (2000-2025); an unrecognised version falls back to `edition`, then to unknown |
+| empty or not a number | Unknown |
 
 ### `columns` — table column metadata (Phase 2)
 

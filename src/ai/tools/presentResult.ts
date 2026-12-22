@@ -527,8 +527,8 @@ type PresentNote = NonNullable<PresentResultInput['notes']>[number];
 /** The draft before any call: nothing held. */
 const EMPTY_DRAFT: Partial<PresentResultInput> = {};
 
-/** Whether a sent value is its field's empty form (`null`, `""`, `[]`): it keeps the held value. */
-const emptyForm = (value: unknown): boolean => value === null || value === '' || (Array.isArray(value) && value.length === 0);
+/** Whether a value is its field's empty form (`null`, blank, `[]`): it keeps the held one. */
+const emptyForm = (value: unknown): boolean => value === null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && value.length === 0);
 
 /**
  * A section as the draft holds it: no `index`, its own node ids, `node_ids` left out to keep a
@@ -541,7 +541,7 @@ function heldSection(entry: CallSection, committedKept: boolean): PresentSection
 
 /**
  * Merges a `present_result` call into the held draft (empty for a call with nothing held). An
- * empty field (`null`, `""`, `[]`) keeps the held value; any other value replaces it. Indexed
+ * empty field (`null`, blank, `[]`) keeps the held value; any other value replaces it. Indexed
  * entries patch the held entries at those indexes; unindexed highlight groups replace the held
  * list, and unindexed sections and notes merge by key. `remove_sections` drops the held sections
  * under those labels, and a label sent again in `sections` is no longer dropped.

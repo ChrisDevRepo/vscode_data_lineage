@@ -537,10 +537,9 @@ export interface SubmitFindingsHopColumns {
   /** Neighboring functions eligible for an explicit current-caller output investigation. */
   readonly callerContextNodeIds?: readonly string[];
   /**
-   * Sorted ids the loaded store metadata admits as `upstream_columns` sources: focus neighbors
-   * (and read suppliers of its declared scalar callers) that carry stored columns or hold the
-   * procedure/external missing-metadata fallback. Columnless scalar functions are absent; they
-   * stay eligible in `questions` via {@link SubmitFindingsHopColumns.callerContextNodeIds}.
+   * Sorted ids admitted as `upstream_columns` sources: focus neighbors (and read suppliers of its
+   * declared scalar callers), except a function without declared columns. Such a function stays
+   * eligible in `questions` via {@link SubmitFindingsHopColumns.callerContextNodeIds}.
    */
   readonly columnSourceNodeIds?: readonly string[];
   /**
@@ -983,7 +982,7 @@ const LAYOUT_DIRECTION_DESCRIPTION = 'Graph layout: left-to-right or top-to-bott
 export const PresentResultModelSchema = z.object({
   name: z.string().max(PRESENT_RESULT_NAME_MAX, overLength(PRESENT_RESULT_NAME_MAX)).trim().describe('Short view name, ~60 chars; an empty string keeps held.'),
   summary: z.string().trim().describe('One-line view summary; an empty string keeps held.'),
-  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).describe(`Report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters; an empty string keeps held, else none.`),
+  title: z.string().max(PRESENT_RESULT_TITLE_MAX, overLength(PRESENT_RESULT_TITLE_MAX)).trim().describe(`Report heading, at most ${PRESENT_RESULT_TITLE_MAX} characters; an empty string keeps held, else none.`),
   intro: SectionBodySchema.describe('Report introduction; an empty string keeps held, else none.'),
   closing: SectionBodySchema.describe('Closing synthesis; an empty string keeps held, else none.'),
   prune_node_ids: z.array(NodeIdSchema).describe('Node ids to remove from the graph; [] keeps held, else none.'),
@@ -1000,10 +999,11 @@ export const PresentResultModelSchema = z.object({
 /**
  * The engine's form of a call ({@link PresentResultInput}, also a held draft's), derived from the
  * served one: a part the call sends as null may be absent, and no entry carries an `index`.
- * A merged draft is re-checked against it, so the draft meets the contract it came from.
+ * A merged draft is re-checked against it, so the draft meets the contract it came from, except
+ * the `title` limit: it applies to a sent title only, as evidence references expand in a kept one.
  */
 export const PresentResultDraftSchema = PresentResultModelSchema.extend({
-  title: PresentResultModelSchema.shape.title.optional(),
+  title: z.string().optional(),
   intro: PresentResultModelSchema.shape.intro.optional(),
   closing: PresentResultModelSchema.shape.closing.optional(),
   layout_direction: PresentResultModelSchema.shape.layout_direction.unwrap().optional(),

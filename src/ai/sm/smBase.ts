@@ -2233,7 +2233,6 @@ export class NavigationEngine {
     // A field fault holds the call for the current focus; the retry sends its failed fields.
     const heldRejection = (rejections: readonly ToolRejection[]): ToolRejection => {
       const failed = rejections.flatMap(rejection => rejection.issuePaths ?? []).map(path => path.split('.')[0]);
-      // A list that failed is not held, so it replaces no held decision either.
       const passed = Object.fromEntries(Object.entries(submission).filter(([field]) => !failed.includes(field)));
       this.holdFinding({ ...params, ...this.carriedFields(passed) }, failed);
       const parts = this.heldSubmission;

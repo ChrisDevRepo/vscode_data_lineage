@@ -141,10 +141,11 @@ function mapEnginePlatform(result: SimpleExecuteResult): string {
   if (!result.rows.length) return UNKNOWN_DB_PLATFORM;
   const colIdx = buildColumnIndex(result);
   const row = result.rows[0];
-  const engineEdition = parseInt(cellValue(row, colIdx, 'engine_edition'), 10);
+  const engineEdition = cellValue(row, colIdx, 'engine_edition');
   const majorVersion  = parseInt(cellValue(row, colIdx, 'major_version'), 10);
   const edition       = cellValue(row, colIdx, 'edition');
-  return mapEngineMetadata(engineEdition, majorVersion, edition);
+  if (!/^\d+$/.test(engineEdition)) return UNKNOWN_DB_PLATFORM;
+  return mapEngineMetadata(Number(engineEdition), majorVersion, edition);
 }
 
 /**

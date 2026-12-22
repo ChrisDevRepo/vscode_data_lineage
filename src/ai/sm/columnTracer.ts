@@ -445,7 +445,7 @@ export class ColumnTracer {
           continue;
         }
         if (validNeighborCols.size === 0) {
-          log?.debug(`[CT] unverifiable contributor column "${cont.col}" on "${cont.node}" — ${neighbor.type} metadata fallback`);
+          log?.debug(`[CT] unverifiable contributor column "${cont.col}" on "${cont.node}" — ${neighbor.type} has no stored columns`);
         }
 
         // Adjacency is judged last so a nonexistent column or a literal keeps its own refusal
@@ -456,8 +456,8 @@ export class ColumnTracer {
         }
         if (invalidProcedureOutput) continue;
 
-        // A column that only joins, filters, groups or orders rows is a stored indirect fact of
-        // this output; it never carries or continues the trace.
+        // A column that only joins, filters, groups or orders rows is a stored indirect fact: it
+        // supplies no value here, and {@link columnAttachment} carries its chain on.
         const edgeIndirect = isIndirectOnly(cont.transforms);
         indirectSeen ||= edgeIndirect;
         if (!edgeIndirect) directStaged = true;

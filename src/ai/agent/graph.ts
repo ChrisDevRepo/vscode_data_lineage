@@ -39,7 +39,7 @@ import { STALE_GATE_TRIGGER_REPLY, buildGateReplySystemPrompt, buildGateReplyUse
 import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSummaryRenderer';
 import { buildChatAnswer } from '../support/chatAnswer';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
-import { detectSlashRoute } from './slashCommands';
+import { BRACKET_IDENTIFIER, detectSlashRoute } from './slashCommands';
 import { bindCtStartClaim, designatedStarts, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
 import { mentionedObjects, NAME_TOKEN } from '../interaction/rules/startExplorationRules';
 import { REJECTION_CODES } from '../support/rejectionCodes';
@@ -615,7 +615,7 @@ export function buildAgentGraph(
     if (slash) {
       // The detector copies column names as written, maybe qualified; the parser's are literal.
       let read: z.infer<typeof EntryDetectionSchema> | null = null;
-      const opens = /^\s*\/trace\s*\[(?:[^\]]|\]\])+\]\./i.test(state.prompt);
+      const opens = new RegExp(String.raw`^\s*\/trace\s*${BRACKET_IDENTIFIER}\.`, 'i').test(state.prompt);
       // The parser stands alone unless a name could be a second start or does not open the command.
       if (slash.trigger === 'slash_trace' && ((slash.origins.length > 0 && !opens) || new Set([
         ...(sess.model ? mentionedObjects(state.prompt, sess.model, 'discovery') : []),
