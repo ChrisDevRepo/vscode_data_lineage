@@ -1823,7 +1823,7 @@ export class NavigationEngine {
         const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : requestedColumns);
         this.log?.debug(`[CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
         return startFault(REJECTION_CODES.unknownColumns, 'targetColumns', {
-          facts: { origin: originNode.id, columns: declaredNames.length },
+          facts: { origin: originNode.id, columns: declaredNames.join(', ') },
           checks: declaredNames.length > 0 ? [{ path: 'targetColumns', object: originNode.id, columns: declaredNames }] : undefined,
         });
       }

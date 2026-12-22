@@ -29,6 +29,9 @@ interface RowTexts {
   readonly texts?: FaultTexts;
 }
 
+/** The one wording of declared columns, so a hint that states them is no second check fact. */
+const columnsLine = (object: unknown, names: unknown): string => `Actual columns of ${object}: ${names}.`;
+
 /**
  * Fixed wording of one issue code: the fault (`label`) and its repair (`correction`), absent where
  * the reason already states the repair.
@@ -737,7 +740,7 @@ export const ISSUES = {
     label: 'not a declared column of the origin',
     text: {
       reason: (_p, f) => `/targetColumns names columns that are not on ${f.origin}${f.columns ? '' : ', which exposes no column metadata of its own'}.`,
-      hint: 'Send the declared column name; lineage_get_object_detail lists them. When none matches, ask the user which column is meant.',
+      hint: (_p, f) => `${f.columns ? `${columnsLine(f.origin, f.columns)} Send the declared column name.` : 'Send the declared column name; lineage_get_object_detail lists them.'} When none matches, ask the user which column is meant.`,
     },
   },
   [REJECTION_CODES.targetColumnsNameObjects]: {
@@ -2193,7 +2196,7 @@ function checkFacts(rejection: ToolRejection): RejectionLine[] {
   const { errors } = rejection;
   const checks = checksOf(rejection);
   const more = (omitted: number | undefined): string => (omitted ? ` and ${omitted} more` : '');
-  const columnFacts = checks.flatMap(check => (check.columns ? [`Actual columns of ${check.object}: ${check.columns.join(', ') || '(none)'}.`] : []));
+  const columnFacts = checks.flatMap(check => (check.columns ? [columnsLine(check.object, check.columns.join(', ') || '(none)')] : []));
   // Fields that accept the same ids share one line: `/a/0, /b/0 take one of "x".`
   const accepted = new Map<string | null, string[]>();
   const add = (list: string | null, pointer: string) => accepted.set(list, [...(accepted.get(list) ?? []), pointer]);
