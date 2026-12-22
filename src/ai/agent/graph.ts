@@ -251,6 +251,8 @@ function resolveTraceOrigins(origins: string[], model: ReturnType<AgentGraphDeps
   }));
 }
 
+const COLUMN_CHAINS = new RegExp(String.raw`${BRACKET_IDENTIFIER}(?:\.${BRACKET_IDENTIFIER}){2,}`, 'g');
+
 /** Declared columns on the trace start in the currently loaded model. */
 function traceStartColumnNames(session: AiSession, origin: string): string[] {
   const model = session.model;
@@ -641,9 +643,13 @@ export function buildAgentGraph(
         } else {
           const declared = traceStartColumnNames(sess, traceOrigin.id);
           const { resolved, unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive, read ? 'reference' : 'literal');
-          if (read) slash = { ...slash, targetColumns: resolved };
-          if (unmatched.length) {
-            const missing = [...new Set(unmatched)].map(escapeMarkdownText).join(', ');
+          // A written [schema].[object].[column] on this start must exist; words are the AI's.
+          const written = (state.prompt.match(COLUMN_CHAINS) ?? []).map(chain => detectSlashRoute(`/trace ${chain}`))
+            .flatMap(route => resolveTraceOrigins(route?.origins ?? [], sess.model).has(traceOrigin.id) ? route?.targetColumns ?? [] : []);
+          const absent = matchDeclaredColumns(written, declared, sess.model?.identifierCaseSensitive, 'literal').unmatched;
+          if (read) slash = { ...slash, targetColumns: [...resolved, ...unmatched] };
+          if (absent.length) {
+            const missing = [...new Set(absent)].map(escapeMarkdownText).join(', ');
             reply = `The loaded model could not resolve ${missing} on ${escapeMarkdownText(traceOrigin.id)}. Name existing columns to trace.`;
           }
         }
@@ -812,8 +818,11 @@ export function buildAgentGraph(
     const messages = state.messages;
     const sess = deps.getSession();
     const commandOrigin = state.executionTrigger === 'slash_trace' && targetColumns?.length ? state.resolvedOrigin : null;
+    const declared = commandOrigin ? traceStartColumnNames(sess, commandOrigin) : [];
+    // Words naming no declared column are the AI's to map: no start could satisfy the binding.
     const commandStart = commandOrigin && targetColumns
-      ? columnTraceCommandStartSchema(commandOrigin, targetColumns, traceStartColumnNames(sess, commandOrigin), sess.model?.identifierCaseSensitive)
+      && !matchDeclaredColumns(targetColumns, declared, sess.model?.identifierCaseSensitive, 'literal').unmatched.length
+      ? columnTraceCommandStartSchema(commandOrigin, targetColumns, declared, sess.model?.identifierCaseSensitive)
       : undefined;
     const startedAt = Date.now();
     const plan = compileInstructionPlan({

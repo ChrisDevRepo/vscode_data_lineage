@@ -175,7 +175,7 @@ export function columnTraceCommandStartSchema(origin: string, columns: readonly 
     }
     const sent = matchDeclaredColumns(data.targetColumns, declaredColumns, identifierCaseSensitive);
     const foreign = foreignQualifiedColumns(origin, data.targetColumns, declaredColumns, identifierCaseSensitive);
-    if (expected.unmatched.length || sent.unmatched.length || foreign.length
+    if (sent.unmatched.length || foreign.length
         || sent.resolved.length !== expected.resolved.length || sent.resolved.some(column => !expected.resolved.includes(column))) {
       ctx.addIssue(bindingFault('targetColumns', columns));
     }
