@@ -59,8 +59,8 @@ export type ExplorationActivationOutcome =
 
 /** Count bound on retained discovery observations; a long walk cannot grow the set past it. */
 const MAX_DISCOVERY_EVIDENCE_OBSERVATIONS = 24;
-/** Count bound on retained discovery turns, independent of how large any single turn is. */
-const MAX_DISCOVERY_TRANSCRIPT_TURNS = 20;
+/** Count bound on each retained transcript, independent of how large any single turn is. */
+const MAX_TRANSCRIPT_TURNS = 20;
 
 /** Provider-neutral accepted discovery result eligible for cross-turn grounding. */
 export interface DiscoveryEvidenceObservation {
@@ -78,11 +78,29 @@ export interface RetainedDiscoveryEvidence {
   readonly result: object;
 }
 
-/** One canonical user/final-assistant exchange retained in the bounded discovery transcript. */
-type DiscoveryTranscriptTurn = readonly [
+/** One canonical user/final-assistant exchange retained in a bounded transcript. */
+type TranscriptTurn = readonly [
   { readonly role: 'user'; readonly content: string },
   { readonly role: 'assistant'; readonly content: string },
 ];
+
+/** Appends one exchange and evicts the oldest ones past the count bound. */
+function appendTurn(
+  turns: TranscriptTurn[], user: string, assistant: string, label: string, logger?: Logger,
+): void {
+  turns.push([{ role: 'user', content: user }, { role: 'assistant', content: assistant }]);
+  while (turns.length > MAX_TRANSCRIPT_TURNS) {
+    turns.shift();
+    logger?.debug(`[${label}] oldest transcript turn evicted — turnsRemaining=${turns.length} cap=${MAX_TRANSCRIPT_TURNS}`);
+  }
+}
+
+function transcriptMessages(turns: readonly TranscriptTurn[]): ModelMessage[] {
+  return turns.flatMap(([user, assistant]) => [
+    modelUserMessage(user.content),
+    modelAssistantMessage(assistant.content),
+  ]);
+}
 
 /**
  * Encapsulates the state and lifecycle of a single AI-driven lineage investigation.
@@ -246,7 +264,9 @@ export class AiSession {
  */
   public lastDiscoveryAnswer: string | null = null;
   /** Count-bounded canonical user/final-assistant discovery turns. */
-  private discoveryTranscript: DiscoveryTranscriptTurn[] = [];
+  private discoveryTranscript: TranscriptTurn[] = [];
+  /** Answered follow-ups on the finished analysis; they end with it. */
+  private followUpTranscript: TranscriptTurn[] = [];
   /** Bounded accepted tool evidence, independent of provider-native transcript shapes. */
   private discoveryEvidence: RetainedDiscoveryEvidence[] = [];
 
@@ -319,6 +339,7 @@ export class AiSession {
 
   private resetPresentResultLifecycle(): void {
     this.presentationArtifact = null;
+    this.clearFollowUps();
     this.resetPresentResultTurnState();
   }
 
@@ -462,14 +483,7 @@ export class AiSession {
       ) assistant = message.content;
     }
     if (user !== null && assistant !== null) {
-      this.discoveryTranscript.push([
-        { role: 'user', content: user },
-        { role: 'assistant', content: assistant },
-      ]);
-      while (this.discoveryTranscript.length > MAX_DISCOVERY_TRANSCRIPT_TURNS) {
-        this.discoveryTranscript.shift();
-        logger?.debug(`[Discovery] oldest transcript turn evicted — turnsRemaining=${this.discoveryTranscript.length} cap=${MAX_DISCOVERY_TRANSCRIPT_TURNS}`);
-      }
+      appendTurn(this.discoveryTranscript, user, assistant, 'Discovery', logger);
     }
     for (const observation of observations) {
       this.discoveryEvidence.push({ toolName: observation.toolName, result: observation.data });
@@ -486,10 +500,7 @@ export class AiSession {
    * @returns The accumulated prior-turn messages, oldest first; empty on the first turn.
    */
   public getDiscoveryHistory(): ModelMessage[] {
-    const transcript = this.discoveryTranscript.flatMap((turn) => [
-      modelUserMessage(turn[0].content),
-      modelAssistantMessage(turn[1].content),
-    ]);
+    const transcript = transcriptMessages(this.discoveryTranscript);
     const evidence = this.renderDiscoveryEvidence();
     return evidence
       ? [...transcript, modelUserMessage(evidence)]
@@ -507,10 +518,29 @@ export class AiSession {
     return this.discoveryTranscript.flatMap((turn) => turn.map(({ role, content }) => ({ role, text: content })));
   }
 
-  /** Clears discovery memory on model/project (re)load and on a new chat; never on SM start. */
+  /**
+   * Clears discovery memory and follow-ups on model/project (re)load and on a new chat; never on SM
+   * start.
+   */
   public clearDiscoveryTranscript(): void {
     this.discoveryTranscript = [];
     this.discoveryEvidence = [];
+    this.clearFollowUps();
+  }
+
+  /** Keeps one answered follow-up, as the user read it, for the next follow-up request. */
+  public appendFollowUpTurn(question: string, answer: string, logger?: Logger): void {
+    appendTurn(this.followUpTranscript, question, answer, 'FollowUp', logger);
+  }
+
+  /** Earlier follow-ups on the finished analysis, oldest first; for a follow-up request only. */
+  public getFollowUpHistory(): ModelMessage[] {
+    return transcriptMessages(this.followUpTranscript);
+  }
+
+  /** Drops the follow-ups when a new discovery starts or their analysis ends. */
+  public clearFollowUps(): void {
+    this.followUpTranscript = [];
   }
 
   /** Renders the accepted-evidence projection without provider call ids or transcript roles. */

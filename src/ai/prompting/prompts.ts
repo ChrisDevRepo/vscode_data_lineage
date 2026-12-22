@@ -274,10 +274,10 @@ function buildSynthesisPrompt(
 
 /**
  * Prompt for the Follow-Up phase (`sess.phase.kind === 'completed'`, a later user turn). The
- * request replays no turn of the finished run, so the protocol points at `lineage_get_screen_state`
- * for the preview's node ids and section labels, and at `lineage_get_object_detail` to re-derive
- * node facts. Anything needing new SQL analysis goes to `lineage_start_exploration`, which runs
- * only after approval.
+ * request replays earlier follow-ups but no turn of the finished run, so the protocol points at
+ * `lineage_get_screen_state` for the preview's node ids and section labels, and at
+ * `lineage_get_object_detail` to re-derive node facts. Anything needing new SQL analysis goes to
+ * `lineage_start_exploration`, which runs only after approval.
  *
  * It receives {@link buildPresentationDetailContract} like every `present_result` stage; depth
  * differs because, with no archive in the window, the completed depth does not lift captured

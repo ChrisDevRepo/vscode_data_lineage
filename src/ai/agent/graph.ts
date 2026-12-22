@@ -724,6 +724,7 @@ export function buildAgentGraph(
 
   const discoveryNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
     deps.sink.status('scoping', 'Discovering context...');
+    deps.getSession().clearFollowUps();
     const discoveryInstruction = getDiscoveryInstructionCached(state);
     const priorAttempt = attemptStateFor(state, 'discover');
     const messages = state.messages;
@@ -813,7 +814,11 @@ export function buildAgentGraph(
     if (res.stop === 'gate') {
       return { gate: res.gate, toolAttempt: null, phase: 'gate' };
     }
-    if (res.stop === 'refused') return refusedTerminal(res.refusal);
+    if (res.stop === 'refused') {
+      // Only a follow-up's hand-off sets the entry task.
+      if (state.entryTask) keepFollowUp(state.prompt, res.refusal);
+      return refusedTerminal(res.refusal);
+    }
     const stopped = attemptStop(nextAttempt, 'Exploration entry');
     if (stopped) return { ...failStopped(stopped, nextAttempt), toolAttempt: nextAttempt };
     if (res.stop === 'final') {
@@ -822,6 +827,11 @@ export function buildAgentGraph(
     if (res.stop !== 'continue') return fail('Exploration did not reach the consent gate.');
     emitRepairProgress('sm_entry', priorAttempt, nextAttempt);
     return { toolAttempt: nextAttempt, phase: 'sm_entry' };
+  };
+
+  /** Keeps an answered follow-up with its analysis; a turn being cancelled keeps nothing. */
+  const keepFollowUp = (question: string, answer: string | undefined): void => {
+    if (answer && !deps.signal?.aborted) deps.getSession().appendFollowUpTurn(question, answer, deps.logger);
   };
 
   /**
@@ -1252,7 +1262,8 @@ export function buildAgentGraph(
     const sess = deps.getSession();
     const priorAttempt = attemptStateFor(state, 'completed');
     if (priorAttempt.providerCalls === 0) sess.clearPresentResultFlag();
-    const messages = state.messages;
+    // Not in graph state: a hand-off from here must not carry them into exploration entry.
+    const messages = [...state.messages.slice(0, -1), ...sess.getFollowUpHistory(), ...state.messages.slice(-1)];
     const columnTrace = sess.resultGraph?.source === 'column_trace';
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'completed', {
       stage: { kind: 'completed' },
@@ -1275,6 +1286,7 @@ export function buildAgentGraph(
     }
     // The model relays a refusal; one repeated to the reply budget ends the turn itself.
     if (res.stop === 'refused' && nextAttempt.noProgressCalls >= MAX_TOOL_PROVIDER_CALLS) {
+      keepFollowUp(state.prompt, res.refusal);
       return refusedTerminal(res.refusal);
     }
     if (res.stop === 'continue' || res.stop === 'refused') {
@@ -1293,6 +1305,7 @@ export function buildAgentGraph(
     } else if (closingNotices) {
       deps.sink.stream(closingNotices);
     }
+    keepFollowUp(state.prompt, assistantText);
     const assistantMessage = assistantText
       ? [modelAssistantMessage(assistantText)]
       : [];
