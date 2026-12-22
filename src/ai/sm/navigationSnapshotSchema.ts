@@ -193,7 +193,8 @@ const EngineInternalsSchema = z.object({
   excludedSchemas: z.array(NonEmptyString),
   excludedNodeIds: z.array(NonEmptyString),
   guiHiddenTypes: z.array(NonEmptyString),
-  passNodeIds: z.array(NonEmptyString),
+  /** Written by earlier versions for a removed start field; read and ignored. */
+  passNodeIds: z.array(NonEmptyString).optional(),
   currentFocusQuestion: z.string().nullable(),
   currentFocusTaskIds: z.array(NonEmptyString),
   discoverySummary: z.string().nullable(),

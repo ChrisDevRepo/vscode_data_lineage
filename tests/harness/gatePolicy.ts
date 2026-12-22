@@ -71,7 +71,6 @@ export function approvalWorkload(proposal: Pick<PendingExplorationProposal, 'cla
     excludeTypes: sorted(init.excludeTypes),
     excludeSchemas: sorted(init.excludeSchemas),
     excludeNodeIds: sorted(init.excludeNodeIds),
-    passNodeIds: sorted(init.passNodeIds),
   };
 }
 

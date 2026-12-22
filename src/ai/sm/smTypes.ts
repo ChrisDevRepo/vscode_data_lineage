@@ -374,8 +374,7 @@ export interface ScopeExclusions {
 /**
  * Snapshot of the proposed scope, computed once per `confirm_sm_start` gate emission; the gate
  * detail and the live "Scope: N nodes" line both read it so count and tree never diverge. It
- * reflects the post-filter scope and includes `passNodeIds` membership so pass-through nodes render
- * distinctly.
+ * reflects the post-filter scope.
  */
 export interface ScopeSummary {
   /** Source comparison policy for rendering object and schema identities; absent retains CI. */
@@ -415,7 +414,7 @@ export interface ScopeSummary {
    */
   ambiguousObjectNames?: Record<string, readonly string[]>;
   /** Active filter set on the engine — surfaces what the user has narrowed so far. */
-  activeFilters: { schemas: string[]; types: string[]; nodeIds: string[]; passNodeIds: string[] };
+  activeFilters: { schemas: string[]; types: string[]; nodeIds: string[] };
   /**
    * Every schema of the loaded model that {@link activeFilters} does not exclude, alphabetised —
    * with `activeFilters.schemas` the full schema set, so a renderer can state the filter from its
@@ -540,8 +539,6 @@ export interface NavigationInitParams {
   excludeSchemas?: string[];
   /** Specific node ids excluded from the scope. */
   excludeNodeIds?: string[];
-  /** Node ids kept in scope but skipped for analysis (auto pass-through). */
-  passNodeIds?: string[];
   /** Analysis constraints the user stated that no filter field expresses; carried verbatim. */
   scopeNotes?: string[];
   /** Sanitized mission brief carried verbatim into every hop. */

@@ -21,7 +21,7 @@ interface ParsedDependencies {
   /** Schema-qualified names of objects written to (e.g. `[dbo].[Table]`), from INSERT/UPDATE. */
   targets: string[];
   /** Physical mutations on decoded, qualified components; catalog binding decides identity. */
-  mutations: Array<{ parts: string[]; kind: 'write' | 'delete' }>;
+  mutations: Array<{ parts: string[]; kind: 'write' | 'delete' | 'truncate' }>;
   /** Schema-qualified names of procedures executed (e.g. `[dbo].[Proc]`), from EXEC/EXECUTE. */
   execCalls: string[];
   /** Database- or server-qualified sources, apart from local reads. */
@@ -844,7 +844,7 @@ function collectMutations(sql: string, identifierCaseSensitive: boolean): Parsed
     if (!parts.at(-1) || (parts.length === 1 && parts[0].startsWith('@')) || isTempObject(parts)) continue;
     if (parts.length === 1 && cteScopes.some(scope => match.index! >= scope.from && match.index! < scope.to
       && scope.names.has(normalizeColName(reference, identifierCaseSensitive)))) continue;
-    const kind = /^(?:DELETE|TRUNCATE)/iu.test(match[0]) ? 'delete' : 'write';
+    const kind = /^DELETE/iu.test(match[0]) ? 'delete' : /^TRUNCATE/iu.test(match[0]) ? 'truncate' : 'write';
     mutations.set(JSON.stringify([parts, kind]), { parts, kind });
   }
   return [...mutations.values()];

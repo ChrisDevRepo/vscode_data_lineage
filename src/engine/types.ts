@@ -70,6 +70,8 @@ export interface LineageEdge {
    * direction and the graph shape are unchanged.
    */
   deleteOnly?: true;
+  /** Set beside `deleteOnly` when every mutation is a `TRUNCATE`; a column trace skips it. */
+  truncateOnly?: true;
 }
 
 /** Summary information for a single SQL schema. */

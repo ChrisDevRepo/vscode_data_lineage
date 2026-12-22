@@ -11,7 +11,9 @@ const id = z.string().min(1);
 const count = z.int().nonnegative();
 const strings = z.array(z.string());
 const filters = {
-  excludeTypes: strings, excludeSchemas: strings, excludeNodeIds: strings, passNodeIds: strings, scopeNotes: strings,
+  excludeTypes: strings, excludeSchemas: strings, excludeNodeIds: strings, scopeNotes: strings,
+  // Earlier versions saved this removed start field; read and ignored.
+  passNodeIds: strings.optional(),
 };
 const [bb, ct] = InitSnapshotSchema.options;
 const totals = { hops: count, scope: count };
@@ -26,7 +28,7 @@ const summary = z.strictObject({
   columnAspectActive: z.boolean(), targetColumns: strings.optional(), estimatedDdlChars: count,
   bySchema: z.record(z.string(), z.strictObject({ ...totals, byType: z.record(z.string(), leaf) })),
   ambiguousObjectNames: z.record(z.string(), strings).optional(),
-  activeFilters: z.strictObject({ schemas: strings, types: strings, nodeIds: strings, passNodeIds: strings }),
+  activeFilters: z.strictObject({ schemas: strings, types: strings, nodeIds: strings, passNodeIds: strings.optional() }),
   selectedSchemas: strings.optional(),
   exclusions: z.strictObject({
     rules: z.array(exclusion.extend({ pattern: z.string() })), named: exclusion,

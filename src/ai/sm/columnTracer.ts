@@ -62,8 +62,6 @@ export interface ColumnFlowContext {
    * reasons name that index.
    */
   readonly callIndexes?: readonly number[];
-  /** Whether the traced columns ended at a user-skipped node before this hop. */
-  readonly pastSkipped?: boolean;
 }
 
 /** Traces column-level lineage (Column Flow) between database objects. */
@@ -269,7 +267,7 @@ export class ColumnTracer {
    */
   validateColumnFlow(context: ColumnFlowContext): { invalidRoutes: InvalidRoute[]; stagedEdges: ColumnEdge[]; entrySides?: Array<{ index: number; upstream: boolean; downstream: boolean }> } {
     const {
-      focusId, finding, nodeMap, model, store, log, removedSet, traceDirection, incomingRefs, contributorIds, callIndexes, pastSkipped,
+      focusId, finding, nodeMap, model, store, log, removedSet, traceDirection, incomingRefs, contributorIds, callIndexes,
       returnTargets = [], callerTargets = [], incomingDownstreamRefs = [], roots = [],
     } = context;
     const identifierKey = (id: string): string => schemaKey(id, model.identifierCaseSensitive);
@@ -348,7 +346,7 @@ export class ColumnTracer {
       // Without an explicit destination a procedure output is a qualified incoming task, or, on the
       // downstream side, a received column the procedure reads.
       const received = (refs: readonly { node: string; col: string }[], node: string, col: string) => refs.some(ref => endpointKey(ref.node, ref.col) === endpointKey(node, col));
-      const unboundProcedureOutput = !pastSkipped && focusNode.type === 'procedure' && !entry.writes_to && !entry.returns_to
+      const unboundProcedureOutput = focusNode.type === 'procedure' && !entry.writes_to && !entry.returns_to
         && entry.upstream_columns.length > 0
         && !received(qualifiedRefs, focusId, entry.out_col)
         && !entry.upstream_columns.some(ref => this.columnKey(ref.col) === outNorm
@@ -519,10 +517,6 @@ export class ColumnTracer {
     const rejectedEdges = new Set<ColumnEdge>();
     const rejectDetached = (entryIndex: number, edges: ColumnEdge[], detached: ColumnEdge[], deleteTarget = false): void => {
       for (const edge of edges) rejectedEdges.add(edge);
-      if (pastSkipped) {
-        invalidRoutes.push(routeFault({ kind: 'absent_contributor', id: focusId, path: `column_flow.${callIndex(entryIndex)}`, variant: 'past_skipped' }));
-        return;
-      }
       // Downstream, a detached value belongs to another column: no tracked one can replace it.
       const otherValue = traceDirection === 'downstream' && !mixed && detached.length > 0;
       const example = deleteTarget || otherValue ? undefined : attachExample(entryIndex, anchorRefs[0]);

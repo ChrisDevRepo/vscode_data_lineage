@@ -89,7 +89,6 @@ const START_EXCLUDE_TYPES_DESCRIPTION = 'Object types excluded from the approved
 const FRESH_EXCLUSION = ' Every exclusion list adds to what the GUI filter excludes; `[]` adds none.';
 const START_EXCLUDE_SCHEMAS_DESCRIPTION = 'Schema names excluded from the approved scope.';
 const START_EXCLUDE_NODE_IDS_DESCRIPTION = 'Resolved object IDs to remove, including dependent branches reachable only through them.';
-const START_PASS_NODE_IDS_DESCRIPTION = 'Resolved object IDs to keep in the graph without analyzing them: objects the user said to ignore or skip.';
 
 const StartOriginSchema = z.string().min(1);
 const START_ORIGIN_DESCRIPTION = 'Canonical object ID that anchors a fresh exploration.';
@@ -100,7 +99,6 @@ const StartPatchFields = {
   excludeTypes: ObjectTypeListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + FRESH_EXCLUSION),
   excludeSchemas: NameListSchema.describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
   excludeNodeIds: IdListSchema.describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
-  passNodeIds: IdListSchema.describe(START_PASS_NODE_IDS_DESCRIPTION + FRESH_NONE),
   scopeNotes: ScopeNotesValueSchema.describe(SCOPE_NOTES_DESCRIPTION + FRESH_NONE),
   mission_brief: MissionBriefValueSchema.describe(`${MISSION_BRIEF_DESCRIPTION} \`""\` for none.`),
   classification: ClassificationValueSchema.describe(CLASSIFICATION_DESCRIPTION),
@@ -117,7 +115,6 @@ export const StartExplorationRefineProviderInputSchema = z.object({
   excludeTypes: ObjectTypeListSchema.nullable().describe(START_EXCLUDE_TYPES_DESCRIPTION),
   excludeSchemas: NameListSchema.nullable().describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
   excludeNodeIds: IdListSchema.nullable().describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
-  passNodeIds: IdListSchema.nullable().describe(START_PASS_NODE_IDS_DESCRIPTION),
   scopeNotes: ScopeNotesValueSchema.nullable().describe(SCOPE_NOTES_DESCRIPTION),
   mission_brief: MissionBriefValueSchema.nullable().describe(MISSION_BRIEF_DESCRIPTION),
   classification: ClassificationValueSchema.nullable().describe(CLASSIFICATION_DESCRIPTION),
@@ -602,16 +599,17 @@ export function hopColumnFlowSchema(
 }
 
 /**
- * The tracked columns no other entry holds, as the values a missing `out_col` accepts. The served
- * schema is static and lists none, so a rejection states them as check facts; a wrong `out_col`
- * carries its own accepted values.
+ * The tracked columns no other entry of its destination holds, as the values a missing `out_col`
+ * accepts. The served schema is static and lists none, so a rejection states them as check facts; a
+ * wrong `out_col` carries its own accepted values.
  */
 export function missingOutColChecks(error: z.ZodError, input: unknown, hop?: SubmitFindingsHopColumns): CheckFact[] {
   const entries = (input as { column_flow?: unknown } | null)?.column_flow;
   return error.issues.flatMap((issue): CheckFact[] => {
     const at = /^column_flow\.(\d+)\.out_col$/.exec(issue.path.join('.'));
     if (!at || issue.code !== 'invalid_type') return [];
-    const held = new Set(Array.isArray(entries) ? entries.flatMap((entry, index) => (index !== Number(at[1]) ? [(entry as { out_col?: unknown })?.out_col] : [])) : []);
+    const own = Number(at[1]);
+    const held = new Set(Array.isArray(entries) ? entries.flatMap((entry, index) => (index !== own && JSON.stringify(entry?.writes_to) === JSON.stringify(entries[own]?.writes_to) ? [(entry as { out_col?: unknown })?.out_col] : [])) : []);
     const free = (hop?.outCols ?? []).filter(col => !held.has(col));
     return free.length > 0 ? [{ path: at[0], accepts: free }] : [];
   });

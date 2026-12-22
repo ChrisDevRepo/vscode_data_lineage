@@ -237,7 +237,7 @@ export class NavigationEngine {
   private _bodiedScopeSize = 0;
   /**
    * The hops the walk will take: `bodiedScopeSize` at gate approval, +1 per out-of-scope expansion,
-   * −1 per prune, cut, folded table and passed node.
+   * −1 per prune, cut and folded table.
    */
   private _totalNodes = 0;
   /** Hops that left `_totalNodes` since `init` through a settled prune or the cut after it. */
@@ -331,12 +331,6 @@ export class NavigationEngine {
    * attributes an excluded object to the rule that matched it ({@link getScopeSummary}).
    */
   private readonly guiExclusionRules: Array<{ pattern: string; matches: (node: { schema: string; name: string; fullName: string }) => boolean }> = [];
-  /**
-   * Specific node ids (lower-cased) the user asked to keep in scope but skip analysis on.
-   * The hop dispatcher detects these on dequeue and auto-emits `verdict:'passthrough'` — topology
-   * is preserved so descendants stay reachable.
-   */
-  protected passNodeIds: Set<string> = new Set();
   /** Last `init` params kept for the refine re-run; they survive the gate cycle. */
   protected initSnapshot: EngineInitSnapshot | null = null;
 
@@ -504,7 +498,7 @@ export class NavigationEngine {
         focusId, finding, nodeMap: this.nodeMap, model: this.model, store: this.store ?? null, log: this.log, removedSet: this.removedSet,
         traceDirection: this.columnTraceDirection(), incomingRefs: this.incomingColumnRefs(mixedSides ? 'upstream' : undefined),
         returnTargets: this.currentReturnTargets(), callerTargets, incomingDownstreamRefs: mixedSides ? this.incomingColumnRefs('downstream') : [],
-        roots: this.columnRoots(), contributorIds: this.columnContributorIds(focusId), callIndexes, pastSkipped: this.taskPastSkipped !== undefined,
+        roots: this.columnRoots(), contributorIds: this.columnContributorIds(focusId), callIndexes,
       });
       return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes, callIndexes)] };
     };
@@ -697,9 +691,9 @@ export class NavigationEngine {
     return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, columnPaths, routeRequests, requested };
   }
 
-  /** Whether one of the column `edges`, by default the committed ones, names the object. */
-  private hasColumn(nodeId: string, edges: readonly ColumnEdge[] = this.tracer?.edges ?? []): boolean {
-    return edges.some(edge => edge.from_node === nodeId || edge.to_node === nodeId || edge.hop_node === nodeId);
+  /** Whether a committed or `staged` column edge attached to a traced column names the object. */
+  private hasColumn(nodeId: string, staged: readonly ColumnEdge[] = []): boolean {
+    return this.attachedEdges([...this.tracer?.edges ?? [], ...staged]).some(edge => edge.from_node === nodeId || edge.to_node === nodeId || edge.hop_node === nodeId);
   }
 
   /** The `staged` edges the result delivers: those attached to a traced column. */
@@ -709,22 +703,9 @@ export class NavigationEngine {
     return staged.filter(edge => closure.attaches(edge));
   }
 
-  /**
-   * The task of a hop whose traced columns ended at a user-skipped node. No hop reads that node,
-   * so the objects behind it owe no column and pass the task's question on.
-   */
-  private get taskPastSkipped(): InvestigationTask | undefined {
-    if (!this.tracer || this.tracer.activeColumns.length > 0) return undefined;
-    return this.getCurrentTasks().find(task => {
-      let from: InvestigationTask | undefined = task;
-      while (from && from.kind !== 'column_lineage') from = from.parentTaskId ? this.taskLedger.getTask(from.parentTaskId) : undefined;
-      return from?.nodeId !== undefined && this.passNodeIds.has(this.identifierKey(from.nodeId));
-    });
-  }
-
   /** The procedures the object calls over links {@link columnTraceGraph} drops; none in BB. */
   private execCalls(nodeId: string): string[] {
-    return this.graph === this.modelGraph ? [] : this.modelGraph.outNeighbors(nodeId).filter(id => !this.graph.hasEdge(nodeId, id));
+    return this.graph === this.modelGraph ? [] : this.model.edges.filter(edge => edge.source === nodeId && edge.type === 'exec' && !this.graph.hasEdge(nodeId, edge.target)).map(edge => edge.target);
   }
 
   /**
@@ -736,14 +717,14 @@ export class NavigationEngine {
     { invalidRoutes, stagedColumnEdges, columnEndpoints, columnPaths, prunePaths, routeRequests }: ReturnType<NavigationEngine['validateHopRoutes']>,
     contexts?: ValidatedHop['routeContexts'],
   ): void {
-    if (!this.tracer || this.taskPastSkipped) return;
+    if (!this.tracer) return;
     // A refused entry already names its fault; without one, only a pair the result delivers
     // counts. A source that is no neighbor names nothing.
     const refused = invalidRoutes.some(route => route.kind !== 'absent_contributor' && route.path?.startsWith('column_flow'));
     const attached = this.attachedEdges(stagedColumnEdges);
     const mapped = refused ? columnEndpoints : new Set(attached.flatMap(edge => [edge.from_node, edge.to_node]));
     // A pair its sender mapped keeps the focus; one of its own counts when it is delivered.
-    if (!refused && focusId !== this.originNodeId && !this.hasColumn(focusId) && !this.hasColumn(focusId, attached)) {
+    if (!refused && focusId !== this.originNodeId && !this.hasColumn(focusId, stagedColumnEdges)) {
       invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: focusId, path: 'column_flow', variant: this.tracer.activeColumns.length > 0 ? 'focus' : 'untraced' }));
     }
     if (!contexts && this.onDownstreamSide(focusId)) return;
@@ -989,7 +970,7 @@ export class NavigationEngine {
    * walk in {@link enqueueHop}, so a prune of it from this focus is a no-op.
    */
   private isCarrierInto(carrierId: string, focusId: string): boolean {
-    return this.nodeStates.get(carrierId)?.action === 'passthrough' && (!this.tracer || !!this.taskPastSkipped || this.hasColumn(carrierId))
+    return this.nodeStates.get(carrierId)?.action === 'passthrough' && (!this.tracer || this.hasColumn(carrierId))
       && this.objectRouteNeighbors(carrierId).includes(focusId);
   }
 
@@ -1636,7 +1617,6 @@ export class NavigationEngine {
         schemas: Array.from(this.excludedSchemas, key => schemaNames.get(key) ?? key).sort(),
         types: Array.from(this.excludedTypes).sort(),
         nodeIds: Array.from(this.excludedNodeIds, canonicalNodeId).sort(),
-        passNodeIds: Array.from(this.passNodeIds, canonicalNodeId).sort(),
       },
       selectedSchemas: [...selectedSchemas.values()].sort((a, b) => a.localeCompare(b)),
       exclusions: this.excludedObjectsByCause(),
@@ -1717,13 +1697,13 @@ export class NavigationEngine {
   }
 
   /**
-   * Whether the focus may prune itself: no committed column names it and, in BB or past a
-   * skipped node, every task reached it through a table, the start table included.
+   * Whether the focus may prune itself: no committed column names it and, in BB, every task
+   * reached it through a table, the start table included.
    */
   public get canPruneCurrent(): boolean {
     const focusId = this.currentFocusNodeId;
     if (this._status !== 'awaiting_findings' || !focusId || focusId === this.originNodeId || this.hasColumn(focusId)) return false;
-    return (this.tracer !== null && !this.taskPastSkipped) || this.getCurrentTasks().every(task => task.passthroughFromNodeId);
+    return this.tracer !== null || this.getCurrentTasks().every(task => task.passthroughFromNodeId);
   }
 
   /** Commits the active self-prune and its exclusive cut through the shared removal policy. */
@@ -1806,21 +1786,16 @@ export class NavigationEngine {
       return { resolved, unresolved };
     };
     const excludeIds = partition(params.excludeNodeIds ?? []);
-    const passIds = partition(params.passNodeIds ?? []);
-    if (excludeIds.unresolved.length > 0 || passIds.unresolved.length > 0) {
-      this.log?.debug(`[NL] excludeNodeIds resolved=[${excludeIds.resolved.join(',')}] unresolved=[${excludeIds.unresolved.join(',')}] passNodeIds resolved=[${passIds.resolved.join(',')}] unresolved=[${passIds.unresolved.join(',')}]`);
-      const issuePaths = [
-        ...(excludeIds.unresolved.length > 0 ? ['excludeNodeIds'] : []),
-        ...(passIds.unresolved.length > 0 ? ['passNodeIds'] : []),
-      ];
+    if (excludeIds.unresolved.length > 0) {
+      this.log?.debug(`[NL] excludeNodeIds resolved=[${excludeIds.resolved.join(',')}] unresolved=[${excludeIds.unresolved.join(',')}]`);
       return makeRejection({
         code: REJECTION_CODES.unknownNodeIds,
-        faults: issuePaths.map(path => ({ code: REJECTION_CODES.unknownNodeIds, path: [path], typed: false })),
-        detail: { unresolved_excludeNodeIds: excludeIds.unresolved, unresolved_passNodeIds: passIds.unresolved },
+        faults: [{ code: REJECTION_CODES.unknownNodeIds, path: ['excludeNodeIds'], typed: false }],
+        detail: { unresolved_excludeNodeIds: excludeIds.unresolved },
       });
     }
-    if (excludeIds.resolved.length + passIds.resolved.length > 0) {
-      this.log?.debug(`[NL] excludeNodeIds resolved=[${trunc(excludeIds.resolved, LOG_TRUNC_LIST)}] passNodeIds resolved=[${trunc(passIds.resolved, LOG_TRUNC_LIST)}]`);
+    if (excludeIds.resolved.length > 0) {
+      this.log?.debug(`[NL] excludeNodeIds resolved=[${trunc(excludeIds.resolved, LOG_TRUNC_LIST)}]`);
     }
 
     const resolvedOriginId = resolveModelNodeId(params.origin, this.nodeMap, this.model.identifierCaseSensitive);
@@ -1889,7 +1864,6 @@ export class NavigationEngine {
     if (excludeIds.resolved.some(id => this.identifierKey(id) === originId)) {
       this.log?.debug(`[Border] origin ${originNode.id} named in excludeNodeIds — kept in scope as the origin`);
     }
-    this.passNodeIds = new Set(passIds.resolved.map(s => this.identifierKey(s)));
     if (this.hasUserFilter) {
       const openedByProposal = params.excludeSchemas === undefined
         ? []
@@ -1961,13 +1935,12 @@ export class NavigationEngine {
       Array.from(this.excludedTypes).sort().join(','),
       Array.from(this.excludedSchemas).sort().join(','),
       Array.from(this.excludedNodeIds).sort().join(','),
-      Array.from(this.passNodeIds).sort().join(','),
     ].join('|');
     let h = 5381; // DJB2 hash — standard seed
     for (let i = 0; i < contractParts.length; i++) h = ((h << 5) + h + contractParts.charCodeAt(i)) | 0;
     const contractHash = Math.abs(h).toString(16).padStart(8, '0').slice(0, 8);
-    const filtersDigest = `excludeTypes=${this.excludedTypes.size},excludeSchemas=${this.excludedSchemas.size},excludeNodeIds=${this.excludedNodeIds.size},passNodeIds=${this.passNodeIds.size}`;
-    const nlInterp = (params.excludeNodeIds?.length ?? 0) + (params.passNodeIds?.length ?? 0) > 0 ? 'identifiers→nodeIds' : 'none';
+    const filtersDigest = `excludeTypes=${this.excludedTypes.size},excludeSchemas=${this.excludedSchemas.size},excludeNodeIds=${this.excludedNodeIds.size}`;
+    const nlInterp = (params.excludeNodeIds?.length ?? 0) > 0 ? 'identifiers→nodeIds' : 'none';
     this.log?.debug(`[Contract] hash=${contractHash} origin=${originNode.id} scope=${this.scopeNodeIds.size} filters=${filtersDigest} nl_interp=${nlInterp}`);
 
     this._direction = direction;
@@ -2051,19 +2024,6 @@ export class NavigationEngine {
 
       if (this.visited.has(candidate.nodeId)) {
         this.completeTasks(candidate.taskIds);
-        continue;
-      }
-
-      if (this.passNodeIds.has(this.identifierKey(candidate.nodeId))) {
-        this.visited.add(candidate.nodeId);
-        this.markNodeState(candidate.nodeId, 'passthrough', 'user', 'user_pass_filter', {
-          columns: candidate.activeColumns,
-          atHop: this.hopCount,
-        });
-        this.memory.recordVerdict('passthrough');
-        this.contractThroughPassNode(candidate);
-        this.completeTasks(candidate.taskIds);
-        this._totalNodes--;
         continue;
       }
 
@@ -2371,7 +2331,7 @@ export class NavigationEngine {
       for (const nid of this.requiredNeighborIds(focusId)) {
         if (requested.has(nid) || prunePaths.has(nid)) continue;
         requested.add(nid);
-        routeRequests.push({ nodeId: nid, question: this.taskPastSkipped?.question ?? '' });
+        routeRequests.push({ nodeId: nid, question: '' });
         this.log?.debug(`[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
       }
       // Protected and out-of-scope targets were handled during validation. Never apply those votes.
@@ -2588,7 +2548,6 @@ export class NavigationEngine {
     this.completeTasks(this.currentFocusTaskIds);
 
     const freshlyExpandedIds = new Set<string>(scopeAddNids);
-    const skippedTaskId = this.taskPastSkipped?.id;
     for (const req of routeRequests) {
       const nid = req.nodeId;
       if (!acceptedNids.has(nid)) continue;
@@ -2615,7 +2574,7 @@ export class NavigationEngine {
           carry: this.neighborCarryFor(nid, legCarry, req.callerContext),
           sourceRefs: leg?.sourceRefs,
           traversalSide: leg?.traversalSide,
-          parentTaskId: req.callerContext?.callerTaskId ?? skippedTaskId,
+          parentTaskId: req.callerContext?.callerTaskId,
           ...(req.callerContext ? { callerContext: req.callerContext } : {}),
           lineageQuestions: columnQuestions,
           freshScopeExpansion: isFreshExpansion,
@@ -2943,46 +2902,6 @@ export class NavigationEngine {
    */
   private resolvePendingPrunes(runEnded = false): void {
     this.tryResolvePrunes(Array.from(this.pruneBallots.keys()), runEnded);
-  }
-
-  /**
-   * Forwards a pass-tagged node's intent to its in-direction bodied neighbours. Mirrors
-   * `enqueueHop`'s contraction branch: the AI does not analyse a node in {@link passNodeIds}, yet
-   * its descendants must stay reachable, so each in-direction neighbour is re-enqueued via
-   * `enqueueHop`.
-   *
-   * A pass node is topology only: no hop records how its columns map to its inputs, so a column
-   * continuation cannot attach beyond it. Neighbours get a CT hop with no traced column and the
-   * source-qualified unresolved question instead of a column task whose links would all be
-   * detached; qualified scalar caller outputs keep their binding.
-   */
-  private contractThroughPassNode(entry: AgendaEntry): void {
-    for (const nid of this.objectRouteNeighbors(entry.nodeId)) {
-      for (const taskId of entry.taskIds) {
-        const task = this.taskLedger.getTask(taskId)!;
-        const continues = !task.traversalSide || this.directionalNeighbors(entry.nodeId, task.traversalSide).includes(nid);
-        const validCaller = continues && task.callerContext && this.validFunctionCallerContext(nid, task.callerContext) ? task.callerContext : undefined;
-        const targets = continues && task.kind === 'column_lineage' ? task.returnTargets?.filter(target => this.resolveReturnTarget(nid, target, [task.id])) : undefined;
-        const unresolved = continues && task.kind === 'column_lineage' && !targets?.length
-          ? this.passNodeUnresolvedQuestion(entry.nodeId, this.qualifiedTaskRefs(task) ?? task.activeColumns.map(col => ({ node: entry.nodeId, col })))
-          : '';
-        this.enqueueHop(nid, unresolved ? `${task.question}${task.question ? '\n' : ''}${unresolved}` : task.question, entry.depth + 1, entry.priority, {
-          carry: targets?.length ? { kind: 'scalar_return', outputs: targets } : { kind: 'carry', columns: [] },
-          parentTaskId: validCaller?.callerTaskId ?? task.id,
-          ...(validCaller ? { callerContext: validCaller } : {}),
-          lineageQuestions: targets?.length ? entry.lineageQuestions : undefined,
-          traversalSide: continues ? task.traversalSide : undefined,
-          sourceRefs: targets?.length && task.kind === 'column_lineage' ? task.sourceRefs ?? task.returnTargets : undefined,
-        });
-      }
-    }
-  }
-
-  /** The source-qualified question a column continuation leaves at a pass node it cannot cross. */
-  private passNodeUnresolvedQuestion(passNodeId: string, refs: ReadonlyArray<{ node: string; col: string }>): string {
-    const named = refs.map(ref => `\`${ref.node}.${ref.col}\``).join(', ');
-    this.log?.debug(`[Agenda] column continuation stops at pass node=${passNodeId} refs=[${named}] — unresolved, dispatched with no traced column`);
-    return `Column ${named} continues through \`${passNodeId}\`, which the approved scope passes through without analysis; no column mapping through it is recorded, so this continuation stays unresolved.`;
   }
 
   /**
@@ -3529,6 +3448,14 @@ export class NavigationEngine {
       this.log?.debug(`[Disposition] getResult drops ${undispositioned.size} undispositioned sink node(s) — ${trunc(Array.from(undispositioned).join(', '), 200)} (in scope, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
     }
 
+    // A column trace shows an object only with a delivered column. The origin always stays.
+    const columnAspect = this.tracer?.deliveredState(borderSinks, this.columnRoots(), this.columnClosureDirection(), this.log, finalNodeIds) ?? null;
+    const columnless = columnAspect ? [...finalNodeIds].filter(id => id !== this.originNodeId && !columnAspect.edges.some(edge => [edge.from_node, edge.to_node, edge.hop_node].includes(id))) : [];
+    if (columnless.length > 0) {
+      for (const id of columnless) { finalNodeIds.delete(id); undispositioned.add(id); this.renderDroppedIds.add(id); }
+      this.log?.debug(`[Disposition] getResult leaves out ${columnless.length} node(s) without a delivered column — ${trunc(columnless.join(', '), 200)}`);
+    }
+
     const orphaned = Array.from(this.scopeNodeIds).filter(
       id => !finalNodeIds.has(id) && !this.removedSet.has(id) && !undispositioned.has(id));
     if (orphaned.length > 0) {
@@ -3600,7 +3527,7 @@ export class NavigationEngine {
       suggested_sections: sections,
       detail_slots: mem.detail_slots.filter(slot => finalNodeIds.has(slot.nodeId)),
       node_states: Array.from(this.nodeStates.values()),
-      columnAspect: this.tracer?.deliveredState(borderSinks, this.columnRoots(), this.columnClosureDirection(), this.log, finalNodeIds) ?? null,
+      columnAspect,
     };
   }
 
@@ -3693,7 +3620,6 @@ export class NavigationEngine {
     this.excludedTypes = new Set(saved.excludedTypes);
     this.excludedSchemas = new Set(saved.excludedSchemas);
     this.excludedNodeIds = new Set(saved.excludedNodeIds);
-    this.passNodeIds = new Set(saved.passNodeIds);
     this.currentFocusNodeId = state.currentFocusNodeId;
     this.currentFocusQuestion = saved.currentFocusQuestion;
     this._pendingLineageQuestions = state.lineageQuestionsLastHop ?? [];
@@ -3780,7 +3706,6 @@ export class NavigationEngine {
       excludedSchemas: Array.from(this.excludedSchemas),
       excludedNodeIds: Array.from(this.excludedNodeIds),
       guiHiddenTypes: Array.from(this.guiHiddenTypes),
-      passNodeIds: Array.from(this.passNodeIds),
       currentFocusQuestion: this.currentFocusQuestion,
       currentFocusTaskIds: [...this.currentFocusTaskIds],
       discoverySummary: this._discoverySummary,

@@ -615,7 +615,7 @@ export function buildAgentGraph(
     if (slash) {
       // The detector copies column names as written, maybe qualified; the parser's are literal.
       let read: z.infer<typeof EntryDetectionSchema> | null = null;
-      const opens = new RegExp(String.raw`^\s*\/trace\s*${BRACKET_IDENTIFIER}\.`, 'i').test(state.prompt);
+      const opens = new RegExp(String.raw`^\s*\/trace\s*${BRACKET_IDENTIFIER}\.\[`, 'i').test(state.prompt);
       // The parser stands alone unless a name could be a second start or does not open the command.
       if (slash.trigger === 'slash_trace' && ((slash.origins.length > 0 && !opens) || new Set([
         ...(sess.model ? mentionedObjects(state.prompt, sess.model, 'discovery') : []),
@@ -624,6 +624,12 @@ export function buildAgentGraph(
         // Unread, the parser's reading stands, but only a name that opens the command pins a start.
         slash = read ? { ...slash, entry: read.entry, targetColumns: read.targetColumns, origins: designatedStarts(sess, state.prompt, read.startObjectSpans) }
           : { ...slash, origins: opens ? slash.origins : [] };
+        // Column on the opening start: traced when the reply keeps that start.
+        const head = detectSlashRoute(new RegExp(String.raw`^\s*\/trace\s*${BRACKET_IDENTIFIER}(?:\.${BRACKET_IDENTIFIER}){2,}`, 'i').exec(state.prompt)?.[0] ?? '');
+        const names = (starts: string[]) => String([...resolveTraceOrigins(starts, sess.model).keys()]);
+        if (read && head?.targetColumns && names(slash.origins) === names(head.origins)) {
+          slash = { ...slash, entry: 'column_trace', targetColumns: [...head.targetColumns, ...read.targetColumns ?? []] };
+        }
       }
       const origins = resolveTraceOrigins(slash.origins, sess.model);
       const resolvedOrigin = origins.size === 1 ? origins.values().next().value ?? null : null;

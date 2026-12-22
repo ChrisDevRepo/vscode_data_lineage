@@ -81,7 +81,7 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
     'TRUNCATE TABLE [dbo].[Foo];',
     'DELETE FROM [dbo].[Foo]; TRUNCATE TABLE [dbo].[Foo];',
   ])('marks a write that only removes rows: %s', body => {
-    expect(writeEdge(body, ['Foo'], target)).toEqual({ source: key(procedure, cs), target, type: 'body', deleteOnly: true });
+    expect(writeEdge(body, ['Foo'], target)).toEqual({ source: key(procedure, cs), target, type: 'body', deleteOnly: true, ...(body.startsWith('TRUNCATE') && { truncateOnly: true }) });
   });
 
   it.each([

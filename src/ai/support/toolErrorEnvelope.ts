@@ -770,7 +770,6 @@ export const NOTICES = {
       writes_to: 'writes_to target is absent from the loaded model.',
       upstream: 'Upstream node is absent from the loaded model.',
       caller: 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.',
-      past_skipped: 'The traced columns ended before this object, so its column entry is not stored.',
       neighbor: (_p, f) => `Upstream node has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.`,
     },
   },

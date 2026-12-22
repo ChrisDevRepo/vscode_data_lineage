@@ -107,7 +107,7 @@ export function buildEntryDetectorSystemPrompt(ctx: StagePromptContext): string 
  * automatic tool choice: `lineage_start_exploration` opens the `confirm_sm_start` gate. Without
  * `discoveryBudget` a text-only reply ends the turn as its answer; with it,
  * `lineage_start_exploration` is required (`requiredTerminalTool`): the first text-only reply is
- * rejected once, a second one in a row is the answer.
+ * rejected once, a later one, with no other rejection between, is the answer.
  *
  * @param targetColumns - Columns to trace when the entry route is `column_trace`.
  * @param discoveryBudget - True when entered via a `discovery_budget` reroute, where the

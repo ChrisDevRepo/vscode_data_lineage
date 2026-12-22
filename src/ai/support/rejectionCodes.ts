@@ -111,7 +111,7 @@ export const REJECTION_CODES = {
   ctOriginType: 'ct_origin_type',
   /** `start_exploration.targetColumns` names loaded-model objects, not columns (`smBase.ts`). */
   targetColumnsNameObjects: 'target_columns_name_objects',
-  /** `excludeNodeIds`/`passNodeIds` name nodes absent from the loaded model (`smBase.ts`). */
+  /** `excludeNodeIds` names nodes absent from the loaded model (`smBase.ts`). */
   unknownNodeIds: 'unknown_node_ids',
   /** A depth with both sides at 0 levels, which seeds an empty scope (`tools.ts`, `smBase.ts`). */
   asymmetricDepthBothZero: ASYMMETRIC_DEPTH_BOTH_ZERO,

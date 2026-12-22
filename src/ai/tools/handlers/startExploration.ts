@@ -124,7 +124,6 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const excludeTypes = exclusions(data.excludeTypes, pendingInit?.excludeTypes, engine.getGuiHiddenTypes(), type => type.toLowerCase());
   const excludeSchemas = exclusions(data.excludeSchemas, pendingInit?.excludeSchemas, engine.getGuiHiddenSchemas(), identifierKey);
   const excludeNodeIds = exclusions(data.excludeNodeIds, pendingInit?.excludeNodeIds, engine.getGuiExcludedNodeIds(), identifierKey);
-  const passNodeIds = listOr(data.passNodeIds, pendingInit?.passNodeIds);
   const scopeNotes = listOr(data.scopeNotes, pendingInit?.scopeNotes);
   const refineOrigin = isRefineCall ? (data.origin ?? pendingInit!.origin) : data.origin;
   const canonicalRefineQuestion = resolveCanonicalQuestion({
@@ -215,7 +214,6 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
     excludeTypes,
     excludeSchemas,
     excludeNodeIds,
-    passNodeIds,
     scopeNotes,
     mission_brief: refineMissionBrief,
   } satisfies import('../../sm/smTypes').NavigationInitParams;

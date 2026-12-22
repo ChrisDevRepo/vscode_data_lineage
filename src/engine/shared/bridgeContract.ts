@@ -93,7 +93,6 @@ export const AiGateRefineSchema = z.object({
   excludeTypes: AiScopeListSchema.optional(),
   excludeSchemas: AiScopeListSchema.optional(),
   excludeNodeIds: AiScopeListSchema.optional(),
-  passNodeIds: AiScopeListSchema.optional(),
   analysisMode: z.enum(['bb', 'ct']).optional(),
   targetColumns: AiScopeListSchema.optional(),
   classification: z.enum(['business', 'technical', 'both']).optional(),
@@ -177,6 +176,7 @@ export const LineageEdgeSchema = z.object({
   target: z.string(),
   type: z.enum(['body', 'exec']),
   deleteOnly: z.literal(true).optional(),
+  truncateOnly: z.literal(true).optional(),
 });
 
 const SchemaInfoSchema = z.object({

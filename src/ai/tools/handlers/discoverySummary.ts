@@ -49,7 +49,6 @@ export async function composeDiscoverySummaryText(
       `- excludeTypes: ${filters.types.length ? filters.types.join(', ') : '(none)'}`,
       `- excludeSchemas: ${filters.schemas.length ? filters.schemas.join(', ') : '(none)'}`,
       `- excludeNodeIds: ${filters.nodeIds.length ? filters.nodeIds.join(', ') : '(none)'}`,
-      `- passNodeIds: ${filters.passNodeIds.length ? filters.passNodeIds.join(', ') : '(none)'}`,
       `- classification: ${classification}`,
     ].join('\n');
     const memo = await executeInstructionPlan(model, compileInstructionPlan({

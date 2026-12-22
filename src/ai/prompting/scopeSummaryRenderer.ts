@@ -7,9 +7,7 @@ import type { ScopeExclusionGroup, ScopeSummary } from '../sm/smTypes';
 import type { PendingExplorationProposal } from '../session/session';
 import { CLASSIFICATION_LABEL, type ClassificationValue } from '../session/classification';
 import { codeSpan, escapeMarkdownText, pluralize } from '../support/text';
-import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
-import { normalizeName } from '../../engine/shared/sqlIdentifier';
-import { quoteIdentifier, schemaKey } from '../../utils/sql';
+import { schemaKey } from '../../utils/sql';
 
 /** Object names the card lists per type before folding the rest into `+N more`. */
 const NAMES_PER_TYPE = 10;
@@ -144,7 +142,6 @@ function planHeading(revision?: number): string {
 /** The `Read as` filter lines the gate summary and the full plan share, worded once. */
 const READ_AS = {
   exclude: (ids: readonly string[]) => `- Exclude: ${ids.map(code).join(', ')} — removed from the graph`,
-  pass: (ids: readonly string[]) => `- Keep but skip: ${ids.map(code).join(', ')} — stays in the graph, not analysed`,
   types: (types: readonly string[]) => `- Types excluded: ${types.map(code).join(', ')}`,
 };
 
@@ -164,7 +161,6 @@ export function renderScopeSummaryMd(
   const readAs: string[] = [];
   const filters = summary.activeFilters;
   if (filters.nodeIds.length > 0) readAs.push(READ_AS.exclude(filters.nodeIds));
-  if (filters.passNodeIds.length > 0) readAs.push(READ_AS.pass(filters.passNodeIds));
   if (filters.schemas.length > 0) {
     readAs.push(`- Schemas excluded: ${filters.schemas.map(code).join(', ')}`);
   }
@@ -193,7 +189,6 @@ function fullPlanReadAs(summary: ScopeSummary): string[] {
   } else if (filters.nodeIds.length > 0) {
     readAs.push(READ_AS.exclude(filters.nodeIds));
   }
-  if (filters.passNodeIds.length > 0) readAs.push(READ_AS.pass(filters.passNodeIds));
   if (filters.types.length > 0) readAs.push(READ_AS.types(filters.types));
   return readAs;
 }
@@ -257,22 +252,13 @@ function renderPlanMd(
   if (classification) lines.push(`- **Analysis:** ${CLASSIFICATION_LABEL[classification]}`);
   lines.push('');
 
-  const sourceNodeId = (schema: string, name: string) => normalizeName(`${quoteIdentifier(schema)}.${quoteIdentifier(name)}`, summary.identifierCaseSensitive);
-  const sourceNodes = new Map(schemasInPlanOrder(summary).flatMap(([schema, entry]) =>
-    Object.values(entry.byType).flatMap(leaf => leaf.nodeNames.map(name =>
-      [sourceNodeId(schema, name), true] as const))));
-  const passNodes = new Set(summary.activeFilters.passNodeIds.map(nodeId =>
-    resolveModelNodeId(nodeId, sourceNodes, summary.identifierCaseSensitive)).filter(id => id !== null));
   for (const [schema, schemaEntry] of schemasInPlanOrder(summary)) {
     lines.push(`- **${escapeMarkdownText(schema)}** — ${plural(schemaEntry.scope, 'node')}`);
     const types = Object.entries(schemaEntry.byType).sort((a, b) =>
       b[1].hops - a[1].hops || b[1].scope - a[1].scope || a[0].localeCompare(b[0]),
     );
     for (const [type, leaf] of types) {
-      const names = leaf.nodeNames.map(name => {
-        const fq = sourceNodeId(schema, name);
-        return passNodes.has(fq) ? `${escapeMarkdownText(name)} _(pass)_` : escapeMarkdownText(name);
-      }).join(', ');
+      const names = leaf.nodeNames.map(escapeMarkdownText).join(', ');
       const omitted = leaf.omitted > 0 ? ` _(+${leaf.omitted} more)_` : '';
       lines.push(`  - ${typeLabel(type, leaf.scope)} (${plural(leaf.scope, 'node')}): ${names}${omitted}`);
     }
@@ -332,7 +318,6 @@ export function renderScopeCardMd(
     namedExcluded > 0 ? `${plural(namedExcluded, 'object')} by name` : '',
   ].filter(Boolean);
   if (excluded.length > 0) lines.push(`- **Excluded:** ${excluded.join('; ')}`);
-  if (filters.passNodeIds.length > 0) lines.push(`- **Keep but skip:** ${filters.passNodeIds.map(code).join(', ')}`);
   return lines.join('\n');
 }
 

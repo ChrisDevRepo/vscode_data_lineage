@@ -192,7 +192,8 @@ function bindMutations(
 ): Map<string, MutationKind> {
   const mutations = new Map<string, MutationKind>();
   const record = (id: string, kind: MutationKind): void => {
-    if (mutations.get(id) !== 'write') mutations.set(id, kind);
+    const known = mutations.get(id);
+    if (known !== 'write' && !(known === 'delete' && kind === 'truncate')) mutations.set(id, kind);
   };
   const unqualified: ParsedBody['mutations'] = [];
   for (const { parts, kind } of parsed.mutations) {
@@ -221,7 +222,7 @@ function bindMutations(
 
 /**
  * Adds a directed edge, deduplicated by source→target. `deleteOnly` marks a write whose every
- * mutation is a DELETE or TRUNCATE.
+ * mutation is a DELETE or TRUNCATE, `truncateOnly` one whose every mutation is a TRUNCATE.
  */
 function addEdge(
   edges: LineageEdge[],
@@ -229,12 +230,12 @@ function addEdge(
   source: string,
   target: string,
   type: 'body' | 'exec',
-  deleteOnly = false,
+  mutation?: MutationKind,
 ) {
   const key = `${source}→${target}`;
   if (!edgeKeys.has(key)) {
     edgeKeys.add(key);
-    edges.push(deleteOnly ? { source, target, type, deleteOnly: true } : { source, target, type });
+    edges.push({ source, target, type, ...(mutation && mutation !== 'write' ? { deleteOnly: true } : {}), ...(mutation === 'truncate' ? { truncateOnly: true } : {}) });
   }
 }
 
@@ -416,7 +417,7 @@ function processBodyRefs(
         if (direction === 'in') {
           addEdge(ctx.edges, ctx.edgeKeys, dep, sourceId, edgeType);
         } else {
-          addEdge(ctx.edges, ctx.edgeKeys, sourceId, dep, edgeType, mutations?.get(dep) === 'delete');
+          addEdge(ctx.edges, ctx.edgeKeys, sourceId, dep, edgeType, mutations?.get(dep));
         }
         ctx.stats.resolvedEdges++;
         count++;
@@ -531,7 +532,7 @@ function processSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext):
     if (ctx.nodeMap.get(depId)?.type === 'procedure') {
       addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'exec');
     } else if (mutation) {
-      addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'body', mutation === 'delete');
+      addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'body', mutation);
     } else {
       addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, 'body');
     }
@@ -797,7 +798,7 @@ function createVirtualNodes(
       }
     }
     const mutation = useMutation ? mutationsByNode.get(sourceId)?.get(id) : undefined;
-    if (mutation) addEdge(edges, edgeKeys, sourceId, targetId, 'body', mutation === 'delete');
+    if (mutation) addEdge(edges, edgeKeys, sourceId, targetId, 'body', mutation);
     else addEdge(edges, edgeKeys, targetId, sourceId, 'body');
   };
 
