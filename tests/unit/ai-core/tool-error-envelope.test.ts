@@ -63,9 +63,9 @@ describe("tool-error-envelope", () => {
     // holds), then the allowed values the hint offers (`offers`) and the ones it never offers
     // (`never`).
     it.each([
-      ['every allowed value is taken by another entry: no value is offered', flowSchema, { ...pass, flow: [{ out: 'Qty', src: 'x' }, { out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] },
+      ['other entries hold every allowed value: the hint names it but never sets it, and says to merge or leave out', flowSchema, { ...pass, flow: [{ out: 'Qty', src: 'x' }, { out: 'Other', src: 'y' }, { out: 'More', src: 'z' }] },
         [{ path: 'flow.1.out', code: 'enum', values: ['Qty'], taken: ['Qty'], listed: 3 }, { path: 'flow.2.out', code: 'enum', values: ['Qty'], taken: ['Qty'], listed: 3 }],
-        ['/flow'], ['"Qty"']],
+        ['already hold every accepted out: "Qty"', '/flow/1, /flow/2', 'leave out any'], ['Set ', '/flow/1/out']],
       ['a top-level required field offers every allowed value', flowSchema, { verdict: 'maybe' },
         [{ path: 'verdict', code: 'enum', values: ['pass', 'fail'] }],
         ['/verdict', '"pass"', '"fail"'], []],

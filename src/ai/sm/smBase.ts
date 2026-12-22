@@ -762,12 +762,7 @@ export class NavigationEngine {
   public submissionRouteFaults(input: unknown): FatalRoute[] {
     const focusId = this.currentFocusNodeId;
     if (!isRecord(input) || !focusId || !this.nodeMap.has(focusId)) return [];
-    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
-    const priorFailed = held ? this.heldFindingDraft.getAuthorization()?.failed ?? [] : [];
-    const effective = (field: typeof HELD_CARRIED_FIELDS[number]): unknown => {
-      const accepted = priorFailed.includes(field) ? undefined : held?.[field];
-      return keepsHeldField(input[field], accepted) ? accepted : input[field];
-    };
+    const effective: Record<string, unknown> = { ...input, ...this.carriedFields(input) };
 
     const passing = <T>(raw: unknown, schema: ZodType<T>) =>
       Array.isArray(raw) ? raw.flatMap((item, index) => {
@@ -775,14 +770,14 @@ export class NavigationEngine {
         return parsed.success ? [{ index, value: parsed.data }] : [];
       }) : undefined;
     const hop = this.hopSubmitColumns;
-    const rawFlow = effective('column_flow');
+    const rawFlow = effective.column_flow;
     const columnFlowEntries = passing<ColumnFlowEntry>(rawFlow, hopColumnFlowSchema(hop).element)?.map(({ index, value }) => ({ index, entry: value }));
-    const rawPrunes = effective('prune_neighbors');
+    const rawPrunes = effective.prune_neighbors;
     const pruneNeighbors = (passing(rawPrunes, PruneNeighborSchema) ?? []).map(({ index, value }) => ({ id: value.id, index }));
     // A complete question still has a route to check when its caller context is invalid.
     const question = hopQuestionSchema(this.currentAnalysisMode);
     const route = question.strip().or(hopQuestionSchema('bb').strip());
-    const questions = (passing(effective('questions'), route) ?? []).map(({ index, value }) => ({ ...value, index }));
+    const questions = (passing(effective.questions, route) ?? []).map(({ index, value }) => ({ ...value, index }));
     const routes = this.validateHopRoutes(focusId, columnFlowEntries, rawFlow, pruneNeighbors, questions);
     // An unreadable list can still contain the missing action.
     if (Array.isArray(rawFlow) && rawFlow.length === columnFlowEntries?.length
@@ -793,9 +788,31 @@ export class NavigationEngine {
   }
 
   /**
+   * The held `verdict` and {@link HELD_CARRIED_FIELDS} values that `sent` omits and the rejection
+   * did not name as failed. A neighbor takes one action: a neighbor `sent` prunes loses its held
+   * question, and one it questions its held prune.
+   */
+  private carriedFields(sent: Readonly<Record<string, unknown>>): Partial<HopFindingKept> {
+    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
+    if (!held) return {};
+    const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
+    const carried: Partial<HopFindingKept> = {};
+    for (const field of ['verdict', ...HELD_CARRIED_FIELDS] as const) {
+      if (!failed.includes(field) && keepsHeldField(sent[field], held[field])) Object.assign(carried, { [field]: held[field] });
+    }
+    const canonical = (id: string) => resolveModelNodeId(id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(id);
+    const named = (list: unknown, key: 'id' | 'nodeId') => new Set((Array.isArray(list) ? list : [])
+      .flatMap((item: unknown) => isRecord(item) && typeof item[key] === 'string' ? [canonical(item[key])] : []));
+    const pruned = named(sent.prune_neighbors, 'id');
+    const questioned = named(sent.questions, 'nodeId');
+    if (carried.questions) carried.questions = carried.questions.filter(question => !pruned.has(canonical(question.nodeId)));
+    if (carried.prune_neighbors) carried.prune_neighbors = carried.prune_neighbors.filter(prune => !questioned.has(canonical(prune.id)));
+    return carried;
+  }
+
+  /**
    * Overlays a correction retry on the held draft of the same focus, before the shape check: a
-   * field the retry omits is restored unless the rejection named it as failed (`verdict` and every
-   * {@link HELD_CARRIED_FIELDS} field), sections merge by angle
+   * field the retry omits is restored ({@link carriedFields}), sections merge by angle
    * ({@link RepairDraftStore.mergeByKey}) and an empty summary keeps the held one. A nonempty
    * replacement overrides the held field. Without a held draft the call passes unchanged.
    */
@@ -803,16 +820,9 @@ export class NavigationEngine {
     const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
     if (!held) return incoming;
     this.log?.debug(`[Hold] held sections restored hop=${this.hopCount} focus=${this.heldFindingFocus}`);
-    const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
-    const carried: Partial<HopFindingKept> = {};
-    for (const field of ['verdict', ...HELD_CARRIED_FIELDS] as const) {
-      if (!failed.includes(field) && keepsHeldField(incoming[field], held[field])) {
-        Object.assign(carried, { [field]: held[field] });
-      }
-    }
     return {
       ...incoming,
-      ...carried,
+      ...this.carriedFields(incoming),
       sections: RepairDraftStore.mergeByKey(held.sections, incoming.sections ?? [], section => section.angle ?? ''),
       summary: incoming.summary?.trim() ? incoming.summary : held.summary,
     };
@@ -842,18 +852,12 @@ export class NavigationEngine {
     // A failed angle is not held; the angles that passed are.
     const sections = extractRawSectionAngles(raw).filter(section => !failed.has(sectionField(section.angle)));
     const summary = !failed.has('summary') && typeof raw.summary === 'string' ? raw.summary.trim() : '';
-    const priorFailed = held ? this.heldFindingDraft.getAuthorization()?.failed ?? [] : [];
-    const fields: Partial<HopFindingKept> = {};
-    for (const field of HELD_CARRIED_FIELDS) {
-      const value = raw[field];
-      if (failed.has(field) || value == null) continue;
-      if (!priorFailed.includes(field) && keepsHeldField(value, held?.[field])) continue;
-      Object.assign(fields, { [field]: structuredClone(value) });
-    }
+    // A list that failed is not held, so it replaces no held decision either.
+    const passed: Partial<HopFindingKept> = Object.fromEntries(HELD_CARRIED_FIELDS
+      .filter(field => !failed.has(field) && raw[field] != null).map(field => [field, structuredClone(raw[field])]));
     const draft: HopFindingHeld = {
-      ...(held ?? {}),
-      ...Object.fromEntries(priorFailed.filter(field => (HELD_CARRIED_FIELDS as readonly string[]).includes(field)).map(field => [field, undefined])),
-      ...fields,
+      ...passed,
+      ...this.carriedFields(passed),
       focus_node_id: focus,
       verdict,
       sections: held ? RepairDraftStore.mergeByKey(held.sections, sections, section => section.angle ?? '') : sections,
@@ -2232,7 +2236,10 @@ export class NavigationEngine {
     const sectionFaults = classViolation ? [classViolation] : [];
     // A field fault holds the call for the current focus; the retry sends its failed fields.
     const heldRejection = (rejections: readonly ToolRejection[]): ToolRejection => {
-      this.holdFinding(params, rejections.flatMap(rejection => rejection.issuePaths ?? []).map(path => path.split('.')[0]));
+      const failed = rejections.flatMap(rejection => rejection.issuePaths ?? []).map(path => path.split('.')[0]);
+      // A list that failed is not held, so it replaces no held decision either.
+      const passed = Object.fromEntries(Object.entries(submission).filter(([field]) => !failed.includes(field)));
+      this.holdFinding({ ...params, ...this.carriedFields(passed) }, failed);
       const parts = this.heldSubmission;
       return combineToolRejections(rejections, { held: parts ? heldSubmissionFields(parts) : undefined });
     };

@@ -1877,8 +1877,11 @@ function stepOf(fault: LevelFault, served: z.ZodType | undefined, stated: string
     case 'never':
       return takesOnly(segments.slice(0, -1));
     case 'enum':
-      // Every accepted value is held by another entry: the entry repeats one.
-      return fault.taken && fault.taken.length === fault.values?.length ? `Merge ${jsonPointer(segments.slice(0, -1))} into the entry that holds the same value.` : `Choose ${pointer} by the meaning of its values.`;
+      // Other entries hold every accepted value: the entry repeats one or does not belong, which
+      // only the model can tell.
+      return fault.taken && fault.taken.length === fault.values?.length
+        ? `From ${jsonPointer(segments.slice(0, -1))}, move into another entry only what applies to that entry's ${String(segments.at(-1))}.`
+        : `Choose ${pointer} by the meaning of its values.`;
     case 'json_text':
       return as('Send', ', not as text');
     case 'type':
@@ -2540,25 +2543,32 @@ const INVALID_VALUE_REASON = 'Invalid value';
 /**
  * Repair hint for a present value outside the values its field accepts (enum or literal), by JSON
  * Pointer: names the accepted values, setting the field to one of them. Fields of one list with the
- * same accepted values share one clause. An absent field is a `missing` fault.
+ * same accepted values share one clause. Where other entries hold every accepted value, the clause
+ * names them and what to do with the entry. An absent field is a `missing` fault.
  */
 function invalidValueRepairHint(error: z.ZodError, input: unknown): string | undefined {
   const issues = error.issues.filter((issue): issue is Extract<z.core.$ZodIssue, { code: 'invalid_value' }> =>
     isPresentInvalidValue(issue, input));
   const entryDepth = (path: readonly PropertyKey[]): number => path.map((key) => typeof key === 'number').lastIndexOf(true);
-  const clauses = new Map<string, { fields: string[]; values: string }>();
+  const quoted = (values: readonly unknown[]) => values.map((value) => JSON.stringify(value)).join(', ');
+  const clauses = new Map<string, { paths: PropertyKey[][]; values: string; held?: string }>();
   for (const issue of issues) {
     const index = entryDepth(issue.path);
     // A value another entry already holds is not offered: setting it would repeat that entry.
     const taken = takenValues(issue.path, issue.values, input) ?? [];
-    const values = issue.values.filter((value) => !taken.includes(String(value))).map((value) => JSON.stringify(value)).join(', ');
-    const key = `${index < 0 ? '' : jsonPointer(issue.path.slice(0, index))}|${values}`;
-    const clause = clauses.get(key) ?? { fields: [], values };
-    clause.fields.push(jsonPointer(issue.path));
+    const values = quoted(issue.values.filter((value) => !taken.includes(String(value))));
+    const held = values ? undefined : `${String(issue.path.at(-1))}: ${quoted(issue.values)}`;
+    const key = `${index < 0 ? '' : jsonPointer(issue.path.slice(0, index))}|${held ?? values}`;
+    const clause = clauses.get(key) ?? { paths: [], values, held };
+    clause.paths.push(issue.path);
     clauses.set(key, clause);
   }
-  const hints = [...clauses.values()].map(({ fields, values }) =>
-    `${values ? `Set ${fields.join(', ')} to one of ${values}` : `Correct ${fields.join(', ')}`}.`);
+  const hints = [...clauses.values()].map(({ paths, values, held }) => {
+    if (held === undefined) return `Set ${paths.map(jsonPointer).join(', ')} to one of ${values}.`;
+    const entries = paths.map(path => jsonPointer(path.slice(0, -1))).join(', ');
+    const repair = paths.length > 1 ? 'the entries they repeat; leave out any that' : 'the entry it repeats; leave it out if it';
+    return `Other entries already hold every accepted ${held}. Merge ${entries} into ${repair} repeats none.`;
+  });
   return hints.length > 0 ? hints.join(' ') : undefined;
 }
 
@@ -2765,14 +2775,15 @@ function issueErrors(issue: z.core.$ZodIssue, input: unknown, jsonFault: string 
 
 /**
  * The accepted values another entry of the list already holds at the same field, for a field of a
- * list entry; `undefined` when none does.
+ * list entry; `undefined` when none does. Only text can tell entries apart: a flag such as `false`
+ * is right for every entry.
  */
 function takenValues(path: readonly PropertyKey[], values: readonly unknown[], input: unknown): string[] | undefined {
   const index = path.at(-2);
   const entries = typeof index === 'number' ? resolveAtPath(input, path.slice(0, -2)) : undefined;
   if (!Array.isArray(entries)) return undefined;
   const held = new Set(entries.flatMap((entry, at) => (at !== index && entry && typeof entry === 'object' ? [(entry as Record<PropertyKey, unknown>)[path.at(-1)!]] : [])));
-  const taken = values.filter(value => held.has(value)).map(String);
+  const taken = values.filter(value => typeof value === 'string' && held.has(value)).map(String);
   return taken.length > 0 ? taken : undefined;
 }
 
