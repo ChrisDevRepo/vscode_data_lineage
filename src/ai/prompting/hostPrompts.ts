@@ -106,8 +106,8 @@ export function buildEntryDetectorSystemPrompt(ctx: StagePromptContext): string 
  * Directive system prompt for the restricted **SM-entry** turn, paired with a 4-tool registry under
  * automatic tool choice: `lineage_start_exploration` opens the `confirm_sm_start` gate. Without
  * `discoveryBudget` a text-only reply ends the turn as its answer; with it,
- * `lineage_start_exploration` is required (`requiredTerminalTool`) and text-only replies are
- * rejected and repaired.
+ * `lineage_start_exploration` is required (`requiredTerminalTool`): the first text-only reply is
+ * rejected once, a second one in a row is the answer.
  *
  * @param targetColumns - Columns to trace when the entry route is `column_trace`.
  * @param discoveryBudget - True when entered via a `discovery_budget` reroute, where the

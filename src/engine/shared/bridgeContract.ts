@@ -370,7 +370,7 @@ export function isIndirectOnly(transforms: readonly ColumnTransformClass[] | und
 }
 
 /**
- * Whether a delivered column edge is indirect lineage: the engine set it off the traced chain, or
+ * Whether a delivered column edge is indirect lineage: it lies on an indirect path, or
  * every class is INDIRECT. The one side test of every surface that reads delivered edges.
  */
 export function isIndirectEdge(edge: { readonly indirect?: true; readonly transforms?: readonly ColumnTransformClass[] }): boolean {
@@ -395,8 +395,8 @@ const ColumnAspectEdgeSchema = z.object({
    */
   note: z.string().optional(),
   /**
-   * Present only when the engine placed a value edge on the indirect side: its source is off the
-   * traced chain (a second contributor of a reached output). `transforms` stay as recorded.
+   * Present only when the engine placed a value edge on the indirect side: it lies on a path that
+   * only an indirect column reaches. `transforms` stay as recorded.
    */
   indirect: z.literal(true).optional(),
 }).strict();

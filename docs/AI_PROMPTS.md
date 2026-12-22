@@ -90,7 +90,7 @@ after them. The comment above the entry in the file says so.
 | Column trace, analysis | `column_trace_procedure_inputs` | How the value written to a column of a procedure is read. |
 | | `column_trace_incoming_tasks` | Opening line of the column task when the object is not a procedure. |
 | | `column_trace_narrow_outputs` | Only the traced columns are recorded as outputs. |
-| | `column_trace_open_outputs` | Any output that takes its value from an incoming column is recorded. |
+| | `column_trace_open_outputs` | Any output an incoming column supplies or has an impact on is recorded. |
 | | `column_trace_continuation` | Introduces the open questions of an earlier object; the release adds the list. |
 | | `column_transform_classes` | What each of the five column tags means. |
 | | `upstream_column_kinds` | Which source columns are listed. |
@@ -111,7 +111,7 @@ after them. The comment above the entry in the file says so.
 | | `calculation_grounding` | When a calculation may be explained. |
 | | `presentation_section_headings` | Bold labels inside a section (also in follow-up edits). |
 | Final report, column trace | `column_trace_details` | What goes into Steps instead of a mapping table; completes a sentence. |
-| | `synthesis_ct_non_value_nodes` | How briefly an object that only filters or joins is treated. |
+| | `synthesis_ct_non_value_nodes` | How briefly an object with only indirect columns is treated. |
 
 ### Example
 

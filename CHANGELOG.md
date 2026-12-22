@@ -25,7 +25,10 @@
 - Previews and imports check that the required metadata is available.
 - Table statistics use the displayed database’s connection and handle row counts for views.
 - Closing the graph cancels pending loads.
-- AI column traces identify join and filter columns as indirect sources.
+- AI column traces show columns that do not supply the value but affect the rows or the value as indirect.
+- AI column traces continue through tables and views whose metadata lists no columns.
+- AI column traces no longer include objects linked only by an EXEC call, because a call moves no column.
+- Follow-up questions use the earlier follow-ups of the same analysis.
 - Follow-up questions about a table at the edge of a trace include the next level of dependencies.
 - AI analysis uses the declared primary, unique and foreign keys of the tables around an object.
 - AI correction messages explain what needs to change.

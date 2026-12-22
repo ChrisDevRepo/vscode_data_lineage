@@ -48,10 +48,13 @@ export function resolveCtExplicitOrigin(session: AiSession, text: string): strin
   return node?.type === 'table' || node?.type === 'view' ? canonical : null;
 }
 
-/** Resolve only the classifier's designated start spans from the original user text. */
-function resolveCtStartSpans(session: AiSession, prompt: string, spans: readonly StartObjectSpan[]): string | null {
+/**
+ * What each designated start span names in the user's text: an object id, else the span as written.
+ * `[]` when a span is not in that text. A name that is an object is not read as `table.column`.
+ */
+export function designatedStarts(session: AiSession, prompt: string, spans: readonly StartObjectSpan[]): string[] {
   const model = session.model;
-  if (!model || spans.length === 0) return null;
+  if (!model) return [];
   const nodes = buildNodeMap(model);
   const cs = model.identifierCaseSensitive;
   const ownersOf = (name: string): string[] => {
@@ -68,28 +71,24 @@ function resolveCtStartSpans(session: AiSession, prompt: string, spans: readonly
   const referenceText = normalizeNodeReferenceText(prompt);
   const offsets = new Map<string, number>();
   for (const [text] of referenceText.matchAll(NAME_TOKEN)) offsets.set(text, (offsets.get(text) ?? 0) + 1);
-  const origins = new Set<string>();
+  const starts: string[] = [];
   for (const { text: rawText, occurrence } of spans) {
     const text = normalizeNodeReferenceText(rawText);
-    if (!Number.isInteger(occurrence) || occurrence < 1 || occurrence > (offsets.get(text) ?? 0)) return null;
+    if (!Number.isInteger(occurrence) || occurrence < 1 || occurrence > (offsets.get(text) ?? 0)) return [];
     const names = new Set(ownersOf(text));
     const segments = splitSqlName(text);
     if (segments.length > 1) {
       const column = normalizeColName(segments[segments.length - 1], cs);
-      for (const owner of ownersOf(segments.slice(0, -1).join('.'))) {
-        if (getNodeColumns(owner, nodes, session.columnStore)?.some(def => normalizeColName(def.name, cs) === column)) names.add(owner);
-      }
+      // A three-part name names its object even with a mistyped column; the column check answers.
+      for (const owner of ownersOf(segments.slice(0, -1).join('.')).filter(id => segments.length > 2 || getNodeColumns(id, nodes, session.columnStore)?.some(def => normalizeColName(def.name, cs) === column))) names.add(owner);
     }
-    if (names.size !== 1) return null;
-    const [origin] = names;
-    const node = nodes.get(origin);
-    if (node?.type !== 'table' && node?.type !== 'view') return null;
-    origins.add(origin);
+    starts.push(names.size === 1 ? [...names][0] : text);
   }
-  return origins.size === 1 ? origins.values().next().value ?? null : null;
+  return starts;
 }
 
 /** A new claim replaces earlier authority even when its spans fail to resolve. */
 export function bindCtStartClaim(binding: CtStartBinding, session: AiSession, prompt: string, spans: readonly StartObjectSpan[]): CtStartBinding {
-  return { ...binding, origin: currentCtStartBinding(binding, session) ? resolveCtStartSpans(session, prompt, spans) : null };
+  const [origin, ...others] = currentCtStartBinding(binding, session) ? new Set(designatedStarts(session, prompt, spans)) : [];
+  return { ...binding, origin: origin && !others.length ? resolveCtExplicitOrigin(session, origin) : null };
 }

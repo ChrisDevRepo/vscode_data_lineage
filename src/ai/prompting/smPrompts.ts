@@ -10,12 +10,12 @@ import { assignEvidenceIds, requiredCtChainNodeIds, requiredDetailSlotIds } from
 import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
 import type { ColumnEdge, SmResult } from '../sm/smTypes';
 import { schemaKey } from '../../utils/sql';
-import { isIndirectEdge, isIndirectOnly } from '../../engine/shared/bridgeContract';
+import { isIndirectEdge } from '../../engine/shared/bridgeContract';
 
 /**
  * Suffix for a sub-question forwarded through a non-bodied carrier that lands on a bodied focus: it
  * names the carrier and re-anchors the question onto the new focus. The capture request is
- * conditional, since a focus reached through a mid-walk table may contribute nothing (06).
+ * conditional, since a focus reached through a mid-walk table may contribute nothing.
  *
  * @param tracedColumn - Whether the forwarded branch carries a traced column; only then is the
  *   column clause added.
@@ -35,12 +35,12 @@ export function buildPassthroughReAnchor(
   return `${questioned ? '\n' : ''}(Forwarded through ${passthroughId}; ${anchor}. ${capture}${grounding})`;
 }
 
-/** Lead of a hop that offers `lineage_prune_current` (06): the prune decision precedes the task. */
+/** Lead of a hop that offers `lineage_prune_current`: the prune decision precedes the task. */
 export const SELF_PRUNE_LEAD =
   'First decide whether this object\'s SQL is part of the lineage the question asks for (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.';
 
 /**
- * The sub-question a self-pruning hop (06) serves for a task. A task forwarded without a question
+ * The sub-question a self-pruning hop serves for a task. A task forwarded without a question
  * names its carrier only: the hop's lead already asks whether the original question applies, and a
  * capture request would presume it does. The engine facts after the forwarded text stay.
  */
@@ -61,12 +61,15 @@ export function selfPruneTaskQuestion(
  *   `column_flow` shape of the delete.
  */
 export function buildDeleteOnlyRelevanceCheck(passthroughId: string, focusId: string, columns: readonly string[]): string {
-  const touch = columns.length > 0 ? `; does it touch the forwarded columns [${columns.join(', ')}]` : '';
   const flow = columns.length > 0
-    ? ` Its delete is its write to ${passthroughId} and copies no value: each forwarded column's \`column_flow\` entry has \`writes_to\` that column on ${passthroughId} and, as its only sources, the columns that decide which rows it deletes, as indirect \`filter\` or \`combine\` sources. Its other reads of ${passthroughId} are no source here; state them in the sections.`
+    ? ` For each forwarded column [${columns.join(', ')}], \`writes_to\` is that column on ${passthroughId}; its only sources are the columns that decide which rows are deleted, as indirect. Other reads of ${passthroughId} are no source here.`
     : '';
-  return `(Relevance check through passthrough ${passthroughId}: ${focusId} writes to it only by deleting rows. Does ${focusId} matter for the question at all${touch}?${flow})`;
+  return `(Reached through table ${passthroughId}: ${focusId} only deletes rows from it.${flow})`;
 }
+
+/** The question for the `columns` of an object that only an indirect column reaches. */
+export const buildEffectQuestion = (columns: string): string =>
+  `Trace only the impact of ${columns} on the rows or the value.`;
 
 /**
  * The column aspect of the active-phase SM protocol; `''` for a BB hop (no tracked columns).
@@ -160,7 +163,7 @@ function highlightIds(result: SmResult, presented: ReadonlySet<string>): Readonl
   const rowInputs = new Set<string>();
   const otherInputs = new Set<string>();
   for (const edge of result.columnAspect.edges) {
-    (isIndirectOnly(edge.transforms) ? rowInputs : otherInputs).add(edge.from_node);
+    (isIndirectEdge(edge) ? rowInputs : otherInputs).add(edge.from_node);
   }
   return new Set([...presented].filter(id =>
     id === result.originNodeId || !rowInputs.has(id) || otherInputs.has(id)));
@@ -298,23 +301,23 @@ function computeNodeFlowFacts(edges: ReadonlyArray<[string, string, string]>, id
   return facts;
 }
 
-/** Per node, each writer list (outside scope, pruned) names at most this many; a count follows. */
+/** Per node, each list outside the result names at most this many; a count follows. */
 const FLOW_FACTS_WRITER_CAP = 3;
 
 /**
  * Renders one node's flow facts as the shared `written by …; read by …` fragment; an absent entry
- * or empty list renders `(none)`, the byte-exact form the digest and note captions share. Writers
+ * or empty list renders `(none)`, the byte-exact form the digest and note captions share. Objects
  * outside the approved scope follow the in-scope ones as `(outside scope: …)`, then pruned writers
  * as `(pruned as irrelevant: …)`; `(none)` then means no writer in the loaded SQL.
  */
-function renderFlowFactsFragment(facts: NodeFlowFacts | undefined, outsideWriters: readonly string[] = [], prunedWriters: readonly string[] = []): string {
-  const list = (arr: readonly string[] | undefined): string => (arr && arr.length > 0 ? arr.join(', ') : '(none)');
+function renderFlowFactsFragment(facts: NodeFlowFacts | undefined, outsideWriters: readonly string[] = [], prunedWriters: readonly string[] = [], outsideReaders: readonly string[] = []): string {
   const group = (label: string, ids: readonly string[]): string => {
     const more = ids.length - FLOW_FACTS_WRITER_CAP;
     return ids.length > 0 ? `(${label}: ${ids.slice(0, FLOW_FACTS_WRITER_CAP).join(', ')}${more > 0 ? ` +${more} more` : ''})` : '';
   };
   const writers = [facts?.writtenBy.join(', '), group('outside scope', outsideWriters), group('pruned as irrelevant', prunedWriters)].filter(Boolean).join(' ') || '(none)';
-  return `written by ${writers}; read by ${list(facts?.readBy)}`;
+  const readers = [facts?.readBy.join(', '), group('outside scope', outsideReaders)].filter(Boolean).join(' ') || '(none)';
+  return `written by ${writers}; read by ${readers}`;
 }
 
 /**
@@ -337,18 +340,20 @@ function buildPassthroughFlowFacts(
   const writersById = (byId: Record<string, string[]> = {}): Map<string, string[]> => new Map(Object.entries(byId).map(([id, ids]) => [lc(id), ids.map(lc)]));
   const outsideWriters = writersById(result.outsideWriters);
   const prunedWriters = writersById(result.prunedWriters);
+  const outsideReaders = writersById(result.outsideReaders);
 
   const qualifying = result.fullNodes
-    .map(n => ({ id: lc(n.id), type: n.t }))
+    .map(n => ({ id: lc(n.id), type: n.t, keys: n.keys }))
     .filter(n => !slottedIds.has(n.id) && !prunedIds.has(n.id))
     .sort((a, b) => a.id.localeCompare(b.id));
   if (qualifying.length === 0) return '';
 
-  const renderLine = (n: { id: string; type: string }): string => {
+  const renderLine = (n: (typeof qualifying)[number]): string => {
     const state = stateById.get(n.id);
     const descriptor = [n.type, state?.action].filter(Boolean).join(', ');
     const prefix = descriptor ? ` — ${descriptor}` : '';
-    return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id), outsideWriters.get(n.id), prunedWriters.get(n.id))}`;
+    const keys = Object.entries(n.keys ?? {}).map(([name, columns]) => `; ${name} ${JSON.stringify(columns)}`).join('');
+    return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id), outsideWriters.get(n.id), prunedWriters.get(n.id), outsideReaders.get(n.id))}${keys}`;
   };
   const dispositioned = qualifying.filter(n => stateById.has(n.id));
   const undispositioned = qualifying.filter(n => !stateById.has(n.id));

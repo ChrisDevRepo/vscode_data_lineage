@@ -40,9 +40,10 @@ import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSumma
 import { buildChatAnswer } from '../support/chatAnswer';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
 import { detectSlashRoute } from './slashCommands';
-import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
-import { mentionedObjects } from '../interaction/rules/startExplorationRules';
-import { CT_START_CLARIFICATION, type ToolRejection } from '../support/toolErrorEnvelope';
+import { bindCtStartClaim, designatedStarts, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
+import { mentionedObjects, NAME_TOKEN } from '../interaction/rules/startExplorationRules';
+import { REJECTION_CODES } from '../support/rejectionCodes';
+import { CT_START_CLARIFICATION, TRACE_START_CLARIFICATION, type ToolRejection } from '../support/toolErrorEnvelope';
 import { buildNodeMap, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
@@ -568,6 +569,27 @@ export function buildAgentGraph(
     return terminal ? { terminal, nextAttempt } : { result, nextAttempt };
   };
 
+  /** The entry detector's reading of typed text; null when its reply is unreadable. */
+  const detectEntry = async (prompt: string, ctx: StagePromptContext): Promise<z.infer<typeof EntryDetectionSchema> | null> => {
+    const callsBefore = deps.model.modelCalls;
+    try {
+      return await executeInstructionPlan(deps.model, compileInstructionPlan({
+        kind: 'structured',
+        phase: 'detect_entry',
+        contract: { id: 'entry_detection', schema: EntryDetectionSchema },
+        messages: [modelUserMessage(prompt)],
+        system: buildEntryDetectorSystemPrompt({ ...ctx, definitions: deps.getSession().outputDefinitions }),
+        signal: deps.signal,
+      }));
+    } catch (error) {
+      if (!(error instanceof StructuredOutputError)) throw error;
+      deps.reportLifecycle?.({ type: 'classification-rejected', category: 'answer_format' });
+      // A missing classification never ends the turn: the question is read as discovery.
+      deps.logger?.debug(`[Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
+      return null;
+    }
+  };
+
   let ctStartBinding: CtStartBinding | undefined;
   const detectEntryNode = async (state: AgentStateType): Promise<AgentStateUpdate> => {
     const sess = deps.getSession();
@@ -589,27 +611,40 @@ export function buildAgentGraph(
       const resolvedOrigin = executionTrigger === 'run_trace' ? resolveRunTraceOrigin(sess) : null;
       return { ctx, messages, entry, targetColumns: null, resolvedOrigin, phase: 'detect_entry' };
     }
-    const slash = detectSlashRoute(state.prompt);
+    let slash = detectSlashRoute(state.prompt);
     if (slash) {
-      const origins = resolveTraceOrigins(slash.targetColumns ? slash.columnOrigins : slash.origins, sess.model);
+      // The detector copies column names as written, maybe qualified; the parser's are literal.
+      let read: z.infer<typeof EntryDetectionSchema> | null = null;
+      const opens = /^\s*\/trace\s*\[(?:[^\]]|\]\])+\]\./i.test(state.prompt);
+      // The parser stands alone unless a name could be a second start or does not open the command.
+      if (slash.trigger === 'slash_trace' && ((slash.origins.length > 0 && !opens) || new Set([
+        ...(sess.model ? mentionedObjects(state.prompt, sess.model, 'discovery') : []),
+        ...(state.prompt.match(NAME_TOKEN) ?? []).filter(name => name.includes('.') && sess.model && !mentionedObjects(name, sess.model, 'discovery').size)]).size > 1)) {
+        read = await detectEntry(state.prompt, ctx);
+        // Unread, the parser's reading stands, but only a name that opens the command pins a start.
+        slash = read ? { ...slash, entry: read.entry, targetColumns: read.targetColumns, origins: designatedStarts(sess, state.prompt, read.startObjectSpans) }
+          : { ...slash, origins: opens ? slash.origins : [] };
+      }
+      const origins = resolveTraceOrigins(slash.origins, sess.model);
       const resolvedOrigin = origins.size === 1 ? origins.values().next().value ?? null : null;
+      let reply = origins.size > 1 ? TRACE_START_CLARIFICATION : undefined;
       if (slash.targetColumns) {
         const traceOrigin = sess.model?.nodes.find(node => node.id === resolvedOrigin);
-        let reply: string | undefined;
         if (traceOrigin?.type !== 'table' && traceOrigin?.type !== 'view') {
           reply = CT_START_CLARIFICATION;
         } else {
           const declared = traceStartColumnNames(sess, traceOrigin.id);
-          const { unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive, 'literal');
+          const { resolved, unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive, read ? 'reference' : 'literal');
+          if (read) slash = { ...slash, targetColumns: resolved };
           if (unmatched.length) {
             const missing = [...new Set(unmatched)].map(escapeMarkdownText).join(', ');
             reply = `The loaded model could not resolve ${missing} on ${escapeMarkdownText(traceOrigin.id)}. Name existing columns to trace.`;
           }
         }
-        if (reply) {
-          deps.sink.stream(reply);
-          return { ctx, messages: [...messages, modelAssistantMessage(reply)], outcome: 'ok', toolAttempt: null, phase: 'done' };
-        }
+      }
+      if (reply) {
+        deps.sink.stream(reply);
+        return { ctx, messages: [...messages, modelAssistantMessage(reply)], outcome: 'ok', toolAttempt: null, phase: 'done' };
       }
       if (held) sess.cancelPendingExploration();
       // Bind after the cancel: a pre-cancel revision would stale-refuse this valid slash start.
@@ -683,23 +718,9 @@ export function buildAgentGraph(
       return { ctx, messages, entry: 'discovery', targetColumns: null, resolvedOrigin: null, phase: 'follow_up' };
     }
 
-    const callsBefore = deps.model.modelCalls;
-    let entry: z.infer<typeof EntryDetectionSchema>;
-    try {
-      entry = await executeInstructionPlan(deps.model, compileInstructionPlan({
-        kind: 'structured',
-        phase: 'detect_entry',
-        contract: { id: 'entry_detection', schema: EntryDetectionSchema },
-        messages: [modelUserMessage(state.prompt)],
-        system: buildEntryDetectorSystemPrompt({ ...ctx, definitions: sess.outputDefinitions }),
-        signal: deps.signal,
-      }));
-    } catch (error) {
-      if (!(error instanceof StructuredOutputError)) throw error;
-      deps.reportLifecycle?.({ type: 'classification-rejected', category: 'answer_format' });
+    const entry = await detectEntry(state.prompt, ctx);
+    if (!entry) {
       ctStartBinding = turnBinding;
-      // A missing classification never ends the turn: the question is read as discovery.
-      deps.logger?.debug(`[Entry] unclassified -> discovery code=${error.code} calls=${deps.model.modelCalls - callsBefore}`);
       return { ctx, messages, entry: 'discovery', executionTrigger: 'free_text', targetColumns: null, resolvedOrigin: null, toolAttempt: null, phase: 'detect_entry' };
     }
 
@@ -779,8 +800,9 @@ export function buildAgentGraph(
     deps.sink.status('scoping', 'Starting exploration...');
     const targetColumns = state.entry === 'column_trace' ? (state.targetColumns ?? undefined) : undefined;
     const discoveryBudget = state.executionTrigger === 'discovery_budget';
-    const requiredTerminalTool = discoveryBudget ? 'lineage_start_exploration' : undefined;
     const priorAttempt = attemptStateFor(state, 'sm_entry');
+    const nudged = priorAttempt.rejections.at(-1)?.code === REJECTION_CODES.missingRequiredToolCall;
+    const requiredTerminalTool = discoveryBudget && !nudged ? 'lineage_start_exploration' : undefined;
     const messages = state.messages;
     const sess = deps.getSession();
     const commandOrigin = state.executionTrigger === 'slash_trace' && targetColumns?.length ? state.resolvedOrigin : null;
@@ -801,7 +823,7 @@ export function buildAgentGraph(
         signal: deps.signal,
         controls: ['gate', 'refusal'],
         proseGate: 'buffer-until-tool',
-        // The budget reroute promises one approval card: a text-only reply is repaired toward it.
+        // The budget reroute promises one approval card: a first text-only reply is repaired to it.
         ...(requiredTerminalTool ? { requiredTerminalTool } : {}),
     });
     const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(plan, priorAttempt));

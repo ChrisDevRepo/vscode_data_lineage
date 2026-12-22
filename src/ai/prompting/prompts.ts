@@ -177,7 +177,7 @@ function buildActivePhasePrompt(definitions: OutputDefinitions): string {
     '',
     '`<recent_rejections>` lists faults of earlier calls; do not repeat them.',
     '',
-    'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; `questions` takes only an unvisited neighbor with `in_approved_scope: true` and no `out_of_direction`. A neighbor with `in_approved_scope: false` lies outside the filter context and is not traced; if it may be important for the user\'s question, say so in the section fields.',
+    'Flags on `neighbors[]` are committed: `already_visited` and `already_removed` neighbors take no decision; `questions` takes only an unvisited neighbor with `in_approved_scope: true`. A neighbor with `in_approved_scope: false` is not traced. Name one that supplies or receives the asked result as outside the approved scope in the section fields; leave any other out.',
   ].join('\n');
 }
 
@@ -222,12 +222,10 @@ function buildPresentationDetailContract(
 /**
  * Synthesis-phase task block: the task, evidence surfaces, authored fields and cross-field rules
  * the validator enforces here. Field wording lives in the YAML synthesis templates rendered after
- * this block. Three rules pre-empt synthesis rejections: the detail-slot sentence
- * (`findUnrenderedDetailSlotIds`), the CT coverage sentence (`findUncoveredCtChainNodes`) and the
- * id-set sentence (unknown-node-id).
+ * this block. The id-set sentence pre-empts the unknown-node-id rejection.
  *
  * CT is BB plus the column-chain rider: the shared block always ships, and a CT session adds the
- * Column Trace Chain surface and its coverage rule.
+ * Column Trace Chain surface.
  *
  * The two sentences that cite a captured SQL block by its id ship only when `detail_slots` carries
  * one; with none, the model would reuse an id that is not served.
@@ -248,11 +246,8 @@ function buildSynthesisPrompt(
     evidence,
     '',
     `- ${definitions.synthesis_section_grouping}`,
-    '- `highlight_groups[]`, `notes[]`, `summary`, `title`, `intro`: follow their named output-template instructions.',
-    '- Every node with a `detail_slots[]` entry appears in a section (`sections[].node_ids`); a highlight group or a note does not cover it.',
     ...(isCt
       ? [
-        '- In a column trace, every Column Trace Chain node in `result.scope.node_ids` without a captured detail slot appears in a section and has a note.',
         '- The backend inserts the Column Chain from validated column-flow edges after the intro and owns column-lineage tables and inventories. Do not add a Column mapping table, exhaustive lineage list or separate trace block; '
           // definitions.column_trace_details (ct)
           + definitions.column_trace_details,
@@ -288,15 +283,15 @@ function buildFollowUpPrompt(analysisMode: 'bb' | 'ct', definitions: OutputDefin
     '# Follow-Up Protocol',
     'The exploration is complete and its rendered result is on screen in the graph panel; `lineage_get_screen_state` returns its node ids and section labels and recalls what the run found per object. Quote a node fact from those findings; re-derive it with `lineage_get_object_detail` only when they do not state it, mark it stale or the user disputes it. You can walk the loaded graph or refine the visualization without starting over.',
     '',
-    'Adjust the existing graph (default):',
+    'On a request to change the graph:',
     '- Re-label or regroup sections: call `lineage_present_result` with the changed sections; a rename lists the old label in `remove_sections` and sends the new label. On a repair turn the resend rule in the rejection governs instead. Badges regenerate from section labels. The label shown on a node is its section\'s label: to rename one object\'s label, rename its section when it is alone there, else move it into a section with the new label. Send `text` only for a section you rewrite or a new label, re-deriving what you cannot quote exactly; change only the `node_ids` you were asked to.',
     '- Change graph color/role labels such as `source`, `transform`, or `target` (in the legend): update `highlight_groups[]` and call `lineage_present_result`.',
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
     ...(analysisMode === 'ct' ? [`- A request to add or remove an object is not applied: include "${OBJECTS_FIXED_TEXT}" exactly as its own sentence in \`summary\`, keep every node linked and apply the other requested edits in the same call.`] : [`- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`]),
-    '- A request for a new trace or for SQL that needs a new hop goes to discovery: call `lineage_start_exploration` with `origin` and `mission_brief`; it runs only after the user approves.',
+    '- For a new trace or SQL that needs a new hop, call `lineage_start_exploration` with `origin` and `mission_brief`; it runs only after the user approves.',
     '',
-    'Answer beyond the report in chat. For sources or consumers, use `lineage_get_scope_bundle` with the object id a tool returned. Read downstream for readers; if the loaded graph records none, say so. Edit the graph when the user asks to change it.',
+    'Answer beyond the report in chat. For sources or consumers, use `lineage_get_scope_bundle` with the object id a tool returned. Read downstream for readers; if the loaded graph records none, say so.',
     '',
     '## Chat response format',
     '',

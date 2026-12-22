@@ -86,6 +86,7 @@ const DetailSlotSchema = z.object({
   sections: z.array(z.object({ angle: z.enum(['business', 'technical']), text: NonEmptyString }).strict()),
   summary: z.string(),
   reason_for_visit: NonEmptyString.optional(),
+  exec_calls: z.array(NonEmptyString).optional(),
 }).strict();
 
 const MemorySnapshotSchema = z.object({

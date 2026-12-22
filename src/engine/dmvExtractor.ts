@@ -19,6 +19,7 @@ import {
   addUniqueKey,
   createEmptySchemaInfo,
   UNKNOWN_DB_PLATFORM,
+  keyEnforcement,
 } from './types';
 import { buildModel, normalizeName } from './modelBuilder';
 import type { CompiledParseRules } from './sqlBodyParser';
@@ -147,13 +148,11 @@ function mapEnginePlatform(result: SimpleExecuteResult): string {
 }
 
 /**
- * Whether the probe names Synapse Dedicated Pool (6) or Fabric Data Warehouse (11): they enforce no
- * key, and their catalog is not proven for the `unique-indexes` query, so it is not sent.
+ * Whether the probe names a platform that enforces no key (see {@link keyEnforcement}): its catalog
+ * is not proven for the `unique-indexes` query, so it is not sent.
  */
 export function isWarehouseEngine(platformInfo: SimpleExecuteResult | undefined): boolean {
-  if (!platformInfo?.rows.length) return false;
-  const engineEdition = parseInt(cellValue(platformInfo.rows[0], buildColumnIndex(platformInfo), 'engine_edition'), 10);
-  return engineEdition === 6 || engineEdition === 11;
+  return !!platformInfo && keyEnforcement(mapEnginePlatform(platformInfo)) === 'not_enforced';
 }
 
 function mapEngineMetadata(engineEdition: number, majorVersion: number, edition: string): string {

@@ -196,7 +196,7 @@ describe("tool-error-envelope", () => {
 
     // Every field is served required, so a held field is kept by its empty form.
     it('held: the required clause lists the same fields', () => {
-      expect(render('mission', ['/note', '/tags', '/label'])).toContain('Required fields: /mission, /origin, /ids, /sections; an empty string, [] or null keeps a held field: /note, /tags, /label.');
+      expect(render('mission', ['/note', '/tags', '/label'])).toContain('Required fields: /mission, /origin, /ids, /sections; an empty string, [] or null keeps a held field, any other value replaces it: /note, /tags, /label.');
     });
   });
 });

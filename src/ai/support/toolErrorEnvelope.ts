@@ -89,11 +89,6 @@ const BACKEND_FAULT = {
 const ROUTE_FAULT = { category: 'reference', wire: REJECTION_CODES.routeValidationFailed } as const;
 /** The class of a value the backend checked against the loaded facts. */
 const CHECKED_INPUT = { category: 'value', fact: 'checked', wire: REJECTION_CODES.invalidInput } as const;
-/** The texts of a question on a neighbor outside the filter scope, by the limit holding it out. */
-const outsideScope = (limit: string) => ({
-  reason: `a neighbor of the focus outside the filter scope: ${limit}; it cannot receive a question.`,
-  hint: 'Call it out in the section fields instead of asking.',
-});
 
 /**
  * How a repair text points at the answer's prose fields; feedback 2 names them
@@ -101,18 +96,29 @@ const outsideScope = (limit: string) => ({
  */
 const SECTION_FIELDS = 'the section fields';
 
+/** The texts of a question or mapping that names an object outside the approved scope, by limit. */
+const outsideScope = (limit: string) => ({
+  reason: ((_p, f) => `${JSON.stringify(f.id)} is outside the approved scope: ${limit}.`) satisfies FaultTemplate,
+  hint: 'Leave it out here.',
+});
+const OUTSIDE_SCOPE_TEXTS = {
+  excluded_schema: outsideScope('its schema is excluded'),
+  excluded_type: outsideScope('its object type is excluded'),
+  excluded_node: outsideScope('the object is excluded'),
+  out_of_direction: outsideScope('it lies against the analysis direction'),
+  depth_limit: outsideScope('it lies beyond the depth limit'),
+};
+
 const PROCEDURE_OUTPUT_REPAIR = {
-  hint: 'A /column_flow entry needs an in-scope SQL destination or an already-qualified incoming output. '
-    + 'Send /column_flow as [] when none qualify. '
-    + `Keep findings about out-of-scope writes and final result sets in ${SECTION_FIELDS}.`,
-  prose: true,
+  hint: 'Set writes_to to the in-scope table the procedure writes. When it writes none, send one entry per received column it reads: that column as out_col and as source, writes_to null.',
   step: 'For a write beyond scope, name the destination column and the boundary that ends the trace.',
 } as const;
 
 const TARGET_COLUMNS_STEP = 'For CT, match the requested columns to the origin and send one name per /targetColumns entry.';
-const PRUNE_CONFLICT_STEP = 'Trace the neighbor\'s role in the focus SQL. Put only off-path neighbors in /prune_neighbors.';
+const PRUNE_CONFLICT_STEP = 'If the neighbor is relevant to the question, drop the prune; else drop its other entries.';
 
-const EMPTY_COLUMN_FLOW = 'This hop has no eligible column output. Resend /column_flow as [].';
+/** When a column is mapped; without such a column the object goes. */
+const MAP_IMPACT = 'Map a column that supplies a traced value or has an impact on its rows or value';
 
 /** The reason of an object id the loaded model lacks, shared by its table rows. */
 const NOT_IN_MODEL = 'not an object of the loaded model.';
@@ -170,6 +176,7 @@ const BOTH_DEPTH_SIDES = 'both depth sides are 0';
 /** The repair of an origin the loaded model lacks, shared by its table rows. */
 const ORIGIN_REPAIR = 'Resolve /origin with lineage_search_objects.';
 export const CT_START_CLARIFICATION = 'Choose one table or view as the start object and name its columns to trace.';
+export const TRACE_START_CLARIFICATION = 'Choose one object as the start of the trace.';
 
 /**
  * Every issue code's fixed category and fault/correction text: each registry code and each schema
@@ -202,6 +209,7 @@ export const ISSUES = {
       // The hint names its field: another fault's hint (a backslash repair) may precede it
       // in the same line.
       empty: { reason: 'required: it is empty, and nothing is held or committed to keep.', hint: pointer => `Send a value for ${pointer}.` },
+      unheld: { reason: 'required: null keeps a held value, and none is held.', hint: pointer => `Send the entries of ${pointer}, or [] when none.` },
     },
   },
   enum: {
@@ -399,7 +407,7 @@ export const ISSUES = {
     category: 'stage',
     label: 'the current node cannot be pruned',
     correction: 'Submit findings for the current hop with lineage_submit_findings.',
-    text: 'The current node did not arrive only through a forwarded table, so it cannot remove itself.',
+    text: 'The current node cannot remove itself: it is the origin, has a recorded column or was not reached only through tables.',
   },
   [REJECTION_CODES.routeValidationFailed]: {
     ...ROUTE_FAULT,
@@ -435,7 +443,13 @@ export const ISSUES = {
     ...ROUTE_FAULT,
     label: 'neither mapped in /column_flow nor named in /prune_neighbors',
     text: (_p, f) => `Open neighbor ${JSON.stringify(f.id)} still needs a decision.`,
-    correction: 'A neighbor takes one action: map a direct or indirect column to or from it in /column_flow, or prune it in /prune_neighbors.',
+    correction: 'A neighbor takes one action: cover it with a direct or indirect column in /column_flow, or prune it in /prune_neighbors.',
+    step: `${MAP_IMPACT}; otherwise prune the object.`,
+    texts: {
+      focus: { reason: 'No column is recorded at this object.', hint: `${MAP_IMPACT}; otherwise call lineage_prune_current.` },
+      detached: { reason: 'This object is named only by columns that touch no traced column.', hint: `${MAP_IMPACT}; otherwise drop the entry and prune the object.` },
+      untraced: { reason: 'No column is recorded at this object.', hint: 'Call lineage_prune_current.' },
+    },
   },
   bad_return_target: {
     ...ROUTE_FAULT,
@@ -456,15 +470,8 @@ export const ISSUES = {
     label: 'not a neighbor of the focus',
     correction: 'An entry of /questions can only name a neighbor listed in `<hop_context>`.',
     prose: true,
-    proseStep: (entry, prose) => `Move the content of ${entry} to ${prose} and state that this neighbor lies outside the filter scope.`,
-    texts: {
-      // The approval-contract limit that holds a neighbor out: call it out, never ask.
-      excluded_schema: outsideScope('its schema is excluded'),
-      excluded_type: outsideScope('its object type is excluded'),
-      excluded_node: outsideScope('the object is excluded'),
-      out_of_direction: outsideScope('it lies against the analysis direction'),
-      depth_limit: outsideScope('it lies beyond the depth limit'),
-    },
+    proseStep: (entry, prose) => `Move the content of ${entry} to ${prose}.`,
+    texts: OUTSIDE_SCOPE_TEXTS,
   },
   prune_absent: {
     ...CHECKED_INPUT,
@@ -479,8 +486,8 @@ export const ISSUES = {
     texts: {
       origin: 'the origin; it stays in every answer.',
       not_neighbor: 'not a neighbor of the focus.',
-      visited: 'already visited, or the object the focus was reached through; it stays on the answer path.',
-      analyzed: 'already recorded as analyzed; it stays on the answer path.',
+      visited: 'already visited, or the object the focus was reached through; it stays.',
+      analyzed: 'already recorded as analyzed; it stays.',
     },
   },
   [REJECTION_CODES.outColNotOnNode]: {
@@ -490,9 +497,7 @@ export const ISSUES = {
     correction: 'Recheck the exact object and column identity against the supplied SQL; do not guess a replacement.',
     texts: {
       inactive: 'out_col is not an active tracked column',
-      focus_metadata: (_p, f) => `Column metadata is unavailable for ${f.type} ${f.focus}; out_col cannot be verified.`,
       focus: (_p, f) => `out_col does not exist on ${f.focus}`,
-      writes_to_metadata: (_p, f) => `Column metadata is unavailable for the writes_to ${f.type}; its destination column cannot be verified.`,
       writes_to: 'The writes_to column does not exist on the writes_to node.',
     },
   },
@@ -502,11 +507,12 @@ export const ISSUES = {
     correction: 'Send out_col as a column of the `<column_trace>` Active columns list.',
     acceptsAt: 'out_col',
     texts: {
+      untraced: { reason: 'This object received no traced column, so a direct source connects to nothing.', hint: 'Call lineage_prune_current.' },
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
       detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
       other_value: {
-        reason: 'lists no tracked column of this hop as a value source.', hint: 'Drop an entry whose value comes from no tracked column.',
-        step: 'Keep only the entries that take their value from a tracked column or list row conditions (combine, filter) alone.',
+        reason: 'lists no tracked column of this hop as a source.', hint: 'List its tracked source, or drop the entry.',
+        step: 'Keep only entries that list a tracked column or only indirect sources (combine, filter).',
       },
       disconnected: { reason: 'is disconnected from the tracked columns of this hop.', hint: ATTACH_LINKS },
       unbound_procedure_output: {
@@ -525,14 +531,12 @@ export const ISSUES = {
       blank: 'An upstream column reference must name a non-empty column; procedure metadata fallback does not supply a column identity.',
       literal: `The upstream column is a literal, not a column reference — explain literals in ${SECTION_FIELDS}`,
       source: 'The upstream column does not exist on its node.',
-      metadata: (_p, f) => `Column metadata is unavailable for the upstream ${f.type}; its column cannot be verified.`,
     },
   },
   [REJECTION_CODES.writesToNamesReader]: {
     category: 'reference',
     label: 'a downstream reader, not a write destination',
-    correction: `${REPAIR_WRITE_TARGET} A downstream reader is never a write destination; `
-      + 'every open neighbor you do not prune is visited anyway.',
+    correction: `${REPAIR_WRITE_TARGET} A downstream reader is covered by the outputs you map, never by writes_to.`,
     texts: {
       no_dependency: (_p, f) => `${f.focus} has no recorded dependency into the writes_to node — a write destination is a node this hop writes.`,
       reader: (_p, f) => `The writes_to node only reads ${f.focus} — a downstream reader is never the write destination.`,
@@ -547,14 +551,9 @@ export const ISSUES = {
   },
   [REJECTION_CODES.columnOutOfScope]: {
     category: 'reference',
-    prose: true,
     label: 'column outside the approved scope',
     correction: '/column_flow names only in-scope objects.',
-    texts: {
-      excluded: (_p, f) => `The object is out of scope (excluded ${f.axis === 'node_id' ? 'object' : f.axis}).`,
-      out_of_direction: 'The object is out of scope (out of direction).',
-      depth: (_p, f) => `The object is out of scope (at depth ${f.depth}, past the limit ${f.limit}).`,
-    },
+    texts: OUTSIDE_SCOPE_TEXTS,
   },
   [REJECTION_CODES.evidenceIdUnknown]: {
     category: 'value',
@@ -738,7 +737,7 @@ export const ISSUES = {
     label: 'not a declared column of the origin',
     text: {
       reason: (_p, f) => `/targetColumns names columns that are not on ${f.origin}${f.columns ? '' : ', which exposes no column metadata of its own'}.`,
-      hint: 'Provide valid columns, ask the user to clarify, or set /analysisMode to "bb".',
+      hint: 'Send the declared column name; lineage_get_object_detail lists them. When none matches, ask the user which column is meant.',
     },
   },
   [REJECTION_CODES.targetColumnsNameObjects]: {
@@ -771,10 +770,10 @@ export const NOTICES = {
       writes_to: 'writes_to target is absent from the loaded model.',
       upstream: 'Upstream node is absent from the loaded model.',
       caller: 'A caller-context investigation accepts real read contributors of the function or its declared callers, not unrelated loaded objects.',
+      past_skipped: 'The traced columns ended before this object, so its column entry is not stored.',
       neighbor: (_p, f) => `Upstream node has no dependency edge to ${f.focus}; a column contributor is a neighbor of the focus or a read supplier of its declared scalar caller.`,
     },
   },
-  self_loop_column: { text: 'The upstream column is identical to its own destination.' },
   caller_context_ineligible: { text: 'The question target cannot take a caller context on this hop.' },
   prune_noop_outside: { text: 'outside the approved scope (excluded, against the direction or past the depth limit); the walk never reaches it, so there is nothing to prune.' },
   prune_noop_removed: { text: 'already pruned on an earlier hop.' },
@@ -1450,12 +1449,18 @@ interface FeedbackFactParts {
   readonly tail: string[];
 }
 
+/** The neighbors a rejection leaves without a decision; that fault has no path in the call. */
+function openNeighbors({ detail }: Pick<ToolRejection, 'detail'>): string[] {
+  return Array.isArray(detail) ? detail.flatMap(item => (isRecord(item) && item.code === 'neighbor_unaddressed' ? [String(item.id)] : [])) : [];
+}
+
 /**
  * Feedback 2: the facts feedback 1 lacked, from the served schema alone (never a sent value). An
  * unknown key gets the nearest enclosing object that defines it, the home of prose and the shape of
  * the object it was sent in; any other fault the shape of its object or list, else the field's
- * meaning and the constraints of its schema the fault did not state. A fault with no path gets the
- * tool that ends the step and the tools this step offers.
+ * meaning and the constraints of its schema the fault did not state. An open neighbor gets the form
+ * of both decisions; any other fault with no path the tool that ends the step and the tools this
+ * step offers.
  *
  * @param schema - The tool's input schema as served when the rejection renders.
  * @param context - The rejected tool, the tool that ends the step and the tools the step offers.
@@ -1463,6 +1468,8 @@ interface FeedbackFactParts {
 function feedbackFactParts(rejection: ToolRejection, schema: (() => z.ZodType | undefined) | undefined, context: FeedbackContext): FeedbackFactParts {
   const faults = levelFaults(rejection);
   const none: FeedbackFactParts = { head: [], fields: [], tail: [] };
+  const open = openNeighbors(rejection);
+  if (faults.length === 0 && open.length > 0) return { ...none, head: [`A mapping names the neighbor in upstream_columns, or in writes_to for a table this object writes; a prune is "prune_neighbors": [${open.map(id => `{"id": ${JSON.stringify(id)}}`).join(', ')}].`] };
   // The rejected tool is no way out, even when it ends the step.
   if (faults.length === 0) return { ...none, head: [...(context.terminal && context.terminal.tool !== context.toolName ? stepTerminal(context.terminal) : []), ...offeredTools(context)] };
   const served = schema?.();
@@ -2009,6 +2016,7 @@ export function renderFeedbackSteps(
 ): RejectionLine[] {
   const served = schema?.();
   const faults = levelFaults(rejection);
+  if (faults.length === 0 && openNeighbors(rejection).length > 0) return [{ kind: 'step', text: `1. ${ISSUES.neighbor_unaddressed.step}` }];
   if (faults.length === 0) return wayOut(context).map(text => ({ kind: 'exit', text }));
   // Two steps at one field are one step offering both.
   const checks = checksOf(rejection);
@@ -2269,7 +2277,8 @@ export const NOTHING_HELD = 'Nothing is held';
  * resent with the owed fields ({@link owedFields}), this call's failed ones first; otherwise the
  * owed fields are required and the held ones are named as kept by their empty form (every field
  * is served required, so none is left out). A failed list without a keyed resend rule is resent
- * whole. Held entries a repair replaces by `index` are one line before the rule: a highlight group
+ * whole. A held draft merges its lists, so there another value does not replace the whole field.
+ * Held entries a repair replaces by `index` are one line before the rule: a highlight group
  * has no empty form that keeps its color and node ids.
  */
 function resendRule(failed: readonly string[], held: readonly string[], wholeList: string | undefined,
@@ -2285,7 +2294,7 @@ function resendRule(failed: readonly string[], held: readonly string[], wholeLis
   const kept = [...new Set(held)].filter(pointer => !failed.includes(pointer) && !required.includes(pointer));
   const clauses = [
     ...(required.length > 0 ? [`required fields: ${required.join(', ')}`] : []),
-    ...(kept.length > 0 ? [`an empty string, [] or null keeps a held field: ${kept.join(', ')}`] : []),
+    ...(kept.length > 0 ? [`an empty string, [] or null keeps a held field${heldDraft ? '' : ', any other value replaces it'}: ${kept.join(', ')}`] : []),
     ...(wholeList ? [wholeList] : []),
   ].join('; ');
   const entries = heldDraft?.entries ?? [];
@@ -2647,7 +2656,7 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
     hint: routeDirectives(errors),
     detail: errors.map(e => ({
       id: e.id,
-      ...(e.path ? { path: e.path } : {}),
+      ...(e.path ? { path: e.path } : { code: routeRow(e.kind) }),
       reason: e.reason,
     })),
     checks: errors.flatMap(e => (e.columns ? [{ path: e.path ?? '', object: e.id, columns: e.columns }] : [])),
@@ -2662,12 +2671,9 @@ export function renderRoutes(errors: readonly FatalRoute[]): GroupSource {
  */
 function routeDirectives(errors: readonly FatalRoute[]): string {
   const row = (e: FatalRoute) => FAULT_ROW[routeRow(e.kind)];
-  // Only this retry knows there are no eligible outputs. History keeps the conditional remedy.
-  const own = (e: FatalRoute) => e.emptyColumnFlow && e.variant === 'unbound_procedure_output'
-    ? EMPTY_COLUMN_FLOW : variantPart(routeRow(e.kind), e.variant, 'hint');
+  const own = (e: FatalRoute) => variantPart(routeRow(e.kind), e.variant, 'hint');
   const hints = new Set([...errors.filter(e => !own(e)).flatMap(e => row(e).correction ?? []), ...errors.flatMap(e => own(e) ?? [])]);
-  const hint = [...hints].join(' ');
-  return errors.some(e => e.emptyColumnFlow) && !hints.has(EMPTY_COLUMN_FLOW) ? `${hint}\n${EMPTY_COLUMN_FLOW}` : hint;
+  return [...hints].join(' ');
 }
 
 /** Longest object key quoted whole; a longer key is reported by length alone, never as a prefix. */

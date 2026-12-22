@@ -165,11 +165,7 @@ business_capture:
     8. Gaps.
 
     <scope_relevance>
-    A sink that records the run itself — which procedure ran, when, with
-    what outcome — is a sidecar in this business section: one line inside
-    the section it hangs off, never a section of its own. A sink holding
-    the traced column's own values, before/after or as-of, is a business
-    audit trail: a consumer, one line.
+    A table that only logs the run gets one line.
     </scope_relevance>
   example: ""
 
@@ -202,11 +198,11 @@ structural_callouts:
 
 # ── Column trace capture (active phase, column trace only) ───────────────────
 
-# Column trace, analysis step: what to explain for each traced column, beside the recipes above. Keep the name `column_flow`: the app reads that answer field.
+# Column trace, analysis step: what to explain for each traced column, beside the recipes above. Free to change.
 column_trace_capture:
   stages: [active]
   instruction: |
-    Map Active columns and their in-scope SQL sources in column_flow. Explain each effect on these columns once, briefly. Reserve Gaps for missing evidence that changes the answer at this hop.
+    Explain each impact on the Active columns once. Reserve Gaps for missing evidence that changes the answer at this hop.
 
 # ── Cross-section rendering at synthesis ─────────────────────────────────────
 
@@ -217,13 +213,12 @@ general:
   stages: [synthesis]
   instruction: |
     Render what the captured bodies contain, business meaning first; nothing is invented to fill a bullet:
-    - **Section structure**: use only these bold labels, in this order when applicable: {{sections}}. Embed formulas in the relevant rule or step, on their own lines with explanation or in a table with short descriptions. In a table cell, write cardinality or absolute value as `\lvert…\rvert` or in prose; a bare `|` inside `$…$` splits the cell. Never make a Formulas subsection or isolated inventory. Put lifecycle transitions under Steps and normal defaults under Rules and branches. Business explains meaning and consequences, technical explains execution, and both states shared facts once. Omit empty or inapplicable labels, including None/not applicable boilerplate and lists of absent mechanisms. Gaps contains only material unresolved questions. Preserve substantive facts without repeated wording.
+    - **Section structure**: use only these bold labels, in this order when applicable: {{sections}}. Embed formulas in the relevant rule or step, on their own lines with explanation or in a table with short descriptions. In a table cell, write cardinality or absolute value as `\lvert…\rvert` or in prose; a bare `|` inside `$…$` splits the cell. Never make a Formulas subsection or isolated inventory. Put lifecycle transitions under Steps and normal defaults under Rules and branches. Omit empty or inapplicable labels, including None/not applicable boilerplate and lists of absent mechanisms. Gaps contains only material unresolved questions. Preserve substantive facts without repeated wording.
     - **Steps**: a real markdown numbered list, one step per line. Put tables and SQL fences on separate lines with blank lines around them.
-    - **Column renames**: where a rename is stated, pair the old and new name in prose.
     - **Source guards**: short WHERE / JOIN / MERGE predicates, not whole statements.
     - **Status lifecycles**: numbered transitions.
     - **Callouts**: each captured ⚠️ sits once, in its section, as its own markdown list item (`- ⚠️ …`), never merged onto the same line as another callout; impact before mechanism in a business mission.
-    - **Scope**: a side branch the question did not ask about is one line in the section it hangs off — never a section, a highlight, or a deletion. A column trace follows the traced column's value chain within approved scope, distinguishing terminal sources from scope boundaries.
+    - **Scope**: a side branch the question did not ask about is one line in the section it hangs off — never a section, a highlight, or a deletion.
   example: ""
 
 # ── Big-picture ETL closing — technical angle only ───────────────────────────
@@ -263,14 +258,11 @@ definitions:
   # Column trace, analysis step: the instruction under the traced columns is built from the next four entries.
   # When only the traced columns may be recorded as outputs: `column_trace_incoming_tasks` (at a procedure
   # `column_trace_procedure_inputs` instead), then `column_trace_narrow_outputs`; otherwise `column_trace_open_outputs`.
-  # At a procedure: how a written column is read. Keep the meaning of an omitted column: the app checks it.
+  # At a procedure: how a written column is read.
   column_trace_procedure_inputs:
     scope: ct
     text: >-
-      For procedure writes, trace the destination column’s assignment in the SQL. A supplied
-      expression or literal is explicit. An omitted INSERT column or DEFAULT leaves the value
-      to the destination. Keep the columns deciding row eligibility as indirect suppliers; exclude
-      the destination itself from `upstream_columns`.
+      For procedure writes, trace the destination column’s assignment in the SQL. Columns deciding which rows of the destination table get the value or are removed are indirect sources, its own columns included.
   # Not at a procedure: the line under the incoming columns. Rarely worth changing.
   column_trace_incoming_tasks:
     scope: ct
@@ -279,36 +271,33 @@ definitions:
   column_trace_narrow_outputs:
     scope: ct
     text: >-
-      Record in-scope contributors in `column_flow` only for these Active columns (`out_col` must
-      be one of them); keep downstream renames outside this list, out-of-scope sources, and unrelated
-      column analysis in the section fields.
-  # Any output that takes its value from an incoming column may be recorded, renamed ones included.
-  # Keep that limit: the app refuses an output whose value comes only from other columns.
+      Record in-scope sources in `column_flow` only for these Active columns; renames outside this
+      list and other facts the question needs go in the section fields.
+  # Any output that an incoming column supplies, or whose value or rows it decides, may be recorded, renamed ones included.
+  # Keep that limit: the app refuses an output the incoming columns neither supply nor decide.
   column_trace_open_outputs:
     scope: ct
     text: >-
-      Trace each incoming column through the SQL to every output whose value comes from it, including
-      downstream renames proved by the SQL. Record all in-scope contributors in `column_flow`. Keep
-      out-of-scope sources and unrelated analysis in the section fields.
+      Trace each incoming column through the SQL to every output it supplies or whose value or rows
+      it decides, including proven renames. Record all in-scope sources in `column_flow`; other facts
+      the question needs go in the section fields.
   # Column trace, analysis step: introduces the open questions of an earlier object, one per line below it.
-  # Introduces a list; keep the colon at the end. Keep the rule that a source outside the approved scope is not listed: the app refuses it.
+  # Introduces a list; keep the colon at the end.
   column_trace_continuation:
     scope: ct
     text: >-
-      Column-chain continuations opened on an earlier hop for this focus. Address them; a source on
-      a neighbor with `in_approved_scope: false` ends the chain here: no `upstream_columns` entry,
-      the fact in the section fields:
+      Questions an earlier hop left open for these columns. Address them:
   # column_transform_classes and upstream_column_kinds describe answer fields the app checks:
   # wording that changes their meaning can cause rejected replies.
   # Column trace: what each tag means. Moving a use from one tag to another changes the edge drawn.
   # Direct tags: pass_through, compute, aggregate. Indirect tags: combine, filter. The app fixes the names and the line each draws; what each tag means is your text.
   column_transform_classes:
     scope: ct
-    text: "Classify end to end for out_col ([] if SQL unclear). Any pass_through, compute or aggregate tag creates a direct edge: pass_through unchanged out_col value, compute operands of the expression yielding out_col (including CASE conditions), aggregate for value arguments of an aggregate yielding out_col. Use combine for join, grouping, partition or ordering keys and filter for predicates selecting contributing rows. Row-only inputs get only combine/filter tags; describe intermediate operations in note. Retain mixed value and row roles. Ignore display-only sorting."
-  # Column trace: which source columns the AI lists for each output column. Keep "all value inputs and row conditions": the app refuses a neighbor left unaccounted for.
+    text: "Classify end to end for out_col. Direct supplies the value: pass_through unchanged, compute as an operand, aggregate as the argument of an aggregate. Indirect does not, but has an impact on out_col’s rows or value: combine relates or groups rows, filter selects rows or chooses the value. A column in both roles gets both tags."
+  # Column trace: which source columns the AI lists for each output column. Keep that a column with an effect on rows or value is listed: the app refuses a neighbor that is neither mapped nor pruned.
   upstream_column_kinds:
     scope: ct
-    text: "List every in-scope source of out_col. Include all value inputs and row conditions. Resolve parameters, computed aliases and caller bindings. Exclude unused expressions and this entry’s writes_to column even in comparisons (describe in section fields). Keep every other join/filter column. [] only without in-scope sources."
+    text: "List every in-scope source of out_col. Omit columns that change neither out_col’s rows nor values. Resolve parameters, computed aliases and caller bindings. [] only without in-scope sources."
   # Start of the prompt for chat replies, analysis steps and the final report: who the assistant is (role) and how lineage is written (format). Free to change.
   general_system_role:
     scope: shared
@@ -345,7 +334,7 @@ definitions:
   # Follow-up edits to a finished report: how much detail to keep. Free to change.
   completed_report_depth:
     scope: shared
-    text: Depth is the follow-up ask, not an archive lift. Keep exact node IDs, parameter names, and formulas intact in text you do author.
+    text: Keep exact node IDs, parameter names, and formulas intact in text you do author.
   # Final report: how much captured detail each section keeps. Free to change.
   synthesis_report_depth:
     scope: shared
@@ -381,11 +370,11 @@ definitions:
   # Final report: Markdown, formulas and SQL blocks. Free to change.
   synthesis_markdown:
     scope: shared
-    text: 'Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. Do not repeat simple mappings as equations or tables.'
-  # Final report: when to mention an object outside the filter, as a note on an object in the graph. Free to change.
+    text: 'Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. State simple mappings and renames in prose, not as equations or tables.'
+  # Final report: when to mention an object outside the approved scope, in the note on an object in the graph. Free to change.
   synthesis_outside_scope_notes:
     scope: shared
-    text: 'A hop''s text and `outside scope` in the flow facts show where objects lie outside the filter context. One that may be important for the question gets a `notes[]` entry on the node it hangs off: it was not traced further because it is outside the filter context.'
+    text: 'A hop''s text and `outside scope` in the flow facts show objects outside the approved scope. If the trace or the question leads to one, the caption of the node next to it says that it lies outside the approved scope and was not traced further.'
   # The three discovery_summary_* texts write a short memo of the first answer. It opens the full plan you approve, and later analysis steps read it. system: how the memo is written. Free to change.
   discovery_summary_system:
     scope: shared

@@ -102,8 +102,8 @@ export interface ColumnEdge {
    */
   note?: string;
   /**
-   * Set by delivery only: a value edge whose source is off the traced chain (a second contributor
-   * of a reached output) is indirect lineage; {@link transforms} stay as recorded.
+   * Set by delivery only: a value edge on a path that only an indirect column reaches is indirect
+   * lineage; {@link transforms} stay as recorded.
    */
   indirect?: true;
 }
@@ -459,6 +459,8 @@ interface ResultNode {
   n: string;
   /** Object type. */
   t: string;
+  /** A table's declared primary and unique keys. */
+  keys?: HopKeys;
 }
 
 /** The final, immutable output of a completed State Machine exploration. */
@@ -479,6 +481,8 @@ export interface SmResult {
    * writer is in {@link prunedWriters}. Absent when no kept node has one.
    */
   outsideWriters?: Record<string, string[]>;
+  /** The same for the readers where the walk downstream was cut; none on an upstream side. */
+  outsideReaders?: Record<string, string[]>;
   /**
    * Node id → sorted, distinct ids of its in-scope writers left out of the result: pruned by the AI
    * or cut with a pruned branch. Absent when no kept node has one.
@@ -571,7 +575,6 @@ export type InvalidRouteKind = | 'absent_contributor'
       | 'bad_out_col'
       | 'untracked_out_col'
       | 'bad_contributor_col'
-      | 'self_loop_column'
       | 'bad_writes_to_target'
       | 'exec_write_target'
       | 'bad_return_target'
@@ -617,8 +620,6 @@ export interface InvalidRoute {
      * tracked endpoint the link attaches to.
      */
     example?: { path: string; value: unknown };
-    /** Every sent output failed and no procedure output is eligible within scope. */
-    emptyColumnFlow?: true;
     /** Entries the call's `column_flow` held, for a failure at one of its entries. */
     listed?: number;
 }

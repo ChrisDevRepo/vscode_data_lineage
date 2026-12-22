@@ -12,10 +12,11 @@ import { rootPath } from '../helpers/testUtils';
 const tagsOf = (direction: 'DIRECT' | 'INDIRECT') => COLUMN_TRANSFORM_CLASSES.filter(tag => COLUMN_TRANSFORM_DIRECTION[tag] === direction);
 
 describe('column transform tags', () => {
-  it('names the direct tags of the code in the built-in text', () => {
-    const direct = tagsOf('DIRECT');
-    const list = `${direct.slice(0, -1).join(', ')} or ${direct.at(-1)}`;
-    expect(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes).toContain(`Any ${list} tag creates a direct edge`);
+  it('names each tag of the code under its role in the built-in text', () => {
+    const [direct, indirect] = BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes.split('Indirect ');
+    const named = (text: string | undefined) => COLUMN_TRANSFORM_CLASSES.filter(tag => text?.includes(tag));
+    expect(named(direct)).toEqual(tagsOf('DIRECT'));
+    expect(named(indirect)).toEqual(tagsOf('INDIRECT'));
   });
 
   it('keeps the comment of the template listing the direct and indirect tags equal to the code', () => {

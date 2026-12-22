@@ -1,7 +1,7 @@
 /**
  * Deterministic slash-command routing. `/trace` and `/search` state intent through command syntax,
- * so they route without a model classifier. Free-prose intent is decided only by the structured
- * entry detector; keyword matching over natural language never selects a route.
+ * so no model picks their route; the structured entry detector reads a `/trace` start the syntax
+ * alone does not settle, and all free prose. Keyword matching never selects a route.
  */
 import { stripBrackets } from '../../utils/sql';
 import type { AgentEntryRoute, AgentExecutionTrigger } from './state';
@@ -19,8 +19,6 @@ interface SlashRoute {
    * column, a 2-part id whole.
    */
   readonly origins: string[];
-  /** Object ids qualifying the requested columns. Object-only references are excluded. */
-  readonly columnOrigins: string[];
 }
 
 const SLASH_RE = /^\s*\/(trace|search)\b[ \t]*/i;
@@ -34,7 +32,6 @@ const BRACKET_TOKEN_RE = new RegExp(BRACKET_IDENTIFIER, 'g');
  * `[schema].[table].[column]`.
  */
 const BRACKET_CHAIN_RE = new RegExp(`(?:${BRACKET_IDENTIFIER}\\.)+${BRACKET_IDENTIFIER}`, 'g');
-const TRACE_EXCLUSION_RE = /^\s*(?:[-,;:–—]\s*)?(?:exclude|excluding)\s+$/i;
 
 /**
  * Whether the message is the host `/clear` (alias `/new`). The host handles it with no model call,
@@ -45,7 +42,7 @@ export function isClearCommand(prompt: string): boolean {
 }
 
 /**
- * Pins an entry route for a leading `/trace` or `/search`, skipping the entry-detector call.
+ * Pins an entry route for a leading `/trace` or `/search`; the graph may ask for a `/trace` start.
  * `/trace` carries `column_trace` only when the text names a fully-qualified column; otherwise it
  * stays `discovery`, so the command trigger (not a fabricated visual verdict) opens BB SM.
  *
@@ -56,10 +53,10 @@ export function detectSlashRoute(prompt: string): SlashRoute | null {
   const match = SLASH_RE.exec(prompt);
   if (!match) return null;
   if (match[1].toLowerCase() === 'search') {
-    return { entry: 'discovery', trigger: 'free_text', targetColumns: null, origins: [], columnOrigins: [] };
+    return { entry: 'discovery', trigger: 'free_text', targetColumns: null, origins: [] };
   }
-  const { columns, origins, columnOrigins } = parseTraceNames(prompt.slice(match[0].length).trimStart());
-  return { entry: columns ? 'column_trace' : 'discovery', trigger: 'slash_trace', targetColumns: columns, origins, columnOrigins };
+  const { columns, origins } = parseTraceNames(prompt.slice(match[0].length).trimStart());
+  return { entry: columns ? 'column_trace' : 'discovery', trigger: 'slash_trace', targetColumns: columns, origins };
 }
 
 /**
@@ -67,28 +64,17 @@ export function detectSlashRoute(prompt: string): SlashRoute | null {
  * of 3+ parts (`[schema].[table].[column]`) contributes its last token as a column and the rest as
  * an object id; a 2-part `[schema].[object]` is an object id whole, no column; a bare `[X]` is
  * neither. Two ids named separately in one sentence never combine into a fabricated chain.
- * With a leading argument, a name introduced by an explicit exclusion is outside the start scope.
  * `columns` is `null` when none were named.
  */
-function parseTraceNames(text: string): { columns: string[] | null; origins: string[]; columnOrigins: string[] } {
+function parseTraceNames(text: string): { columns: string[] | null; origins: string[] } {
   const columns: string[] = [];
   const origins = new Set<string>();
-  const columnOrigins = new Set<string>();
-  const chains = [...text.matchAll(BRACKET_CHAIN_RE)];
-  const startsWithArgument = chains[0]?.index === 0;
-  let previousEnd = 0;
-  for (const chainMatch of chains) {
-    const gap = text.slice(previousEnd, chainMatch.index);
-    previousEnd = chainMatch.index + chainMatch[0].length;
-    if (startsWithArgument && TRACE_EXCLUSION_RE.test(gap)) continue;
+  for (const chainMatch of text.matchAll(BRACKET_CHAIN_RE)) {
     const tokens = [...chainMatch[0].matchAll(BRACKET_TOKEN_RE)].map(m => m[0]);
     const hasColumn = tokens.length >= 3;
     const origin = (hasColumn ? tokens.slice(0, -1) : tokens).join('.');
-    if (hasColumn) {
-      columns.push(stripBrackets(tokens[tokens.length - 1]).trim());
-      columnOrigins.add(origin);
-    }
+    if (hasColumn) columns.push(stripBrackets(tokens[tokens.length - 1]).trim());
     origins.add(origin);
   }
-  return { columns: columns.length > 0 ? columns : null, origins: [...origins], columnOrigins: [...columnOrigins] };
+  return { columns: columns.length > 0 ? columns : null, origins: [...origins] };
 }

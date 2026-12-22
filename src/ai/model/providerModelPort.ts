@@ -304,7 +304,7 @@ export class ProviderModelPort implements ModelPort {
         );
       }
 
-      this.logUsage({ phase: input.phase, finishReason, text, observedParts: content.length, toolCalls: toolCalls.length, startedAt, fitFields, usage });
+      this.logUsage({ phase: input.phase, finishReason, text, toolCalls: toolCalls.length, startedAt, fitFields, usage });
       return {
         status: 'completed',
         message,
@@ -339,7 +339,7 @@ export class ProviderModelPort implements ModelPort {
       phase: input.phase,
       structured: { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.instructionContext?.schemaId },
     }, report);
-    this.logUsage({ phase: input.phase, finishReason, text: message.text, observedParts: contentParts(message), toolCalls: toolCalls.length, startedAt, fitFields, usage });
+    this.logUsage({ phase: input.phase, finishReason, text: message.text, toolCalls: toolCalls.length, startedAt, fitFields, usage });
     const hasExtraCalls = jsonReply
       ? toolCalls.length > 0 || message.response_metadata.normalized_finish_reason === 'tool_call'
       : toolCalls.length > 1;
@@ -391,7 +391,7 @@ export class ProviderModelPort implements ModelPort {
       signal: input.signal,
       phase: input.phase,
     }, report);
-    this.logUsage({ phase: input.phase, finishReason, text: message.text, observedParts: contentParts(message), toolCalls: toolCalls.length, startedAt, fitFields, usage });
+    this.logUsage({ phase: input.phase, finishReason, text: message.text, toolCalls: toolCalls.length, startedAt, fitFields, usage });
     if (toolCalls.length > 0) {
       throw new ModelPortError(
         'unsupported_response',
@@ -406,7 +406,6 @@ export class ProviderModelPort implements ModelPort {
     readonly phase: string | undefined;
     readonly finishReason: string;
     readonly text: string;
-    readonly observedParts: number;
     readonly toolCalls: number;
     readonly startedAt: number;
     readonly fitFields: string;
@@ -414,7 +413,7 @@ export class ProviderModelPort implements ModelPort {
   }): void {
     this.options.logger?.debug(
       `usage phase=${call.phase} outcome=${call.finishReason} call=${this.modelCalls}`
-      + ` observed_parts=${call.observedParts} observed_text_chars=${call.text.length}`
+      + ` observed_text_chars=${call.text.length}`
       + ` tool_calls=${call.toolCalls} duration_ms=${Date.now() - call.startedAt}`
       + call.fitFields + usageFields(call.usage),
     );
@@ -694,10 +693,6 @@ const WIRE_BODY_FIELDS = [
 ] as const;
 
 const WIRE_ROLES: Readonly<Record<string, string>> = { human: 'user', ai: 'assistant' };
-
-/** The reply's content parts: the array length, or one for a non-empty string. */
-const contentParts = (message: AIMessageChunk): number =>
-  typeof message.content === 'string' ? (message.content ? 1 : 0) : message.content.length;
 
 function toWirePart(value: unknown): WirePart {
   return { type: 'text', value: typeof value === 'string' ? value : JSON.stringify(value) };

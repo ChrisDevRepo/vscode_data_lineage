@@ -31,6 +31,14 @@ export function buildBareGraph(model: DatabaseModel): Graph {
   return graph;
 }
 
+/** The graph a column trace walks: `graph` without the links that only EXEC a procedure. */
+export function columnTraceGraph(graph: Graph, model: DatabaseModel): Graph {
+  const flows = new Set(model.edges.filter(edge => edge.type !== 'exec').map(edge => `${edge.source}→${edge.target}`));
+  const walk = graph.copy();
+  for (const { source, target } of model.edges) if (!flows.has(`${source}→${target}`) && walk.hasEdge(source, target)) walk.dropEdge(source, target);
+  return walk;
+}
+
 /** Builds a lookup map for nodes by their ID. */
 export function buildNodeMap(model: DatabaseModel): Map<string, LineageNode> {
   const m = new Map<string, LineageNode>();

@@ -89,7 +89,7 @@ const START_EXCLUDE_TYPES_DESCRIPTION = 'Object types excluded from the approved
 const FRESH_EXCLUSION = ' Every exclusion list adds to what the GUI filter excludes; `[]` adds none.';
 const START_EXCLUDE_SCHEMAS_DESCRIPTION = 'Schema names excluded from the approved scope.';
 const START_EXCLUDE_NODE_IDS_DESCRIPTION = 'Resolved object IDs to remove, including dependent branches reachable only through them.';
-const START_PASS_NODE_IDS_DESCRIPTION = 'Resolved object IDs to keep as topology-only passthrough nodes without analyzing them; the mapping for objects the user said to ignore or skip.';
+const START_PASS_NODE_IDS_DESCRIPTION = 'Resolved object IDs to keep in the graph without analyzing them: objects the user said to ignore or skip.';
 
 const StartOriginSchema = z.string().min(1);
 const START_ORIGIN_DESCRIPTION = 'Canonical object ID that anchors a fresh exploration.';
@@ -300,10 +300,10 @@ const SECTION_FIELDS = {
  * they cannot drift. `unnamed` states what happens to an unlisted neighbor.
  */
 const pruneNeighborsDescription = (unnamed: string): string =>
-  'Name each `can_prune: true` neighbor this node\'s SQL shows is off the path. A named neighbor is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
+  'Name each `can_prune: true` neighbor that is not relevant to the question. It is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
   + unnamed;
-const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('Unlisted prunable neighbors are kept and visited.');
-const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('An unlisted prunable read/write neighbor must supply an `upstream_columns` column or receive a mapped column. Unlisted EXEC-only neighbors stay without columns.');
+const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('The others are kept.');
+const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('Every other one needs a direct or indirect column in `column_flow`.');
 
 /**
  * Single source for the neighbor id describe text of `prune_neighbors[].id` and
@@ -318,7 +318,7 @@ export const PruneNeighborSchema = z.object({
 
 /** `questions` describe text; CT adds the column-continuation clause. */
 const questionsDescription = (clause: string): string =>
-  `Ask a kept, eligible neighbor only what its SQL must answer${clause}; \`[]\` for none.`;
+  `Ask a kept neighbor only what its SQL must answer${clause}; \`[]\` for none.`;
 const QUESTIONS_DESCRIPTION = questionsDescription('');
 const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column continuation');
 
@@ -339,9 +339,9 @@ const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
 const COLUMN_FLOW_NOTE_MAX = 200;
 
 const ColumnRefSchema = z.object({
-  node: ModelNodeIdSchema.describe('ID of the node supplying this column. For scalar calls, use the input column\'s source, never a columnless function.'),
+  node: ModelNodeIdSchema.describe('ID of the node that has this column. For scalar calls, use the input column\'s source, never a columnless function.'),
   col: z.string().describe('The source column on that neighbor.'),
-  transforms: z.array(ColumnTransformClassSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes),
+  transforms: z.array(ColumnTransformClassSchema).min(1).describe(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes),
   note: z.string().max(COLUMN_FLOW_NOTE_MAX).nullable().describe(
     'The deciding expression, at most ~12 words.',
   ),
@@ -366,14 +366,14 @@ const WriteDestination = ColumnFlowWritesToObject.extend({
 const ColumnFlowEntrySchema = z.object({
   out_col: z.string().describe(OUT_COL_DESCRIPTION),
   upstream_columns: z.array(ColumnRefSchema).describe(BUNDLED_OUTPUT_DEFINITIONS.upstream_column_kinds),
-  writes_to: WriteDestination.nullable().describe('The in-scope destination of a procedure write. Send null without a destination or on any other object. Keep row-eligibility sources as indirect suppliers for either assignment.'),
+  writes_to: WriteDestination.nullable().describe('The in-scope destination of a procedure write. Send null without a destination or on any other object.'),
   returns_to: ColumnFlowWritesToObject.nullable().describe('The caller output from caller_output_targets this scalar-return task supplies; null on any other hop.'),
   source_outside_scope: z.boolean().describe(OUTSIDE_SCOPE_SOURCE_DESCRIPTION),
 }).strict();
 
 /**
  * The engine's form of a `column_flow` list (`ColumnFlowEntry`, also a held draft's): a part the
- * served entry sends as null, false or [] may be absent.
+ * served entry sends as null or false may be absent.
  */
 const EngineColumnFlowSchema = z.array(ColumnFlowEntrySchema.partial({ writes_to: true, returns_to: true, source_outside_scope: true })
   .extend({
@@ -391,11 +391,10 @@ const EngineColumnFlowSchema = z.array(ColumnFlowEntrySchema.partial({ writes_to
 const HopVerdictSchema = z.enum(['analyze', 'passthrough']);
 
 const HOP_VERDICT_DESCRIPTION =
-  'analyze: transforms data on the answer path (a calculation, condition, filter, join or status change). '
-  + 'passthrough: on the path, handing values on unchanged. '
-  + 'The focus stays.';
+  'analyze: transforms data (a calculation, condition, filter, join or status change). '
+  + 'passthrough: hands values on unchanged.';
 
-const COLUMN_FLOW_DESCRIPTION = 'One entry per output that is a tracked column or takes its value from one; for procedures, one per in-scope destination, set in writes_to. Without a write, map only outputs named on the procedure by the incoming task. Describe other result sets in the section. [] when none.';
+const COLUMN_FLOW_DESCRIPTION = 'One entry per traced output; for procedures, one per in-scope destination, set in writes_to, or per incoming column read when there is none. Describe result sets in the section. [] when none; null keeps held.';
 
 const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).nullable().describe(COLUMN_FLOW_DESCRIPTION);
 
@@ -463,7 +462,7 @@ function refineSubmitFindingsShape(value: Readonly<Record<string, unknown>>, ctx
   const unsent = kept.filter(field => blank(value[field]));
   const sections = fresh ? (classification || unsent.length === kept.length ? unsent : []) : unsent.filter(owed);
   const nulls = (['verdict', 'column_flow'] as const).filter(field => value[field] === null && owed(field));
-  for (const field of nulls) ctx.addIssue(rowIssue('missing', 'empty', [field]));
+  for (const field of nulls) ctx.addIssue(rowIssue('missing', field === 'column_flow' ? 'unheld' : 'empty', [field]));
   for (const field of [...sections, ...(owed('summary') && blank(value.summary) ? ['summary'] : [])]) {
     ctx.addIssue(rowIssue('missing', 'verdict', [field], verdict.success ? { verdict: verdict.data } : {}));
   }
@@ -569,7 +568,7 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
 
 /**
  * The CT `column_flow` list of one hop: the served entry with the hop's facts as parse checks.
- * `out_col` is one of the tracked `outCols`, `writes_to` is null unless the focus is a procedure,
+ * `out_col` without `writes_to` is one of `outCols`; `writes_to` is null off a procedure,
  * an `upstream_columns[].node` is a metadata source ({@link columnSourceNodeSchema}) and a hop
  * with no eligible output takes no entry. `returns_to` is null without caller targets; an
  * authored target is checked against `caller_output_targets` by `bad_return_target`.
@@ -592,7 +591,7 @@ export function hopColumnFlowSchema(
       value.upstream_columns.forEach((source, index) => {
         if (!isIndirectOnly(source.transforms)) ctx.addIssue({
           code: 'custom', path: ['upstream_columns', index, 'transforms'],
-          message: 'An omitted assignment has only row-eligibility sources (combine or filter).',
+          message: 'An omitted assignment has only indirect sources (combine or filter).',
         });
       });
       if (value.source_outside_scope) ctx.addIssue({
@@ -600,7 +599,7 @@ export function hopColumnFlowSchema(
       });
     }
     if (!hop) return;
-    if (hop.outCols?.length && !hop.outCols.includes(value.out_col)) {
+    if (hop.outCols?.length && !value.writes_to && !hop.outCols.includes(value.out_col)) {
       ctx.addIssue({ code: 'invalid_value', values: [...hop.outCols], input: value.out_col, path: ['out_col'] });
     }
     if (!hop.writesTo && value.writes_to !== null) ctx.addIssue({ code: 'invalid_type', expected: 'null', input: value.writes_to, path: ['writes_to'] });
@@ -969,7 +968,7 @@ const PresentResultSectionItemSchema = z.object({
 const SECTION_PROSE = { prose: ['/sections/*/text'] } as const;
 
 const PRESENT_RESULT_SECTIONS_DESCRIPTION =
-  'At least one section, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one; unnamed sections are kept; after a failed label or text, an unindexed list replaces the held ones. Drop one in `remove_sections`.';
+  'At least one section unless held, keyed by label (case and spacing ignored): a label on file replaces that section, a new label adds one; unnamed sections are kept; after a failed label or text, an unindexed list replaces the held ones. Drop one in `remove_sections`.';
 
 const PresentResultSummarySchema = z.string().trim().min(1, 'summary is required — one-line graph purpose (~120 chars)');
 const PRESENT_RESULT_SUMMARY_DESCRIPTION = 'One-line summary shown with the generated view.';
@@ -991,7 +990,7 @@ export const PresentResultModelSchema = z.object({
   add_node_ids: z.array(NodeIdSchema).describe('Node ids to add to the graph; [] keeps held, else none.'),
   layout_direction: LayoutDirectionSchema.nullable().describe(LAYOUT_DIRECTION_DESCRIPTION),
   highlight_groups: z.array(PresentResultHighlightGroupSchema).describe(
-    'At least 1 group; a zero-trace or single-node result colors its origin node "target".'
+    'At least 1 group unless held; a zero-trace or single-node result colors its origin node "target".'
   ),
   sections: z.array(PresentResultSectionItemSchema).check(superRefineAll(rejectDuplicateSectionLabels('duplicate_label_held'))).describe(PRESENT_RESULT_SECTIONS_DESCRIPTION),
   remove_sections: z.array(SectionLabelSchema).describe('Labels of the sections to drop; [] keeps held, else none.'),
@@ -1000,7 +999,7 @@ export const PresentResultModelSchema = z.object({
 
 /**
  * The engine's form of a call ({@link PresentResultInput}, also a held draft's), derived from the
- * served one: a part the call sends as null or `[]` may be absent, and no entry carries an `index`.
+ * served one: a part the call sends as null may be absent, and no entry carries an `index`.
  * A merged draft is re-checked against it, so the draft meets the contract it came from.
  */
 export const PresentResultDraftSchema = PresentResultModelSchema.extend({

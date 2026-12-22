@@ -16,7 +16,7 @@ export type InvestigationTaskInput = {
   /** Task this one was split from, so a resolved child rolls up to its parent. */
   parentTaskId?: string;
   traversalSide?: InvestigationTask['traversalSide'];
-  /** Mid-walk table that forwarded the task, when it has one. */
+  /** Table that forwarded the task, when it has one. */
   passthroughFromNodeId?: string;
   /** Set when a non-bodied carrier forwarded the task with no question of its own. */
   forwardedWithoutQuestion?: true;

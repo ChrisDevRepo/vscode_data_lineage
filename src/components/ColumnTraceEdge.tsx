@@ -18,7 +18,7 @@ const DIM_STROKE_WIDTH = 1;
 
 /**
  * Dash pattern for object-level lines, which carry no column value. A combined line of indirect
- * columns (predicate or co-input) is dashed too.
+ * columns is dashed too.
  */
 const INDIRECT_DASH_PATTERN = '5 4';
 

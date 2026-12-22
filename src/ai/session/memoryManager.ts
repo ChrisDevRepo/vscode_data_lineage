@@ -62,6 +62,8 @@ export interface DetailSlot {
   summary: string;
   /** The specific reason or question that triggered the analysis of this node. */
   reason_for_visit?: string;
+  /** Column trace only: the procedures this node EXECs; the trace does not follow them. */
+  exec_calls?: string[];
 }
 
 
@@ -154,13 +156,13 @@ export class AiMemoryManager {
    * Stores the technical findings for one node in the detail archive, sections verbatim.
    *
    * @param summary - One-line digest of the whole node, shared across hops.
-   * @param meta - Optional visit question stored with the slot.
+   * @param meta - Optional visit question and EXEC calls stored with the slot.
    */
   public storeDetail(
     node: LineageNode,
     sections: CapturedSection[],
     summary: string,
-    meta?: { reason_for_visit?: string },
+    meta?: { reason_for_visit?: string; exec_calls?: readonly string[] },
   ): void {
     this.detailSlots.set(node.id, {
       nodeId: node.id,
@@ -170,6 +172,7 @@ export class AiMemoryManager {
       sections: [...sections],
       summary,
       reason_for_visit: meta?.reason_for_visit,
+      ...(meta?.exec_calls?.length ? { exec_calls: [...meta.exec_calls] } : {}),
     });
   }
 
