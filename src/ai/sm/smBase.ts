@@ -17,6 +17,8 @@ import { buildDeleteOnlyRelevanceCheck, buildEffectQuestion, buildPassthroughReA
 import type { OutputDefinitions } from '../prompting/outputDefinitions';
 import { edgeApiType, presentColumnCompact, presentKeys } from '../support/aiPresenter';
 import { computedColumns } from '../../engine/shared/columnFacts';
+import { ANY_IDENT, PASS1_CLEANSE_RE } from '../../engine/shared/sqlRegex';
+import { joinSqlLines } from '../../engine/shared/sqlSpans';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
 import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
 import { compileExclusionMatcher, normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
@@ -3524,9 +3526,14 @@ export class NavigationEngine {
 
     const targets = new Set(this.tracer?.targetColumns.map(name => this.identifierKey(name)));
     const originComputed = computedColumns(this.nodeMap.get(this.originNodeId!), this.model.identifierCaseSensitive);
+    // A string keeps its quotes under `columnKey`, so only a bare or delimited name matches.
+    const usesTarget = (formula = '') => this.effectiveDirection() !== 'upstream' && joinSqlLines(formula)
+      .match(new RegExp(`${PASS1_CLEANSE_RE.source}|${ANY_IDENT.source}`, 'gu'))?.some(name => targets.has(this.columnKey(name)));
     const targetColumnDefaults = targets.size
       ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
-        ?.filter(col => targets.has(this.identifierKey(col.name)) && (col.defaultExpression || originComputed.has(this.columnKey(col.name))))
+        ?.filter(col => targets.has(this.identifierKey(col.name))
+          ? col.defaultExpression || originComputed.has(this.columnKey(col.name))
+          : usesTarget(originComputed.get(this.columnKey(col.name))))
         .map(col => [presentColumnCompact(col), originComputed.get(this.columnKey(col.name))].filter(Boolean).join(' AS '))
       : undefined;
     return {

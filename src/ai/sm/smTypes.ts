@@ -466,7 +466,10 @@ export interface SmResult {
   originNodeId: string;
   /** The approved direction; a side approved with depth 0 is closed. */
   direction: 'upstream' | 'downstream' | 'bidirectional';
-  /** Declared defaults and computed formulas of the requested columns on the CT origin. */
+  /**
+   * Declared defaults and computed formulas of the requested columns on the CT origin and,
+   * downstream, the computed columns whose formula names one.
+   */
   targetColumnDefaults?: string[];
   /** Full list of nodes included in the final report. */
   fullNodes: ResultNode[];
