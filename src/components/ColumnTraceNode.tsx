@@ -342,7 +342,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
   const icon = TYPE_COLORS[view.objectType as ObjectType]?.icon ?? '▪';
   const typeLabel = SHORT_TYPE_LABELS[view.objectType as ObjectType] ?? view.objectType;
   const schemaColor = data.schemaColor ?? getSchemaColor(view.schema, undefined, data.identifierCaseSensitive);
-  const nodeTitle = `${view.schema}.${view.label}`;
+  const nodeTitle = view.schema ? `${view.schema}.${view.label}` : view.label;
 
   const rowsBlockHeight = view.rows.length * COLUMN_ROW_HEIGHT;
 

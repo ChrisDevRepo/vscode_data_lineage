@@ -154,6 +154,7 @@ export const NodeContextMenu = memo(function NodeContextMenu({
   }, []);
   const { refs, floatingStyles, context, getFloatingProps } = useContextMenuFloating(x, y, onClose);
 
+  const title = schema ? `${schema}.${nodeName}` : nodeName;
   const isExternal = externalType === 'file' || externalType === 'db';
   const effectiveRemoveAction: RemoveAction | null = removeAction?.kind === 'exclude' && isExternal
     ? { kind: 'refuse', reason: 'External references cannot be excluded here' }
@@ -174,13 +175,13 @@ export const NodeContextMenu = memo(function NodeContextMenu({
       <div
         ref={refs.setFloating}
         role="menu"
-        aria-label={`${schema}.${nodeName}`}
+        aria-label={title}
         style={{ ...floatingStyles, zIndex: 50, boxShadow: 'var(--ln-dropdown-shadow)' }}
         className="rounded-lg py-1 min-w-[180px] ln-dropdown outline-none"
         {...getFloatingProps()}
       >
         <div className="px-3 py-1.5 text-xs truncate ln-text-muted ln-border-bottom" aria-hidden="true">
-          {schema}.{nodeName}
+          {title}
         </div>
 
         {!isTracing && (

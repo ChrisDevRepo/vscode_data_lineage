@@ -54,16 +54,16 @@ SQL body does not give.
 | Object link and column trace | `DELETE` | a delete link; it supplies no column value. `DELETE FROM` also reads the table |
 | Object link and column trace | Temp tables and table variables | no objects; a calculation through them is followed inside one procedure only |
 | Object link and column trace | Cursor | links may be incomplete; the object shows a warning |
-| Object link and column trace | `INSERT`, `UPDATE`, `DELETE` or `MERGE` through a CTE that joins several tables | the tables are read; the write link can be missing |
+| Object link and column trace | `INSERT`, `UPDATE`, `DELETE` or `MERGE` through a CTE that joins several tables or uses `APPLY` | the tables are read; the write link can be missing |
 | Object link only | `EXEC schema.proc` or `EXEC db.schema.proc` | a call link; a column trace does not follow it |
 | Object link only | `TRUNCATE TABLE` | a delete link; a column trace does not follow it |
 | Object link only | `OPENROWSET(BULK ...)`, `COPY INTO`, `BULK INSERT` | a file node; a column trace ends there |
 | Object link only | Three- and four-part names of another database | an external node; a column trace ends there |
 | Not read | Other DDL, such as `ALTER TABLE ... SWITCH`, Synapse `RENAME OBJECT` or `DROP` | no link from the SQL |
-| Not read | `CHECK` constraint of a table | a function it calls gets no link |
+| Not read | `CHECK` or `DEFAULT` constraint of a table | a function it calls gets no link |
 | Not read | Dynamic SQL (`EXEC(@sql)`, `EXEC @proc`, `sp_executesql`, `OPENQUERY` text) | names inside are not read; `EXEC` and `sp_executesql` show a warning |
 | Not read | Triggers, synonyms, sequences, user-defined types | not loaded; a synonym or sequence gives no link and can be listed as not in the loaded model |
-| Not read | `EXEC uspA`, `FROM T`, `db..T` | no link; only schema-qualified names resolve |
+| Not read | `EXEC uspA`, `FROM T`, `db..T` | no link from the SQL; only schema-qualified names resolve, `.dacpac` metadata can add the link |
 | Not read | Procedure without a readable definition (`WITH ENCRYPTION`, no `VIEW DEFINITION`) | a node with a warning and no links of its own |
 
 ## How to verify a rule change

@@ -969,6 +969,8 @@ export function buildPreviewMetadata<S extends string | undefined, D extends str
  * this assembler stays a pure document builder with no dependency on navigation state.
  */
 export type ColumnChainEdge = {
+  /** Node the edge was analyzed at. */
+  hop_node?: string;
   /** 1-based hop index the edge was traced at. */
   hop: number;
   /** Source node id. */
@@ -1004,14 +1006,22 @@ export type ColumnChainEdge = {
  */
 export function buildColumnChainPreface(
   edges: readonly ColumnChainEdge[],
-  nodeMap?: ReadonlyMap<string, { fullName: string; name?: string; externalType?: string } & NonNullable<Parameters<typeof computedColumns>[0]>>,
+  nodeMap?: ReadonlyMap<string, { fullName: string; name?: string; externalType?: string; hasColumns?: boolean } & NonNullable<Parameters<typeof computedColumns>[0]>>,
   identifierCaseSensitive?: boolean,
   start?: { node: string; columns: readonly string[] },
 ): string | undefined {
   const direct = edges.filter(edge => !isIndirectEdge(edge));
+  const columnKey = (node: string, col: string) => JSON.stringify([node, normalizeColName(col, identifierCaseSensitive)]);
+  const scalar = (id: string, object = nodeMap?.get(id)) =>
+    object?.type === 'function' && !object.hasColumns && !object.columns?.length;
+  // A scalar function has no column: its hop's edges end at it, if it leads on to the same output.
+  const shown = direct.map(edge => edge.hop_node && edge.from_node !== edge.hop_node
+    && scalar(edge.hop_node) && direct.some(next => next.from_node === edge.hop_node
+      && columnKey(next.to_node, next.to_col) === columnKey(edge.to_node, edge.to_col))
+    ? { ...edge, to_node: edge.hop_node } : edge);
   const outputs = new Map<string, ColumnChainEdge[]>();
-  for (const edge of [...direct].sort((a, b) => a.hop - b.hop)) {
-    const key = JSON.stringify([edge.to_node, edge.to_col]);
+  for (const edge of shown.sort((a, b) => a.hop - b.hop)) {
+    const key = JSON.stringify([edge.to_node, scalar(edge.to_node) || edge.to_col]);
     const group = outputs.get(key);
     if (group) group.push(edge);
     else outputs.set(key, [edge]);
@@ -1023,9 +1033,9 @@ export function buildColumnChainPreface(
     const mark = formula ? ` computed: ${codeSpan(joinSqlLines(formula), { escapePipe: true })}` : formula === '' ? ' computed' : '';
     const object = nodeMap?.get(node);
     const owner = object?.externalType === 'file' && object.name ? quoteIdentifier(object.name) : object?.fullName ?? node;
+    if (scalar(node)) return codeSpan(owner, { escapePipe: true });
     return codeSpan(`${owner}.${col}`, { escapePipe: true }) + mark;
   };
-  const columnKey = (node: string, col: string) => JSON.stringify([node, normalizeColName(col, identifierCaseSensitive)]);
   const mapped = new Set(direct.flatMap(edge => [columnKey(edge.from_node, edge.from_col), columnKey(edge.to_node, edge.to_col)]));
   const unmapped = (start?.columns ?? []).filter(col => !mapped.has(columnKey(start!.node, col))
     && formulaOf(start!.node, col) !== undefined);

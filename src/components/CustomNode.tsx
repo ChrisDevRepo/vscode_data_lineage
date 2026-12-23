@@ -39,7 +39,7 @@ function traceActionTooltip(
 
   const label = traceActionLabel(action, side, options);
   return options.length === 1
-    ? `${label}: ${options[0].schema}.${options[0].label}${action === 'prune' ? formatPruneCutSuffix(options[0]) : ''}`
+    ? `${label}: ${options[0].schema ? `${options[0].schema}.` : ''}${options[0].label}${action === 'prune' ? formatPruneCutSuffix(options[0]) : ''}`
     : `${label}: ${availableCount} available`;
 }
 
