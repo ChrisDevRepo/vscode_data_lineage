@@ -267,12 +267,14 @@ definitions:
   column_trace_incoming_tasks:
     scope: ct
     text: These are the incoming column tasks.
-  # The AI may record only the traced columns as outputs. Keep that limit: the app refuses other outputs.
+  # The AI may record as outputs only the traced columns and a column the object writes that supplies one of them.
+  # Keep that limit: the app refuses other outputs.
   column_trace_narrow_outputs:
     scope: ct
     text: >-
-      Record in-scope sources in `column_flow` only for these Active columns; renames outside this
-      list and other facts the question needs go in the section fields.
+      Record in-scope sources in `column_flow` only for these Active columns and any column this object
+      writes that supplies one of their values; renames outside this list and other facts the question
+      needs go in the section fields.
   # Any output that an incoming column supplies, or whose value or rows it decides, may be recorded, renamed ones included.
   # Keep that limit: the app refuses an output the incoming columns neither supply nor decide.
   column_trace_open_outputs:
