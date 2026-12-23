@@ -16,6 +16,7 @@ import { buildNodeMap, columnTraceGraph, foreignQualifiedColumns, getNodeColumns
 import { buildDeleteOnlyRelevanceCheck, buildEffectQuestion, buildPassthroughReAnchor } from '../prompting/smPrompts';
 import type { OutputDefinitions } from '../prompting/outputDefinitions';
 import { edgeApiType, presentColumnCompact, presentKeys } from '../support/aiPresenter';
+import { computedColumns } from '../../engine/shared/columnFacts';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
 import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
 import { compileExclusionMatcher, normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
@@ -3522,10 +3523,11 @@ export class NavigationEngine {
     }
 
     const targets = new Set(this.tracer?.targetColumns.map(name => this.identifierKey(name)));
+    const originComputed = computedColumns(this.nodeMap.get(this.originNodeId!), this.model.identifierCaseSensitive);
     const targetColumnDefaults = targets.size
       ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
-        ?.filter(col => col.defaultExpression && targets.has(this.identifierKey(col.name)))
-        .map(presentColumnCompact)
+        ?.filter(col => targets.has(this.identifierKey(col.name)) && (col.defaultExpression || originComputed.has(this.columnKey(col.name))))
+        .map(col => [presentColumnCompact(col), originComputed.get(this.columnKey(col.name))].filter(Boolean).join(' AS '))
       : undefined;
     return {
       status: 'complete',
@@ -3534,10 +3536,11 @@ export class NavigationEngine {
       direction: this.effectiveDirection(),
       fullNodes: Array.from(finalNodeIds).map(id => {
         const n = this.nodeMap.get(id)!;
-        // A table has no hop, so synthesis learns its row grain from these keys.
+        // A table has no hop, so synthesis learns its row grain from these keys. An object trace
+        // only prints the computed columns, so it keeps their catalog spelling.
         const keys = SCRIPT_TYPES.has(n.type) ? undefined : presentKeys(
           getNodeColumns(id, this.nodeMap, this.store ?? undefined), n.uniqueKeys, [], this.model.dbPlatform);
-        return { id: n.id, s: n.schema, n: n.name, t: n.type, keys };
+        return { id: n.id, s: n.schema, n: n.name, t: n.type, keys, computed: computedColumns(n, !columnAspect || this.model.identifierCaseSensitive) };
       }),
       edges: finalEdges,
       ...(Object.keys(outsideWriters).length > 0 ? { outsideWriters } : {}),

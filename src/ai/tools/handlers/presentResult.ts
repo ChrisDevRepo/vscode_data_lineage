@@ -866,7 +866,8 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   if (renderInput.sections?.length) {
     const nodeMap = getModelNodeMap(model);
     const columnChainPreface = resultGraph.columnAspect
-      ? buildColumnChainPreface(resultGraph.columnAspect.edges, nodeMap)
+      ? buildColumnChainPreface(resultGraph.columnAspect.edges, nodeMap, model.identifierCaseSensitive,
+        { node: resultGraph.originNodeId!, columns: resultGraph.columnAspect.target_columns ?? [] })
       : undefined;
     const assembled = orderAndAssemble(
       renderInput.sections,

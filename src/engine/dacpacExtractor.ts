@@ -555,9 +555,10 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
     let precision: string | undefined;
     let scale: string | undefined;
 
+    const scriptProp = isComputed ? props.find(p => p['@_Name'] === 'ExpressionScript') : undefined;
+    const formula = scriptProp && extractPropertyValue(scriptProp);
     if (isComputed) {
-      const scriptProp = props.find(p => p['@_Name'] === 'ExpressionScript');
-      const bareName = bareColumnReference(scriptProp ? extractPropertyValue(scriptProp) : undefined);
+      const bareName = bareColumnReference(formula);
       const source = bareName === null ? undefined : relatedReferences(colEl, 'ExpressionDependencies')
         .map(ref => ref['@_Name'])
         .find((n): n is string => !!n
@@ -582,6 +583,8 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
     const fullName = colEl['@_Name'];
     const defaultExpression = fullName && columnDefaults.get(expressionReferenceKey(fullName, identifierCaseSensitive));
     if (defaultExpression) column.defaultExpression = defaultExpression;
+    if (isComputed && el['@_Type'] !== 'SqlTable') column.extra = ''; // a DACPAC view column is a SqlComputedColumn
+    else if (formula) column.computedExpression = formula;
     const expressionDependencies = relatedReferences(colEl, 'ExpressionDependencies')
       .filter(reference => typeof reference['@_Name'] === 'string' && reference['@_Name'].trim().length > 0)
       .map(reference => {

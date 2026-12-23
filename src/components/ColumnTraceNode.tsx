@@ -155,7 +155,7 @@ function ColumnTraceRowLine({
   };
 
   const marks = row.indirect?.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]);
-  const ariaLabel = `${nodeTitle} column ${row.name}${row.dataType ? `, ${row.dataType}` : ''}${marks ? `, ${marks.join(' · ')}` : ''}`;
+  const ariaLabel = `${nodeTitle} column ${row.name}${row.dataType ? `, ${row.dataType}` : ''}${row.computed !== undefined ? ', computed' : ''}${marks ? `, ${marks.join(' · ')}` : ''}`;
 
   return (
     <div
@@ -199,6 +199,11 @@ function ColumnTraceRowLine({
           <span className="text-[10px]" aria-hidden="true" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0, fontStyle: 'italic', whiteSpace: 'nowrap' }}>
             {marks.join(' · ')}
           </span>
+        </Tooltip>
+      )}
+      {row.computed !== undefined && (
+        <Tooltip content={row.computed || 'Computed column'} placement="top" multiline asChild>
+          <span className="text-[9px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0 }}>computed</span>
         </Tooltip>
       )}
       {row.dataType && (

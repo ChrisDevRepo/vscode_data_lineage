@@ -49,6 +49,7 @@ export interface ColumnTraceRow {
    * for borrowed transform-port names and columns the host model declares no type for.
    */
   dataType?: string;
+  computed?: string; // formula of a computed table column, '' unknown; absent otherwise
 }
 
 /** Object identity the view needs for a node header, supplied by the caller's graph model. */
@@ -67,6 +68,7 @@ export interface ColumnTraceViewObject {
   columnTypes?: ReadonlyMap<string, string>;
   /** Extracted column display names, keyed by {@link normalizeColName} under the source policy. */
   columnNames?: ReadonlyMap<string, string>;
+  computedColumns?: ReadonlyMap<string, string>; // {@link computedColumns} of the object
 }
 
 /** A node in the column-trace view, positioned and sized for the canvas. */
@@ -423,6 +425,7 @@ function buildRows(acc: NodeAccumulator): ColumnTraceRow[] {
     }
     const dataType = acc.object.columnTypes?.get(rowKey);
     if (dataType) row.dataType = dataType;
+    row.computed = acc.object.computedColumns?.get(rowKey);
     return row;
   });
 }

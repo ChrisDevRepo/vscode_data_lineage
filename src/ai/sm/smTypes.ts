@@ -454,6 +454,8 @@ interface ResultNode {
   t: string;
   /** A table's declared primary and unique keys. */
   keys?: HopKeys;
+  /** A table's {@link computedColumns}: looked up by the column chain, printed in object traces. */
+  computed?: ReadonlyMap<string, string>;
 }
 
 /** The final, immutable output of a completed State Machine exploration. */
@@ -464,7 +466,7 @@ export interface SmResult {
   originNodeId: string;
   /** The approved direction; a side approved with depth 0 is closed. */
   direction: 'upstream' | 'downstream' | 'bidirectional';
-  /** Declared defaults of the requested columns on the CT origin, for synthesis. */
+  /** Declared defaults and computed formulas of the requested columns on the CT origin. */
   targetColumnDefaults?: string[];
   /** Full list of nodes included in the final report. */
   fullNodes: ResultNode[];

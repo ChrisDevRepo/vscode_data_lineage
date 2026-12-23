@@ -69,8 +69,8 @@ export interface ResultGraph {
    * The `explorationRunId` that authored {@link sections}; separates them from older runs.
    */
   sectionsRunId?: string;
-  /** Column lineage chain from a CT session. */
-  columnAspect?: { edges: ColumnEdge[] };
+  /** Column lineage chain from a CT session, with the columns it was asked for. */
+  columnAspect?: { edges: ColumnEdge[]; target_columns?: string[] };
 }
 
 /**

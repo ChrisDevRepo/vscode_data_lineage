@@ -15,6 +15,9 @@ import { RepairDraftStore } from '../support/repairDraftStore';
 import { jsonPointer, patternPointer, makeRejection, repairHint, rowIssue, type CheckFact, type HeldDraftRepairContent, type HistoryReason, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { codeSpan } from '../support/text';
+import { joinSqlLines } from '../../engine/shared/sqlSpans';
+import { computedColumns } from '../../engine/shared/columnFacts';
+import { normalizeColName, quoteIdentifier } from '../../utils/sql';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
 import type { PresentationArtifact, ResultGraph } from '../session/types';
@@ -993,15 +996,19 @@ export type ColumnChainEdge = {
  * The unnumbered `## Column Chain` heading takes no section number or navigation chip; the
  * renderer collapses it into supporting evidence.
  *
- * @param nodeMap - Catalog nodes by id; a known node is shown by its source-case `fullName`.
- * @returns The preface markdown, or `undefined` when no direct edge was recorded.
+ * @param nodeMap - Catalog nodes by id: source-case `fullName`, a file source by its file name;
+ *   marks computed table columns.
+ * @param start - The traced object and its target columns: a computed one that no direct edge names
+ *   gets an Output row of its own, with an empty Source.
+ * @returns The preface markdown, or `undefined` when there is no row.
  */
 export function buildColumnChainPreface(
   edges: readonly ColumnChainEdge[],
-  nodeMap?: ReadonlyMap<string, { fullName: string }>,
+  nodeMap?: ReadonlyMap<string, { fullName: string; name?: string; externalType?: string } & NonNullable<Parameters<typeof computedColumns>[0]>>,
+  identifierCaseSensitive?: boolean,
+  start?: { node: string; columns: readonly string[] },
 ): string | undefined {
   const direct = edges.filter(edge => !isIndirectEdge(edge));
-  if (direct.length === 0) return undefined;
   const outputs = new Map<string, ColumnChainEdge[]>();
   for (const edge of [...direct].sort((a, b) => a.hop - b.hop)) {
     const key = JSON.stringify([edge.to_node, edge.to_col]);
@@ -1009,12 +1016,29 @@ export function buildColumnChainPreface(
     if (group) group.push(edge);
     else outputs.set(key, [edge]);
   }
-  const column = (node: string, col: string) => codeSpan(`${nodeMap?.get(node)?.fullName ?? node}.${col}`, { escapePipe: true });
+  const formulaOf = (node: string, col: string) =>
+    computedColumns(nodeMap?.get(node), identifierCaseSensitive).get(normalizeColName(col, identifierCaseSensitive));
+  const column = (node: string, col: string) => {
+    const formula = formulaOf(node, col);
+    const mark = formula ? ` computed: ${codeSpan(joinSqlLines(formula), { escapePipe: true })}` : formula === '' ? ' computed' : '';
+    const object = nodeMap?.get(node);
+    const owner = object?.externalType === 'file' && object.name ? quoteIdentifier(object.name) : object?.fullName ?? node;
+    return codeSpan(`${owner}.${col}`, { escapePipe: true }) + mark;
+  };
+  const columnKey = (node: string, col: string) => JSON.stringify([node, normalizeColName(col, identifierCaseSensitive)]);
+  const mapped = new Set(direct.flatMap(edge => [columnKey(edge.from_node, edge.from_col), columnKey(edge.to_node, edge.to_col)]));
+  const unmapped = (start?.columns ?? []).filter(col => !mapped.has(columnKey(start!.node, col))
+    && formulaOf(start!.node, col) !== undefined);
+  if (direct.length === 0 && unmapped.length === 0) return undefined;
   const rows = [...outputs.values()].flatMap(group => {
-    const cells = group.map(edge => `${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => codeSpan(role, { escapePipe: true })).join(', ') ?? ''}`);
-    return [...new Set(cells)].map((cell, i) => `| ${i === 0 ? column(group[0].to_node, group[0].to_col) : ''} | ${cell} |`);
+    const cells = new Map(group.map(edge => {
+      const cell = `${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => codeSpan(role, { escapePipe: true })).join(', ') ?? ''}`;
+      return [JSON.stringify([edge.from_node, cell]), cell];
+    }));
+    return [...cells.values()].map((cell, i) => `| ${i === 0 ? column(group[0].to_node, group[0].to_col) : ''} | ${cell} |`);
   });
-  return ['## Column Chain', ['| Output | Source | Role |', '| --- | --- | --- |', ...rows].join('\n')].join('\n\n');
+  const startRows = unmapped.map(col => `| ${column(start!.node, col)} |  |  |`);
+  return ['## Column Chain', ['| Output | Source | Role |', '| --- | --- | --- |', ...startRows, ...rows].join('\n')].join('\n\n');
 }
 
 /**

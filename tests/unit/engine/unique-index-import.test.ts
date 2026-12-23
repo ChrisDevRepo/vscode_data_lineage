@@ -44,7 +44,9 @@ const answers: Record<string, SimpleExecuteResult> = {
 /** A session answering each built-in query by name; `fail` names the queries that reject. */
 function sessionOf(options: { edition?: string; fail?: string[]; queries?: DmvQuery[]; answer?: Record<string, SimpleExecuteResult>; abortOn?: { name: string; controller: AbortController } } = {}) {
   const sent: string[] = [];
-  const byText = new Map((options.queries ?? BUILT_IN).map(q => [expandSchemaPlaceholder(q.sql, SCHEMAS), q.name]));
+  // A warehouse receives the queries without their marked lines.
+  const byText = new Map((options.queries ?? BUILT_IN).flatMap(q => [q.sql, q.sql.replace(/^.*-- not sent to warehouses\n/gm, '')]
+    .map(sql => [expandSchemaPlaceholder(sql, SCHEMAS), q.name] as const)));
   const session: DbImportSession = {
     connectionInfo: { server: 'srv', database: 'db' },
     executeSimpleQuery: async sql => {

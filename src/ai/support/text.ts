@@ -64,7 +64,9 @@ export function codeSpan(value: string, { escapePipe = false }: { escapePipe?: b
   const longestRun = Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length));
   const fence = '`'.repeat(longestRun + 1);
   const pad = longestRun > 0 ? ' ' : '';
-  return `${fence}${pad}${escapePipe ? value.replace(/\|/g, '\\|') : value}${pad}${fence}`;
+  // A table splits at a pipe after an even number of backslashes: end each run odd.
+  const cell = () => value.replace(/\\*\|/g, run => '\\'.repeat(run.length % 2 ? 1 : 2) + run);
+  return `${fence}${pad}${escapePipe ? cell() : value}${pad}${fence}`;
 }
 
 /** Truncates `text` to `max` characters (default 60, inclusive) with a trailing `…`. */

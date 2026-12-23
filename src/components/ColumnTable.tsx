@@ -1,4 +1,5 @@
 import { columnFacts } from '../engine/shared/columnFacts';
+import { joinSqlLines } from '../engine/shared/sqlSpans';
 import { UNRESOLVED_COLUMN_TYPE, type ColumnDef } from '../engine/types';
 import { highlightText } from './highlight';
 import { Tooltip } from './ui/Tooltip';
@@ -37,7 +38,7 @@ export function ColumnTable({ columns, isVirtualExt, findQuery, compact }: Colum
       <tbody>
         {columns.map(def => {
           const col = columnFacts(def);
-          const type = col.type ?? UNRESOLVED_COLUMN_TYPE;
+          const type = [col.type, col.computedExpression].filter(Boolean).join(' = ') || UNRESOLVED_COLUMN_TYPE;
           const pkBadge = col.pk !== undefined ? (pkCount > 1 ? `PK${col.pk}` : 'PK') : '';
           const flags = [
             col.extra,
@@ -52,9 +53,9 @@ export function ColumnTable({ columns, isVirtualExt, findQuery, compact }: Colum
                   {highlightText(col.name, findQuery)}
                 </td>
               </Tooltip>
-              <Tooltip content={type} asChild>
+              <Tooltip content={type} multiline={!!col.computedExpression} asChild>
                 <td className="py-0.5 pr-1 text-xs font-mono truncate" style={{ color: 'var(--ln-fg-muted)', maxWidth: '0' }}>
-                  {type}
+                  {joinSqlLines(type)}
                 </td>
               </Tooltip>
               {!compact && <td className="py-0.5 text-xs" style={{ color: 'var(--ln-fg-muted)' }}>

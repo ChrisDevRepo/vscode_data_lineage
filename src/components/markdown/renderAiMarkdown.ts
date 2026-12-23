@@ -63,7 +63,8 @@ const marked = new Marked({ gfm: true, breaks: false })
         const rows = (token.tokens ?? []).flatMap(t => (t.type === 'table' ? t.rows : []));
         const outputs = rows.filter(row => row[0]?.text).length;
         const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
-        return `<details class="ln-ai-column-evidence"><summary>Column evidence: ${count(outputs, 'output')}, ${count(rows.length, 'link')}</summary>\n${this.parser.parse(token.tokens ?? [])}</details>\n`;
+        const links = rows.filter(row => row[1]?.text).length; // a row without a source links nothing
+        return `<details class="ln-ai-column-evidence"><summary>Column evidence: ${count(outputs, 'output')}, ${count(links, 'link')}</summary>\n${this.parser.parse(token.tokens ?? [])}</details>\n`;
       },
     }],
     renderer: {

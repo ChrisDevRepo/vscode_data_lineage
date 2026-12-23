@@ -120,6 +120,7 @@ const ColumnDefSchema = z.object({
   nullable: z.string(),
   extra: z.string(),
   defaultExpression: z.string().optional(),
+  computedExpression: z.string().optional(),
   expressionDependencies: z.array(z.object({
     reference: z.string().refine(value => value.trim().length > 0),
     sourceElementType: z.string().optional(),

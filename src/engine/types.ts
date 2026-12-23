@@ -281,6 +281,8 @@ export interface ColumnDef {
   extra: string;
   /** Expression of the DEFAULT constraint; undefined: none, '': the source does not tell. */
   defaultExpression?: string;
+  /** Formula of a computed column; undefined: not computed, or the source does not tell. */
+  computedExpression?: string;
   /** Compiler-declared expression references; their presence does not establish contribution. */
   expressionDependencies?: ColumnExpressionDependency[];
   /** Name of the unique constraint if the column participates in one. */

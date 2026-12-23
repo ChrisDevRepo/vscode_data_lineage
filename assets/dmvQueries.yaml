@@ -116,9 +116,11 @@ queries:
         c.is_identity,
         c.is_computed,
         MAX(COALESCE(dc.definition, CASE WHEN c.default_object_id <> 0 THEN '(definition not available)' END)) AS default_expression,
+        MAX(CASE WHEN c.is_computed = 1 THEN COALESCE(cc.definition, '(definition not available)') END) AS computed_expression, -- not sent to warehouses
         MAX(CASE WHEN i.is_primary_key = 1 THEN ic.key_ordinal ELSE NULL END) AS pk_ordinal
       FROM sys.columns c
       LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
+      LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id -- not sent to warehouses
       INNER JOIN sys.objects o ON c.object_id = o.object_id
       INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
       LEFT JOIN sys.indexes i ON i.object_id = c.object_id AND i.is_primary_key = 1

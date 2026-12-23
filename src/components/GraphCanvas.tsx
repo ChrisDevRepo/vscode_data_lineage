@@ -84,6 +84,7 @@ import { ColumnHoverProvider, type ColumnHoverState } from '../contexts/ColumnHo
 import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths } from '../engine/traceScope';
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
 import { normalizeColName, schemaKey } from '../utils/sql';
+import { computedColumns } from '../engine/shared/columnFacts';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
 import type { AiReportSection, AiDockPosition, ReportAction } from './AiDescriptionOverlay';
 import { subscribeMainView } from '../contexts/mainViewFrames';
@@ -847,6 +848,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
           columnNamesByNode.set(identifierKey(node.id), new Map(node.columns.map(c => [normalizeColName(c.name, model?.identifierCaseSensitive), c.name])));
         }
       }
+      const computedByNode = new Map(model?.nodes.map(node => [identifierKey(node.id), computedColumns(node, model.identifierCaseSensitive)]));
       const objects = new Map<string, ColumnTraceViewObject>();
       for (const node of flowNodes) {
         if (node.type === 'schemaNode') continue;
@@ -858,6 +860,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
           objectType: data.objectType,
           columnTypes: columnTypesByNode.get(identifierKey(node.id)),
           columnNames: columnNamesByNode.get(identifierKey(node.id)),
+          computedColumns: computedByNode.get(identifierKey(node.id)),
         });
       }
       const verdicts = activeAiMetadata?.nodeVerdicts?.length

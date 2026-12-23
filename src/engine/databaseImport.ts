@@ -6,7 +6,7 @@ import { Logger, type LogChannel } from '../utils/log';
 import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, REQUIRED_DMV_QUERIES, type DmvQuery } from './connectionManager';
 import { sqlErrorNumber, type DbImportSession, type DbQuerySession } from './db/dbSession';
 import type { CompiledParseRules } from './sqlBodyParser';
-import { buildModelFromDmv, buildSchemaPreview, isWarehouseEngine, validateQueryResult, type DmvResults } from './dmvExtractor';
+import { buildModelFromDmv, buildSchemaPreview, isWarehouseEngine, platformQueries, validateQueryResult, type DmvResults } from './dmvExtractor';
 import type { DatabaseModel, SchemaPreview } from './types';
 
 /** The probe must not inherit the bulk-query budget; an unreachable server would stall it. */
@@ -138,7 +138,7 @@ export async function importDatabase(
     }
   }
   const resultMap = await executeDmvQueriesFiltered(
-    session, queries, schemas, channel,
+    session, platformQueries(queries, platformInfo), schemas, channel,
     onProgress && ((step, total, label) => onProgress(step + leadSteps, total + leadSteps + trailingSteps, label)),
     timeoutMs,
     signal,

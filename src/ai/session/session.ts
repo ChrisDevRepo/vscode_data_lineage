@@ -775,6 +775,7 @@ export class AiSession {
       ...(fullResult.columnAspect ? {
         columnAspect: {
           edges: fullResult.columnAspect.edges,
+          target_columns: fullResult.columnAspect.target_columns,
           },
       } : {}),
     };

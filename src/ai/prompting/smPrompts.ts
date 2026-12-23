@@ -6,10 +6,11 @@
 import { buildColumnAspectPrompt } from '../prompting/prompts';
 import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from './outputDefinitions';
 import { escapePromptText } from '../support/text';
+import { joinSqlLines } from '../../engine/shared/sqlSpans';
 import { assignEvidenceIds, requiredCtChainNodeIds, requiredDetailSlotIds } from '../tools/presentResult';
 import type { InvestigationTask } from '../sm/navigationSnapshotSchema';
 import type { ColumnEdge, SmResult } from '../sm/smTypes';
-import { schemaKey } from '../../utils/sql';
+import { normalizeColName, schemaKey } from '../../utils/sql';
 import { isIndirectEdge } from '../../engine/shared/bridgeContract';
 
 /**
@@ -251,6 +252,9 @@ export function buildCtSynthesisBlock(
   presentedNodeIds: ReadonlySet<string> | null = null,
   definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
   traced: SmResult['direction'] = 'upstream',
+  computed: ReadonlyMap<string, ReadonlyMap<string, string> | undefined> = new Map(),
+  identifierCaseSensitive = false,
+  statedColumns: readonly string[] = [],
 ): string {
   const lines = ['## Column Trace Chain'];
   if (edges.length === 0) {
@@ -259,12 +263,18 @@ export function buildCtSynthesisBlock(
     return lines.join('\n');
   }
   const sources = new Map<string, string[]>();
+  const named = new Set(statedColumns.map(col => JSON.stringify([originNodeId, normalizeColName(col, identifierCaseSensitive)])));
   for (const e of edges) {
     const target = `  ${e.to_node}.${e.to_col} (hop ${e.hop}) ←`;
     const metadata = [
       ...(e.transforms?.length ? [`transforms: ${e.transforms.join(', ')}`] : []),
       ...(e.note ? [`expression: ${escapePromptText(e.note)}`] : []),
     ];
+    const column = normalizeColName(e.from_col, identifierCaseSensitive);
+    const formula = computed.get(e.from_node)?.get(column);
+    const key = JSON.stringify([e.from_node, column]);
+    if (formula !== undefined && !named.has(key)) metadata.push(formula ? `computed column: ${joinSqlLines(formula)}` : 'computed column');
+    named.add(key);
     sources.set(target, [...(sources.get(target) ?? []), `    ${e.from_node}.${e.from_col}${metadata.length ? ` — ${metadata.join('; ')}` : ''}`]);
   }
   lines.push(...[...sources].flat(2));
@@ -362,7 +372,7 @@ function buildPassthroughFlowFacts(
   const outsideReaders = writersById(result.outsideReaders);
 
   const qualifying = result.fullNodes
-    .map(n => ({ id: lc(n.id), type: n.t, keys: n.keys }))
+    .map(n => ({ id: lc(n.id), type: n.t, keys: n.keys, computed: result.columnAspect ? undefined : n.computed }))
     .filter(n => !slottedIds.has(n.id) && !prunedIds.has(n.id))
     .sort((a, b) => a.id.localeCompare(b.id));
   if (qualifying.length === 0) return '';
@@ -372,7 +382,9 @@ function buildPassthroughFlowFacts(
     const descriptor = [n.type, state?.action].filter(Boolean).join(', ');
     const prefix = descriptor ? ` — ${descriptor}` : '';
     const keys = Object.entries(n.keys ?? {}).map(([name, columns]) => `; ${name} ${JSON.stringify(columns)}`).join('');
-    return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id), outsideWriters.get(n.id), prunedWriters.get(n.id), outsideReaders.get(n.id))}${keys}`;
+    // An object trace has no column chain, so a kept table's line states its formulas.
+    const formulas = [...n.computed ?? []].map(([name, formula]) => (formula ? `; computed ${name} AS ${joinSqlLines(formula)}` : '')).join('');
+    return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id), outsideWriters.get(n.id), prunedWriters.get(n.id), outsideReaders.get(n.id))}${keys}${formulas}`;
   };
   const dispositioned = qualifying.filter(n => stateById.has(n.id));
   const undispositioned = qualifying.filter(n => !stateById.has(n.id));
@@ -469,7 +481,9 @@ export function buildSmCompletionEnvelope(
   const directColumnEdges = result.columnAspect?.edges.filter(edge => !isIndirectEdge(edge)) ?? [];
   const highlights = highlightIds(result, presented);
   const flowBlock = directColumnEdges.length > 0
-    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights, definitions, result.direction)
+    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights, definitions, result.direction,
+      // target_column_defaults already states a computed start column's formula.
+      new Map(result.fullNodes.map(node => [node.id, node.computed])), identifierCaseSensitive, result.columnAspect?.target_columns)
     : result.edges.length > 0
       ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights, result.direction)
       : '';

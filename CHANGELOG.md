@@ -22,6 +22,7 @@
 - Lineage keeps same-named objects in different schemas or on different linked servers distinct.
 - Object names in string literals and file paths for `COPY` and `BULK INSERT` no longer create false dependencies.
 - Column traces now account for column defaults from DACPAC and database imports.
+- Table details, column traces and AI answers show the formula of a computed table column.
 - Connections wait for a paused Azure SQL database to resume.
 - Previews and imports check that the required metadata is available.
 - Table statistics use the displayed database’s connection and handle row counts for views.

@@ -26,6 +26,7 @@ import type { CompiledParseRules } from './sqlBodyParser';
 import type { SimpleExecuteResult, DbCellValue } from '../types/database';
 import type { Logger } from '../utils/log';
 import { quoteIdentifier, schemaKey } from '../utils/sql';
+import type { DmvQuery } from './connectionManager';
 
 /** Aggregates raw query results from various system catalog views. */
 export interface DmvResults {
@@ -154,6 +155,16 @@ function mapEnginePlatform(result: SimpleExecuteResult): string {
  */
 export function isWarehouseEngine(platformInfo: SimpleExecuteResult | undefined): boolean {
   return !!platformInfo && keyEnforcement(mapEnginePlatform(platformInfo)) === 'not_enforced';
+}
+
+/**
+ * `queries` as this platform receives them: only a known platform that is no warehouse gets the
+ * lines marked for warehouses, as a warehouse rejects `sys.computed_columns`.
+ */
+export function platformQueries(queries: DmvQuery[], platformInfo: SimpleExecuteResult | undefined): DmvQuery[] {
+  const known = !!platformInfo && mapEnginePlatform(platformInfo) !== UNKNOWN_DB_PLATFORM;
+  if (known && !isWarehouseEngine(platformInfo)) return queries;
+  return queries.map(q => ({ ...q, sql: q.sql.replace(/^.*-- not sent to warehouses\n/gm, '') }));
 }
 
 function mapEngineMetadata(engineEdition: number, majorVersion: number, edition: string): string {
@@ -342,6 +353,8 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
 
     const defaultExpression = cellValue(row, colColIdx, 'default_expression');
     if (defaultExpression || !colColIdx.has('default_expression')) col.defaultExpression = defaultExpression;
+    const computedExpression = cellValue(row, colColIdx, 'computed_expression');
+    if (computedExpression) col.computedExpression = computedExpression;
     const pkOrdinalRaw = cellValue(row, colColIdx, 'pk_ordinal');
     if (pkOrdinalRaw) {
       const pk = parseInt(pkOrdinalRaw, 10);

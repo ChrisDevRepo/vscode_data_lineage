@@ -86,7 +86,7 @@ export function presentColumn(col: ColumnDef): Record<string, unknown> {
   return {
     ...strip({ n: f.name, t: f.type }),
     ...(f.nullable !== undefined && { nl: f.nullable }),
-    ...strip({ pk: f.pk, uq: f.unique, ck: f.check, ex: f.extra, default: f.defaultExpression }),
+    ...strip({ pk: f.pk, uq: f.unique, ck: f.check, ex: f.extra, computed_as: f.computedExpression, default: f.defaultExpression }),
   };
 }
 
@@ -100,8 +100,8 @@ export function presentColumnCompact(col: ColumnDef): string {
     parts.push('COMPUTED');
     return parts.join(' ');
   }
-  if (col.type) parts.push(col.type);
-  parts.push(NULLABLE_VALUES.has(col.nullable ?? '') ? 'nullable' : 'not null');
+  if (columnFacts(col).type) parts.push(col.type);
+  if (col.nullable) parts.push(NULLABLE_VALUES.has(col.nullable) ? 'nullable' : 'not null');
   if (col.check) parts.push('CK');
   if (col.extra === 'IDENTITY') parts.push(col.extra);
   if (col.defaultExpression) parts.push(`DEFAULT ${col.defaultExpression}`);

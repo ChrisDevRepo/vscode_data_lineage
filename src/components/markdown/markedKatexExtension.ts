@@ -65,11 +65,16 @@ function createRenderer(
   return (token: Tokens.Generic) => {
     let out: string;
     try {
-      const html = katexInstance.renderToString(token.text, {
+      const render = (tex: string) => katexInstance.renderToString(tex, {
         ...options,
         throwOnError: true,
         displayMode: token.displayMode,
       });
+      let html: string;
+      // A SQL JSON path (`'$.amount'`) is a bare dollar that math mode refuses. Display math only:
+      // in mismatched prose delimiters (`$$ x $`) the dollar stays raw.
+      const dollarsEscaped = () => token.text.replace(/\\[^]|\$/g, (m: string) => (m === '$' ? '\\$' : m));
+      try { html = render(token.text); } catch { html = render(token.displayMode ? dollarsEscaped() : token.text); }
 
       out = `<span class="${katexContainerClassName}" ${katexContainerLatexAttributeName}="${htmlAttributeEncodeValue(token.text)}">${html}</span>`;
     } catch {
