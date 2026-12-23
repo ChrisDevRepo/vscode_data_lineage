@@ -918,6 +918,8 @@ export function buildAgentGraph(
       signal: deps.signal,
       controls: ['gate', 'refusal'],
       proseGate: 'buffer-until-tool',
+      // A change that is already met, or a question, is answered in text; the card stays.
+      textIsAnswer: true,
     });
     const res = await withLmStage({ kind: 'sm_entry' }, async () => runToolAttempt(plan, priorAttempt));
 
@@ -946,10 +948,15 @@ export function buildAgentGraph(
       deps.logger?.error(`[Stop] phase=${stopped.stop.phase} reason=${stopped.reason} ${turnStopLogFields(stopped.stop)} disposition=proposal_pending`, undefined);
       return keepPendingGate(stopped.stop);
     }
-    if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'gate_refine' };
-    if (res.stop === 'final') {
-      return { outcome: 'ok', messages: [modelAssistantMessage(res.text)], gateDecision: null, toolAttempt: null, phase: 'done' };
+    // One correction covers a forgotten change; a second unchanged proposal stands.
+    const unchanged = [priorAttempt, res].every(({ rejections }) =>
+      rejections.some(({ code }) => code === REJECTION_CODES.noOpRefine));
+    if (unchanged) deps.sink.stream('The plan is unchanged.');
+    if (unchanged || res.stop === 'final') {
+      const messages = unchanged ? [] : [modelUserMessage(refine.instruction ?? ''), modelAssistantMessage(res.text)];
+      return { gate: state.gate, messages, gateDecision: null, toolAttempt: null, phase: 'gate' };
     }
+    if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'gate_refine' };
     return keepPendingGate('the refinement did not produce a reviewable proposal.');
   };
 
