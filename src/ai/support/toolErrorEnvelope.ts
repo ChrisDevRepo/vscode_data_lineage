@@ -43,9 +43,10 @@ interface IssueText extends RowTexts {
   /**
    * Whether the loaded model confirms the object the call names: a fact may be left out of the
    * call. `true`: the code says so. `'checked'`: a generic code, a fact only where a check's facts
-   * cover its path. Absent: a constraint the served schema or the check's rule decides.
+   * cover its path; `'accepts'`: only where the fault itself holds the loaded values it accepts.
+   * Absent: a constraint the served schema or the check's rule decides.
    */
-  readonly fact?: true | 'checked';
+  readonly fact?: true | 'checked' | 'accepts';
   /**
    * Whether its correction sends content to the answer's prose fields, so feedback 2 names them
    * ({@link feedbackFactParts}).
@@ -225,6 +226,7 @@ export const ISSUES = {
   },
   invalid: {
     category: 'value',
+    fact: 'accepts',
     label: 'breaks the rule of this field',
     correction: 'Send a value that meets that rule.',
     texts: {
@@ -1423,7 +1425,7 @@ export function faultClasses(rejection: ToolRejection): { facts: LevelFault[]; c
  */
 function isFactFault(fault: LevelFault, checks: readonly CheckFact[] = []): boolean {
   const fact = ROWS[fault.code]?.fact;
-  return fact === true || (fact === 'checked' && (fault.accepts !== undefined || checks.some(check => (check.accepts || check.columns || check.unlinkable) && coversPath(check.path, fault.path))));
+  return fact === true || (fact === 'accepts' && fault.accepts !== undefined) || (fact === 'checked' && (fault.accepts !== undefined || checks.some(check => (check.accepts || check.columns || check.unlinkable) && coversPath(check.path, fault.path))));
 }
 
 /**

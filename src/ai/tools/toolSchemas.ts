@@ -533,7 +533,7 @@ function columnSourceNodeSchema(sources: readonly string[], offered: readonly st
   const admitted = new Set(sources);
   return ModelNodeIdSchema.refine(
     value => admitted.has(value),
-    offered.length ? rowIssue('invalid', 'column_source', [], { offered: offered.map(id => JSON.stringify(id)).join(', ') }, offered) : rowIssue('invalid', 'no_column_source'),
+    offered.length ? rowIssue('invalid', 'column_source', [], { offered: offered.map(id => JSON.stringify(id)).join(', ') }, offered) : rowIssue('invalid', 'no_column_source', [], {}, offered),
   );
 }
 
