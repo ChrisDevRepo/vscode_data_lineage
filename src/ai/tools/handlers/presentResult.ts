@@ -147,19 +147,26 @@ function resolveRetainedSections(
 }
 
 /**
- * The committed color groups a call keeps, narrowed to the rendered objects as kept section links
- * are; a group left empty is dropped. With none left, the origin is colored `target`.
+ * The color groups of a render over a committed view: a sent group wins for the objects it names,
+ * every other rendered object keeps its committed group, and groups of one label and color are one
+ * entry. A group left empty is dropped. With none left, the origin is colored `target`.
  */
-function narrowKeptHighlightGroups(
-  groups: PresentResultInput['highlight_groups'],
+function mergeHighlightGroups(
+  committed: PresentResultInput['highlight_groups'],
   renderedNodeIds: ReadonlySet<string>,
   originNodeId: string | null | undefined,
+  sent: PresentResultInput['highlight_groups'] = [],
 ): PresentResultInput['highlight_groups'] {
-  const narrowed = groups.flatMap(group => {
-    const node_ids = group.node_ids.filter(id => renderedNodeIds.has(id));
-    return node_ids.length > 0 ? [{ ...group, node_ids }] : [];
-  });
-  if (narrowed.length > 0 || !originNodeId) return narrowed;
+  const named = new Set(sent.flatMap(group => group.node_ids));
+  const kept = committed.map(group => (
+    { ...group, node_ids: group.node_ids.filter(id => renderedNodeIds.has(id) && !named.has(id)) }));
+  const entries = new Map<string, PresentResultInput['highlight_groups'][number]>();
+  for (const group of [...kept, ...sent]) {
+    const key = JSON.stringify([normalizePresentSectionLabel(group.label), group.color]);
+    entries.set(key, { ...group, node_ids: [...(entries.get(key)?.node_ids ?? []), ...group.node_ids] });
+  }
+  const merged = [...entries.values()].filter(group => group.node_ids.length > 0);
+  if (merged.length > 0 || !originNodeId) return merged;
   return [{ label: 'Origin', color: 'target', node_ids: [originNodeId] }];
 }
 
@@ -691,7 +698,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const keptGroups = held?.highlight_groups?.length || (input as PresentResultRepairPatch).highlight_groups?.length
     ? undefined
     : committedView.highlight_groups;
-  if (keptGroups) presentInput.highlight_groups = narrowKeptHighlightGroups(keptGroups, new Set(resolvedNodeIds), resultGraph.originNodeId);
+  if (keptGroups) presentInput.highlight_groups = mergeHighlightGroups(keptGroups, new Set(resolvedNodeIds), resultGraph.originNodeId);
 
   const sentSections = presentInput.sections;
   /** Keys (sections, notes) and positions (highlight groups) of the entries a fault names. */
@@ -1053,8 +1060,12 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const renderedNotes = isAmendment
     ? mergeAmendedNotes(retainedNotes, validation.notes)
     : validation.notes.map(n => ({ nodeId: n.node_id, text: n.caption }));
+  // Merged after validation: rejection paths and the held draft name only the sent groups.
+  const highlightGroups = committedView.highlight_groups
+    ? mergeHighlightGroups(committedView.highlight_groups, renderedNodeIds, resultGraph.originNodeId, validation.highlight_groups)
+    : validation.highlight_groups;
   const aiMetadata: PresentationArtifact['aiMetadata'] = {
-    ...buildPreviewMetadata({ ...validation, notes: renderedNotes }, { modelName: sess.modelName ?? 'unknown', runId }),
+    ...buildPreviewMetadata({ ...validation, highlight_groups: highlightGroups, notes: renderedNotes }, { modelName: sess.modelName ?? 'unknown', runId }),
     ...(resultGraph.columnAspect ? {
       columnAspect: {
         edges: resultGraph.columnAspect.edges.map(e => ({
@@ -1130,7 +1141,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   }
 
   s.logger.debug(`AI view name="${trunc(validation.name, 60)}"`);
-  s.logger.info(`AI view displayed — nodes=${validation.node_ids.length} sections=${presentInput.sections?.length ?? 0} highlights=${validation.highlight_groups.length} badges=${validation.badges.length} classification=${sess.classification ?? '(none)'} attempts=${sess.presentResultAttemptCountThisTurn}`);
+  s.logger.info(`AI view displayed — nodes=${validation.node_ids.length} sections=${presentInput.sections?.length ?? 0} highlights=${highlightGroups.length} badges=${validation.badges.length} classification=${sess.classification ?? '(none)'} attempts=${sess.presentResultAttemptCountThisTurn}`);
   return s.logAndReturn('lineage_present_result', {}, rawInput);
 }
 
