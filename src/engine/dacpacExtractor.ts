@@ -41,7 +41,7 @@ interface DacpacExtractionOptions {
    * identity.
    */
   databaseName?: string;
-  /** Uncompressed `model.xml` cap in bytes; overrides the 200 MB limit in tests. @internal */
+  /** Uncompressed `model.xml` cap in bytes; overrides the 500 MB limit in tests. @internal */
   maxModelXmlBytes?: number;
 }
 
@@ -225,7 +225,8 @@ function extractObjectsLightweight(elements: XmlElement[], identifierCaseSensiti
   return objects;
 }
 
-const MAX_MODEL_XML_BYTES = 200 * 1024 * 1024;
+/** Just under the longest JavaScript string, which the decoded XML has to fit. */
+const MAX_MODEL_XML_BYTES = 500 * 1024 * 1024;
 
 const COLUMN_BEARING_DACPAC_TYPES = new Set([
   'SqlTable', 'SqlExternalTable', 'SqlView',

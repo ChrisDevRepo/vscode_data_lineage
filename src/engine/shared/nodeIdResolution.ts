@@ -81,6 +81,7 @@ export function createSavedReferenceResolver(
     own(schemas, schemaKey(schema.name, cs), schema.name);
   }
   if (nodeIdEncodingVersion !== 2) {
+    const exactIds = new Set(model.nodes.map(node => node.id));
     for (const node of model.nodes) {
       if (node.externalUrl !== undefined) {
         continue;
@@ -100,6 +101,10 @@ export function createSavedReferenceResolver(
           ? `[__external__].${quote(parts[parts.length - 1])}`
           : parts.map(quote).join('.');
       own(ids, alias, node.id);
+      // Earlier releases saved a four-part name as its last three parts; an object of that exact
+      // id keeps it.
+      const lastThree = parts.length === 4 ? parts.slice(1).map(quote).join('.') : undefined;
+      if (lastThree && !exactIds.has(lastThree)) own(ids, lastThree, node.id);
       // Reconstructed virtual names lost delimiters: metadata had 1/2 quote reductions, bodies 2/3.
       if (node.externalType === 'db') {
         for (const sites of [2, 3]) {

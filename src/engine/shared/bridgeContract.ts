@@ -506,7 +506,7 @@ export type ConnectionProviderId = z.infer<typeof ConnectionProviderIdSchema>;
  *
  * `.strict()` is load-bearing: unknown fields (a leaked `password` above all) are rejected rather
  * than persisted or replayed to the webview. Tolerance is granted per named field only, because
- * `migrateProjectStore` discards any record that fails this schema, and Integrated, Entra and
+ * `migrateProjectStore` discards any record that fails its read form, and Integrated, Entra and
  * legacy connections omit `user`/`authenticationType`/typed `port` respectively.
  */
 export const StoredConnectionInfoSchema = z.object({
@@ -526,6 +526,14 @@ export const StoredConnectionInfoSchema = z.object({
   provider: ConnectionProviderIdSchema.optional(),
   connectionId: z.string().optional(),
 }).strict();
+
+/**
+ * {@link StoredConnectionInfoSchema} for values an earlier release stored or another source
+ * reports: a port outside 1..65535 reads as unset, since an empty port was once stored as 0.
+ */
+export const LegacyConnectionInfoSchema = StoredConnectionInfoSchema.extend({
+  port: StoredConnectionInfoSchema.shape.port.catch(undefined),
+});
 
 /** Stored database connection metadata; see {@link StoredConnectionInfoSchema} for tolerance. */
 export type StoredConnectionInfo = z.infer<typeof StoredConnectionInfoSchema>;
@@ -581,7 +589,7 @@ const DacpacProjectSchema = ProjectSchema.extend({ connection: DacpacConnectionS
  * user-data loss. Rebuilt level by level from the strict schemas' shapes, so an added field needs
  * no second declaration.
  */
-const StoredConnectionInfoReadSchema = z.object(StoredConnectionInfoSchema.shape);
+const StoredConnectionInfoReadSchema = z.object(LegacyConnectionInfoSchema.shape);
 
 const ProjectConnectionReadSchema = z.discriminatedUnion('type', [
   z.object(DacpacConnectionSchema.shape),

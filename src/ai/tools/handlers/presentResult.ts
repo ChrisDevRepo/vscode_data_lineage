@@ -147,6 +147,23 @@ function resolveRetainedSections(
 }
 
 /**
+ * The committed color groups a call keeps, narrowed to the rendered objects as kept section links
+ * are; a group left empty is dropped. With none left, the origin is colored `target`.
+ */
+function narrowKeptHighlightGroups(
+  groups: PresentResultInput['highlight_groups'],
+  renderedNodeIds: ReadonlySet<string>,
+  originNodeId: string | null | undefined,
+): PresentResultInput['highlight_groups'] {
+  const narrowed = groups.flatMap(group => {
+    const node_ids = group.node_ids.filter(id => renderedNodeIds.has(id));
+    return node_ids.length > 0 ? [{ ...group, node_ids }] : [];
+  });
+  if (narrowed.length > 0 || !originNodeId) return narrowed;
+  return [{ label: 'Origin', color: 'target', node_ids: [originNodeId] }];
+}
+
+/**
  * The notes an amendment renders: committed captions overlaid by this call's notes by node id, the
  * one merge both the view and `resultGraph.notes` take.
  */
@@ -670,6 +687,12 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     }
   }
 
+  // Color groups kept from the committed view follow the rendered objects.
+  const keptGroups = held?.highlight_groups?.length || (input as PresentResultRepairPatch).highlight_groups?.length
+    ? undefined
+    : committedView.highlight_groups;
+  if (keptGroups) presentInput.highlight_groups = narrowKeptHighlightGroups(keptGroups, new Set(resolvedNodeIds), resultGraph.originNodeId);
+
   const sentSections = presentInput.sections;
   /** Keys (sections, notes) and positions (highlight groups) of the entries a fault names. */
   const nodeIdFaultEntries = (paths: readonly string[], listed: { sections?: readonly ({ label?: string } | undefined)[]; notes?: readonly ({ node_id?: string } | undefined)[]; remove_sections?: readonly unknown[] }) => {
@@ -688,11 +711,13 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     return entries;
   };
   type FailedEntries = ReturnType<typeof nodeIdFaultEntries>;
-  // The draft holds the call, not what the view derived: committed sections are resolved again on
-  // the next view. A failed graph edit and a failed entry are not held; the retry resends them.
+  // The draft holds the call, not what the view derived: committed sections and color groups are
+  // resolved again on the next view. A failed graph edit and a failed entry are not held; the retry
+  // resends them.
   const heldDraft = (failed: FailedEntries): PresentResultInput => {
     const { sections: _resolved, ...whole } = presentInput;
     const kept: Partial<typeof whole> = whole;
+    if (keptGroups) delete kept.highlight_groups;
     for (const { field } of graphEditViolations) delete kept[field as 'add_node_ids' | 'prune_node_ids'];
     // A text that failed its check is not held: the retry resends it.
     for (const field of failed.texts) delete kept[field];

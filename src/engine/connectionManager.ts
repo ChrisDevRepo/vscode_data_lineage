@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { SimpleExecuteResult } from '../types/database';
 import { expandSchemaPlaceholder, validateSchemaPlaceholder } from '../utils/sql';
 import { Logger, trunc, sanitizeForLog, type LogChannel } from '../utils/log';
-import { StoredConnectionInfoSchema, type StoredConnectionInfo } from './shared/bridgeContract';
+import { LegacyConnectionInfoSchema, type StoredConnectionInfo } from './shared/bridgeContract';
 import type { DbQuerySession } from './db/dbSession';
 import { assertPermittedCatalogSql, parseTrustedCatalogConfig } from './catalogQueryGuard';
 
@@ -41,7 +41,7 @@ export interface DmvQuery {
 
 /**
  * Reduces connection info to exactly the fields that may be persisted. An allow-list read from
- * {@link StoredConnectionInfoSchema}, so the two cannot drift.
+ * {@link LegacyConnectionInfoSchema}, so the two cannot drift.
  *
  * Not a deny-list: the source can be wider than the stored shape (legacy records carry
  * `applicationName`, `connectTimeout`, ...), and the strict read side would reject such a project
@@ -50,15 +50,15 @@ export interface DmvQuery {
  * save time, not on load.
  *
  * @returns A persistable clone with only schema-declared fields; secrets are never among them.
- * @throws When the narrowed record still violates {@link StoredConnectionInfoSchema}, e.g. a
+ * @throws When the narrowed record still violates {@link LegacyConnectionInfoSchema}, e.g. a
  *   server-scoped profile with no `database`.
  */
 export function stripSensitiveFields(source: Record<string, unknown>): StoredConnectionInfo {
   const persistable: Record<string, unknown> = {};
-  for (const key of Object.keys(StoredConnectionInfoSchema.shape)) {
+  for (const key of Object.keys(LegacyConnectionInfoSchema.shape)) {
     if (source[key] !== undefined) persistable[key] = source[key];
   }
-  return StoredConnectionInfoSchema.parse(persistable);
+  return LegacyConnectionInfoSchema.parse(persistable);
 }
 
 const DmvQueriesConfigSchema = z.object({
