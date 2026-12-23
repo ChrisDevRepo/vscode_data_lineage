@@ -295,7 +295,7 @@ definitions:
   # Direct tags: pass_through, compute, aggregate. Indirect tags: combine, filter. The app fixes the names and the line each draws; what each tag means is your text.
   column_transform_classes:
     scope: ct
-    text: "Classify end to end for out_col. Direct supplies the value: pass_through unchanged, compute as an operand, aggregate as the argument of an aggregate. Indirect does not, but has an impact on out_col’s rows or value: combine relates or groups rows, filter selects rows or chooses the value. A column in both roles gets both tags."
+    text: "Classify end to end for out_col. Direct supplies the value: pass_through unchanged, compute as an operand, aggregate as the argument of an aggregate. Indirect does not, but has an impact on out_col’s rows or value: combine relates, groups or orders rows, filter selects rows or chooses the value. A column in both roles gets both tags."
   # Column trace: which source columns the AI lists for each output column. Keep that a column with an effect on rows or value is listed: the app refuses a neighbor that is neither mapped nor pruned.
   upstream_column_kinds:
     scope: ct

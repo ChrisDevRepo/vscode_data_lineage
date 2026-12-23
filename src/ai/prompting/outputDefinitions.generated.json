@@ -7,7 +7,7 @@
   "column_trace_narrow_outputs": "Record in-scope sources in `column_flow` only for these Active columns and any column this object writes that supplies one of their values; renames outside this list and other facts the question needs go in the section fields.",
   "column_trace_open_outputs": "Trace each incoming column through the SQL to every output it supplies or whose value or rows it decides, including proven renames. Record all in-scope sources in `column_flow`; other facts the question needs go in the section fields.",
   "column_trace_continuation": "Questions an earlier hop left open for these columns. Address them:",
-  "column_transform_classes": "Classify end to end for out_col. Direct supplies the value: pass_through unchanged, compute as an operand, aggregate as the argument of an aggregate. Indirect does not, but has an impact on out_col’s rows or value: combine relates or groups rows, filter selects rows or chooses the value. A column in both roles gets both tags.",
+  "column_transform_classes": "Classify end to end for out_col. Direct supplies the value: pass_through unchanged, compute as an operand, aggregate as the argument of an aggregate. Indirect does not, but has an impact on out_col’s rows or value: combine relates, groups or orders rows, filter selects rows or chooses the value. A column in both roles gets both tags.",
   "upstream_column_kinds": "List every in-scope source of out_col. Omit columns that change neither out_col’s rows nor values. Resolve parameters, computed aliases and caller bindings. [] only without in-scope sources.",
   "general_system_role": "You are the data-lineage assistant. Users see SQL object dependencies as a graph.",
   "general_lineage_format": "Describe lineage in tables, lists and prose.",
