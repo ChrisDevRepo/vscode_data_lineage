@@ -315,7 +315,7 @@ const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
 const COLUMN_FLOW_NOTE_MAX = 200;
 
 const ColumnRefSchema = z.object({
-  node: ModelNodeIdSchema.describe('ID of the node that has this column. For scalar calls, use the input column\'s source, never a columnless function.'),
+  node: ModelNodeIdSchema.describe('ID of the node that has this column. For scalar calls, use the input column\'s source, never a columnless function; only a focus that is a procedure or scalar function also names the called function, with the output column as col.'),
   col: z.string().describe('The source column on that neighbor.'),
   transforms: z.array(ColumnTransformClassSchema).min(1).describe(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes),
   note: z.string().max(COLUMN_FLOW_NOTE_MAX).nullable().describe(
@@ -367,7 +367,7 @@ const HOP_VERDICT_DESCRIPTION =
   'analyze: transforms data (a calculation, condition, filter, join or status change). '
   + 'passthrough: hands values on unchanged.';
 
-const COLUMN_FLOW_DESCRIPTION = 'One entry per traced output; for procedures, one per in-scope destination, set in writes_to, or per incoming column read when there is none. Describe result sets in the section. [] when none; null keeps held.';
+const COLUMN_FLOW_DESCRIPTION = 'One entry per traced output; for procedures, one per in-scope destination, set in writes_to (also a table it only deletes from, there with combine or filter sources only), or per incoming column read when there is none. Describe result sets in the section. [] when none; null keeps held.';
 
 const ColumnFlowSchema = z.array(ColumnFlowEntrySchema).nullable().describe(COLUMN_FLOW_DESCRIPTION);
 
@@ -499,9 +499,10 @@ const submitFindingsSchemas = new WeakMap<OutputDefinitions, Map<string, z.ZodTy
 
 /**
  * Per-hop column facts the CT `submit_findings` parse checks. `outCols` is the hop's tracked
- * columns when the validator accepts nothing else as `out_col` (an upstream trace), `[]` when no
- * tracked local output is eligible, `null` when any focus column is accepted. `writesTo` is true
- * only for a procedure focus, the one node that writes a column elsewhere.
+ * columns when the validator accepts nothing else as `out_col` (an upstream trace, or a procedure
+ * without an in-scope destination), `[]` when no tracked local output is eligible, `null` when any
+ * focus column is accepted. `writesTo` is true only for a procedure focus, the one node that writes
+ * a column elsewhere.
  */
 export interface SubmitFindingsHopColumns {
   readonly outCols: readonly string[] | null;

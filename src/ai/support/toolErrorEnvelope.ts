@@ -113,7 +113,7 @@ const OUTSIDE_SCOPE_TEXTS = {
 };
 
 const PROCEDURE_OUTPUT_REPAIR = {
-  hint: 'Set writes_to to the in-scope table the procedure writes. When it writes none, send one entry per received column it reads: that column as out_col and as source, writes_to null.',
+  hint: 'Set writes_to to the in-scope table the procedure writes or deletes from. When there is none, send one entry per received column it reads: that column as out_col and as source, writes_to null.',
   step: 'For a write beyond scope, name the destination column and the boundary that ends the trace.',
 } as const;
 
@@ -449,6 +449,8 @@ export const ISSUES = {
     step: `${MAP_IMPACT}; otherwise prune the object.`,
     texts: {
       focus: { reason: 'No column is recorded at this object.', hint: `${MAP_IMPACT}; otherwise call lineage_prune_current.` },
+      focus_direct: { reason: 'No column is recorded at this object.', hint: `${MAP_IMPACT}; otherwise send an empty /column_flow.`,
+        step: 'Set /column_flow to [] when its SQL uses none of the incoming columns.' },
       detached: { reason: 'This object is named only by columns that touch no traced column.', hint: `${MAP_IMPACT}; otherwise drop the entry and prune the object.` },
       untraced: { reason: 'No column is recorded at this object.', hint: 'Call lineage_prune_current.' },
     },
@@ -511,7 +513,10 @@ export const ISSUES = {
     texts: {
       untraced: { reason: 'This object received no traced column, so a direct source connects to nothing.', hint: 'Call lineage_prune_current.' },
       declared: (_p, f) => `out_col is declared on ${f.focus} but is not an actively tracked column`,
-      detached: { reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS },
+      detached: {
+        reason: 'attaches to no tracked column of this hop.', hint: ATTACH_LINKS,
+        step: `Set out_col, or writes_to at a procedure, to an incoming column; else leave the entry out and describe it in ${SECTION_FIELDS}.`,
+      },
       other_value: {
         reason: 'lists no tracked column of this hop as a source.', hint: 'List its tracked source, or drop the entry.',
         step: 'Keep only entries that list a tracked column or only indirect sources (combine, filter).',
@@ -520,6 +525,11 @@ export const ISSUES = {
       unbound_procedure_output: {
         reason: 'This procedure output has no write destination or qualified incoming binding.',
         ...PROCEDURE_OUTPUT_REPAIR,
+      },
+      unbound_procedure_output_upstream: {
+        reason: 'This procedure output has no write destination.',
+        hint: "Set writes_to to the received column that out_col names, also when the procedure only deletes its rows. A DELETE's sources are the columns its condition reads, as combine or filter.",
+        step: 'Copy node and col of the `<column_trace>` Incoming columns entry for out_col into writes_to.',
       },
       delete_target: { reason: 'A DELETE never produces direct lineage.', hint: "A DELETE's sources are the columns its condition reads, each with transforms filter or combine.", step: 'Replace each source of this entry with a column the DELETE condition reads.' },
     },

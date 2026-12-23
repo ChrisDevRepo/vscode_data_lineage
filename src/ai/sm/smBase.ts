@@ -585,7 +585,9 @@ export class NavigationEngine {
       const validated = this.validateFindingColumnFlow(this.tracer, focusId, columnFlowEntries);
       const listed = Array.isArray(rawColumnFlow) ? rawColumnFlow.length : columnFlowEntries.length;
       let acceptedWrites: string[] | undefined;
-      invalidRoutes.push(...validated.invalidRoutes.map(route => {
+      invalidRoutes.push(...validated.invalidRoutes.map(sent => {
+        // Without a self-prune only the entry can go.
+        const route = sent.variant === 'untraced' && !this.canPruneCurrent ? routeFault({ kind: sent.kind, id: sent.id, path: sent.path, variant: 'other_value' }) : sent;
         const located = route.path?.startsWith('column_flow.') && listed > 0 ? { ...route, listed } : route;
         if (route.kind === 'exec_write_target') {
           acceptedWrites ??= [...(this.hopSubmitColumns.writesToNodeIds ?? [])];
@@ -689,7 +691,8 @@ export class NavigationEngine {
       routeRequests.push({ nodeId: nid, question: q.question, ...(callerContext ? { callerContext } : {}) });
     }
 
-    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, columnPaths, routeRequests, requested };
+    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, columnPaths, routeRequests, requested,
+      sentFlow: Array.isArray(rawColumnFlow) && rawColumnFlow.length > 0 };
   }
 
   /** Whether a committed or `staged` column edge attached to a traced column names the object. */
@@ -715,7 +718,7 @@ export class NavigationEngine {
    */
   private checkColumnCoverage(
     focusId: string,
-    { invalidRoutes, stagedColumnEdges, columnEndpoints, columnPaths, prunePaths, routeRequests }: ReturnType<NavigationEngine['validateHopRoutes']>,
+    { invalidRoutes, stagedColumnEdges, columnEndpoints, columnPaths, prunePaths, routeRequests, sentFlow }: ReturnType<NavigationEngine['validateHopRoutes']>,
     contexts?: ValidatedHop['routeContexts'],
   ): void {
     if (!this.tracer) return;
@@ -726,7 +729,10 @@ export class NavigationEngine {
     const mapped = refused ? columnEndpoints : new Set(attached.flatMap(edge => [edge.from_node, edge.to_node]));
     // A pair its sender mapped keeps the focus; one of its own counts when it is delivered.
     if (!refused && focusId !== this.originNodeId && !this.hasColumn(focusId, stagedColumnEdges)) {
-      invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: focusId, path: 'column_flow', variant: this.tracer.activeColumns.length > 0 ? 'focus' : 'untraced' }));
+      // Without a self-prune an empty list is the way out: the result leaves the focus out.
+      if (!this.canPruneCurrent && !sentFlow) return;
+      invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: focusId, path: 'column_flow',
+        variant: !this.canPruneCurrent ? 'focus_direct' : this.tracer.activeColumns.length > 0 ? 'focus' : 'untraced' }));
     }
     if (!contexts && this.onDownstreamSide(focusId)) return;
     for (const nid of this.requiredNeighborIds(focusId)) {
@@ -1405,11 +1411,12 @@ export class NavigationEngine {
   }
 
   /**
-   * Column facts that narrow this hop's served `column_flow`: the tracked columns an upstream trace
-   * accepts as `out_col`, and whether the focus is a procedure (the only node that may name a
-   * `writes_to` target). Eligible function neighbors narrow caller-context questions; stored column
-   * metadata narrows the admissible `upstream_columns` sources, and the approved scope
-   * ({@link outsideAdmission}) the served `upstream_columns` and `writes_to` objects.
+   * Column facts that narrow this hop's served `column_flow`: the tracked columns an upstream
+   * trace, or a procedure without an in-scope destination, accepts as `out_col`, and whether the
+   * focus is a procedure (the only node that may name a `writes_to` target). Eligible function
+   * neighbors narrow caller-context questions; stored column metadata narrows the admissible
+   * `upstream_columns` sources, and the approved scope ({@link outsideAdmission}) the served
+   * `upstream_columns` and `writes_to` objects.
    */
   public get hopSubmitColumns(): SubmitFindingsHopColumns {
     const focus = this.currentFocusNodeId ? this.nodeMap.get(this.currentFocusNodeId) : undefined;
@@ -1418,8 +1425,11 @@ export class NavigationEngine {
     const originWrites = this.originWrittenCarrierIds();
     const outOfScope = focus ? sources.filter(id => this.outsideAdmission(id, this.nodeMap.get(id)!, focus.id, originWrites)?.admitted === false) : [];
     const written = focus?.type === 'procedure' ? this.writtenCarrierIds(focus.id) : null;
+    const writesTo = written && sources.filter(id => written.has(id) && !outOfScope.includes(id));
+    const upstreamOnly = this.columnTraceDirection() === 'upstream' && !this.getCurrentTasks().some(task => task.kind === 'column_lineage' && task.traversalSide === 'downstream');
     return {
-      outCols: this.columnTraceDirection() === 'upstream' && !this.getCurrentTasks().some(task => task.kind === 'column_lineage' && task.traversalSide === 'downstream') && active.length > 0
+      // Without an in-scope destination a procedure records only the received columns it reads.
+      outCols: (upstreamOnly || writesTo?.length === 0) && active.length > 0
         ? this.resolveActiveColumnsForNode(focus?.id ?? '', active) ?? [...active] : null,
       writesTo: focus?.type === 'procedure',
       callerContextNodeIds: focus && this.graph.hasNode(focus.id) && getNodeDdl(focus.id, this.nodeMap, this.store ?? undefined)
@@ -1429,7 +1439,7 @@ export class NavigationEngine {
         : [],
       columnSourceNodeIds: sources,
       outOfScopeNodeIds: outOfScope,
-      ...(written ? { writesToNodeIds: sources.filter(id => written.has(id) && !outOfScope.includes(id)) } : {}),
+      ...(writesTo ? { writesToNodeIds: writesTo } : {}),
       ...(this.currentReturnTargets().length ? { returnTargets: this.currentReturnTargets() } : {}),
     };
   }
@@ -1466,13 +1476,15 @@ export class NavigationEngine {
 
   /**
    * The `upstream_columns` source ids of one hop: {@link columnContributorIds} not already pruned,
-   * without a function that declares no columns (its value is asked for by caller context).
+   * without a function that declares no columns where the focus can ask it through caller context,
+   * which needs a focus with columns.
    */
   private columnSourceNodeIds(focusId: string): string[] {
+    const callerContext = !!getNodeColumns(focusId, this.nodeMap, this.store ?? undefined)?.length;
     return [...this.columnContributorIds(focusId)].filter(id => {
       const node = this.nodeMap.get(id);
       if (!node || this.removedSet.has(id)) return false;
-      return node.type !== 'function'
+      return node.type !== 'function' || (id !== focusId && !callerContext)
         || (getNodeColumns(id, this.nodeMap, this.store ?? undefined)?.length ?? 0) > 0;
     }).sort();
   }
@@ -1698,13 +1710,13 @@ export class NavigationEngine {
   }
 
   /**
-   * Whether the focus may prune itself: no committed column names it and, in BB, every task
-   * reached it through a table, the start table included.
+   * Whether the focus may prune itself: no committed column names it and every task reached it
+   * through a table, the start table included.
    */
   public get canPruneCurrent(): boolean {
     const focusId = this.currentFocusNodeId;
     if (this._status !== 'awaiting_findings' || !focusId || focusId === this.originNodeId || this.hasColumn(focusId)) return false;
-    return this.tracer !== null || this.getCurrentTasks().every(task => task.passthroughFromNodeId);
+    return this.getCurrentTasks().every(task => task.passthroughFromNodeId);
   }
 
   /** Commits the active self-prune and its exclusive cut through the shared removal policy. */
@@ -1728,7 +1740,7 @@ export class NavigationEngine {
     // Settling another ballot must never route work on behalf of the pruned focus.
     this.currentFocusNodeId = null;
     this.finishHopCommit();
-    this.log?.debug(`[Self-Prune] hop=${this.hopCount} id=${focusId} via=${viaNodeId ?? '(direct)'}`);
+    this.log?.debug(`[Self-Prune] hop=${this.hopCount} id=${focusId} via=${viaNodeId}`);
     return { ok: true };
   }
 
@@ -2329,7 +2341,9 @@ export class NavigationEngine {
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
       }
-      for (const nid of this.requiredNeighborIds(focusId)) {
+      // Behind a CT focus without a column there is nothing to trace.
+      const endsHere = this.tracer !== null && focusId !== this.originNodeId && !this.hasColumn(focusId, stagedColumnEdges);
+      for (const nid of endsHere ? [] : this.requiredNeighborIds(focusId)) {
         if (requested.has(nid) || prunePaths.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
@@ -3078,6 +3092,8 @@ export class NavigationEngine {
       viaNodeId: this.currentFocusNodeId ?? this.originNodeId ?? undefined,
       atHop: this.hopCount,
     });
+    // An indirect column ends at its table (how/05); a question of the AI still goes on.
+    if (this.tracer && !carried?.length && !question.trim()) return;
     const side = traversalSide ?? (this.tracer && carried?.length ? this.columnTraceDirection() : undefined);
     const atOrigin = targetId === this.originNodeId;
     // A bidirectional origin has no arriving side: each neighbour continues on every side it lies
@@ -3098,7 +3114,6 @@ export class NavigationEngine {
       // A delete-only writer receives the columns for recording its predicate as an indirect
       // filter.
       const tracks = continues || deleteOnly;
-      const neighborCarry = tracks ? forwardedCarry : { kind: 'carry' as const, columns: [] };
       const needsReAnchor = continues && neighbor && SCRIPT_TYPES.has(neighbor.type);
       // A table origin forwards the user's question. A relevance check is only for a table passed
       // through later, or for a delete-only writer reached through one.
@@ -3114,9 +3129,11 @@ export class NavigationEngine {
       if (!continues) {
         this.log?.debug(`[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
       }
+      // Off the carried side a CT hop has no column to trace.
+      if (this.tracer && !tracks) continue;
       const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? (startTable ? question : reAnchor) : '';
       this.enqueueHop(nid, forwarded, depth + 1, priority, {
-        carry: neighborCarry, lineageQuestions: continues ? lineageQuestions : undefined,
+        carry: forwardedCarry, lineageQuestions: continues ? lineageQuestions : undefined,
         visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: tracks && carriedRefs?.length ? carriedRefs : undefined,
         traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions,
         passthroughFromNodeId: node.type === 'table' && tracks ? targetId : undefined,

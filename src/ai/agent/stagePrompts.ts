@@ -229,7 +229,8 @@ export function buildActiveHopInstruction(
     engine.pendingLineageQuestions,
     Boolean(hopColumns?.outCols),
     canPrune ? SELF_PRUNE_LEAD : '',
-    hopColumns?.writesTo,
+    // Its text is about a written column, so not where every written table is out of scope.
+    hopColumns?.writesTo && hopColumns.writesToNodeIds?.length !== 0,
     sess.outputDefinitions,
   );
   const captureRecipe = recipe === 'hop'

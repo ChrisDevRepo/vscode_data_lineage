@@ -352,8 +352,10 @@ export class ColumnTracer {
         && !entry.upstream_columns.some(ref => this.columnKey(ref.col) === outNorm
           && received(traceDirection === 'upstream' ? incomingDownstreamRefs : qualifiedRefs, ref.node, ref.col));
       if (unboundProcedureOutput) {
-        invalidRoutes.push(routeFault({ kind: 'untracked_out_col', id: focusId,
-          path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'unbound_procedure_output' }));
+        // Upstream no received column passes with writes_to null, only its destination does.
+        const upstreamOnly = traceDirection === 'upstream' && incomingDownstreamRefs.length === 0;
+        invalidRoutes.push(routeFault({ kind: 'untracked_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`,
+          variant: !upstreamOnly ? 'unbound_procedure_output' : activeNorm.length > 0 ? 'unbound_procedure_output_upstream' : 'untraced' }));
       }
 
       const stagedBeforeEntry = stagedEdges.length;
@@ -512,7 +514,7 @@ export class ColumnTracer {
       if (!ref || columnFlow[entryIndex].upstream_columns.some(source => endpointKey(source.node, source.col) === endpointKey(ref.node, ref.col))) return undefined;
       const entry = `column_flow.${callIndex(entryIndex)}`;
       if (identifierKey(ref.node) === identifierKey(focusId)) return { path: `${entry}.out_col`, value: ref.col };
-      return traceDirection === 'downstream' ? { path: `${entry}.upstream_columns.0`, value: { node: ref.node, col: ref.col } } : { path: `${entry}.writes_to`, value: { node: ref.node, col: ref.col } };
+      return traceDirection === 'downstream' ? { path: `${entry}.upstream_columns.0`, value: { node: ref.node, col: ref.col } } : { path: `${entry}.writes_to`, value: { node: ref.node, col: ref.col, assignment: 'explicit' } };
     };
     const rejectedEdges = new Set<ColumnEdge>();
     const rejectDetached = (entryIndex: number, edges: ColumnEdge[], detached: ColumnEdge[], deleteTarget = false): void => {
@@ -520,13 +522,11 @@ export class ColumnTracer {
       // Downstream, a detached value belongs to another column: no tracked one can replace it.
       const otherValue = traceDirection === 'downstream' && !mixed && detached.length > 0;
       const example = deleteTarget || otherValue ? undefined : attachExample(entryIndex, anchorRefs[0]);
-      // An object with a recorded column cannot prune itself: only the entry can go.
-      const recorded = this.aspect.edges.some(edge => edge.from_node === focusId || edge.to_node === focusId);
       invalidRoutes.push(routeFault({
         kind: 'untracked_out_col',
         id: focusId,
         path: `column_flow.${callIndex(entryIndex)}.upstream_columns`,
-        ...(deleteTarget ? { variant: 'delete_target' } : traceDirection === 'upstream' && !mixed && activeNorm.length === 0 ? { variant: recorded ? 'other_value' : 'untraced' } : otherValue ? { variant: 'other_value' } : { variant: detached.length > 0 ? 'detached' : 'disconnected', accepts: [...this.aspect.active_columns], ...(example ? { example } : {}) }),
+        ...(deleteTarget ? { variant: 'delete_target' } : traceDirection === 'upstream' && !mixed && activeNorm.length === 0 ? { variant: 'untraced' } : otherValue ? { variant: 'other_value' } : { variant: detached.length > 0 ? 'detached' : 'disconnected', ...(activeNorm.includes(this.columnKey(columnFlow[entryIndex].out_col)) ? {} : { accepts: [...this.aspect.active_columns] }), ...(example ? { example } : {}) }),
       }));
     };
 
