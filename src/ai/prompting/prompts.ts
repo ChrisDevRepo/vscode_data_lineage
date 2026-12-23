@@ -289,7 +289,7 @@ function buildFollowUpPrompt(analysisMode: 'bb' | 'ct', definitions: OutputDefin
     '- Change description text shown with the graph: update `title`, `intro`, `sections[].text`, and/or `closing` in `lineage_present_result`.',
     '- Change note text below the graph: update `notes[]` (`node_id`, `caption`) in `lineage_present_result`.',
     ...(analysisMode === 'ct' ? [`- A request to add or remove an object is not applied: include "${OBJECTS_FIXED_TEXT}" exactly as its own sentence in \`summary\`, keep every node linked and apply the other requested edits in the same call.`] : [`- Add or prune nodes: \`add_node_ids\` ${ADD_NODE_IDS_REVEALS}; \`prune_node_ids\` removes nodes from the current graph; both in \`lineage_present_result\`.`]),
-    '- For a new trace or SQL that needs a new hop, call `lineage_start_exploration` with `origin` and `mission_brief`; it runs only after the user approves.',
+    `- For a new trace or SQL that needs a new hop, call \`lineage_start_exploration\` with \`origin\`${analysisMode === 'bb' ? ' (to extend the current graph, its start object)' : ''} and \`mission_brief\`; it runs only after the user approves.`,
     '',
     'Answer beyond the report in chat. For sources or consumers, use `lineage_get_scope_bundle` with the object id a tool returned. Read downstream for readers; if the loaded graph records none, say so.',
     '',

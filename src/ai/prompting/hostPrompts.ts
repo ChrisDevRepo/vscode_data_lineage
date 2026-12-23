@@ -137,7 +137,7 @@ export function buildSmEntrySystemPrompt(
     declaredColumns ? `When the user asks about particular columns, set analysisMode "ct" and name in targetColumns the declared column of the origin for each. A column trace starts at a table or view: for a column of a procedure or function, look up the table it writes or reads${discoveryBudget ? '' : ' and ask whether that one is meant'}.` : '',
     'Users misspell, shorten and paraphrase names. When one object, and one declared column for each column asked for, clearly fits, call `lineage_start_exploration` with it: the approval card shows it and the user confirms or changes it there.',
     discoveryBudget ? 'When none or several clearly fit, propose the closest one.'
-      : 'When none or several fit, or the user asks to trace from several start objects, ask in text which is meant, naming the candidates, with no tool call.',
+      : 'When none or several fit, or the user asks to trace from several start objects, ask in text which is meant, naming the candidate objects or declared columns, with no tool call.',
     entry
       ? `The follow-up's goal "${escapePromptText(entry.missionBrief)}" is the default \`mission_brief\`. Set every other field from the user's own words, as its description says.`
       : "Set every other field from the user's own words, as its description says, including a `mission_brief` stating the goal and what counts as relevant.",
