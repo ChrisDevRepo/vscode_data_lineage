@@ -478,8 +478,8 @@ export class ColumnTracer {
       const deleteOnlyTarget = verbs.has('delete') && !verbs.has('write');
       const writerEdge = resolvedTarget?.writerEdge ?? null;
       const writerTargetObj = writerEdge ? nodeMap.get(writerEdge.toNode) : null;
-      if (writerEdge && writerTargetObj && (entry.returns_to ? entry.upstream_columns.length === 0 : !SCRIPT_TYPES.has(writerTargetObj.type)) && !deleteOnlyTarget
-        && (directStaged ? anchors.has(endpointKey(focusId, entry.out_col)) : entry.upstream_columns.length === 0 || indirectSeen)) {
+      if (writerEdge && writerTargetObj && !deleteOnlyTarget && (entry.returns_to || !SCRIPT_TYPES.has(writerTargetObj.type)
+        && (directStaged ? anchors.has(endpointKey(focusId, entry.out_col)) : entry.upstream_columns.length === 0 || indirectSeen))) {
         const edge: ColumnEdge = {
           hop: 0, // Assigned by caller
           hop_node: focusId,
@@ -760,9 +760,10 @@ export interface ColumnFlowTargetResolution {
  * upstream real column) land on `writes_to.node` when named, else on the focus.
  * {@link ColumnFlowTargetResolution.writerEdge} is the writer→carrier relation, staged only for a
  * source-free entry (also when the source lies outside the approved scope), an anchored focus
- * output or an entry whose sources are all indirect. A scalar function's return stages it only when
- * source-free (a value the function creates). Explicit `null` declares no table write, and omission
- * defaults attribution to the focus without inferring a write target from topology or column names.
+ * output or an entry whose sources are all indirect. A scalar function's return always stages it:
+ * the returned value counts as the caller's column. Explicit `null` declares no table write, and
+ * omission defaults attribution to the focus without inferring a write target from topology or
+ * column names.
  *
  * @returns The attribution target and the writer edge available to stage, or `null` when
  *   `writes_to` names a node absent from the loaded model.
