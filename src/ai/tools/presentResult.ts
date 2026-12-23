@@ -1074,8 +1074,8 @@ export function findUnrenderedDetailSlotIds(
 /**
  * Validates `present_result` input against contracts the schema cannot express: node-id resolution
  * against the result graph and highlight/section/note coverage. The served stage schema has already
- * checked shape. Markdown is never validated, so it cannot reject a call. `assembledDescription` is
- * engine-built and never read from `input`.
+ * checked shape. Markdown syntax is never validated; an unknown evidence id in the text does
+ * reject. `assembledDescription` is engine-built and never read from `input`.
  *
  * @param externalViolations - Findings needing context this function lacks (captured evidence,
  *   result graph), reported with the structural rules.

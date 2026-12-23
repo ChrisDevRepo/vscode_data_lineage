@@ -105,6 +105,7 @@ export function presentColumnCompact(col: ColumnDef): string {
   if (col.check) parts.push('CK');
   if (col.extra === 'IDENTITY') parts.push(col.extra);
   if (col.defaultExpression) parts.push(`DEFAULT ${col.defaultExpression}`);
+  else if (parts.includes('nullable') && col.defaultExpression === undefined) parts.push('no DEFAULT');
   return parts.join(', ');
 }
 
@@ -119,8 +120,8 @@ const KEY_SUFFIX = {
 
 /**
  * A table's declared keys as complete column lists: `primary_key` in key order, one `unique` list
- * per constraint or index, `foreign_keys` compact. An absent key has no field; a key not known to
- * be enforced says so in its name.
+ * per constraint or index (a filtered index ends with its `WHERE …`), `foreign_keys` compact. An
+ * absent key has no field; a key not known to be enforced says so in its name.
  *
  * @param fks - The foreign keys to serve; the caller keeps those whose tables the hop shows.
  * @param dbPlatform - The model's platform label.

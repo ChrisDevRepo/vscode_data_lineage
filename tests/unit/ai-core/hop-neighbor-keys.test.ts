@@ -73,4 +73,11 @@ describe('declared keys of a hop neighbor', () => {
   it('marks no key on a single column: one column of a composite key is not unique', () => {
     expect(presentColumnCompact(col('LineNo', { pkOrdinal: 2, unique: 'UQ_B' }))).toBe('LineNo, int, not null');
   });
+
+  it.each([
+    ['none declared', undefined, 'Note, int, nullable, no DEFAULT'], ['declared', '(0)', 'Note, int, nullable, DEFAULT (0)'],
+    ['not told by the source', '', 'Note, int, nullable'],
+  ])('says whether a nullable column has a default: %s', (_, defaultExpression, line) => {
+    expect(presentColumnCompact(col('Note', { nullable: 'NULL', defaultExpression }))).toBe(line);
+  });
 });

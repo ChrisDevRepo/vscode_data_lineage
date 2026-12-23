@@ -115,7 +115,7 @@ queries:
         c.is_nullable,
         c.is_identity,
         c.is_computed,
-        MAX(dc.definition) AS default_expression,
+        MAX(COALESCE(dc.definition, CASE WHEN c.default_object_id <> 0 THEN '(definition not available)' END)) AS default_expression,
         MAX(CASE WHEN i.is_primary_key = 1 THEN ic.key_ordinal ELSE NULL END) AS pk_ordinal
       FROM sys.columns c
       LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
@@ -250,8 +250,9 @@ queries:
 
       One row per key column of a unique index on a table (sys.indexes, is_unique = 1,
       is_primary_key = 0): a unique constraint's own index is included, so a disabled constraint is
-      not listed. Filtered, disabled and hypothetical indexes are left out, and so are included
-      columns. column_ordinal is key_ordinal; rows of one index share index_name.
+      not listed. Disabled and hypothetical indexes are left out, and so are included columns.
+      column_ordinal is key_ordinal; rows of one index share index_name. filter_definition is the
+      predicate of a filtered index: the key holds only for the rows it selects.
       When this query returns, its lists are the table's unique keys; if it is not sent, fails or
       is malformed, the UQ rows of `constraints` are used. A custom file that omits it keeps this
       built-in query.
@@ -262,7 +263,8 @@ queries:
         t.name AS table_name,
         i.name AS index_name,
         c.name AS column_name,
-        ic.key_ordinal AS column_ordinal
+        ic.key_ordinal AS column_ordinal,
+        i.filter_definition AS filter_definition
       FROM sys.indexes i
       INNER JOIN sys.objects t   ON i.object_id  = t.object_id
       INNER JOIN sys.schemas s   ON t.schema_id  = s.schema_id
@@ -275,7 +277,7 @@ queries:
         AND s.name NOT IN ('sys','INFORMATION_SCHEMA')
         AND i.is_unique = 1
         AND i.is_primary_key = 0
-        AND i.has_filter = 0
+        AND (i.has_filter = 0 OR i.filter_definition IS NOT NULL)
         AND i.is_disabled = 0
         AND i.is_hypothetical = 0
         AND ic.is_included_column = 0

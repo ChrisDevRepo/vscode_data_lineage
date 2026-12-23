@@ -7,7 +7,7 @@ import { ASYMMETRIC_DEPTH_BOTH_ZERO } from '../../engine/shared/explorationDepth
 export const REJECTION_CODES = {
   /** `start_exploration` while the session's exploration is already live (one-shot per turn). */
   alreadyStarted: 'already_started',
-  /** Transport artifact, not charged to the model; the reply is rejected whole. */
+  /** Call id used twice in one reply; no call of that reply runs (`toolAttempt.ts`). */
   duplicateCallId: 'duplicate_call_id',
   /** Reply the transcript cannot record whole: not executed, sent again. */
   replyNotRecorded: 'reply_not_recorded',
@@ -43,7 +43,7 @@ export const REJECTION_CODES = {
   staleProposalRevision: 'stale_proposal_revision',
   /** Structural fault with no specific code, or 2+ kinds at once (`toolErrorEnvelope.ts`). */
   routeValidationFailed: 'route_validation_failed',
-  /** `column_flow[].out_col` not carried by the focus node (`smRouteValidation.ts`). */
+  /** `column_flow[]` names a column the focus or written node does not have (`columnTracer.ts`). */
   outColNotOnNode: 'out_col_not_on_node',
   /** `column_flow[].out_col` outside the traced CT active-column set (`smRouteValidation.ts`). */
   outColNotTracked: 'out_col_not_tracked',
@@ -83,7 +83,7 @@ export const REJECTION_CODES = {
   explorationComplete: 'exploration_complete',
   /** A text field of a tool call carries tool-call notation (`toolCallNotation.ts`). */
   toolCallNotation: 'tool_call_notation',
-  /** Tool call named a tool the phase does not expose (`toolAttempt.ts`). */
+  /** Tool call named a tool the phase does not expose (`providerModelPort.ts`). */
   unknownTool: 'unknown_tool',
   /** The synthetic structured-output call was missing, duplicated or schema-invalid. */
   invalidStructuredOutput: 'invalid_structured_output',

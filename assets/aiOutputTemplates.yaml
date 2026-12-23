@@ -178,10 +178,11 @@ technical_capture:
     The mechanics, and which rows survive them.
     1. Purpose: the execution role.
     2. Rules and branches: each switch value and the statement it runs.
-    3. Join shape and grain: JOIN and WHERE predicates and join hints.
+    3. Grain: JOIN and WHERE predicates and join hints.
     4. Steps: the SQL statements and logical data changes, in order. This technical section stands alone even when a business section is also requested.
     5. Loading: `reload`, `append`, `upsert`, `historization`, `purge` or `orchestration`; none for a view or function.
     6. Error handling: TRY/CATCH, retry, locking.
+    7. Gaps.
 
     Put filters, literals, defaults, time functions, predicate shapes and assignments under Rules or Steps as factual behavior.
   example: ""
@@ -191,7 +192,7 @@ technical_capture:
 structural_callouts:
   stages: [active]
   instruction: |
-    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. State missing evidence once in prose.
+    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. State missing evidence once in prose. A failed single statement leaves its target unchanged.
   example: >
     ⚠️ Rows silently dropped — `WHERE o.BranchId = b.BranchId` on nullable
     `BranchId` in `vwLoans`: a loan with no branch never reaches `FactCircA`.
@@ -213,7 +214,7 @@ general:
   stages: [synthesis]
   instruction: |
     Render what the captured bodies contain, business meaning first; nothing is invented to fill a bullet:
-    - **Section structure**: use only these bold labels, in this order when applicable: {{sections}}. Embed formulas in the relevant rule or step, on their own lines with explanation or in a table with short descriptions. In a table cell, write cardinality or absolute value as `\lvert…\rvert` or in prose; a bare `|` inside `$…$` splits the cell. Never make a Formulas subsection or isolated inventory. Put lifecycle transitions under Steps and normal defaults under Rules and branches. Omit empty or inapplicable labels, including None/not applicable boilerplate and lists of absent mechanisms. Gaps contains only material unresolved questions. Preserve substantive facts without repeated wording.
+    - **Section structure**: use only these bold labels, in this order when applicable: {{sections}}. Embed formulas in the relevant rule or step, on their own lines with explanation or in a table with short descriptions. In a table cell, write cardinality or absolute value as `\lvert…\rvert` or in prose; a bare `|` inside `$…$` splits the cell. Never make a Formulas subsection or isolated inventory. Put lifecycle transitions under Steps and normal defaults under Rules and branches. Omit empty or inapplicable labels, including None/not applicable boilerplate and lists of absent mechanisms. Gaps contains only material unresolved questions. State each gap once in the whole report, `intro` and `closing` included, even when it holds for several objects. Preserve substantive facts without repeated wording.
     - **Steps**: a real markdown numbered list, one step per line. Put tables and SQL fences on separate lines with blank lines around them.
     - **Source guards**: short WHERE / JOIN / MERGE predicates, not whole statements.
     - **Status lifecycles**: numbered transitions.
@@ -340,7 +341,7 @@ definitions:
   # Final report: how much captured detail each section keeps. Free to change.
   synthesis_report_depth:
     scope: shared
-    text: '`sections[].text` carries, for each linked node, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees.'
+    text: '`sections[].text` carries, for each linked node not limited to one line, its rules, predicates, formulas and ⚠️ callouts at the captured depth. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees.'
   # Final report, only when an analysis captured SQL: where a quoted SQL block goes. Keep "by its id": the app inserts the SQL.
   synthesis_report_sql_reference:
     scope: shared
@@ -405,7 +406,7 @@ definitions:
   # Final report: length and order of the sections, sent right after the user's question. Free to change.
   synthesis_evidence_order:
     scope: shared
-    text: 'Length follows the captured evidence, not the question: every kept node keeps its rules, predicates and formulas. Sections run in graph order — terminal sources, then each transform, then the origin and what reads it.'
+    text: 'Length follows the captured evidence, not the question. Sections run in graph order — terminal sources, then each transform, then the origin and what reads it.'
   # Column trace, final report: how briefly an object is treated that only filters or joins. Free to change.
   synthesis_ct_non_value_nodes:
     scope: ct

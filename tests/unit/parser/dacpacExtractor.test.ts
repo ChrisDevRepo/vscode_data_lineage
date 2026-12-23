@@ -472,7 +472,7 @@ it('keeps the key columns of enforced unique constraints and unique indexes, eac
       ${index('IX_on_view', '[dbo].[V]', ['A'], isUnique)}
       ${unique(['A', 'B'])}${unique(['A', 'D'])}${unique(['B', undefined])}${unique(['C', 'D'], '<Property Name="IsDisabled" Value="True" />')}
     </Model></DataSchemaModel>`));
-  expect(model.nodes.find(n => n.name === 'T')?.uniqueKeys).toEqual([['A', 'B'], ['A', 'D'], ['E', 'A']]);
+  expect(model.nodes.find(n => n.name === 'T')?.uniqueKeys).toEqual([['A', 'B'], ['A', 'D'], ['E', 'A'], ['D', 'WHERE D IS NOT NULL']]);
   expect(model.nodes.find(n => n.name === 'V')?.uniqueKeys).toBeUndefined();
   const unmarked = model.nodes.find(n => n.name === 'T')?.columns?.filter(c => c.unique === '').map(c => c.name);
   expect(unmarked, 'an index marks no column; a disabled constraint keeps its mark').toEqual(['E']);

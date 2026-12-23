@@ -100,6 +100,7 @@ function buildSynthesisReminder(question: string, definitions: OutputDefinitions
  * lies on no path to or from the origin; calling it upstream would invert a real edge. A `delete`
  * edge carries no data, so a node whose only traced edges are deletes is `deleteOnly`. `ends` are
  * the last objects reached downstream; a landing table stays one when only its writers read it.
+ * `sources` have no input; a table counts too when its writers read nothing but the table itself.
  */
 function computeDirectionGroups(
   originNodeId: string,
@@ -137,7 +138,8 @@ function computeDirectionGroups(
   const deleteOnly = new Set([...deleteWriters].filter(n => n !== originNodeId && !onFlow.has(n)));
   const sideBranch = [...reached]
     .filter(n => n !== originNodeId && !upstream.has(n) && !downstream.has(n) && !deleteOnly.has(n));
-  const sources = [...forward.keys()].filter(id => id !== originNodeId && !backward.has(id));
+  const sources = [...forward.keys()].filter(id => id !== originNodeId && (!backward.has(id)
+    || (!writers.has(id) && backward.get(id)!.every(writer => backward.get(writer)?.every(input => input === id)))));
   const ends = [...downstream]
     .filter(id => !writers.has(id) && (forward.get(id) ?? []).every(reader => backward.get(id)!.includes(reader)));
   return { upstream: [...upstream].sort(), downstream: [...downstream].sort(), sideBranch: sideBranch.sort(), deleteOnly: [...deleteOnly].sort(), sources, ends: ends.sort() };
@@ -178,8 +180,8 @@ function highlightIds(result: SmResult, presented: ReadonlySet<string>): Readonl
  * Only visible terminal feeds qualify as sources. Without node edges, CT writer procedures
  * can appear only on the outgoing side, so exclude traced hops too. The template owns transforms.
  * The queried object is the target of an upstream trace and the source of a downstream one; a
- * two-way trace that reached nothing on one side reads as a trace of the other side. `ends` need no
- * filter: result edges link rendered nodes only.
+ * two-way trace that reached nothing on one side reads as a trace of the other side. An end is a
+ * source only in an upstream trace. `ends` need no filter: result edges link rendered nodes only.
  */
 function buildFlowRoleHighlightLines(
   origin: string,
@@ -190,7 +192,8 @@ function buildFlowRoleHighlightLines(
 ): string[] {
   const visible = (id: string) => !presented || presented.has(id);
   const startsFlow = traced === 'downstream' || (traced === 'bidirectional' && upstream.length === 0 && ends.length > 0);
-  const sources = [...(startsFlow ? [origin] : []), ...candidates].filter(id => !hopNodes?.has(id) && visible(id));
+  const sources = [...(startsFlow ? [origin] : []), ...candidates.filter(id => traced === 'upstream' || !ends.includes(id))]
+    .filter(id => !hopNodes?.has(id) && visible(id));
   return [
     traced === 'upstream' || (traced === 'bidirectional' && ends.length === 0)
       ? `- highlight_groups.target (the queried origin): ${visible(origin) ? origin : ''}`

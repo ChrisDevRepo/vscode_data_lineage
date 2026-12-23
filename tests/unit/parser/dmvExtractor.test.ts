@@ -584,18 +584,18 @@ it('builds unique keys from the unique-index rows alone, each column set once, a
   const indexRows = [
     ['Orders', 'UX_same_set_as_UQ_A', 'ProductId', '1'], ['Orders', 'UX_same_set_as_UQ_A', 'CustomerId', '2'],
     ['Orders', 'UX_C', 'OrderId', '1'],
-    ['Products', 'UX_P', 'Id', '1'],
-  ].map(([table, name, column, ordinal]) => ['dbo', table, name, column, ordinal]);
-  const uniqueIndexes = makeDmvResult(['schema_name', 'table_name', 'index_name', 'column_name', 'column_ordinal'], indexRows);
+    ['Products', 'UX_P', 'Id', '1'], ['Products', 'UX_open', 'Name', '1', '([Id] IS NULL)'],
+  ].map(([table, name, column, ordinal, filter = null]) => ['dbo', table, name, column, ordinal, filter]);
+  const uniqueIndexes = makeDmvResult(['schema_name', 'table_name', 'index_name', 'column_name', 'column_ordinal', 'filter_definition'], indexRows);
   const model = buildModelFromDmv(PARSE_RULES, { ...buildSyntheticResults(), constraints: withConstraints, uniqueIndexes });
   expect(node(model, 'Orders')?.uniqueKeys).toEqual([['ProductId', 'CustomerId'], ['OrderId']]);
   expect(node(model, 'Customers')?.uniqueKeys, 'a table it lists no key for has none, whatever the UQ rows say').toBeUndefined();
-  expect(node(model, 'Products')?.uniqueKeys).toEqual([['Id']]);
+  expect(node(model, 'Products')?.uniqueKeys, 'a filtered index is never served without its filter').toEqual([['Id'], ['Name', 'WHERE ([Id] IS NULL)']]);
   expect(node(model, 'Products')?.columns?.every(c => c.unique === ''), 'an index marks no column').toBe(true);
   expect(node(model, 'Orders')?.columns?.find(c => c.name === 'OrderId')?.unique, 'only the constraint marks OrderId').toBe('UQ_B');
 
   const alone = buildModelFromDmv(PARSE_RULES, { ...buildSyntheticResults(), uniqueIndexes });
-  expect(node(alone, 'Products')?.uniqueKeys, 'without the constraints query').toEqual([['Id']]);
+  expect(node(alone, 'Products')?.uniqueKeys?.[0], 'without the constraints query').toEqual(['Id']);
 });
 
 function testExpandSchemaPlaceholder() {
@@ -771,6 +771,10 @@ it('preserves the catalog default expression and omits unavailable defaults', ()
   const model = buildModelFromDmv(PARSE_RULES, { ...results, columns });
   const imported = model.nodes.find(node => node.name === 'Customers')?.columns;
   expect(imported?.map(column => column.defaultExpression)).toEqual(["('NEW')", undefined]);
+  // A bound default or an unreadable definition has no text in the catalog view, yet it is one.
+  const config = yaml.load(readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8')) as { queries: DmvQuery[] };
+  expect(config.queries.find(query => query.name === 'columns')?.sql)
+    .toContain("COALESCE(dc.definition, CASE WHEN c.default_object_id <> 0 THEN '(definition not available)' END)");
 });
 
 function testPkOrdinalFromDmv() {

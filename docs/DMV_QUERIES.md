@@ -205,7 +205,7 @@ Column metadata for tables, views, table-valued functions and external tables.
 | `is_nullable` | bit/bool | Allows NULL |
 | `is_identity` | bit/bool | Identity column |
 | `is_computed` | bit/bool | Computed column |
-| `default_expression` *(optional)* | string/null | SQL expression from the column's default constraint, if present. |
+| `default_expression` *(optional)* | string/null | SQL expression from the column's default constraint; `(definition not available)` for a bound default object or an unreadable definition; null when the column has no default. |
 | `pk_ordinal` *(optional)* | int/null | Primary key ordinal (1-based). NULL for non-PK columns. Not validated. |
 
 ### `constraints` — table constraints (Phase 2, optional)
@@ -232,8 +232,8 @@ CK rows are column-level only (`parent_column_id != 0`); table-level CHECK const
 ### `unique-indexes` — unique keys of tables (after Phase 2, optional)
 
 One row per key column of an enforced unique key other than the primary key: a unique index
-on a table (a unique constraint's own index included), not filtered, not disabled, not
-hypothetical, without included columns. Not sent to Synapse Dedicated Pool or Fabric Data
+on a table (a unique constraint's own index included), not disabled, not hypothetical, without
+included columns. Not sent to Synapse Dedicated Pool or Fabric Data
 Warehouse. It feeds only the unique keys of a table, not the per-column unique indicator.
 
 | Column | Type | Description |
@@ -243,6 +243,7 @@ Warehouse. It feeds only the unique keys of a table, not the per-column unique i
 | `index_name` | string | Index name; rows of one index share it |
 | `column_name` | string | Key column name |
 | `column_ordinal` | int | Key order (`key_ordinal`) |
+| `filter_definition` *(optional)* | string/null | Predicate of a filtered index. Its key holds only for the rows the predicate selects; a custom query without this column must leave filtered indexes out. |
 
 ### `dependencies` — object-level references (Phase 2)
 

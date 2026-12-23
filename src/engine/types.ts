@@ -35,7 +35,7 @@ export interface LineageNode {
   columns?: ColumnDef[];
   /** Foreign key constraints (applicable to tables and external tables). */
   fks?: ForeignKeyInfo[];
-  /** Key columns of each unique constraint and unique index, each column set once. */
+  /** Columns of each unique constraint and index, each set once; a filter is last (`WHERE …`). */
   uniqueKeys?: string[][];
   /** Sub-classification for external objects. */
   externalType?: 'et' | 'file' | 'db';
@@ -275,7 +275,7 @@ export interface ColumnDef {
   nullable: string;
   /** Additional flags like 'IDENTITY' or 'COMPUTED'. */
   extra: string;
-  /** SQL expression declared by the column DEFAULT constraint. */
+  /** Expression of the DEFAULT constraint; undefined: none, '': the source does not tell. */
   defaultExpression?: string;
   /** Compiler-declared expression references; their presence does not establish contribution. */
   expressionDependencies?: ColumnExpressionDependency[];
@@ -441,7 +441,7 @@ export interface ExtractedObject {
   columns?: ColumnDef[];
   /** Foreign key constraints for tables and external tables. */
   fks?: ForeignKeyInfo[];
-  /** Key columns of each unique constraint and unique index. */
+  /** Columns of each unique constraint and unique index; a filtered one ends in `WHERE …`. */
   uniqueKeys?: string[][];
   /** Sub-classification for external references. */
   externalType?: 'et' | 'file' | 'db';

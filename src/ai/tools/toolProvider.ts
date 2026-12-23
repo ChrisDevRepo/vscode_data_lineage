@@ -57,8 +57,8 @@ export type AnalysisHostConfig = Pick<ExtensionConfig, 'analysis' | 'maxNodes'>;
 
 /**
  * Retry-messaging group for a rejection code, shared by the `[Reject]` debug line and the
- * chat-facing retry line in `graph.ts` so they cannot disagree. No "scope limit" group: the budget
- * codes are non-chargeable and never reach `rejections[]`.
+ * chat-facing retry line in `graph.ts` so they cannot disagree. No "scope limit" group: a budget
+ * refusal is a control outcome, except a follow-up's, which counts as a `correction`.
  */
 export type RejectionChatGroup = 'column_mapping' | 'source_selection' | 'answer_format' | 'backend_fault' | 'correction';
 

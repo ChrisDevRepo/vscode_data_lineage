@@ -677,13 +677,14 @@ function extractConstraintMaps(elements: XmlElement[], identifierCaseSensitive: 
       if (!isDisabled(el) && isCompleteKey(el, columns)) addUniqueKey(uniqueKeyMap, tableKey, columns, identifierCaseSensitive);
 
     } else if (type === 'SqlIndex') {
-      // A filtered index covers part of the table and a disabled one enforces nothing.
+      // A filtered index covers part of the table: its filter stays. A disabled one is no key.
       const props = asArray(el.Property);
-      const plainUnique = props.some(p => p['@_Name'] === 'IsUnique' && p['@_Value'] === 'True')
-        && !props.some(p => p['@_Name'] === 'FilterPredicate') && !isDisabled(el);
-      const tableKey = plainUnique ? tableKeyOf(el, identifierCaseSensitive, 'IndexedObject') : undefined;
+      const unique = props.some(p => p['@_Name'] === 'IsUnique' && p['@_Value'] === 'True') && !isDisabled(el);
+      const filter = props.find(p => p['@_Name'] === 'FilterPredicate');
+      const predicate = filter && extractPropertyValue(filter);
+      const tableKey = unique && (!filter || predicate) ? tableKeyOf(el, identifierCaseSensitive, 'IndexedObject') : undefined;
       const columns = specColumns(el);
-      if (tableKey && isCompleteKey(el, columns)) indexKeys.push([tableKey, columns]);
+      if (tableKey && isCompleteKey(el, columns)) indexKeys.push([tableKey, predicate ? [...columns, `WHERE ${predicate}`] : columns]);
 
     } else if (type === 'SqlCheckConstraint') {
       const tableKey = tableKeyOf(el, identifierCaseSensitive);

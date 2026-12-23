@@ -230,27 +230,27 @@ function metadataObjectKey(schema: string, object: string, identifierCaseSensiti
   return JSON.stringify([schemaKey(schema, identifierCaseSensitive), schemaKey(object, identifierCaseSensitive)]);
 }
 
-/** Appends `column` to the key `name` of a table, in row order; a key's rows share its name. */
+/** Appends `column` to the key `name` of a table, in row order; its rows share name and filter. */
 function collectKeyColumn(
-  keys: Map<string, { tableKey: string; columns: string[] }>, tableKey: string, name: string, column: string,
-  identifierCaseSensitive: boolean,
+  keys: Map<string, { tableKey: string; columns: string[]; filter?: string }>, tableKey: string, name: string, column: string,
+  identifierCaseSensitive: boolean, filter?: string,
 ): void {
   const key = schemaKey(`${tableKey}.${name}`, identifierCaseSensitive);
   const entry = keys.get(key);
   if (entry) entry.columns.push(column);
-  else keys.set(key, { tableKey, columns: [column] });
+  else keys.set(key, { tableKey, columns: [column], filter });
 }
 
-/** Unique keys per table from `unique-indexes` rows: one list per index, each column set once. */
+/** Unique keys per table from `unique-indexes` rows: a list per index, filter last, each once. */
 function buildUniqueIndexMap(result: SimpleExecuteResult, identifierCaseSensitive: boolean): Map<string, string[][]> {
   const colIdx = buildColumnIndex(result);
-  const keys = new Map<string, { tableKey: string; columns: string[] }>();
+  const keys = new Map<string, { tableKey: string; columns: string[]; filter?: string }>();
   for (const row of result.rows) {
     const tableKey = metadataObjectKey(cellValue(row, colIdx, 'schema_name'), cellValue(row, colIdx, 'table_name'), identifierCaseSensitive);
-    collectKeyColumn(keys, tableKey, cellValue(row, colIdx, 'index_name'), cellValue(row, colIdx, 'column_name'), identifierCaseSensitive);
+    collectKeyColumn(keys, tableKey, cellValue(row, colIdx, 'index_name'), cellValue(row, colIdx, 'column_name'), identifierCaseSensitive, cellValue(row, colIdx, 'filter_definition'));
   }
   const uniqueKeyMap = new Map<string, string[][]>();
-  for (const { tableKey, columns } of keys.values()) addUniqueKey(uniqueKeyMap, tableKey, columns, identifierCaseSensitive);
+  for (const { tableKey, columns, filter } of keys.values()) addUniqueKey(uniqueKeyMap, tableKey, filter ? [...columns, `WHERE ${filter}`] : columns, identifierCaseSensitive);
   return uniqueKeyMap;
 }
 
@@ -341,7 +341,7 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
     );
 
     const defaultExpression = cellValue(row, colColIdx, 'default_expression');
-    if (defaultExpression) col.defaultExpression = defaultExpression;
+    if (defaultExpression || !colColIdx.has('default_expression')) col.defaultExpression = defaultExpression;
     const pkOrdinalRaw = cellValue(row, colColIdx, 'pk_ordinal');
     if (pkOrdinalRaw) {
       const pk = parseInt(pkOrdinalRaw, 10);
