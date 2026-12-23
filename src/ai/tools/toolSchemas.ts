@@ -292,16 +292,14 @@ export const PruneNeighborSchema = z.object({
   id: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
 }).strict();
 
-/** `questions` describe text; CT adds the column-continuation clause. */
-const questionsDescription = (clause: string): string =>
-  `Ask a kept neighbor only what its SQL must answer${clause}; \`[]\` for none.`;
-const QUESTIONS_DESCRIPTION = questionsDescription('');
-const CT_QUESTIONS_DESCRIPTION = questionsDescription(' beyond the column continuation');
+/** `questions` describe text. CT keeps its own: traced columns continue without a question. */
+const QUESTIONS_DESCRIPTION = "Ask a kept neighbor only what would change or complete the answer to the user's question, starting from a fact read in this SQL; where a value comes from further on is missing only when the user asks for its origin. `[]` when nothing is missing.";
+const CT_QUESTIONS_DESCRIPTION = 'Ask a kept neighbor only what its SQL must answer beyond the column continuation; `[]` for none.';
 
 /** One `questions[]` entry, attached to that neighbour's queued hop. */
 const NeighborQuestionSchema = z.object({
   nodeId: ModelNodeIdSchema.min(1).describe(NEIGHBOR_ID_DESCRIPTION),
-  question: z.string().min(1).describe('What to establish at that neighbor.'),
+  question: z.string().min(1).describe("The column or rule read here, and what the user's question still needs to know about it."),
 }).strict();
 
 const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
