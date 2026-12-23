@@ -24,7 +24,8 @@ import { openBuiltInSession } from '../../src/engine/db/builtInProvider';
 import { DEFAULT_CONFIG } from '../../src/engine/types';
 import { importDatabase, previewDatabase } from '../../src/engine/databaseImport';
 import { createHeadlessLogger } from './headlessLogger';
-import { GateRoundSchema, type GateRoundPolicy } from './gatePolicy';
+import { statedCard } from './cardCheck';
+import { GateRoundSchema, StatedCardSchema, type GateRoundPolicy, type StatedCard } from './gatePolicy';
 import { runHarnessTurn, type HarnessTurnOptions } from './runTurn';
 import { createHarnessSession, loadHarnessDatabaseConfig, loadHarnessParseRules, repoPath } from './sessionFactory';
 import { setShimLogSink } from './vscodeHostShim';
@@ -32,7 +33,7 @@ import { setShimLogSink } from './vscodeHostShim';
 const DEFAULT_PROMPT = 'Summarize the loaded database and its main dependencies.';
 const HELP = `Optional testing toolset (no scoring):
   npm run test:ai:headless -- [--dacpac FILE] [--prompt TEXT] [--followup TEXT|click:LABEL ...]
-                            [--gate JSON] [--cards open|closed]
+                            [--gate JSON] [--cards open|closed] [--expect-cards JSON]
                             [--ui-state FILE] [--stored-run FILE]
                             [--timeout-ms N] [--trace-verbose]
   npm run test:db:smoke -- [--timeout-ms N]
@@ -47,11 +48,12 @@ DB uses DB_TEST_SERVER, DB_TEST_DATABASE, DB_TEST_USER, DB_TEST_PASSWORD, option
 DB_TEST_PORT, DB_TEST_ENCRYPT and DB_TEST_TRUST_SERVER_CERTIFICATE. All services require explicit setup.
 Artifacts are written only under ignored test-results/headless. AI gates are
 simulated: --gate takes a JSON array of rounds, round N answering card N across the run's turns;
-a card past the list is held open (run.json turns[].unansweredCard). A round is
-{"kind":"approve","expect":"classification~technical","onMismatch":{"instruction":"..."}}, which
-approves; a card that misses expect is answered once with the onMismatch Change, then the revised
-card is approved and the miss recorded. Others: {"kind":"deny"} and
-{"kind":"refine","instruction":"..."}. Without --gate every card is approved.
+a card past the list is held open (run.json turns[].unansweredCard). A round is {"kind":"approve"},
+{"kind":"deny"} or {"kind":"refine","instruction":"..."}. Without --gate every card is approved.
+--expect-cards takes a JSON array with the card each turn is expected to show, null for none, such as
+{"origin":"[dbo].[Orders]","depthIntent":{"upstream":{"levels":1,"exactness":"exact"},"downstream":{"levels":0,"exactness":"exact"}}}.
+A card that differs gets one Change that names the wrong fields, then its round's answer (run.json correction).
+"afterChange", a list of such cards in it, states the card after the turn's first, second, ... refine round.
 --ui-state FILE is the screen the user has open: the filter-changed buffer the webview posts (JSON, checked by the bridge
 schema); --stored-run FILE is the run a bookmark of that screen holds (JSON, checked by the run-store schema).
 --cards closed (default) stops before the next --followup once a card is held open (run.json
@@ -61,6 +63,15 @@ offer that button after the previous turn (else the run fails as a harness error
 the request follows the panel path for "Start deeper hop-by-hop analysis" and "Show graph preview".
 This runner does not test interactive VS Code consent.`;
 
+/** The JSON array an option holds, each entry read by `schema`. */
+function jsonList<T>(flag: string, schema: z.ZodType<T>, value: string): T[] {
+  try {
+    return z.array(schema).parse(JSON.parse(value));
+  } catch (error) {
+    throw error instanceof z.ZodError ? error : new Error(`${flag} must be a JSON array.`);
+  }
+}
+
 /** Parses bounded runner options; rejects unknown flags before any service call. */
 export function parseOptions(kind: string, args: readonly string[]) {
   let dacpac = repoPath('assets', 'demo.dacpac');
@@ -69,6 +80,7 @@ export function parseOptions(kind: string, args: readonly string[]) {
   let verbose = false;
   let gate: GateRoundPolicy[] | undefined;
   let cards: 'open' | 'closed' = 'closed';
+  let expectCards: Array<StatedCard | null> = [];
   const followups: string[] = [];
   let uiState: FilterChangedState | undefined;
   let storedRun: StoredAiRun | undefined;
@@ -79,7 +91,7 @@ export function parseOptions(kind: string, args: readonly string[]) {
       verbose = true;
       continue;
     }
-    if (!(flag === '--timeout-ms' || kind === 'ai' && ['--dacpac', '--prompt', '--followup', '--gate', '--cards', '--ui-state', '--stored-run'].includes(flag))) {
+    if (!(flag === '--timeout-ms' || kind === 'ai' && ['--dacpac', '--prompt', '--followup', '--gate', '--cards', '--expect-cards', '--ui-state', '--stored-run'].includes(flag))) {
       throw new Error(`Unknown option ${flag}. Use --help.`);
     }
     const value = args[++i];
@@ -97,15 +109,10 @@ export function parseOptions(kind: string, args: readonly string[]) {
       storedRun = readStoredRun({ get: () => fixture(value) }, 'fixture');
       if (!storedRun) throw new Error('--stored-run is not a stored run.');
     }
-    if (flag === '--gate') {
-      try {
-        gate = z.array(GateRoundSchema).parse(JSON.parse(value));
-      } catch (error) {
-        throw error instanceof z.ZodError ? error : new Error('--gate must be a JSON array of gate rounds.');
-      }
-    }
+    if (flag === '--gate') gate = jsonList(flag, GateRoundSchema, value);
+    if (flag === '--expect-cards') expectCards = jsonList(flag, StatedCardSchema.nullable(), value);
   }
-  return { dacpac, prompt, followups, gate, cards, timeoutMs, verbose, uiState, storedRun };
+  return { dacpac, prompt, followups, gate, cards, expectCards, timeoutMs, verbose, uiState, storedRun };
 }
 
 /** Resolves a typed follow-up or the request for an offered `click:LABEL` action. */
@@ -271,7 +278,7 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
       const { session, budget } = await createHarnessSession({ dacpacPath: options.dacpac, contextWindow: lmInfo ? lmInfo.maxInputTokens : entry!.maxInputTokens });
       result.model = lmInfo ? lmInfo.id : entry!.model;
       result.apiType = lmInfo ? 'vscode-lm' : isNamedEntry(entry!) ? entry.provider : entry!.apiType;
-      const turns: Array<{ outcome: string; modelCalls: number; gates: unknown; unansweredCard?: true }> = [];
+      const turns: Array<{ outcome: string; modelCalls: number; gates: unknown; unansweredCard?: true; heldCard?: unknown }> = [];
       let answeredCards = 0;
       for (const [index, step] of [options.prompt, ...options.followups].entries()) {
         const request = index === 0 ? { prompt: step } : followupRequest(step, session);
@@ -280,9 +287,9 @@ export async function main(kind: 'ai' | 'db', args: readonly string[]): Promise<
         const port = lmInfo
           ? await createConfiguredModelPort({ provider: 'vscode-lm', environment: 'node', lanes: [vscodeLmLane(() => lm)] }, { ...portOptions, entryId: lmInfo.selectionId })
           : await createAiTestPort(entry!, process.env.AI_TEST_API_KEY!.trim(), portOptions);
-        const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.uiState === undefined ? {} : { uiState: options.uiState }), ...(options.storedRun ? { storedRun: options.storedRun } : {}), ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}) });
+        const turn = await runHarnessTurn({ session, model: port, requestId, ...request, runDir: join(runDir, `turn-${index + 1}`), logger, signal: controller.signal, traceWriter, ...(options.uiState === undefined ? {} : { uiState: options.uiState }), ...(options.storedRun ? { storedRun: options.storedRun } : {}), ...(options.gate ? { gate: options.gate, gateOffset: answeredCards } : {}), statedCard: (answered, changes) => statedCard(options.expectCards, index, answered, changes) });
         answeredCards += turn.gates.length;
-        turns.push({ outcome: turn.outcome.outcome, modelCalls: turn.outcome.modelCalls, gates: turn.gates, ...(turn.unansweredCard ? { unansweredCard: true as const } : {}) });
+        turns.push({ outcome: turn.outcome.outcome, modelCalls: turn.outcome.modelCalls, gates: turn.gates, ...(turn.unansweredCard ? { unansweredCard: true as const } : {}), ...(turn.heldCard ? { heldCard: turn.heldCard } : {}) });
         if (turn.outcome.outcome !== 'ok') break;
         if (turn.unansweredCard && options.cards === 'closed') {
           result.stoppedAfterTurn = index + 1;

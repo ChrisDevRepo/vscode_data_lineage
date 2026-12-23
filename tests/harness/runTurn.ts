@@ -14,13 +14,8 @@ import type { NavigationEngine } from '../../src/ai/sm/smBase';
 import { buildAiToolRegistry } from '../../src/ai/tools/toolProvider';
 import { DEFAULT_CONFIG } from '../../src/engine/types';
 import { Logger, type LogChannel } from '../../src/utils/log';
-import {
-  answerExpectation,
-  approvalWorkload,
-  type ApprovalWorkload,
-  type GateExpectationReceipt,
-  type GateRoundPolicy,
-} from './gatePolicy';
+import { cardCorrection } from './cardCheck';
+import { approvalWorkload, type CardReceipt, type GateRoundPolicy, type StatedCard } from './gatePolicy';
 
 /** The answer of a run with no `--gate` list: every card is approved. */
 const APPROVE: GateRoundPolicy = { kind: 'approve' };
@@ -51,6 +46,12 @@ export interface HarnessTurnOptions extends Omit<LineageRuntimeRunInput['request
    * the list continues across follow-ups.
    */
   readonly gateOffset?: number;
+  /**
+   * The card this turn is expected to show, asked per card with whether a round answers it and how
+   * many declared Changes the turn has sent. A card that differs gets one Change before its answer;
+   * absent or `null`, cards are answered as shown.
+   */
+  readonly statedCard?: (answered: boolean, changes: number) => StatedCard | null;
   readonly signal?: AbortSignal;
   /** Session trace sink; when present the runtime writes lifecycle and tool records to it. */
   readonly traceWriter?: AiTraceWriter;
@@ -66,20 +67,16 @@ export interface HarnessTurnOptions extends Omit<LineageRuntimeRunInput['request
   readonly storedRun?: StoredAiRun;
 }
 
-/** One gate round and the decision applied to its card (revised card when `mismatch` is set). */
-interface HarnessGateDecision extends Pick<GateExpectationReceipt, 'expectation' | 'mismatch'> {
+/** One gate round, the decision applied to its card, and that card as it was answered. */
+interface HarnessGateDecision extends CardReceipt {
   readonly gateId: string;
   readonly gate: string;
   /** Index of the round in the gate list. */
   readonly policyIndex: number;
+  /** The round's decision; `refine` when a correction left no card to apply it to. */
   readonly decision: GateRoundPolicy['kind'];
   /** The refine instruction sent, present only when `decision` is `'refine'`. */
   readonly instruction?: string;
-  /**
-   * The workload of the card the round answered, as shown before the decision: the revised card
-   * when `mismatch` is set, otherwise the card a `refine` or `deny` round turned down.
-   */
-  readonly approval: { readonly actual: ApprovalWorkload };
 }
 
 /** Terminal outcome plus everything observable about the turn that produced it. */
@@ -91,6 +88,10 @@ export interface HarnessTurnResult {
   readonly gates: readonly HarnessGateDecision[];
   /** A card with no declared round was held open; the caller judges it. */
   readonly unansweredCard: boolean;
+  /**
+   * The card no declared round answered. `unansweredCard` is false when its correction left none.
+   */
+  readonly heldCard?: CardReceipt;
   /** Absolute paths of the artifacts written, keyed by artifact name. */
   readonly artifacts: Readonly<Record<string, string>>;
 }
@@ -122,9 +123,10 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
   const events: TurnEvent[] = [];
   const gates: HarnessGateDecision[] = [];
   const answering: Promise<void>[] = [];
-  /** Waits for the card an onMismatch Change revises: next gate event, or `null` at turn end. */
+  /** Waits for the card a correction revises: next gate event, or `null` at turn end. */
   let revisedCard: ((gate: GateEvent | null) => void) | null = null;
   let unansweredCard = false;
+  let heldCard: CardReceipt | undefined;
   let text = '';
   let engine: NavigationEngine | null = null;
 
@@ -178,49 +180,50 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     });
   };
 
-  /** Answers a card with the next declared round: a missed `expect` is recorded, never refused. */
+  /**
+   * Answers a card with the next declared round. A card that is not the stated one gets one Change
+   * first, as a user corrects it; the round then answers the card that came back.
+   */
   async function answerCard(event: GateEvent): Promise<void> {
     const policyIndex = (options.gateOffset ?? 0) + gates.length;
     const round = options.gate === undefined ? APPROVE : options.gate[policyIndex];
+    const shown = options.session.pendingExploration;
+    if (!shown) throw new Error(`gate ${event.gate} raised with no pending proposal`);
+    let gateId = event.gateId;
+    let actual = approvalWorkload(shown);
+    let open = true;
+    const changes = gates.filter((gate) => gate.decision === 'refine').length;
+    const stated = options.statedCard?.(round !== undefined, changes);
+    const wrong = stated ? cardCorrection(stated, actual) : null;
+    if (wrong) {
+      const revised = new Promise<GateEvent | null>((resolve) => { revisedCard = resolve; });
+      options.logger.info(`[harness] gate ${event.gate} is not the stated card (${wrong.fields.join(', ')}) — sending the Change: ${wrong.instruction}`);
+      resume(gateId, { kind: 'refine', refine: { instruction: wrong.instruction } });
+      const card = await revised;
+      revisedCard = null;
+      const pending = options.session.pendingExploration;
+      open = Boolean(card && pending);
+      if (card && pending) {
+        gateId = card.gateId;
+        actual = approvalWorkload(pending);
+      }
+    }
+    const receipt: CardReceipt = { approval: { actual }, ...(wrong ? { correction: { ...wrong, revised: open } } : {}) };
     if (!round) {
       // `hold` ends the turn with the card open, as a user who leaves it: the caller sees
       // `unansweredCard`.
-      unansweredCard = true;
+      heldCard = receipt;
+      unansweredCard = open;
       options.logger.info(`[harness] gate ${event.gate} has no declared round ${policyIndex + 1} — held unanswered`);
-      resume(event.gateId, { kind: 'hold' });
+      if (open) resume(gateId, { kind: 'hold' });
       return;
     }
-    let gateId = event.gateId;
-    // Read before the first await: the round's decision may replace the pending card.
-    const shown = options.session.pendingExploration;
-    const answered = await answerExpectation(round, () => options.session, async (instruction) => {
-      const revised = new Promise<GateEvent | null>((resolve) => { revisedCard = resolve; });
-      options.logger.info(`[harness] gate ${event.gate} expectation missed — sending the onMismatch Change: ${instruction}`);
-      resume(gateId, { kind: 'refine', refine: { instruction } });
-      const card = await revised;
-      revisedCard = null;
-      if (card) gateId = card.gateId;
-    });
-    const card = (answered.mismatch && options.session.pendingExploration) || shown;
-    if (!card) throw new Error(`gate ${event.gate} raised with no pending proposal`);
-    const decision = answered.decision ?? round.kind;
-    const instruction = answered.answer ?? (round.kind === 'refine' ? round.instruction : undefined);
-    gates.push({
-      gateId,
-      gate: event.gate,
-      policyIndex,
-      decision,
-      ...(instruction !== undefined ? { instruction } : {}),
-      ...(answered.expectation ? { expectation: answered.expectation } : {}),
-      ...(answered.mismatch ? { mismatch: answered.mismatch } : {}),
-      approval: { actual: approvalWorkload(card) },
-    });
-    options.logger.info(
-      `[harness] gate ${event.gate} round ${policyIndex + 1} → ${decision}${instruction !== undefined ? `: ${instruction}` : ''}`
-      + (answered.expectation ? ` [expect ${answered.expectation.expr} ${answered.expectation.ok ? 'ok' : 'FAILED'}]` : ''),
-    );
-    // A Change that left no card was the round's last answer: nothing is left to resume.
-    if (answered.decision) return;
+    const decision = open ? round.kind : 'refine';
+    const instruction = !open ? wrong!.instruction : round.kind === 'refine' ? round.instruction : undefined;
+    gates.push({ gateId, gate: event.gate, policyIndex, decision, ...(instruction !== undefined ? { instruction } : {}), ...receipt });
+    options.logger.info(`[harness] gate ${event.gate} round ${policyIndex + 1} → ${decision}${instruction !== undefined ? `: ${instruction}` : ''}`);
+    // A correction that left no card was the last answer: nothing is left to resume.
+    if (!open) return;
     resume(gateId, round.kind === 'approve'
       ? { kind: 'approve' }
       : round.kind === 'refine' ? { kind: 'refine', refine: { instruction: round.instruction } } : { kind: 'cancel' });
@@ -279,6 +282,7 @@ export async function runHarnessTurn(options: HarnessTurnOptions): Promise<Harne
     text,
     gates,
     unansweredCard,
+    ...(heldCard ? { heldCard } : {}),
     artifacts,
   };
 }
