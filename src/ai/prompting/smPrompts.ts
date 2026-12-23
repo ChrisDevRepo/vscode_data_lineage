@@ -98,23 +98,26 @@ function buildSynthesisReminder(question: string, definitions: OutputDefinitions
  * Buckets every traced node by its directed relation to the origin. The Column Trace Chain renders
  * in hop order, so the buckets state direction explicitly. A side branch reads a traced node but
  * lies on no path to or from the origin; calling it upstream would invert a real edge. A `delete`
- * edge carries no data, so a node whose only traced edges are deletes is `deleteOnly`.
+ * edge carries no data, so a node whose only traced edges are deletes is `deleteOnly`. `ends` are
+ * the last objects reached downstream; a landing table stays one when only its writers read it.
  */
 function computeDirectionGroups(
   originNodeId: string,
   edges: ReadonlyArray<{ from: string; to: string; kind?: string }>,
-): { upstream: string[]; downstream: string[]; sideBranch: string[]; deleteOnly: string[]; sources: string[] } {
+): { upstream: string[]; downstream: string[]; sideBranch: string[]; deleteOnly: string[]; sources: string[]; ends: string[] } {
   const forward = new Map<string, string[]>();
   const backward = new Map<string, string[]>();
   const reached = new Set<string>([originNodeId]);
   const deleteWriters = new Set<string>();
   const onFlow = new Set<string>();
+  const writers = new Set<string>();
   for (const e of edges) {
     reached.add(e.from);
     reached.add(e.to);
     if (e.kind === 'delete') { deleteWriters.add(e.from); continue; }
     onFlow.add(e.from);
     onFlow.add(e.to);
+    if (e.kind === 'write') writers.add(e.from);
     (forward.get(e.from) ?? forward.set(e.from, []).get(e.from)!).push(e.to);
     (backward.get(e.to) ?? backward.set(e.to, []).get(e.to)!).push(e.from);
   }
@@ -135,7 +138,9 @@ function computeDirectionGroups(
   const sideBranch = [...reached]
     .filter(n => n !== originNodeId && !upstream.has(n) && !downstream.has(n) && !deleteOnly.has(n));
   const sources = [...forward.keys()].filter(id => id !== originNodeId && !backward.has(id));
-  return { upstream: [...upstream].sort(), downstream: [...downstream].sort(), sideBranch: sideBranch.sort(), deleteOnly: [...deleteOnly].sort(), sources };
+  const ends = [...downstream]
+    .filter(id => !writers.has(id) && (forward.get(id) ?? []).every(reader => backward.get(id)!.includes(reader)));
+  return { upstream: [...upstream].sort(), downstream: [...downstream].sort(), sideBranch: sideBranch.sort(), deleteOnly: [...deleteOnly].sort(), sources, ends: ends.sort() };
 }
 
 /**
@@ -172,17 +177,24 @@ function highlightIds(result: SmResult, presented: ReadonlySet<string>): Readonl
 /**
  * Only visible terminal feeds qualify as sources. Without node edges, CT writer procedures
  * can appear only on the outgoing side, so exclude traced hops too. The template owns transforms.
+ * The queried object is the target of an upstream trace and the source of a downstream one; a
+ * two-way trace that reached nothing on one side reads as a trace of the other side. `ends` need no
+ * filter: result edges link rendered nodes only.
  */
 function buildFlowRoleHighlightLines(
   origin: string,
-  candidates: readonly string[],
+  { sources: candidates, upstream, ends }: ReturnType<typeof computeDirectionGroups>,
+  traced: SmResult['direction'],
   presented: ReadonlySet<string> | null,
   hopNodes?: ReadonlySet<string>,
 ): string[] {
   const visible = (id: string) => !presented || presented.has(id);
-  const sources = candidates.filter(id => !hopNodes?.has(id) && visible(id));
+  const startsFlow = traced === 'downstream' || (traced === 'bidirectional' && upstream.length === 0 && ends.length > 0);
+  const sources = [...(startsFlow ? [origin] : []), ...candidates].filter(id => !hopNodes?.has(id) && visible(id));
   return [
-    `- highlight_groups.target (the queried origin): ${visible(origin) ? origin : ''}`,
+    traced === 'upstream' || (traced === 'bidirectional' && ends.length === 0)
+      ? `- highlight_groups.target (the queried origin): ${visible(origin) ? origin : ''}`
+      : `- highlight_groups.target candidates (the only nodes to color target): ${ends.join(', ') || '(none)'}`,
     `- highlight_groups.source candidates (the only nodes to color source): ${sources.join(', ') || '(none)'}`,
   ];
 }
@@ -199,17 +211,19 @@ function asFlowEdges(edges: ReadonlyArray<[string, string, string]>): Array<{ fr
  * @param edges - Node-level lineage edges `[from, to, kind]` from `SmResult.edges`.
  * @param presentedNodeIds - Ids the render carries, bounding the enumerated candidates; omitted:
  *   bounds nothing.
+ * @param traced - The approved direction, which decides the role of the queried object.
  * @internal
  */
 export function buildBbSynthesisBlock(
   originNodeId: string,
   edges: ReadonlyArray<[string, string, string]>,
   presentedNodeIds: ReadonlySet<string> | null = null,
+  traced: SmResult['direction'] = 'upstream',
 ): string {
   const direction = computeDirectionGroups(originNodeId, asFlowEdges(edges));
   return [
     '## Flow roles',
-    ...buildFlowRoleHighlightLines(originNodeId, direction.sources, presentedNodeIds),
+    ...buildFlowRoleHighlightLines(originNodeId, direction, traced, presentedNodeIds),
     '',
     ...buildDirectionLines(originNodeId, direction),
   ].join('\n');
@@ -224,6 +238,7 @@ export function buildBbSynthesisBlock(
  * @param presentedNodeIds - Ids the render carries, bounding the enumerated highlight candidates;
  *   omitted: bounds nothing. The recorded edge list is never bounded (the trace is the evidence; an
  *   endpoint outside the render is stated in prose).
+ * @param traced - The approved direction, which decides the role of the queried object.
  * @internal
  */
 export function buildCtSynthesisBlock(
@@ -232,6 +247,7 @@ export function buildCtSynthesisBlock(
   nodeEdges: ReadonlyArray<[string, string, string]> = [],
   presentedNodeIds: ReadonlySet<string> | null = null,
   definitions: OutputDefinitions = BUNDLED_OUTPUT_DEFINITIONS,
+  traced: SmResult['direction'] = 'upstream',
 ): string {
   const lines = ['## Column Trace Chain'];
   if (edges.length === 0) {
@@ -259,7 +275,7 @@ export function buildCtSynthesisBlock(
   lines.push(definitions.synthesis_ct_non_value_nodes);
   lines.push('');
   lines.push('## Flow roles');
-  lines.push(...buildFlowRoleHighlightLines(originNodeId, direction.sources, presentedNodeIds,
+  lines.push(...buildFlowRoleHighlightLines(originNodeId, direction, traced, presentedNodeIds,
     nodeEdges.length > 0 ? undefined : new Set(edges.map(e => e.hop_node))));
   return lines.join('\n');
 }
@@ -450,9 +466,9 @@ export function buildSmCompletionEnvelope(
   const directColumnEdges = result.columnAspect?.edges.filter(edge => !isIndirectEdge(edge)) ?? [];
   const highlights = highlightIds(result, presented);
   const flowBlock = directColumnEdges.length > 0
-    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights, definitions)
+    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights, definitions, result.direction)
     : result.edges.length > 0
-      ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights)
+      ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights, result.direction)
       : '';
   const pruned = result.node_states.filter(state => state.action === 'prune').map(state => state.nodeId);
   const prunedBlock = pruned.length > 0 ? `\nPruned as irrelevant: ${pruned.join(', ')}` : '';

@@ -20,6 +20,7 @@ function makeResult(over: Partial<SmResult> = {}): SmResult {
   return {
     status: 'complete',
     originNodeId: '[dbo].[origina]',
+    direction: 'upstream',
     fullNodes: [{ id: '[dbo].[origina]', s: 'dbo', n: 'origina', t: 'view' }],
     edges: [],
     detail_slots: [

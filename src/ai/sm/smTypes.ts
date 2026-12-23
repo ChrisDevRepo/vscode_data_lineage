@@ -462,6 +462,8 @@ export interface SmResult {
   status: 'complete';
   /** The ID of the node where the exploration began. */
   originNodeId: string;
+  /** The approved direction; a side approved with depth 0 is closed. */
+  direction: 'upstream' | 'downstream' | 'bidirectional';
   /** Declared defaults of the requested columns on the CT origin, for synthesis. */
   targetColumnDefaults?: string[];
   /** Full list of nodes included in the final report. */

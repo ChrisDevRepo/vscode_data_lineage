@@ -3514,6 +3514,7 @@ export class NavigationEngine {
       status: 'complete',
       ...(targetColumnDefaults?.length ? { targetColumnDefaults } : {}),
       originNodeId: this.originNodeId!,
+      direction: this.effectiveDirection(),
       fullNodes: Array.from(finalNodeIds).map(id => {
         const n = this.nodeMap.get(id)!;
         // A table has no hop, so synthesis learns its row grain from these keys.
