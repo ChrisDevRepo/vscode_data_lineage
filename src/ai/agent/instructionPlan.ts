@@ -114,6 +114,7 @@ interface ConversePlanInput {
   readonly isPhaseComplete?: () => boolean;
   readonly toolChoice?: ModelToolChoice;
   readonly requiredTerminalTool?: string;
+  readonly textIsAnswer?: boolean;
   /** The tools whose accepted call ends the stage's step, from the tool policy. */
   readonly stepEndingTools: ReadonlySet<string>;
   readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, rejection: ToolRejection | null) => void;

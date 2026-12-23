@@ -11,6 +11,7 @@
 - A custom template file from 1.2.x is ignored with a warning and the built-in templates apply. Generate a new file with "Data Lineage: Create AI Output Templates" and adjust it.
 - "Data Lineage: Create Parse Rules", "Data Lineage: Create DMV Queries" and "Data Lineage: Create AI Output Templates" create a new file when the existing one differs from the built-in file and keep the old one as `<name>.<YYYYMMDD-HHmmss>.bak`. Before, they only opened the existing file.
 - Custom DMV query files are checked before import; only the known catalog queries with read-only `sys.*` SQL are used, otherwise the built-in queries.
+- `dataLineageViz.ai.discoveryTokenBudget` is no longer capped at one eighth of the model's input window.
 - GUI adjustments across the graph, Detail Search, schema legend, export dialog and Draw.io export (one card per object or collapsed schema, with a schema legend).
 
 ### Removed

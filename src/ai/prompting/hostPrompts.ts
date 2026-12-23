@@ -109,13 +109,13 @@ export function buildEntryDetectorSystemPrompt(ctx: StagePromptContext): string 
  * `lineage_start_exploration` is required (`requiredTerminalTool`): the first text-only reply is
  * rejected once, a later one, with no other rejection between, is the answer.
  *
- * @param targetColumns - Columns to trace when the entry route is `column_trace`.
- * @param discoveryBudget - True when entered via a `discovery_budget` reroute, where the
- *   text-only ambiguity branch is omitted.
- * @param resolvedOrigin - Canonical node id already resolved for this turn; replaces the
- *   search-and-resolve rule.
+ * @param targetColumns - Column words of the user, served as what the user asked for.
+ * @param discoveryBudget - True when entered via a `discovery_budget` reroute, where the sentence
+ *   on asking in text gives way to proposing the closest match.
+ * @param resolvedOrigin - Canonical node id already resolved for this turn; replaces the search.
  * @param entry - The origin and goal a completed follow-up handed over; they seed the proposal.
- * @param declaredColumns - The origin's columns, set when `targetColumns` holds an undeclared word.
+ * @param declaredColumns - Set where the user may open a column trace: the columns of
+ *   `resolvedOrigin`, empty when it is unresolved or declares none.
  */
 export function buildSmEntrySystemPrompt(
   ctx: StagePromptContext,
@@ -125,25 +125,24 @@ export function buildSmEntrySystemPrompt(
   entry?: EntryTask | null,
   declaredColumns?: readonly string[],
 ): string {
-  const base = buildGeneralSystemPrompt(ctx, true);
-  const quoted = (names: readonly string[]) => names.map((c) => `"${escapePromptText(c)}"`).join(', ');
-  const ctLine = !targetColumns?.length ? ''
-    : declaredColumns
-    ? `Column trace: analysisMode "ct"; the user asked for [${quoted(targetColumns)}], and the object declares [${quoted(declaredColumns)}]. targetColumns takes the matching declared names; when a requested column matches none, reply in text asking which is meant, with no tool call.`
-    : `Column trace: analysisMode "ct", targetColumns [${quoted(targetColumns)}]${resolvedOrigin || entry ? '' : '; where the object declares a name differently, send the declared one, from the search result or `lineage_get_object_detail`'}.`;
-  const resolutionRule = entry
-    ? `The follow-up named \`${escapePromptText(entry.origin)}\`, already resolved: call \`lineage_start_exploration\` once with it as \`origin\`, without searching; its goal "${escapePromptText(entry.missionBrief)}" is the default \`mission_brief\`.`
-    : resolvedOrigin
-    ? `The user named \`${escapePromptText(resolvedOrigin)}\`, already resolved: call \`lineage_start_exploration\` once with it as \`origin\`, without searching${targetColumns?.length ? '; the targetColumns are columns of that object' : ''}.`
-    : discoveryBudget
-    ? "Resolve the object the user named with `lineage_search_objects`. When `name_match` is `unique`, call `lineage_start_exploration` once with its id as `origin`; otherwise call it with the matching object id from the results."
-    : "Resolve the object the user named with `lineage_search_objects`. When `name_match` is `unique`, call `lineage_start_exploration` once with its id as `origin`; when `ambiguous`, reply in text naming those ids and asking which, with no tool call; without `name_match`, call it with the id of the object the user named.";
+  const quoted = (names: readonly string[]) => names.map((c) => JSON.stringify(escapePromptText(c))).join(', ');
+  const origin = entry?.origin ?? resolvedOrigin;
   const directive = [
     '## Task: open the exploration',
-    `${resolutionRule} Set every other field from the user's own words, as its description says${entry ? '.' : ', including a `mission_brief` stating the goal and what counts as relevant.'}`,
-    ctLine,
+    origin
+      ? `The user named \`${escapePromptText(origin)}\`, already resolved: take it as \`origin\`, without searching, unless the user names several starts.`
+      : 'Find the object the user means with `lineage_search_objects`.',
+    declaredColumns?.length ? `It declares the columns [${quoted(declaredColumns)}].` : '',
+    targetColumns?.length ? `The user asked for the columns [${quoted(targetColumns)}].` : '',
+    declaredColumns ? `When the user asks about particular columns, set analysisMode "ct" and name in targetColumns the declared column of the origin for each. A column trace starts at a table or view: for a column of a procedure or function, look up the table it writes or reads${discoveryBudget ? '' : ' and ask whether that one is meant'}.` : '',
+    'Users misspell, shorten and paraphrase names. When one object, and one declared column for each column asked for, clearly fits, call `lineage_start_exploration` with it: the approval card shows it and the user confirms or changes it there.',
+    discoveryBudget ? 'When none or several clearly fit, propose the closest one.'
+      : 'When none or several fit, or the user names several starts, ask in text which is meant, naming the candidates, with no tool call.',
+    entry
+      ? `The follow-up's goal "${escapePromptText(entry.missionBrief)}" is the default \`mission_brief\`. Set every other field from the user's own words, as its description says.`
+      : "Set every other field from the user's own words, as its description says, including a `mission_brief` stating the goal and what counts as relevant.",
   ].filter(Boolean).join('\n');
-  return [base, directive].join('\n\n');
+  return [buildGeneralSystemPrompt(ctx, true), directive].join('\n\n');
 }
 
 /** Builds the system prompt for a same-turn revision of an already resolved proposal. */

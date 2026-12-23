@@ -258,6 +258,9 @@ export class AiSession {
  */
   public currentTurnPrompt: string | null = null;
 
+  /** What the user wrote for a `/trace` the AI answered in text; the next turn takes both. */
+  public openTrace: { readonly text: string; readonly question: string } | null = null;
+
 /**
  * The discovery turn's final chat answer (Markdown), recorded by {@link settleDiscoveryTurn}. Lets
  * the post-approval summary cite the headline finding. Cleared in {@link resetExploration}.
@@ -525,6 +528,7 @@ export class AiSession {
   public clearDiscoveryTranscript(): void {
     this.discoveryTranscript = [];
     this.discoveryEvidence = [];
+    this.openTrace = null;
     this.clearFollowUps();
   }
 

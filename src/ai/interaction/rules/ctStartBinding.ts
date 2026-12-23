@@ -1,7 +1,9 @@
 /**
- * Provenance binding for a CT start claim: the classifier designates start spans in the verbatim
- * user text; this boundary verifies each claim resolves to exactly one table or view before a card
- * is stored. It accepts or refuses, never infers a designation from a mention and never repairs.
+ * Provenance binding for a CT start claim, which must resolve to exactly one table or view before a
+ * card is stored. A turn binds the start it resolves: the spans the classifier designates in the
+ * user's verbatim words, the bracketed name that opens a `/trace`, or the discovered object of the
+ * deeper-analysis button. A turn that resolves none leaves the start to the AI's proposal, and the
+ * user confirms it on the card. It never repairs a claim.
  */
 import { normalizeNodeReferenceText, resolveModelNodeId } from '../../../engine/shared/nodeIdResolution';
 import { normalizeColName, schemaKey, splitSqlName, stripBrackets } from '../../../utils/sql';
@@ -26,7 +28,7 @@ export interface CtStartBinding {
   readonly refinementText?: string;
 }
 
-/** The turn's binding before any designation: no origin is authorized until a claim resolves. */
+/** The turn's binding before any designation. */
 export function turnCtStartBinding(session: AiSession, prompt: string | null): CtStartBinding {
   return { sessionId: session.id, round: session.currentRoundId, model: session.model,
     revision: session.pendingExploration?.revision, prompt, origin: null };
@@ -52,7 +54,7 @@ export function resolveCtExplicitOrigin(session: AiSession, text: string): strin
  * What each designated start span names in the user's text: an object id, else the span as written.
  * `[]` when a span is not in that text. A name that is an object is not read as `table.column`.
  */
-export function designatedStarts(session: AiSession, prompt: string, spans: readonly StartObjectSpan[]): string[] {
+function designatedStarts(session: AiSession, prompt: string, spans: readonly StartObjectSpan[]): string[] {
   const model = session.model;
   if (!model) return [];
   const nodes = buildNodeMap(model);

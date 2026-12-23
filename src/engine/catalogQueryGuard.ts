@@ -18,7 +18,6 @@ export const CATALOG_QUERY_PHASES = {
   'schema-preview': 1, 'all-objects': 1, 'platform-info': 1,
   nodes: 2, columns: 2, constraints: 2, dependencies: 2, 'unique-indexes': 1,
 } as const satisfies Record<string, 1 | 2>;
-export type CatalogQueryName = keyof typeof CATALOG_QUERY_PHASES;
 
 const BUILTIN_PHASES = new Map<string, 1 | 2>(Object.entries(CATALOG_QUERY_PHASES));
 const ALLOWED_SYS_VIEWS = words(

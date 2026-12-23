@@ -245,12 +245,14 @@ export function searchObjects(
     ? searchColumns(columnNodes, effectiveQuery, Number.MAX_SAFE_INTEGER)
     : [];
   const seenIds = new Set(nameHits.map(n => n.id));
+  const matchedColumns = new Map(columnHits.map(h => [h.node.id, h.snippet]));
 
   const nameMatchLabel: 'name' | 'schema' = listAllInSchemas ? 'schema' : 'name';
   const results = [
     ...nameHits.map(n => ({
       ...presentNode(n, model.neighborIndex),
       match: nameMatchLabel,
+      ...(matchedColumns.has(n.id) ? { matched_columns: matchedColumns.get(n.id) } : {}),
     })),
     ...columnHits
       .filter(h => !seenIds.has(h.node.id))
@@ -312,20 +314,15 @@ export function searchObjects(
         : [];
       const schemaHint = foundSchemas.length > 0
         ? ` Matches in [${foundSchemas.join(', ')}] without the schema filter.${offeredTools.has('lineage_search_ddl') ? ' For DDL, use search_ddl.' : ''}`
-        : '';
+        : ' Search without the schema filter, then shorter parts of the name.';
       return {
         ...base,
         ai_hint: `0 results in schemas [${appliedSchemaFilter.join(', ')}].${schemaHint}`,
       };
     }
-    const options = [
-      ...(offeredTools.has('lineage_search_ddl') ? ['try search_ddl for DDL body matches'] : []),
-      'broaden with fewer filters',
-    ];
-    const advice = options.length > 1 ? `${options.slice(0, -1).join(', ')}, or ${options[options.length - 1]}` : options[0];
     return {
       ...base,
-      ai_hint: `No results for "${effectiveQuery}". ${advice[0].toUpperCase()}${advice.slice(1)}.`,
+      ai_hint: `No results for "${effectiveQuery}". The name may be misspelled, shortened or paraphrased: search shorter parts of it before answering that it does not exist.${offeredTools.has('lineage_search_ddl') ? ' search_ddl finds DDL body matches.' : ''}`,
     };
   }
   return base;

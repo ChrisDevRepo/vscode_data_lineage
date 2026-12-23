@@ -59,7 +59,7 @@ export function resolvedDiscoveryOrigin(
     // period followed by prose still ends the reference.
     const suffix = text.slice(match.index + match[0].length);
     if (text.slice(0, match.index).trimEnd().endsWith('.') || /^\s+\.|^\.\s*["\[]/u.test(suffix)) return null;
-    const mentions = mentionedObjects(prompt, model, 'discovery');
+    const mentions = mentionedObjects(prompt, model);
     return mentions.size === 1 && mentions.has(origin) ? origin : null;
   }
   return null;

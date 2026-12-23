@@ -250,6 +250,8 @@ interface ToolGenerationAttemptInput {
   readonly toolChoice?: ModelToolChoice;
   /** Tool whose successful dispatch closes the phase batch. */
   readonly requiredTerminalTool?: string;
+  /** A text reply is the answer to the user, also right after a rejected step-ending call. */
+  readonly textIsAnswer?: boolean;
   /** The tools whose accepted call ends the stage's step, from the tool policy. */
   readonly stepEndingTools: ReadonlySet<string>;
   /** Phase hook that observes each canonical dispatch result. */
@@ -1055,10 +1057,10 @@ async function executeToolGenerationAttempt(
   }
 
   // A no-call reply is a nudge to call the step's required tool, or, on a step with none, the
-  // step-ending tool whose rejected call is pending.
+  // step-ending tool whose rejected call is pending, unless the step takes text as the answer.
   const nudgedTool = generated.toolCalls.length > 0
     ? undefined
-    : input.requiredTerminalTool ?? (generated.text.trim().length > 0 ? pendingRejectedEndingTool(input.priorState, input.stepEndingTools) : undefined);
+    : input.requiredTerminalTool ?? (!input.textIsAnswer && generated.text.trim().length > 0 ? pendingRejectedEndingTool(input.priorState, input.stepEndingTools) : undefined);
   const missingRequiredTool = nudgedTool !== undefined;
   if (!streamText && generated.toolCalls.length === 0 && generated.text && !missingRequiredTool) {
     input.sink.stream(generated.text);

@@ -24,26 +24,20 @@ export const NAME_TOKEN = new RegExp(
 );
 
 interface MentionCatalog {
-  readonly nodes: ReadonlyArray<{ id: string; name: string; type: string }>;
+  readonly nodes: ReadonlyArray<{ id: string; name: string }>;
   readonly identifierCaseSensitive?: boolean;
-}
-
-/** Only tables and views are eligible column-trace mentions. */
-export function mentionedCtObjects(prompt: string, model: MentionCatalog): ReadonlySet<string> {
-  return mentionedObjects(prompt, model, 'ct');
 }
 
 /**
  * All catalog identities the text may name. Qualified spellings resolve against the catalog; bare
  * names keep every match. A mention alone grants no start or exclusion role.
  */
-export function mentionedObjects(prompt: string, model: MentionCatalog, mode: 'ct' | 'discovery'): ReadonlySet<string> {
+export function mentionedObjects(prompt: string, model: MentionCatalog): ReadonlySet<string> {
   const caseSensitive = model.identifierCaseSensitive;
   const key = (name: string) => schemaKey(name, caseSensitive);
   const byName = new Map<string, string[]>();
   const byQualifiedName = new Map<string, string>();
   for (const node of model.nodes) {
-    if (mode === 'ct' && node.type !== 'table' && node.type !== 'view') continue;
     const name = key(node.name);
     const ids = byName.get(name);
     if (ids) ids.push(node.id);

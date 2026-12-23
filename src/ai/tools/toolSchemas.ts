@@ -4,8 +4,6 @@ import { toolRepairMetadata } from './toolRepairMetadata';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
 import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema, ObjectTypeSchema, isIndirectOnly } from '../../engine/shared/bridgeContract';
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
-import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
-import { foreignQualifiedColumns, matchDeclaredColumns } from '../support/graphUtils';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { declaredNumericDefault } from '../../configCore';
 import { jsonPointer, rowIssue, rejectionFromZodError, type CheckFact, type ToolRejection } from '../support/toolErrorEnvelope';
@@ -162,29 +160,6 @@ export const StartExplorationFreshProviderInputSchema = z.object({
     ctx.addIssue(rowIssue(REJECTION_CODES.missingField, 'ct_recovery', ['targetColumns']));
   }
 });
-
-/** Enforces the qualified column trace arguments already resolved from the user's command. */
-export function columnTraceCommandStartSchema(origin: string, columns: readonly string[], declaredColumns: readonly string[], identifierCaseSensitive?: boolean) {
-  const resolvedOrigin = new Map([[origin, null]]);
-  const expected = matchDeclaredColumns(columns, declaredColumns, identifierCaseSensitive, 'literal');
-  const bindingFault = (field: string, value: string | readonly string[]) =>
-    rowIssue('invalid', 'trace_command_value', [field], { required: JSON.stringify(value) });
-  return StartExplorationFreshProviderInputSchema.superRefine((data, ctx) => {
-    if (resolveModelNodeId(data.origin, resolvedOrigin, identifierCaseSensitive) !== origin) {
-      ctx.addIssue(bindingFault('origin', origin));
-    }
-    if (data.analysisMode !== 'ct') {
-      ctx.addIssue(bindingFault('analysisMode', 'ct'));
-      return;
-    }
-    const sent = matchDeclaredColumns(data.targetColumns, declaredColumns, identifierCaseSensitive);
-    const foreign = foreignQualifiedColumns(origin, data.targetColumns, declaredColumns, identifierCaseSensitive);
-    if (sent.unmatched.length || foreign.length
-        || sent.resolved.length !== expected.resolved.length || sent.resolved.some(column => !expected.resolved.includes(column))) {
-      ctx.addIssue(bindingFault('targetColumns', columns));
-    }
-  });
-}
 
 /**
  * Completed follow-up's hand-off: opens no gate. `sm_entry` writes the full proposal, so the user

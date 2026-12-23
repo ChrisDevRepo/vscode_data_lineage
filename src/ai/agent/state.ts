@@ -48,6 +48,14 @@ export const EntryDetectionSchema = z.object({
     ctx.addIssue(rowIssue('invalid', 'entry_other_columns', ['targetColumns']));
   }
 });
+/** The entry detector's output while a `/trace` waits for the reply to the AI's question. */
+export const OpenTraceReplySchema = EntryDetectionSchema.safeExtend({
+  answersQuestion: z.boolean().describe(
+    'true: the latest user message answers the question the assistant asked about the user\'s /trace, or corrects that /trace. '
+    + 'false: it drops the /trace or asks something else.',
+  ),
+});
+
 /**
  * Response to a LangGraph consent interrupt. `hold` ends the turn with the proposal intact; the
  * next user prompt supplies the instruction a same-turn `refine` would have carried.

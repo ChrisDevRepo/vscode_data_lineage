@@ -18,10 +18,9 @@ import {
   evaluateBbTargetColumnsRule,
   evaluateAlreadyStartedRule,
   evaluateParallelStartRule,
-  mentionedCtObjects,
   resolveCanonicalQuestion,
 } from '../../interaction/rules/startExplorationRules';
-import { bindCtStartClaim, currentCtStartBinding, type CtStartBinding } from '../../interaction/rules/ctStartBinding';
+import { bindCtStartClaim, currentCtStartBinding, resolveCtExplicitOrigin, type CtStartBinding } from '../../interaction/rules/ctStartBinding';
 import { resolveModelNodeId } from '../../../engine/shared/nodeIdResolution';
 import type { ToolResult } from '../registry';
 import { getModelNodeMap, type ToolServices } from './toolServices';
@@ -94,14 +93,6 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   if (parallelViolation && !isRefining) {
     return s.logAndReturn('lineage_start_exploration', parallelViolation, loggedInput);
   }
-  if (!isRefining && data.analysisMode === 'ct' && sess.currentTurnPrompt !== null
-      && mentionedCtObjects(sess.currentTurnPrompt, m).size === 0) {
-    const rejection = makeRejection({
-      fault: { code: REJECTION_CODES.ctOriginType, variant: 'unnamed', path: ['origin'] },
-      reasonGroup: 'plain',
-    });
-    return { ...s.logAndReturn('lineage_start_exploration', rejection, loggedInput), control: { kind: 'refusal', text: rejection.reason } };
-  }
   if (sess.phase.kind === 'completed' && prior && prior.status === 'complete') {
     s.logger.debug(`[Proposal] completed result preserved during replacement review origin=${sanitizeForLog(data.origin ?? '')}`);
   }
@@ -134,13 +125,15 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const refineQuestion = canonicalRefineQuestion ?? DEFAULT_EXPLORATION_QUESTION;
   const refineAnalysisMode = data.analysisMode ?? pendingInit?.analysisMode;
   // A refine's new span claim is anchored to the change instruction's own verbatim text; empty
-  // spans keep the proven prior origin, and a failed claim replaces it with no authority.
+  // spans keep the proven prior origin, and a failed claim replaces it with no authority. A new
+  // proposal of a turn that resolved no start claims its own origin: the user confirms the card.
   const claim = isRefining && isRefineCall && binding?.refinementText !== undefined && data.startObjectSpans.length
-    ? bindCtStartClaim(binding, sess, binding.refinementText, data.startObjectSpans) : binding;
+    ? bindCtStartClaim(binding, sess, binding.refinementText, data.startObjectSpans)
+    : binding && !isRefining ? { ...binding, origin: binding.origin ?? resolveCtExplicitOrigin(sess, refineOrigin) } : binding;
   const enforceBinding = claim !== undefined && refineAnalysisMode === 'ct';
   if (enforceBinding) {
     // No column trace was routed or designated: the ct pick is the defect, bb the default.
-    if (currentCtStartBinding(claim, sess) && claim.origin === null && claim.ctEntry === false) {
+    if (currentCtStartBinding(claim, sess) && binding?.origin === null && claim.ctEntry === false) {
       const fault = {
         code: REJECTION_CODES.invalidInput, variant: 'ct_start_mode', path: 'analysisMode', stated: true,
       } as const;
@@ -149,17 +142,19 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
         errors: [fault],
       }), loggedInput);
     }
-    if (!currentCtStartBinding(claim, sess) || claim.origin === null) {
+    if (!currentCtStartBinding(claim, sess) || (isRefining && claim.origin === null)) {
       const result = s.logAndReturn('lineage_start_exploration', { clarification: CT_START_CLARIFICATION }, loggedInput);
       return { ...result, control: { kind: 'refusal', text: CT_START_CLARIFICATION } };
     }
     if (resolveModelNodeId(refineOrigin, getModelNodeMap(m), m.identifierCaseSensitive) !== claim.origin) {
-      return s.logAndReturn('lineage_start_exploration', makeRejection({
-        fault: {
-          code: REJECTION_CODES.invalidInput, variant: 'ct_start_origin', path: ['origin'],
-          facts: { target: claim.origin }, typed: false,
-        },
-      }), loggedInput);
+      return s.logAndReturn('lineage_start_exploration', claim.origin === null
+        ? makeRejection({ fault: { code: REJECTION_CODES.ctOriginType, path: ['origin'], typed: false }, reasonGroup: 'plain' })
+        : makeRejection({
+          fault: {
+            code: REJECTION_CODES.invalidInput, variant: 'ct_start_origin', path: ['origin'],
+            facts: { target: claim.origin }, typed: false,
+          },
+        }), loggedInput);
     }
   }
   const bbTargetConflict = refineAnalysisMode === 'bb'

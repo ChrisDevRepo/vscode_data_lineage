@@ -178,8 +178,8 @@ const BOTH_DEPTH_SIDES = 'both depth sides are 0';
 
 /** The repair of an origin the loaded model lacks, shared by its table rows. */
 const ORIGIN_REPAIR = 'Resolve /origin with lineage_search_objects.';
+/** A Change of a held card that names no one start, or a call of a turn that is over. */
 export const CT_START_CLARIFICATION = 'Choose one table or view as the start object and name its columns to trace.';
-export const TRACE_START_CLARIFICATION = 'Choose one object as the start of the trace.';
 
 /**
  * Every issue code's fixed category and fault/correction text: each registry code and each schema
@@ -233,7 +233,6 @@ export const ISSUES = {
       refine_ct: 'A BB-to-CT refinement requires named target columns.',
       entry_ct_columns: { reason: 'column_trace requires at least one explicitly named column.', step: 'Name columns in /targetColumns, or set /entry to another route.' },
       entry_other_columns: { reason: 'Only column_trace takes a /targetColumns list.', step: 'Send /targetColumns as null, or set /entry to column_trace.' },
-      trace_command_value: (_p, facts) => `Use ${facts.required} from the /trace command.`,
       angle_once: 'Each capture angle occurs once.',
       node_id_control: {
         reason: (_p, f) => `contains control character${f.count === 1 ? '' : 's'} ${f.named}.`,
@@ -705,9 +704,8 @@ export const ISSUES = {
     label: 'column trace requires a table or view',
     text: {
       reason: 'A column trace must start at a table or view.',
-      hint: 'Use the table or view and columns the user named. If they did not name exactly one eligible start object, ask them to choose one.',
+      hint: 'Find the table or view that holds the columns with lineage_search_objects or lineage_get_object_detail; ask the user only when none or several fit.',
     },
-    texts: { unnamed: CT_START_CLARIFICATION },
   },
   [REJECTION_CODES.outOfScopeOrNotNeighbor]: {
     category: 'reference',
@@ -744,7 +742,7 @@ export const ISSUES = {
         : `/targetColumns names columns that are not on ${f.origin}, which exposes no column metadata of its own.`),
       hint: (_p, f) => (f.columns
         ? `${columnsLine(f.origin, f.columns)} Find the column the user means with the lookup tools and resend the call; ask the user only when none fits.`
-        : 'Send the declared column name; lineage_get_object_detail lists them. When none matches, ask the user which column is meant.'),
+        : 'Its columns cannot be checked: propose analysisMode "bb" with the column in the mission_brief, or ask the user for another start.'),
     },
   },
   [REJECTION_CODES.targetColumnsNameObjects]: {

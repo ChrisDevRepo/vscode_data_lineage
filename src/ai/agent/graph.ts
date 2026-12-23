@@ -20,7 +20,6 @@ import type { ClassificationValue } from '../session/classification';
 import { NavigationEngine } from '../sm/smBase';
 import { activeModeOf, type LmStage } from '../tools/toolPolicy';
 import {
-  columnTraceCommandStartSchema,
   StartExplorationHandoffProviderInputSchema,
   presentResultSchemaForPhase,
   StartExplorationRefineProviderInputSchema,
@@ -39,15 +38,14 @@ import { STALE_GATE_TRIGGER_REPLY, buildGateReplySystemPrompt, buildGateReplyUse
 import { renderScopeSummaryMd, UNREAD_GATE_REPLY } from '../prompting/scopeSummaryRenderer';
 import { buildChatAnswer } from '../support/chatAnswer';
 import { classifyRejectionCode, type RejectionChatGroup } from '../tools/toolProvider';
-import { BRACKET_IDENTIFIER, detectSlashRoute } from './slashCommands';
-import { bindCtStartClaim, designatedStarts, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
-import { mentionedObjects, NAME_TOKEN } from '../interaction/rules/startExplorationRules';
+import { detectSlashRoute } from './slashCommands';
+import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtStartBinding } from '../interaction/rules/ctStartBinding';
+import { mentionedObjects } from '../interaction/rules/startExplorationRules';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { CT_START_CLARIFICATION, TRACE_START_CLARIFICATION, type ToolRejection } from '../support/toolErrorEnvelope';
-import { buildNodeMap, foreignQualifiedColumns, getNodeColumns, matchDeclaredColumns } from '../support/graphUtils';
+import type { ToolRejection } from '../support/toolErrorEnvelope';
+import { getNodeColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
-import { normalizeName } from '../../engine/shared/sqlIdentifier';
 import { selectInitialAgentStage } from './entryRouting';
 import { captureDiscoveryWalkFromObservations, queueDiscoveryBudgetNotice, resolvedDiscoveryOrigin } from './discoveryCapture';
 import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
@@ -92,6 +90,7 @@ import {
   EntryDetectionSchema,
   GateDecisionSchema,
   GateReplySchema,
+  OpenTraceReplySchema,
   type AgentStateType,
   type AgentStateUpdate,
   type GateDecision,
@@ -237,24 +236,19 @@ export function createNavigationEngine(session: AiSession, logger?: Logger, acti
 function resolveRunTraceOrigin(session: ReturnType<AgentGraphDeps['getSession']>): string | null {
   const { discoveryScopeArtifact: scope, lastDiscoveryOrigin: origin, lastDiscoveryQuestion: question, model } = session;
   if (!scope || scope.nodeIds.length < 2 || !origin || scope.origin !== origin || !question || !model) return null;
-  const mentions = mentionedObjects(question, model, 'discovery');
+  const mentions = mentionedObjects(question, model);
   return mentions.size === 1 && mentions.has(origin) ? origin : null;
 }
 
-/** Deduplicate qualified trace origins by catalog identity, including distinct unknown names. */
-function resolveTraceOrigins(origins: string[], model: ReturnType<AgentGraphDeps['getSession']>['model']): Map<string, string | null> {
-  const nodeMap = model ? buildNodeMap(model) : new Map();
-  const caseSensitive = model?.identifierCaseSensitive;
-  return new Map(origins.map(id => {
-    const resolved = resolveModelNodeId(id, nodeMap, caseSensitive);
-    return [resolved ?? normalizeName(id, caseSensitive), resolved];
-  }));
+/** Declared columns on the trace start in the loaded model; none while it is unresolved. */
+function traceStartColumnNames(session: AiSession, origin: string | null): string[] {
+  const model = session.model;
+  return origin && model ? getNodeColumns(origin, getModelNodeMap(model), session.columnStore)?.map(column => column.name) ?? [] : [];
 }
 
-/** Declared columns on the trace start in the currently loaded model. */
-function traceStartColumnNames(session: AiSession, origin: string): string[] {
-  const model = session.model;
-  return model ? getNodeColumns(origin, getModelNodeMap(model), session.columnStore)?.map(column => column.name) ?? [] : [];
+/** The turn's messages with the earlier follow-ups before the current prompt. */
+function withFollowUps(messages: ModelMessage[], session: AiSession): ModelMessage[] {
+  return [...messages.slice(0, -1), ...session.getFollowUpHistory(), ...messages.slice(-1)];
 }
 
 /** One graph node: the state in, its update out. */
@@ -569,15 +563,19 @@ export function buildAgentGraph(
     return terminal ? { terminal, nextAttempt } : { result, nextAttempt };
   };
 
-  /** The entry detector's reading of typed text; null when its reply is unreadable. */
-  const detectEntry = async (prompt: string, ctx: StagePromptContext): Promise<z.infer<typeof EntryDetectionSchema> | null> => {
+  /**
+   * The entry detector's reading of typed text; null when its reply is unreadable. With an open
+   * `/trace` it also says whether the text answers the question asked about it.
+   */
+  const detectEntry = async (prompt: string, ctx: StagePromptContext, open: AiSession['openTrace']):
+  Promise<z.infer<typeof EntryDetectionSchema> & { answersQuestion?: boolean } | null> => {
     const callsBefore = deps.model.modelCalls;
     try {
       return await executeInstructionPlan(deps.model, compileInstructionPlan({
         kind: 'structured',
         phase: 'detect_entry',
-        contract: { id: 'entry_detection', schema: EntryDetectionSchema },
-        messages: [modelUserMessage(prompt)],
+        contract: { id: 'entry_detection', schema: open ? OpenTraceReplySchema : EntryDetectionSchema },
+        messages: [...(open ? [modelUserMessage(open.text), modelAssistantMessage(open.question)] : []), modelUserMessage(prompt)],
         system: buildEntryDetectorSystemPrompt({ ...ctx, definitions: deps.getSession().outputDefinitions }),
         signal: deps.signal,
       }));
@@ -604,57 +602,38 @@ export function buildAgentGraph(
     const held = sess.phase.kind === 'awaiting_gate' && sess.pendingExploration
       ? { gate: sess.phase.gate, revision: sess.pendingExploration.revision }
       : null;
+    /** Binds a start; after a cancel, as the revision before it would stale-refuse the start. */
+    const bindStart = (id: string | null): string | null => {
+      const origin = id && resolveCtExplicitOrigin(sess, id);
+      ctStartBinding = { ...turnCtStartBinding(sess, sess.currentTurnPrompt), origin };
+      return origin;
+    };
     const executionTrigger = state.executionTrigger;
+    const openTrace = sess.openTrace;
+    sess.openTrace = null;
     if (executionTrigger === 'run_trace' || executionTrigger === 'show_graph_preview') {
       if (held) sess.cancelPendingExploration();
       const entry = executionTrigger === 'show_graph_preview' ? 'visual_render' : 'discovery';
       const resolvedOrigin = executionTrigger === 'run_trace' ? resolveRunTraceOrigin(sess) : null;
+      bindStart(resolvedOrigin);
       return { ctx, messages, entry, targetColumns: null, resolvedOrigin, phase: 'detect_entry' };
     }
-    let slash = detectSlashRoute(state.prompt);
+    const command = detectSlashRoute(state.prompt);
+    const trigger = parseGateTrigger(state.prompt);
+    const openRead = openTrace && !command && !trigger ? await detectEntry(state.prompt, ctx, openTrace) : undefined;
+    // The answer to the question of a `/trace` is read as that command's text.
+    const slash = command ?? (openRead?.answersQuestion ? detectSlashRoute(`/trace ${state.prompt}`) : null);
     if (slash) {
-      // The detector copies column names as written, maybe qualified; the parser's are literal.
-      let read: z.infer<typeof EntryDetectionSchema> | null = null;
-      const opens = new RegExp(String.raw`^\s*\/trace\s*${BRACKET_IDENTIFIER}\.\[`, 'i').test(state.prompt);
-      // The parser stands alone unless a name could be a second start or does not open the command.
-      if (slash.trigger === 'slash_trace' && ((slash.origins.length > 0 && !opens) || new Set([
-        ...(sess.model ? mentionedObjects(state.prompt, sess.model, 'discovery') : []),
-        ...(state.prompt.match(NAME_TOKEN) ?? []).filter(name => name.includes('.') && sess.model && !mentionedObjects(name, sess.model, 'discovery').size)]).size > 1)) {
-        read = await detectEntry(state.prompt, ctx);
-        // Unread, the parser's reading stands, but only a name that opens the command pins a start.
-        slash = read ? { ...slash, entry: read.entry, targetColumns: read.targetColumns, origins: designatedStarts(sess, state.prompt, read.startObjectSpans) }
-          : { ...slash, origins: opens ? slash.origins : [] };
-        // Column on the opening start: traced when the reply keeps that start.
-        const head = detectSlashRoute(new RegExp(String.raw`^\s*\/trace\s*${BRACKET_IDENTIFIER}(?:\.${BRACKET_IDENTIFIER}){2,}`, 'i').exec(state.prompt)?.[0] ?? '');
-        const names = (starts: string[]) => String([...resolveTraceOrigins(starts, sess.model).keys()]);
-        if (read && head?.targetColumns && names(slash.origins) === names(head.origins)) {
-          slash = { ...slash, entry: 'column_trace', targetColumns: [...head.targetColumns, ...read.targetColumns ?? []] };
-        }
-      }
-      const origins = resolveTraceOrigins(slash.origins, sess.model);
-      const resolvedOrigin = origins.size === 1 ? origins.values().next().value ?? null : null;
-      let reply = origins.size > 1 ? TRACE_START_CLARIFICATION : undefined;
-      if (slash.targetColumns) {
-        const traceOrigin = sess.model?.nodes.find(node => node.id === resolvedOrigin);
-        if (traceOrigin?.type !== 'table' && traceOrigin?.type !== 'view') {
-          reply = CT_START_CLARIFICATION;
-        } else if (read) {
-          const declared = traceStartColumnNames(sess, traceOrigin.id);
-          const { resolved, unmatched } = matchDeclaredColumns(slash.targetColumns, declared, sess.model?.identifierCaseSensitive);
-          slash = { ...slash, targetColumns: [...resolved, ...unmatched] };
-        }
-      }
-      if (reply) {
-        deps.sink.stream(reply);
-        return { ctx, messages: [...messages, modelAssistantMessage(reply)], outcome: 'ok', toolAttempt: null, phase: 'done' };
-      }
+      if (!command) sess.currentTurnPrompt = `${openTrace?.text}\n${state.prompt}`;
+      const model = sess.model;
+      const resolvedOrigin = slash.origin && model
+        ? resolveModelNodeId(slash.origin, getModelNodeMap(model), model.identifierCaseSensitive) : null;
       if (held) sess.cancelPendingExploration();
-      // Bind after the cancel: a pre-cancel revision would stale-refuse this valid slash start.
-      if (slash.trigger === 'slash_trace') ctStartBinding = { ...turnCtStartBinding(sess, sess.currentTurnPrompt), origin: resolvedOrigin };
-      return { ctx, messages, entry: slash.entry, executionTrigger: slash.trigger, targetColumns: slash.targetColumns, resolvedOrigin, phase: 'detect_entry' };
+      // A resolved start that is no table or view starts no column trace; the AI reads the request.
+      const targetColumns = bindStart(resolvedOrigin) === resolvedOrigin ? slash.targetColumns : null;
+      return { ctx, messages, entry: targetColumns ? 'column_trace' : 'discovery', executionTrigger: slash.trigger, targetColumns, resolvedOrigin, phase: 'detect_entry' };
     }
 
-    const trigger = parseGateTrigger(state.prompt);
     if (trigger) {
       if (!held || held.revision !== trigger.revision) {
         deps.logger?.debug(`[Gate] ${trigger.action} for revision=${trigger.revision} ignored — pending=${held?.revision ?? 'none'}`);
@@ -720,7 +699,7 @@ export function buildAgentGraph(
       return { ctx, messages, entry: 'discovery', targetColumns: null, resolvedOrigin: null, phase: 'follow_up' };
     }
 
-    const entry = await detectEntry(state.prompt, ctx);
+    const entry = openRead === undefined ? await detectEntry(state.prompt, ctx, null) : openRead;
     if (!entry) {
       ctStartBinding = turnBinding;
       return { ctx, messages, entry: 'discovery', executionTrigger: 'free_text', targetColumns: null, resolvedOrigin: null, toolAttempt: null, phase: 'detect_entry' };
@@ -728,18 +707,13 @@ export function buildAgentGraph(
 
     ctStartBinding = bindCtStartClaim({ ...turnBinding, ctEntry: entry.entry === 'column_trace' }, deps.getSession(),
       state.prompt, entry.startObjectSpans);
-    const { origin } = ctStartBinding;
-    if (entry.entry === 'column_trace' && origin === null) {
-      deps.sink.stream(CT_START_CLARIFICATION);
-      return { ctx, messages: [...messages, modelAssistantMessage(CT_START_CLARIFICATION)], outcome: 'ok', toolAttempt: null, phase: 'done' };
-    }
     return {
       ctx,
       messages,
       entry: entry.entry,
       executionTrigger: 'free_text',
       targetColumns: entry.targetColumns,
-      resolvedOrigin: entry.entry === 'column_trace' ? origin : null,
+      resolvedOrigin: entry.entry === 'column_trace' ? ctStartBinding.origin : null,
       toolAttempt: null,
       phase: 'detect_entry',
     };
@@ -805,32 +779,27 @@ export function buildAgentGraph(
     const priorAttempt = attemptStateFor(state, 'sm_entry');
     const nudged = priorAttempt.rejections.at(-1)?.code === REJECTION_CODES.missingRequiredToolCall;
     const requiredTerminalTool = discoveryBudget && !nudged ? 'lineage_start_exploration' : undefined;
-    const messages = state.messages;
     const sess = deps.getSession();
-    const commandOrigin = state.executionTrigger === 'slash_trace' && targetColumns?.length ? state.resolvedOrigin : null;
-    const declared = targetColumns?.length && state.resolvedOrigin ? traceStartColumnNames(sess, state.resolvedOrigin) : [];
-    // Words naming no declared column are the AI's to map: no start could satisfy the binding.
-    const unmapped = declared.length > 0
-      && (matchDeclaredColumns(targetColumns!, declared, sess.model?.identifierCaseSensitive).unmatched.length > 0
-        || foreignQualifiedColumns(state.resolvedOrigin!, targetColumns!, declared, sess.model?.identifierCaseSensitive).length > 0);
-    const commandStart = commandOrigin && targetColumns
-      && !matchDeclaredColumns(targetColumns, declared, sess.model?.identifierCaseSensitive, 'literal').unmatched.length
-      ? columnTraceCommandStartSchema(commandOrigin, targetColumns, declared, sess.model?.identifierCaseSensitive)
-      : undefined;
+    // A reply to an open `/trace` needs its question, which a finished analysis keeps as follow-up.
+    const isReply = state.executionTrigger === 'slash_trace' && state.prompt !== sess.currentTurnPrompt;
+    const messages = isReply ? withFollowUps(state.messages, sess) : state.messages;
+    const declaredColumns = targetColumns?.length || state.executionTrigger === 'slash_trace'
+      ? traceStartColumnNames(sess, state.resolvedOrigin) : undefined;
     const startedAt = Date.now();
     const plan = compileInstructionPlan({
         kind: 'converse',
         stage: { kind: 'sm_entry' },
         registry: deps.registry,
         callContext: { ctStartBinding: ctStartBinding ?? turnCtStartBinding(sess, null) },
-        ...(commandStart ? { toolSchemaOverrides: new Map([['lineage_start_exploration', commandStart]]) } : {}),
         facts: explorationFacts(targetColumns?.length ? 'ct' : 'bb', targetColumns, { memorySections: ['conversation_history'] }),
         messages,
-        system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin, state.entryTask, unmapped ? declared : undefined),
+        system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin, state.entryTask, declaredColumns),
         sink: deps.sink,
         signal: deps.signal,
         controls: ['gate', 'refusal'],
         proseGate: 'buffer-until-tool',
+        // A refused start may be a question for the user.
+        textIsAnswer: true,
         // The budget reroute promises one approval card: a first text-only reply is repaired to it.
         ...(requiredTerminalTool ? { requiredTerminalTool } : {}),
     });
@@ -852,7 +821,15 @@ export function buildAgentGraph(
     const stopped = attemptStop(nextAttempt, 'Exploration entry');
     if (stopped) return { ...failStopped(stopped, nextAttempt), toolAttempt: nextAttempt };
     if (res.stop === 'final') {
-      return { outcome: 'ok', messages: [modelAssistantMessage(res.text)], toolAttempt: null, phase: 'done' };
+      // The next turn answers what this one asked.
+      const reply = modelAssistantMessage(res.text);
+      if (state.entryTask || sess.phase.kind === 'completed') keepFollowUp(state.prompt, res.text);
+      // A follow-up button's prompt is not the user's words.
+      else if (sess.currentTurnPrompt !== null) sess.appendDiscoveryTurn([modelUserMessage(state.prompt), reply], nextAttempt.observations, deps.logger);
+      if (state.executionTrigger === 'slash_trace') {
+        sess.openTrace = { text: sess.currentTurnPrompt ?? state.prompt, question: res.text };
+      }
+      return { outcome: 'ok', messages: [reply], toolAttempt: null, phase: 'done' };
     }
     if (res.stop !== 'continue') return fail('Exploration did not reach the consent gate.');
     emitRepairProgress('sm_entry', priorAttempt, nextAttempt);
@@ -1293,7 +1270,7 @@ export function buildAgentGraph(
     const priorAttempt = attemptStateFor(state, 'completed');
     if (priorAttempt.providerCalls === 0) sess.clearPresentResultFlag();
     // Not in graph state: a hand-off from here must not carry them into exploration entry.
-    const messages = [...state.messages.slice(0, -1), ...sess.getFollowUpHistory(), ...state.messages.slice(-1)];
+    const messages = withFollowUps(state.messages, sess);
     const columnTrace = sess.resultGraph?.source === 'column_trace';
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'completed', {
       stage: { kind: 'completed' },
