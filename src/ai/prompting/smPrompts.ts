@@ -431,7 +431,8 @@ interface SmCompletionEnvelope {
  *
  * `result.fullNodes` is the render bound and so the id set `present_result` accepts;
  * `node_states[]` and the highlight candidates are filtered to it. A dropped id reaches the model
- * only as prose in the recorded evidence, never in a `node_ids` field.
+ * only as prose, in the recorded evidence and in the reminder's line of pruned ids (so the report
+ * does not take them for objects outside the approved scope), never in a `node_ids` field.
  *
  * `detail_slots` fences carry a citation id ({@link assignEvidenceIds}, e.g. `sql S7`).
  * `present_result` recomputes the same ids from the same archive, so no id is persisted.
@@ -453,6 +454,8 @@ export function buildSmCompletionEnvelope(
     : result.edges.length > 0
       ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights)
       : '';
+  const pruned = result.node_states.filter(state => state.action === 'prune').map(state => state.nodeId);
+  const prunedBlock = pruned.length > 0 ? `\nPruned as irrelevant: ${pruned.join(', ')}` : '';
   const passthroughFacts = buildPassthroughFlowFacts(result, identifierCaseSensitive, definitions);
   const passthroughBlock = passthroughFacts ? '\n' + passthroughFacts : '';
   const formulaFacts = buildCapturedFormulaFacts(result, identifierCaseSensitive);
@@ -461,7 +464,7 @@ export function buildSmCompletionEnvelope(
   const mustLinkBlock = mustLink.length > 0 ? `\nLink in \`sections[].node_ids\`: ${mustLink.join(', ')}` : '';
   const mustCover = requiredCtChainNodeIds(
     result.columnAspect?.edges ?? [], presentedNodeIds,
-    [...result.detail_slots.map(slot => slot.nodeId), ...result.node_states.filter(state => state.action === 'prune').map(state => state.nodeId)],
+    [...result.detail_slots.map(slot => slot.nodeId), ...pruned],
     id => schemaKey(id, identifierCaseSensitive),
   );
   const mustCoverBlock = mustCover.length > 0 ? `\nLink in \`sections[].node_ids\` and caption in \`notes[]\`: ${mustCover.join(', ')}` : '';
@@ -475,7 +478,7 @@ export function buildSmCompletionEnvelope(
         .map(({ source, viaNodeId, atHop, ...state }) => state),
       detail_slots: assignEvidenceIds(result.detail_slots).slots.map(({ reason_for_visit, ...slot }) => slot),
     },
-    synthesis_reminder: buildSynthesisReminder(userQuestion, definitions) + flowBlock +
+    synthesis_reminder: buildSynthesisReminder(userQuestion, definitions) + flowBlock + prunedBlock +
       passthroughBlock + formulaBlock + mustLinkBlock + mustCoverBlock,
   };
   return envelope;

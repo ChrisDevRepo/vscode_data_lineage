@@ -376,7 +376,7 @@ definitions:
   # Final report: when to mention an object outside the approved scope, in the note on an object in the graph. Free to change.
   synthesis_outside_scope_notes:
     scope: shared
-    text: 'A hop''s text and `outside scope` in the flow facts show objects outside the approved scope. If the trace or the question leads to one, the caption of the node next to it says that it lies outside the approved scope and was not traced further.'
+    text: 'A hop''s text and `outside scope` in the flow facts show objects outside the approved scope; a pruned object is in scope. If the trace or the question leads to one outside it, the caption of the node next to it says that it lies outside the approved scope and was not traced further.'
   # The three discovery_summary_* texts write a short memo of the first answer. It opens the full plan you approve, and later analysis steps read it. system: how the memo is written. Free to change.
   discovery_summary_system:
     scope: shared
