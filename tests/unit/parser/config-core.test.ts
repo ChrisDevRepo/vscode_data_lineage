@@ -79,6 +79,7 @@ describe('parseParseRulesYaml (assets/defaultParseRules.yaml)', () => {
       'extract_output_into',
       'extract_select_into',
       'extract_sources_ansi',
+      'extract_sources_change_fulltext',
       'extract_sources_tsql_apply',
       'extract_sp_calls',
       'extract_targets_dml',

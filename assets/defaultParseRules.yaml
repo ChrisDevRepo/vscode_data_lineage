@@ -47,6 +47,14 @@ rules:
     flags: giu
     description: "MERGE ... USING source table; opening parentheses of a parenthesised joined table are skipped"
 
+  - name: extract_sources_change_fulltext
+    enabled: true
+    priority: 9
+    category: source
+    pattern: "(?<!\\.)\\b(?:CHANGETABLE\\s*\\(\\s*(?:CHANGES|VERSION)|(?:CONTAINSTABLE|FREETEXTTABLE)\\s*\\()\\s*((?:(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*)\\.)*(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*))(?:(?<=\\])(?![\\].])|(?=$|[\\s,;()]))"
+    flags: giu
+    description: "Table named by CHANGETABLE(CHANGES or VERSION ...), CONTAINSTABLE(...) and FREETEXTTABLE(...)"
+
   - name: extract_udf_calls
     enabled: true
     priority: 10
@@ -160,6 +168,6 @@ rules:
     priority: 52
     category: external_ref
     kind: bulk_from
-    pattern: "\\bBULK\\s+INSERT\\s+\\S+\\s+FROM\\s+(?<sqlLiterals>N?(?:'(?:''|[^'])+'|\"(?:\"\"|[^\"])+\"))"
+    pattern: "\\bBULK\\s+INSERT\\s+(?:\\[(?:[^\\]]|\\]\\]){1,256}\\]|[^\\s\\[\\](.]{1,128})(?:\\.(?:\\[(?:[^\\]]|\\]\\]){1,256}\\]|[^\\s\\[\\](.]{1,128})?){0,3}\\s+FROM\\s+(?<sqlLiterals>N?(?:'(?:''|[^'])+'|\"(?:\"\"|[^\"])+\"))"
     flags: gi
     description: "BULK INSERT ... FROM 'url' file reference"

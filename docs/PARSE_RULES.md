@@ -42,19 +42,29 @@ Temp tables (`#local`, `##global`), table variables (`@name`), CTE names,
 and unqualified captures are not lineage nodes. Flow through a shared global
 temp table therefore does not connect procedures in the graph.
 
-### Not covered
+### What is read
 
-These are the cases most often met. Native `.dacpac` or DMV metadata may still
-supply dependencies.
+An object link says that one object reads, writes or calls another. A column trace follows single
+columns through the SQL of the linked objects. `.dacpac` or DMV metadata may add a link that the
+SQL body does not give.
 
-| Case | Behaviour |
-|---|---|
-| Dynamic SQL (`EXEC(@sql)`, `sp_executesql`) | names built inside strings are not read |
-| Schema-less `EXEC uspA`, `FROM T`, `db..T` | not captured; only schema-qualified names resolve |
-| `EXEC db.schema.proc` | the cross-database call is not captured; cross-database reads and writes are |
-| `DELETE` / `TRUNCATE TABLE` | no YAML rule captures them as a target; when catalog metadata lists the dependency, built-in mutation detection marks it as an outbound delete edge (and `DELETE ... FROM dbo.T` also reads the table as a source) |
-| Triggers, synonyms, sequences, user-defined types | not loaded; a reference through a synonym resolves to nothing |
-| A stored procedure whose definition is not readable (`WITH ENCRYPTION`, or no `VIEW DEFINITION` permission) | loaded as a node and marked with a warning; its own dependencies are not read |
+| Group | SQL or source | What you see |
+|---|---|---|
+| Object link and column trace | `SELECT`, `INSERT`, `UPDATE`, `MERGE`, `SELECT INTO`, `OUTPUT INTO`, CTAS, CETAS | read and write links |
+| Object link and column trace | `DELETE` | a delete link; it supplies no column value. `DELETE FROM` also reads the table |
+| Object link and column trace | Temp tables and table variables | no objects; a calculation through them is followed inside one procedure only |
+| Object link and column trace | Cursor | links may be incomplete; the object shows a warning |
+| Object link and column trace | `INSERT`, `UPDATE`, `DELETE` or `MERGE` through a CTE that joins several tables | the tables are read; the write link can be missing |
+| Object link only | `EXEC schema.proc` or `EXEC db.schema.proc` | a call link; a column trace does not follow it |
+| Object link only | `TRUNCATE TABLE` | a delete link; a column trace does not follow it |
+| Object link only | `OPENROWSET(BULK ...)`, `COPY INTO`, `BULK INSERT` | a file node; a column trace ends there |
+| Object link only | Three- and four-part names of another database | an external node; a column trace ends there |
+| Not read | Other DDL, such as `ALTER TABLE ... SWITCH`, Synapse `RENAME OBJECT` or `DROP` | no link from the SQL |
+| Not read | `CHECK` constraint of a table | a function it calls gets no link |
+| Not read | Dynamic SQL (`EXEC(@sql)`, `EXEC @proc`, `sp_executesql`, `OPENQUERY` text) | names inside are not read; `EXEC` and `sp_executesql` show a warning |
+| Not read | Triggers, synonyms, sequences, user-defined types | not loaded; a synonym or sequence gives no link and can be listed as not in the loaded model |
+| Not read | `EXEC uspA`, `FROM T`, `db..T` | no link; only schema-qualified names resolve |
+| Not read | Procedure without a readable definition (`WITH ENCRYPTION`, no `VIEW DEFINITION`) | a node with a warning and no links of its own |
 
 ## How to verify a rule change
 

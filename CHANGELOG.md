@@ -28,6 +28,9 @@
 - Closing the graph cancels pending loads.
 - AI column traces show columns that do not supply the value but affect the rows or the value as indirect.
 - AI column traces continue through tables and views whose metadata lists no columns.
+- Procedures that insert, delete or merge through a common table expression show the write to its table.
+- A call of a procedure in another database is shown as a call, not as a read.
+- Procedures with dynamic SQL or a cursor show a warning, and the tooltip lists names that are not in the loaded model.
 - AI column traces no longer include objects linked only by an EXEC call, because a call moves no column.
 - Follow-up questions use the earlier follow-ups of the same analysis.
 - Follow-up questions about a table at the edge of a trace include the next level of dependencies.

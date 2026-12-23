@@ -51,6 +51,10 @@ export interface LineageNode {
    * keeps its catalog edges, whose direction needs no body.
    */
   definitionUnreadable?: boolean;
+  /** Constructs of the body that can leave links incomplete or missing: cursor, dynamic SQL. */
+  unsupported?: string[];
+  /** Names the module refers to that are not in the loaded model. */
+  notLoaded?: string[];
 }
 
 /** Represents a directed dependency between two nodes in the graph. */
@@ -690,7 +694,7 @@ export type CustomNodeData = {
    */
   aiHighlight?: AiHighlight;
   traceControls?: TraceNodeControls;
-};
+} & Pick<LineageNode, 'unsupported' | 'notLoaded'>;
 
 /**
  * A node's AI highlight: its group's label, with the theme colour, glow and shadow of the group's

@@ -494,12 +494,13 @@ function testCrossDbDepsFromDmv() {
   const nodesRows = [
     ['dbo', 'Sales', 'U ', null],
     ['dbo', 'spLoadFromArchive', 'P ',
-      'CREATE PROCEDURE [dbo].[spLoadFromArchive] AS\nINSERT INTO [dbo].[Sales]\nSELECT * FROM [ArchiveDB].[dbo].[ArchivedSales]'],
+      'CREATE PROCEDURE [dbo].[spLoadFromArchive] AS\nINSERT INTO [dbo].[Sales]\nSELECT * FROM [ArchiveDB].[dbo].[ArchivedSales]\nEXEC [ArchiveDB].[dbo].[uspPurge]'],
   ];
 
   const depsRows = [
     ['dbo', 'spLoadFromArchive', 'dbo', 'Sales', null],
     ['dbo', 'spLoadFromArchive', 'dbo', 'ArchivedSales', 'ArchiveDB'],
+    ['dbo', 'spLoadFromArchive', 'dbo', 'uspPurge', 'ArchiveDB'],
   ];
 
   const results: DmvResults = {
@@ -510,7 +511,7 @@ function testCrossDbDepsFromDmv() {
 
   const model = buildModelFromDmv(PARSE_RULES, results);
 
-  const crossDbNode = model.nodes.find(n => n.externalType === 'db');
+  const crossDbNode = model.nodes.find(n => n.externalType === 'db' && n.name.toLowerCase() === 'archivedsales');
   expect(crossDbNode !== undefined, 'CrossDB-DMV: virtual db node created from referenced_database').toBe(true);
   expect(crossDbNode?.externalDatabase?.toLowerCase(), 'CrossDB-DMV: externalDatabase set correctly').toBe('archivedb');
   expect(crossDbNode?.schema, 'CrossDB-DMV: remote schema').toBe('dbo');
@@ -527,7 +528,11 @@ function testCrossDbDepsFromDmv() {
   );
   expect(localEdge !== undefined, 'CrossDB-DMV: local SP → Sales write edge exists').toBe(true);
 
-  expect(model.nodes.length, 'CrossDB-DMV: 2 real + 1 virtual = 3 nodes').toBe(3);
+  expect(model.nodes.length, 'CrossDB-DMV: 2 real + 2 virtual = 4 nodes').toBe(4);
+  const purge = model.nodes.find(n => n.name.toLowerCase() === 'usppurge')!;
+  expect(model.edges.filter(e => e.source === purge.id || e.target === purge.id),
+    'CrossDB-DMV: a call to another database is one outbound call')
+    .toEqual([{ source: '[dbo].[sploadfromarchive]', target: purge.id, type: 'exec' }]);
 }
 
 function testCrossDbSameDbSuppression() {
@@ -565,6 +570,20 @@ it('resolves a cross-schema reference known to the catalog', testCrossSchemaKnow
 it('creates external table nodes', testExternalTableNodes);
 it('preserves external table write direction', testExternalTableWriteDirection);
 it('derives cross-database dependencies from DMV rows', testCrossDbDepsFromDmv);
+it.each([
+  ['with', [['dbo', 'spRun', 'dbo', 'uspStep', 'MyDB']]],
+  ['without', []],
+])('reads a call that names the loaded database as a call, %s its catalog row', (_name, depsRows) => {
+  const model = buildModelFromDmv(PARSE_RULES, {
+    nodes: makeDmvResult(dmvColumnNames.nodes, [
+      ['dbo', 'spRun', 'P ', 'CREATE PROCEDURE [dbo].[spRun] AS EXEC [MyDB].[dbo].[uspStep]'],
+      ['dbo', 'uspStep', 'P ', 'CREATE PROCEDURE [dbo].[uspStep] AS SELECT 1'],
+    ]),
+    columns: makeDmvResult(dmvColumnNames.columns, []),
+    dependencies: makeDmvResult([...dmvColumnNames.dependencies, 'referenced_database'], depsRows),
+  }, 'MyDB');
+  expect(model.edges).toEqual([{ source: '[dbo].[sprun]', target: '[dbo].[uspstep]', type: 'exec' }]);
+});
 it('suppresses a cross-database reference to the current database', testCrossDbSameDbSuppression);
 it('enriches columns from constraint maps', testConstraintMapsEnrichColumns);
 

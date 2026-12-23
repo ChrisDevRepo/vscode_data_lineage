@@ -20,26 +20,9 @@ export const SYSTEM_SCHEMAS: Set<string> = new Set([
 ]);
 
 /**
- * SQL Server XML data type methods that look like `schema.object` to the parser: in
- * `[ref].[value]`, `value` is an XML method, not an object in a schema named `ref`; counting it
- * would create "hallucinated" nodes.
- *
- * @see
- *   {@link https://learn.microsoft.com/en-us/sql/t-sql/xml/xml-data-type-methods-xml-data-type | XML Data Type Methods}
- */
-export const XML_METHODS: Set<string> = new Set([
-  'nodes',
-  'value',
-  'exist',
-  'query',
-  'modify'
-]);
-
-/**
- * SQL Server CLR built-in type methods that appear as the last part of a 3-part name. They look
- * like `db.schema.object` but are method calls on system types such as `HierarchyID`, `Geometry` or
- * `Geography`; the set suppresses false positive catalog references during cross-database lineage
- * extraction.
+ * Methods of built-in types such as XML, JSON, `HierarchyID`, `Geometry` or `Geography`.
+ * `alias.column.method(` looks like `db.schema.object` and `column.method(` like `schema.object`;
+ * the set keeps both out of the external objects and the names that are not loaded.
  *
  * @see
  *   {@link https://learn.microsoft.com/en-us/sql/t-sql/data-types/hierarchyid-data-type-method-reference | HierarchyID Methods}
@@ -66,5 +49,8 @@ export const CLR_TYPE_METHODS: Set<string> = new Set([
   'stlinefromtext', 'stlinefromwkb', 'stpolyfromtext', 'stpolyfromwkb',
   'stgeomcollfromtext', 'stgeomcollfromwkb',
 
-  'makevalid', 'reduce', 'bufferwithtolerance',
+  'makevalid', 'reduce', 'bufferwithtolerance', 'write',
+  'envelopeangle', 'envelopecenter', 'numrings', 'ringn', 'reorientobject', 'instanceof', 'asgml',
+  'astextzm', 'bufferwithcurves', 'curvetolinewithtolerance', 'isvaliddetailed', 'shortestlineto',
+  'stcurven', 'stcurvetoline',
 ]);

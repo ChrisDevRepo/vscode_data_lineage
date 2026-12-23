@@ -28,17 +28,21 @@ interface ParsedDependencies {
   crossDbSources: string[];
   /** Database- or server-qualified targets. */
   crossDbTargets: string[];
+  /** Database- or server-qualified procedure calls. */
+  crossDbExecCalls: string[];
+  /** Two-part `x.method(` captures of type method names; `x` can be a column or a schema. */
+  methodCalls: string[];
   /** Labels of {@link PARTIAL_SUPPORT} constructs in the body. */
   unsupported: string[];
 }
 
 /**
- * Body constructs that are not analysed; the references the other rules capture around them still
- * count.
+ * Body constructs that can leave links incomplete (cursor) or missing (dynamic SQL is not read);
+ * the references the rules capture around them still count.
  */
 const PARTIAL_SUPPORT: ReadonlyArray<readonly [label: string, pattern: RegExp]> = [
   ['Cursor', /(?<![[@\w])CURSOR\b(?!\])/i],
-  ['Dynamic SQL', /\bEXEC(?:UTE)?\s*\(|\bsp_executesql\b/i],
+  ['Dynamic SQL', /\bEXEC(?:UTE)?(?:\s*\(|\s+(?:@[\p{L}\p{Nd}_@$#]+\s*=\s*)?@[\p{L}\p{Nd}_@$#]+(?![\p{L}\p{Nd}_@$#]|\s*=))|\bsp_executesql\b/iu],
 ];
 
 /** One regex-based extraction rule. */
@@ -267,7 +271,7 @@ function liftDmlTop(sql: string): string {
   const edits: TextEdit[] = [];
   let lifted = '';
   let resumeAt = 0;
-  for (const top of sql.matchAll(/\b(?:INSERT|UPDATE|MERGE)(\s+TOP\s*)(?=\()/giu)) {
+  for (const top of sql.matchAll(/\b(?:INSERT|UPDATE|DELETE|MERGE)(\s+TOP\s*)(?=\()/giu)) {
     if (top.index! < resumeAt || mask[top.index!] !== SQL_CODE) continue;
     const open = top.index! + top[0].length;
     const close = closingParen(sql, mask, open);
@@ -436,13 +440,13 @@ function scanStatement(sql: string, codeMask: Uint8Array, start: number, keyword
 }
 
 /**
- * Rewrites a CTE used as the target of the UPDATE its WITH list introduces to that CTE's single
- * base table. Scoped to that one statement, since a CTE is visible only there. Shapes with no
- * single base table stay unresolved.
+ * Rewrites a CTE used as the target of the INSERT, UPDATE, DELETE or MERGE its WITH list
+ * introduces to that CTE's single base table. Scoped to that one statement, since a CTE is visible
+ * only there. Shapes with no single base table stay unresolved.
  *
  * @param sql - Cleaned SQL text.
  */
-function substituteCteUpdateAliases(sql: string, identifierCaseSensitive: boolean): string {
+function substituteCteDmlTargets(sql: string, identifierCaseSensitive: boolean): string {
   const aliasKey = (alias: string): string => normalizeColName(alias, identifierCaseSensitive);
   const isQualified = (reference: string): boolean => splitSqlName(reference).length > 1;
   const mask = sqlCommentMask(sql, { markLiterals: true });
@@ -452,11 +456,11 @@ function substituteCteUpdateAliases(sql: string, identifierCaseSensitive: boolea
     if (mask[withMatch.index!] !== SQL_CODE) continue;
     const list = readCteList(sql, mask, withMatch.index!);
     if (!list) continue;
-    const statement = /\s*(UPDATE)\b/iuy;
+    const statement = /\s*(INSERT|UPDATE|DELETE|MERGE)\b/iuy;
     statement.lastIndex = list.end;
-    const update = statement.exec(sql);
-    if (!update) continue;
-    const updateAt = statement.lastIndex - update[1].length;
+    const dml = statement.exec(sql);
+    if (!dml) continue;
+    const dmlAt = statement.lastIndex - dml[1].length;
 
     const bases = new Map<string, string | null>();
     for (const definition of list.definitions) {
@@ -474,12 +478,15 @@ function substituteCteUpdateAliases(sql: string, identifierCaseSensitive: boolea
       return reference ?? null;
     };
 
-    const { end } = scanStatement(sql, mask, updateAt, update[1].length);
-    const span = sql.slice(updateAt, end);
-    for (const use of span.matchAll(new RegExp(`\\b(?:UPDATE|FROM|JOIN)(?:\\s+|\\s*(?=\\[))(${ANY_IDENT.source})(?![\\w.]|\\s*\\.)`, 'giu'))) {
-      const baseTable = mask[updateAt + use.index!] === SQL_CODE ? resolve(use[1]) : null;
+    const { end } = scanStatement(sql, mask, dmlAt, dml[1].length);
+    const span = sql.slice(dmlAt, end);
+    for (const use of span.matchAll(new RegExp(`\\b(?:INSERT(?:\\s+INTO)?|UPDATE|DELETE(?:\\s+FROM)?|MERGE(?:\\s+INTO)?|FROM|JOIN)(?:\\s+|\\s*(?=\\[))(${ANY_IDENT.source})(?![\\w.]|\\s*\\.)`, 'giu'))) {
+      const baseTable = mask[dmlAt + use.index!] === SQL_CODE ? resolve(use[1]) : null;
       if (!baseTable) continue;
-      const at = updateAt + use.index! + use[0].length - use[1].length;
+      // An explicit FROM alias of the same name is the UPDATE or DELETE target, not the CTE.
+      if (use.index === 0 && /^(?:UPDATE|DELETE)$/i.test(dml[1]) && aliasKey(resolveAliasTarget(sql, { mask, unclosedFrom: Infinity },
+        dmlAt, dml[1].length, use[1], identifierCaseSensitive, true, dmlAt + use[0].length, true) ?? '') !== aliasKey(use[1])) continue;
+      const at = dmlAt + use.index! + use[0].length - use[1].length;
       edits.push({ from: at, to: at + use[1].length, text: baseTable });
     }
   }
@@ -499,15 +506,18 @@ const ALIAS_START_RE = /^[\p{L}_@#[]/u;
 
 /**
  * Where the table list of one `FROM` stands: a member is due (`source`), its name is read
- * (`name`), `AS` awaits its alias (`as`), or its alias is read (`alias`).
+ * (`name`), `AS` awaits its alias (`as`), its alias is read (`alias`), or its `ON` is read (`on`,
+ * inside a `CASE` of it `case`).
  */
-type ListState = 'source' | 'name' | 'as' | 'alias';
+type ListState = 'source' | 'name' | 'as' | 'alias' | 'on' | 'case';
+/** A token after `ON` that starts another clause or statement, so the table list is over. */
+const JOIN_CONDITION_END_RE = /^(?:;|where|group|having|order|option|for|window|union|except|intersect|select|insert|update|delete|merge|set|values|output|when|then|if|else|begin|end|while|return|declare|exec|execute|print|fetch|raiserror|throw|with|create|alter|drop|grant|revoke|deny|enable|disable)$/i;
 
 /**
  * Rewrites ANSI comma-joins to JOIN (`FROM t1, t2` to `FROM t1 JOIN t2`). One left-to-right pass
  * keeps a list state per parenthesis depth. The list ends at the first token that continues no
- * member, so `output.T` and `window` stay tables and a comma after `JOIN ... ON` or `APPLY` is
- * kept.
+ * member, so `output.T` and `window` stay tables; `JOIN`, `APPLY` and a join condition continue
+ * it.
  *
  * @param sql - Cleaned SQL text.
  */
@@ -515,6 +525,7 @@ function normalizeAnsiCommaJoins(sql: string): string {
   const lists: Array<ListState | undefined> = [];
   const commas: TextEdit[] = [];
   let depth = 0;
+  let previous = '';
   for (let at = 0; at < sql.length;) {
     LIST_TOKEN_RE.lastIndex = at;
     const token = LIST_TOKEN_RE.exec(sql);
@@ -522,7 +533,10 @@ function normalizeAnsiCommaJoins(sql: string): string {
     const text = token[0];
     at = token.index + text.length;
     const state = lists[depth];
-    if (/^from$/i.test(text) && sql[token.index - 1] !== '.') {
+    // `Apply` is also a legal column name.
+    const apply = /^apply$/i.test(text) && /^(?:cross|outer)$/i.test(previous);
+    previous = text;
+    if ((apply || /^(?:from|join)$/i.test(text)) && sql[token.index - 1] !== '.') {
       lists[depth] = 'source';
     } else if (text === '(') {
       if (state === 'source') lists[depth] = 'name';
@@ -541,6 +555,10 @@ function normalizeAnsiCommaJoins(sql: string): string {
     } else if (text === ',') {
       commas.push({ from: token.index, to: at, text: ' JOIN ' });
       lists[depth] = 'source';
+    } else if (state === 'case') {
+      if (/^end$/i.test(text)) lists[depth] = 'on';
+    } else if (state === 'on' || /^on$/i.test(text)) {
+      lists[depth] = /^case$/i.test(text) ? 'case' : JOIN_CONDITION_END_RE.test(text) ? undefined : 'on';
     } else if (/^with$/i.test(text) && /^\s*\(/.test(sql.slice(at, at + 16))) {
       continue;
     } else if ((state === 'name' || state === 'alias') && /^(?:un)?pivot$/i.test(text) && /^\s*\(/.test(sql.slice(at, at + 16))) {
@@ -617,7 +635,7 @@ function unmaskIdentifier(text: string): string {
 /**
  * Extracts dependencies from a raw T-SQL body. Cleansing passes run in order (block and line
  * comments, literals, multipart-name spacing, operand `FROM`, `TOP`, CTAS options, comma-joins,
- * CTE update aliases), then `rules` run on the cleaned text.
+ * CTE DML targets), then `rules` run on the cleaned text.
  *
  * @param onRuleFire - Called per rule that added a new ref (sample-mode diagnostics).
  * @param identifierCaseSensitive - Checked catalog policy; absent keeps CI normalization.
@@ -648,7 +666,7 @@ export function parseSqlBody(
 
   clean = normalizeAnsiCommaJoins(clean);
 
-  clean = substituteCteUpdateAliases(clean, identifierCaseSensitive);
+  clean = substituteCteDmlTargets(clean, identifierCaseSensitive);
   const mutations = collectMutations(clean, identifierCaseSensitive);
 
   for (const rule of rules) {
@@ -662,6 +680,7 @@ export function parseSqlBody(
   const execCalls = new Set<string>();
   const crossDbSources = new Set<string>();
   const crossDbTargets = new Set<string>();
+  const crossDbExecCalls = new Set<string>();
 
   const udfSources = new Set<string>();
   const crossDbUdfSources = new Set<string>();
@@ -677,8 +696,13 @@ export function parseSqlBody(
       execCalls;
 
     const before = dest.size;
-    const capture = (raw: string, match: RegExpExecArray): string | null => rule.name === 'extract_update_alias_target'
-      ? resolveUpdateAliasTarget(clean, aliasScan ??= { mask: sqlCommentMask(clean, { markLiterals: true }), unclosedFrom: Infinity }, match, identifierCaseSensitive) : raw;
+    const capture = (raw: string, match: RegExpExecArray): string | null => {
+      // `FROM x.nodes(...)` shreds an XML value and names no table.
+      if (rule.category === 'source' && rule.name !== 'extract_udf_calls' && objectKey(raw) === 'nodes'
+        && /^\s*\(/.test(clean.slice(match.index + match[0].length))) return null;
+      return rule.name === 'extract_update_alias_target'
+        ? resolveUpdateAliasTarget(clean, aliasScan ??= { mask: sqlCommentMask(clean, { markLiterals: true }), unclosedFrom: Infinity }, match, identifierCaseSensitive) : raw;
+    };
     collectMatchesWith(clean, rule.regex, dest, (raw, match) => {
       const reference = capture(raw, match);
       return reference === null ? null : normalizeCaptured(reference, identifierCaseSensitive);
@@ -688,15 +712,18 @@ export function parseSqlBody(
     const crossDbDest = rule.name === 'extract_udf_calls' ? crossDbUdfSources
       : rule.category === 'source' ? crossDbSources
       : rule.category === 'target' ? crossDbTargets
+      : rule.category === 'exec' ? crossDbExecCalls
       : null;
     if (crossDbDest) collectMatchesWith(clean, rule.regex, crossDbDest, (raw, match) => {
       const reference = capture(raw, match);
-      return reference === null ? null : normalizeCrossDb(reference, identifierCaseSensitive);
+      const method = rule.name === 'extract_udf_calls' && CLR_TYPE_METHODS.has(objectKey(raw));
+      return reference === null || method ? null : normalizeCrossDb(reference, identifierCaseSensitive);
     });
 
     if (onRuleFire && added > 0) onRuleFire(rule.name, rule.category, added);
   }
 
+  const methodCalls = [...udfSources].filter(u => !sources.has(u) && !targets.has(u) && CLR_TYPE_METHODS.has(objectKey(u)));
   for (const u of udfSources) {
     if (!targets.has(u)) sources.add(u);
   }
@@ -711,6 +738,8 @@ export function parseSqlBody(
     execCalls: Array.from(execCalls),
     crossDbSources: Array.from(crossDbSources),
     crossDbTargets: Array.from(crossDbTargets),
+    crossDbExecCalls: Array.from(crossDbExecCalls),
+    methodCalls,
     unsupported,
   };
 }
@@ -759,11 +788,11 @@ function resolveUpdateAliasTarget(sql: string, scan: AliasScan, match: RegExpExe
 
 /**
  * Resolves a statement-local UPDATE/DELETE target. `allowDirect` keeps a bare name raw for
- * metadata binding.
+ * metadata binding; `explicitOnly` ignores a qualified name without alias.
  */
 function resolveAliasTarget(
   sql: string, scan: AliasScan, start: number, keywordLength: number, alias: string,
-  identifierCaseSensitive: boolean, allowDirect = false, targetEnd = start + keywordLength,
+  identifierCaseSensitive: boolean, allowDirect = false, targetEnd = start + keywordLength, explicitOnly = false,
 ): string | null {
   if (start > scan.unclosedFrom) return null;
   const codeMask = scan.mask;
@@ -781,10 +810,10 @@ function resolveAliasTarget(
       const hasAlias = binding[2] && !KEYWORDS_RE.test(binding[2]);
       if (binding[2] && !hasAlias) bindings.lastIndex -= binding[2].length;
       const tableAlias = hasAlias
-        ? binding[2] : splitSqlName(binding[1]).at(-1)!;
+        ? binding[2] : explicitOnly && splitSqlName(binding[1]).length > 1 ? '' : splitSqlName(binding[1]).at(-1)!;
       return normalizeColName(tableAlias, identifierCaseSensitive) === aliasKey ? reference : null;
     });
-    if (sql[to] !== '(' || !/\b(?:FROM|JOIN)\s*$/iu.test(sql.slice(from, to))) continue;
+    if (sql[to] !== '(' || !/\b(?:FROM|JOIN|APPLY)\s*$/iu.test(sql.slice(from, to))) continue;
     const close = closingParen(sql, codeMask, to);
     const derivedAlias = new RegExp(`\\s*(?:AS\\s+)?(${ANY_IDENT.source})`, 'iuy');
     derivedAlias.lastIndex = close + 1;
@@ -871,14 +900,17 @@ function normalizeCaptured(raw: string, identifierCaseSensitive: boolean): strin
   return schemaKey(`${quoteIdentifier(schema)}.${quoteIdentifier(obj)}`, identifierCaseSensitive);
 }
 
-/** Normalizes database- or server-qualified references, excluding CLR/XML calls. */
+/** The last part of a captured name, lower-cased for the type-method lookup. */
+function objectKey(raw: string): string {
+  return unmaskIdentifier(stripBrackets(splitSqlName(raw).at(-1) ?? '')).toLowerCase();
+}
+
+/** Normalizes database- or server-qualified references. */
 function normalizeCrossDb(raw: string, identifierCaseSensitive: boolean): string | null {
   const parts = splitSqlName(raw).map(p => unmaskIdentifier(stripBrackets(p)));
   const first = parts[0] ?? '';
   if (first.startsWith('@') || first.startsWith('#') || isTempObject(parts)) return null;
   if (parts.length < 3 || parts.length > 4) return null;
-  const object = parts[parts.length - 1];
-  if (CLR_TYPE_METHODS.has(object.toLowerCase())) return null;
   return parts.map(p => {
     const name = schemaKey(p, identifierCaseSensitive);
     return /[.\[\]"]/.test(name) ? quoteIdentifier(name) : name;

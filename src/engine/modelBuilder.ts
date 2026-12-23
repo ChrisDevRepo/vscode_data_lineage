@@ -20,7 +20,7 @@ import { parseSqlBody, extractExternalRefs, type CompiledParseRules } from './sq
 import { quoteIdentifier, stripBrackets, splitSqlName, schemaKey } from '../utils/sql';
 import { Logger, trunc, sanitizeForLog } from '../utils/log';
 import { redactSecrets } from '../utils/redact';
-import { SYSTEM_SCHEMAS, XML_METHODS, CLR_TYPE_METHODS } from './shared/sqlMetadata';
+import { SYSTEM_SCHEMAS, CLR_TYPE_METHODS } from './shared/sqlMetadata';
 import { normalizeName } from './shared/sqlIdentifier';
 import { computeSchemas } from './shared/modelSchemas';
 import { legacyExternalFileId } from './shared/nodeIdResolution';
@@ -171,7 +171,7 @@ function isSystemRef(name: string, ctx?: EdgeContext): boolean {
 }
 
 type ParsedBody = ReturnType<typeof parseSqlBody>;
-type MutationKind = ParsedBody['mutations'][number]['kind'];
+type MutationKind = ParsedBody['mutations'][number]['kind'] | 'exec';
 
 /** An explicit current-database qualifier names the same object as its two-part name. */
 function referenceId(parts: string[], ctx: EdgeContext): string {
@@ -204,6 +204,7 @@ function bindMutations(
     const id = referenceId(splitSqlName(ref).map(stripBrackets), ctx);
     if (!mutations.has(id)) mutations.set(id, 'write');
   }
+  for (const ref of parsed.crossDbExecCalls) mutations.set(referenceId(splitSqlName(ref).map(stripBrackets), ctx), 'exec');
   if (unqualified.length > 0) {
     const qualifiedIds = new Set([
       ...mutations.keys(), ...parsed.sources,
@@ -384,12 +385,13 @@ class UnresolvedRefs {
     }
   }
 
-  /** Lists the entries in first-seen order and records each as a dropped reference. */
-  flush(label: string, stats: ParseStats): string[] {
+  /** Lists the entries in first-seen order, on the node and as dropped references. */
+  flush(node: LineageNode, label: string, stats: ParseStats): string[] {
     const list = [...this.entries.values()].map(entry =>
       entry.exec ? `${entry.display} (exec)` : entry.display,
     );
     for (const ref of list) stats.droppedRefs.push(`${label} → ${ref}`);
+    if (list.length > 0) node.notLoaded = list;
     return list;
   }
 }
@@ -442,6 +444,10 @@ function processBodyRefs(
 function parseNode(node: LineageNode, ctx: EdgeContext): ParsedBody {
   const parsed = parseSqlBody(ctx.parseRules, node.bodyScript!, makeParseTraceCallback(node, ctx), ctx.identifierCaseSensitive);
   for (const label of parsed.unsupported) ((ctx.stats.unsupported ??= {})[label] ??= []).push(node.fullName);
+  if (parsed.unsupported.length > 0) node.unsupported = parsed.unsupported;
+  // `column.method(...)` reads like a function call; keep catalog names and loaded schemas.
+  parsed.sources = parsed.sources.filter(id => !parsed.methodCalls.includes(id) || ctx.allObjectTypes.has(id)
+    || [...ctx.nodeIds].some(nodeId => nodeId.startsWith(`${splitSqlName(id)[0]}.`)));
   return parsed;
 }
 
@@ -480,9 +486,6 @@ function processNonSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContex
       } else if (ctx.allObjectTypes.has(dep)) {
         ctx.neighborPairs.push({ source: dep, target: sourceId });
       } else {
-        const parts = splitSqlName(dep);
-        const objPart = stripBrackets(parts[parts.length - 1]).toLowerCase();
-        if (XML_METHODS.has(objPart)) continue;
         unrelated.add(dep, dep, false, false);
       }
     }
@@ -490,7 +493,7 @@ function processNonSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContex
     for (const rawName of ctx.grouped.unresolvableDepsForNode.get(sourceId) ?? []) {
       unrelated.add(normalizeName(rawName, ctx.identifierCaseSensitive), rawName, false, true);
     }
-    const spUnrelated = unrelated.flush(spLabel, ctx.stats);
+    const spUnrelated = unrelated.flush(node, spLabel, ctx.stats);
 
     if (spInRefs.length > 0 || spUnrelated.length > 0) {
       ctx.stats.spDetails.push({
@@ -522,8 +525,10 @@ function processSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext):
   if (parsed.crossDbSources.length > 0) ctx.crossDbSources.set(sourceId, parsed.crossDbSources);
 
   const targets = new Set([...parsed.targets, ...mutations.keys()]
-    .filter(id => splitSqlName(id).length === 2));
-  const outboundIds = new Set([...parsed.targets, ...parsed.execCalls].filter(dep =>
+    .filter(id => splitSqlName(id).length === 2 && mutations.get(id) !== 'exec'));
+  // A call that names the loaded database is a local call.
+  const execCalls = [...new Set([...parsed.execCalls, ...[...mutations.keys()].filter(id => mutations.get(id) === 'exec' && splitSqlName(id).length === 2)])];
+  const outboundIds = new Set([...parsed.targets, ...execCalls].filter(dep =>
     isSchemaQualified(dep) && !isSystemRef(dep, ctx)));
 
   for (const depId of xmlDeps) {
@@ -554,12 +559,12 @@ function processSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext):
   const qualifiedTargets = [...mutations.keys()].filter(id => splitSqlName(id).length >= 3);
   const spOut =
     processBodyRefs([...targets], sourceId, 'out', 'body', ctx, spOutRefs, unrelated, mutations) +
-    processBodyRefs(parsed.execCalls, sourceId, 'out', 'exec', ctx, spOutRefs, unrelated) +
+    processBodyRefs(execCalls, sourceId, 'out', 'exec', ctx, spOutRefs, unrelated) +
     qualifiedTargets.length;
 
   for (const r of parsed.crossDbSources) spInRefs.push(r);
   for (const r of qualifiedTargets) spOutRefs.push(r);
-  const spUnrelated = unrelated.flush(spLabel, ctx.stats);
+  const spUnrelated = unrelated.flush(node, spLabel, ctx.stats);
 
   ctx.stats.spDetails.push({
     name: spLabel, inCount: spIn, outCount: spOut,
@@ -777,7 +782,6 @@ function createVirtualNodes(
     const parts = splitSqlName(ref).map(stripBrackets);
     if (parts.length !== 3 && parts.length !== 4) return;
     const [schema, object] = parts.slice(-2);
-    if (CLR_TYPE_METHODS.has(object.toLowerCase())) return;
     const id = referenceId(parts, ctx);
     const current = splitSqlName(id).length === 2;
     const localId = referenceId([schema, object], ctx);
@@ -798,7 +802,8 @@ function createVirtualNodes(
       }
     }
     const mutation = useMutation ? mutationsByNode.get(sourceId)?.get(id) : undefined;
-    if (mutation) addEdge(edges, edgeKeys, sourceId, targetId, 'body', mutation);
+    if (mutation === 'exec') addEdge(edges, edgeKeys, sourceId, targetId, 'exec');
+    else if (mutation) addEdge(edges, edgeKeys, sourceId, targetId, 'body', mutation);
     else addEdge(edges, edgeKeys, targetId, sourceId, 'body');
   };
 
@@ -813,6 +818,8 @@ function createVirtualNodes(
   for (const [sourceId, refs] of ctx.grouped.crossDbMetaDeps) {
     // Without a procedure body the catalog cannot tell a read from a write.
     if (nodeMap.get(sourceId)?.definitionUnreadable) continue;
-    for (const ref of refs) link(sourceId, ref, true);
+    // The catalog also lists `alias.column.method(...)` as a three-part name.
+    const objects = refs.filter(ref => !CLR_TYPE_METHODS.has(stripBrackets(splitSqlName(ref).at(-1)!).toLowerCase()));
+    for (const ref of objects) link(sourceId, ref, true);
   }
 }

@@ -7,7 +7,7 @@ export type GraphNodeAttributes = ReturnType<typeof projectGraphNode>;
 /** Projects model metadata to the fields that navigation and graph rendering read. */
 export function projectGraphNode({
   id, schema, name, fullName, type, externalType, externalUrl, externalDatabase,
-  hasDdl, hasColumns, definitionUnreadable,
+  hasDdl, hasColumns, definitionUnreadable, unsupported, notLoaded,
 }: LineageNode) {
   return {
     id, schema, name, fullName, type,
@@ -17,6 +17,8 @@ export function projectGraphNode({
     ...(hasDdl !== undefined && { hasDdl }),
     ...(hasColumns !== undefined && { hasColumns }),
     ...(definitionUnreadable !== undefined && { definitionUnreadable }),
+    ...(unsupported !== undefined && { unsupported }),
+    ...(notLoaded !== undefined && { notLoaded }),
   };
 }
 

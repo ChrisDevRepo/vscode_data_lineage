@@ -164,6 +164,8 @@ const LineageNodeSchema = z.object({
   externalFileIdAliases: z.array(ExternalFileIdSchema).optional(),
   externalDatabase: z.string().optional(),
   definitionUnreadable: z.boolean().optional(),
+  unsupported: z.array(z.string()).optional(),
+  notLoaded: z.array(z.string()).optional(),
 }).refine(
   node => node.externalFileIdAliases === undefined
     || (node.type === 'external' && node.externalType === 'file'),

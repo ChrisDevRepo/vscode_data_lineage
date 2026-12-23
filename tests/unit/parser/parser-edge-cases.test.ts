@@ -765,6 +765,11 @@ describe('extractExternalRefs', () => {
       count: 1, kind: 'bulk_from',
     },
     {
+      name: 'BULK INSERT into a bracketed name with a space',
+      sql: `BULK INSERT [dbo].[My Table] FROM 'C:\\Data\\import.csv'`,
+      count: 1, kind: 'bulk_from',
+    },
+    {
       name: 'an OPENROWSET with a wildcard path',
       sql: `
         SELECT r.filepath(1) AS [Year], r.filepath(2) AS [Month], *

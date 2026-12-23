@@ -84,6 +84,8 @@ function buildLineageFlowNode(
       ...(source.externalUrl && { externalUrl: source.externalUrl }),
       ...(source.externalDatabase && { externalDatabase: source.externalDatabase }),
       ...(source.definitionUnreadable && { definitionUnreadable: true }),
+      ...(source.unsupported && { unsupported: source.unsupported }),
+      ...(source.notLoaded && { notLoaded: source.notLoaded }),
       ...(options?.highlighted !== undefined && { highlighted: options.highlighted }),
       ...(options?.schemaColor && { schemaColor: options.schemaColor }),
     },
@@ -807,6 +809,8 @@ function buildExpandedSchemaViewFlowNodes(
       externalUrl: n.externalUrl,
       externalDatabase: n.externalDatabase,
       definitionUnreadable: n.definitionUnreadable,
+      unsupported: n.unsupported,
+      notLoaded: n.notLoaded,
     };
     flowNodes.push(buildLineageFlowNode(
       source,

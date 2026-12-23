@@ -44,6 +44,8 @@ describe('bridge node fields', () => {
       externalType: 'db',
       externalUrl: 'https://example.invalid/orders.parquet',
       externalDatabase: 'Sales',
+      unsupported: ['Dynamic SQL'],
+      notLoaded: ['[dbo].[synorders]'],
     };
 
     await postToDetail(panel as never, { type: 'detail-update', node, config: detailConfig }, silentLogger);

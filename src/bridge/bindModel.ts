@@ -48,7 +48,7 @@ function recordParseStats(model: DatabaseModel, sess: AiSession, logger?: Logger
   logger.info(`Phase 2 Result: Construction Complete — ${model.nodes.length} objects, ${model.edges.length} edges, ${model.schemas.length} schemas`);
   logger.info(`Phase 2 Result: Parsing Complete — ${spCount} objects scripted, ${stats.parsedRefs} refs found, ${stats.resolvedEdges} refs resolved`);
   if (stats.droppedRefs.length > 0) {
-    logger.info(`Phase 2 Result: Dropped — ${stats.droppedRefs.length} refs unrelated (aliases/built-ins)`);
+    logger.info(`Phase 2 Result: Dropped — ${stats.droppedRefs.length} refs not in the loaded model`);
   }
 
   if (stats.unreadableDefinitions?.length) {

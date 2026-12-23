@@ -200,6 +200,8 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
   tooltipLines.push(`Object Type: ${TYPE_LABELS[data.objectType]}${isVirtual ? (data.externalType === 'file' ? ' (File Source)' : ' (Cross-Database)') : ''}`);
   tooltipLines.push(`In: ${data.inDegree} | Out: ${data.outDegree}`);
   if (data.definitionUnreadable) tooltipLines.push('⚠ Definition not readable (encrypted or no permission) — dependencies not shown');
+  for (const label of data.unsupported ?? []) tooltipLines.push(`⚠ ${label}: ${label === 'Cursor' ? 'links may be incomplete' : 'not read, links may be missing'}`);
+  if (data.notLoaded) tooltipLines.push(`Not in the loaded model: ${data.notLoaded.join(', ')}`);
 
   return (
     <>
@@ -218,7 +220,7 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
           <Handle type="target" position={Position.Left} className="w-2! h-2! ln-handle" />
           <div className="px-3 pt-1 pb-1 flex flex-col h-full">
             <div className="flex items-center justify-between gap-1.5 whitespace-nowrap" style={{ lineHeight: 1 }}>
-              <span className="text-base font-medium whitespace-nowrap leading-none" style={{ color: 'var(--ln-fg-muted)' }}>{displayIcon}{data.definitionUnreadable && <span className="ln-text-warning text-[11px]"> ⚠</span>}</span>
+              <span className="text-base font-medium whitespace-nowrap leading-none" style={{ color: 'var(--ln-fg-muted)' }}>{displayIcon}{(data.definitionUnreadable || data.unsupported) && <span className="ln-text-warning text-[11px]"> ⚠</span>}</span>
               <span className="text-[9px] shrink-0 whitespace-nowrap" style={{ color: 'var(--ln-fg-muted)' }}>{data.inDegree}↓ {data.outDegree}↑</span>
             </div>
             <div className="text-[11px] overflow-hidden text-ellipsis whitespace-nowrap mt-0.5" style={{ color: 'var(--ln-fg)' }}>{label}</div>
