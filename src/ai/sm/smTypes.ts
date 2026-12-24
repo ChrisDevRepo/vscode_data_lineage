@@ -481,7 +481,7 @@ export interface SmResult {
    * writer is in {@link prunedWriters}. Absent when no kept node has one.
    */
   outsideWriters?: Record<string, string[]>;
-  /** The same for the readers where the walk downstream was cut; none on an upstream side. */
+  /** The same for the readers where the walk downstream was cut; `[]`: readers outside the result, none named. */
   outsideReaders?: Record<string, string[]>;
   /**
    * Node id → sorted, distinct ids of its in-scope writers left out of the result: pruned by the AI

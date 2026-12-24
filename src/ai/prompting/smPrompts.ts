@@ -334,19 +334,19 @@ function computeNodeFlowFacts(edges: ReadonlyArray<[string, string, string]>, id
 const FLOW_FACTS_WRITER_CAP = 3;
 
 /**
- * Renders one node's flow facts as the shared `written by …; read by …` fragment; an absent entry
- * or empty list renders `(none)`, the byte-exact form the digest and note captions share. Objects
- * outside the approved scope follow the in-scope ones as `(outside scope: …)`, then pruned writers
- * as `(pruned as irrelevant: …)`; `(none)` then means no writer in the loaded SQL.
+ * Renders one node's flow facts as the `written by …; read by …` fragment of a kept-node line.
+ * Objects outside the approved scope follow the in-scope ones as `(outside scope: …)`, then pruned
+ * writers as `(pruned as irrelevant: …)`. `(none)` means none in the loaded SQL, so readers that
+ * exist but are not named (an `outsideReaders` entry without ids) leave the `read by` part out.
  */
-function renderFlowFactsFragment(facts: NodeFlowFacts | undefined, outsideWriters: readonly string[] = [], prunedWriters: readonly string[] = [], outsideReaders: readonly string[] = []): string {
+function renderFlowFactsFragment(facts: NodeFlowFacts | undefined, outsideWriters: readonly string[] = [], prunedWriters: readonly string[] = [], outsideReaders?: readonly string[]): string {
   const group = (label: string, ids: readonly string[]): string => {
     const more = ids.length - FLOW_FACTS_WRITER_CAP;
     return ids.length > 0 ? `(${label}: ${ids.slice(0, FLOW_FACTS_WRITER_CAP).join(', ')}${more > 0 ? ` +${more} more` : ''})` : '';
   };
   const writers = [facts?.writtenBy.join(', '), group('outside scope', outsideWriters), group('pruned as irrelevant', prunedWriters)].filter(Boolean).join(' ') || '(none)';
-  const readers = [facts?.readBy.join(', '), group('outside scope', outsideReaders)].filter(Boolean).join(' ') || '(none)';
-  return `written by ${writers}; read by ${readers}`;
+  const readers = [facts?.readBy.join(', '), group('outside scope', outsideReaders ?? [])].filter(Boolean).join(' ') || (outsideReaders ? '' : '(none)');
+  return `written by ${writers}${readers && `; read by ${readers}`}`;
 }
 
 /**

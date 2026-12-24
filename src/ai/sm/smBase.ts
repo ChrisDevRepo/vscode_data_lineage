@@ -3500,8 +3500,10 @@ export class NavigationEngine {
       } else if (finalNodeIds.has(e.target)) {
         const writers = this.scopeNodeIds.has(e.source) ? prunedWriters : outsideWriters;
         (writers[e.target] ??= []).push(e.source);
-      } else if (finalNodeIds.has(e.source) && !this.scopeNodeIds.has(e.target) && this.onDownstreamSide(e.source)) {
-        (outsideReaders[e.source] ??= []).push(e.target);
+      } else if (finalNodeIds.has(e.source)) {
+        // The entry alone says a reader exists: one on an upstream side or in scope stays unnamed.
+        const named = (outsideReaders[e.source] ??= []);
+        if (!this.scopeNodeIds.has(e.target) && this.onDownstreamSide(e.source)) named.push(e.target);
       }
     }
     for (const writers of [outsideWriters, outsideReaders, prunedWriters]) {
