@@ -116,3 +116,21 @@ describe('module with an unreadable definition', () => {
     expect(model.parseStats?.unreadableDefinitions).toBeUndefined();
   });
 });
+
+describe('SQL outside the scope of the app never stops the import', () => {
+  it.each([
+    ['dynamic SQL', "DECLARE @s nvarchar(max)=N'SELECT * FROM dbo.X'; EXEC(@s); EXEC sp_executesql @s", [], ['Dynamic SQL']],
+    ['cursor', 'DECLARE c CURSOR FOR SELECT a FROM dbo.X; OPEN c; FETCH NEXT FROM c INTO @a', ['[dbo].[x]'], ['Cursor']],
+    ['OPENQUERY', "SELECT * FROM OPENQUERY(srv,'SELECT * FROM dbo.X')", [], undefined],
+    ['global temp table', 'SELECT * INTO ##g FROM dbo.X; SELECT * FROM ##g', ['[dbo].[x]'], undefined],
+    ['system objects', 'SELECT * FROM master.dbo.C; SELECT * FROM msdb.dbo.sysjobs; SELECT * FROM tempdb.dbo.S; SELECT * FROM sys.tables', [], undefined],
+    ['other DDL', "ALTER TABLE dbo.X SWITCH TO dbo.Y; EXEC sp_rename 'dbo.X','Z'", [], undefined],
+    ['no SQL at all', ']]][[ (((( "" \'\'\' /* /* -- \u0000\uFFFF\uD800 SELECT', [], undefined],
+  ])('%s', (_name, bodyScript, reads, unsupported) => {
+    const objects = [{ fullName: '[dbo].[P]', type: 'procedure' as const, bodyScript }, { fullName: '[dbo].[X]', type: 'table' as const }];
+    const model = buildModel(PARSE_RULES, objects, []);
+    expect(model.edges.map(edge => edge.source)).toEqual(reads);
+    expect(model.nodes.map(node => node.id)).toEqual(['[dbo].[p]', '[dbo].[x]']);
+    expect(model.nodes[0].unsupported).toEqual(unsupported);
+  });
+});

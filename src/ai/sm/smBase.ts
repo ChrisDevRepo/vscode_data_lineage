@@ -168,7 +168,7 @@ interface ValidatedHop {
   stagedDetailChars: number;
   stagedSummaryChars: number;
   stagedColumnEdges: ColumnEdge[];
-  stagedCtNodeStates: Array<{ nodeId: string; action: SmNodeAction; source: SmNodeStateSource; reason: SmNodeStateReason; meta: { columns?: string[]; viaNodeId?: string; atHop?: number } }>;
+  stagedCarrierColumns: Array<{ nodeId: string; col: string }>;
   stagedColumnFlowEntries: number;
 }
 
@@ -2227,7 +2227,7 @@ export class NavigationEngine {
       const acceptedNids = new Set<string>();
       const scopeAddNids = new Set<string>();
       const prunedNeighborNids = new Set<string>();
-      const stagedCtNodeStates: ValidatedHop['stagedCtNodeStates'] = [];
+      const stagedCarrierColumns: ValidatedHop['stagedCarrierColumns'] = [];
       const stagedColumnFlowEntries = this.tracer
         ? finding.column_flow?.length ?? 0
         : 0;
@@ -2356,13 +2356,12 @@ export class NavigationEngine {
       // Protected and out-of-scope targets were handled during validation. Never apply those votes.
       const inapplicable = new Set(invalidRoutes.flatMap(route => (route.kind === 'prune_inapplicable' || route.kind === 'prune_noop_outside' ? [route.id] : [])));
       const pruneNotices: InvalidRoute[] = [];
-      const acceptedPruneIds: string[] = [];
       for (const target of pruneTargets) {
         const id = target.resolved;
         // An unresolved id is a rejection of the route check, never a notice.
         if (!id || inapplicable.has(id)) continue;
         if (this.removedSet.has(id)) pruneNotices.push(routeFault({ kind: 'prune_noop_removed', id, path: target.path }));
-        else acceptedPruneIds.push(id);
+        else prunedNeighborNids.add(id);
       }
 
       for (const req of routeRequests) {
@@ -2371,9 +2370,7 @@ export class NavigationEngine {
         if (!nNode) continue;
         const { admitted, border, depthBreach } = this.admitsRoute(nid, nNode, focusId);
         if (!admitted) {
-          const reason = border.kind === 'excluded' ? 'excluded' as const
-            : border.kind === 'out_of_direction' ? 'out_of_direction' as const
-            : 'depth' as const;
+          const reason = border.kind === 'in_border' ? 'depth' : border.kind;
           routeOutcomes.push({ nodeId: nNode.id, accepted: false, reason });
           this.log?.debug(`[Agenda] route ignore hop=${this.hopCount} id=${nNode.id} ← ${focusId} reason=${reason}`
             + (reason === 'depth' ? ` depth=${depthBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}` : ''));
@@ -2385,9 +2382,6 @@ export class NavigationEngine {
         if (!this.scopeNodeIds.has(nid)) scopeAddNids.add(nid);
         this.log?.debug(`[Agenda] route accept hop=${this.hopCount} id=${nNode.id} ← ${focusId} subq=${trunc(req.question, 80)}`);
       }
-      for (const nid of acceptedPruneIds) {
-        prunedNeighborNids.add(nid);
-      }
 
       const stagedSections: ValidatedHop['stagedSections'] = finding.sections ?? [];
       const stagedDetailChars = stagedSections.reduce((sum, s) => sum + (s.text?.length ?? 0), 0);
@@ -2396,34 +2390,10 @@ export class NavigationEngine {
       if (this.tracer && finding.column_flow) {
         for (const entry of finding.column_flow) {
           const resolved = resolveColumnFlowTarget(entry, focusId, this.nodeMap, this.model.identifierCaseSensitive);
-          const targets: Array<readonly [string, string]> = resolved
-            ? [[resolved.attributionTo, resolved.attributionCol]]
-            : [];
-          for (const [targetId, targetCol] of targets) {
-            const targetObj = this.nodeMap.get(targetId);
-            if (targetObj && !SCRIPT_TYPES.has(targetObj.type)) {
-              stagedCtNodeStates.push({
-                nodeId: targetId,
-                action: 'passthrough',
-                source: 'engine',
-                reason: 'non_bodied_passthrough',
-                meta: { columns: [targetCol], viaNodeId: focusId, atHop: this.hopCount },
-              });
-            }
-          }
-          for (const ref of entry.upstream_columns) {
-            const fromNode = resolveModelNodeId(ref.node, this.nodeMap, this.model.identifierCaseSensitive);
-            if (!fromNode) continue;
-            const fromNodeObj = this.nodeMap.get(fromNode);
-            if (fromNodeObj && !SCRIPT_TYPES.has(fromNodeObj.type)) {
-              stagedCtNodeStates.push({
-                nodeId: fromNode,
-                action: 'passthrough',
-                source: 'engine',
-                reason: 'non_bodied_passthrough',
-                meta: { columns: [ref.col], viaNodeId: focusId, atHop: this.hopCount },
-              });
-            }
+          const target = resolved ? [{ node: resolved.attributionTo, col: resolved.attributionCol }] : [];
+          for (const { node, col } of [...target, ...entry.upstream_columns]) {
+            const nodeId = resolveModelNodeId(node, this.nodeMap, this.model.identifierCaseSensitive);
+            if (nodeId && !SCRIPT_TYPES.has(this.nodeMap.get(nodeId)!.type)) stagedCarrierColumns.push({ nodeId, col });
           }
         }
       }
@@ -2455,7 +2425,7 @@ export class NavigationEngine {
 
       return this.applyValidatedHop({
         focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
-        carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
+        carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCarrierColumns,
         stagedColumnFlowEntries,
       });
     } catch (err: unknown) {
@@ -2511,7 +2481,7 @@ export class NavigationEngine {
   private applyValidatedHop(staged: ValidatedHop): SubmitResult {
     const {
       focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
-      carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
+      carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCarrierColumns,
       stagedColumnFlowEntries,
     } = staged;
     let lineageQuestionsByNode: Map<string, string[]> | undefined;
@@ -2548,8 +2518,8 @@ export class NavigationEngine {
       this.log?.debug(`[CT] column_flow hop=${this.hopCount} focus=${focusId} entries=${this.lastHopColumnFlowEntries} total_edges=${this.tracer.edges.length} active_cols=${this.tracer.activeColumns.join(',')}`);
     }
 
-    for (const state of stagedCtNodeStates) {
-      this.markNodeState(state.nodeId, state.action, state.source, state.reason, state.meta);
+    for (const { nodeId, col } of stagedCarrierColumns) {
+      this.markNodeState(nodeId, 'passthrough', 'engine', 'non_bodied_passthrough', { columns: [col], viaNodeId: focusId, atHop: this.hopCount });
     }
 
     this.memory.recordVerdict(finding.verdict);
@@ -3063,7 +3033,7 @@ export class NavigationEngine {
       const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
       const alreadyQueued = this._agenda.has(targetId);
       pushAgenda(task);
-      if (!alreadyQueued && !SCRIPT_TYPES.has(node.type)) {
+      if (!alreadyQueued) {
         this._totalNodes++;
         this.log?.debug(`[Agenda] enqueue ${targetId} — non-bodied direct push (total +1 → ${this._totalNodes})`);
       }
@@ -3115,9 +3085,6 @@ export class NavigationEngine {
       // is a reader of `targetId`.
       const deleteOnly = !!this.tracer && (nidSide ?? this.columnTraceDirection()) === 'upstream' && this.isDeleteOnlyWrite(nid, targetId);
       const continues = !deleteOnly && (columnContinuation === null || columnContinuation.has(nid));
-      // A delete-only writer receives the columns for recording its predicate as an indirect
-      // filter.
-      const tracks = continues || deleteOnly;
       const needsReAnchor = continues && neighbor && SCRIPT_TYPES.has(neighbor.type);
       // A table origin forwards the user's question. A relevance check is only for a table passed
       // through later, or for a delete-only writer reached through one.
@@ -3126,21 +3093,22 @@ export class NavigationEngine {
         ? buildDeleteOnlyRelevanceCheck(targetId, nid, carried ?? [])
         : forwardsReAnchor
           ? buildPassthroughReAnchor(
-            targetId, nid, tracks && Boolean(carried?.length), question.trim().length > 0,
+            targetId, nid, Boolean(carried?.length), question.trim().length > 0,
             this.outputDefinitions?.(),
           )
           : '';
       if (!continues) {
         this.log?.debug(`[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
       }
-      // Off the carried side a CT hop has no column to trace.
-      if (this.tracer && !tracks) continue;
-      const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? (startTable ? question : reAnchor) : '';
+      // Off the carried side a CT hop has no column to trace. A delete-only writer receives the
+      // columns for recording its predicate as an indirect filter.
+      if (!continues && !deleteOnly) continue;
+      const forwarded = continues ? `${question}${reAnchor}` : startTable ? question : reAnchor;
       this.enqueueHop(nid, forwarded, depth + 1, priority, {
         carry: forwardedCarry, lineageQuestions: continues ? lineageQuestions : undefined,
-        visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: tracks && carriedRefs?.length ? carriedRefs : undefined,
+        visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: carriedRefs?.length ? carriedRefs : undefined,
         traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions,
-        passthroughFromNodeId: node.type === 'table' && tracks ? targetId : undefined,
+        passthroughFromNodeId: node.type === 'table' ? targetId : undefined,
         forwardedWithoutQuestion: forwardsReAnchor && !question.trim() ? true : undefined,
       });
     }

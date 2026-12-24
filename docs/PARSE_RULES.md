@@ -54,16 +54,18 @@ SQL body does not give.
 | Object link and column trace | `DELETE` | a delete link; it supplies no column value. `DELETE FROM` also reads the table |
 | Object link and column trace | Temp tables and table variables | no objects; a calculation through them is followed inside one procedure only |
 | Object link and column trace | Cursor | links may be incomplete; the object shows a warning |
-| Object link and column trace | `INSERT`, `UPDATE`, `DELETE` or `MERGE` through a CTE that joins several tables or uses `APPLY` | the tables are read; the write link is kept only for `UPDATE x SET column`, where the CTE or the `APPLY` subquery `x` selects `alias.column`. Otherwise it can be missing |
+| Object link and column trace | `INSERT`, `UPDATE`, `DELETE` or `MERGE` through a CTE that joins several tables or uses `APPLY`, or through the alias of an `APPLY` subquery | the tables are read; the write link can be missing |
 | Object link only | `EXEC schema.proc` or `EXEC db.schema.proc` | a call link; a column trace does not follow it |
 | Object link only | `TRUNCATE TABLE` | a delete link; a column trace does not follow it |
 | Object link only | `OPENROWSET(BULK ...)`, `COPY INTO`, `BULK INSERT` | a file node; a column trace ends there |
 | Object link only | Three- and four-part names of another database | an external node; a column trace ends there |
+| Not read | Objects of the system databases `master`, `model`, `msdb` and `tempdb`, a staging table in `tempdb` included, and of the schemas `sys` and `INFORMATION_SCHEMA`. A two-part name whose schema has one of these names is taken for a system object, unless the catalog lists it as a dependency or compares names case-sensitively | no node and no link |
 | Not read | Other DDL, such as `ALTER TABLE ... SWITCH`, Synapse `RENAME OBJECT` or `DROP` | no link from the SQL |
 | Not read | `CHECK` or `DEFAULT` constraint of a table | a function it calls gets no link |
 | Not read | Dynamic SQL (`EXEC(@sql)`, `EXEC @proc`, `sp_executesql`, `OPENQUERY` text) | names inside are not read; `EXEC` and `sp_executesql` show a warning |
 | Not read | Triggers, synonyms, sequences, user-defined types | not loaded; a synonym or sequence gives no link and can be listed as not in the loaded model |
-| Not read | `EXEC uspA`, `FROM T`, `db..T` | no link from the SQL; only schema-qualified names resolve, `.dacpac` metadata can add the link |
+| Not read | `EXEC uspA`, `FROM T`, `db..T` | no link from the SQL; only schema-qualified names resolve; `.dacpac` metadata can add the link, and both links of a table the body changes and reads; a plain `DELETE FROM T` shows the change only |
+| Not read | `FROM T` without schema when a CTE or cursor of the same procedure is named `T` | taken for the CTE or cursor in the whole procedure |
 | Not read | Procedure without a readable definition (`WITH ENCRYPTION`, no `VIEW DEFINITION`) | a node with a warning and no links of its own |
 
 ## How to verify a rule change
@@ -76,6 +78,8 @@ Check both ends of each affected edge against the SQL. A read points from the so
   order; place custom rules after the shipped priorities unless an earlier pass
   is intentional.
 - Capture group 1 must be the object reference; use non-capturing groups (`(?:...)`) for the rest.
+- Your file replaces the built-in rules: a rule missing from it does not run. Disabling or narrowing a `target` rule removes its write links; a table the catalog lists as a dependency of the procedure keeps its write link. `INTO` is matched by two rules (`extract_targets_dml`, `extract_select_into`). `DELETE` and `TRUNCATE` are found without a rule. Keep the names of built-in rules; some of them have code behind them.
+- Avoid nested repetition such as `(\w+\s*)+=`: it can block the load.
 - If a captured identifier does not resolve against the catalog, the parser
   omits the ordinary catalog edge; review unresolved references in the object details. `external_ref` captures are not looked up in the catalog.
 

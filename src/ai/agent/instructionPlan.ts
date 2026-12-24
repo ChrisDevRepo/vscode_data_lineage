@@ -118,7 +118,6 @@ interface ConversePlanInput {
   /** The tools whose accepted call ends the stage's step, from the tool policy. */
   readonly stepEndingTools: ReadonlySet<string>;
   readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, rejection: ToolRejection | null) => void;
-  readonly proseGate?: 'buffer-until-tool';
   readonly phase: InstructionPhase;
   readonly instructionContext: InstructionContext;
 }

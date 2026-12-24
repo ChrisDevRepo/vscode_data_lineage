@@ -101,11 +101,12 @@ export function presentColumnCompact(col: ColumnDef): string {
     return parts.join(' ');
   }
   if (columnFacts(col).type) parts.push(col.type);
-  if (col.nullable) parts.push(NULLABLE_VALUES.has(col.nullable) ? 'nullable' : 'not null');
+  const nullable = NULLABLE_VALUES.has(col.nullable ?? '');
+  if (col.nullable) parts.push(nullable ? 'nullable' : 'not null');
   if (col.check) parts.push('CK');
   if (col.extra === 'IDENTITY') parts.push(col.extra);
   if (col.defaultExpression) parts.push(`DEFAULT ${col.defaultExpression}`);
-  else if (parts.includes('nullable') && col.defaultExpression === undefined) parts.push('no DEFAULT');
+  else if (nullable && col.defaultExpression === undefined) parts.push('no DEFAULT');
   return parts.join(', ');
 }
 

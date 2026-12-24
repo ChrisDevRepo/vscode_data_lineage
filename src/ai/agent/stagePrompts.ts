@@ -119,7 +119,7 @@ export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptConte
  */
 export type RecipePlacement = 'system' | 'hop';
 
-/** The recipe of a hop whose system already carries it. */
+/** The recipe where the other placement carries it. */
 const NO_RECIPE: StagePromptResult = { prompt: '', shippedKeys: [], gatedOut: [] };
 
 /**
@@ -145,15 +145,9 @@ export function buildActiveInstruction(
   const stageBlock = resolveStage(sess, 'active', classification, isCtMode, { scope: 'stable' });
   const stableContext = buildStableContextBlocks(sess, engine);
   const system = assemblePhaseSystem('active', { ...ctx, definitions: sess.outputDefinitions }, [smProtocol, stageBlock.prompt, ...stableContext.blocks], hopMode);
-  if (recipe === 'hop') {
-    return {
-      system,
-      templateKeys: stageBlock.shippedKeys,
-      memorySections: stableContext.memorySections,
-      classificationGatedKeys: classificationGatedKeys(stageBlock),
-    };
-  }
-  const captureRecipe = resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' });
+  const captureRecipe = recipe === 'system'
+    ? resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' })
+    : NO_RECIPE;
   return {
     system: captureRecipe.prompt ? `${system}\n\n${captureRecipe.prompt}` : system,
     templateKeys: [...stageBlock.shippedKeys, ...captureRecipe.shippedKeys],

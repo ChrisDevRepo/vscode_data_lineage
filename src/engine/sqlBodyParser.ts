@@ -20,8 +20,13 @@ interface ParsedDependencies {
   sources: string[];
   /** Schema-qualified names of objects written to (e.g. `[dbo].[Table]`), from INSERT/UPDATE. */
   targets: string[];
-  /** Physical mutations on decoded, qualified components; catalog binding decides identity. */
-  mutations: Array<{ parts: string[]; kind: 'write' | 'delete' | 'truncate' }>;
+  /**
+   * Physical mutations on decoded, qualified components; catalog binding decides identity.
+   * `noRule`: no target rule finds the write, so it only gives a listed dependency its direction.
+   */
+  mutations: Array<{ parts: string[]; kind: 'write' | 'delete' | 'truncate'; noRule?: true }>;
+  /** Tables of `mutations` also read by a name without schema; catalog binding decides identity. */
+  localReads: string[];
   /** Schema-qualified names of procedures executed (e.g. `[dbo].[Proc]`), from EXEC/EXECUTE. */
   execCalls: string[];
   /** Database- or server-qualified sources, apart from local reads. */
@@ -257,7 +262,7 @@ function neutraliseOperandFrom(sql: string): string {
       awaitsFrom[awaitsFrom.length - 1] = false;
     }
   }
-  return applyEdits(sql, [...operandFrom].map(from => ({ from, to: from + 'FROM'.length, text: ',' })));
+  return applyEdits(sql, [...operandFrom].map(from => ({ from, to: from + 'FROM'.length, text: '=' })));
 }
 
 /**
@@ -309,7 +314,7 @@ function dropCtasOptions(sql: string): string {
       at = close + 1;
     }
     resumeAt = at;
-    if (at > from && skip(sql, '\\s*AS\\s+(?:SELECT|WITH)\\b', at) >= 0) edits.push({ from, to: at, text: ' ' });
+    if (at > from && skip(sql, '\\s*AS(?:\\s+|\\s*(?=\\())(?:\\(\\s*)*(?:SELECT|WITH)\\b', at) >= 0) edits.push({ from, to: at, text: ' ' });
   }
   return applyEdits(sql, edits);
 }
@@ -353,6 +358,9 @@ function singleQueryTable(sql: string, mask: Uint8Array, from: number, to: numbe
   }
   return reference;
 }
+
+/** The position directly after a DELETE keyword. */
+const AFTER_DELETE_RE = /(?<=\bDELETE\s+)/iuy;
 
 /** Set operators between query expressions. */
 const SET_OPERATOR_RE = /\b(?:UNION|EXCEPT|INTERSECT)\b/iu;
@@ -414,7 +422,7 @@ function readCteList(sql: string, mask: Uint8Array, withAt: number): { definitio
 function scanStatement(sql: string, codeMask: Uint8Array, start: number, keywordLength: number): { end: number; depth0Spans: Array<[number, number]>; closed: boolean } {
   let end = start + keywordLength;
   let depth = 0;
-  const nextStatement = /(?<![\p{L}\p{Nd}_@$#.])(?:UPDATE|INSERT|DELETE|MERGE|SELECT|EXEC(?:UTE)?|TRUNCATE|CREATE|ALTER|DROP|DECLARE)(?![\p{L}\p{Nd}_@$#])/iyu;
+  const nextStatement = /(?<![\p{L}\p{Nd}_@$#.])(?:UPDATE|INSERT|DELETE|MERGE(?!\s+JOIN\b)|SELECT|EXEC(?:UTE)?|TRUNCATE|CREATE|ALTER|DROP|DECLARE)(?![\p{L}\p{Nd}_@$#])/iyu;
   const depth0Spans: Array<[number, number]> = [];
   let spanStart = start;
   while (end < sql.length) {
@@ -448,7 +456,6 @@ function scanStatement(sql: string, codeMask: Uint8Array, start: number, keyword
  */
 function substituteCteDmlTargets(sql: string, identifierCaseSensitive: boolean): string {
   const aliasKey = (alias: string): string => normalizeColName(alias, identifierCaseSensitive);
-  const isQualified = (reference: string): boolean => splitSqlName(reference).length > 1;
   const mask = sqlCommentMask(sql, { markLiterals: true });
   const edits: TextEdit[] = [];
 
@@ -462,26 +469,16 @@ function substituteCteDmlTargets(sql: string, identifierCaseSensitive: boolean):
     if (!dml) continue;
     const dmlAt = statement.lastIndex - dml[1].length;
 
+    // A CTE sees the ones before it. A base table without schema stays as written, for the model.
     const bases = new Map<string, string | null>();
     for (const definition of list.definitions) {
-      bases.set(aliasKey(definition.name), singleQueryTable(sql, mask, definition.from, definition.to));
+      const table = singleQueryTable(sql, mask, definition.from, definition.to), earlier = table === null ? null : aliasKey(table);
+      bases.set(aliasKey(definition.name), earlier !== null && bases.has(earlier) ? bases.get(earlier)! : table);
     }
-    const resolve = (name: string): string | null => {
-      const seen = new Set<string>();
-      let reference: string | null | undefined = name;
-      while (reference && !isQualified(reference)) {
-        const key = aliasKey(reference);
-        if (seen.has(key)) return null;
-        seen.add(key);
-        reference = bases.get(key);
-      }
-      return reference ?? null;
-    };
-
     const { end } = scanStatement(sql, mask, dmlAt, dml[1].length);
     const span = sql.slice(dmlAt, end);
     for (const use of span.matchAll(new RegExp(`\\b(?:INSERT(?:\\s+INTO)?|UPDATE|DELETE(?:\\s+FROM)?|MERGE(?:\\s+INTO)?|FROM|JOIN)(?:\\s+|\\s*(?=\\[))(${ANY_IDENT.source})(?![\\w.]|\\s*\\.)`, 'giu'))) {
-      const baseTable = mask[dmlAt + use.index!] === SQL_CODE ? resolve(use[1]) : null;
+      const baseTable = mask[dmlAt + use.index!] === SQL_CODE ? bases.get(aliasKey(use[1])) : null;
       if (!baseTable) continue;
       // An explicit FROM alias of the same name is the UPDATE or DELETE target, not the CTE.
       if (use.index === 0 && /^(?:UPDATE|DELETE)$/i.test(dml[1]) && aliasKey(resolveAliasTarget(sql, { mask, unclosedFrom: Infinity },
@@ -491,40 +488,6 @@ function substituteCteDmlTargets(sql: string, identifierCaseSensitive: boolean):
     }
   }
 
-  return applyEdits(sql, edits);
-}
-
-/**
- * Rewrites the target of `UPDATE x SET column` where `x` is a joining CTE or APPLY subquery that
- * selects `alias.column`: SQL Server writes that one table through it (error 4405).
- */
-function substituteJoinUpdateTargets(sql: string, identifierCaseSensitive: boolean): string {
-  const key = (name = ''): string => normalizeColName(name, identifierCaseSensitive);
-  const mask = sqlCommentMask(sql, { markLiterals: true });
-  const scan: AliasScan = { mask, unclosedFrom: Infinity };
-  const lists = [...sql.matchAll(/\bWITH\b/giu)].flatMap(found => readCteList(sql, mask, found.index) ?? []);
-  const update = new RegExp(`\\bUPDATE\\s+(${ANY_IDENT.source})\\s+SET\\s+(?:(?:${ANY_IDENT.source})\\.)?(${ANY_IDENT.source})\\s*[-+*/%&|^]?=`, 'giu');
-  const edits: TextEdit[] = [];
-  for (const { 0: head, 1: name, 2: column, index: at } of sql.matchAll(update)) {
-    const bound = resolveAliasTarget(sql, scan, at, 'UPDATE'.length, name, identifierCaseSensitive, true);
-    let query: { from: number; to: number } | undefined = lists.find(list => skip(sql, '\\s*', list.end) === at)
-      ?.definitions.find(cte => key(cte.name) === key(bound ?? '') && !/\)\s*AS\s*\($/iu.test(sql.slice(0, cte.from)));
-    for (const apply of topLevelText(sql, mask, at, scanStatement(sql, mask, at, 'UPDATE'.length).end).matchAll(/\bAPPLY\s*\(/giu)) {
-      const close = closingParen(sql, mask, at + apply.index + apply[0].length - 1);
-      const alias = new RegExp(`^\\s*(?:AS\\s+)?(${ANY_IDENT.source})(?![\\p{L}\\p{Nd}_@$#]|\\s*\\()`, 'iu').exec(sql.slice(close + 1))?.[1];
-      if (!bound && close >= 0 && key(alias) === key(name)) query = { from: at + apply.index + apply[0].length, to: close };
-    }
-    if (!query || isReadOnlyQuery(sql, mask, query.from, query.to)) continue;
-    const text = sql.slice(query.from, query.to).trim();
-    const own = sqlCommentMask(text, { markLiterals: true });
-    const list = topLevelText(text, own, 0, text.length).replace(/#/g, (_, i) => text[i]).split(/\bFROM\b/iu)[0];
-    const item = new RegExp(`^\\s*(?:SELECT\\s+(?:TOP\\s*(?:\\d+|\\( *\\))\\s*)?)?(${ANY_IDENT.source})\\.(${ANY_IDENT.source})\\s*$`, 'iu');
-    const qualifier = list.split(',').map(part => item.exec(part)).find(found => key(found?.[2]) === key(column))?.[1];
-    const table = qualifier && resolveAliasTarget(text, { mask: own, unclosedFrom: Infinity }, 0, 'SELECT'.length, qualifier, identifierCaseSensitive);
-    const from = at + head.indexOf(name, 'UPDATE'.length);
-    // A name followed by `(` is a table function, not the written table.
-    if (table && !text.split(table).slice(1).some(rest => rest.trimStart().startsWith('('))) edits.push({ from, to: from + name.length, text: table });
-  }
   return applyEdits(sql, edits);
 }
 
@@ -592,7 +555,7 @@ function normalizeAnsiCommaJoins(sql: string): string {
     } else if (state === 'case') {
       if (/^end$/i.test(text)) lists[depth] = 'on';
     } else if (state === 'on' || /^on$/i.test(text)) {
-      lists[depth] = /^case$/i.test(text) ? 'case' : JOIN_CONDITION_END_RE.test(text) ? undefined : 'on';
+      lists[depth] = /^case$/i.test(text) ? 'case' : JOIN_CONDITION_END_RE.test(text) && (sql[token.index - 1] !== '.' || KEYWORDS_RE.test(text)) ? undefined : 'on';
     } else if (/^with$/i.test(text) && /^\s*\(/.test(sql.slice(at, at + 16))) {
       continue;
     } else if ((state === 'name' || state === 'alias') && /^(?:un)?pivot$/i.test(text) && /^\s*\(/.test(sql.slice(at, at + 16))) {
@@ -701,7 +664,6 @@ export function parseSqlBody(
   clean = normalizeAnsiCommaJoins(clean);
 
   clean = substituteCteDmlTargets(clean, identifierCaseSensitive);
-  clean = substituteJoinUpdateTargets(clean, identifierCaseSensitive);
   const mutations = collectMutations(clean, identifierCaseSensitive);
 
   for (const rule of rules) {
@@ -717,6 +679,15 @@ export function parseSqlBody(
   const crossDbTargets = new Set<string>();
   const crossDbExecCalls = new Set<string>();
 
+  // A write adds a link only when a target rule finds it: a user can narrow or switch off a rule.
+  const writtenNames = new Set<string>(), writtenAliases = new Set<string>();
+  const nameKey = (name: string): string => normalizeColName(splitSqlName(name).at(-1)!, identifierCaseSensitive);
+  const changed = new Set(mutations.map(({ parts }) => normalizeColName(quoteIdentifier(parts.at(-1)!), identifierCaseSensitive)));
+  const localReads = new Set<string>();
+  const followsDelete = (at: number): boolean => {
+    AFTER_DELETE_RE.lastIndex = at;
+    return AFTER_DELETE_RE.test(clean);
+  };
   const udfSources = new Set<string>();
   const crossDbUdfSources = new Set<string>();
   let aliasScan: AliasScan | undefined;
@@ -739,10 +710,15 @@ export function parseSqlBody(
         ? resolveUpdateAliasTarget(clean, aliasScan ??= { mask: sqlCommentMask(clean, { markLiterals: true }), unclosedFrom: Infinity }, match, identifierCaseSensitive) : raw;
     };
     collectMatchesWith(clean, rule.regex, dest, (raw, match) => {
+      if (dest === targets) (rule.name === 'extract_update_alias_target' ? writtenAliases : writtenNames).add(nameKey(raw));
       const reference = capture(raw, match);
       return reference === null ? null : normalizeCaptured(reference, identifierCaseSensitive);
     });
     const added = dest.size - before;
+    // The name after DELETE FROM is changed, not read.
+    if (dest === sources && changed.size > 0) collectMatchesWith(clean, rule.regex, localReads, (raw, match) =>
+      splitSqlName(raw).length === 1 && changed.has(normalizeColName(raw, identifierCaseSensitive)) && !followsDelete(match.index)
+        ? unmaskIdentifier(stripBrackets(raw)) : null);
 
     const crossDbDest = rule.name === 'extract_udf_calls' ? crossDbUdfSources
       : rule.category === 'source' ? crossDbSources
@@ -758,6 +734,7 @@ export function parseSqlBody(
     if (onRuleFire && added > 0) onRuleFire(rule.name, rule.category, added);
   }
 
+  const hidden = localReads.size > 0 ? queryAndCursorNames(clean, identifierCaseSensitive) : new Set<string>();
   const methodCalls = [...udfSources].filter(u => !sources.has(u) && !targets.has(u) && CLR_TYPE_METHODS.has(objectKey(u)));
   for (const u of udfSources) {
     if (!targets.has(u)) sources.add(u);
@@ -769,7 +746,11 @@ export function parseSqlBody(
   return {
     sources: Array.from(sources),
     targets: Array.from(targets),
-    mutations,
+    mutations: [...new Map(mutations.map(({ parts, kind, name, isAlias }) => {
+      const found = kind !== 'write' || (isAlias ? writtenAliases : writtenNames).has(nameKey(name));
+      return [JSON.stringify([parts, kind, found]), { parts, kind, ...(!found && { noRule: true as const }) }];
+    })).values()],
+    localReads: Array.from(localReads).filter(name => !hidden.has(normalizeColName(quoteIdentifier(name), identifierCaseSensitive))),
     execCalls: Array.from(execCalls),
     crossDbSources: Array.from(crossDbSources),
     crossDbTargets: Array.from(crossDbTargets),
@@ -777,6 +758,14 @@ export function parseSqlBody(
     methodCalls,
     unsupported,
   };
+}
+
+/** Names the body gives to its CTEs and cursors; a read of such a name is no read of a table. */
+function queryAndCursorNames(sql: string, identifierCaseSensitive: boolean): Set<string> {
+  const mask = sqlCommentMask(sql, { markLiterals: true });
+  const ctes = [...sql.matchAll(/\bWITH\b/giu)].flatMap(found => readCteList(sql, mask, found.index)?.definitions.map(cte => cte.name) ?? []);
+  const cursors = [...sql.matchAll(new RegExp(`(?<![\\p{L}\\p{Nd}_@$#])(${ANY_IDENT.source})\\s+(?:INSENSITIVE\\s+)?(?:SCROLL\\s+)?CURSOR\\b`, 'giu'))].map(found => found[1]);
+  return new Set([...ctes, ...cursors].map(name => normalizeColName(name, identifierCaseSensitive)));
 }
 
 /** Collects all matches of a regex into `out`, each passed through `normalize`. */
@@ -862,10 +851,13 @@ function resolveAliasTarget(
   return others.length === 0 && target !== UNRESOLVED_BINDING ? target : null;
 }
 
+/** A changed table with its name as the SQL writes it, so that a target rule can confirm it. */
+type Mutation = ParsedDependencies['mutations'][number] & { name: string; isAlias: boolean };
+
 /** Captures physical mutation facts on the existing cleansed surface, before custom rewrites. */
-function collectMutations(sql: string, identifierCaseSensitive: boolean): ParsedDependencies['mutations'] {
+function collectMutations(sql: string, identifierCaseSensitive: boolean): Mutation[] {
   const scan: AliasScan = { mask: sqlCommentMask(sql, { markLiterals: true }), unclosedFrom: Infinity };
-  const mutations = new Map<string, ParsedDependencies['mutations'][number]>();
+  const mutations: Mutation[] = [];
   const completeName = new RegExp(`^(?:${QUALIFIED_NAME.source}|${ANY_IDENT.source})$`, 'u');
   const cteScopes: Array<{ from: number; to: number; names: Set<string> }> = [];
   for (const withMatch of sql.matchAll(/\bWITH\b/giu)) {
@@ -909,9 +901,9 @@ function collectMutations(sql: string, identifierCaseSensitive: boolean): Parsed
     if (parts.length === 1 && cteScopes.some(scope => match.index! >= scope.from && match.index! < scope.to
       && scope.names.has(normalizeColName(reference, identifierCaseSensitive)))) continue;
     const kind = /^DELETE/iu.test(match[0]) ? 'delete' : /^TRUNCATE/iu.test(match[0]) ? 'truncate' : 'write';
-    mutations.set(JSON.stringify([parts, kind]), { parts, kind });
+    mutations.push({ parts, kind, name, isAlias: reference !== name });
   }
-  return [...mutations.values()];
+  return mutations;
 }
 
 /** Temp tables (`dbo.#t`, `##g`) are never lineage nodes. */

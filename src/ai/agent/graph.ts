@@ -735,7 +735,6 @@ export function buildAgentGraph(
       messages,
       system: discoveryInstruction.system,
       controls: ['gate', 'reroute'],
-      proseGate: 'buffer-until-tool',
     };
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'discover', draft, ['Discovery']);
     if (attempt.terminal) return attempt.terminal;
@@ -797,7 +796,6 @@ export function buildAgentGraph(
         sink: deps.sink,
         signal: deps.signal,
         controls: ['gate', 'refusal'],
-        proseGate: 'buffer-until-tool',
         // A refused start may be a question for the user.
         textIsAnswer: true,
         // The budget reroute promises one approval card: a first text-only reply is repaired to it.
@@ -917,7 +915,6 @@ export function buildAgentGraph(
       sink: deps.sink,
       signal: deps.signal,
       controls: ['gate', 'refusal'],
-      proseGate: 'buffer-until-tool',
       // A change that is already met, or a question, is answered in text; the card stays.
       textIsAnswer: true,
     });
@@ -1085,7 +1082,6 @@ export function buildAgentGraph(
       signal: deps.signal,
       toolChoice: 'required',
       requiredTerminalTool: 'lineage_submit_findings',
-      proseGate: 'buffer-until-tool',
       freshSubmission: () => engine.heldFindingFocus === null,
       heldFailed: () => engine.heldFailed,
       hopColumns: () => engine.hopSubmitColumns,
@@ -1239,7 +1235,6 @@ export function buildAgentGraph(
       system: synthesisInstruction.system,
       toolChoice: 'required',
       requiredTerminalTool: 'lineage_present_result',
-      proseGate: 'buffer-until-tool',
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
     }, ['Synthesis']);
     if (attempt.terminal) {
@@ -1288,7 +1283,6 @@ export function buildAgentGraph(
       system: buildHostStageSystemPrompt('completed', getCtx(state), columnTrace ? 'ct' : 'bb'),
       controls: ['reroute', 'refusal'],
       isPhaseComplete: () => sess.presentResultCalledThisTurn,
-      proseGate: 'buffer-until-tool',
     }, ['Follow-up', () => sess.presentResultRepairDraft.clear()]);
     if (attempt.terminal) return attempt.terminal;
     const { result: res, nextAttempt } = attempt;

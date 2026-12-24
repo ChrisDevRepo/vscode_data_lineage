@@ -184,10 +184,18 @@ function referenceId(parts: string[], ctx: EdgeContext): string {
   );
 }
 
+/** SQL Server looks for a name without schema in the schema of the module, then in dbo. */
+function bindLocalName(name: string, dependencies: ReadonlySet<string>, ownSchema: string, ctx: EdgeContext): string | undefined {
+  const candidates = ctx.mutationCandidates.get(schemaKey(name, ctx.identifierCaseSensitive)) ?? [];
+  const bound = [ownSchema, 'dbo'].map(schema => referenceId([schema, name], ctx)).find(id => candidates.includes(id));
+  return bound && dependencies.has(bound) ? bound : undefined;
+}
+
 /** Binds each mutation once and combines the verbs before any edge can be deduplicated. */
 function bindMutations(
   parsed: ParsedBody,
   dependencies: ReadonlySet<string>,
+  ownSchema: string,
   ctx: EdgeContext,
 ): Map<string, MutationKind> {
   const mutations = new Map<string, MutationKind>();
@@ -195,28 +203,18 @@ function bindMutations(
     const known = mutations.get(id);
     if (known !== 'write' && !(known === 'delete' && kind === 'truncate')) mutations.set(id, kind);
   };
-  const unqualified: ParsedBody['mutations'] = [];
-  for (const { parts, kind } of parsed.mutations) {
-    if (parts.length === 1) unqualified.push({ parts, kind });
-    else record(referenceId(parts, ctx), kind);
+  for (const { parts, kind, noRule } of parsed.mutations) {
+    const id = referenceId(parts, ctx);
+    if (parts.length > 1 && (!noRule || dependencies.has(id))) record(id, kind);
   }
   for (const ref of [...parsed.targets, ...parsed.crossDbTargets]) {
     const id = referenceId(splitSqlName(ref).map(stripBrackets), ctx);
     if (!mutations.has(id)) mutations.set(id, 'write');
   }
   for (const ref of parsed.crossDbExecCalls) mutations.set(referenceId(splitSqlName(ref).map(stripBrackets), ctx), 'exec');
-  if (unqualified.length > 0) {
-    const qualifiedIds = new Set([
-      ...mutations.keys(), ...parsed.sources,
-      ...parsed.crossDbSources.map(ref => referenceId(splitSqlName(ref).map(stripBrackets), ctx)),
-    ]);
-    for (const { parts: [name], kind } of unqualified) {
-      const candidates = ctx.mutationCandidates.get(schemaKey(name, ctx.identifierCaseSensitive)) ?? [];
-      // Among same-named objects, metadata can identify a target left unexplained by the body.
-      const inferred = candidates.filter(id => dependencies.has(id)
-        && (candidates.length === 1 || !qualifiedIds.has(id)));
-      if (inferred.length === 1) record(inferred[0], kind);
-    }
+  for (const { parts: [name, ...qualified], kind } of parsed.mutations) {
+    const bound = qualified.length > 0 ? undefined : bindLocalName(name, dependencies, ownSchema, ctx);
+    if (bound) record(bound, kind);
   }
   return mutations;
 }
@@ -515,8 +513,14 @@ function processSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext):
     ...xmlDeps, ...crossSchemaDeps,
     ...qualifiedDeps.map(ref => referenceId(splitSqlName(ref).map(stripBrackets), ctx)),
   ]);
-  const mutations = bindMutations(parsed, dependencies, ctx);
+  const mutations = bindMutations(parsed, dependencies, node.schema, ctx);
   ctx.mutationsByNode.set(sourceId, mutations);
+  // The catalog reports one reference for a table that is changed and read; both links are shown.
+  const readBack = parsed.localReads.map(name => bindLocalName(name, dependencies, node.schema, ctx)).filter(id => id !== undefined);
+  for (const id of readBack) {
+    if (ctx.nodeIds.has(id)) addEdge(ctx.edges, ctx.edgeKeys, id, sourceId, 'body');
+    else ctx.neighborPairs.push({ source: id, target: sourceId });
+  }
   const spLabel = `${node.schema}.${node.name}`;
   const spInRefs: string[] = [];
   const spOutRefs: string[] = [];
@@ -791,7 +795,7 @@ function createVirtualNodes(
       if (!nodeIds.has(targetId) || targetId === sourceId) return;
     } else {
       if (!externalRefsEnabled) return;
-      if (SYSTEM_SCHEMAS.has(parts[parts.length - 3].toLowerCase()) || SYSTEM_SCHEMAS.has(schema.toLowerCase())) return;
+      if (SYSTEM_SCHEMAS.has(parts[parts.length - 3].toLowerCase()) || /^(?:sys|information_schema)$/i.test(schema)) return;
       if (!nodeIds.has(targetId)) {
         nodeIds.add(targetId);
         nodes.push({

@@ -256,8 +256,6 @@ interface ToolGenerationAttemptInput {
   readonly stepEndingTools: ReadonlySet<string>;
   /** Phase hook that observes each canonical dispatch result. */
   readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, rejection: ToolRejection | null) => void;
-  /** Suppresses planning prose until a tool-bearing outcome is known. */
-  readonly proseGate?: 'buffer-until-tool';
   /** Unexpected dispatch errors: secret-safe debug lines; at error, the tool and class only. */
   readonly logger?: Logger;
   /** See {@link ToolAttemptExecutionOptions.traceSyntheticRejection}. */
@@ -1020,7 +1018,6 @@ async function executeToolGenerationAttempt(
   input: ToolGenerationAttemptInput,
 ): Promise<ToolAttemptResult> {
   const beforeCalls = model.modelCalls;
-  const streamText = input.proseGate !== 'buffer-until-tool';
   assertToolPairingWellFormed(input.messages);
   const tools = modelToolDefinitions(input.registry);
   const generated = await model.generateToolTurn({
@@ -1031,7 +1028,6 @@ async function executeToolGenerationAttempt(
     signal: input.signal,
     phase: input.phase,
     instructionContext: input.instructionContext,
-    ...(streamText ? { onTextDelta: (text: string) => input.sink.stream(text) } : {}),
   });
   const providerCalls = model.modelCalls - beforeCalls;
   if (providerCalls > 1) {
@@ -1062,7 +1058,8 @@ async function executeToolGenerationAttempt(
     ? undefined
     : input.requiredTerminalTool ?? (!input.textIsAnswer && generated.text.trim().length > 0 ? pendingRejectedEndingTool(input.priorState, input.stepEndingTools) : undefined);
   const missingRequiredTool = nudgedTool !== undefined;
-  if (!streamText && generated.toolCalls.length === 0 && generated.text && !missingRequiredTool) {
+  // Planning prose beside a tool call is not shown.
+  if (generated.toolCalls.length === 0 && generated.text && !missingRequiredTool) {
     input.sink.stream(generated.text);
   }
 

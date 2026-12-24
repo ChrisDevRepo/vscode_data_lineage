@@ -123,19 +123,23 @@ export async function importDatabase(
   const totalSteps = queries.filter(isPhase2Query).length + leadSteps + trailingSteps;
   onProgress?.(1, totalSteps, 'Detecting database platform');
   const platformInfo = await loadDatabasePlatform(session, queries, channel, timeoutMs, signal);
-  let allObjectsResult: SimpleExecuteResult | undefined;
-  if (allObjectsQuery) {
-    onProgress?.(2, totalSteps, 'Loading object catalog');
+  const loadOptional = async (query: DmvQuery, label: string, consequence: string): Promise<SimpleExecuteResult | undefined> => {
     try {
-      const catalogMap = await executeDmvQueries(session, [allObjectsQuery], channel, undefined, timeoutMs, signal);
-      allObjectsResult = optionalMetadata('all-objects', catalogMap.get('all-objects'), logger);
+      const results = await executeDmvQueries(session, [query], channel, undefined, timeoutMs, signal);
+      return optionalMetadata(query.name, results.get(query.name), logger);
     } catch (err) {
       signal?.throwIfAborted();
       const number = sqlErrorNumber(err);
       const reason = number === undefined ? '' : ` (SQL error ${number})`;
-      logger.warn(`Object catalog unavailable${reason} — cross-schema references stay unresolved`);
-      if (number === undefined) logger.debug(`Object catalog query failed — ${errorMessage(err)}`);
+      logger.warn(`${label} unavailable${reason} — ${consequence}`);
+      if (number === undefined) logger.debug(`${label} failed — ${errorMessage(err)}`);
+      return undefined;
     }
+  };
+  let allObjectsResult: SimpleExecuteResult | undefined;
+  if (allObjectsQuery) {
+    onProgress?.(2, totalSteps, 'Loading object catalog');
+    allObjectsResult = await loadOptional(allObjectsQuery, 'Object catalog', 'cross-schema references stay unresolved');
   }
   const resultMap = await executeDmvQueriesFiltered(
     session, platformQueries(queries, platformInfo), schemas, channel,
@@ -146,16 +150,7 @@ export async function importDatabase(
   let uniqueIndexesResult: SimpleExecuteResult | undefined;
   if (uniqueIndexesQuery && !isWarehouseEngine(platformInfo)) {
     onProgress?.(totalSteps, totalSteps, 'Loading unique keys');
-    try {
-      const keyMap = await executeDmvQueries(session, [uniqueIndexesQuery], channel, undefined, timeoutMs, signal);
-      uniqueIndexesResult = optionalMetadata('unique-indexes', keyMap.get('unique-indexes'), logger);
-    } catch (err) {
-      signal?.throwIfAborted();
-      const number = sqlErrorNumber(err);
-      const reason = number === undefined ? '' : ` (SQL error ${number})`;
-      logger.warn(`Unique key query unavailable${reason} — unique keys come from the unique constraints`);
-      if (number === undefined) logger.debug(`Unique key query failed — ${errorMessage(err)}`);
-    }
+    uniqueIndexesResult = await loadOptional(uniqueIndexesQuery, 'Unique key query', 'unique keys come from the unique constraints');
   }
   const requireResult = (name: string): SimpleExecuteResult => {
     const result = resultMap.get(name);

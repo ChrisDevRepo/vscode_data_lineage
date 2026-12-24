@@ -62,12 +62,13 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['table hints, OPTION, TABLESAMPLE and temporal FOR SYSTEM_TIME', "SELECT * FROM dbo.A WITH (NOLOCK) JOIN dbo.B b (NOLOCK) ON 1=1 JOIN dbo.C WITH (INDEX(ix1), FORCESEEK) ON 1=1 OPTION (RECOMPILE, LABEL = 'x'); SELECT * FROM dbo.D TABLESAMPLE (10 PERCENT); SELECT * FROM dbo.E FOR SYSTEM_TIME AS OF '2020-01-01'", { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E'] }],
     ['nested, bracketed and three-part parenthesised joined tables, also inside INSERT ... SELECT', 'SELECT * FROM (((dbo.A a JOIN dbo.B b ON 1=1))); SELECT * FROM ( dbo.C c LEFT JOIN ( dbo.D d JOIN dbo.E e ON 1=1 ) ON 1=1 ); SELECT * FROM ([dbo].[F] f JOIN [dbo].[G] g ON 1=1); SELECT * FROM (OtherDb.dbo.H h JOIN dbo.I i ON 1=1); INSERT INTO dbo.T SELECT * FROM (dbo.J j JOIN dbo.K k ON 1=1)', { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E', 'dbo.F', 'dbo.G', 'dbo.I', 'dbo.J', 'dbo.K'], t: ['dbo.T'], xs: ['otherdb.dbo.h'] }],
     ['VALUES constructor, OPENJSON, STRING_SPLIT and XML nodes are not catalog objects', "SELECT * FROM (VALUES (1)) v(x) JOIN dbo.A a ON 1=1 CROSS APPLY OPENJSON(a.js) WITH (x int) j CROSS APPLY STRING_SPLIT(@s, ',') s CROSS APPLY a.doc.nodes('/r') t(n)", { s: ['dbo.A'] }],
+    ['a table after JOIN ... ON a IS [NOT] DISTINCT FROM b', 'SELECT * FROM dbo.A a JOIN dbo.B b ON a.x IS NOT DISTINCT FROM b.x JOIN dbo.C c ON c.y IS DISTINCT FROM b.y, dbo.D d; UPDATE x SET x=1 FROM dbo.T x JOIN dbo.S s ON s.k IS NOT DISTINCT FROM x', { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.S', 'dbo.T'], t: ['dbo.T'] }],
     ['the FROM of IS [NOT] DISTINCT FROM and of TRIM names no table', "SELECT * FROM dbo.T t WHERE t.a IS DISTINCT FROM (t.b) AND t.c IS NOT DISTINCT FROM t.d; SELECT TRIM('x' FROM (u.name)), TRIM(LEADING u.pad FROM u.name), TRIM(BOTH CHAR(9) FROM u.code) FROM dbo.U u", { s: ['dbo.T', 'dbo.U'] }],
     ['a variable named @distinct before FROM leaves the FROM clause intact', 'SELECT o.id, @distinct FROM dbo.Orders o JOIN dbo.Lines l ON l.id = o.id; SELECT @trim, x FROM dbo.M', { s: ['dbo.Orders', 'dbo.Lines', 'dbo.M'] }],
     ['ANSI-89 comma list continues after a PIVOT or UNPIVOT clause', 'SELECT * FROM dbo.A a PIVOT (SUM(a.v) FOR a.k IN ([x],[y])) p, dbo.B b; SELECT * FROM dbo.C UNPIVOT (v FOR k IN (c1, c2)) u, dbo.D d, dbo.E', { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E'] }],
     ['a JOIN or CROSS APPLY after a PIVOT clause keeps both reads', 'SELECT * FROM dbo.A PIVOT (SUM(v) FOR k IN ([x])) AS p JOIN dbo.C c ON 1=1; SELECT * FROM dbo.F PIVOT (SUM(v) FOR k IN ([x])) q CROSS APPLY dbo.fn(q.x) f', { s: ['dbo.A', 'dbo.C', 'dbo.F', 'dbo.fn'] }],
     ['GRANT, DENY and REVOKE on an object, with or without a column list, move no data', 'GRANT SELECT ON dbo.T (c1, c2) TO u1; GRANT SELECT ON dbo.T(c1) TO u1, u2; GRANT SELECT, UPDATE (c3) ON dbo.U (c1) TO u1; DENY UPDATE ON dbo.V (c1) TO u1; REVOKE SELECT ON OBJECT::dbo.W (c1) FROM u1; GRANT EXECUTE ON dbo.usp_X TO u1;', {}],
-    ['UPDATE through a CTE that joins writes the table of the SET column; both tables are read', ';WITH c AS (SELECT i.Qty, s.Delta FROM dbo.Inventory i JOIN dbo.Shipments s ON s.ItemID = i.ItemID) UPDATE c SET Qty = Qty + Delta;', { s: ['dbo.Inventory', 'dbo.Shipments'], t: ['dbo.Inventory'] }],
+    ['UPDATE through a CTE that joins writes no target; both tables are read', ';WITH c AS (SELECT i.Qty, s.Delta FROM dbo.Inventory i JOIN dbo.Shipments s ON s.ItemID = i.ItemID) UPDATE c SET Qty = Qty + Delta;', { s: ['dbo.Inventory', 'dbo.Shipments'] }],
     ['UPDATE and DELETE through a single-table CTE change that table', ';WITH c AS (SELECT * FROM dbo.Inventory WHERE x=1) UPDATE c SET Qty = 0; ;WITH d AS (SELECT * FROM dbo.Old) DELETE FROM d; ;WITH e AS (SELECT * FROM dbo.Gone) DELETE e;', { s: ['dbo.Inventory', 'dbo.Old', 'dbo.Gone'], t: ['dbo.Inventory'], m: ['write dbo.Inventory', 'delete dbo.Old', 'delete dbo.Gone'] }],
     ['a REVOKE/DENY principal list is no comma list of tables', 'REVOKE SELECT ON dbo.T FROM u1, u2; DENY SELECT ON dbo.T TO u1; REVOKE EXECUTE FROM u1, u2;', {}],
     ['ANSI-89 comma lists after DISTINCT FROM, TRIM(... FROM) and DATEDIFF in the select list', "SELECT IIF(a.x IS DISTINCT FROM b.y, 1, 0), c.z FROM dbo.A a, dbo.B b, dbo.C c; SELECT TRIM(' ' FROM a.n), DATEDIFF(day, a.d, b.d) FROM dbo.D a, dbo.E b", { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E'] }],
@@ -122,18 +123,18 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['UPDATE through a CTE filtered by IS DISTINCT FROM writes its base table', 'WITH c AS (SELECT x FROM dbo.T WHERE a IS DISTINCT FROM b) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE with a column list writes its base table', 'WITH c (a) AS (SELECT a FROM dbo.T) UPDATE c SET a=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE with a select-list subquery writes the outer table', 'WITH c AS (SELECT x, (SELECT MAX(v) FROM dbo.Y) m FROM dbo.X) UPDATE c SET x=1', { s: ['dbo.X', 'dbo.Y'], t: ['dbo.X'] }],
-    ['UPDATE through a joining CTE writes the table of the SET column', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a JOIN dbo.B b ON a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'], t: ['dbo.B'] }],
+    ['UPDATE through a joining CTE writes no single table', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a JOIN dbo.B b ON a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'] }],
     ['UPDATE through a CTE joining one table to a GROUP BY derived table writes that table', 'WITH c AS (SELECT t.x, g.n FROM dbo.T t LEFT JOIN (SELECT id, COUNT(*) n FROM dbo.S GROUP BY id) g ON g.id=t.id) UPDATE c SET x=n', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE joining a DISTINCT derived table to one table writes that table', 'WITH c AS (SELECT t.x FROM (SELECT DISTINCT id FROM dbo.S) d JOIN dbo.T t ON t.id=d.id) UPDATE c SET x=1', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE joining one table to a UNION derived table writes that table', 'WITH c AS (SELECT t.x FROM dbo.T t JOIN (SELECT id FROM dbo.S UNION ALL SELECT id FROM dbo.R) d ON d.id=t.id) UPDATE c SET x=1', { s: ['dbo.R', 'dbo.S', 'dbo.T'], t: ['dbo.T'] }],
-    ['UPDATE through a CTE joining one table to a writable derived table writes the table behind it', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT id, y FROM dbo.S) d ON d.id=t.id) UPDATE c SET y=1', { s: ['dbo.S', 'dbo.T'], t: ['dbo.S'] }],
-    ['UPDATE through a CTE joining one table to a TOP derived table writes the table behind it', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT TOP 1 id, y FROM dbo.S ORDER BY id) d ON d.id=t.id) UPDATE c SET y=2', { s: ['dbo.S', 'dbo.T'], t: ['dbo.S'] }],
+    ['UPDATE through a CTE joining one table to a writable derived table writes no single table', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT id, y FROM dbo.S) d ON d.id=t.id) UPDATE c SET y=1', { s: ['dbo.S', 'dbo.T'] }],
+    ['UPDATE through a CTE joining one table to a TOP derived table writes no single table', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT TOP 1 id, y FROM dbo.S ORDER BY id) d ON d.id=t.id) UPDATE c SET y=2', { s: ['dbo.S', 'dbo.T'] }],
     ['UPDATE through a CTE joining a table function to a GROUP BY derived table writes no single table', 'WITH c AS (SELECT f.x FROM dbo.F(1) f JOIN (SELECT id FROM dbo.S GROUP BY id) g ON g.id=f.id) UPDATE c SET x=1', { s: ['dbo.F', 'dbo.S'] }],
-    ['UPDATE through a CTE whose derived member is aliased window, joined to two tables, writes the table of the SET column', 'WITH c AS (SELECT t.x, u.z FROM dbo.T t JOIN (SELECT DISTINCT id FROM dbo.S) AS window ON window.id=t.id JOIN dbo.U u ON u.id=t.id) UPDATE c SET z=99', { s: ['dbo.S', 'dbo.T', 'dbo.U'], t: ['dbo.U'] }],
-    ['UPDATE through a CTE joining a table aliased window to a second table writes the table of the SET column', 'WITH c AS (SELECT u.z FROM dbo.T AS window JOIN dbo.U u ON u.id=window.id) UPDATE c SET z=1', { s: ['dbo.T', 'dbo.U'], t: ['dbo.U'] }],
+    ['UPDATE through a CTE whose derived member is aliased window, joined to two tables, writes no single table', 'WITH c AS (SELECT t.x, u.z FROM dbo.T t JOIN (SELECT DISTINCT id FROM dbo.S) AS window ON window.id=t.id JOIN dbo.U u ON u.id=t.id) UPDATE c SET z=99', { s: ['dbo.S', 'dbo.T', 'dbo.U'] }],
+    ['UPDATE through a CTE joining a table aliased window to a second table writes no single table', 'WITH c AS (SELECT u.z FROM dbo.T AS window JOIN dbo.U u ON u.id=window.id) UPDATE c SET z=1', { s: ['dbo.T', 'dbo.U'] }],
     ['UPDATE through a CTE with a WINDOW clause over one table writes that table', 'WITH c AS (SELECT t.x, SUM(t.x) OVER w AS total FROM dbo.T t WINDOW w AS (PARTITION BY t.id)) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE listing one table and a DISTINCT derived table with a comma writes that table', 'WITH c AS (SELECT t.x FROM dbo.T t, (SELECT DISTINCT id FROM dbo.S) d WHERE d.id=t.id) UPDATE c SET x=1', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T'] }],
-    ['UPDATE through a comma-joining CTE writes the table of the SET column', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a, dbo.B b WHERE a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'], t: ['dbo.B'] }],
+    ['UPDATE through a comma-joining CTE writes no single table', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a, dbo.B b WHERE a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'] }],
     ['UPDATE through a UNION CTE writes no single table', 'WITH c AS (SELECT * FROM dbo.A UNION ALL SELECT * FROM dbo.B) UPDATE c SET x=1', { s: ['dbo.A', 'dbo.B'] }],
     ['a later CTE of the same name does not retarget an earlier UPDATE', 'WITH c AS (SELECT * FROM dbo.A) UPDATE c SET x=1; WITH c AS (SELECT * FROM dbo.B) SELECT * FROM c', { s: ['dbo.A', 'dbo.B'], t: ['dbo.A'] }],
     ['a later UPDATE named like an earlier CTE writes no CTE source', 'WITH c AS (SELECT * FROM dbo.A) SELECT * FROM c; UPDATE c SET x=1', { s: ['dbo.A'] }],
@@ -266,6 +267,10 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
   ],
   'Synapse, Fabric and bulk loading': [
     ['CTAS with a distribution clause', 'CREATE TABLE dbo.T WITH (DISTRIBUTION = HASH(id), CLUSTERED COLUMNSTORE INDEX) AS SELECT * FROM dbo.S', { s: ['dbo.S'], t: ['dbo.T'] }],
+    ['CTAS with its SELECT in parentheses', 'CREATE TABLE dbo.T WITH (DISTRIBUTION = ROUND_ROBIN) AS (SELECT * FROM dbo.S)', { s: ['dbo.S'], t: ['dbo.T'] }],
+    ['CTAS without options and CETAS, SELECT in parentheses', "CREATE TABLE dbo.T AS((SELECT * FROM dbo.S)); CREATE EXTERNAL TABLE ext.T WITH (LOCATION='/x') AS (WITH c AS (SELECT * FROM dbo.U) SELECT * FROM c)", { s: ['dbo.S', 'dbo.U'], t: ['dbo.T', 'ext.T'] }],
+    ['an UPDATE alias after a MERGE join hint', 'UPDATE o SET x=1 FROM dbo.B b INNER MERGE JOIN dbo.A o ON o.id=b.id', { s: ['dbo.A', 'dbo.B'], t: ['dbo.A'] }],
+    ['a comma list after a condition that ends with a column named like a keyword', 'SELECT * FROM dbo.A a JOIN dbo.B b ON a.type=b.output, dbo.C c JOIN dbo.D d ON c.x=d.[window], dbo.E e', { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E'] }],
     ['Fabric CTAS', 'CREATE TABLE dbo.T AS SELECT * FROM dbo.S', { s: ['dbo.S'], t: ['dbo.T'] }],
     ['CTAS whose SELECT starts with a CTE', 'CREATE TABLE dbo.T WITH (DISTRIBUTION = ROUND_ROBIN) AS WITH c AS (SELECT * FROM dbo.S) SELECT * FROM c', { s: ['dbo.S'], t: ['dbo.T'] }],
     ['CETAS', "CREATE EXTERNAL TABLE ext.T WITH (LOCATION='/x', DATA_SOURCE=ds, FILE_FORMAT=ff) AS SELECT * FROM dbo.S", { s: ['dbo.S'], t: ['ext.T'] }],
@@ -361,6 +366,7 @@ describe('the ANSI-89 comma-list scan is linear in the size of the body', () => 
   const inputs: Array<[string, (kb: number) => string]> = [
     ['repeated FETCH NEXT FROM c', kb => body('FETCH NEXT FROM c INTO @x\n', kb)],
     ['repeated unbalanced [', kb => body('[ x ', kb)],
+    ['repeated unclosed UPDATE a SET v = (', kb => body('UPDATE a SET v = (\n', kb)],
     ['one long comma list', kb => 'SELECT * FROM dbo.A a' + body(', dbo.B b WITH (NOLOCK), dbo.fn(1, 2) f, (SELECT 1 x) d', kb)],
   ];
 
@@ -370,6 +376,14 @@ describe('the ANSI-89 comma-list scan is linear in the size of the body', () => 
       expect(units / work[i]).toBeLessThan(MAX_RATIO_PER_DOUBLING);
     });
   });
+});
+
+it('a word of 100 KB in a body with a changed and read table parses in linear time', () => {
+  const start = process.cpuUsage();
+  const { localReads } = parseSqlBody(PARSE_RULES, `UPDATE Orders SET b = 0x${'A'.repeat(100_000)}; SELECT * FROM Orders`);
+  expect(localReads).toEqual(['Orders']);
+  // 0.05 s in linear time, over 5 s when the cursor scan starts at every character
+  expect(process.cpuUsage(start).user).toBeLessThan(2_000_000);
 });
 
 describe('the external-reference scan is linear in the size of the body', () => {

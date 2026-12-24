@@ -127,6 +127,24 @@ describe('cross-database references', () => {
     expect(built.catalog[crossDb!.id]).toMatchObject({ schema: 'dbo', name: 'orders' });
   });
 
+  it.each(['model', 'master', 'msdb', 'tempdb'])('links an object of another database in a schema named %s', schema => {
+    const model = buildModel(PARSE_RULES, [
+      procedure('[dbo].[spCar]', `CREATE PROCEDURE dbo.spCar AS SELECT * FROM DW.${schema}.Car; INSERT INTO DW.${schema}.Part SELECT 1 a`),
+    ], []);
+    expect(model.edges.map(edge => [edge.source, edge.target])).toEqual(expect.arrayContaining([
+      [`[dw].[${schema}].[car]`, '[dbo].[spcar]'], ['[dbo].[spcar]', `[dw].[${schema}].[part]`],
+    ]));
+  });
+
+  it.each(['tempdb', 'master', 'msdb', 'model'])('shows no object and no link of the system database %s', database => {
+    const name = `${database}.dbo.Stage`;
+    const model = buildModel(PARSE_RULES, [
+      procedure('[dbo].[spLoad]', `CREATE PROCEDURE dbo.spLoad AS INSERT INTO ${name}(a) SELECT a FROM ${name} JOIN DW.dbo.X x ON 1=1; EXEC ${database}.dbo.uspRun`),
+    ], [{ sourceName: '[dbo].[spLoad]', targetName: `[${database}].[dbo].[Stage]` }]);
+    expect(model.edges.map(edge => [edge.source, edge.target])).toEqual([['[dw].[dbo].[x]', '[dbo].[spload]']]);
+    expect(model.nodes.map(node => node.id)).toEqual(['[dbo].[spload]', '[dw].[dbo].[x]']);
+  });
+
   it('keeps remote schemas out of local schema focus and neighbor expansion', () => {
     const built = buildModel(PARSE_RULES, [
       procedure('[dbo].[V]', "SELECT * FROM [OtherDb].[sales].[T] UNION ALL SELECT * FROM OPENROWSET(BULK 'https://host/path.csv', FORMAT='CSV') AS f"),

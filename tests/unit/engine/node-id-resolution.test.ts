@@ -117,3 +117,13 @@ describe('createSavedReferenceResolver', () => {
     expect([cs.nodeId('[dbo].[a"b]'), cs.nodeId('[dbo].[a""b]'), cs.nodeId('[dbo].[missing]')]).toEqual([null, '[dbo].[a""b]', null]);
   });
 });
+
+describe.each([false, true])('a file source by the name shown for it CS=%s', cs => {
+  const file = (name: string) => ({ name, externalType: 'file' });
+  it('resolves when one file owns the name, else not', () => {
+    const nodes = new Map<string, unknown>([['[file].[1]', file('a.csv')], ['[file].[2]', file('b.csv')], ['[file].[3]', file('b.csv')], ['[dbo].[t]', { name: 't' }]]);
+    expect(resolveModelNodeId('[].[a.csv]', nodes, cs)).toBe('[file].[1]');
+    expect(resolveModelNodeId('[].[b.csv]', nodes, cs)).toBeNull();
+    expect(resolveModelNodeId('[].[t]', nodes, cs)).toBeNull();
+  });
+});

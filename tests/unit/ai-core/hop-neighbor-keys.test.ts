@@ -80,4 +80,8 @@ describe('declared keys of a hop neighbor', () => {
   ])('says whether a nullable column has a default: %s', (_, defaultExpression, line) => {
     expect(presentColumnCompact(col('Note', { nullable: 'NULL', defaultExpression }))).toBe(line);
   });
+
+  it('reads nullability from the declaration, not from a column named nullable', () => {
+    expect(presentColumnCompact(col('nullable'))).toBe('nullable, int, not null');
+  });
 });

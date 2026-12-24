@@ -76,7 +76,7 @@ rules:
     enabled: true
     priority: 13
     category: target
-    pattern: "\\bCREATE\\s+TABLE(?:\\s+|\\s*(?=\\[))((?:(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*)\\.)*(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*))\\s+AS\\s+(?:SELECT|WITH)\\b"
+    pattern: "\\bCREATE\\s+TABLE(?:\\s+|\\s*(?=\\[))((?:(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*)\\.)*(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*))\\s+AS(?:\\s+|\\s*(?=\\())(?:\\(\\s*)*(?:SELECT|WITH)\\b"
     flags: giu
     description: CREATE TABLE AS SELECT target (Synapse/Fabric); the parser has already removed the column list and WITH options; the SELECT may open with a CTE
 
@@ -108,7 +108,7 @@ rules:
     enabled: true
     priority: 17
     category: target
-    pattern: "\\bUPDATE(?:\\s+|\\s*(?=\\[))((?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*))(?:\\s+|(?<=\\])\\s*)SET\\b"
+    pattern: "\\bUPDATE(?:\\s+|\\s*(?=\\[))((?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*))(?:\\s+|(?<=\\])\\s*)(?:WITH\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*)?SET\\b"
     flags: giu
     description: "UPDATE alias SET — anchors the statement and captures the alias; the parser binds it to a FROM/JOIN table of the same statement"
 
@@ -124,7 +124,7 @@ rules:
     enabled: true
     priority: 19
     category: target
-    pattern: "\\bCREATE\\s+EXTERNAL\\s+TABLE(?:\\s+|\\s*(?=\\[))((?:(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*)\\.)*(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*))\\s+AS\\s+(?:SELECT|WITH)\\b"
+    pattern: "\\bCREATE\\s+EXTERNAL\\s+TABLE(?:\\s+|\\s*(?=\\[))((?:(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*)\\.)*(?:\\[(?:[^\\]]|\\]\\])+\\]|[\\p{L}_@#][\\p{L}\\p{Nd}_@$#]*))\\s+AS(?:\\s+|\\s*(?=\\())(?:\\(\\s*)*(?:SELECT|WITH)\\b"
     flags: giu
     description: "CREATE EXTERNAL TABLE AS SELECT target (Synapse/Fabric); the parser has already removed the column list and WITH options; the SELECT may open with a CTE"
 
