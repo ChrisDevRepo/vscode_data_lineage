@@ -127,3 +127,22 @@ describe('shared directed removal policy', () => {
   });
 
 });
+
+describe('neighbor prune votes', () => {
+  it('resolves at the end of the walk when the other sender lies behind the voted object', () => {
+    // `c` and `d` feed each other: `d` sends to `c`, yet is never dispatched while `c` waits.
+    const { model, graph } = buildModel({ origin: 'dbo.a', nodes: [...'abcd'].map(n => ({ id: `dbo.${n}`, type: 'view', columns: [] })),
+      edges: ['ab', 'bc', 'cd', 'dc'].map(([s, t]) => ({ source: `dbo.${s}`, target: `dbo.${t}`, type: 'body' })) });
+    const engine = new NavigationEngine(model, graph, undefined, {});
+    engine.init({ origin: 'dbo.a', question: 'q', analysisMode: 'bb', direction: 'downstream',
+      depthIntent: { upstream: { levels: 0, exactness: 'exact' }, downstream: { levels: 'all', exactness: 'exact' } } });
+    const hops: string[] = [];
+    for (let focus = engine.getHopContext().focus_node; focus; focus = engine.getHopContext().focus_node) {
+      hops.push(String(focus.id));
+      expect(engine.submitFindings({ verdict: 'analyze', summary: 's', sections: [{ angle: 'technical', text: 's' }],
+        ...(focus.id === 'dbo.b' && { prune_neighbors: [{ id: 'dbo.c' }] }) })).toMatchObject({ ok: true });
+    }
+    expect(hops).toEqual(['dbo.a', 'dbo.b']);
+    expect([...engine.toJSON().removedSet].sort()).toEqual(['dbo.c', 'dbo.d']);
+  });
+});
