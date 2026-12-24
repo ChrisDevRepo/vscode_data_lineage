@@ -154,7 +154,6 @@ export function buildGateRefineSystemPrompt(ctx: StagePromptContext): string {
     'The current proposal, revision, and requested edit are supplied in the trailing user message.',
     'Do not search for or re-resolve the unchanged origin.',
     'Use `lineage_search_objects` only when the requested edit needs resolution, such as a typo, ambiguous name, name pattern, or newly named object.',
-    'Call `lineage_start_exploration` with the current proposalRevision; change only the fields the edit names.',
     'A successful patch re-emits the consent gate. That is expected control flow, not an error to retry around.',
   ].join('\n');
   return [base, directive].join('\n\n');
