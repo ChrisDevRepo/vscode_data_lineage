@@ -576,8 +576,11 @@ export function mergePresentResultRepairPatch(
     if (key === 'sections') {
       const sent = value as CallSection[];
       if (sent.every(indexed)) {
-        updates.sections = (draft.sections ?? []).map((held, at) => {
+        // A removed held section goes even when a sent entry takes its label.
+        const removed = new Set((draft.remove_sections ?? []).map(label => sectionKey({ label })));
+        updates.sections = (draft.sections ?? []).flatMap((held, at) => {
           const entry = sent.find(item => item.index === at);
+          if (!entry && removed.has(sectionKey(held))) return [];
           return entry ? { ...held, label: entry.label, ...(entry.node_ids !== null ? { node_ids: entry.node_ids } : {}), ...(entry.text ? { text: entry.text } : {}) } : held;
         });
         continue;
@@ -615,7 +618,8 @@ export function mergePresentResultRepairPatch(
   }
   if (patch.remove_sections?.length || draft.remove_sections) updates.remove_sections = [...dropped.values()];
   const listed = updates.sections ?? draft.sections;
-  if (listed && patch.remove_sections?.length) updates.sections = listed.filter(section => !dropped.has(sectionKey(section)));
+  // While text leaves are owed, a rejected `sections` patch leaves the held list as is: their indexes address it.
+  if (listed && dropped.size > 0 && (patch.sections || !authorization.sectionTextLeaves)) updates.sections = listed.filter(section => !dropped.has(sectionKey(section)));
   // The draft is complete once its call has passed the held re-check
   // ({@link PresentResultDraftSchema}).
   return { ...draft, ...updates } as PresentResultInput;
