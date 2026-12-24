@@ -40,8 +40,8 @@ export interface ScreenStateInput {
    * `undefined` when no bookmark is applied.
    */
   readonly bookmarkEdges: readonly (readonly [string, string, string])[] | undefined;
-  /** Origin of the exploration proposal awaiting approval; `undefined` when none is held. */
-  readonly pendingOrigin?: string;
+  /** Origin and planned objects of the proposal awaiting approval; `undefined` if none is held. */
+  readonly pending?: { readonly origin: string; readonly nodeIds?: readonly string[] };
 }
 
 /** Inputs of one stored-run recall query. */
@@ -253,7 +253,7 @@ export function presentScreenState(input: ScreenStateInput): { screen: Record<st
     analysis: presentAnalysis(asRecord(extras?.analytics) as ScreenStateExtras['analytics']),
     bookmark: presentBookmark(asRecord(extras?.bookmark) as ScreenStateExtras['bookmark'], input.bookmarkEdges),
     ai_run: presentAiRun(resolveAppliedRun(input), input.getDdl, livePreviewIds(input)),
-    ...(input.pendingOrigin !== undefined && { exploration_awaiting_approval: { origin: input.pendingOrigin } }),
+    ...(input.pending && { exploration_awaiting_approval: { origin: input.pending.origin, node_ids: input.pending.nodeIds } }),
     view: {
       level: input.graphMode === 'overview' ? 'overview' : 'object',
       visible_nodes: asCount(input.visibleNodes),

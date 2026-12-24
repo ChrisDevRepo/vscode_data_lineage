@@ -85,7 +85,7 @@ export const TOOL_DEFS = [
   },
   {
     name: 'lineage_get_screen_state', inputSchema: GetScreenStateInputSchema, effect: 'read', defaultRead: { target: 'screen', ids: [] },
-    modelDescription: 'Returns the screen card (active trace, graph analysis, applied bookmark, view) or recalls the stored run.',
+    modelDescription: 'Returns the screen card (active trace, graph analysis, applied bookmark, view, plan awaiting approval) or recalls the stored run.',
     progressLabel: 'Reading screen state…',
   },
   {

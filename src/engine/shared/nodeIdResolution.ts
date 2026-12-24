@@ -25,7 +25,7 @@ export function resolveModelNodeId(raw: string, nodeMap: Map<string, unknown>, i
   if (identifierCaseSensitive) {
     if (nodeMap.has(input)) return input;
     const canonical = normalizeName(input, true);
-    return nodeMap.has(canonical) ? canonical : null;
+    return nodeMap.has(canonical) ? canonical : fileSourceNamed(input, nodeMap, true);
   }
 
   const candidates = new Set<string>([input, input.toLowerCase(), normalizeName(input)]);
@@ -38,7 +38,18 @@ export function resolveModelNodeId(raw: string, nodeMap: Map<string, unknown>, i
     if (candidates.has(key.toLowerCase())) return key;
   }
 
-  return null;
+  return fileSourceNamed(input, nodeMap, false);
+}
+
+/** A file source id is a hash: the `[].[file]` name shown for it resolves when one file owns it. */
+function fileSourceNamed(input: string, nodeMap: Map<string, unknown>, identifierCaseSensitive: boolean): string | null {
+  if (!input.startsWith('[].[')) return null;
+  const wanted = schemaKey(input, identifierCaseSensitive);
+  const owners = [...nodeMap].filter(([, value]) => {
+    const node = value as { name: string; externalType?: string } | null;
+    return node?.externalType === 'file' && schemaKey(`[].${quoteIdentifier(node.name)}`, identifierCaseSensitive) === wanted;
+  });
+  return owners.length === 1 ? owners[0][0] : null;
 }
 
 /** Legacy short key used only to resolve saved external-file references. */

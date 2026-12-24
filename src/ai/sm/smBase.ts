@@ -1615,6 +1615,7 @@ export class NavigationEngine {
       hopCount,
       identifierCaseSensitive: this.identifierCaseSensitive,
       scopeCount: this.scopeNodeIds.size,
+      nodeIds: [...this.scopeNodeIds],
       origin: this.originNodeId ?? '',
       originLabel,
       missionBrief: this.currentMissionBrief ?? undefined,

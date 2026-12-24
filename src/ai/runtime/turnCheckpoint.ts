@@ -29,7 +29,7 @@ const summary = z.strictObject({
   bySchema: z.record(z.string(), z.strictObject({ ...totals, byType: z.record(z.string(), leaf) })),
   ambiguousObjectNames: z.record(z.string(), strings).optional(),
   activeFilters: z.strictObject({ schemas: strings, types: strings, nodeIds: strings, passNodeIds: strings.optional() }),
-  selectedSchemas: strings.optional(),
+  selectedSchemas: strings.optional(), nodeIds: strings.optional(),
   exclusions: z.strictObject({
     rules: z.array(exclusion.extend({ pattern: z.string() })), named: exclusion,
   }).optional(),

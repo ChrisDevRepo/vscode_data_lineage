@@ -618,7 +618,8 @@ export function mergePresentResultRepairPatch(
   }
   if (patch.remove_sections?.length || draft.remove_sections) updates.remove_sections = [...dropped.values()];
   const listed = updates.sections ?? draft.sections;
-  // While text leaves are owed, a rejected `sections` patch leaves the held list as is: their indexes address it.
+  // While text leaves are owed, a rejected `sections` patch leaves the held list as is:
+  // their indexes address it.
   if (listed && dropped.size > 0 && (patch.sections || !authorization.sectionTextLeaves)) updates.sections = listed.filter(section => !dropped.has(sectionKey(section)));
   // The draft is complete once its call has passed the held re-check
   // ({@link PresentResultDraftSchema}).

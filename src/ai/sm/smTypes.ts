@@ -383,6 +383,8 @@ export interface ScopeSummary {
   hopCount: number;
   /** Total node count across the scope (bodied + non-bodied) — drives the "N nodes" header. */
   scopeCount: number;
+  /** Ids of the in-scope nodes; absent on a summary built before this field existed. */
+  nodeIds?: string[];
   /** Origin node id captured at `start_exploration` — anchors the BFS root. */
   origin: string;
   /** Human-readable origin label for gate/UI summaries; falls back to `origin` when unresolved. */
@@ -481,7 +483,10 @@ export interface SmResult {
    * writer is in {@link prunedWriters}. Absent when no kept node has one.
    */
   outsideWriters?: Record<string, string[]>;
-  /** The same for the readers where the walk downstream was cut; `[]`: readers outside the result, none named. */
+  /**
+   * The same for the readers where the walk downstream was cut; `[]`: readers
+   * outside the result, none named.
+   */
   outsideReaders?: Record<string, string[]>;
   /**
    * Node id → sorted, distinct ids of its in-scope writers left out of the result: pruned by the AI
