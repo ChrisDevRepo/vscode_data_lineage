@@ -406,7 +406,7 @@ definitions:
   # Final report: length and order of the sections, sent right after the user's question. Free to change.
   synthesis_evidence_order:
     scope: shared
-    text: 'Length follows the captured evidence, not the question. Sections run in graph order — terminal sources, then each transform, then the origin and what reads it.'
+    text: 'Length follows the captured evidence, not the question. Sections run in graph order, from terminal sources to final targets.'
   # Column trace, final report: how briefly an object is treated that only filters or joins. Free to change.
   synthesis_ct_non_value_nodes:
     scope: ct
