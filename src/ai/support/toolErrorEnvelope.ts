@@ -115,7 +115,7 @@ const OUTSIDE_SCOPE_TEXTS = {
 
 const PROCEDURE_OUTPUT_REPAIR = {
   hint: 'Set writes_to to the in-scope table the procedure writes or deletes from. When there is none, send one entry per received column it reads: that column as out_col and as source, writes_to null.',
-  step: 'For a write beyond scope, name the destination column and the boundary that ends the trace.',
+  step: 'Name a write beyond scope in the section fields, not in writes_to.',
 } as const;
 
 const TARGET_COLUMNS_STEP = 'For CT, match the requested columns to the origin and send one name per /targetColumns entry.';
