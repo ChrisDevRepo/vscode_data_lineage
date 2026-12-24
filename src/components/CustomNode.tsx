@@ -129,7 +129,7 @@ export function TraceNeighborPickerToolbar({
           >
             <span className="ln-trace-node-picker__type">{SHORT_TYPE_LABELS[option.objectType]}</span>
             <span className="ln-trace-node-picker__name">
-              [{option.schema}].{option.label}
+              {option.schema ? `[${option.schema}].` : ''}{option.label}
               {picker.action === 'prune' ? formatPruneCutSuffix(option) : ''}
               {option.disabledReason && <span className="ln-trace-node-picker__reason"> {option.disabledReason}</span>}
             </span>
