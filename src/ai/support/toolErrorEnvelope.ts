@@ -531,7 +531,7 @@ export const ISSUES = {
       },
       unbound_procedure_output_upstream: {
         reason: 'This procedure output has no write destination.',
-        hint: "Set writes_to to the received column that out_col names, also when the procedure only deletes its rows. A DELETE's sources are the columns its condition reads, as combine or filter.",
+        hint: "Set writes_to to the received column that out_col names, also when the procedure only deletes its rows.",
         step: 'Copy node and col of the `<column_trace>` Incoming columns entry for out_col into writes_to.',
       },
       delete_target: { reason: 'A DELETE never produces direct lineage.', hint: "A DELETE's sources are the columns its condition reads, each with transforms filter or combine.", step: 'Replace each source of this entry with a column the DELETE condition reads.' },
