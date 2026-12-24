@@ -494,6 +494,40 @@ function substituteCteDmlTargets(sql: string, identifierCaseSensitive: boolean):
   return applyEdits(sql, edits);
 }
 
+/**
+ * Rewrites the target of `UPDATE x SET column` where `x` is a joining CTE or APPLY subquery that
+ * selects `alias.column`: SQL Server writes that one table through it (error 4405).
+ */
+function substituteJoinUpdateTargets(sql: string, identifierCaseSensitive: boolean): string {
+  const key = (name = ''): string => normalizeColName(name, identifierCaseSensitive);
+  const mask = sqlCommentMask(sql, { markLiterals: true });
+  const scan: AliasScan = { mask, unclosedFrom: Infinity };
+  const lists = [...sql.matchAll(/\bWITH\b/giu)].flatMap(found => readCteList(sql, mask, found.index) ?? []);
+  const update = new RegExp(`\\bUPDATE\\s+(${ANY_IDENT.source})\\s+SET\\s+(?:(?:${ANY_IDENT.source})\\.)?(${ANY_IDENT.source})\\s*[-+*/%&|^]?=`, 'giu');
+  const edits: TextEdit[] = [];
+  for (const { 0: head, 1: name, 2: column, index: at } of sql.matchAll(update)) {
+    const bound = resolveAliasTarget(sql, scan, at, 'UPDATE'.length, name, identifierCaseSensitive, true);
+    let query: { from: number; to: number } | undefined = lists.find(list => skip(sql, '\\s*', list.end) === at)
+      ?.definitions.find(cte => key(cte.name) === key(bound ?? '') && !/\)\s*AS\s*\($/iu.test(sql.slice(0, cte.from)));
+    for (const apply of topLevelText(sql, mask, at, scanStatement(sql, mask, at, 'UPDATE'.length).end).matchAll(/\bAPPLY\s*\(/giu)) {
+      const close = closingParen(sql, mask, at + apply.index + apply[0].length - 1);
+      const alias = new RegExp(`^\\s*(?:AS\\s+)?(${ANY_IDENT.source})(?![\\p{L}\\p{Nd}_@$#]|\\s*\\()`, 'iu').exec(sql.slice(close + 1))?.[1];
+      if (!bound && close >= 0 && key(alias) === key(name)) query = { from: at + apply.index + apply[0].length, to: close };
+    }
+    if (!query || isReadOnlyQuery(sql, mask, query.from, query.to)) continue;
+    const text = sql.slice(query.from, query.to).trim();
+    const own = sqlCommentMask(text, { markLiterals: true });
+    const list = topLevelText(text, own, 0, text.length).replace(/#/g, (_, i) => text[i]).split(/\bFROM\b/iu)[0];
+    const item = new RegExp(`^\\s*(?:SELECT\\s+(?:TOP\\s*(?:\\d+|\\( *\\))\\s*)?)?(${ANY_IDENT.source})\\.(${ANY_IDENT.source})\\s*$`, 'iu');
+    const qualifier = list.split(',').map(part => item.exec(part)).find(found => key(found?.[2]) === key(column))?.[1];
+    const table = qualifier && resolveAliasTarget(text, { mask: own, unclosedFrom: Infinity }, 0, 'SELECT'.length, qualifier, identifierCaseSensitive);
+    const from = at + head.indexOf(name, 'UPDATE'.length);
+    // A name followed by `(` is a table function, not the written table.
+    if (table && !text.split(table).slice(1).some(rest => rest.trimStart().startsWith('('))) edits.push({ from, to: from + name.length, text: table });
+  }
+  return applyEdits(sql, edits);
+}
+
 /** A dotted table name, each part regular or delimited; sticky, so a caller sets `lastIndex`. */
 const TABLE_NAME_RE = /(?:\[(?:[^\]]|\]\])*\]|[\p{L}\p{Nd}_@$#]+)(?:\.(?:\[(?:[^\]]|\]\])*\]|[\p{L}\p{Nd}_@$#]*))*/uy;
 /**
@@ -667,6 +701,7 @@ export function parseSqlBody(
   clean = normalizeAnsiCommaJoins(clean);
 
   clean = substituteCteDmlTargets(clean, identifierCaseSensitive);
+  clean = substituteJoinUpdateTargets(clean, identifierCaseSensitive);
   const mutations = collectMutations(clean, identifierCaseSensitive);
 
   for (const rule of rules) {

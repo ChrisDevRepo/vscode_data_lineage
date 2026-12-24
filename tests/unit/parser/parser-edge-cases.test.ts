@@ -454,6 +454,34 @@ describe('CTE exclusion', () => {
     },
   ]);
 
+  const JOINED = 'SELECT o.Amount, o.Qty AS Units, c.Name FROM dbo.Orders o JOIN dbo.Customer AS c ON c.Id = o.CustId';
+  it.each([
+    ['a joining CTE, alias-qualified column', `WITH x AS (${JOINED}) UPDATE x SET x.Amount = 0`, 'orders'],
+    ['a joining CTE through a FROM alias', `WITH x AS (${JOINED}) UPDATE t SET t.Name = '' FROM x AS t`, 'customer'],
+    ['a CTE that uses APPLY', 'WITH x AS (SELECT o.Id, l.Qty FROM dbo.Orders o CROSS APPLY (SELECT TOP 1 * FROM dbo.Line WHERE OrderId = o.Id) l) UPDATE x SET Qty = 0', 'line'],
+    ['an alias of a joining APPLY', 'UPDATE a SET a.Qty = 0 FROM dbo.Orders o CROSS APPLY (SELECT l.Qty, p.Name FROM dbo.Line l JOIN dbo.Product p ON p.Id = l.ProductId WHERE l.OrderId = o.Id) a', 'line'],
+    ['an APPLY alias repeated inside a subquery', 'UPDATE a SET a.q=0 FROM dbo.O o CROSS APPLY (SELECT l.q,p.n FROM dbo.L l JOIN dbo.P p ON p.id=l.id WHERE EXISTS(SELECT 1 FROM dbo.O o2 CROSS APPLY (SELECT z.q FROM dbo.Z z JOIN dbo.Y y ON 1=1) a)) a', 'l'],
+  ])('writes the table of the SET column: %s', (_name, sql, table) => {
+    const result = parseSqlBody(PARSE_RULES, sql);
+    expect(result.targets).toEqual([`[dbo].[${table}]`]);
+    expect(result.mutations.map(m => m.parts.join('.').toLowerCase())).toEqual([`dbo.${table}`]);
+  });
+
+  it.each([
+    ['an unqualified column of a join', 'WITH x AS (SELECT Amount, c.Name FROM dbo.Orders o JOIN dbo.Customer c ON c.Id = o.CustId) UPDATE x SET Amount = 0'],
+    ['SELECT * over a join', 'WITH x AS (SELECT * FROM dbo.Orders o JOIN dbo.Customer c ON c.Id = o.CustId) UPDATE x SET Amount = 0'],
+    ['DELETE through a joining CTE (Msg 4405)', `WITH x AS (${JOINED}) DELETE FROM x`],
+    ['limit: a column renamed in the CTE', `WITH x AS (${JOINED}) UPDATE x SET Units = 0`],
+    ['limit: a CTE column list', 'WITH x (Name, Amount) AS (SELECT o.Amount, c.Name FROM dbo.Orders o JOIN dbo.Customer c ON c.Id = o.CustId) UPDATE x SET Amount = 0'],
+    ['limit: a CTE over a joining CTE', `WITH a AS (${JOINED}), b AS (SELECT * FROM a) UPDATE b SET Name = ''`],
+    ['limit: MERGE into a joining CTE', `WITH x AS (${JOINED}) MERGE INTO x AS t USING dbo.Src s ON s.Id = t.Amount WHEN MATCHED THEN UPDATE SET t.Amount = s.Id;`],
+    ['limit: an APPLY column list', 'UPDATE a SET a.q=0 FROM dbo.O o CROSS APPLY (SELECT l.n,p.q FROM dbo.L l JOIN dbo.P p ON p.id=l.id) AS a(q,n)'],
+  ])('writes nothing: %s', (_name, sql) => {
+    const result = parseSqlBody(PARSE_RULES, sql);
+    expect(result.targets).toEqual([]);
+    expect(result.mutations).toEqual([]);
+  });
+
   it('excludes every CTE name when several are declared', () => {
     const result = parseSqlBody(PARSE_RULES, 
       'WITH A AS (SELECT 1), B AS (SELECT 2) SELECT * FROM A JOIN B ON 1=1 JOIN [dbo].[T1] ON 1=1',

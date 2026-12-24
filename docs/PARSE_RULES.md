@@ -54,7 +54,7 @@ SQL body does not give.
 | Object link and column trace | `DELETE` | a delete link; it supplies no column value. `DELETE FROM` also reads the table |
 | Object link and column trace | Temp tables and table variables | no objects; a calculation through them is followed inside one procedure only |
 | Object link and column trace | Cursor | links may be incomplete; the object shows a warning |
-| Object link and column trace | `INSERT`, `UPDATE`, `DELETE` or `MERGE` through a CTE that joins several tables or uses `APPLY` | the tables are read; the write link can be missing |
+| Object link and column trace | `INSERT`, `UPDATE`, `DELETE` or `MERGE` through a CTE that joins several tables or uses `APPLY` | the tables are read; the write link is kept only for `UPDATE x SET column`, where the CTE or the `APPLY` subquery `x` selects `alias.column`. Otherwise it can be missing |
 | Object link only | `EXEC schema.proc` or `EXEC db.schema.proc` | a call link; a column trace does not follow it |
 | Object link only | `TRUNCATE TABLE` | a delete link; a column trace does not follow it |
 | Object link only | `OPENROWSET(BULK ...)`, `COPY INTO`, `BULK INSERT` | a file node; a column trace ends there |
