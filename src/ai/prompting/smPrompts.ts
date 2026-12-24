@@ -38,7 +38,7 @@ export function buildPassthroughReAnchor(
 
 /** Lead of a hop that offers `lineage_prune_current`: the prune decision precedes the task. */
 export const SELF_PRUNE_LEAD =
-  'First decide whether this object\'s SQL is part of the lineage the question asks for (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.';
+  'First decide whether this object\'s SQL contributes anything to the question (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.';
 
 /**
  * The sub-question a self-pruning hop serves for a task. A task forwarded without a question
