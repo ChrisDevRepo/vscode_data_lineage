@@ -325,7 +325,7 @@ export function buildGateReplySystemPrompt(): string {
     '- change — the reply asks for a change to the plan (add, remove, narrow, redirect, re-column, a new depth), whether or not the plan already matches it.',
     '- cancel — the reply declines approval or abandons the exploration (including a bare "no", "stop", or "cancel").',
     '- other — any other reply, such as a question or request that does not accept the plan.',
-    'A change must name what to change; a bare refusal is cancellation, not a change. A question asking for an explanation without starting analysis is other, not cancellation.',
+    'A change must name what to change; a bare refusal is cancellation, not a change.',
     'Answer with exactly one action; never quote or restate the plan.',
   ].join('\n');
 }
