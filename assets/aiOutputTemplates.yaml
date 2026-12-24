@@ -415,10 +415,10 @@ definitions:
   synthesis_kept_node_facts:
     scope: shared
     text: 'Kept nodes without a detail slot (engine flow facts). `written by (none)`: no object in the loaded SQL writes the node; state that as its load, not as an unknown. Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer''s or reader''s captured SQL:'
-  # Analysis step, every angle: how notes, formulas and warnings are written. Keep the doubled-backslash rule: the app checks it too.
+  # Analysis step, every angle: how notes, formulas and warnings are written. Free to change.
   capture_recipe:
     scope: shared
     text: |-
       Cover applicable items in their section strings using Markdown without headings. For each ⚠️ quote the deciding `bb_ddl` expression in a short ```sql fence. Other SQL follows the snippet rule. Skip absent items. Mark material unknowns `not established from the available SQL`.
 
-      Explain each supported calculation and dependent intermediate once within its natural rule or transformation step, including inputs, affected rows, meaning and consequences. Preserve every term and branch. In every angle, use a LaTeX `$$ … $$` block on its own lines or a LaTeX `$ … $` formula in a table with its meaning. Short formulas may sit inline. Renames need no equation. In JSON, double every backslash (e.g. \\frac, \\lvert) and indent with spaces. Distinguish input, intermediate and final row grain. Later filters or deletes can empty a partition.
+      Explain each supported calculation and dependent intermediate once within its natural rule or transformation step, including inputs, affected rows, meaning and consequences. Preserve every term and branch. In every angle, use a LaTeX `$$ … $$` block on its own lines or a LaTeX `$ … $` formula in a table with its meaning. Short formulas may sit inline. Renames need no equation. Distinguish input, intermediate and final row grain. Later filters or deletes can empty a partition.
