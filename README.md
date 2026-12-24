@@ -82,18 +82,21 @@ For the full feature catalogue, settings, and customisation paths see [`docs/FEA
 
 ## Limitations
 
-The lineage graph is built from database DDL/catalog metadata only. The following are out of scope:
+The app shows the lineage of **relational objects**: tables, views, functions and stored procedures, read from the DDL and catalog of one SQL database. Graph, vector, JSON and AI features of the database are not modelled. SQL that uses them is loaded; what cannot be read adds no link.
 
-- **External ingestion pipelines** — ADF, SSIS, Spark, Fabric Dataflow, or any ETL/ELT process that writes *into* the database from an external source. Target tables appear as leaves; the upstream pipeline does not.
+The following are out of scope:
+
+- **External ingestion pipelines** — ADF, SSIS, Spark, Fabric Dataflow, or any ETL/ELT process that writes *into* the database from an external source. Target tables appear as leaves; the upstream pipeline does not. This includes dbt models stored as tables: dbt sends their load statement from outside. dbt models stored as views have their links.
 - **Cross-database / cross-server flow** — fully qualified three- or four-part references can surface as virtual external nodes, but the remote database internals are not introspected.
 - **Dynamic SQL** — `EXEC(@sql)`, `EXEC @proc` and `sp_executesql` cannot be analysed statically; the object shows a warning.
 - **Cursors** — links may be incomplete; the object shows a warning.
 - **Temp tables** — `#temp` and `##global` tables are not objects and do not connect procedures.
-- **Other DDL** — apart from `CREATE TABLE AS SELECT` (also external), DDL such as `ALTER TABLE ... SWITCH` or `RENAME OBJECT` is not read and adds no link.
+- **Code and calls outside T-SQL** — scripts and queries in the text of `sp_execute_external_script`, web calls with `sp_invoke_external_rest_endpoint`, SQL Agent jobs and `xp_cmdshell` are not read. The object shows no warning.
+- **Other DDL** — apart from `CREATE TABLE AS SELECT` (also external), DDL such as `ALTER TABLE ... SWITCH` or `RENAME OBJECT` is not read as a flow. The catalog can still list both tables of a `SWITCH`; they then appear as read.
 - **End of a column trace** — it ends at the column that holds JSON or XML, at a file and at another database.
 - **Unqualified references** — references without a schema prefix are ambiguous; metadata may resolve some known dependencies, but dynamic/default-schema cases may not resolve.
 - **Triggers, synonyms and other object kinds** — only tables, views, functions, stored procedures and external objects are loaded. Triggers, synonyms, CLR modules, extended stored procedures, sequences and user-defined types are not: they do not appear as nodes, and references made through them do not become edges.
-- **Features that are not database objects** — built-in and function-style features (JSON, XML, vector, `PREDICT`, SQL Graph syntax), types, column methods and variables get no objects or links of their own. The tables around them are read as usual.
+- **Graph, vector, JSON and AI features** — SQL Graph relations (`MATCH`), vector indexes and searches, JSON and XML content, external models, `PREDICT` and AI functions get no objects or links of their own. Node and edge tables appear as ordinary tables, `json` and `vector` columns as ordinary columns, and the tables around these features are read as usual. A table named only inside `VECTOR_SEARCH(TABLE = ...)` or `PREDICT(DATA = ...)` is linked only when the catalog lists it.
 - **Unreadable definitions** — a stored procedure created `WITH ENCRYPTION`, or one whose definition the connected user may not view, is shown as a node without its own dependencies and marked with a warning; its body cannot be read.
 
 Supported platforms are SQL Server, Azure SQL, Fabric Data Warehouse and Synapse Dedicated SQL Pool. Synapse serverless SQL pool is not supported. What is read for object links and column traces is listed in [`docs/PARSE_RULES.md`](docs/PARSE_RULES.md#what-is-read).
