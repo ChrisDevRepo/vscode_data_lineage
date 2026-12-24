@@ -3497,9 +3497,10 @@ export class NavigationEngine {
 
     const targets = new Set(this.tracer?.targetColumns.map(name => this.identifierKey(name)));
     const originComputed = computedColumns(this.nodeMap.get(this.originNodeId!), this.model.identifierCaseSensitive);
-    // A string keeps its quotes under `columnKey`, so only a bare or delimited name matches.
+    // Functions, date parts, types and strings are longer matches, so they equal no column name.
+    const name = ANY_IDENT.source, noColumn = `(?:DATE\\w+|(?:TRY_)?CONVERT)\\s*\\(\\s*${name}|AS\\b\\s*${name}|(?:${name}\\s*\\.\\s*)*${name}\\s*\\(`;
     const usesTarget = (formula = '') => this.effectiveDirection() !== 'upstream' && joinSqlLines(formula)
-      .match(new RegExp(`${PASS1_CLEANSE_RE.source}|${ANY_IDENT.source}`, 'gu'))?.some(name => targets.has(this.columnKey(name)));
+      .match(new RegExp(`${noColumn}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu'))?.some(found => targets.has(this.columnKey(found)));
     const targetColumnDefaults = targets.size
       ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
         ?.filter(col => targets.has(this.identifierKey(col.name))
