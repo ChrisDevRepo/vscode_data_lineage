@@ -112,19 +112,20 @@ function readOverBudgetNotice(toolName: string, rejection: ToolRejection): OverB
  * recoverable, so it renders inline rather than as the turn's error.
  *
  * A result a phase honored as a control (discovery's `reroute` into the consent-gated exploration
- * path) is no error and queues nothing, since no inline answer follows. A follow-up refuses the
- * scope without a reroute, so its notice is queued.
+ * path) is no error and queues nothing, since no inline answer follows. A follow-up, or a turn
+ * with the approval card held, refuses the scope without a reroute, so its notice is queued.
  *
  * @param budget - Names the settings the notice points to.
  * @param isError - The result ended the call as a rejection.
  */
-export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice'>, budget: Pick<TurnTokenBudget, 'settingName'>, toolName: string, isError: boolean, rejection: ToolRejection | null): void {
+export function queueDiscoveryBudgetNotice(session: Pick<AiSession, 'queueClosingNotice' | 'phase'>, budget: Pick<TurnTokenBudget, 'settingName'>, toolName: string, isError: boolean, rejection: ToolRejection | null): void {
   if (!isError) return;
   const notice = rejection && readOverBudgetNotice(toolName, rejection);
   if (!notice) return;
   const scope = notice.nodes !== null && notice.nodes > 0 ? ` (${notice.nodes} projected nodes)` : '';
+  const wayOut = session.phase.kind === 'awaiting_gate' ? 'Refine the open plan' : 'Ask for a detailed analysis';
   session.queueClosingNotice(
     'discovery_budget',
-    `**Discovery budget reached** — \`${notice.toolName}\` was rejected${scope}: the requested scope is more than a quick answer loads (\`${budget.settingName('ai.discoveryNodeCap')}\`, \`${budget.settingName('ai.discoveryTokenBudget')}\`). Ask for a detailed analysis to cover it.`,
+    `**Discovery budget reached** — \`${notice.toolName}\` was rejected${scope}: the requested scope is more than a quick answer loads (\`${budget.settingName('ai.discoveryNodeCap')}\`, \`${budget.settingName('ai.discoveryTokenBudget')}\`). ${wayOut} to cover it.`,
   );
 }

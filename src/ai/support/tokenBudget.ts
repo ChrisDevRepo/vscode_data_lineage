@@ -77,8 +77,8 @@ export interface TurnTokenBudget {
  * Discovery scope budget check, run before the catalog handler on each scope-expanding request.
  * On overflow the whole request is refused, never truncated. In discovery an oversized
  * `lineage_get_scope_bundle` reroutes to SM entry (the consent gate opens there); a follow-up on a
- * presented result gets it as a correction. Counts use `countTokens` (`tokenCount.ts`), so the
- * check and the request's own figure share one counter.
+ * presented result, and a turn with an approval card held, get it as a correction. Counts use
+ * `countTokens` (`tokenCount.ts`), so the check and the request's own figure share one counter.
  *
  * @returns `null` when the request fits both caps; otherwise the rejection.
  */

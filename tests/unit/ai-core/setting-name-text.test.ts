@@ -24,7 +24,7 @@ function discoveryNotice(budget: ReturnType<typeof shippedTurnBudget>): string {
   const queueClosingNotice = vi.fn();
   const rejection = readToolError(checkScopeTokens(budget, 1_000_000, 0, 0))!;
   expect(rejection.code).toBe(REJECTION_CODES.overDiscoveryBudget);
-  queueDiscoveryBudgetNotice({ queueClosingNotice }, budget, 'lineage_get_object_detail', true, rejection);
+  queueDiscoveryBudgetNotice({ queueClosingNotice, phase: { kind: 'idle' } }, budget, 'lineage_get_object_detail', true, rejection);
   return queueClosingNotice.mock.calls[0]![1] as string;
 }
 

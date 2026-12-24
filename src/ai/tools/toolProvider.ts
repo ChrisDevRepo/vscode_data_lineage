@@ -291,12 +291,13 @@ class ToolHandler implements ToolServices {
     const parsed = parseToolInput(GetScopeBundleModelSchema, input);
     if (!parsed.ok) return this.logAndReturn('lineage_get_scope_bundle', parsed.error, input);
     const sess = this.getSession();
-    const followUp = this.deriveLmStage(sess).kind === 'completed';
-    const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, followUp, sess.columnStore, msg => this.logger.debug(msg));
+    // Neither a follow-up nor a held card can open an exploration from a lookup.
+    const answerOnly = this.deriveLmStage(sess).kind === 'completed' ? 'follow_up' : sess.phase.kind === 'awaiting_gate' && 'card_open';
+    const bundle = getScopeBundle(this.requireModel(), this.requireGraph(), sess.filter, parsed.data, this.budget, answerOnly, sess.columnStore, msg => this.logger.debug(msg));
     if ('nodes' in bundle) this.storeScopeWhenDiscovering(sess, bundle);
     const result = this.logAndReturn('lineage_get_scope_bundle', bundle, input);
     // Over-budget scope is too large inline: a discovery turn walks it hop by hop instead.
-    return !followUp && result.rejection?.code === REJECTION_CODES.overDiscoveryBudget ? { ...result, control: { kind: 'reroute' } } : result;
+    return !answerOnly && result.rejection?.code === REJECTION_CODES.overDiscoveryBudget ? { ...result, control: { kind: 'reroute' } } : result;
   }
 
   public startExploration(input: unknown, servedSchema: z.ZodType, binding: ToolCallContext['ctStartBinding']) {

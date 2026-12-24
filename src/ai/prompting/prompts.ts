@@ -146,9 +146,10 @@ export function buildPhasePrompt(
  * texts.
  *
  * The `over_discovery_budget` guard is unmentioned on purpose: in discovery only
- * `lineage_get_scope_bundle` can fire it, the call site always honors its `reroute` control
+ * `lineage_get_scope_bundle` can fire it, the call site honors its `reroute` control
  * (`ToolResult.control`), and graph dispatch hands the turn to SM entry, so prose about that path
- * is never reachable. A follow-up's refusal is a correction, not a reroute.
+ * is never reachable. A refusal in a follow-up or with the approval card held is a correction, not
+ * a reroute; its hint says what to do.
  *
  * @param filterHidesObjects - The view's filters hide an object: adds how a question about one is
  *   answered. Discovery only, so a trace request at SM entry still reaches the proposal.

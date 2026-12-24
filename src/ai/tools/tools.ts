@@ -393,9 +393,9 @@ export function getObjectDetail(
  * @param graph - The whole model's graph.
  * @param activeFilter - The user's filter, or null when none is set.
  * @param budget - The calling turn's budget the discovery guard is measured against.
- * @param followUp - The caller is a follow-up on a presented result: an over-budget scope is
- *   refused with the edit hint and no `scope_proposal`, since a follow-up never opens an
- *   exploration.
+ * @param answerOnly - The caller can open no exploration (a follow-up on a presented result, or a
+ *   turn with the approval card held): an over-budget scope is refused with that variant's hint
+ *   and no `scope_proposal`.
  * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `origin` resolves to a
  *   different canonical spelling.
  */
@@ -405,7 +405,7 @@ export function getScopeBundle(
   activeFilter: SerializedFilterState | null,
   input: GetScopeBundleInput,
   budget: TurnTokenBudget,
-  followUp: boolean,
+  answerOnly: 'follow_up' | 'card_open' | false,
   store?: ColumnStore,
   onDebug?: (msg: string) => void,
 ) {
@@ -435,9 +435,9 @@ export function getScopeBundle(
   const { nodeIds, edgeIds } = traceNodeWithLevels(walkGraph, origin, levels(upstreamDepth), levels(downstreamDepth),
     (id, side, level) => (side === 'upstream' ? upstreamDistance : downstreamDistance).set(id, level));
 
-  // A follow-up edits its presented result; a first trace is offered the scope as a proposal.
-  const overBudgetScope = (nodes: number, tokens: number, bytes: number) => (followUp
-    ? checkScopeTokens(budget, nodes, tokens, bytes, { variant: 'follow_up' })
+  // An answer-only turn gets a correction; a first trace is offered the scope as a proposal.
+  const overBudgetScope = (nodes: number, tokens: number, bytes: number) => (answerOnly
+    ? checkScopeTokens(budget, nodes, tokens, bytes, { variant: answerOnly })
     : checkScopeTokens(budget, nodes, tokens, bytes, {}, {
       scope_proposal: { origin: originNode.id, upstream_depth: upstreamDepth, downstream_depth: downstreamDepth },
     }));

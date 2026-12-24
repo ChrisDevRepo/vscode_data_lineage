@@ -356,6 +356,7 @@ export const ISSUES = {
         reason: OVER_BUDGET,
         hint: 'A follow-up does not load a scope this large: edit the presented result with lineage_present_result, or ask the user to narrow the scope or start a new trace.',
       },
+      card_open: { reason: OVER_BUDGET, hint: 'An approval card is open, so no larger analysis starts here: answer in chat; for more facts, read single objects with lineage_get_object_detail.' },
     },
   },
   [REJECTION_CODES.overActiveScopeBudget]: {
