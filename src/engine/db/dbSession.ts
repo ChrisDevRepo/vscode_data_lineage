@@ -3,7 +3,7 @@
  */
 
 import type { SimpleExecuteResult, IServerInfo } from '../../types/database';
-import type { ConnectionProviderId, StoredConnectionInfo } from '../shared/bridgeContract';
+import type { StoredConnectionInfo } from '../shared/bridgeContract';
 
 /** Per-request limits a caller may impose on {@link DbSession.executeSimpleQuery}. */
 export interface DbQueryOptions {
@@ -20,7 +20,6 @@ export interface DbQueryOptions {
  * `displayValue` strings.
  */
 export interface DbSession {
-  readonly provider: ConnectionProviderId;
   /** Persistable, credential-free description of the connection. */
   readonly connectionInfo: StoredConnectionInfo;
   /**
@@ -87,7 +86,6 @@ function connectionErrorMessage(err: unknown): string {
 
 /** Identifies the connection an error belongs to; carries no credential. */
 export interface ConnectionErrorTarget {
-  provider: ConnectionProviderId;
   /** Display name shown in front of the driver message. */
   name: string;
   server: string;

@@ -114,7 +114,9 @@ function sameConnection(a: StoredConnectionInfo, b: StoredConnectionInfo): boole
 type LoadMessage =
   'ready' | 'open-dacpac' | 'load-project' | 'load-demo' | 'dacpac-visualize' | 'db-visualize' | 'db-connect' | 'cancel-load';
 
-type LoadHost = Pick<BridgeHost, 'postMessage' | 'getConfiguration' | 'withProgress'>;
+/** The host as a load sees it: `withProgress` runs the task with or without progress UI. */
+type LoadHost = Pick<BridgeHost, 'postMessage' | 'getConfiguration'>
+  & Required<Pick<BridgeHost, 'withProgress'>>;
 
 /** The handlers that load a model: from a DACPAC, a saved project, the demo or a live database. */
 export function createLoadHandlers(
@@ -239,13 +241,14 @@ export function createLoadHandlers(
             signal = withLifetime();
           }
           const mySignal = signal;
-          return requireCapability(host.withProgress, 'progress notifications').call(host, title, async (progressSignal) => {
+          const run = async (progressSignal: AbortSignal) => {
             try {
               return await task(AbortSignal.any([progressSignal, mySignal]));
             } finally {
               if (isRetry) retrying = false;
             }
-          });
+          };
+          return host.withProgress ? host.withProgress(title, run) : run(mySignal);
         },
       };
       try {
@@ -338,7 +341,7 @@ export function createLoadHandlers(
   ) {
     const onConnecting = (label: string) => { void host.postMessage({ type: 'db-progress', label }); };
     const dbLogger = Logger.create(channel, 'DB');
-    await requireCapability(host.withProgress, 'progress notifications').call(host, title, async (signal) => {
+    await host.withProgress(title, async (signal) => {
       let session: DbSession | undefined;
       try {
         const inputs = await dmvInputs(host);

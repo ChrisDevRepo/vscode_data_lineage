@@ -9,6 +9,7 @@ import { createMessageHandlers, type ReportDocumentRef } from './handlers';
 import { createReloadGuard } from './reloadGuard';
 import { dispatch, routeUiMessage } from '../bridge/dispatch';
 import type { ChatController } from '../bridge/chatHandlers';
+import { unbindModel } from '../bridge/bindModel';
 import type { HandlerPorts } from '../bridge/host';
 import {
   UiToHostMsgSchema,
@@ -128,14 +129,8 @@ export function openPanel(
     while (panelDisposables.length > 0) panelDisposables.pop()?.dispose();
 
     if (isReplacing) return;
-    // Disposing the chat view above resets its exploration state; the rest of the session is
-    // cleared here.
-    const sess = getSession();
-    sess.model = null;
-    sess.graph = null;
-    sess.modelConnectionInfo = undefined;
-    sess.columnStore.clear();
-    sess.clearDiscoveryTranscript();
+    // Disposing the chat view above resets its exploration state; the model is unbound here.
+    unbindModel(getSession());
     void vscode.commands.executeCommand('setContext', 'dataLineageViz.modelLoaded', false);
   });
 

@@ -124,6 +124,19 @@ function findSetting(groups: ReturnType<typeof settingGroups>, key: string): Set
 }
 
 describe('VS Code settings manifest consistency', () => {
+  it('declares which shared settings need a source reload and which a refresh', () => {
+    const shared = settingGroups(allSharedKeys()).flatMap((group) => group.settings);
+    const keys = (how: string) => shared.filter((s) => s.appliesBy === how).map((s) => s.key);
+    expect(keys('reload')).toEqual(['maxNodes', 'externalRefs.enabled']);
+    expect(keys('refresh')).toEqual([
+      'renderLimit', 'overview.enabled', 'overview.threshold', 'overview.schemaDoubleClickBehavior',
+      'layout.direction', 'layout.edgeStyle', 'layout.edgeAnimation', 'layout.highlightAnimation',
+      'layout.minimapEnabled', 'layout.rankSeparation', 'layout.nodeSeparation',
+      'trace.defaultUpstreamLevels', 'trace.defaultDownstreamLevels',
+      'analysis.hubMinDegree', 'analysis.islandMaxSize', 'analysis.longestPathMinNodes',
+    ]);
+  });
+
   it('package.json defaults match every shared runtime default', () => {
     const settings = manifestSettings();
     for (const [key, expected] of Object.entries(runtimeDefaults)) {

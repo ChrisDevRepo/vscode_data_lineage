@@ -31,7 +31,10 @@ export interface BridgeHost {
   getGlobalState(): KeyValueStore;
   /** Opens a URL in the user's default external browser. */
   openExternal?(url: string): PromiseLike<boolean>;
-  /** Runs `task` under a cancellable progress notification; the signal aborts on user cancel. */
+  /**
+   * Runs `task` under a cancellable progress notification; the signal aborts on user cancel.
+   * Absent: the task runs without progress UI.
+   */
   withProgress?(title: string, task: (signal: AbortSignal) => PromiseLike<void>): PromiseLike<void>;
   /** Saves exports to user-selected files by URI string. */
   files?: {
@@ -53,11 +56,6 @@ export function requireCapability<T>(capability: T | undefined, name: string): T
   return capability;
 }
 
-/** The minimum a send target must expose, so a panel and a bare view share one send path. */
-export interface WebviewPostTarget {
-  readonly webview: { postMessage(message: unknown): PromiseLike<boolean> };
-}
-
 /**
  * Raises the toast for a dropped frame, once per session and key. `message` has no final period,
  * so the host can append where to look.
@@ -65,14 +63,14 @@ export interface WebviewPostTarget {
 export type DropNotice = (logger: Logger, operation: string, message: string, key: string) => void;
 
 /**
- * The host→webview send primitive; raw `panel.webview.postMessage` bypasses the contract.
+ * The host→webview send primitive over the host's own `post`; a raw send bypasses the contract.
  * A malformed frame is dropped (returns `false`) and logged; `onDrop` adds a notice. A caller that
  * already reports its `false` passes no `onDrop`, so one cause raises one notice.
  *
  * Stamps {@link BRIDGE_PROTOCOL_VERSION} on the parsed payload, because Zod strips unknown keys.
  */
 export function postValidated<S extends z.ZodTypeAny>(
-  target: WebviewPostTarget,
+  post: (message: unknown) => PromiseLike<boolean>,
   schema: S,
   msg: z.infer<S>,
   label: string,
@@ -94,7 +92,7 @@ export function postValidated<S extends z.ZodTypeAny>(
     onDrop(logger, operation, message, `${label}(${type})`);
     return Promise.resolve(false);
   }
-  return target.webview.postMessage({
+  return post({
     ...(parsed.data as Record<string, unknown>),
     protocolVersion: BRIDGE_PROTOCOL_VERSION,
   });

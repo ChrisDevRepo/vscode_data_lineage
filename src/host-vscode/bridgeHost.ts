@@ -4,13 +4,16 @@ import { PreviewChannel } from '../bridge/previewChannel';
 import { Logger } from '../utils/log';
 import { notifyErrorOnce } from './notices';
 import { OUTPUT_POINTER } from './outputChannel';
-import { postValidated, type BridgeHost, type DropNotice, type WebviewPostTarget } from '../bridge/host';
+import { postValidated, type BridgeHost, type DropNotice } from '../bridge/host';
 import {
   HostToDetailMsgSchema,
   HostToUiMsgSchema,
   type HostToDetailMsg,
   type HostToUiMsg,
 } from '../engine/shared/bridgeContract';
+
+/** A panel or a bare view, so both share one send path. */
+type WebviewPostTarget = { readonly webview: Pick<vscode.Webview, 'postMessage'> };
 
 /** A dropped frame raises one error toast per session, keyed on the label and message type. */
 const dropNotice: DropNotice = (logger, operation, message, key) =>
@@ -28,7 +31,7 @@ export function postToWebview(
   logger: Logger,
   notifyDrop = true,
 ): PromiseLike<boolean> {
-  return postValidated(panel, HostToUiMsgSchema, msg, 'postToWebview', logger, notifyDrop ? dropNotice : undefined);
+  return postValidated((frame) => panel.webview.postMessage(frame), HostToUiMsgSchema, msg, 'postToWebview', logger, notifyDrop ? dropNotice : undefined);
 }
 
 /**
@@ -44,7 +47,7 @@ export function toResultPanel(panel: WebviewPostTarget & { reveal(): void }) {
 
 /** Validated send to the **detail-panel** webview; same contract as {@link postToWebview}. */
 export function postToDetail(panel: vscode.WebviewPanel, msg: HostToDetailMsg, logger: Logger): PromiseLike<boolean> {
-  return postValidated(panel, HostToDetailMsgSchema, msg, 'postToDetail', logger, dropNotice);
+  return postValidated((frame) => panel.webview.postMessage(frame), HostToDetailMsgSchema, msg, 'postToDetail', logger, dropNotice);
 }
 
 /** Runs `task` under a progress notification that aborts its signal on cancellation. */

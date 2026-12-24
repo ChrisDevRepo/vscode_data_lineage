@@ -22,6 +22,7 @@ void mountWebview(root, {
   host,
   detail: window.__DETAIL_MODE__ === true,
   chatEnabled: window.AI_CHAT_ENABLED,
+  autoVisualize: document.body.dataset.autoVisualize === 'true',
   logoUri: window.LOGO_URI,
   settingsName: 'VS Code settings',
   settingName: vscodeSettingName,

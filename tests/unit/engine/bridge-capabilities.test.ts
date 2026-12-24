@@ -82,6 +82,20 @@ describe('a host that omits capability groups', () => {
     expect(posted).toEqual([expect.objectContaining({ type: 'table-stats-error', objectRef: { schema: 's', objectName: 't' }, message })]);
   });
 
+  it('runs a database load under its own cancel signal without progress UI', async () => {
+    let cancel!: () => void;
+    let signal: AbortSignal | undefined;
+    const db: NonNullable<HandlerPorts['db']> = {
+      loadQueries: async () => [], failure: () => undefined, report: () => ({ message: '', transient: false }),
+      connect: async (_info, mine) => { signal = mine; cancel(); return undefined; },
+    };
+    const { ports, state } = setup({ db });
+    const handlers = createLoadHandlers(state, ports);
+    cancel = () => { void handlers['cancel-load']({ type: 'cancel-load', loadId: 'l1' }); };
+    await handlers['db-connect']({ type: 'db-connect', loadId: 'l1' });
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('loads the project list without migration and refuses a demo load without DACPAC access', async () => {
     const { ports, state, posted } = setup();
     const handlers = createLoadHandlers(state, ports);

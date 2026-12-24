@@ -35,6 +35,22 @@ export function bindModelToSession(session: AiSession, model: DatabaseModel, bin
   recordParseStats(model, session, parseLogger);
 }
 
+/**
+ * Removes the session's model and what {@link bindModelToSession} set with it, for a host that
+ * closes its view.
+ */
+export function unbindModel(session: AiSession): void {
+  session.columnStore.clear();
+  session.clearDiscoveryTranscript();
+  session.model = null;
+  session.graph = null;
+  session.isDbSession = false;
+  session.modelConnectionInfo = undefined;
+  session.currentProjectId = null;
+  session.sourceLabel = 'N/A';
+  session.parseStats = null;
+}
+
 /** Logs a summary of the SQL parsing results and stores it in the session. */
 function recordParseStats(model: DatabaseModel, sess: AiSession, logger?: Logger) {
   const stats = model.parseStats;

@@ -4,9 +4,10 @@
  * the app (or the detail view), reports failures, and reloads a repeating render error once.
  */
 import { act, useContext } from 'react';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountWebview } from '../../../src/webview/mountWebview';
-import { useHost } from '../../../src/contexts/HostContext';
+import { HostContext, useHost } from '../../../src/contexts/HostContext';
 import { ShortcutContext } from '../../../src/hooks/useKeyboardShortcut';
 import type { HostTransport } from '../../../src/ports';
 
@@ -62,6 +63,15 @@ describe('mountWebview', () => {
     const root = await mount({ ...capabilities, loadHelpContent: async () => helpContent });
     expect(root.textContent).toBe('app');
     expect(seen.appProps).toMatchObject({ ...capabilities, helpContent });
+  });
+
+  it('opens the app on its loading screen from a prop, not from the page', async () => {
+    const { App } = await vi.importActual<typeof import('../../../src/components/App')>('../../../src/components/App');
+    const render = (autoVisualize: boolean) => renderToString(<HostContext.Provider value={transport()}><App autoVisualize={autoVisualize} /></HostContext.Provider>);
+    expect(render(true)).toContain('AdventureWorks (demo)');
+    document.body.dataset.autoVisualize = 'true';
+    expect(render(false)).not.toContain('AdventureWorks (demo)');
+    delete document.body.dataset.autoVisualize;
   });
 
   it('mounts the detail view in detail mode, inside the host transport', async () => {

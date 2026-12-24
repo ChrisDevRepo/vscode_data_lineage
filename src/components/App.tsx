@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { StartScreen } from './StartScreen';
 import { CreateFlow } from './CreateFlow';
 import { VisualizingScreen, type LoadingPhase } from './VisualizingScreen';
-import { GraphWorkbench, type AppProps } from './LoadedWorkbench';
+import { GraphWorkbench, type AppProps as WorkbenchProps } from './LoadedWorkbench';
 import { useDacpacLoader } from '../hooks/useDacpacLoader';
 import { useHost } from '../contexts/HostContext';
 import { useHostDiagnostics } from '../hooks/useHostDiagnostics';
@@ -17,7 +17,11 @@ import {
   deleteFilterProfileFrom,
 } from '../engine/projectStore';
 
-export type { AppProps };
+/** What a host supplies to the application shell. */
+export interface AppProps extends WorkbenchProps {
+  /** Opens on the loading screen, for a host that sends the demo model at once. */
+  autoVisualize?: boolean;
+}
 
 type AppView = 'start' | 'create' | 'visualizing' | 'graph';
 
@@ -47,11 +51,11 @@ export function App({
   searchSqlBodies,
   reportAction,
   drawioExport,
+  autoVisualize = false,
 }: AppProps) {
   const host = useHost();
   const { notifyUser, refuseOverObjectLimit } = useHostDiagnostics(settingName);
-  const isAutoVisualize = document.body.dataset.autoVisualize === 'true';
-  const [view, setView] = useState<AppView>(isAutoVisualize ? 'visualizing' : 'start');
+  const [view, setView] = useState<AppView>(autoVisualize ? 'visualizing' : 'start');
   const [model, setModel] = useState<DatabaseModel | null>(null);
   const [graphReadyModel, setGraphReadyModel] = useState<DatabaseModel | null>(null);
   const [config, setConfig] = useState<ExtensionConfig>(DEFAULT_CONFIG);
@@ -68,7 +72,7 @@ export function App({
   const [createNotice, setCreateNotice] = useState<string | null>(null);
   const [startScreenMessage, setStartScreenMessage] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState<string | null>(
-    isAutoVisualize ? 'AdventureWorks (demo)' : null,
+    autoVisualize ? 'AdventureWorks (demo)' : null,
   );
 
   /** Applies host config. Keeps the current object when the content is unchanged. */

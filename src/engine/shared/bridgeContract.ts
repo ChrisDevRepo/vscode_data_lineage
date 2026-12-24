@@ -499,7 +499,6 @@ export const BOOKMARK_SOURCE_DESCRIPTIONS: Record<NonNullable<FilterProfile['sou
  * to detect a project saved with the retired mssql extension connection.
  */
 const ConnectionProviderIdSchema = z.enum(['mssqlExtension', 'builtIn']);
-export type ConnectionProviderId = z.infer<typeof ConnectionProviderIdSchema>;
 
 /**
  * Stored database connection metadata. `provider` and `connectionId` identify how it is reopened: a

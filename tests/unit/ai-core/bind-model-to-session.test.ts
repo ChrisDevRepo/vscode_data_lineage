@@ -2,7 +2,7 @@
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';
-import { bindModelToSession } from '../../../src/bridge/bindModel';
+import { bindModelToSession, unbindModel } from '../../../src/bridge/bindModel';
 import type { DatabaseModel } from '../../../src/engine/types';
 import { rootPath } from '../helpers/testUtils';
 
@@ -38,6 +38,19 @@ describe('bindModelToSession', () => {
     bindModelToSession(session, model(), { isDb: false, sourceLabel: 'dacpac' });
     expect(session.currentProjectId).toBeNull();
     expect(session.isDbSession).toBe(false);
+  });
+
+  it('unbinds to the state of a session without a model', () => {
+    const session = new AiSession();
+    bindModelToSession(session, { ...model(), parseStats: { resolvedEdges: 1, parsedRefs: 1, droppedRefs: [], spDetails: [] } },
+      { isDb: true, sourceLabel: 'database (srv / db)', projectId: 'p1', connectionInfo: { server: 'srv', database: 'db' } });
+    unbindModel(session);
+    const { model: bound, graph, isDbSession, modelConnectionInfo, currentProjectId, sourceLabel, parseStats } = session;
+    expect({ bound, graph, isDbSession, modelConnectionInfo, currentProjectId, sourceLabel, parseStats }).toEqual({
+      bound: null, graph: null, isDbSession: false, modelConnectionInfo: undefined,
+      currentProjectId: null, sourceLabel: 'N/A', parseStats: null,
+    });
+    expect(session.columnStore.getDdl('[s].[t]')).toBeUndefined();
   });
 
   it('bundles for a browser with no node module', async () => {

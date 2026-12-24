@@ -204,7 +204,6 @@ export function engineEditionOf(result: SimpleExecuteResult): number {
 
 /** A `tedious` connection wrapped as a {@link DbSession}. */
 class BuiltInSession implements DbSession {
-  readonly provider = 'builtIn' as const;
   private tail: Promise<unknown> = Promise.resolve();
   private closed = false;
   private failure: Error | undefined;

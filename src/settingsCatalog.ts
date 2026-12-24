@@ -25,6 +25,8 @@ export interface SettingDeclaration {
   readonly minimum?: number;
   readonly maximum?: number;
   readonly order?: number;
+  /** A change to a loaded graph: `reload` the data source, or `refresh` the view's config. */
+  readonly appliesBy?: 'reload' | 'refresh';
 }
 
 /** A catalog entry before derived display fields (such as `label`) are attached. */
@@ -51,6 +53,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
     settings: [
       {
         key: 'maxNodes',
+        appliesBy: 'reload',
         type: 'integer',
         default: 2000,
         minimum: 10,
@@ -60,6 +63,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'renderLimit',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 750,
         minimum: 100,
@@ -69,6 +73,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'externalRefs.enabled',
+        appliesBy: 'reload',
         type: 'boolean',
         default: true,
         description:
@@ -76,12 +81,14 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'overview.enabled',
+        appliesBy: 'refresh',
         type: 'boolean',
         default: true,
         description: 'Allow Schema View. When off, graphs always open in Object View.',
       },
       {
         key: 'overview.threshold',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 150,
         minimum: 10,
@@ -92,6 +99,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'overview.schemaDoubleClickBehavior',
+        appliesBy: 'refresh',
         type: 'string',
         enum: ['expand', 'expandOnly'],
         enumLabels: ['Expand', 'Expand only'],
@@ -200,6 +208,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
     settings: [
       {
         key: 'layout.direction',
+        appliesBy: 'refresh',
         type: 'string',
         enum: ['TB', 'LR'],
         enumLabels: ['Top to bottom', 'Left to right'],
@@ -209,6 +218,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'layout.edgeStyle',
+        appliesBy: 'refresh',
         type: 'string',
         enum: ['default', 'smoothstep', 'step', 'straight'],
         enumLabels: ['Curves', 'Rounded steps', 'Sharp steps', 'Straight lines'],
@@ -218,24 +228,28 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'layout.edgeAnimation',
+        appliesBy: 'refresh',
         type: 'boolean',
         default: true,
         description: 'Animates highlighted or focused route edges in an active trace or path (up to 200 edges).',
       },
       {
         key: 'layout.highlightAnimation',
+        appliesBy: 'refresh',
         type: 'boolean',
         default: false,
         description: 'Animate edges when you click a node.',
       },
       {
         key: 'layout.minimapEnabled',
+        appliesBy: 'refresh',
         type: 'boolean',
         default: true,
         description: 'Show the graph minimap.',
       },
       {
         key: 'layout.rankSeparation',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 120,
         minimum: 20,
@@ -244,6 +258,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'layout.nodeSeparation',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 30,
         minimum: 10,
@@ -258,6 +273,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
     settings: [
       {
         key: 'trace.defaultUpstreamLevels',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 3,
         minimum: 0,
@@ -266,6 +282,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'trace.defaultDownstreamLevels',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 3,
         minimum: 0,
@@ -280,6 +297,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
     settings: [
       {
         key: 'analysis.hubMinDegree',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 8,
         minimum: 1,
@@ -288,6 +306,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'analysis.islandMaxSize',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 500,
         minimum: 2,
@@ -297,6 +316,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
       },
       {
         key: 'analysis.longestPathMinNodes',
+        appliesBy: 'refresh',
         type: 'integer',
         default: 5,
         minimum: 2,

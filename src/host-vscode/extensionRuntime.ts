@@ -23,7 +23,8 @@ import { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { fileTraceSink } from '../ai/observability/fileTraceSink';
 import { migrateFromWorkspaceState } from './migration';
 import { vscodeSettingName } from './settingName';
-import { buildExtensionConfig, normalizeSetting, readTurnSettings } from '../configCore';
+import { buildExtensionConfig, normalizeSetting, readTurnSettings, settingGroups } from '../configCore';
+import { SHARED_SETTING_GROUPS } from '../settingsCatalog';
 import { EMPTY_TEMPLATE_SET } from '../ai/prompting/outputTemplates';
 import { vscodeConfigLoader } from './configFiles';
 import { ModelPickStore } from '../bridge/modelPickStore';
@@ -242,25 +243,21 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   };
   await loadAiOutputTemplates();
 
-  const RELOAD_KEYS: Array<{ key: string; label: string }> = [
+  // The shared catalog says how each of its settings applies; the rest are this host's own.
+  const shared = settingGroups(
+    new Set(SHARED_SETTING_GROUPS.flatMap((group) => group.settings.map(({ key }) => key))),
+    { 'externalRefs.enabled': { label: 'External reference detection' } },
+  ).flatMap((group) => group.settings);
+  const applying = (how: 'reload' | 'refresh') => shared
+    .filter((setting) => setting.appliesBy === how)
+    .map(({ key, label }) => ({ key: `dataLineageViz.${key}`, label }));
+  const RELOAD_KEYS = [
     { key: 'dataLineageViz.parseRulesFile', label: 'Parse rules file' },
     { key: 'dataLineageViz.dmvQueriesFile', label: 'DMV queries file' },
-    { key: 'dataLineageViz.maxNodes', label: 'Max nodes' },
     { key: 'dataLineageViz.excludePatterns', label: 'Exclusion patterns' },
-    { key: 'dataLineageViz.externalRefs.enabled', label: 'External reference detection' },
+    ...applying('reload'),
   ];
-
-  const DISPLAY_KEYS = [
-    'dataLineageViz.layout.direction',          'dataLineageViz.layout.rankSeparation',
-    'dataLineageViz.layout.nodeSeparation',     'dataLineageViz.layout.edgeAnimation',
-    'dataLineageViz.layout.highlightAnimation', 'dataLineageViz.layout.minimapEnabled',
-    'dataLineageViz.layout.edgeStyle',          'dataLineageViz.renderLimit',
-    'dataLineageViz.overview.enabled',
-    'dataLineageViz.overview.threshold',        'dataLineageViz.overview.schemaDoubleClickBehavior',
-    'dataLineageViz.trace.defaultUpstreamLevels', 'dataLineageViz.trace.defaultDownstreamLevels',
-    'dataLineageViz.analysis.hubMinDegree',     'dataLineageViz.analysis.islandMaxSize',
-    'dataLineageViz.analysis.longestPathMinNodes',
-  ];
+  const DISPLAY_KEYS = applying('refresh').map(({ key }) => key);
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (e) => {

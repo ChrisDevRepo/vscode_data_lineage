@@ -61,9 +61,8 @@ function grantStatement(grant: string, user: string | undefined): string {
 
 /**
  * Describes a connection or query failure: a safe query summary when requested, else the
- * credential-redacted driver text. Update-connection actions apply only to `builtIn` connections,
- * and Retry only when the caller supplies a retry hook. Each action runs on the user's click; a
- * retry is a single attempt, never a loop.
+ * credential-redacted driver text. Retry is offered only when the caller supplies a retry hook.
+ * Each action runs on the user's click; a retry is a single attempt, never a loop.
  *
  * @param hooks - Caller-supplied capabilities the actions use.
  */
@@ -79,7 +78,6 @@ export function describeConnectionError(
     ? `${hooks.queryOperation} failed (SQL error ${number}).${hint}`
     : redactSecrets(errorMessage(err));
   const message = `${target.name}: ${detail}`;
-  const builtIn = target.provider === 'builtIn';
   const connectionId = target.connectionId;
 
   const make = (id: ConnectionErrorActionId, run: () => Promise<void>): ConnectionErrorAction => ({
@@ -133,37 +131,36 @@ export function describeConnectionError(
   const entra = target.authenticationType === 'entraId' || /token-identified principal/i.test(errorMessage(err));
   const wanted: ConnectionErrorAction[] = [];
   const add = (...items: Array<ConnectionErrorAction | undefined>) => wanted.push(...items.filter((a): a is ConnectionErrorAction => !!a));
-  const managed = (factory: () => ConnectionErrorAction) => (builtIn ? factory() : undefined);
   const retrying = () => (hooks.retry ? actions.retry() : undefined);
 
   switch (kind) {
     case 'tokenRejected':
-      add(managed(actions.signInAnotherAccount), managed(actions.editConnection));
+      add(actions.signInAnotherAccount(), actions.editConnection());
       break;
     case 'loginFailed':
-      if (entra) add(managed(actions.signInAnotherAccount), managed(actions.editConnection));
-      else add(managed(actions.updatePassword), target.database && hooks.chooseDatabase ? managed(actions.chooseDatabase) : undefined, managed(actions.editConnection));
+      if (entra) add(actions.signInAnotherAccount(), actions.editConnection());
+      else add(actions.updatePassword(), target.database && hooks.chooseDatabase ? actions.chooseDatabase() : undefined, actions.editConnection());
       break;
     case 'cannotOpenDatabase':
-      add(hooks.chooseDatabase ? managed(actions.chooseDatabase) : undefined, managed(actions.editConnection));
+      add(hooks.chooseDatabase ? actions.chooseDatabase() : undefined, actions.editConnection());
       break;
     case 'unavailable':
       add(retrying());
       break;
     case 'network':
-      add(managed(actions.editConnection), retrying());
+      add(actions.editConnection(), retrying());
       break;
     case 'certificate':
-      add(managed(actions.trustServerCertificate), managed(actions.editConnection));
+      add(actions.trustServerCertificate(), actions.editConnection());
       break;
     case 'signInCancelled':
-      add(managed(actions.signIn), managed(actions.signInAnotherAccount));
+      add(actions.signIn(), actions.signInAnotherAccount());
       break;
     case 'permission':
       add(actions.copyGrantStatement());
       break;
     default:
-      add(actions.showLog(), managed(actions.editConnection));
+      add(actions.showLog(), actions.editConnection());
   }
   return { message, actions: wanted };
 }
@@ -205,7 +202,6 @@ export function reportConnectionError(
 /** The error target of a saved built-in connection opened on `database`. */
 export function builtInTarget(connection: BuiltInConnection, database: string | undefined): ConnectionErrorTarget {
   return {
-    provider: 'builtIn',
     name: connection.name,
     server: connection.server,
     port: connection.port,
@@ -223,19 +219,18 @@ export function builtInTarget(connection: BuiltInConnection, database: string | 
  */
 export function connectionFailure(err: unknown, session?: DbSession): ConnectionFailure | undefined {
   if (err instanceof DbConnectionError) return { error: err.original, target: err.target };
-  return session && isDriverError(err) ? { error: err, target: targetFromStored(session.connectionInfo, session.provider) } : undefined;
+  return session && isDriverError(err) ? { error: err, target: targetFromStored(session.connectionInfo) } : undefined;
 }
 
 /**
- * Builds the error target for a stored connection record and the provider that is connecting.
+ * Builds the error target for a stored connection record.
  * @internal
  */
-export function targetFromStored(info: StoredConnectionInfo, provider: ConnectionErrorTarget['provider']): ConnectionErrorTarget {
-  const saved = provider === 'builtIn' && info.connectionId
+export function targetFromStored(info: StoredConnectionInfo): ConnectionErrorTarget {
+  const saved = info.connectionId
     ? readBuiltInConnections().find((c) => c.id === info.connectionId)
     : undefined;
   return {
-    provider,
     name: saved?.name ?? describeConnection({ server: info.server, port: info.port, database: info.database || undefined }),
     server: info.server,
     port: info.port,
