@@ -480,12 +480,20 @@ export function buildSmCompletionEnvelope(
   // view payload.
   const directColumnEdges = result.columnAspect?.edges.filter(edge => !isIndirectEdge(edge)) ?? [];
   const highlights = highlightIds(result, presented);
+  // A column path ends where its value stops: an object whose only outgoing edges are deletes and
+  // that has no direct column link passes no value on to a shown object, so in a column trace
+  // nothing flows into it.
+  const linked = new Set([result.originNodeId,
+    ...directColumnEdges.flatMap(edge => [edge.from_node, edge.to_node, edge.hop_node])]);
+  const passing = new Set(result.edges.flatMap(([from, , kind]) => (kind === 'delete' ? [] : [from])));
+  const idle = new Set(result.edges.flatMap(([from]) => (linked.has(from) || passing.has(from) ? [] : [from])));
+  const flowEdges = result.columnAspect ? result.edges.filter(([, to]) => !idle.has(to)) : result.edges;
   const flowBlock = directColumnEdges.length > 0
-    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, result.edges, highlights, definitions, result.direction,
+    ? '\n' + buildCtSynthesisBlock(result.originNodeId, directColumnEdges, flowEdges, highlights, definitions, result.direction,
       // target_column_defaults already states a computed start column's formula.
       new Map(result.fullNodes.map(node => [node.id, node.computed])), identifierCaseSensitive, result.columnAspect?.target_columns)
     : result.edges.length > 0
-      ? '\n' + buildBbSynthesisBlock(result.originNodeId, result.edges, highlights, result.direction)
+      ? '\n' + buildBbSynthesisBlock(result.originNodeId, flowEdges, highlights, result.direction)
       : '';
   const pruned = result.node_states.filter(state => state.action === 'prune').map(state => state.nodeId);
   const prunedBlock = pruned.length > 0 ? `\nPruned as irrelevant: ${pruned.join(', ')}` : '';
