@@ -1,12 +1,55 @@
 /**
- * Pure graph guards for scope edits, shared by the navigation engine and webview: prune validation,
- * node reference checks, bridge node injection and direct-neighbor lookup. All BFS is O(V+E).
+ * Shared graph-integrity guards: pure graph algorithms for scope edits (graph + sets as parameters,
+ * no SM- or view-specific coupling, no VS Code imports, no side effects; safe to bundle in the
+ * extension host and the webview). Single source of truth for prune validation (orphan, cascade and
+ * disconnect guards), node reference validation (reject hallucinated names), bridge node injection
+ * (reconnect orphan noted nodes in the result graph) and direct-neighbor lookup (an add must target
+ * an adjacent node). All BFS is O(V+E), fast for 10K+ node graphs.
  */
 
 import type Graph from 'graphology';
+import { bidirectional } from 'graphology-shortest-path';
 import { bfsFromNode } from 'graphology-traversal';
 import type { DatabaseModel } from './types';
-import { schemaKey } from '../utils/sql';
+
+/** Direction in which a shortest path between two endpoints was found. */
+type ShortestPathDirection = 'source_to_target' | 'target_to_source';
+
+/** Ordered shortest path plus the direction in which it was found. */
+export interface OrderedShortestPath {
+  /** Ordered node ids along the directed path, in the found direction. */
+  path: string[];
+  /** Whether the directed path runs source→target or (on reverse retry) target→source. */
+  direction: ShortestPathDirection;
+}
+
+/**
+ * Finds the shortest directed dependency path between two endpoints, trying `source → target` first
+ * and retrying `target → source`, so the result matches the GUI "Find Path"
+ * ({@link computeShortestPath}), the single source of truth for path lookup. `null` only when the
+ * nodes are disconnected in both directions or an endpoint is absent.
+ *
+ * @returns The ordered path and the direction it was found in.
+ */
+export function findShortestPathOrdered(
+  graph: Graph,
+  sourceId: string,
+  targetId: string,
+): OrderedShortestPath | null {
+  if (!graph.hasNode(sourceId) || !graph.hasNode(targetId)) return null;
+  const forward = bidirectional(graph, sourceId, targetId);
+  if (forward) return { path: forward, direction: 'source_to_target' };
+  const reverse = bidirectional(graph, targetId, sourceId);
+  if (reverse) return { path: reverse, direction: 'target_to_source' };
+  return null;
+}
+
+
+/**
+ * Logging callback injected into state machines for operational tracing; the optional error
+ * preserves caught stacks at production adapters without tying the engine to a concrete logger.
+ */
+export type LogFn = (level: 'info' | 'debug' | 'warn' | 'error', msg: string, err?: unknown) => void;
 
 /** Directional side of a lineage node when listing direct neighbors. */
 export type NeighborSide = 'in' | 'out';
@@ -49,24 +92,6 @@ export function bfsReachable(
 /** A fixed directed lineage leg; combining legs never permits changing direction mid-walk. */
 export type RemovalSide = 'upstream' | 'downstream';
 
-/** Nodes supported on one fixed lineage leg through the given scope, omitting removed nodes. */
-export function directedScopeReachable(
-  graph: Graph,
-  startId: string,
-  side: RemovalSide,
-  scope: ReadonlySet<string>,
-  removed: ReadonlySet<string>,
-): Set<string> {
-  const found = new Set<string>();
-  bfsFromNode(graph, startId, id => {
-    if (!scope.has(id) || removed.has(id)) return true;
-    found.add(id);
-    return false;
-  }, { mode: side === 'upstream' ? 'inbound' : 'outbound' });
-  return found;
-}
-
-
 /** Shared inputs for pruning one or more nodes from an existing lineage scope. */
 export interface RemovalContext {
   originId: string;
@@ -85,24 +110,28 @@ export interface RemovalContext {
 export interface RemovalAnalysis {
   before: Set<string>;
   after: Set<string>;
+  disconnectedVisited: string[];
   cutIds: string[];
   /** Invalid proposals have no cut. Callers must reject them before applying edits. */
   rejection?: 'origin' | 'invalid-scope' | 'unknown-node' | 'visited';
 }
 
 /**
- * Pruning policy shared by AI navigation and interactive traces. The cut is every open node the
- * legs reached before the removal and none reaches after it, so a surviving shared join stays and
- * nothing loses its directed path to the origin. Visited anchors and the origin are never cut.
- * Invalid input returns a rejection before traversing. Never mutates its inputs.
+ * Analyzes the one pruning policy shared by AI navigation and interactive traces. Each permitted
+ * leg walks from the origin in one direction; the cut is every open node the legs reached before
+ * the removal and no leg reaches after it, so a surviving shared join stays and nothing is left
+ * without a directed path to the origin. A current node may remove itself, but losing support for
+ * another visited anchor is reported for atomic rejection. The origin is protected. Invalid scopes
+ * or unknown removal nodes return a rejection without traversing missing nodes. Never mutates its
+ * graph or inputs.
  *
  * @param context - Explicit scope, removal proposal, committed anchors and open direction legs.
- * @returns Support before/after and the exclusive open cut nodes.
+ * @returns Support before/after, disconnected committed anchors, and exclusive open cut nodes.
  */
 export function analyzeRemoval(graph: Graph, context: RemovalContext): RemovalAnalysis {
   const { originId, scope, removedBefore, removedAfter, visited, sides, currentNodeId } = context;
   const invalid = (rejection: NonNullable<RemovalAnalysis['rejection']>): RemovalAnalysis =>
-    ({ before: new Set(), after: new Set(), cutIds: [], rejection });
+    ({ before: new Set(), after: new Set(), disconnectedVisited: [], cutIds: [], rejection });
   if (removedAfter.has(originId)) return invalid('origin');
   if (!graph.hasNode(originId)) return invalid('unknown-node');
   if (!scope.has(originId) || [...removedBefore].some(id => !removedAfter.has(id))) return invalid('invalid-scope');
@@ -110,20 +139,32 @@ export function analyzeRemoval(graph: Graph, context: RemovalContext): RemovalAn
   if (starts.some(id => !graph.hasNode(id))) return invalid('unknown-node');
   if (starts.some(id => !scope.has(id))) return invalid('invalid-scope');
   if (starts.some(id => visited.has(id) && id !== currentNodeId)) return invalid('visited');
+  const modeFor = (side: RemovalSide): 'inbound' | 'outbound' => side === 'upstream' ? 'inbound' : 'outbound';
+  const support = (removed: ReadonlySet<string>, side: RemovalSide): Set<string> => {
+    const found = new Set<string>();
+    bfsFromNode(graph, originId, id => {
+      if (!scope.has(id) || removed.has(id)) return true;
+      found.add(id);
+      return false;
+    }, { mode: modeFor(side) });
+    return found;
+  };
   const before = new Set<string>([originId]);
   const after = new Set<string>([originId]);
   for (const side of new Set(sides)) {
-    for (const id of directedScopeReachable(graph, originId, side, scope, removedBefore)) before.add(id);
-    for (const id of directedScopeReachable(graph, originId, side, scope, removedAfter)) after.add(id);
+    for (const id of support(removedBefore, side)) before.add(id);
+    for (const id of support(removedAfter, side)) after.add(id);
   }
-  const cutIds = [...before].filter(id => !after.has(id) && !removedAfter.has(id) && !visited.has(id));
-  return { before, after, cutIds };
+  const lost = [...before].filter(id => !after.has(id) && !removedAfter.has(id));
+  const disconnectedVisited = lost.filter(id => visited.has(id));
+  return { before, after, disconnectedVisited, cutIds: disconnectedVisited.length ? [] : lost };
 }
 
 /**
- * Direct neighbors (deduplicated) of one node on one side. The single add-guard primitive: an add
- * must target a node adjacent to the current scope. Uses `neighborIndex` when present, else scans
- * edges.
+ * Returns the exact direct neighbors (deduplicated ids) of one node on one lineage side. The single
+ * add-guard primitive: an add must target a node directly adjacent to the current scope. Reads the
+ * precomputed `neighborIndex` under the source comparison policy, falling back to an edge scan;
+ * shared by the AI neighbor-column validator and the webview trace add-neighbor control.
  */
 export function directNeighborIds(
   model: DatabaseModel,
@@ -135,19 +176,18 @@ export function directNeighborIds(
   const fromIndex = indexed?.[side];
   if (fromIndex) return Array.from(new Set(fromIndex));
 
-  const targetKey = schemaKey(nodeId, model.identifierCaseSensitive);
   const ids: string[] = [];
   for (const edge of model.edges) {
-    if (side === 'in' && schemaKey(edge.target, model.identifierCaseSensitive) === targetKey) ids.push(edge.source);
-    if (side === 'out' && schemaKey(edge.source, model.identifierCaseSensitive) === targetKey) ids.push(edge.target);
+    if (side === 'in' && edge.target === nodeId) ids.push(edge.source);
+    if (side === 'out' && edge.source === nodeId) ids.push(edge.target);
   }
   return Array.from(new Set(ids));
 }
 
 /**
- * Depth map (minimum hop distance, origin at depth 0) over a flat list of directed edges
- * `[source, target, type]`, used to sort nodes into tiers for reports and layout. Unreachable nodes
- * are excluded.
+ * Depth map (minimum hop distance, origin at depth 0) over a flat list of directed edges `[source,
+ * target, type]`, used to sort nodes into tiers for reports and layout. Unreachable nodes are
+ * excluded.
  */
 export function bfsDepthMap(
   edges: ReadonlyArray<readonly [string, string, string]>,

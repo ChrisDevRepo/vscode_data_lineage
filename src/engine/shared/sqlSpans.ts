@@ -50,18 +50,6 @@ export function sqlCommentMask(sql: string, options?: { readonly markLiterals?: 
   return mask;
 }
 
-/**
- * A SQL expression on one line with its comments left out: joined behind a `--` comment, the rest
- * of the expression would read as part of it. A line break inside a string or a quoted name is
- * part of its value and shows as `⏎`.
- */
-export function joinSqlLines(sql: string): string {
-  const mask = sqlCommentMask(sql, { markLiterals: true });
-  return sql.split('').map((ch, i) => (mask[i] === SQL_CODE ? ch
-    : mask[i] === SQL_LITERAL ? ch.replace('\r', '').replace('\n', '⏎') : mask[i] === mask[i - 1] ? '' : ' '))
-    .join('').replace(/\s*[\r\n]+\s*/g, ' ').trim();
-}
-
 /** Index just past the closer of a quoted span opened before `i`; a doubled closer is an escape. */
 function skipQuoted(sql: string, i: number, closer: string): number {
   while (i < sql.length) {

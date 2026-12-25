@@ -1,6 +1,8 @@
 /**
- * L0-anchored tree of a trace scope: per-side hop levels from direction-restricted BFS, a group for
- * unreached visible nodes, and out-of-scope grow candidates.
+ * @module TraceTree
+ * Projects a trace scope into the L0-anchored tree the trace navigator renders: per-side hop levels
+ * from direction-restricted breadth-first walks, a group for visible nodes neither walk reaches,
+ * and each node's out-of-scope grow candidates.
  */
 import type Graph from 'graphology';
 import { bfsFromNode } from 'graphology-traversal';
@@ -59,12 +61,15 @@ export interface TraceTreeInput {
 }
 
 /**
- * Levels come from a direction-restricted BFS over the visible set, so they agree with the canvas.
- * A node reachable from both directions appears on both sides; one reachable from neither lands in
- * `connected`, so every visible node appears at least once. Returns null when the origin is missing
- * or not visible.
+ * Shapes a trace scope into an L0-anchored tree. Levels come from a direction-restricted,
+ * cycle-safe breadth-first walk over the visible set, so they agree with the canvas. A node
+ * reachable from both directions appears on both sides; one reachable from neither lands in
+ * `connected`, so every visible node appears at least once. A null origin or one outside the
+ * visible set yields no tree.
  *
- * @param graph - Full graph, a superset of the visible scope.
+ * @param graph - Full graphology graph (a superset of the visible scope) for traversal and grow
+ *   checks.
+ * @returns The anchored tree, or null when no trace is active.
  */
 export function buildTraceTree(input: TraceTreeInput, graph: Graph | null): TraceTree | null {
   const { originId, visibleNodeIds, prunedNodeIds } = input;

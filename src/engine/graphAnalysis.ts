@@ -1,40 +1,47 @@
 /**
- * Structural analyses of the schema graph on `graphology`: islands, hubs, orphans, longest
- * dependency path, cycles and external references.
+ * @module GraphAnalysis
+ * Provides advanced graph-theoretic analysis functions for the database schema graph.
+ *
+ * This module leverages `graphology` to perform structural investigations, including:
+ * - Island detection (isolated subgraphs).
+ * - Hub analysis (highly connected nodes).
+ * - Orphan detection (disconnected nodes).
+ * - Longest dependency path calculation.
+ * - Cycle detection (bidirectional or circular dependencies).
+ * - External reference identification (cross-database or file-based dependencies).
  */
 
 import Graph from 'graphology';
-import { databaseObjectLabel } from './shared/graphNodeAttributes';
 import { connectedComponents, stronglyConnectedComponents } from 'graphology-components';
 import { bidirectional } from 'graphology-shortest-path';
 import { bfsFromNode } from 'graphology-traversal';
 import { DEFAULT_CONFIG, type AnalysisType, type AnalysisResult, type AnalysisGroup, type AnalysisConfig } from './types';
-
-function objectSchema(graph: Graph, id: string): string {
-  return graph.getNodeAttribute(id, 'externalType') === 'file' ? '' : graph.getNodeAttribute(id, 'schema') ?? '';
-}
-
-function groupSchemas(graph: Graph, ids: string[]): string {
-  return [...new Set(ids.map(id => objectSchema(graph, id)).filter(Boolean))].join(', ');
-}
 
 /**
  * Detects isolated subgraphs (islands) disconnected from the rest of the graph; `maxSize` is the
  * largest node count a component may have to count as an island.
  */
 export function analyzeIslands(graph: Graph, maxSize: number): AnalysisResult {
+  if (graph.order === 0) {
+    return { type: 'islands', groups: [], summary: 'No nodes in graph' };
+  }
+
   let components = connectedComponents(graph);
   components.sort((a, b) => a.length - b.length);
   components = components.filter(c => c.length >= 2 && c.length <= maxSize);
 
   const groups: AnalysisGroup[] = components.map((nodeIds, i) => {
+    const schemas = new Set<string>();
+    for (const id of nodeIds) {
+      schemas.add(graph.getNodeAttribute(id, 'schema'));
+    }
     return {
       id: `island-${i}`,
       label: `Island ${i + 1}`,
       nodeIds,
       meta: {
         nodes: nodeIds.length,
-        schemas: groupSchemas(graph, nodeIds),
+        schemas: [...schemas].join(', '),
       },
     };
   });
@@ -48,6 +55,10 @@ export function analyzeIslands(graph: Graph, maxSize: number): AnalysisResult {
 
 /** Identifies high-degree "hub" nodes; `minDegree` is the degree threshold for a hub. */
 export function analyzeHubs(graph: Graph, minDegree: number): AnalysisResult {
+  if (graph.order === 0) {
+    return { type: 'hubs', groups: [], summary: 'No nodes in graph' };
+  }
+
   const nodesByDegree: Array<{ id: string; degree: number; inDegree: number; outDegree: number }> = [];
   graph.forEachNode((id) => {
     const degree = graph.degree(id);
@@ -64,12 +75,12 @@ export function analyzeHubs(graph: Graph, minDegree: number): AnalysisResult {
   nodesByDegree.sort((a, b) => b.degree - a.degree);
 
   const groups: AnalysisGroup[] = nodesByDegree.map((hub) => {
-    const schema = objectSchema(graph, hub.id);
+    const schema = graph.getNodeAttribute(hub.id, 'schema');
     const name = graph.getNodeAttribute(hub.id, 'name');
     const type = graph.getNodeAttribute(hub.id, 'type');
     return {
       id: `hub-${hub.id}`,
-      label: schema ? `[${schema}].${name}` : name,
+      label: `[${schema}].${name}`,
       nodeIds: [hub.id],
       meta: {
         type,
@@ -89,6 +100,10 @@ export function analyzeHubs(graph: Graph, minDegree: number): AnalysisResult {
 
 /** Orphan nodes with no inbound or outbound connections, grouped by schema and object type. */
 export function analyzeOrphans(graph: Graph): AnalysisResult {
+  if (graph.order === 0) {
+    return { type: 'orphans', groups: [], summary: 'No nodes in graph' };
+  }
+
   const orphanIds: string[] = [];
   graph.forEachNode((id) => {
     if (graph.degree(id) === 0) {
@@ -98,7 +113,7 @@ export function analyzeOrphans(graph: Graph): AnalysisResult {
 
   const buckets = new Map<string, { schema: string; type: string; nodeIds: string[] }>();
   for (const id of orphanIds) {
-    const schema = objectSchema(graph, id);
+    const schema = graph.getNodeAttribute(id, 'schema');
     const type = graph.getNodeAttribute(id, 'type');
     const key = `${schema}/${type}`;
     const bucket = buckets.get(key) ?? { schema, type, nodeIds: [] as string[] };
@@ -114,10 +129,10 @@ export function analyzeOrphans(graph: Graph): AnalysisResult {
     const { schema, type, nodeIds } = buckets.get(key)!;
     return {
       id: `orphan-${key}`,
-      label: schema ? `[${schema}] ${type}s` : `${type}s`,
+      label: `[${schema}] ${type}s`,
       nodeIds,
       meta: {
-        ...(schema && { schema }),
+        schema,
         type,
         count: nodeIds.length,
       },
@@ -132,21 +147,32 @@ export function analyzeOrphans(graph: Graph): AnalysisResult {
 }
 
 /**
- * Chain count cap for {@link analyzeLongestPath}. Chains are emitted deepest first, so the cap
- * drops only the shallow tail. Not `DEFAULT_CONFIG.maxNodes`, which is a node limit too loose for
- * a per-chain payload.
+ * Default number of dependency chains {@link analyzeLongestPath} reports. A chain count, not a node
+ * count: chains are emitted deepest first, so the cap drops the shallow tail and never displaces
+ * the deepest chain. `DEFAULT_CONFIG.maxNodes` is a node-count safety limit, three orders of
+ * magnitude too loose for a per-chain list and a payload risk on a warehouse with many staging
+ * roots.
  */
 const DEFAULT_MAX_CHAINS = 25;
 
-/** Acyclic condensation with one vertex per strongly connected component. */
+/**
+ * Condensed view of the graph, one vertex per strongly connected component. Acyclic by
+ * construction, which makes the depth DP in {@link analyzeLongestPath} exact.
+ */
 interface Condensation {
+  /** Member node ids per component, indexed by component number. */
   components: string[][];
-  /** Keeps every `[tail, head]` pair: parallel bridges can differ in length. */
+  /**
+   * Component successors. Each destination keeps every realised `[tail, head]` pair, not only the
+   * first edge seen: two bridges between the same components can have different lengths.
+   */
   successors: Map<number, Map<number, Array<[string, string]>>>;
-  /** Per successor component, not per parallel edge. */
+  /** Component in-degree in the condensation (per successor component, not per parallel edge). */
   inDegree: number[];
   /**
-   * Arrival nodes per component; a root starting only at `members[0]` could miss the longest chain.
+   * Nodes at which a chain can arrive in each component: the head of every realised incoming edge,
+   * or every member for a root component. A root that starts only at `members[0]` is
+   * order-dependent and can miss the longer chain.
    */
   entriesOf: string[][];
 }
@@ -187,15 +213,23 @@ function condense(graph: Graph): Condensation {
   return { components, successors, inDegree, entriesOf };
 }
 
-/** Walks one component from `entry` to `exit`; the graph-wide search stays inside the SCC. */
+/**
+ * Walks one component from `entry` to `exit`. A path between two members of a strongly connected
+ * component cannot leave it (a node reachable from `entry` that reaches `exit` reaches `entry`
+ * too), so the graph-wide search is already confined to the component.
+ */
 function walkComponent(graph: Graph, members: readonly string[], entry: string, exit: string): string[] {
   if (members.length === 1 || entry === exit) return [entry];
   return bidirectional(graph, entry, exit) ?? [entry];
 }
 
 /**
- * Distances from `entry` to every member (`dist`) and the walk to the farthest one (`tail`). One
- * BFS plus one search, linear in the component. Ties keep the first member in `members` order.
+ * Walks one component from `entry`: how far every member sits from it (`dist`) and the walk to the
+ * farthest member (`tail`). One outbound BFS measures every shortest-path length, then one
+ * bidirectional search reconstructs the winning walk: linear in the component instead of one search
+ * per member. The BFS cannot leave the component (see {@link walkComponent}). Tail selection is the
+ * first member, in `members` order, whose distance strictly exceeds the best so far; an `entry`
+ * with no path to another member stays the whole tail.
  */
 function walkFromEntry(graph: Graph, members: readonly string[], entry: string): { dist: Map<string, number>; tail: string[] } {
   if (members.length === 1) return { dist: new Map([[entry, 0]]), tail: [entry] };
@@ -236,9 +270,13 @@ interface ChainValue {
 }
 
 /**
- * Longest chain from every `(component, entry)` state, in real node counts. Counting one hop per
- * component would undercount branches through multi-node SCCs. Successors resolve first (reverse
- * Kahn order), which is exact because the condensation is acyclic.
+ * Solves the longest chain from every `(component, entry)` state, in real node counts, keyed by
+ * entry node per component. Scoring a successor as one hop per component undercounts a branch
+ * through a multi-node strongly connected component, so a shorter chain of singletons could win. A
+ * state's value is `max(|tail|, max over successors (hops(entry→exit) + 1 + value(next)))`, exact
+ * because the condensation is acyclic and successors resolve first, in reverse Kahn order.
+ * Intra-component travel is the shortest path on both arms, so a state's ranking value and the
+ * segment it expands to agree.
  */
 function solveChains(graph: Graph, condensation: Condensation, order: readonly number[]): Map<number, Map<string, ChainValue>> {
   const { components, successors, entriesOf } = condensation;
@@ -294,13 +332,18 @@ function expandChain(best: Map<number, Map<string, ChainValue>>, root: ChainStat
 }
 
 /**
- * Longest dependency chains. Cycles condense to single vertices, so a chain crosses one as an
- * entry-to-exit segment instead of stopping at it.
+ * Calculates the longest dependency chains, walking through circular dependencies: strongly
+ * connected components condense to single vertices, so a chain crosses a cycle as one entry-to-exit
+ * segment ({@link walkComponent}, {@link walkFromEntry}) instead of stopping at it.
  *
  * @param minNodes - Minimum nodes for a chain to be reported.
  * @param maxChains - Maximum number of chains to return.
  */
 export function analyzeLongestPath(graph: Graph, minNodes = 5, maxChains: number = DEFAULT_MAX_CHAINS): AnalysisResult {
+  if (graph.order === 0) {
+    return { type: 'longest-path', groups: [], summary: 'No nodes in graph' };
+  }
+
   const condensation = condense(graph);
   const { components, successors, inDegree } = condensation;
 
@@ -369,18 +412,26 @@ export function analyzeLongestPath(graph: Graph, minNodes = 5, maxChains: number
 
 /** Detects circular dependencies (strongly connected components of size 2+). */
 export function analyzeCycles(graph: Graph): AnalysisResult {
+  if (graph.order === 0) {
+    return { type: 'cycles', groups: [], summary: 'No nodes in graph' };
+  }
+
   const sccs = stronglyConnectedComponents(graph);
   const cycleComponents = sccs.filter(scc => scc.length >= 2);
   cycleComponents.sort((a, b) => b.length - a.length);
 
   const groups: AnalysisGroup[] = cycleComponents.map((nodeIds, i) => {
+    const schemas = new Set<string>();
+    for (const id of nodeIds) {
+      schemas.add(graph.getNodeAttribute(id, 'schema'));
+    }
     return {
       id: `cycle-${i}`,
       label: nodeIds.length === 2
         ? `Bidirectional: ${graph.getNodeAttribute(nodeIds[0], 'name')} ↔ ${graph.getNodeAttribute(nodeIds[1], 'name')}`
         : `Cycle (${nodeIds.length} nodes)`,
       nodeIds,
-      meta: { count: nodeIds.length, schemas: groupSchemas(graph, nodeIds) },
+      meta: { count: nodeIds.length, schemas: [...schemas].join(', ') },
     };
   });
 
@@ -396,6 +447,10 @@ export function analyzeCycles(graph: Graph): AnalysisResult {
 
 /** Identifies external references (files or cross-database links), grouped by kind. */
 export function analyzeExternalRefs(graph: Graph): AnalysisResult {
+  if (graph.order === 0) {
+    return { type: 'external-refs', groups: [], summary: 'No nodes in graph' };
+  }
+
   const fileGroups: AnalysisGroup[] = [];
   const dbGroups: AnalysisGroup[] = [];
 
@@ -413,8 +468,7 @@ export function analyzeExternalRefs(graph: Graph): AnalysisResult {
     const nodeIds = [id, ...neighborIds];
 
     if (externalType === 'file') {
-      const cleanedUrl = externalUrl.replace(/[?#].*$/, '');
-      const label = cleanedUrl ? cleanedUrl.split('/').filter(Boolean).pop() ?? name : name;
+      const label = externalUrl ? externalUrl.split('/').filter(Boolean).pop() ?? name : name;
       fileGroups.push({
         id: `extref-${id}`,
         label,
@@ -422,8 +476,7 @@ export function analyzeExternalRefs(graph: Graph): AnalysisResult {
         meta: { kind: 'file', database: '', neighborCount: neighborIds.length },
       });
     } else {
-      const object = databaseObjectLabel(objectSchema(graph, id), name, graph.getNodeAttribute(id, 'fullName') ?? id);
-      const label = externalDatabase ? `${externalDatabase} / ${object}` : object;
+      const label = externalDatabase ? `${externalDatabase} / ${name}` : name;
       dbGroups.push({
         id: `extref-${id}`,
         label,
@@ -448,12 +501,13 @@ export function analyzeExternalRefs(graph: Graph): AnalysisResult {
 }
 
 /**
- * Runs one analysis type.
+ * Unified entry point to run one analysis type on the graph.
  *
- * @param maxNodes - Caps island size only; the tighter of it and `islandMaxSize` applies.
+ * @param maxNodes - Upper bound on island size, applied as the tighter of it and `islandMaxSize`; a
+ *   node count that bounds no other analysis (longest-path chain count is capped by
+ *   {@link DEFAULT_MAX_CHAINS}).
  */
 export function runAnalysis(graph: Graph, type: AnalysisType, analysisConfig: AnalysisConfig, maxNodes: number = DEFAULT_CONFIG.maxNodes): AnalysisResult {
-  if (graph.order === 0) return { type, groups: [], summary: 'No nodes in graph' };
   switch (type) {
     case 'islands': return analyzeIslands(graph, Math.min(analysisConfig.islandMaxSize, maxNodes));
     case 'hubs': return analyzeHubs(graph, analysisConfig.hubMinDegree);

@@ -1,9 +1,10 @@
 import { groupByWeaklyConnected } from './unionFind';
 
-/** Minimal node shape, free of React Flow types so the engine stays host-neutral. */
+/** Minimal node shape for rendered-connectivity analysis, free of React Flow types. */
 export interface RenderConnectivityNode {
+  /** React Flow node id. */
   id: string;
-  /** Schema name for clusters, object name otherwise. */
+  /** Human-readable label (schema name for clusters, object name otherwise). */
   label?: string;
 }
 
@@ -21,23 +22,30 @@ interface RenderComponent {
 }
 
 /**
- * Connectivity of the rendered graph, so the debug dump shows what the user sees. Bounded by
- * `renderLimit`.
+ * Connectivity of the graph currently on screen, computed from the actual rendered React Flow
+ * nodes/edges so the debug dump reflects exactly what the user sees, including whether clusters are
+ * joined or orphaned. Bounded by `renderLimit`, so always cheap.
  */
 export interface RenderConnectivity {
   nodeCount: number;
   edgeCount: number;
+  /** Number of weakly-connected components. */
   componentCount: number;
-  /** Largest first; capped to keep the dump compact. */
+  /** Components, largest first; capped to keep the dump compact. */
   components: RenderComponent[];
   /** Labels of nodes with no incident edge, sorted ascending. */
   isolatedNodes: string[];
 }
 
+/** Largest individual-component listings kept verbatim in the summary. */
 const MAX_COMPONENTS_LISTED = 12;
+/** Member labels kept per listed component before truncating. */
 const MAX_MEMBERS_PER_COMPONENT = 25;
 
-/** Component count, largest components and isolated labels. Edges count as undirected. */
+/**
+ * Summarizes the connectivity of the rendered graph: component count, the largest components and
+ * isolated node labels. Directed edges are treated as undirected for grouping.
+ */
 export function summarizeRenderedConnectivity(
   nodes: readonly RenderConnectivityNode[],
   edges: readonly RenderConnectivityEdge[],
