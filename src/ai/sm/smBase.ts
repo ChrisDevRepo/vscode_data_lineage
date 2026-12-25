@@ -1,66 +1,89 @@
-import { InvalidRoute, type DepthIntent, type HeldSubmissionParts } from './smTypes';
-import { buildRouteValidationRejection, isFatalRoute, routeFault, type FatalRoute } from './smRouteValidation';
-import { extractRawSectionAngles, validateSectionsAgainstClassification } from '../interaction/rules/submitFindingsRules';
-import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeighborSchema, validateHopSubmissionShape, type SubmitFindingsHopColumns } from '../tools/toolSchemas';
+import { EngineAspectMode, InvalidRoute, type DepthIntent, type HeldSubmissionParts } from './smTypes';
+import { buildRouteValidationRejection, isAbsentKind, ROUTE_REJECTION_CODE, ROUTE_REJECTION_DIRECTIVE } from './smRouteValidation';
+import { activeSubmitFindingsRecoveryHint, extractRawSectionAngles, validateSectionsAgainstClassification } from '../interaction/rules/submitFindingsRules';
+import { heldSubmissionRepairHint, hopColumnFlowSchema, validateHopSubmissionShape, type SubmitFindingsHopColumns } from '../tools/toolSchemas';
 
 import type Graph from 'graphology';
-import { z, type ZodType } from 'zod';
+import { bidirectional } from 'graphology-shortest-path/unweighted';
 import { bfsFromNode } from 'graphology-traversal';
-import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
+import type { DatabaseModel, LineageNode } from '../../engine/types';
 import type { ColumnStore } from '../../engine/columnStore';
-import { filterExclusions } from '../../engine/shared/modelFilters';
-import { bothSidesClosed, directionFromDepth, resolveDepthBorder, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
+import { computeSchemas } from '../../engine/shared/modelSchemas';
+import { bothSidesClosed, directionFromDepth, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
 import type { SerializedFilterState } from '../../engine/projectStore';
-import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
-import { buildNodeMap, columnTraceGraph, foreignQualifiedColumns, getNodeColumns, getNodeDdl, matchDeclaredColumns } from '../support/graphUtils';
-import { buildDeleteOnlyRelevanceCheck, buildEffectQuestion, buildPassthroughReAnchor } from '../prompting/smPrompts';
-import type { OutputDefinitions } from '../prompting/outputDefinitions';
-import { edgeApiType, presentColumnCompact, presentKeys } from '../support/aiPresenter';
-import { computedColumns } from '../../engine/shared/columnFacts';
-import { ANY_IDENT, PASS1_CLEANSE_RE } from '../../engine/shared/sqlRegex';
-import { joinSqlLines } from '../../engine/shared/sqlSpans';
-import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
-import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
+import { buildEdgeTypeMap, buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
+import { buildNodeMap, getNodeColumns, getNodeDdl, SCRIPT_TYPES } from '../support/graphUtils';
+import { buildDeleteOnlyRelevanceCheck, buildPassthroughReAnchor } from '../prompting/smPrompts';
+import { edgeApiType } from '../support/aiPresenter';
+import { analyzeRemoval, bfsDepthMap, bfsReachable, type LogFn, type RemovalAnalysis } from '../../engine/graphGuards';
+import { trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
 import { compileExclusionMatcher, normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
-import { AiMemoryManager, type DetailSlot } from '../session/memoryManager';
-import { CLASSIFICATION_KEPT_ANGLES, sectionField, type ClassificationValue } from '../session/classification';
+import { AiMemoryManager, type DetailSlot, type WorkingMemory } from '../session/memoryManager';
+import type { ClassificationValue } from '../session/classification';
 import { RepairDraftStore } from '../support/repairDraftStore';
-import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
-import { sha256 } from '../support/sha256';
-import { quoteIds } from '../support/text';
-import { isRecord } from '../../utils/isRecord';
-import type { ColumnAspect, ColumnEdge, ColumnFlowEntry, ScalarReturnTarget, FunctionCallerContext, DiagnosticsSnapshot, HopContext, HopNeighbor, HopNeighborEdge, HopProgress, HopFindingHeld, HopFindingKept, HopSubmission, NavigationInitParams, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmResult, SubmitResult } from '../sm/smTypes';
-import type { ProposedScope } from '../support/tokenBudget';
-import { ColumnTracer, columnAttachment, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
+import { resolveModelNodeId } from '../support/inputNormalization';
+import { evaluateCurrentHopActionPolicy } from './currentHopActionPolicy';
+import type { ApprovedBorder, ColumnAspect, ColumnCarry, ColumnEdge, ScalarReturnTarget, FunctionCallerContext, DeferredQuestion, DiagnosticsSnapshot, EngineInitSnapshot, EngineInternalsSnapshot, HopContext, HopNeighbor, HopProgress, HopFindingKept, HopSubmission, InvestigationTask, NavigationInitParams, PendingLead, RouteOutcome, RouteSkipDisposition, ScopeExclusionGroup, ScopeExclusions, ScopeSummary, SettledRouteReason, ScopeSummaryLeaf, SmNodeAction, SmNodeColumnRole, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmResult, SmState, SmStatus, SubmitResult, SupplementChain, SupplementSkip } from '../sm/smTypes';
+import { estimateTokens, type ProposedScope } from '../support/tokenBudget';
+import { ColumnTracer, columnAttachment, columnClosure, columnEndpointKeyFactory, resolveColumnFlowTarget } from "./columnTracer";
 import { AgendaManager, type AgendaEntry, type WorklistView } from './agendaManager';
-import type { ColumnCarry, EngineInitSnapshot, EngineInternalsSnapshot, InvestigationTask, SmNodeAction, SmNodeState, SmNodeStateReason, SmNodeStateSource, SmState, SmStatus } from './navigationSnapshotSchema';
 import { TaskLedger, type InvestigationTaskInput } from './taskLedger';
-import { resolveScalarReturnTarget, resolveFunctionCallerTarget, uniqueScalarReturnTargets } from './scalarReturnBinding';
-import { parseNavigationSnapshot, InvalidEngineCheckpointError, NavigationCheckpointSchema } from './navigationSnapshotSchema';
+import { resolveScalarReturnTarget, resolveFunctionCallerTarget, functionCallerDdlHash, uniqueScalarReturnTargets } from './scalarReturnBinding';
+import { parseNavigationSnapshot, InvalidEngineCheckpointError } from './navigationSnapshotSchema';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { combineToolRejections, makeRejection, setAtPath, type CheckFact, type IssueCode, type TextFault, type ToolRejection, type VariantOf } from '../support/toolErrorEnvelope';
-
-/**
- * A served item object in Zod strip mode: surplus keys are dropped here; the strict parse reports
- * them. A union stays strict: stripped, its first option would admit an item meant for another.
- */
-function stripSurplusKeys<T>(schema: ZodType<T>): ZodType<T> {
-  return schema instanceof z.ZodObject ? schema.strip() as ZodType<T> : schema;
-}
+import { combineToolRejections, ISSUES, makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
  * A hop neighbour plus the engine decisions already taken about it. A non-bodied carrier contracted
  * into the current focus is already visited and cannot be pruned there.
  */
 export interface HopNeighborDisclosure extends HopNeighbor {
+  /** The non-bodied carrier already contracted into this focus, under the visit-once rule. */
+  prune_protected?: boolean;
   /** Already analyzed on an earlier hop; a prune cannot remove committed analysis. */
   already_visited?: boolean;
   /** Already pruned on an earlier hop; a removed node stays removed. */
   already_removed?: boolean;
   /** Columns a committed `column_flow` edge attributes to this neighbour, as evidence only. */
   attributed_columns?: string[];
+  /**
+   * Neighbour unreachable from the origin in the approved direction (BB and CT alike); in a
+   * bidirectional session, one outside both closures, reached only sideways. Never visited; a prune
+   * on it is a no-op.
+   */
+  out_of_direction?: boolean;
+  /** An open target can receive an in-scope subquestion or an out-of-scope deferred proposal. */
+  can_question: boolean;
   /** A queued, visited, removed or protected target cannot be neighbor-pruned. */
   can_prune: boolean;
+}
+
+/** Base working memory plus the traversal map (visited/current/agenda) that grounds AI routing. */
+interface NavigationWorkingMemory extends WorkingMemory {
+  /** The current topological state of the exploration. */
+  topological_map: {
+    /** A human-readable path string showing the traversal (e.g., "Origin -> ... -> Focus"). */
+    navigation_path: string;
+    /** The node ID currently under investigation. */
+    current_focus: string;
+  };
+  /** Active depth budget at session start (omitted when unbounded). */
+  depth_budget?: number;
+  /**
+   * Checkpoint projection of the enforcement mode: `strict` if any side has a finite depth, else
+   * `silent`.
+   */
+  depth_enforcement?: 'strict' | 'silent';
+  /** Initial reviewed seed depth retained for diagnostics; never a route ceiling. */
+  depth_cap?: number | null;
+  /** Per-node explicit AI expansions beyond the initial seed. */
+  budget_expansions?: Array<{ nodeId: string; depth: number; atHop: number }>;
+  /** Border the user approved at session start — present in SM mode only. */
+  approved_border?: ApprovedBorder;
+  /** Count of out-of-scope routes deferred to the post-session review list. */
+  deferred_count?: number;
+  /** Column-trace aspect, present when the session has `targetColumns`. */
+  column_aspect?: ColumnAspect;
 }
 
 /**
@@ -72,40 +95,98 @@ const SCALAR_BINDING_CHANGED = "Exploration stopped: a queued scalar function re
 /** User-facing reason when a queued column investigation carries no qualified source column. */
 const COLUMN_SOURCE_MISSING = 'Exploration stopped: a queued column investigation has no qualified source column to continue from. Start a new analysis.';
 
+/**
+ * Why an invalid removal proposal is refused; disconnected-analysis wording is for a valid cut of
+ * visited support.
+ */
+const REMOVAL_REFUSAL: Record<NonNullable<RemovalAnalysis['rejection']>, string> = {
+  'origin': 'not removed — the origin is never pruned.',
+  'invalid-scope': 'not removed — it is outside the approved scope, so there is nothing to prune.',
+  'unknown-node': 'not removed — it is not in the loaded model, so there is nothing to prune.',
+  'visited': 'not removed — it was already visited on an earlier hop and is retained.',
+};
 /** Kept-verdict fields a held draft restores when a retry omits them; `reason` is never held. */
-const HELD_CARRIED_FIELDS = ['prune_neighbors', 'questions', 'column_flow'] as const;
+const HELD_CARRIED_FIELDS = ['badge_label', 'prune_neighbors', 'questions', 'column_flow'] as const;
 
-/** An omitted field or an empty list keeps a previously accepted value on this hop. */
-function keepsHeldField(value: unknown, held: unknown): boolean {
-  return held !== undefined && (value == null || (Array.isArray(held) && Array.isArray(value) && value.length === 0));
+/** Defines the core interface for the state machine handling exploration modes. */
+export interface IHopStateMachine {
+  /** The current status of the state machine. */
+  readonly status: SmStatus;
+  readonly scopeSize: number;
+  /** Count of bodied (view/proc/function) nodes in scope — the true hop denominator. */
+  readonly bodiedScopeSize: number;
+  /** The percentage of nodes in scope that have been covered. */
+  readonly coveragePct: number;
+  readonly columnAspect: ColumnAspect | null;
+  /**
+   * Contract the currently dispatched hop runs under — `bb` on a CT-run branch carrying none of the
+   * traced columns; see {@link NavigationEngine.currentHopAnalysisMode}.
+   */
+  readonly currentHopAnalysisMode: 'bb' | 'ct';
+  /** Out-of-approved-scope routes deferred during the SM session. */
+  readonly deferredQuestions: ReadonlyArray<DeferredQuestion>;
+  /** Typed investigation tasks owned by the engine. */
+  readonly investigationTasks: ReadonlyArray<InvestigationTask>;
+  /** Valuable out-of-scope routes available for a later user-approved supplement. */
+  readonly pendingLeads: ReadonlyArray<PendingLead>;
+  /** Current focus node id (node the AI must analyse this hop) — null before the first hop. */
+  readonly currentFocus: string | null;
+  /** Live hop progress: completed AI hops, queued nodes, and total acknowledged nodes. */
+  readonly hopProgress: HopProgress;
+
+  /** Publishes validated isolated engine memory into the session's stable memory object. */
+  publishMemoryTo(target: AiMemoryManager): void;
+
+  getHopContext(): HopContext;
+
+  /** Submits the findings for the current step and calculates the next state. */
+  submitFindings(params: HopSubmission): SubmitResult;
+
+  /** Final result of the exploration session. */
+  getResult(): SmResult;
+
+  /** Serializes the current state machine data to JSON. */
+  toJSON(): SmState;
+
+  /** Structured tasks assigned to the current focus node. */
+  getCurrentTasks(): ReadonlyArray<InvestigationTask>;
+
+  /** Current hop index (1-based; 0 before the first hop). */
+  readonly currentHop: number;
+
+  /** Snapshot of per-hop diagnostics (focus, depth, routing counts, tally). */
+  getHopDiagnostics(): DiagnosticsSnapshot;
+
+  /** Every captured detail slot in insertion order — diagnostics / telemetry use. */
+  getDetailSlots(): DetailSlot[];
+
+  /** Cumulative detail + summary char count across all hops. */
+  getArchiveChars(): number;
+
+  /**
+   * Extends a completed exploration with more nodes. Valid only when `status === 'complete'`;
+   * re-enters `awaiting_findings` and merges new `DetailSlot` entries without resetting prior
+   * analysis.
+   *
+   * @param nodeIds - Non-bodied ids follow the bipartite contraction rule (`enqueueHop`); ids
+   *   outside the graph are dropped.
+   * @returns Counts agendaed, contracted and skipped, plus `skippedDetails` naming each dropped id
+   *   and why.
+   */
+  supplementAgenda(nodeIds: string[], leadIds?: string[], chain?: SupplementChain): { ok: true; agendaed: number; contracted: number; skipped: number; skippedDetails: SupplementSkip[] } | ToolRejection;
 }
 
 /**
- * The rejection of a start check on `field`: its row's text alone, with the `variant`, `facts` and
- * `detail` it states.
- */
-const startFault = <C extends IssueCode>(code: C, field: string, { detail, checks, ...fault }: { variant?: VariantOf<C>; facts?: TextFault['facts']; detail?: unknown; checks?: readonly CheckFact[] } = {}): ToolRejection =>
-  makeRejection({ fault: { code, path: [field], facts: {}, ...fault, typed: false }, reasonGroup: 'plain', detail, checks });
-
-type HeldDraftAuthorization = {
-  readonly failed: readonly string[];
-  readonly focusId: string;
-  readonly hop: number;
-  readonly mode: 'bb' | 'ct';
-};
-
-/**
  * The write path a border test serves. Every purpose tests the exclusion sets; `route` and
- * `contraction` also test approved-direction reachability, while `follow_up` (a node a follow-up
- * edit adds, and a table the origin writes, {@link outsideAdmission}) and `seed_bfs` (the walk
- * that defines the direction) do not.
+ * `contraction` also test approved-direction reachability, while `supplement` (an already-surfaced
+ * lead) and `seed_bfs` (the walk that defines the direction) do not.
  */
-type BorderPurpose = 'route' | 'contraction' | 'follow_up' | 'seed_bfs';
+type BorderPurpose = 'route' | 'contraction' | 'supplement' | 'seed_bfs';
 
 /**
- * First failing border axis for a candidate node, or `in_border` when it clears every axis. A
- * discriminated verdict, not a boolean bag, so each outcome routes distinctly (the route path skips
- * `excluded` and `out_of_direction` with different reasons).
+ * First failing border axis for a candidate node, or `in_border` when it clears every
+ * participating axis. A discriminated verdict (not a boolean bag) so a caller can route each
+ * outcome distinctly — e.g. the route path rejects `excluded` but *defers* `out_of_direction`.
  */
 type BorderVerdict =
   | { kind: 'in_border' }
@@ -126,6 +207,27 @@ type RouteAdmission = {
   admitted: boolean;
 };
 
+/** Prose spelling of a deferral reason, for the user-facing lead text. */
+const DEFERRAL_BOUNDARY_LABEL: Readonly<Record<DeferredQuestion['reason'], string>> = {
+  schema: 'schema',
+  depth: 'depth',
+  direction: 'direction',
+  excluded: 'excluded',
+};
+
+/** Follow-up lead reason for each deferral reason — exhaustive, so no reason falls through. */
+const LEAD_REASON_BY_DEFERRAL: Readonly<Record<DeferredQuestion['reason'], PendingLead['reason']>> = {
+  schema: 'schema_boundary',
+  depth: 'depth_boundary',
+  direction: 'out_of_direction',
+  excluded: 'excluded',
+};
+
+/** Deferral reason of each lead reason the live engine records. */
+const DEFERRAL_BY_LEAD_REASON: ReadonlyMap<PendingLead['reason'], DeferredQuestion['reason']> = new Map(
+  (Object.entries(LEAD_REASON_BY_DEFERRAL) as Array<[DeferredQuestion['reason'], PendingLead['reason']]>).map(([deferral, lead]) => [lead, deferral]),
+);
+
 /** Copies an agenda entry so a snapshot and the live agenda never share an array. */
 function cloneAgendaEntry(entry: AgendaEntry): AgendaEntry {
   return {
@@ -135,7 +237,7 @@ function cloneAgendaEntry(entry: AgendaEntry): AgendaEntry {
     depth: entry.depth,
     ...(entry.activeColumns ? { activeColumns: [...entry.activeColumns] } : {}),
     ...(entry.columnCarry
-      ? { columnCarry: entry.columnCarry.kind === 'carry' ? { kind: 'carry' as const, columns: [...entry.columnCarry.columns] } : { kind: 'scalar_return' as const, outputs: entry.columnCarry.outputs.map(target => ({ ...target })) } }
+      ? { columnCarry: entry.columnCarry.kind === 'carry' ? { kind: 'carry' as const, columns: [...entry.columnCarry.columns] } : entry.columnCarry.kind === 'scalar_return' ? { kind: 'scalar_return' as const, outputs: entry.columnCarry.outputs.map(target => ({ ...target })) } : { ...entry.columnCarry } }
       : {}),
     ...(entry.lineageQuestions ? { lineageQuestions: [...entry.lineageQuestions] } : {}),
   };
@@ -159,6 +261,7 @@ interface ValidatedHop {
   routeOutcomes: RouteOutcome[];
   acceptedNids: Set<string>;
   scopeAddNids: Set<string>;
+  deferredRoutes: Array<{ nodeId: string; schema: string; question: string; reason: DeferredQuestion['reason']; depth: number | undefined }>;
   prunedNeighborNids: Set<string>;
   /** CT carry derived from this hop's column_flow: node → tracked columns it carries. */
   carryByNode: Map<string, Set<string>>;
@@ -168,37 +271,48 @@ interface ValidatedHop {
   stagedDetailChars: number;
   stagedSummaryChars: number;
   stagedColumnEdges: ColumnEdge[];
-  stagedCarrierColumns: Array<{ nodeId: string; col: string }>;
+  stagedCtNodeStates: Array<{ nodeId: string; action: SmNodeAction; source: SmNodeStateSource; reason: SmNodeStateReason; meta: { columns?: string[]; viaNodeId?: string; atHop?: number } }>;
   stagedColumnFlowEntries: number;
+  /** CT tracked columns this hop's column_flow left unaccounted; informational, not a rejection. */
+  unaccountedColumns: string[];
 }
 
 /**
  * Unified navigation engine: owns the topological map (visited/current/agenda); the AI proposes
  * hops, the engine validates them before advancing.
  */
-export class NavigationEngine {
+export class NavigationEngine implements IHopStateMachine {
   /** The database model containing nodes and edges. */
   protected readonly model: DatabaseModel;
-  /** The graph the walk follows: {@link modelGraph}, in CT its {@link columnTraceGraph}. */
-  protected graph: Graph;
-  private readonly modelGraph: Graph;
+  /** The graphology instance for topological operations. */
+  protected readonly graph: Graph;
   /** Lazily built keys (`writer→target`) of the model's delete-only write edges. */
   private deleteOnlyWrites?: Set<string>;
   /** Optional column store for deep column-level metadata. */
   protected readonly store: ColumnStore | null;
-  /** The caller's logger under an `[Engine]` scope; absent when the caller keeps no log. */
-  protected readonly log: Logger | undefined;
+  /** Logging function for tracing engine activity. */
+  protected readonly log: LogFn;
   protected readonly nodeMap: Map<string, LineageNode>;
+  /** Map for resolving edge types based on connected node schemas. */
+  protected readonly edgeTypeMap: Map<string, string>;
   protected memory: AiMemoryManager;
 
+  /** Optional session identifier for tracking logs across rounds. */
+  public sessionId?: string;
   /**
-   * Gate-locked mission-type classification (`business`|`technical`|`both`). Set by the caller
-   * after construction and excluded from {@link toJSON}; `AiSession.classification` is the source
-   * of truth.
+   * Gate-locked mission-type classification (`business`|`technical`|`both`), declared on the
+   * `start_exploration` proposal. Set by the caller after construction (not a constructor param)
+   * and excluded from {@link toJSON}; `AiSession.classification` is the source of truth.
    */
   public classification?: ClassificationValue;
   /** The operational status of the state machine. */
   protected _status: SmStatus = 'created';
+  /**
+   * Name of the active mode, read only by label/prompt-argument sites. No behaviour is gated on it
+   * — {@link tracer} is the predicate every branch reads, and both are written together at every
+   * assignment site so they always agree.
+   */
+  protected mode: EngineAspectMode = { kind: 'bb' };
   /** The column aspect CT adds to the BB spine, `null` in BB. Its presence *is* CT mode. */
   protected tracer: ColumnTracer | null = null;
   /** ID of the initial or root node for navigation. */
@@ -211,10 +325,9 @@ export class NavigationEngine {
   /**
    * Unresolved neighbor prune: nodeId to each sender's vote on its edge into the node (`'prune'`
    * from `prune_neighbors`, `'keep'` from a route, question or CT `column_flow` reference). One
-   * ballot per sender, keyed by its focus id, so a sender's later vote replaces its earlier one.
+   * ballot per sender, keyed by its focus id, so a reactivated sender replaces its earlier vote.
    * {@link tryResolvePrunes} removes the node only when every live sender has finished and all
-   * ballots read `'prune'`, or when the agenda empties. A settled keep stays, so a later sender's
-   * prune is outvoted; a settled prune is final. Checkpoints keep accepted ballots.
+   * ballots read `'prune'`, or when the agenda empties. Checkpoints keep accepted ballots.
    */
   private pruneBallots = new Map<string, Map<string, 'prune' | 'keep'>>();
   /**
@@ -226,8 +339,10 @@ export class NavigationEngine {
   protected nodeStates = new Map<string, SmNodeState>();
   /** List representing the current navigation agenda. */
   protected _agenda: AgendaManager;
-  /** Structured source of truth for questions. */
-  private taskLedger: TaskLedger;
+  /** Explicit user follow-up targets admitted after a completed exploration. */
+  private supplementNodeIds = new Set<string>();
+  /** Structured source of truth for questions and follow-up leads. */
+  private readonly taskLedger: TaskLedger;
   protected currentFocusNodeId: string | null = null;
   /** Active task-ledger question captured at dequeue so it can label the detail slot. */
   protected currentFocusQuestion: string | null = null;
@@ -235,21 +350,17 @@ export class NavigationEngine {
   protected currentFocusTaskIds: string[] = [];
   /** Total number of hops executed. */
   protected hopCount = 0;
+  /** Hops with committed findings; {@link hopCount} also counts a dispatched, unsubmitted focus. */
+  private committedHops = 0;
   /** Why the engine entered `error` on a live invariant failure, phrased for the user. */
   private _errorReason: string | null = null;
   /** Count of bodied (view/proc/function) nodes in scope — maintained incrementally. */
   private _bodiedScopeSize = 0;
   /**
-   * The hops the walk will take: `bodiedScopeSize` at gate approval, +1 per out-of-scope expansion,
-   * −1 per prune, cut and folded table.
+   * Acknowledged bodied nodes: `bodiedScopeSize` at gate approval, +1 per out-of-scope expansion,
+   * −1 per prune.
    */
   private _totalNodes = 0;
-  /** Hops that left `_totalNodes` since `init` through a settled prune or the cut after it. */
-  private planHopsPruned = 0;
-  /** The pruned count and the total at the dispatch of the hop in flight: its report's base. */
-  private hopStart: { pruned: number; total: number } | null = null;
-  /** What the previous hop moved in the total: its prunes, and any other rise as adds. */
-  private lastHopDelta = { pruned: 0, added: 0 };
   /** Breadth-first search depth for nodes from the origin. */
   protected depthFromOrigin = new Map<string, number>();
   protected depthBudget: number | null = null;
@@ -274,6 +385,29 @@ export class NavigationEngine {
    */
   protected depthEnforcement: 'strict' | 'silent' = 'silent';
   /**
+   * Resolves per-side ceilings, published budget and enforcement of an approved depth intent. A
+   * `levels: 0` side is closed; otherwise only an `'exact'` side binds and an `'approximate'` side
+   * is `Infinity`. Budget is the larger finite ceiling; enforcement is `'strict'` once either side
+   * is finite.
+   */
+  private static resolveDepthBorder(depthIntent: DepthIntent): {
+    limits: { upstream: number; downstream: number };
+    budget: number | null;
+    enforcement: 'strict' | 'silent';
+  } {
+    const sideCap = (side: DepthSideValue): number => {
+      if (side.levels !== 0 && side.exactness !== 'exact') return Number.POSITIVE_INFINITY;
+      return side.levels === 'all' ? Number.POSITIVE_INFINITY : side.levels;
+    };
+    const limits = { upstream: sideCap(depthIntent.upstream), downstream: sideCap(depthIntent.downstream) };
+    const bothFinite = Number.isFinite(limits.upstream) && Number.isFinite(limits.downstream);
+    return {
+      limits,
+      budget: bothFinite ? Math.max(limits.upstream, limits.downstream) : null,
+      enforcement: Number.isFinite(limits.upstream) || Number.isFinite(limits.downstream) ? 'strict' : 'silent',
+    };
+  }
+  /**
    * Directed distance from the origin to each reachable node, per side (absent when no directed
    * path reaches that side). Cleared when the BFS seed is recomputed, refilled by
    * {@link ensureDirectedDepths}. Both sides are kept because an asymmetric border cannot be judged
@@ -290,18 +424,13 @@ export class NavigationEngine {
    * boundary, route/column fault, over-cap field) so {@link applyHeldContent} restores what the
    * retry omits. Other rejections hold nothing.
    */
-  private readonly heldFindingDraft = new RepairDraftStore<HopFindingHeld, HeldDraftAuthorization>();
+  private readonly heldFindingDraft = new RepairDraftStore<HopFindingKept, { readonly failed: readonly string[]; readonly focusId: string; readonly hop: number; readonly mode: 'bb' | 'ct' }>();
 
   /** Direction set by `init`; `enqueueHop` reads it when contracting reference nodes. */
   protected _direction: 'upstream' | 'downstream' | 'bidirectional' = 'bidirectional';
 
-  /** Schemas (lower-cased) in the user's active filter; empty for a filter that selects none. */
+  /** Schemas (lower-cased) in the user's active filter. */
   protected userSchemas: Set<string> = new Set();
-  /**
-   * Whether the session mirrors a user filter; an empty {@link userSchemas} under one hides every
-   * schema.
-   */
-  protected hasUserFilter = false;
   /**
    * Schemas the approved border admits, as reported in diagnostics and the approved border; the
    * exclusion sets enforce it. Starts as a copy of {@link userSchemas}; `init` adds the origin's
@@ -320,9 +449,9 @@ export class NavigationEngine {
    */
   protected guiHiddenTypes: Set<string> = new Set();
   /**
-   * Schemas (lower-cased) hidden by the GUI filter at session start: the complement of
-   * {@link userSchemas} over the loaded model. Seeds a fresh proposal's default `excludeSchemas`;
-   * never enforced on its own.
+   * Schemas (lower-cased) hidden by the GUI filter at session start — the complement of
+   * {@link userSchemas} over every schema in the loaded model. Seeds a fresh proposal's default
+   * `excludeSchemas` ({@link getGuiHiddenSchemas}); never enforced on its own.
    */
   protected guiHiddenSchemas: Set<string> = new Set();
   /**
@@ -335,14 +464,20 @@ export class NavigationEngine {
    * attributes an excluded object to the rule that matched it ({@link getScopeSummary}).
    */
   private readonly guiExclusionRules: Array<{ pattern: string; matches: (node: { schema: string; name: string; fullName: string }) => boolean }> = [];
+  /**
+   * Specific node ids (lower-cased) the user asked to keep in scope but skip analysis on.
+   * The hop dispatcher detects these on dequeue and auto-emits `verdict:'passthrough'` — topology
+   * is preserved so descendants stay reachable.
+   */
+  protected passNodeIds: Set<string> = new Set();
   /** Last `init` params kept for the refine re-run; they survive the gate cycle. */
   protected initSnapshot: EngineInitSnapshot | null = null;
 
   /**
    * AI-composed memo of the discovery walk's findings and user-stated semantic constraints,
-   * composed once after gate approval and rendered into every hop as `<discovery_summary>`. Carries
-   * intent the structural approval fields cannot express; survives sliding-memory rotation.
-   * Read via {@link getDiscoverySummary}.
+   * composed once after gate approval and rendered into every hop's stable prefix as
+   * `<discovery_summary>`. Carries intent the structural approval fields cannot express; never
+   * wiped by sliding-memory rotations. Read via {@link getDiscoverySummary}.
    */
   protected _discoverySummary: string | null = null;
   protected lastHopDetailChars = 0;
@@ -355,6 +490,8 @@ export class NavigationEngine {
   protected lastRoutedNew = 0;
   /** Route requests rejected during the most recent submit, for diagnostics. */
   protected lastRoutedRejected = 0;
+  /** Route requests deferred during the most recent submit (SM mode), for diagnostics. */
+  protected lastRoutedDeferred = 0;
   /** column_flow entries submitted this hop (CT only — 0 when CT not active). */
   protected lastHopColumnFlowEntries = 0;
   /**
@@ -363,7 +500,6 @@ export class NavigationEngine {
    * different node's.
    */
   protected _pendingLineageQuestions: string[] = [];
-  private readonly outputDefinitions?: () => OutputDefinitions;
   /** The source policy used by this active engine and the state dump it writes. */
   get identifierCaseSensitive(): boolean { return this.model.identifierCaseSensitive === true; }
 
@@ -379,45 +515,43 @@ export class NavigationEngine {
   constructor(
     model: DatabaseModel,
     graph: Graph,
-    log: Logger | undefined,
+    log: LogFn,
     config: {
       activeFilter?: SerializedFilterState | null;
       memory?: AiMemoryManager;
-      outputDefinitions?: () => OutputDefinitions;
     },
     store?: ColumnStore | null,
   ) {
     this.model = model;
-    this.outputDefinitions = config.outputDefinitions;
     this._agenda = new AgendaManager(model.identifierCaseSensitive, (nodeId, columns) => {
-      this.log?.debug(`[Agenda] ordinary carry kept as a separate task beside a scalar return node=${nodeId} columns=[${columns.join(', ')}]`);
+      this.log('debug', `[Agenda] ordinary carry kept as a separate task beside a scalar return node=${nodeId} columns=[${columns.join(', ')}]`);
     });
     this.taskLedger = new TaskLedger(model.identifierCaseSensitive);
-    this.modelGraph = graph;
     this.graph = graph;
-    this.log = log?.scoped('Engine');
+    this.log = log;
     this.store = store ?? null;
     this.nodeMap = buildNodeMap(model);
+    this.edgeTypeMap = buildEdgeTypeMap(model);
     this.memory = config.memory ?? new AiMemoryManager();
     const schemas = config.activeFilter?.schemas?.map(s => this.identifierKey(s)) ?? [];
-    this.hasUserFilter = config.activeFilter != null;
     this.userSchemas = new Set(schemas);
     this.sessionAllowedSchemas = new Set(schemas);
 
-    if (config.activeFilter) {
-      // Only the schemas the GUI lists can be filtered out; a cross-database or file external node
-      // has no schema.
-      const hidden = filterExclusions(model, config.activeFilter);
-      this.guiHiddenTypes = new Set(hidden.types);
-      this.guiHiddenSchemas = new Set(hidden.schemas.map(s => this.identifierKey(s)));
+    const ALL_OBJECT_TYPES = ['table', 'view', 'procedure', 'function', 'external'] as const;
+    const guiActiveTypes = config.activeFilter?.types?.map(t => t.toLowerCase()) ?? [];
+    if (guiActiveTypes.length > 0) {
+      this.guiHiddenTypes = new Set(ALL_OBJECT_TYPES.filter(t => !guiActiveTypes.includes(t)));
     }
 
-    let invalidPatterns = 0;
+    if (schemas.length > 0) {
+      // Only the schemas the GUI lists can be filtered out; a cross-database or file external node has no schema.
+      const listedSchemas = computeSchemas(model.nodes, model.identifierCaseSensitive).map(s => this.identifierKey(s.name));
+      this.guiHiddenSchemas = new Set(listedSchemas.filter(s => !schemas.includes(s)));
+    }
+
     const isGuiExcluded = compileExclusionMatcher(config.activeFilter?.exclusionPatterns ?? [], (pattern, err) => {
-      invalidPatterns += 1;
-      this.log?.debug(`[Filter] Skipping invalid GUI exclusion pattern "${pattern}": ${err instanceof Error ? err.message : String(err)}`);
+      this.log('debug', `[Filter] Skipping invalid GUI exclusion pattern "${pattern}": ${err instanceof Error ? err.message : String(err)}`);
     });
-    if (invalidPatterns > 0) this.log?.warn(`[Filter] Skipped invalid GUI exclusion patterns count=${invalidPatterns}`);
     if (isGuiExcluded) {
       for (const n of this.nodeMap.values()) {
         if (isGuiExcluded(n)) this.guiExcludedNodeIds.add(this.identifierKey(n.id));
@@ -435,6 +569,11 @@ export class NavigationEngine {
     this.memory = target;
   }
 
+  /** Enforced depth ceiling published as `approved_border.depth_cap`; `null` while growable. */
+  protected computeDepthCap(): number | null {
+    return this.depthEnforcement === 'strict' ? this.depthBudget : null;
+  }
+
   /**
    * Object types the GUI filter hid at session start: the default `excludeTypes` seed for a fresh
    * proposal. An explicit `excludeTypes` on a later call replaces it rather than adding.
@@ -443,14 +582,17 @@ export class NavigationEngine {
     return Array.from(this.guiHiddenTypes);
   }
 
-  /** Schemas the GUI filter hid at session start; the default `excludeSchemas` baseline. */
+  /**
+   * Schemas the GUI filter hid at session start — the default `excludeSchemas` baseline, same
+   * override rule as {@link getGuiHiddenTypes}.
+   */
   public getGuiHiddenSchemas(): string[] {
     return Array.from(this.guiHiddenSchemas);
   }
 
   /**
-   * Node ids matching a GUI exclusion pattern at session start; the default `excludeNodeIds`
-   * baseline.
+   * Node ids matching a GUI exclusion pattern at session start — the default `excludeNodeIds`
+   * baseline, same override rule as {@link getGuiHiddenTypes}.
    */
   public getGuiExcludedNodeIds(): string[] {
     return Array.from(this.guiExcludedNodeIds);
@@ -461,7 +603,7 @@ export class NavigationEngine {
     const held = this.heldFindingDraft.get();
     const authorization = this.heldFindingDraft.getAuthorization();
     if (!held || !authorization || authorization.focusId !== this.currentFocusNodeId
-      || authorization.hop !== this.hopCount || authorization.mode !== this.currentAnalysisMode) return null;
+      || authorization.hop !== this.hopCount || authorization.mode !== this.currentHopAnalysisMode) return null;
     return authorization.focusId;
   }
 
@@ -474,356 +616,93 @@ export class NavigationEngine {
   }
 
   /** What the held finding of the current focus restores on a retry, read only; `null` if none. */
-  private get heldSubmission(): HeldSubmissionParts | null {
+  public get heldSubmission(): HeldSubmissionParts | null {
     return this.heldFindingFocus === null ? null : this.heldPartsOfCurrentFocus();
-  }
-
-  /** The distinct traversal sides carried by `tasks` (defaults to the current focus tasks). */
-  private arrivingSides(tasks: ReadonlyArray<InvestigationTask> = this.getCurrentTasks()): Set<'upstream' | 'downstream'> {
-    return new Set(tasks.flatMap(task => task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : []));
   }
 
   /** Whether the current tasks trace columns on both sides of the focus. */
   private mixedColumnSides(): boolean {
-    return this.arrivingSides().size > 1;
+    return new Set(this.getCurrentTasks().flatMap(task => task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : [])).size > 1;
   }
 
-  /**
-   * The column reference check of one `column_flow` at the focus: routes, entry sides, edges.
-   * `entries` carry the call's own indexes.
-   */
-  private validateFindingColumnFlow(tracer: ColumnTracer, focusId: string, entries: ReadonlyArray<{ readonly index: number; readonly entry: ColumnFlowEntry }>) {
+  /** The column reference check of one `column_flow` at the focus: routes, entry sides, edges. */
+  private validateFindingColumnFlow(tracer: ColumnTracer, focusId: string, finding: Pick<HopFindingKept, 'column_flow'>) {
     const mixedSides = this.mixedColumnSides();
     const callerTargets = this.getCurrentTasks().flatMap(task => task.callerContext && task.nodeId && this.validFunctionCallerContext(task.nodeId, task.callerContext) ? [{ node: task.callerContext.node, col: task.callerContext.col }] : []);
-    const callIndexes = entries.map(item => item.index);
-    const check = (flow: ColumnFlowEntry[]) => {
-      const finding = { column_flow: flow };
-      const validated = tracer.validateColumnFlow({
-        focusId, finding, nodeMap: this.nodeMap, model: this.model, store: this.store ?? null, log: this.log, removedSet: this.removedSet,
-        traceDirection: this.columnTraceDirection(), incomingRefs: this.incomingColumnRefs(mixedSides ? 'upstream' : undefined),
-        returnTargets: this.currentReturnTargets(), callerTargets, incomingDownstreamRefs: mixedSides ? this.incomingColumnRefs('downstream') : [],
-        roots: this.columnRoots(), contributorIds: this.columnContributorIds(focusId), callIndexes,
-      });
-      return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes, callIndexes)] };
-    };
-    const flow = entries.map(item => item.entry);
-    const validated = check(flow);
-    // Feedback 3's example is kept only where the same check, run again with it applied, faults
-    // neither that path nor another of its entry.
-    const first = new Set(validated.invalidRoutes.map(({ kind, path }) => `${kind} ${path}`));
-    const clears = (route: InvalidRoute): boolean => {
-      const [, at, ...field] = route.example!.path.split('.');
-      const local = callIndexes.indexOf(Number(at));
-      if (local < 0 || field.length === 0) return false;
-      const repaired = flow.map((entry, index) => index === local ? structuredClone(entry) : entry);
-      setAtPath(repaired[local], field, route.example!.value);
-      return !check(repaired).invalidRoutes.some(({ kind, path }) => path === route.path || (path?.startsWith(`column_flow.${at}.`) && !first.has(`${kind} ${path}`)));
-    };
-    return { ...validated, invalidRoutes: validated.invalidRoutes.map(route => (route.example && !clears(route) ? (({ example: _dropped, ...rest }) => rest)(route) : route)) };
+    const validated = tracer.validateColumnFlow(focusId, finding, this.nodeMap, this.model, this.store ?? null, this.log, this.removedSet, this.columnTraceDirection(), this.incomingColumnRefs(mixedSides ? 'upstream' : undefined), this.currentReturnTargets(), callerTargets, mixedSides ? this.incomingColumnRefs('downstream') : [], this.columnRoots(), this.columnContributorIds(focusId));
+    return { ...validated, invalidRoutes: [...validated.invalidRoutes, ...this.columnRefsOutOfScope(focusId, finding, validated.invalidRoutes)] };
   }
 
   /**
-   * Indexed paths to resolved column endpoints, including those in schema-failed entries.
+   * The column reference faults of a rejected call's `column_flow`, when that field passes its own
+   * schema and the call names the current focus; a focus fault leaves them out.
    */
-  private readableColumnFlowPaths(rawFlow: unknown): Map<string, string[]> {
-    const paths = new Map<string, string[]>();
-    if (!Array.isArray(rawFlow)) return paths;
-    const addNode = (value: unknown, path: string): void => {
-      if (!isRecord(value) || typeof value.node !== 'string') return;
-      const resolved = resolveModelNodeId(value.node, this.nodeMap, this.model.identifierCaseSensitive);
-      if (resolved) paths.set(resolved, [...(paths.get(resolved) ?? []), `${path}.node`]);
-    };
-    for (const [index, entry] of rawFlow.entries()) {
-      if (!isRecord(entry)) continue;
-      const path = `column_flow.${index}`;
-      if (Array.isArray(entry.upstream_columns)) {
-        for (const [sourceIndex, ref] of entry.upstream_columns.entries()) {
-          addNode(ref, `${path}.upstream_columns.${sourceIndex}`);
-        }
-      }
-      addNode(entry.writes_to, `${path}.writes_to`);
-      addNode(entry.returns_to, `${path}.returns_to`);
-    }
-    return paths;
-  }
-
-  /**
-   * Why a prune of `id` cannot apply: the origin, a non-neighbor of the focus, an object outside
-   * the scope or past an exact border, a visited node, the carrier contracted into the focus, or an
-   * analyzed node. A removed or queued target is a notice of the action policy.
-   */
-  private inapplicablePruneVariant(id: string, focusId: string, neighborIds: ReadonlySet<string>): 'origin' | 'not_neighbor' | 'out_of_scope' | 'visited' | 'analyzed' | undefined {
-    if (id === this.originNodeId) return 'origin';
-    if (id !== focusId && !neighborIds.has(id)) return 'not_neighbor';
-    const node = this.nodeMap.get(id);
-    if (!node) return undefined;
-    const { border, depthBreach } = this.admitsRoute(id, node, focusId);
-    if (border.kind === 'excluded' || border.kind === 'out_of_direction' || depthBreach !== null) return 'out_of_scope';
-    if (this.removedSet.has(id)) return undefined;
-    if (this.visited.has(id) || this.isCarrierInto(id, focusId)) return 'visited';
-    return this.memory.notedNodeIds.includes(id) ? 'analyzed' : undefined;
-  }
-
-  /**
-   * Shared column_flow, prune_neighbors and questions route/conflict check against the current
-   * focus. Used by both `submitFindings` and the schema-failed rejection path so conflicts never
-   * pass into the held draft.
-   */
-  private validateHopRoutes(
-    focusId: string,
-    columnFlowEntries: ReadonlyArray<{ readonly index: number; readonly entry: ColumnFlowEntry }> | undefined,
-    rawColumnFlow: unknown,
-    pruneNeighbors: ReadonlyArray<{ readonly id: string; readonly index: number }>,
-    questions: ReadonlyArray<{
-      readonly nodeId: string;
-      readonly question: string;
-      readonly caller_context?: ScalarReturnTarget | null;
-      readonly index: number;
-    }>,
-  ) {
-    const invalidRoutes: InvalidRoute[] = [];
-    const stagedColumnEdges: ColumnEdge[] = [];
-    let entrySides: Array<{ index: number; upstream: boolean; downstream: boolean }> | undefined;
-    if (this.tracer && columnFlowEntries !== undefined) {
-      const validated = this.validateFindingColumnFlow(this.tracer, focusId, columnFlowEntries);
-      const listed = Array.isArray(rawColumnFlow) ? rawColumnFlow.length : columnFlowEntries.length;
-      let acceptedWrites: string[] | undefined;
-      invalidRoutes.push(...validated.invalidRoutes.map(sent => {
-        // Without a self-prune only the entry can go.
-        const route = sent.variant === 'untraced' && !this.canPruneCurrent ? routeFault({ kind: sent.kind, id: sent.id, path: sent.path, variant: 'other_value' }) : sent;
-        const located = route.path?.startsWith('column_flow.') && listed > 0 ? { ...route, listed } : route;
-        if (route.kind === 'exec_write_target') {
-          acceptedWrites ??= [...(this.hopSubmitColumns.writesToNodeIds ?? [])];
-          return { ...located, accepts: acceptedWrites };
-        }
-        return located;
-      }));
-      entrySides = validated.entrySides;
-      for (const edge of validated.stagedEdges) edge.hop = this.hopCount;
-      stagedColumnEdges.push(...validated.stagedEdges);
-    }
-
-    const pruneTargets = pruneNeighbors.map(prune => ({
-      raw: prune.id,
-      resolved: resolveModelNodeId(prune.id, this.nodeMap, this.model.identifierCaseSensitive),
-      path: `prune_neighbors.${prune.index}.id`,
-    }));
-    // List every prune path under its canonical id, so a conflict can name all opposing entries.
-    const prunePaths = new Map<string, string[]>();
-    for (const target of pruneTargets) {
-      const key = target.resolved ?? this.identifierKey(target.raw);
-      prunePaths.set(key, [...(prunePaths.get(key) ?? []), target.path]);
-    }
-    const columnPaths = this.tracer ? this.readableColumnFlowPaths(rawColumnFlow) : new Map<string, string[]>();
-    const columnEndpoints = new Set([
-      ...stagedColumnEdges.flatMap(edge => [edge.from_node, edge.to_node]), ...columnPaths.keys(),
-    ]);
-    const focusNeighbors = this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : [];
-    const focusNeighborIds = new Set(focusNeighbors);
-    const questionTargets = questions.map(q => ({
-      ...q,
-      nodeId: resolveModelNodeId(q.nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? q.nodeId,
-    }));
-    const callerContextIds = questionTargets.some(q => q.caller_context) ? this.hopSubmitColumns.callerContextNodeIds : undefined;
-    const questioned = new Set(questionTargets.map(q => q.nodeId));
-    const prunable = focusNeighbors.filter(id =>
-      !columnEndpoints.has(id) && !questioned.has(id) && this.neighborCapabilities(focusId, id).can_prune);
-    for (const target of pruneTargets.filter(({ resolved }) => !resolved)) {
-      invalidRoutes.push(routeFault({ kind: 'prune_absent', id: target.raw, path: target.path, accepts: prunable }));
-    }
-    for (const target of pruneTargets) {
-      if (!target.resolved || target.resolved === focusId) continue;
-      const relatedPaths = columnPaths.get(target.resolved);
-      if (relatedPaths) invalidRoutes.push(routeFault({
-        kind: 'prune_column_conflict', id: target.resolved, path: target.path, relatedPaths,
-      }));
-    }
-    for (const target of pruneTargets) {
-      const variant = target.resolved ? this.inapplicablePruneVariant(target.resolved, focusId, focusNeighborIds) : undefined;
-      if (variant === 'out_of_scope') invalidRoutes.push(routeFault({ kind: 'prune_noop_outside', id: target.resolved!, path: target.path }));
-      else if (variant) invalidRoutes.push(routeFault({ kind: 'prune_inapplicable', id: target.resolved!, path: target.path, variant, accepts: prunable }));
-    }
-
-    const routeRequests: ValidatedHop['routeRequests'] = [];
-    const requested = new Set<string>();
-    // The ids the question check accepts: the focus's neighbors still open to a question.
-    const availableRoutes = questions.length > 0 ? [...focusNeighborIds].filter(id => this.isOpenRoutable(focusId, id)) : [];
-    for (const q of questionTargets) {
-      const nid = q.nodeId;
-      const path = `questions.${q.index}.nodeId`;
-      if (!focusNeighborIds.has(nid)) {
-        invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, accepts: availableRoutes }));
-        continue;
-      }
-      if (this.visited.has(nid) || this.removedSet.has(nid)) {
-        const closed = this.removedSet.has(nid) ? 'pruned' : 'visited';
-        invalidRoutes.push(routeFault({ kind: 'question_closed', id: nid, path, facts: { closed }, accepts: availableRoutes }));
-        continue;
-      }
-      if (!availableRoutes.includes(nid)) {
-        invalidRoutes.push(routeFault({ kind: 'question_not_neighbor', id: nid, path, variant: this.outsideLimit(nid, focusId), facts: { id: nid } }));
-        continue;
-      }
-      const relatedPaths = prunePaths.get(nid);
-      if (relatedPaths) {
-        invalidRoutes.push(routeFault({ kind: 'prune_question_conflict', id: nid, path, relatedPaths }));
-        continue;
-      }
-      let callerContext: FunctionCallerContext | undefined;
-      if (q.caller_context && !callerContextIds?.includes(nid)) {
-        invalidRoutes.push(routeFault({ kind: 'caller_context_ineligible', id: nid, path: `questions.${q.index}.caller_context` }));
-      } else if (q.caller_context) {
-        const target = resolveFunctionCallerTarget(nid, q.caller_context, this.nodeMap, this.model, this.store);
-        const callerTask = this.getCurrentTasks().find(task => task.kind === 'column_lineage' && task.nodeId === focusId
-          && task.activeColumns.some(col => this.columnKey(col) === this.columnKey(q.caller_context!.col)));
-        const ddl = getNodeDdl(focusId, this.nodeMap, this.store ?? undefined);
-        if (!target || target.node !== focusId || !callerTask || !ddl || !this.scopeNodeIds.has(focusId)) {
-          const activeOutputs = [...new Set(this.getCurrentTasks()
-            .flatMap(task => task.kind === 'column_lineage' && task.nodeId === focusId ? task.activeColumns : []))];
-          invalidRoutes.push(routeFault({
-            kind: 'bad_caller_context',
-            id: focusId,
-            path: `questions.${q.index}.caller_context`,
-            ...(activeOutputs.length > 0 ? { columns: activeOutputs } : {}),
-          }));
-          continue;
-        }
-        callerContext = { ...target, callerTaskId: callerTask.id, ddlHash: sha256(ddl) };
-      }
-      requested.add(nid);
-      routeRequests.push({ nodeId: nid, question: q.question, ...(callerContext ? { callerContext } : {}) });
-    }
-
-    return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, columnPaths, routeRequests, requested,
-      sentFlow: Array.isArray(rawColumnFlow) && rawColumnFlow.length > 0 };
-  }
-
-  /** Whether a committed or `staged` column edge attached to a traced column names the object. */
-  private hasColumn(nodeId: string, staged: readonly ColumnEdge[] = []): boolean {
-    return this.attachedEdges([...this.tracer?.edges ?? [], ...staged]).some(edge => edge.from_node === nodeId || edge.to_node === nodeId || edge.hop_node === nodeId);
-  }
-
-  /** The `staged` edges the result delivers: those attached to a traced column. */
-  private attachedEdges(staged: readonly ColumnEdge[]): ColumnEdge[] {
-    const closure = columnAttachment(this.columnRoots(), [...this.tracer?.edges ?? [], ...staged], this.columnClosureDirection(),
-      columnEndpointKeyFactory(this.nodeMap, this.identifierCaseSensitive));
-    return staged.filter(edge => closure.attaches(edge));
-  }
-
-  /** The procedures the object calls over links {@link columnTraceGraph} drops; none in BB. */
-  private execCalls(nodeId: string): string[] {
-    return this.graph === this.modelGraph ? [] : this.model.edges.filter(edge => edge.source === nodeId && edge.type === 'exec' && !this.graph.hasEdge(nodeId, edge.target)).map(edge => edge.target);
-  }
-
-  /**
-   * In CT the focus and each open neighbor get a column or a prune. Before the flow parses, a
-   * downstream continuation can still supply an implicit carry (`contexts`).
-   */
-  private checkColumnCoverage(
-    focusId: string,
-    { invalidRoutes, stagedColumnEdges, columnEndpoints, columnPaths, prunePaths, routeRequests, sentFlow }: ReturnType<NavigationEngine['validateHopRoutes']>,
-    contexts?: ValidatedHop['routeContexts'],
-  ): void {
-    if (!this.tracer) return;
-    // A refused entry already names its fault; without one, only a pair the result delivers
-    // counts. A source that is no neighbor names nothing.
-    const refused = invalidRoutes.some(route => route.kind !== 'absent_contributor' && route.path?.startsWith('column_flow'));
-    const attached = this.attachedEdges(stagedColumnEdges);
-    const mapped = refused ? columnEndpoints : new Set(attached.flatMap(edge => [edge.from_node, edge.to_node]));
-    // A pair its sender mapped keeps the focus; one of its own counts when it is delivered.
-    if (!refused && focusId !== this.originNodeId && !this.hasColumn(focusId, stagedColumnEdges)) {
-      // Without a self-prune an empty list is the way out: the result leaves the focus out.
-      if (!this.canPruneCurrent && !sentFlow) return;
-      invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: focusId, path: 'column_flow',
-        variant: !this.canPruneCurrent ? 'focus_direct' : this.tracer.activeColumns.length > 0 ? 'focus' : 'untraced' }));
-    }
-    if (!contexts && this.onDownstreamSide(focusId)) return;
-    for (const nid of this.requiredNeighborIds(focusId)) {
-      // A continuation counts where the neighbor owns the column, or is a SQL object that reads the
-      // focus; a scalar function is carried its caller's output. The carrier the walk arrived
-      // through holds the column it was mapped with.
-      const carried = contexts?.get(nid)?.some(leg => leg.sourceRefs.some(ref => ref.node === nid
-          || (ref.node === focusId && SCRIPT_TYPES.has(this.nodeMap.get(nid)!.type))))
-        || this.neighborCarryFor(nid, new Map(), routeRequests.find(request => request.nodeId === nid)?.callerContext).kind === 'scalar_return'
-        || this.isCarrierInto(nid, focusId);
-      if (mapped.has(nid) || prunePaths.has(nid) || carried) continue;
-      // The entry is at fault: kept as sent, it would oppose every prune of the neighbor.
-      const [at] = columnPaths.get(nid) ?? [];
-      invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid }, ...(at ? { path: at, variant: 'detached' } : {}) }));
-    }
-  }
-
-  /**
-   * Fatal column, prune and question route faults of a schema-rejected submission against the
-   * current focus, resolving omitted held fields on a retry as {@link holdRejectedSubmission} does.
-   */
-  public submissionRouteFaults(input: unknown): FatalRoute[] {
-    const focusId = this.currentFocusNodeId;
-    if (!isRecord(input) || !focusId || !this.nodeMap.has(focusId)) return [];
-    const effective: Record<string, unknown> = { ...input, ...this.carriedFields(input) };
-
-    const passing = <T>(raw: unknown, schema: ZodType<T>) =>
-      Array.isArray(raw) ? raw.flatMap((item, index) => {
-        const parsed = stripSurplusKeys(schema).safeParse(item);
-        return parsed.success ? [{ index, value: parsed.data }] : [];
-      }) : undefined;
-    const hop = this.hopSubmitColumns;
-    const rawFlow = effective.column_flow;
-    const columnFlowEntries = passing<ColumnFlowEntry>(rawFlow, hopColumnFlowSchema(hop).element)?.map(({ index, value }) => ({ index, entry: value }));
-    const rawPrunes = effective.prune_neighbors;
-    const pruneNeighbors = (passing(rawPrunes, PruneNeighborSchema) ?? []).map(({ index, value }) => ({ id: value.id, index }));
-    // A complete question still has a route to check when its caller context is invalid.
-    const question = hopQuestionSchema(this.currentAnalysisMode);
-    const route = question.strip().or(hopQuestionSchema('bb').strip());
-    const questions = (passing(effective.questions, route) ?? []).map(({ index, value }) => ({ ...value, index }));
-    const routes = this.validateHopRoutes(focusId, columnFlowEntries, rawFlow, pruneNeighbors, questions);
-    // An unreadable list can still contain the missing action.
-    if (Array.isArray(rawFlow) && rawFlow.length === columnFlowEntries?.length
-      && (rawPrunes == null || (Array.isArray(rawPrunes) && rawPrunes.length === pruneNeighbors.length))) {
-      this.checkColumnCoverage(focusId, routes);
-    }
-    return routes.invalidRoutes.filter(isFatalRoute);
-  }
-
-  /**
-   * The held `verdict` and {@link HELD_CARRIED_FIELDS} values that `sent` omits and the rejection
-   * did not name as failed. A neighbor takes one action: a neighbor `sent` prunes loses its held
-   * question, and one it questions its held prune.
-   */
-  private carriedFields(sent: Readonly<Record<string, unknown>>): Partial<HopFindingKept> {
-    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
-    if (!held) return {};
-    const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
-    const carried: Partial<HopFindingKept> = {};
-    for (const field of ['verdict', ...HELD_CARRIED_FIELDS] as const) {
-      if (!failed.includes(field) && keepsHeldField(sent[field], held[field])) Object.assign(carried, { [field]: held[field] });
-    }
-    const canonical = (id: string) => resolveModelNodeId(id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(id);
-    const named = (list: unknown, key: 'id' | 'nodeId') => new Set((Array.isArray(list) ? list : [])
-      .flatMap((item: unknown) => isRecord(item) && typeof item[key] === 'string' ? [canonical(item[key])] : []));
-    const pruned = named(sent.prune_neighbors, 'id');
-    const questioned = named(sent.questions, 'nodeId');
-    if (carried.questions) carried.questions = carried.questions.filter(question => !pruned.has(canonical(question.nodeId)));
-    if (carried.prune_neighbors) carried.prune_neighbors = carried.prune_neighbors.filter(prune => !questioned.has(canonical(prune.id)));
-    return carried;
+  public columnFlowFaults(input: unknown): InvalidRoute[] {
+    if (!this.tracer || typeof input !== 'object' || input === null) return [];
+    const { focus_node_id: rawFocus, column_flow: rawFlow } = input as Record<string, unknown>;
+    const focusId = typeof rawFocus === 'string'
+      ? resolveModelNodeId(rawFocus, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(rawFocus)
+      : undefined;
+    const flow = hopColumnFlowSchema(this.hopSubmitColumns).safeParse(rawFlow);
+    if (focusId === undefined || focusId !== this.currentFocusNodeId || !flow.success) return [];
+    return this.validateFindingColumnFlow(this.tracer, focusId, { column_flow: flow.data }).invalidRoutes
+      .filter(route => !isAbsentKind(route.kind));
   }
 
   /**
    * Overlays a correction retry on the held draft of the same focus, before the shape check: a
-   * field the retry omits is restored ({@link carriedFields}), sections merge by angle
-   * ({@link RepairDraftStore.mergeByKey}) and an empty summary keeps the held one. A nonempty
-   * replacement overrides the held field. Without a held draft the call passes unchanged.
+   * field the retry omits is restored unless the rejection named it as failed (`focus_node_id`,
+   * `verdict` and every {@link HELD_CARRIED_FIELDS} field), sections merge by angle
+   * ({@link RepairDraftStore.mergeByKey}) and an empty summary keeps the held one. A field the
+   * retry sends replaces the held one. Without a held draft of the focus the call passes unchanged.
    */
   public applyHeldContent(incoming: Partial<HopSubmission>): Partial<HopSubmission> {
-    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
+    const heldFocus = this.heldFindingFocus;
+    const held = heldFocus === null ? null : this.heldFindingDraft.get();
     if (!held) return incoming;
-    this.log?.debug(`[Hold] held sections restored hop=${this.hopCount} focus=${this.heldFindingFocus}`);
+    const inFocus = incoming.focus_node_id === undefined
+      ? heldFocus
+      : resolveModelNodeId(incoming.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(incoming.focus_node_id);
+    if (inFocus !== heldFocus || (resolveModelNodeId(held.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(held.focus_node_id)) !== inFocus) return incoming;
+    this.log('debug', `[Hold] held sections restored hop=${this.hopCount} focus=${inFocus}`);
+    const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
+    const carried: Partial<HopFindingKept> = {};
+    for (const field of ['focus_node_id', 'verdict', ...HELD_CARRIED_FIELDS] as const) {
+      if (incoming[field] === undefined && held[field] !== undefined && !failed.includes(field)) {
+        Object.assign(carried, { [field]: held[field] });
+      }
+    }
     return {
       ...incoming,
-      ...this.carriedFields(incoming),
+      ...carried,
       sections: RepairDraftStore.mergeByKey(held.sections, incoming.sections ?? [], section => section.angle ?? ''),
       summary: incoming.summary?.trim() ? incoming.summary : held.summary,
     };
+  }
+
+  /**
+   * The rejection of a kept submission that stays empty after the held merge: no summary, and with
+   * no draft held no sections either. Empty sections with an authored summary pass: a revisit
+   * credits archived angles.
+   */
+  private emptyContentRejection(merged: HopSubmission): ToolRejection | null {
+    if (merged.summary.trim()) return null;
+    if (merged.sections.length === 0 && this.heldFindingFocus === null) {
+      return makeRejection({
+        code: REJECTION_CODES.missingField,
+        hint: 'sections is empty and no draft is held for this node; resend the full call with authored sections and a non-empty summary.',
+      });
+    }
+    return this.emptySummaryRejection();
+  }
+
+  /** A kept verdict whose summary is empty with no held summary to restore. */
+  private emptySummaryRejection(): ToolRejection {
+    return makeRejection({
+      code: REJECTION_CODES.missingField,
+      hint: 'summary is empty and no summary is held for this node; resend the full call with summary: one sentence on what this node does to the data and hands on.',
+      issuePaths: ['summary'],
+    });
   }
 
   /**
@@ -831,32 +710,46 @@ export class NavigationEngine {
    * same focus, so {@link applyHeldContent} restores them on the retry.
    *
    * @param failedPaths - Dotted Zod issue paths of the rejection.
-   * @returns What a retry restores (held angles, whether a summary is held, other held field names
-   *   minus the failed ones, the failed fields), or `null` when nothing is held. A failed verdict
-   *   is never held; the call's other schema-valid fields are. A non-object input or a missing
-   *   focus holds nothing new.
+   * @returns What a retry gets restored (held section angles, whether a summary is held, other held
+   *   field names minus those this call failed), or `null` when nothing is held. A call that is not
+   *   a kept verdict of the current focus holds nothing new and reports the existing draft.
    */
   public holdRejectedSubmission(input: unknown, failedPaths: readonly string[]): HeldSubmissionParts | null {
     if (typeof input !== 'object' || input === null || Array.isArray(input)) return this.heldPartsOfCurrentFocus();
     const raw = input as Record<string, unknown>;
-    // A retry omits verdict like any other held field; the draft belongs to the current focus.
-    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
-    const focus = this.currentFocusNodeId;
-    if (focus === null) return this.heldPartsOfCurrentFocus();
+    // A retry omits focus_node_id and verdict like any other held field.
+    const current = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
+    const focusId = raw.focus_node_id ?? current?.focus_node_id;
+    const verdict = raw.verdict ?? current?.verdict;
+    if ((verdict !== 'analyze' && verdict !== 'passthrough') || typeof focusId !== 'string') return this.heldPartsOfCurrentFocus();
+    const focus = resolveModelNodeId(focusId, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(focusId);
+    if (focus !== this.currentFocusNodeId) return this.heldPartsOfCurrentFocus();
     const failed = new Set(failedPaths.map(path => path.split('.')[0]));
-    // A verdict that failed is never held; the other valid fields are.
-    const sentVerdict = failed.has('verdict') ? undefined : raw.verdict ?? held?.verdict;
-    const verdict = sentVerdict === 'analyze' || sentVerdict === 'passthrough' ? sentVerdict : undefined;
     // A failed angle is not held; the angles that passed are.
-    const sections = extractRawSectionAngles(raw).filter(section => !failed.has(sectionField(section.angle)));
+    const failedAngles = new Set(failedPaths.flatMap(path => {
+      const [field, angle] = path.split('.');
+      return field === 'sections' && angle ? [angle] : [];
+    }));
+    const sections = failedPaths.includes('sections')
+      ? []
+      : extractRawSectionAngles(raw.sections).filter(section => !failedAngles.has(section.angle ?? ''));
     const summary = !failed.has('summary') && typeof raw.summary === 'string' ? raw.summary.trim() : '';
-    // A list that failed is not held, so it replaces no held decision either.
-    const passed: Partial<HopFindingKept> = Object.fromEntries(HELD_CARRIED_FIELDS
-      .filter(field => !failed.has(field) && raw[field] != null).map(field => [field, structuredClone(raw[field])]));
-    const draft: HopFindingHeld = {
-      ...passed,
-      ...this.carriedFields(passed),
-      focus_node_id: focus,
+    const fields: Partial<HopFindingKept> = {};
+    for (const field of HELD_CARRIED_FIELDS) {
+      const value = raw[field];
+      if (failed.has(field) || value === undefined || value === null) continue;
+      Object.assign(fields, { [field]: structuredClone(value) });
+    }
+    const prior = this.heldFindingDraft.get();
+    const held = prior !== null && (resolveModelNodeId(prior.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(prior.focus_node_id)) === focus
+      ? prior
+      : null;
+    const priorFailed = held ? this.heldFindingDraft.getAuthorization()?.failed ?? [] : [];
+    const draft: HopFindingKept = {
+      ...(held ?? {}),
+      ...Object.fromEntries(priorFailed.filter(field => (HELD_CARRIED_FIELDS as readonly string[]).includes(field)).map(field => [field, undefined])),
+      ...fields,
+      focus_node_id: focusId,
       verdict,
       sections: held ? RepairDraftStore.mergeByKey(held.sections, sections, section => section.angle ?? '') : sections,
       summary: summary || (held?.summary ?? ''),
@@ -864,47 +757,121 @@ export class NavigationEngine {
     const restored = HELD_CARRIED_FIELDS.filter(field => draft[field] !== undefined && !failed.has(field));
     if (draft.sections.length === 0 && !draft.summary.trim() && restored.length === 0) return null;
     this.holdFinding(draft, [...failed]);
-    return { sections: draft.sections.map(section => section.angle), summary: draft.summary.trim().length > 0, fields: restored,
-      failed: this.heldFindingDraft.getAuthorization()?.failed ?? [] };
+    return { sections: draft.sections.map(section => section.angle ?? ''), summary: draft.summary.trim().length > 0, fields: restored };
+  }
+
+  /**
+   * What the transcript replays of a rejected `lineage_submit_findings` call: `focus_node_id`,
+   * `verdict`, `column_flow`, `prune_neighbors` and `questions` as sent, plus the fields the held
+   * draft failed; a failed `sections` keeps the angles that are not held and those resent with other text than the held one. The retry must see
+   * the prune and the questions together: a prune of a question target is refused. The
+   * rest is held, so the model no longer sees it.
+   *
+   * @returns The reduced arguments, or `null` when no draft is held for the call's focus: the call
+   *   is then replayed as sent.
+   */
+  public projectRejectedSubmission(input: unknown): Record<string, unknown> | null {
+    const held = this.heldFindingDraft.get();
+    const failed = this.heldFailed;
+    if (!held || failed === null || typeof input !== 'object' || input === null || Array.isArray(input)) return null;
+    const raw = input as Record<string, unknown>;
+    if (typeof raw.focus_node_id === 'string'
+      && (resolveModelNodeId(raw.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(raw.focus_node_id)) !== this.heldFindingFocus) return null;
+    const heldText = new Map<string, string>(held.sections.map(section => [section.angle ?? '', section.text]));
+    return Object.fromEntries(Object.entries(raw).flatMap(([key, value]): Array<[string, unknown]> => {
+      if (!this.heldSchemaFields.includes(key) || !['focus_node_id', 'verdict', 'column_flow', 'prune_neighbors', 'questions', ...failed].includes(key)) return [];
+      if (key !== 'sections' || typeof value !== 'object' || value === null || Array.isArray(value)) return [[key, value]];
+      // An angle is held under the text that passed; a resent angle with other text failed and stays visible.
+      const failedAngles = Object.entries(value).filter(([angle, text]) => heldText.get(angle) !== text);
+      return failedAngles.length > 0 ? [[key, Object.fromEntries(failedAngles)]] : [];
+    }));
   }
 
   /** The fields the current hop's served `submit_findings` schema defines, `reason` aside. */
   private get heldSchemaFields(): readonly string[] {
-    const angles = this.classification ? CLASSIFICATION_KEPT_ANGLES[this.classification] : CLASSIFICATION_KEPT_ANGLES.both;
-    return ['verdict', ...angles.map(sectionField), 'summary', ...HELD_CARRIED_FIELDS.filter(field => field !== 'column_flow' || this.currentAnalysisMode === 'ct')];
+    return ['focus_node_id', 'verdict', 'sections', 'summary', ...HELD_CARRIED_FIELDS.filter(field => field !== 'column_flow' || this.currentHopAnalysisMode === 'ct')];
   }
 
   /**
    * Holds repair content under the exact dispatched contract that authorized it. `failed` keeps the
    * schema fields once each: a field named by several paths counts once, an unknown key is no
-   * field a retry resends. A draft that holds no summary fails `summary`: the retry sends it.
+   * field a retry resends.
    */
-  private holdFinding(finding: Omit<HopFindingHeld, 'focus_node_id'>, failed: readonly string[]): void {
+  private holdFinding(finding: HopFindingKept, failed: readonly string[]): void {
     if (!this.currentFocusNodeId) return;
-    this.heldFindingDraft.hold({ ...structuredClone(finding), focus_node_id: this.currentFocusNodeId }, {
-      failed: this.heldSchemaFields.filter(field => failed.includes(field) || (field === 'summary' && !finding.summary.trim())),
-      focusId: this.currentFocusNodeId,
-      hop: this.hopCount,
-      mode: this.currentAnalysisMode,
-    });
+    this.heldFindingDraft.hold(structuredClone(finding), { failed: this.heldSchemaFields.filter(field => failed.includes(field)), focusId: this.currentFocusNodeId, hop: this.hopCount, mode: this.currentHopAnalysisMode });
   }
 
   /** The parts a draft already held for the current focus restores, unchanged; `null` if none. */
   private heldPartsOfCurrentFocus(): HeldSubmissionParts | null {
-    const held = this.heldFindingFocus === null ? null : this.heldFindingDraft.get();
-    if (held === null) return null;
+    const held = this.heldFindingDraft.get();
+    if (held === null || (resolveModelNodeId(held.focus_node_id, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(held.focus_node_id)) !== this.currentFocusNodeId) return null;
     const failed = this.heldFindingDraft.getAuthorization()?.failed ?? [];
     return {
-      sections: held.sections.map(section => section.angle),
+      sections: held.sections.map(section => section.angle ?? ''),
       summary: held.summary.trim().length > 0,
       fields: HELD_CARRIED_FIELDS.filter(field => held[field] !== undefined && !failed.includes(field)),
-      failed,
     };
+  }
+
+  /** Projection of unresolved scope-boundary leads for synthesis. */
+  public get deferredQuestions(): ReadonlyArray<DeferredQuestion> {
+    return this.pendingLeads.flatMap(lead => {
+      const reason = DEFERRAL_BY_LEAD_REASON.get(lead.reason);
+      const task = this.taskLedger.getTask(lead.taskId);
+      if (!reason || !task) return [];
+      return [{
+        nodeId: lead.nodeId,
+        schema: lead.schema ?? this.nodeMap.get(lead.nodeId)?.schema ?? '',
+        fromFocusNodeId: lead.fromNodeId,
+        question: task.question,
+        reason,
+        ...(lead.depth !== undefined ? { depth: lead.depth } : {}),
+        atHop: lead.createdHop,
+      }];
+    });
   }
 
   /** Read-only typed task ledger used by prompts and diagnostics. */
   public get investigationTasks(): ReadonlyArray<InvestigationTask> {
     return this.taskLedger.investigationTasks;
+  }
+
+  /** Unresolved scope-boundary leads offered after the run. */
+  public get pendingLeads(): ReadonlyArray<PendingLead> {
+    return this.taskLedger.pendingLeads.filter(lead => lead.status === 'pending');
+  }
+
+  /**
+   * Records a deferred route; the sole entry point for mutating the bucket. Dedupes on `(nodeId,
+   * fromFocusNodeId)` (a later deferral replaces the earlier) and records a rejection in memory so
+   * `recent_rejections` matches.
+   */
+  protected deferQuestion(entry: DeferredQuestion, legs: ReadonlyArray<ContinuationLeg> = []): void {
+    this.recordPendingLead(entry, legs);
+    this.memory.recordRejection(entry.nodeId, `deferred: out of approved scope (${entry.reason})`, entry.atHop);
+  }
+
+  /** Records the task and lead of an accepted scope-boundary deferral. */
+  private recordPendingLead(entry: DeferredQuestion, legs: ReadonlyArray<ContinuationLeg>): void {
+    const leadReason = LEAD_REASON_BY_DEFERRAL[entry.reason];
+    const tasks = legs.length > 0
+      ? legs.map(leg => this.ensureDeferredTask(entry.nodeId, entry.question, entry.atHop, leg))
+      : [this.ensureDeferredTask(entry.nodeId, entry.question, entry.atHop)];
+    for (const task of tasks) this.taskLedger.ensureLead({
+      taskId: task.id,
+      nodeId: entry.nodeId,
+      fromNodeId: entry.fromFocusNodeId,
+      reason: leadReason,
+      schema: entry.schema,
+      ...(entry.depth !== undefined ? { depth: entry.depth } : {}),
+      valueToUser: entry.question
+        ? `Continue at ${entry.nodeId} to answer: ${entry.question}`
+        : entry.reason === 'excluded'
+          ? `Continue at ${entry.nodeId}, excluded from this run's scope.`
+          : `Continue at ${entry.nodeId} beyond the approved ${DEFERRAL_BOUNDARY_LABEL[entry.reason]} boundary.`,
+      createdHop: entry.atHop,
+    });
   }
 
   /**
@@ -928,9 +895,32 @@ export class NavigationEngine {
     };
   }
 
-  /** Completes executable tasks. */
+  /**
+   * Creates a mode-valid deferred task without touching the agenda. It keeps the qualified leg that
+   * arrived with it so a follow-up resumes from those endpoints; without a leg it is an object
+   * task.
+   */
+  private ensureDeferredTask(nodeId: string, question: string, createdHop: number, leg?: ContinuationLeg): InvestigationTask {
+    const columns = leg && [...new Map(leg.sourceRefs.map(ref => [this.columnKey(ref.col), ref.col])).values()];
+    return this.taskLedger.ensureTask(this.taskInputFor({
+      source: 'model',
+      question,
+      nodeId,
+      parentTaskId: this.currentFocusTaskIds[0],
+      status: 'deferred',
+      createdHop,
+      ...(leg?.traversalSide ? { traversalSide: leg.traversalSide } : {}),
+    }, 'analytical', columns, undefined, leg?.sourceRefs));
+  }
+
+  /** Completes executable tasks and resolves any scheduled follow-up leads they own. */
   private completeTasks(taskIds: ReadonlyArray<string>): void {
-    for (const taskId of taskIds) this.taskLedger.setTaskStatus(taskId, 'resolved', this.hopCount);
+    for (const taskId of taskIds) {
+      this.taskLedger.setTaskStatus(taskId, 'resolved', this.hopCount);
+      this.taskLedger.resolveTaskLeads(taskId);
+      const nodeId = this.taskLedger.getTask(taskId)?.nodeId;
+      if (nodeId) this.taskLedger.resolveNodeLeads(nodeId, this.hopCount);
+    }
   }
 
   /**
@@ -943,7 +933,7 @@ export class NavigationEngine {
     action: SmNodeAction,
     source: SmNodeStateSource,
     reason: SmNodeStateReason,
-    meta: { columns?: string[]; viaNodeId?: string; atHop?: number } = {},
+    meta: { columns?: string[]; columnRole?: SmNodeColumnRole; viaNodeId?: string; atHop?: number } = {},
   ): void {
     const id = resolveModelNodeId(nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(nodeId);
     if (!this.nodeMap.has(id)) return;
@@ -955,10 +945,12 @@ export class NavigationEngine {
     };
     const existing = this.nodeStates.get(id);
     const mergedColumns = Array.from(new Set([...(existing?.columns ?? []), ...(meta.columns ?? [])]));
+    const columnRole = meta.columnRole ?? existing?.columnRole;
     if (existing && rank(existing.action) > rank(action)) {
       this.nodeStates.set(id, {
         ...existing,
         columns: mergedColumns.length > 0 ? mergedColumns : existing.columns,
+        ...(columnRole ? { columnRole } : {}),
       });
       return;
     }
@@ -969,6 +961,7 @@ export class NavigationEngine {
       source,
       reason,
       ...(mergedColumns.length > 0 ? { columns: mergedColumns } : {}),
+      ...(columnRole ? { columnRole } : {}),
       ...(meta.viaNodeId ? { viaNodeId: meta.viaNodeId } : existing?.viaNodeId ? { viaNodeId: existing.viaNodeId } : {}),
       ...(typeof meta.atHop === 'number' ? { atHop: meta.atHop } : existing?.atHop !== undefined ? { atHop: existing.atHop } : {}),
     });
@@ -980,8 +973,25 @@ export class NavigationEngine {
    * walk in {@link enqueueHop}, so a prune of it from this focus is a no-op.
    */
   private isCarrierInto(carrierId: string, focusId: string): boolean {
-    return this.nodeStates.get(carrierId)?.action === 'passthrough' && (!this.tracer || this.hasColumn(carrierId))
-      && this.objectRouteNeighbors(carrierId).includes(focusId);
+    return this.nodeStates.get(carrierId)?.action === 'passthrough'
+      && this.directionalNeighbors(carrierId, this._direction).includes(focusId);
+  }
+
+  /**
+   * Emits a session-end diagnostic summarizing badge_label diversity across analyzed verdicts. Low
+   * diversity indicates the AI is not distinguishing functional roles, so the final view won't
+   * group variants usefully.
+   */
+  private logLabelDiversity(): void {
+    const labels: string[] = [];
+    for (const slot of this.memory.getResult().detail_slots) {
+      if (slot.badge_label && slot.badge_label.trim().length > 0) labels.push(slot.badge_label);
+    }
+    if (labels.length === 0) return;
+    const distinct = new Set(labels).size;
+    const diversity = distinct / labels.length;
+    const flag = diversity < 0.3 ? ' (low — variants not distinguished)' : '';
+    this.log('debug', `[Labels] distinct=${distinct} labeled=${labels.length} diversity=${diversity.toFixed(2)}${flag}`);
   }
 
   /** Per-hop diagnostic snapshot for structured logging and AI-visible fields — safe to log. */
@@ -995,14 +1005,17 @@ export class NavigationEngine {
       depth: this.depthFromOrigin.get(focusId) ?? 0,
       depthBudget: this.depthBudget,
       depthEnforcement: this.depthEnforcement,
+      inSchema: focus ? this.sessionAllowedSchemas.size === 0 || this.sessionAllowedSchemas.has(this.identifierKey(focus.schema)) : true,
       verdict: this.lastHopVerdict,
       detailChars: this.lastHopDetailChars,
       summaryChars: this.lastHopSummaryChars,
       archiveChars: this.archiveChars,
       routedNew: this.lastRoutedNew,
       routedRejected: this.lastRoutedRejected,
+      routedDeferred: this.lastRoutedDeferred,
+      deferredQueued: this.deferredQuestions.length,
       agendaRemaining: this._agenda.length,
-      tally: { ...this.memory.getVerdictCounts(), prune: this.pruneStateCount() },
+      tally: { ...this.memory.getVerdictCounts(), prune: this.hopProgress.pruned },
       scopeExpansions: this.budgetExpansions.length,
       allowedSchemaCount: this.sessionAllowedSchemas.size,
       ...(this.tracer ? {
@@ -1015,8 +1028,8 @@ export class NavigationEngine {
 
   /**
    * Questions carried on the dequeued {@link AgendaEntry} of the hop in flight, set at dispatch in
-   * {@link getHopContext}, never from the most recent commit. Read by the worker message and
-   * {@link toJSON}.
+   * {@link getHopContext} from that entry's own `lineageQuestions`, never from the most recent
+   * commit. Read by the worker message and {@link toJSON}.
    */
   public get pendingLineageQuestions(): string[] {
     return this._pendingLineageQuestions;
@@ -1030,6 +1043,14 @@ export class NavigationEngine {
     return this.memory.getResult().detail_slots;
   }
 
+  /**
+   * Cumulative char count of detail and summary text written across all hops; mirrors
+   * {@link DiagnosticsSnapshot.archiveChars} outside the per-hop envelope.
+   */
+  public getArchiveChars(): number {
+    return this.archiveChars;
+  }
+
   public get status(): SmStatus {
     return this._status;
   }
@@ -1039,9 +1060,17 @@ export class NavigationEngine {
     return this._status === 'error' ? this._errorReason : null;
   }
 
+  /** Hops whose findings this engine committed, excluding a dispatched focus awaiting findings. */
+  public get submittedHopCount(): number {
+    return this.committedHops;
+  }
+
   public get columnAspect(): ColumnAspect | null {
     return this.tracer?.state ?? null;
   }
+
+  /** Engine code for a CT target list naming objects, not columns; emitted by {@link init}. */
+  private static readonly TARGET_COLUMNS_NAME_OBJECTS = 'target_columns_name_objects';
 
   /**
    * CT target entries that resolve to loaded-model node ids: object references, never columns. An
@@ -1051,6 +1080,18 @@ export class NavigationEngine {
    */
   private nodeRefColumnTargets(columns: readonly string[]): string[] {
     return columns.filter((column) => resolveModelNodeId(column, this.nodeMap, this.model.identifierCaseSensitive) !== null);
+  }
+
+  /**
+   * Reject envelope for a CT target list containing object references. Verb-led, with both
+   * legitimate alternatives built in so the model never has to guess: BB for the object, real
+   * columns for CT.
+   */
+  private rejectNodeRefColumnTargets(nodeRefs: string[]): ToolRejection {
+    return makeRejection({
+      code: NavigationEngine.TARGET_COLUMNS_NAME_OBJECTS,
+      hint: `targetColumns [${nodeRefs.join(', ')}] resolve to objects in the loaded model, not columns. To trace an object, resend without targetColumns and analysisMode "bb". To trace columns, name the user-named columns of the origin instead.`,
+    });
   }
 
   /**
@@ -1074,7 +1115,50 @@ export class NavigationEngine {
       }
       return { resolved: bare, unmatched: [] };
     }
-    return matchDeclaredColumns(columns, nodeColumns.map(column => column.name), this.model.identifierCaseSensitive);
+    const byNorm = new Map<string, string>(nodeColumns.map((c) => [this.columnKey(c.name), c.name]));
+    const resolved: string[] = [];
+    const unmatched: string[] = [];
+    for (const requested of columns) {
+      const exact = byNorm.get(this.columnKey(requested));
+      const lastSegment = requested.split('.').pop() ?? requested;
+      const suffix = exact === undefined ? byNorm.get(this.columnKey(lastSegment)) : undefined;
+      const match = exact ?? suffix;
+      if (match !== undefined) {
+        if (!resolved.includes(match)) resolved.push(match);
+      } else {
+        unmatched.push(requested);
+      }
+    }
+    return { resolved, unmatched };
+  }
+
+  /**
+   * Names a requested CT target explicitly qualified to a different loaded node (`Table.Column`,
+   * `[schema].[Table].[Column]`): proof the model named another object. Used only by fresh/refine
+   * CT origin validation in {@link init}; a bare name keeps {@link matchColumnsToNode}'s charitable
+   * acceptance (a procedure may write a column declared on a table it reads). A qualifier the
+   * origin itself satisfies is never foreign, even when another schema holds a same-named object.
+   */
+  private explicitlyForeignColumns(originNodeId: string, requested: readonly string[]): string[] {
+    const origin = this.nodeMap.get(originNodeId);
+    const foreign: string[] = [];
+    for (const raw of requested) {
+      const parts = splitSqlName(raw).map((part) => stripBrackets(part).trim()).filter((part) => part.length > 0);
+      if (parts.length < 2) continue;
+      const qualifier = this.columnKey(parts[parts.length - 2]);
+      const schemaQualifier = parts.length >= 3 ? this.columnKey(parts[parts.length - 3]) : null;
+      const names = (node: LineageNode): boolean => this.columnKey(node.name) === qualifier
+        && (schemaQualifier === null || this.columnKey(node.schema) === schemaQualifier);
+      if (origin && names(origin)) continue;
+      for (const [otherId, node] of this.nodeMap) {
+        if (otherId === originNodeId) continue;
+        if (names(node)) {
+          foreign.push(raw);
+          break;
+        }
+      }
+    }
+    return foreign;
   }
 
   /**
@@ -1142,7 +1226,8 @@ export class NavigationEngine {
 
   /** Uses an arriving column task's side before the session's default direction. */
   private columnTraceDirection(): 'upstream' | 'downstream' {
-    const arrivingSides = this.arrivingSides();
+    const arrivingSides = new Set(this.getCurrentTasks().flatMap(task =>
+      task.kind === 'column_lineage' && task.traversalSide ? [task.traversalSide] : []));
     const [arrivingSide] = arrivingSides;
     if (arrivingSides.size === 1 && arrivingSide !== undefined) return arrivingSide;
     return this.effectiveDirection() === 'downstream' ? 'downstream' : 'upstream';
@@ -1150,8 +1235,9 @@ export class NavigationEngine {
 
   /**
    * Collapses `this._direction` plus a depth side of exactly `0` into the traversal direction
-   * approved for later hop growth. Only narrows a `'bidirectional'` session; a `0` side permanently
-   * excludes that direction. Both sides `0` is rejected at the Zod boundary before `init()`.
+   * approved for later hop growth. Only narrows a `'bidirectional'` session; a `0` side is a
+   * permanent exclusion of that direction. Both sides `0` is rejected at the Zod boundary before
+   * `init()`.
    */
   private effectiveDirection(): 'upstream' | 'downstream' | 'bidirectional' {
     if (this._direction !== 'bidirectional') return this._direction;
@@ -1184,11 +1270,11 @@ export class NavigationEngine {
   }
 
   /**
-   * Fills {@link directedDepths} with one walk per side unless the current seed already did, so a
-   * border costs one walk per scope seed, not per candidate. Breadth-first order makes the first
-   * depth recorded the shortest. The walk stops at objects the exclusion border refuses, as the
-   * scope seed does ({@link computeBfsScope}), so no distance follows a path the scope does not
-   * hold.
+   * Fills {@link directedDepths} with one walk per side unless the current seed already did, so
+   * enforcing a border costs per scope seed rather than per candidate. Breadth-first order makes
+   * the first depth recorded the shortest. The walk stops at an object the exclusion border
+   * refuses, as the scope seed does ({@link computeBfsScope}), so no distance is measured along a
+   * path the approved scope does not hold.
    */
   private ensureDirectedDepths(): void {
     if (this.directedDepthsFilled || !this.originNodeId) return;
@@ -1214,11 +1300,11 @@ export class NavigationEngine {
    *
    * @param fallbackDepth - Hop-relative depth to judge by when no directed path resolves.
    */
-  private depthBorderBreach(targetId: string, fallbackDepth: number | undefined, leg?: 'upstream' | 'downstream'): number | null {
+  private depthBorderBreach(targetId: string, fallbackDepth: number | undefined): number | null {
     if (this.depthEnforcement !== 'strict') return null;
     const sides = this.directedDepthsFor(targetId);
     const resolved: number[] = [];
-    for (const side of leg ? [leg] : ['upstream', 'downstream'] as const) {
+    for (const side of ['upstream', 'downstream'] as const) {
       const depth = sides?.[side];
       if (depth === undefined) continue;
       if (depth <= this.depthLimits[side]) return null;
@@ -1240,15 +1326,28 @@ export class NavigationEngine {
     const direction = this.effectiveDirection();
     if (!this.originNodeId) return true;
     if (targetId === this.originNodeId) return true;
-    const depths = this.directedDepthsFor(targetId);
-    return direction === 'bidirectional' ? depths !== undefined : depths?.[direction] !== undefined;
+    if (direction === 'bidirectional') return this.directedDepthsFor(targetId) !== undefined;
+    const seen = new Set<string>([this.originNodeId]);
+    const queue = [this.originNodeId];
+    let idx = 0;
+    while (idx < queue.length) {
+      const id = queue[idx++];
+      for (const nid of this.directionalNeighbors(id, direction)) {
+        if (seen.has(nid)) continue;
+        if (nid === targetId) return true;
+        seen.add(nid);
+        queue.push(nid);
+      }
+    }
+    return false;
   }
 
   /**
-   * The single scope-border test for one write path. Axes are selected by `purpose`
-   * ({@link BorderPurpose}) and run in fixed order (exclusions, then direction). The schema axis is
-   * tested last among exclusions, so `excluded` names `schema` only when no user-authored type or
-   * node-id exclusion also holds the node.
+   * The single scope-border test: is `node` inside the approved border for this write path? Axes
+   * are selected by `purpose` ({@link BorderPurpose}); order is fixed (exclusions, then direction).
+   * A GUI-hidden schema is a default exclusion and the schema axis is tested last among exclusions,
+   * so `excluded` names `schema` only when no user-authored type or node-id exclusion also holds
+   * the node.
    */
   private checkBorder(nodeId: string, node: LineageNode, purpose: BorderPurpose): BorderVerdict {
     const checkDirection = purpose === 'route' || purpose === 'contraction';
@@ -1261,24 +1360,29 @@ export class NavigationEngine {
   }
 
   /**
+   * Whether an `excluded` verdict traces to the GUI schema filter (node's schema unticked) rather
+   * than a user-authored exclusion, so a supplement skip or route deferral can name the
+   * `confirm_sm_start` repair.
+   */
+  private isGuiHiddenSchemaBorder(border: BorderVerdict, node: LineageNode): boolean {
+    return border.kind === 'excluded' && border.axis === 'schema' && this.guiHiddenSchemas.has(this.identifierKey(node.schema));
+  }
+
+  /**
    * Whether the router would admit a route to `nodeId` now: border and depth. {@link checkBorder}
-   * owns only the border axis; a candidate inside it but past a fixed depth ceiling is not
-   * admitted. Single statement of both axes so the route path and {@link requiredNeighborIds}
-   * cannot drift.
+   * owns only the border axis; a candidate inside it but past a fixed depth ceiling is deferred as
+   * a lead. Single statement of both axes so the route path and {@link requiredNeighborIds} cannot
+   * drift.
    *
    * @param focusId - Hop the route is issued from; supplies the hop-relative depth fallback.
    */
   private admitsRoute(nodeId: string, node: LineageNode, focusId: string): RouteAdmission {
-    let border = this.checkBorder(nodeId, node, 'route');
-    if (border.kind === 'in_border' && this.crossesObjectLeg(focusId, nodeId)) border = { kind: 'out_of_direction' };
+    const border = this.checkBorder(nodeId, node, 'route');
     let candidateDepth = this.depthFromOrigin.get(nodeId) ?? this.directedDepthFromOrigin(nodeId)?.depth;
     if (candidateDepth === undefined) {
       candidateDepth = (this.depthFromOrigin.get(focusId) ?? 0) + 1;
     }
-    // A focus on one leg routes only along it: the depth a node has on the other side is no route
-    // from here.
-    const leg = this.objectRouteDirection(focusId);
-    const depthBreach = this.depthBorderBreach(nodeId, candidateDepth, leg === 'upstream' || leg === 'downstream' ? leg : undefined);
+    const depthBreach = this.depthBorderBreach(nodeId, candidateDepth);
     return {
       border,
       depthBreach,
@@ -1288,16 +1392,16 @@ export class NavigationEngine {
 
   /**
    * The route admission of an object the approved scope does not hold by membership, or `null`
-   * when it is inside: the focus, the scope on the focus's side of the origin, visited nodes and
-   * the unexcluded tables the origin writes (a procedure origin's columns live there) are inside;
-   * any other object must pass {@link admitsRoute}. Single statement of the inside-set for the
-   * `column_flow` validator ({@link columnRefsOutOfScope}) and the served `in_approved_scope` flag.
+   * when it is inside: the focus, the scope, visited nodes and the unexcluded tables the origin
+   * writes (a procedure origin's columns live there) are inside; any other object must pass
+   * {@link admitsRoute}. Single statement of the inside-set for the `column_flow` validator
+   * ({@link columnRefsOutOfScope}) and the served `in_approved_scope` flag.
    *
    * @param originWrites - {@link writtenCarrierIds} of the origin, computed once by the caller.
    */
   private outsideAdmission(id: string, node: LineageNode, focusId: string, originWrites: ReadonlySet<string>): RouteAdmission | null {
-    if (id === focusId || this.visited.has(id) || (this.scopeNodeIds.has(id) && !this.crossesObjectLeg(focusId, id))
-      || (originWrites.has(id) && this.checkBorder(id, node, 'follow_up').kind === 'in_border')) return null;
+    if (id === focusId || this.scopeNodeIds.has(id) || this.visited.has(id)
+      || (originWrites.has(id) && this.checkBorder(id, node, 'supplement').kind === 'in_border')) return null;
     return this.admitsRoute(id, node, focusId);
   }
 
@@ -1312,23 +1416,35 @@ export class NavigationEngine {
    * the cause. A reference `prior` already refuses keeps its own refusal; every other reference is
    * still checked.
    */
-  private columnRefsOutOfScope(focusId: string, finding: Pick<HopFindingKept, 'column_flow'>, prior: readonly InvalidRoute[], callIndexes: readonly number[]): InvalidRoute[] {
+  private columnRefsOutOfScope(focusId: string, finding: Pick<HopFindingKept, 'column_flow'>, prior: readonly InvalidRoute[]): InvalidRoute[] {
     const refused = new Set(prior.map(route => /^column_flow\.\d+\.(upstream_columns\.\d+|writes_to)/.exec(route.path ?? '')?.[0]));
     const originWrites = this.originWrittenCarrierIds();
-    const refs = (finding.column_flow ?? []).flatMap((entry, position) => {
-      const index = callIndexes[position] ?? position;
-      return [
-        ...entry.upstream_columns.map((ref, refIndex) => ({ node: ref.node, at: `column_flow.${index}.upstream_columns.${refIndex}` })),
-        ...(entry.writes_to ? [{ node: entry.writes_to.node, at: `column_flow.${index}.writes_to` }] : []),
-      ];
-    }).filter(ref => !refused.has(ref.at));
+    const refs = (finding.column_flow ?? []).flatMap((entry, index) => [
+      ...entry.upstream_columns.map((ref, refIndex) => ({ node: ref.node, at: `column_flow.${index}.upstream_columns.${refIndex}` })),
+      ...(entry.writes_to ? [{ node: entry.writes_to.node, at: `column_flow.${index}.writes_to` }] : []),
+    ]).filter(ref => !refused.has(ref.at));
     return refs.flatMap(({ node: raw, at }) => {
       const id = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
       const node = id ? this.nodeMap.get(id) : undefined;
       if (!id || !node) return [];
-      if (this.outsideAdmission(id, node, focusId, originWrites)?.admitted !== false) return [];
-      return [routeFault({ kind: 'column_out_of_scope', id, path: `${at}.node`, variant: this.outsideLimit(id, focusId), facts: { id } })];
+      const admission = this.outsideAdmission(id, node, focusId, originWrites);
+      if (!admission || admission.admitted) return [];
+      const { border, depthBreach } = admission;
+      const cause = border.kind === 'excluded' ? `excluded ${border.axis === 'node_id' ? 'object' : border.axis}`
+        : border.kind === 'out_of_direction' ? 'out of direction'
+          : `at depth ${depthBreach}, past the limit ${this.breachedDepthLimit(id, depthBreach)}`;
+      return [{ kind: 'column_out_of_scope' as const, id, path: `${at}.node`, reason: `The object is out of scope (${cause}).`, alternatives: ['questions', 'sections'] }];
     });
+  }
+
+  /**
+   * The limit of the side {@link depthBorderBreach} judged `depth` by; for a hop-relative depth,
+   * the smaller limit.
+   */
+  private breachedDepthLimit(nodeId: string, depth: number | null): number {
+    const sides = this.directedDepthsFor(nodeId);
+    const side = (['upstream', 'downstream'] as const).find(name => sides?.[name] === depth);
+    return side ? this.depthLimits[side] : Math.min(this.depthLimits.upstream, this.depthLimits.downstream);
   }
 
   public get scopeSize(): number {
@@ -1340,32 +1456,25 @@ export class NavigationEngine {
     return this._bodiedScopeSize;
   }
 
-  /** The chat counter `Hop x/y` ({@link HopProgress}). */
-  public get hopProgress(): HopProgress {
-    return { current: this.hopCount, open: this._agenda.length, total: this.expectedTotal(), ...this.lastHopDelta };
-  }
-
-  /** The hops the walk will take; never below the hop in flight plus the queue. */
-  private expectedTotal(): number {
-    return Math.max(this._totalNodes, this.hopCount + this._agenda.length);
-  }
-
   /**
-   * Called as a hop is dispatched: the hop in flight reports what the previous one moved in the
-   * total, its own prunes and every other rise as adds.
+   * Live hop progress: completed AI hops, queued nodes, display-safe total work, prunes, last-hop
+   * routed count.
    */
-  private openHopReport(): void {
-    const total = this.expectedTotal();
-    const pruned = this.hopStart ? this.planHopsPruned - this.hopStart.pruned : 0;
-    this.lastHopDelta = { pruned, added: this.hopStart ? Math.max(0, total - this.hopStart.total + pruned) : 0 };
-    this.hopStart = { pruned: this.planHopsPruned, total };
-  }
-
-  /** Nodes in the `prune` state: the AI's prunes and the cuts that follow them. */
-  private pruneStateCount(): number {
+  public get hopProgress(): HopProgress {
     let pruned = 0;
     for (const s of this.nodeStates.values()) if (s.action === 'prune') pruned++;
-    return pruned;
+    const open = this._agenda.length;
+    const total = Math.max(this._totalNodes, this.hopCount + open);
+    return { current: this.hopCount, open, total, pruned, added: this.lastRoutedNew };
+  }
+
+  private set bodiedScopeSize(v: number) {
+    this._bodiedScopeSize = v;
+  }
+
+  /** Gets the percentage of scope nodes covered. */
+  public get coveragePct(): number {
+    return this.scopeNodeIds.size > 0 ? Math.round((this.memory.slotCount / this.scopeNodeIds.size) * 100) : 0;
   }
 
   /**
@@ -1392,22 +1501,21 @@ export class NavigationEngine {
   }
 
   /** Mission brief captured at {@link init}. */
-  private get currentMissionBrief(): string | null {
+  public get currentMissionBrief(): string | null {
     return this.initSnapshot?.mission_brief ?? null;
   }
 
   /** Target columns captured at {@link init} (null when no column-trace aspect). */
   public get currentTargetColumns(): string[] | null {
-    return this.initSnapshot?.analysisMode === 'ct' ? this.initSnapshot.targetColumns : null;
+    return this.initSnapshot?.targetColumns ?? null;
   }
 
   /**
-   * Column facts that narrow this hop's served `column_flow`: the tracked columns an upstream
-   * trace, or a procedure without an in-scope destination, accepts as `out_col`, and whether the
-   * focus is a procedure (the only node that may name a `writes_to` target). Eligible function
-   * neighbors narrow caller-context questions; stored column metadata narrows the admissible
-   * `upstream_columns` sources, and the approved scope ({@link outsideAdmission}) the served
-   * `upstream_columns` and `writes_to` objects.
+   * Column facts that narrow this hop's served `column_flow`: the tracked columns an upstream trace
+   * accepts as `out_col`, and whether the focus is a procedure (the only node that may name a
+   * `writes_to` target). Eligible function neighbors narrow caller-context questions; stored column
+   * metadata narrows the admissible `upstream_columns` sources, and the approved scope
+   * ({@link outsideAdmission}) the served `upstream_columns` and `writes_to` objects.
    */
   public get hopSubmitColumns(): SubmitFindingsHopColumns {
     const focus = this.currentFocusNodeId ? this.nodeMap.get(this.currentFocusNodeId) : undefined;
@@ -1416,29 +1524,26 @@ export class NavigationEngine {
     const originWrites = this.originWrittenCarrierIds();
     const outOfScope = focus ? sources.filter(id => this.outsideAdmission(id, this.nodeMap.get(id)!, focus.id, originWrites)?.admitted === false) : [];
     const written = focus?.type === 'procedure' ? this.writtenCarrierIds(focus.id) : null;
-    const writesTo = written && sources.filter(id => written.has(id) && !outOfScope.includes(id));
-    const upstreamOnly = this.columnTraceDirection() === 'upstream' && !this.getCurrentTasks().some(task => task.kind === 'column_lineage' && task.traversalSide === 'downstream');
     return {
-      // Without an in-scope destination a procedure records only the received columns it reads.
-      outCols: (upstreamOnly || writesTo?.length === 0) && active.length > 0
+      outCols: this.columnTraceDirection() === 'upstream' && !this.getCurrentTasks().some(task => task.kind === 'column_lineage' && task.traversalSide === 'downstream') && active.length > 0
         ? this.resolveActiveColumnsForNode(focus?.id ?? '', active) ?? [...active] : null,
       writesTo: focus?.type === 'procedure',
       callerContextNodeIds: focus && this.graph.hasNode(focus.id) && getNodeDdl(focus.id, this.nodeMap, this.store ?? undefined)
-        ? this.graph.neighbors(focus.id).filter(id => this.isOpenRoutable(focus.id, id)
+        ? this.graph.neighbors(focus.id).filter(id => this.neighborCapabilities(focus.id, id).can_question
           && this.getCurrentTasks().some(task => task.kind === 'column_lineage' && task.nodeId === focus.id
             && task.activeColumns.some(col => resolveFunctionCallerTarget(id, { node: focus.id, col }, this.nodeMap, this.model, this.store)))).sort()
         : [],
       columnSourceNodeIds: sources,
       outOfScopeNodeIds: outOfScope,
-      ...(writesTo ? { writesToNodeIds: writesTo } : {}),
+      ...(written ? { writesToNodeIds: sources.filter(id => written.has(id) && !outOfScope.includes(id)) } : {}),
       ...(this.currentReturnTargets().length ? { returnTargets: this.currentReturnTargets() } : {}),
     };
   }
 
   /**
    * Object-graph ids an `upstream_columns` contributor may name at one hop: the focus's neighbors
-   * except procedures that only read the focus, plus the read suppliers of its scalar callers.
-   * Both source eligibility and contributor admission use this set.
+   * plus the read suppliers of its declared scalar callers. The served `node` enum and the
+   * contributor admission both read it, so a column edge never leaves the object graph.
    */
   private columnContributorIds(focusId: string): Set<string> {
     const callers = uniqueScalarReturnTargets([
@@ -1446,19 +1551,6 @@ export class NavigationEngine {
       ...this.getCurrentTasks().flatMap(task => task.callerContext ? [{ node: task.callerContext.node, col: task.callerContext.col }] : []),
     ], this.model.identifierCaseSensitive).map(target => target.node);
     const candidates = new Set(this.graph.hasNode(focusId) ? this.graph.neighbors(focusId) : []);
-    const focus = this.nodeMap.get(focusId);
-    if (focus && candidates.size > 0) {
-      const readers = new Set<string>();
-      const otherConnections = new Set(this.graph.inNeighbors(focusId));
-      for (const edge of this.model.edges) {
-        if (edge.source !== focusId || this.nodeMap.get(edge.target)?.type !== 'procedure') continue;
-        const connections = edgeApiType(edge, focus.type) === 'read' ? readers : otherConnections;
-        connections.add(edge.target);
-      }
-      for (const reader of readers) {
-        if (!otherConnections.has(reader)) candidates.delete(reader);
-      }
-    }
     for (const caller of callers) {
       if (this.graph.hasNode(caller)) for (const supplier of this.graph.inNeighbors(caller)) candidates.add(supplier);
     }
@@ -1466,16 +1558,16 @@ export class NavigationEngine {
   }
 
   /**
-   * The `upstream_columns` source ids of one hop: {@link columnContributorIds} not already pruned,
-   * without a function that declares no columns where the focus can ask it through caller context,
-   * which needs a focus with columns.
+   * Metadata-derived `upstream_columns` source ids for one hop: {@link columnContributorIds} kept
+   * when stored columns exist or the procedure/external missing-metadata fallback applies, and not
+   * already pruned. Mirrors contributor admission, so a columnless scalar function is never offered
+   * as a column source.
    */
   private columnSourceNodeIds(focusId: string): string[] {
-    const callerContext = !!getNodeColumns(focusId, this.nodeMap, this.store ?? undefined)?.length;
     return [...this.columnContributorIds(focusId)].filter(id => {
       const node = this.nodeMap.get(id);
       if (!node || this.removedSet.has(id)) return false;
-      return node.type !== 'function' || (id !== focusId && !callerContext)
+      return node.type === 'procedure' || node.type === 'external'
         || (getNodeColumns(id, this.nodeMap, this.store ?? undefined)?.length ?? 0) > 0;
     }).sort();
   }
@@ -1506,7 +1598,7 @@ export class NavigationEngine {
     return !!target && !!ddl && !!parent && parent.kind === 'column_lineage'
       && parent.nodeId === target.node && parent.activeColumns.some(col => this.columnKey(col) === this.columnKey(target.col))
       && this.scopeNodeIds.has(target.node) && !this.removedSet.has(target.node)
-      && sha256(ddl) === context.ddlHash;
+      && functionCallerDdlHash(ddl) === context.ddlHash;
   }
 
   /** Compiler declarations and task-anchored investigations are separate scalar authorizations. */
@@ -1525,14 +1617,25 @@ export class NavigationEngine {
 
   /** Explicit analysis mode captured at {@link init}. */
   public get currentAnalysisMode(): 'bb' | 'ct' {
-    return this.tracer ? 'ct' : 'bb';
+    return this.initSnapshot?.analysisMode ?? this.mode.kind;
+  }
+
+  /**
+   * Analysis mode of the hop in flight: the contract selector for this hop alone. Unlike the
+   * session-level {@link currentAnalysisMode} (locked at `init`) it varies per hop, even per edge:
+   * a CT hop reaching a branch with no columns to map dispatches as BB rather than demand a
+   * `column_flow` it cannot give. Column state selects the contract, never the AI's prune/keep
+   * verdict.
+   */
+  public get currentHopAnalysisMode(): 'bb' | 'ct' {
+    return this.hopModeFromColumnList(this.tracer?.activeColumns);
   }
 
   /**
    * One-shot snapshot of the proposed scope for the `confirm_sm_start` gate detail; the gate's
-   * "Scope: N" line and the rendered tree both read it so they never diverge.
-   * `ambiguousObjectNames` comes from the full {@link nodeMap}, so a name is flagged even when only
-   * one colliding schema is in scope.
+   * "Scope: N" line and the rendered tree both read it so they never diverge. Every in-scope name
+   * is listed; `omitted` counts names past `namesPerType`. `ambiguousObjectNames` is computed from
+   * the full {@link nodeMap}, so a name is flagged even when only one colliding schema is in scope.
    *
    * @param namesPerType - Names listed per (schema,type) pair; all by default.
    */
@@ -1603,7 +1706,6 @@ export class NavigationEngine {
       hopCount,
       identifierCaseSensitive: this.identifierCaseSensitive,
       scopeCount: this.scopeNodeIds.size,
-      nodeIds: [...this.scopeNodeIds],
       origin: this.originNodeId ?? '',
       originLabel,
       missionBrief: this.currentMissionBrief ?? undefined,
@@ -1614,6 +1716,7 @@ export class NavigationEngine {
       columnAspectActive: this.tracer !== null,
       targetColumns: this.tracer?.targetColumns,
       estimatedDdlChars,
+      estimatedDdlTokens: estimateTokens(estimatedDdlChars),
       bySchema,
       ambiguousObjectNames,
       scopeNotes: this.memory.getScopeNotes(),
@@ -1622,6 +1725,7 @@ export class NavigationEngine {
         schemas: Array.from(this.excludedSchemas, key => schemaNames.get(key) ?? key).sort(),
         types: Array.from(this.excludedTypes).sort(),
         nodeIds: Array.from(this.excludedNodeIds, canonicalNodeId).sort(),
+        passNodeIds: Array.from(this.passNodeIds, canonicalNodeId).sort(),
       },
       selectedSchemas: [...selectedSchemas.values()].sort((a, b) => a.localeCompare(b)),
       exclusions: this.excludedObjectsByCause(),
@@ -1655,12 +1759,23 @@ export class NavigationEngine {
     return { rules: rules.filter(rule => rule.count > 0), named };
   }
 
-  /** Applies the shared graph removal policy with this session's scope, visited nodes and legs. */
+  /** Applies the shared graph removal policy with this session's scope, anchors and legs. */
   private removalSupport(removedBefore: ReadonlySet<string>, removedAfter: ReadonlySet<string>): RemovalAnalysis {
-    return analyzeRemoval(this.graph, {
+    const analysis = analyzeRemoval(this.graph, {
       originId: this.originNodeId ?? '', scope: this.scopeNodeIds, removedBefore, removedAfter,
-      visited: this.visited, currentNodeId: this.currentFocusNodeId ?? undefined, sides: this.allowedNoteSides(),
+      visited: new Set([...this.visited, ...(this.tracer?.committedNodeIds() ?? [])]), currentNodeId: this.currentFocusNodeId ?? undefined, sides: this.allowedNoteSides(),
     });
+    if (analysis.rejection || !this.originNodeId || this.supplementNodeIds.size === 0) return analysis;
+    const connectedBefore = bfsReachable(this.graph, this.originNodeId, removedBefore, undefined, this.scopeNodeIds);
+    const connectedAfter = bfsReachable(this.graph, this.originNodeId, removedAfter, undefined, this.scopeNodeIds);
+    for (const id of this.supplementNodeIds) {
+      if (!this.visited.has(id)) continue;
+      if (connectedBefore.has(id)) analysis.before.add(id);
+      if (connectedAfter.has(id)) analysis.after.add(id);
+      if (!removedAfter.has(id) && connectedBefore.has(id) && !connectedAfter.has(id)
+        && !analysis.disconnectedVisited.includes(id)) analysis.disconnectedVisited.push(id);
+    }
+    return analysis;
   }
 
   /**
@@ -1669,28 +1784,10 @@ export class NavigationEngine {
    * out-of-scope exploration. Returns the invalid subset; empty iff all pass.
    */
   public validateNeighborIds(ids: string[]): string[] {
-    const accepted = new Set(this.scopeNeighborIds());
-    return ids.filter(id => {
-      const canonical = resolveModelNodeId(id, this.nodeMap, this.identifierCaseSensitive);
-      return !canonical || !accepted.has(canonical);
-    });
-  }
-
-  /**
-   * The direct neighbors of the current focus inside the active scope: the ids
-   * {@link validateNeighborIds} accepts.
-   */
-  public scopeNeighborIds(): string[] {
-    const focus = this.currentFocusNodeId;
-    const neighborIndex = focus
-      ? this.model.neighborIndex[focus]
-        ?? (!this.identifierCaseSensitive ? this.model.neighborIndex[focus.toLowerCase()] : undefined)
-      : undefined;
-    if (!neighborIndex) return [];
-    const resolved = [...neighborIndex.in, ...neighborIndex.out]
-      .map(id => resolveModelNodeId(id, this.nodeMap, this.identifierCaseSensitive))
-      .filter((id): id is string => id !== null && this.scopeNodeIds.has(id));
-    return [...new Set(resolved)];
+    const focusId = this.currentFocusNodeId ?? '';
+    const neighborIndex = this.model.neighborIndex[focusId] ?? { in: [], out: [] };
+    const directNeighbors = new Set<string>([...neighborIndex.in, ...neighborIndex.out]);
+    return ids.filter(id => !this.scopeNodeIds.has(this.identifierKey(id)) || !directNeighbors.has(this.identifierKey(id)));
   }
 
   /** Structured tasks of the current focus node, rendered as the `<current_task>` block. */
@@ -1701,49 +1798,15 @@ export class NavigationEngine {
       .filter((task): task is InvestigationTask => task !== undefined);
   }
 
-  /**
-   * Whether the focus may prune itself: no committed column names it and every task reached it
-   * through a table, the start table included.
-   */
-  public get canPruneCurrent(): boolean {
-    const focusId = this.currentFocusNodeId;
-    if (this._status !== 'awaiting_findings' || !focusId || focusId === this.originNodeId || this.hasColumn(focusId)) return false;
-    return this.getCurrentTasks().every(task => task.passthroughFromNodeId);
-  }
-
-  /** Commits the active self-prune and its exclusive cut through the shared removal policy. */
-  public pruneCurrent(): SubmitResult {
-    const focusId = this.currentFocusNodeId;
-    if (!focusId || !this.canPruneCurrent) {
-      return makeRejection({ fault: { code: REJECTION_CODES.pruneCurrentRefused } });
-    }
-    const viaNodeId = this.getCurrentTasks().find(task => task.passthroughFromNodeId)?.passthroughFromNodeId;
-
-    // A settled prune is final: the cut follows whatever the focus supported.
-    const removal = this.removalSupport(this.removedSet, new Set([...this.removedSet, focusId]));
-    this.beginHopCommit(0);
-    this.lastHopDetailChars = 0;
-    this.lastHopSummaryChars = 0;
-    this.removedSet.add(focusId);
-    this.markNodeState(focusId, 'prune', 'ai', 'submitted_prune', { viaNodeId, atHop: this.hopCount });
-    this.lastHopVerdict = 'prune';
-    this.completeTasks(this.currentFocusTaskIds);
-    this.cutUnreachable(focusId, removal);
-    // Settling another ballot must never route work on behalf of the pruned focus.
-    this.currentFocusNodeId = null;
-    this.finishHopCommit();
-    this.log?.debug(`[Self-Prune] hop=${this.hopCount} id=${focusId} via=${viaNodeId}`);
-    return { ok: true };
-  }
-
   /** Current hop index for prompt builders (read-only alias of the protected `hopCount`). */
   public get currentHop(): number {
     return this.hopCount;
   }
 
   /**
-   * Current focus node id exposed for prompt builders and the handlers; a submission commits to it.
-   * `null` before the first hop.
+   * Current focus node id exposed for prompt builders — populates the `focus_node_id` line in
+   * `<mission_state>` so the AI sees its target in prose, not only in tool-result JSON. `null`
+   * before the first hop.
    */
   public get currentFocus(): string | null {
     return this.currentFocusNodeId;
@@ -1765,17 +1828,29 @@ export class NavigationEngine {
     this._discoverySummary = trimmed.length > 0 ? trimmed : null;
   }
 
+  /** Stores the current-task question at the moment a hop context is delivered. */
+  private _lastCurrentTask = '';
+
   /** Sets up the navigation map to prepare for traversal. */
   public init(params: NavigationInitParams): { ok: true; scopeSize: number; agendaSize: number; scopeSchemas: string[] } | ToolRejection {
     const depthIntent: DepthIntent = params.depthIntent;
     if (bothSidesClosed(depthIntent.upstream, depthIntent.downstream)) {
-      return makeRejection({ fault: { code: REJECTION_CODES.asymmetricDepthBothZero, path: ['depth'], typed: false } });
+      return makeRejection({
+        code: REJECTION_CODES.asymmetricDepthBothZero,
+        hint: 'This refine closes the last open side: resend depth with at least one side ≥ 1 or "all".',
+      });
     }
     if (params.analysisMode === 'ct' && (!params.targetColumns || params.targetColumns.length === 0)) {
-      return startFault(REJECTION_CODES.missingField, 'targetColumns', { variant: 'ct_columns' });
+      return makeRejection({
+        code: REJECTION_CODES.missingField,
+        hint: 'Resend with at least one named targetColumns value for CT, or change analysisMode to "bb" and resend.',
+      });
     }
     if (params.analysisMode === 'bb' && params.targetColumns !== undefined) {
-      return startFault(REJECTION_CODES.ctFieldForbiddenInBb, 'targetColumns');
+      return makeRejection({
+        code: REJECTION_CODES.ctFieldForbiddenInBb,
+        hint: ISSUES[REJECTION_CODES.ctFieldForbiddenInBb].correction,
+      });
     }
     const wasRefine = this.initSnapshot !== null;
     const prevScopeSize = this.scopeNodeIds.size;
@@ -1791,61 +1866,70 @@ export class NavigationEngine {
       return { resolved, unresolved };
     };
     const excludeIds = partition(params.excludeNodeIds ?? []);
-    if (excludeIds.unresolved.length > 0) {
-      this.log?.debug(`[NL] excludeNodeIds resolved=[${excludeIds.resolved.join(',')}] unresolved=[${excludeIds.unresolved.join(',')}]`);
+    const passIds = partition(params.passNodeIds ?? []);
+    if (excludeIds.unresolved.length > 0 || passIds.unresolved.length > 0) {
+      this.log('debug', `[NL] excludeNodeIds resolved=[${excludeIds.resolved.join(',')}] unresolved=[${excludeIds.unresolved.join(',')}] passNodeIds resolved=[${passIds.resolved.join(',')}] unresolved=[${passIds.unresolved.join(',')}]`);
       return makeRejection({
         code: REJECTION_CODES.unknownNodeIds,
-        faults: [{ code: REJECTION_CODES.unknownNodeIds, path: ['excludeNodeIds'], typed: false }],
-        detail: { unresolved_excludeNodeIds: excludeIds.unresolved },
+        reason: [
+          ...(excludeIds.unresolved.length > 0 ? [`excludeNodeIds not in the loaded model: ${excludeIds.unresolved.join(', ')}`] : []),
+          ...(passIds.unresolved.length > 0 ? [`passNodeIds not in the loaded model: ${passIds.unresolved.join(', ')}`] : []),
+        ].join('; '),
+        hint: "These ids don't exist in the loaded model after bracket/case normalization. Call lineage_search_objects with each user-named identifier to resolve the canonical schema-qualified id, then re-call lineage_start_exploration with the corrected list.",
+        detail: { unresolved_excludeNodeIds: excludeIds.unresolved, unresolved_passNodeIds: passIds.unresolved },
       });
     }
-    if (excludeIds.resolved.length > 0) {
-      this.log?.debug(`[NL] excludeNodeIds resolved=[${trunc(excludeIds.resolved, LOG_TRUNC_LIST)}]`);
+    if (excludeIds.resolved.length + passIds.resolved.length > 0) {
+      this.log('debug', `[NL] excludeNodeIds resolved=[${trunc(excludeIds.resolved, LOG_TRUNC_LIST)}] passNodeIds resolved=[${trunc(passIds.resolved, LOG_TRUNC_LIST)}]`);
     }
 
     const resolvedOriginId = resolveModelNodeId(params.origin, this.nodeMap, this.model.identifierCaseSensitive);
     const originNode = resolvedOriginId ? this.nodeMap.get(resolvedOriginId) : null;
     if (!originNode) {
-      return makeRejection({ fault: { code: REJECTION_CODES.originNotFound, path: ['origin'], typed: false } });
+      return makeRejection({
+        code: REJECTION_CODES.originNotFound,
+        hint: 'Verify the origin node id with lineage_search_objects first. Use the exact id it returns.',
+      });
     }
 
     const analysisMode: 'bb' | 'ct' = params.analysisMode ?? ((params.targetColumns?.length ?? 0) > 0 ? 'ct' : 'bb');
-    const requestedColumns = analysisMode === 'ct' ? params.targetColumns : undefined;
-    let targetColumns: string[] = [];
-    if (requestedColumns?.length) {
-      const declaredNames = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined)?.map(column => column.name) ?? [];
-      if (declaredNames.length === 0 && originNode.type !== 'table' && originNode.type !== 'view') {
-        return startFault(REJECTION_CODES.ctOriginType, 'origin');
-      }
-      const nodeRefs = this.nodeRefColumnTargets(requestedColumns);
+    const effectiveTargetColumns = analysisMode === 'ct' ? params.targetColumns : undefined;
+    let resolvedActiveColumns: string[] = [];
+    if (analysisMode === 'ct' && effectiveTargetColumns && effectiveTargetColumns.length > 0) {
+      const nodeRefs = this.nodeRefColumnTargets(effectiveTargetColumns);
       if (nodeRefs.length > 0) {
-        this.log?.debug(`[CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
-        return startFault(REJECTION_CODES.targetColumnsNameObjects, 'targetColumns');
+        this.log('debug', `[AI] [CT] target columns [${trunc(nodeRefs.join(','), 120)}] resolve to objects, not columns — rejecting start`);
+        return this.rejectNodeRefColumnTargets(nodeRefs);
       }
-      const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, requestedColumns);
-      const explicitlyForeign = foreignQualifiedColumns(originNode.id, requestedColumns, declaredNames, this.model.identifierCaseSensitive);
-      if (declaredNames.length === 0 || resolved.length === 0 || unmatched.length > 0 || explicitlyForeign.length > 0) {
-        const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : requestedColumns);
-        this.log?.debug(`[CT] requested columns [${requestedColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
-        return startFault(REJECTION_CODES.unknownColumns, 'targetColumns', {
-          facts: { origin: originNode.id, columns: declaredNames.join(', '), missing: quoteIds(offending) },
-          checks: declaredNames.length > 0 ? [{ path: 'targetColumns', object: originNode.id, columns: declaredNames }] : undefined,
+      const declared = getNodeColumns(originNode.id, this.nodeMap, this.store ?? undefined) ?? [];
+      const { resolved, unmatched } = this.matchColumnsToNode(originNode.id, effectiveTargetColumns);
+      const explicitlyForeign = this.explicitlyForeignColumns(originNode.id, effectiveTargetColumns);
+      if (resolved.length === 0 || unmatched.length > 0 || explicitlyForeign.length > 0) {
+        const declaredNames = declared.map((c) => c.name);
+        const offending = unmatched.length > 0 ? unmatched : (explicitlyForeign.length > 0 ? explicitlyForeign : effectiveTargetColumns);
+        this.log('debug', `[AI] [CT] requested columns [${effectiveTargetColumns.join(',')}] offending=[${offending.join(',')}] not on origin ${originNode.id} — rejecting (no partial-trace fallback)`);
+        return makeRejection({
+          code: REJECTION_CODES.unknownColumns,
+          hint: declaredNames.length > 0
+            ? `targetColumns [${offending.join(', ')}] are not columns on ${originNode.id}. Its columns are: [${declaredNames.join(', ')}]. Provide valid columns, ask the user to clarify, or switch analysisMode to "bb".`
+            : `targetColumns [${offending.join(', ')}] are not columns on ${originNode.id}, which exposes no column metadata of its own. Provide valid columns, ask the user to clarify, or switch analysisMode to "bb".`,
         });
       }
-      this.log?.debug(`[Admit] guard=ct_target_columns phase=init focus=${originNode.id} active=${resolved.length} — tracing [${resolved.join(', ')}]`);
-      targetColumns = resolved;
+      this.log('debug', `[Admit] guard=ct_target_columns phase=init focus=${originNode.id} active=${resolved.length} — tracing [${resolved.join(', ')}]`);
+      resolvedActiveColumns = resolved;
     }
 
-    this.graph = analysisMode === 'ct' ? columnTraceGraph(this.modelGraph, this.model) : this.modelGraph;
     this.visited.clear();
     this.removedSet.clear();
     this.pruneBallots.clear();
     this.renderDroppedIds.clear();
+    this.supplementNodeIds.clear();
     this._agenda.clear();
     this.taskLedger.clear();
     this.currentFocusNodeId = null;
     this.currentFocusQuestion = null;
     this.currentFocusTaskIds = [];
+    this._lastCurrentTask = '';
     this._pendingLineageQuestions = [];
     this.nodeStates.clear();
     this.heldFindingDraft.clear();
@@ -1853,11 +1937,11 @@ export class NavigationEngine {
     this.memory.setUserQuestion(params.question);
     if (params.mission_brief !== undefined) {
       this.memory.setMissionBrief(params.mission_brief);
-      this.log?.debug(`[Mission] provenance=engine_init len=${params.mission_brief.length}`);
+      this.log('debug', `[Mission] provenance=engine_init len=${params.mission_brief.length}`);
     }
     if (params.scopeNotes?.length) {
       this.memory.setScopeNotes(params.scopeNotes);
-      this.log?.debug(`[Mission] scope_notes count=${params.scopeNotes.length}`);
+      this.log('debug', `[Mission] scope_notes count=${params.scopeNotes.length}`);
     }
 
     this.excludedTypes = new Set((params.excludeTypes ?? []).map(t => t.toLowerCase()));
@@ -1867,9 +1951,10 @@ export class NavigationEngine {
     this.excludedSchemas = new Set((params.excludeSchemas ?? [...this.guiHiddenSchemas]).map(s => this.identifierKey(s)).filter(s => s !== originSchema));
     this.excludedNodeIds = new Set(excludeIds.resolved.map(s => this.identifierKey(s)).filter(id => id !== originId));
     if (excludeIds.resolved.some(id => this.identifierKey(id) === originId)) {
-      this.log?.debug(`[Border] origin ${originNode.id} named in excludeNodeIds — kept in scope as the origin`);
+      this.log('debug', `[Border] origin ${originNode.id} named in excludeNodeIds — kept in scope as the origin`);
     }
-    if (this.hasUserFilter) {
+    this.passNodeIds = new Set(passIds.resolved.map(s => this.identifierKey(s)));
+    if (this.userSchemas.size > 0) {
       const openedByProposal = params.excludeSchemas === undefined
         ? []
         : [...this.guiHiddenSchemas].filter(schema => !this.excludedSchemas.has(schema));
@@ -1878,14 +1963,16 @@ export class NavigationEngine {
 
     this.originNodeId = originNode.id;
     const direction = params.direction || 'bidirectional';
-    const border = resolveDepthBorder(depthIntent);
+    const border = NavigationEngine.resolveDepthBorder(depthIntent);
     this.depthLimits = border.limits;
     this.depthBudget = border.budget;
     this.depthEnforcement = border.enforcement;
     const sideLabel = (side: DepthSideValue): string => `${side.levels}:${side.exactness}`;
     const depthLabel = `up=${sideLabel(depthIntent.upstream)} down=${sideLabel(depthIntent.downstream)}`;
     const capSide = (value: number): string => (Number.isFinite(value) ? String(value) : 'all');
-    this.log?.debug(`[Depth] resolved ${depthLabel} `
+    this.log(
+      'debug',
+      `[Depth] resolved ${depthLabel} `
       + `enforcement=${this.depthEnforcement} `
       + `cap=up:${capSide(this.depthLimits.upstream)}/down:${capSide(this.depthLimits.downstream)} `
       + `budget=${this.depthBudget ?? 'none'}`,
@@ -1893,9 +1980,16 @@ export class NavigationEngine {
     this.budgetExpansions = [];
     this.scopeNodeIds = this.computeBfsScope(originNode.id, direction);
 
-    this.tracer = targetColumns.length > 0
-      ? new ColumnTracer(targetColumns, undefined, this.identifierCaseSensitive)
-      : null;
+    let initialActiveColumns = effectiveTargetColumns;
+    if (analysisMode === 'ct' && effectiveTargetColumns && effectiveTargetColumns.length > 0) {
+      this.tracer = new ColumnTracer(effectiveTargetColumns, undefined, this.model.identifierCaseSensitive);
+      initialActiveColumns = resolvedActiveColumns;
+      this.tracer.setActiveColumns(initialActiveColumns);
+      this.mode = { kind: 'ct' };
+    } else {
+      this.tracer = null;
+      this.mode = { kind: 'bb' };
+    }
 
     const breakdown = { table: 0, view: 0, procedure: 0, function: 0, external: 0 } as Record<string, number>;
     const scopeSchemas = new Set<string>();
@@ -1907,11 +2001,8 @@ export class NavigationEngine {
         breakdown[t] = (breakdown[t] ?? 0) + 1;
       }
     }
-    this._bodiedScopeSize = (breakdown.view ?? 0) + (breakdown.procedure ?? 0) + (breakdown.function ?? 0);
+    this.bodiedScopeSize = (breakdown.view ?? 0) + (breakdown.procedure ?? 0) + (breakdown.function ?? 0);
     this._totalNodes = this.bodiedScopeSize;
-    this.planHopsPruned = 0;
-    this.hopStart = null;
-    this.lastHopDelta = { pruned: 0, added: 0 };
     const annotateProvenance = (items: Set<string>, gui: Set<string>, nl: string[]): string => {
       if (items.size === 0) return 'none';
       const nlSet = new Set(nl.map(t => t.toLowerCase()));
@@ -1927,9 +2018,9 @@ export class NavigationEngine {
     const guiHiddenLine = guiHiddenIgnored.length > 0 ? ` gui_hidden_in_scope=[${guiHiddenIgnored.join(',')}]` : '';
     const excludeNodeIdsLine = excludeIds.resolved.length > 0 ? ` excludeNodeIds=[${trunc(excludeIds.resolved, 10)}]` : '';
     if (wasRefine) {
-      this.log?.debug(`[BFS-refine] cause=user_refine origin=${originNode.id} dir=${direction} depth=${depthLabel}${excludeNodeIdsLine} → scope=Δ (was=${prevScopeSize} now=${this.scopeNodeIds.size}) (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${guiHiddenLine}`);
+      this.log('info', `[BFS-refine] cause=user_refine origin=${originNode.id} dir=${direction} depth=${depthLabel}${excludeNodeIdsLine} → scope=Δ (was=${prevScopeSize} now=${this.scopeNodeIds.size}) (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${guiHiddenLine}`);
     } else {
-      this.log?.debug(`[BFS] origin=${originNode.id} dir=${direction} depth=${depthLabel} → scope=${this.scopeNodeIds.size} (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${excludeNodeIdsLine}${guiHiddenLine}`);
+      this.log('info', `[BFS] origin=${originNode.id} dir=${direction} depth=${depthLabel} → scope=${this.scopeNodeIds.size} (tables=${breakdown.table}, views=${breakdown.view}, procs=${breakdown.procedure}, functions=${breakdown.function}) excludeTypes=[${excludedTypesAnnotated}]${excludeNodeIdsLine}${guiHiddenLine}`);
     }
 
     const contractParts = [
@@ -1940,26 +2031,34 @@ export class NavigationEngine {
       Array.from(this.excludedTypes).sort().join(','),
       Array.from(this.excludedSchemas).sort().join(','),
       Array.from(this.excludedNodeIds).sort().join(','),
+      Array.from(this.passNodeIds).sort().join(','),
     ].join('|');
     let h = 5381; // DJB2 hash — standard seed
     for (let i = 0; i < contractParts.length; i++) h = ((h << 5) + h + contractParts.charCodeAt(i)) | 0;
     const contractHash = Math.abs(h).toString(16).padStart(8, '0').slice(0, 8);
-    const filtersDigest = `excludeTypes=${this.excludedTypes.size},excludeSchemas=${this.excludedSchemas.size},excludeNodeIds=${this.excludedNodeIds.size}`;
-    const nlInterp = (params.excludeNodeIds?.length ?? 0) > 0 ? 'identifiers→nodeIds' : 'none';
-    this.log?.debug(`[Contract] hash=${contractHash} origin=${originNode.id} scope=${this.scopeNodeIds.size} filters=${filtersDigest} nl_interp=${nlInterp}`);
+    const filtersDigest = `excludeTypes=${this.excludedTypes.size},excludeSchemas=${this.excludedSchemas.size},excludeNodeIds=${this.excludedNodeIds.size},passNodeIds=${this.passNodeIds.size}`;
+    const nlInterp = (params.excludeNodeIds?.length ?? 0) + (params.passNodeIds?.length ?? 0) > 0 ? 'identifiers→nodeIds' : 'none';
+    this.log('debug', `[Contract] hash=${contractHash} origin=${originNode.id} scope=${this.scopeNodeIds.size} filters=${filtersDigest} nl_interp=${nlInterp}`);
 
     this._direction = direction;
-    const { question, mission_brief } = params;
-    this.initSnapshot = targetColumns.length > 0
-      ? { question, origin: originNode.id, analysisMode: 'ct', targetColumns: [...targetColumns] as [string, ...string[]], direction: this._direction, depthIntent, mission_brief }
-      : { question, origin: originNode.id, analysisMode: 'bb', direction: this._direction, depthIntent, mission_brief };
+    this.initSnapshot = {
+      question: params.question,
+      origin: originNode.id,
+      analysisMode,
+      ...(analysisMode === 'ct' && effectiveTargetColumns?.length
+        ? { targetColumns: [...effectiveTargetColumns] as [string, ...string[]] }
+        : {}),
+      direction: this._direction,
+      depthIntent,
+      mission_brief: params.mission_brief,
+    };
     const rootTask = this.taskLedger.ensureTask(this.taskInputFor({
       source: 'mission',
       question: params.question,
       nodeId: originNode.id,
       createdHop: 0,
-    }, 'root', targetColumns));
-    this.enqueueHop(originNode.id, params.question, 0, 3, { carry: { kind: 'carry', columns: targetColumns }, existingTaskId: rootTask.id });
+    }, 'root', initialActiveColumns));
+    this.enqueueHop(originNode.id, params.question, 0, 3, { carry: { kind: 'carry', columns: initialActiveColumns ?? [] }, existingTaskId: rootTask.id });
     this._status = 'initialized';
 
     return {
@@ -1971,13 +2070,88 @@ export class NavigationEngine {
   }
 
   /**
-   * Whether a follow-up `add_node_ids` edit may add `nodeId` outside the approved scope:
-   * a simple node an analysed neighbour proves needs no hop, past an exact depth too; a user
-   * exclusion stays a wall. Anything else needs new analysis, so a fresh proposal.
+   * Nodes connected to the traced graph, plus every batch id reachable from it directly or through
+   * another batch id.
+   *
+   * Multi-source BFS seeded from `scopeNodeIds ∪ visited` minus `removedSet` (the support
+   * {@link removalSupport} requires of every visited node), entering only seeded or `batchIds`
+   * nodes. A batch id whose only path runs through a pruned object or one outside both sets is not
+   * found here; {@link prunedConnectorsTo} bridges the pruned case.
+   *
+   * @param batchIds - Candidates from one `supplement` call, so a chain in the same request can
+   *   connect through itself before any member is admitted.
    */
-  public provesFollowUpNode(nodeId: string, previewIds: ReadonlySet<string>): boolean {
-    const node = this.nodeMap.get(nodeId);
-    return !!node && this.checkBorder(nodeId, node, 'follow_up').kind === 'in_border' && this.provedByAnalysedNeighbour(node, previewIds);
+  private tracedGraphReachable(batchIds: ReadonlySet<string>): Set<string> {
+    const reachable = new Set<string>([...this.scopeNodeIds, ...this.visited].filter(id => !this.removedSet.has(id)));
+    const allowed = new Set<string>([...reachable, ...batchIds]);
+    const queue = [...reachable];
+    let idx = 0;
+    while (idx < queue.length) {
+      const id = queue[idx++];
+      for (const nid of this.graph.neighbors(id)) {
+        if (reachable.has(nid) || !allowed.has(nid)) continue;
+        reachable.add(nid);
+        queue.push(nid);
+      }
+    }
+    return reachable;
+  }
+
+  /**
+   * Finds follow-up targets that clear the border but have no dependency path to the traced graph.
+   * Unresolvable and excluded ids are left to the caller, which reports them with their own
+   * reasons. A target past an exact depth is refused by the router's own depth check
+   * ({@link admitsRoute}), so the AI never widens a fixed depth; a non-bodied node an analysed
+   * SQL neighbour proves ({@link provedByAnalysedNeighbour}) needs no hop and is not past it. A
+   * target is connected when the retained trace reaches it ({@link tracedGraphReachable}) or pruned connectors bridge it
+   * ({@link prunedConnectorsTo}): a target the user names wins over the AI's earlier prune,
+   * and its connectors come back with it. A
+   * resolved, non-excluded id with no path even through pruned objects is refused, since
+   * `present_result`'s closed-graph invariant could never close on it.
+   *
+   * @returns The connected ids, the pruned connectors to restore with them, and one
+   *   {@link SupplementSkip} per unconnected id.
+   */
+  private admitSupplementTargets(nodeIds: readonly string[]): { admitted: string[]; connectors: string[]; skipped: SupplementSkip[] } {
+    const admitted: string[] = [];
+    const connectors = new Set<string>();
+    const skipped: SupplementSkip[] = [];
+    const candidates: Array<{ raw: string; node: LineageNode }> = [];
+    for (const raw of nodeIds) {
+      const id = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
+      const node = id ? this.nodeMap.get(id) : undefined;
+      if (!node) continue;
+      const border = this.checkBorder(node.id, node, 'supplement');
+      if (border.kind === 'excluded') continue;
+      if (this.admitsRoute(node.id, node, this.originNodeId!).depthBreach !== null && !this.provedByAnalysedNeighbour(node)) {
+        skipped.push({
+          nodeId: node.id,
+          reason: 'past_exact_depth',
+          hint: `${node.id} lies past an exact depth the user approved; to analyse it, start a new lineage_start_exploration proposal (origin + scope, no supplement) whose depth reaches it, for the user to approve at the confirm_sm_start gate.`,
+        });
+        this.log('debug', `[Border] supplement refuse hop=${this.hopCount} id=${node.id} reason=past_exact_depth`);
+        continue;
+      }
+      candidates.push({ raw, node });
+    }
+    const batchIds = new Set(candidates.map(c => c.node.id));
+    const tracedReachable = this.tracedGraphReachable(batchIds);
+    for (const { node } of candidates) {
+      const bridge = tracedReachable.has(node.id) ? [] : this.prunedConnectorsTo(node.id, batchIds);
+      if (!bridge) {
+        skipped.push({
+          nodeId: node.id,
+          reason: REJECTION_CODES.notConnectedToTrace,
+          hint: `${node.id} is not connected to this trace; trace it on its own with lineage_start_exploration origin=${node.id}.`,
+        });
+        this.log('debug', `[Border] supplement refuse hop=${this.hopCount} id=${node.id} reason=${REJECTION_CODES.notConnectedToTrace}`);
+        continue;
+      }
+      for (const id of bridge) connectors.add(id);
+      admitted.push(node.id);
+    }
+    if (admitted.length > 0) this.log('info', `[Border] supplement admit ids=[${admitted.join(',')}]`);
+    return { admitted, connectors: [...connectors], skipped };
   }
 
   /**
@@ -1986,7 +2160,7 @@ export class NavigationEngine {
    * side the approved direction allows, the contraction {@link enqueueHop} applies. A bodied node,
    * or a table whose only SQL neighbours are unvisited, pruned or on a closed side, is not proved.
    */
-  private provedByAnalysedNeighbour(node: LineageNode, previewIds: ReadonlySet<string>): boolean {
+  private provedByAnalysedNeighbour(node: LineageNode): boolean {
     if (SCRIPT_TYPES.has(node.type)) return false;
     const reachedSides = this.directedDepthsFor(node.id);
     return this.allowedNoteSides().some(side => {
@@ -1994,32 +2168,317 @@ export class NavigationEngine {
       const towardOrigin = side === 'downstream' ? 'upstream' : 'downstream';
       return this.directionalNeighbors(node.id, towardOrigin).some(nid => {
         const neighbour = this.nodeMap.get(nid);
-        const state = this.nodeStates.get(nid);
-        return !!neighbour && SCRIPT_TYPES.has(neighbour.type) && previewIds.has(nid)
-          && (state?.reason === 'submitted_analyze' || state?.reason === 'submitted_passthrough') && !this.removedSet.has(nid)
+        return !!neighbour && SCRIPT_TYPES.has(neighbour.type) && this.visited.has(nid) && !this.removedSet.has(nid)
           && this.directedDepthsFor(nid)?.[side] !== undefined;
       });
     });
   }
 
-  /** Whether `nodeId` is an unvisited, unpruned SQL node the border `purpose` lets in. */
-  private canAdmitSqlNode(nodeId: string, purpose: BorderPurpose): boolean {
-    const node = this.nodeMap.get(nodeId);
-    return !!node && SCRIPT_TYPES.has(node.type) && !this.visited.has(nodeId) && !this.removedSet.has(nodeId)
-      && this.checkBorder(nodeId, node, purpose).kind === 'in_border';
-  }
-
-  /** Adds a bodied node to the scope at `depth` and records the growth. */
-  private admitToScope(nodeId: string, depth: number): void {
-    this.scopeNodeIds.add(nodeId);
-    this._bodiedScopeSize++;
-    this.depthFromOrigin.set(nodeId, depth);
-    this.budgetExpansions.push({ nodeId, depth, atHop: this.hopCount });
+  /**
+   * The pruned objects on the shortest scope-bounded path between a supplement target and the
+   * retained trace, or null when none exists. Reuses {@link scopeBoundedPathToOrigin}: approved
+   * legs first (the target keeps the directed support exploration requires), else undirected (a
+   * follow-up crossing the initial direction). Every connector must clear the border, so a user
+   * exclusion stays a wall; objects named in the same batch are admitted on their own.
+   */
+  private prunedConnectorsTo(nodeId: string, batchIds: ReadonlySet<string>): string[] | null {
+    const path = this.scopeBoundedPathToOrigin(nodeId, this.allowedNoteSides()) ?? this.scopeBoundedPathToOrigin(nodeId);
+    if (!path) return null;
+    const towardTrace = path.slice(0, -1).reverse();
+    const nearestRetained = towardTrace.findIndex(id => !this.removedSet.has(id) && (this.scopeNodeIds.has(id) || this.visited.has(id)));
+    if (nearestRetained < 0) return null;
+    const connectors = towardTrace.slice(0, nearestRetained).filter(id => !batchIds.has(id));
+    return connectors.every(id => {
+      const node = this.nodeMap.get(id);
+      return !!node && this.checkBorder(id, node, 'supplement').kind === 'in_border';
+    }) ? connectors : null;
   }
 
   /**
-   * The next scheduled navigation hop's details. The traced columns come from this entry's merged
-   * demand; an arrival with no column cannot recover columns from another branch's evidence.
+   * The pruned SQL nodes a supplemented table hands its question to: a table has no hop, so the
+   * fold ({@link getHopContext}) forwards the task to the SQL neighbours on its side, and skips a
+   * pruned one. Empty for a SQL node, which is dispatched itself.
+   *
+   * @param side - The side the task continues on; the approved direction when absent.
+   */
+  private prunedSqlNeighboursOf(tableId: string, side: 'upstream' | 'downstream' | undefined): string[] {
+    const table = this.nodeMap.get(tableId);
+    if (!table || SCRIPT_TYPES.has(table.type)) return [];
+    return this.directionalNeighbors(tableId, side ?? this._direction).filter(nid => {
+      const next = this.nodeMap.get(nid);
+      return !!next && SCRIPT_TYPES.has(next.type) && this.removedSet.has(nid) && this.checkBorder(nid, next, 'supplement').kind === 'in_border';
+    });
+  }
+
+  /** Returns pruned objects to the kept set, so a named target arrives with what it needs; `why` names the reason in the log. */
+  private restoreConnectors(ids: readonly string[], why: string): void {
+    const restored = ids.filter(id => this.removedSet.has(id));
+    for (const id of restored) this.unprune(id);
+    if (restored.length > 0) this.log('info', `[Supplement] restore pruned connector(s) ids=[${restored.join(', ')}] — ${why}; state prune → kept`);
+  }
+
+  /**
+   * Returns a pruned node to the analysable set for a follow-up. `removedSet` is no standing veto:
+   * adding only introduces edges, so it cannot orphan a committed node. `_totalNodes` is credited
+   * back only when it was debited, so a focus prune is not double-counted.
+   */
+  private unprune(id: string): void {
+    if (!this.removedSet.delete(id)) return;
+    const node = this.nodeMap.get(id);
+    if (node && !this.visited.has(id) && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(id)) {
+      this._totalNodes++;
+    }
+    this.nodeStates.delete(id);
+    this.log('debug', `[Supplement] unprune hop=${this.hopCount} id=${id} (total → ${this._totalNodes})`);
+  }
+
+  /**
+   * Walks a chain add from each named id; returns the named ids, then reached ids in breadth-first
+   * order, without duplicates. The walk stops at an object the border refuses (a user exclusion or
+   * the GUI schema filter), so the branch behind it stays out; the refused object itself is still
+   * reported by `admitSupplementTargets`. Already-analysed objects are not re-queued; only named
+   * ids are re-analysed.
+   */
+  private expandSupplementChain(nodeIds: readonly string[], chain: SupplementChain): string[] {
+    const maxDepth = chain.depth === 'all' ? Number.POSITIVE_INFINITY : chain.depth;
+    const mode = chain.direction === 'upstream' ? 'inbound' : 'outbound';
+    const result: string[] = [...nodeIds];
+    const seen = new Set(nodeIds.map(id => this.identifierKey(id)));
+    for (const raw of nodeIds) {
+      const start = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
+      if (!start || !this.graph.hasNode(start)) continue;
+      bfsFromNode(this.graph, start, (key, _attr, depth) => {
+        if (key === start) return false;
+        const node = this.nodeMap.get(key);
+        if (!node) return true;
+        if (this.checkBorder(key, node, 'supplement').kind === 'excluded') {
+          if (!seen.has(this.identifierKey(key))) {
+            seen.add(this.identifierKey(key));
+            result.push(key);
+          }
+          return true;
+        }
+        if (!seen.has(this.identifierKey(key)) && !this.visited.has(key)) {
+          seen.add(this.identifierKey(key));
+          result.push(key);
+        }
+        return depth >= maxDepth;
+      }, { mode });
+    }
+    this.log('info', `[Supplement] chain dir=${chain.direction} depth=${String(chain.depth)} named=${nodeIds.length} → added=${result.length - nodeIds.length}`);
+    return result;
+  }
+
+  /**
+   * The qualified continuation a follow-up starts from, without inferring new callers or columns. A
+   * selected task keeps its own context; a follow-up named by object continues from the committed
+   * endpoints that object owns on the traced spine ({@link ColumnTracer.spineEndpointsFor}), or is
+   * an object visit when it has none. Scalar obligations come from the task ledger.
+   *
+   * @returns The carry and qualified leg, or `null` when a recorded scalar binding no longer
+   *   resolves.
+   */
+  private supplementCarryFor(nodeId: string, selectedTask?: InvestigationTask): { carry: ColumnCarry; leg?: ContinuationLeg } | null {
+    if (!this.tracer) return { carry: { kind: 'carry', columns: [] } };
+    const scalar = this.supplementScalarCarryFor(nodeId, selectedTask);
+    if (scalar === 'unbound') return null;
+    if (scalar) return { carry: scalar };
+    if (selectedTask?.kind === 'column_lineage' && (selectedTask.callerContext || this.qualifiedTaskRefs(selectedTask)?.length)) {
+      return { carry: { kind: 'carry', columns: selectedTask.activeColumns } };
+    }
+    if (selectedTask) return { carry: { kind: 'row_role_only' } };
+    const side = this.columnTraceDirection();
+    const refs = this.tracer.spineEndpointsFor(nodeId, this.writtenCarrierIds(nodeId), side);
+    if (refs.length === 0) return { carry: { kind: 'row_role_only' } };
+    return {
+      carry: { kind: 'carry', columns: [...new Map(refs.map(ref => [this.columnKey(ref.col), ref.col])).values()] },
+      leg: { sourceRefs: refs, traversalSide: side },
+    };
+  }
+
+  /**
+   * Recovers established scalar obligations for a follow-up without inferring new callers.
+   *
+   * @returns The scalar or row-only carry, `null` when the function has no scalar obligation, or
+   *   `'unbound'` when a recorded caller binding no longer resolves in the loaded model.
+   */
+  private supplementScalarCarryFor(nodeId: string, selectedTask?: InvestigationTask): ColumnCarry | 'unbound' | null {
+    if (!this.tracer || this.nodeMap.get(nodeId)?.type !== 'function') return null;
+    const targets = uniqueScalarReturnTargets(
+      selectedTask?.kind === 'column_lineage' && selectedTask.returnTargets
+        ? selectedTask.returnTargets
+        : this.taskLedger.investigationTasks.flatMap(task =>
+          task.nodeId === nodeId && task.kind === 'column_lineage' ? task.returnTargets ?? [] : []), this.model.identifierCaseSensitive);
+    if (targets.length) {
+      const outputs = targets.flatMap(target => {
+        const bound = this.resolveReturnTarget(nodeId, target);
+        return bound && this.scopeNodeIds.has(bound.node) ? [bound] : [];
+      });
+      return outputs.length === targets.length ? { kind: 'scalar_return', outputs } : 'unbound';
+    }
+    return getNodeColumns(nodeId, this.nodeMap, this.store ?? undefined)?.length
+      ? null
+      : { kind: 'row_role_only' };
+  }
+
+  /**
+   * Extends a completed exploration with more nodes. Only when `status === 'complete'`. A prune
+   * this run made is no veto (see {@link unprune}); the exclusion sets, a GUI-hidden schema
+   * included, stay a hard wall whether the id is named directly or reached by a chain walk. Status
+   * moves to `awaiting_findings` only when at least one id was agendaed, so an all-refused call
+   * leaves `complete` and a fresh {@link NavigationInitParams} proposal is not blocked.
+   *
+   * @param leadIds - Host-selected pending leads; never taken from a model tool payload.
+   * @returns Counts for agendaed, contracted and skipped ids, plus per-node `skippedDetails`
+   *   (`excluded` | `out_of_allowlist` | `unresolved` | `not_connected_to_trace`, the last two with
+   *   a `hint`), or a structured error. A partial admit is always `{ ok: true, ... }`; every skip
+   *   is named.
+   */
+  public supplementAgenda(nodeIds: string[], leadIds: string[] = [], chain?: SupplementChain): { ok: true; agendaed: number; contracted: number; skipped: number; skippedDetails: SupplementSkip[] } | ToolRejection {
+    if (this._status !== 'complete') {
+      return makeRejection({
+        code: REJECTION_CODES.supplementRequiresCompleteEngine,
+        hint: `supplementAgenda is only valid after the prior exploration has completed (status === 'complete'). Current status: ${this._status}.`,
+      });
+    }
+    if ((!Array.isArray(nodeIds) || nodeIds.length === 0) && (!Array.isArray(leadIds) || leadIds.length === 0)) {
+      return makeRejection({
+        code: REJECTION_CODES.supplementEmpty,
+        hint: 'supplement requires at least one node id in supplement.nodeIds — pending leads are host-selected and cannot be supplied here. Name the ids from the completed exploration you want extended; if no node is left to extend, do not resend an empty supplement — answer from the completed exploration, or start a fresh exploration by providing an origin instead of supplement.',
+      });
+    }
+
+    const leadEntries = leadIds.map(leadId => {
+      const lead = this.taskLedger.pendingLeads.find(item => item.id === leadId && item.status === 'pending');
+      const task = lead ? this.taskLedger.getTask(lead.taskId) : undefined;
+      return lead && task ? { lead, task } : null;
+    });
+    if (leadEntries.some(entry => !entry)) {
+      return makeRejection({
+        code: REJECTION_CODES.invalidPendingLead,
+        hint: 'Use an unresolved pending lead id from the completed exploration, or provide explicit supplement nodeIds.',
+      });
+    }
+
+    if (chain) nodeIds = this.expandSupplementChain(nodeIds, chain);
+    const requested = [
+      ...nodeIds.flatMap(nodeId => {
+        const id = resolveModelNodeId(nodeId, this.nodeMap, this.model.identifierCaseSensitive);
+        const contexts = this.taskLedger.investigationTasks.filter(task => task.nodeId === id && task.callerContext);
+        return contexts.length ? contexts.map(task => ({ nodeId, question: task.question, taskId: task.id as string | undefined, leadId: undefined as string | undefined }))
+          : [{ nodeId, question: '', taskId: undefined as string | undefined, leadId: undefined as string | undefined }];
+      }),
+      ...leadEntries.map(entry => ({ nodeId: entry!.lead.nodeId, question: entry!.task.question, taskId: entry!.task.id, leadId: entry!.lead.id })),
+    ];
+
+    const admission = this.admitSupplementTargets(requested.map(request => request.nodeId));
+    const unconnectedIds = new Set(admission.skipped.map(skip => this.identifierKey(skip.nodeId)));
+    const admittedIds = new Set(admission.admitted);
+    // Validate every recovered binding before any target is unpruned or queued.
+    const unbound: string[] = [];
+    const prepared = requested.map(request => {
+      const id = resolveModelNodeId(request.nodeId, this.nodeMap, this.model.identifierCaseSensitive);
+      const selectedTask = request.taskId ? this.taskLedger.getTask(request.taskId) : undefined;
+      const recovered = id && admittedIds.has(id)
+        ? this.supplementCarryFor(id, selectedTask)
+        : { carry: { kind: 'row_role_only' } as ColumnCarry, leg: undefined };
+      if (!recovered) unbound.push(id!);
+      const { carry, leg } = recovered ?? { carry: { kind: 'row_role_only' } as ColumnCarry, leg: undefined };
+      const replaceTask = !!selectedTask && (carry.kind === 'row_role_only'
+        || (carry.kind === 'scalar_return' && !(selectedTask.kind === 'column_lineage' && selectedTask.returnTargets)));
+      return {
+        ...request,
+        carry,
+        leg,
+        existingTaskId: replaceTask ? undefined : request.taskId,
+        parentTaskId: replaceTask ? request.taskId : undefined,
+      };
+    });
+
+    if (unbound.length > 0) {
+      this.log('debug', `[Supplement] refuse hop=${this.hopCount} ids=[${unbound.join(',')}] reason=scalar_binding_unresolved`);
+      return makeRejection({
+        code: REJECTION_CODES.routeValidationFailed,
+        hint: `The recorded scalar caller binding of ${unbound.join(', ')} no longer resolves in the loaded model, so this follow-up cannot continue it. Nothing was changed; start a new exploration for that function.`,
+      });
+    }
+    this.restoreConnectors(admission.connectors, 'on the path joining the named target to the trace');
+    this.restoreConnectors(
+      prepared.flatMap(request => {
+        const id = resolveModelNodeId(request.nodeId, this.nodeMap, this.model.identifierCaseSensitive);
+        return id && admittedIds.has(id) ? this.prunedSqlNeighboursOf(id, request.leg?.traversalSide) : [];
+      }),
+      'the SQL nodes a named table hands its question to',
+    );
+    const agendaBefore = this._agenda.length;
+    let skipped = admission.skipped.length;
+    const skippedDetails: SupplementSkip[] = [...admission.skipped];
+    for (const request of prepared) {
+      const raw = request.nodeId;
+      const id = resolveModelNodeId(raw, this.nodeMap, this.model.identifierCaseSensitive);
+      if (!id) {
+        this.log('debug', `[Supplement] refuse hop=${this.hopCount} id=${raw} reason=unresolved`);
+        skippedDetails.push({ nodeId: raw, reason: 'unresolved' });
+        skipped++;
+        continue;
+      }
+      if (unconnectedIds.has(this.identifierKey(id))) continue;
+      const supNode = this.nodeMap.get(id);
+      const supBorder = supNode ? this.checkBorder(id, supNode, 'supplement') : null;
+      if (supBorder && supBorder.kind !== 'in_border') {
+        const isAllowlistBoundary = !!supNode && this.isGuiHiddenSchemaBorder(supBorder, supNode);
+        const reason = isAllowlistBoundary ? 'out_of_allowlist' as const : 'excluded' as const;
+        this.log('debug', `[Supplement] refuse hop=${this.hopCount} id=${id} reason=${reason}`);
+        const guiFilterHint = isAllowlistBoundary
+          ? `${id} is outside the GUI schema filter (schema '${supNode!.schema}' is unticked), not a user-authored exclusion; start a new lineage_start_exploration proposal naming ${id}, with excludeSchemas sent and omitting '${supNode!.schema}' (a fresh proposal defaults excludeSchemas back to the GUI-hidden list, so omitting the field re-excludes it), for the user to approve at the confirm_sm_start gate.`
+          : undefined;
+        skippedDetails.push(guiFilterHint
+          ? { nodeId: id, reason, hint: guiFilterHint }
+          : { nodeId: id, reason });
+        skipped++;
+        continue;
+      }
+      this.unprune(id);
+      const wasNewToScope = !this.scopeNodeIds.has(id);
+      const wasVisited = this.visited.has(id);
+      if (wasNewToScope) {
+        this.scopeNodeIds.add(id);
+        const node = this.nodeMap.get(id);
+        if (node && SCRIPT_TYPES.has(node.type)) this.bodiedScopeSize++;
+      }
+      if (wasVisited) this.visited.delete(id);
+      const existingDepth = this.depthFromOrigin.get(id);
+      const depth = typeof existingDepth === 'number' ? existingDepth : 0;
+      if (request.leadId) this.taskLedger.scheduleLead(request.leadId);
+      for (const lead of this.taskLedger.pendingLeads) {
+        if (lead.status === 'pending' && this.identifierKey(lead.nodeId) === this.identifierKey(id)) this.taskLedger.scheduleLead(lead.id);
+      }
+      this.enqueueHop(id, request.question, depth, 3, {
+        carry: request.carry,
+        sourceRefs: request.leg?.sourceRefs,
+        traversalSide: request.leg?.traversalSide,
+        freshScopeExpansion: wasNewToScope,
+        reactivated: wasVisited,
+        existingTaskId: request.existingTaskId,
+        parentTaskId: request.parentTaskId,
+      });
+      this.supplementNodeIds.add(id);
+    }
+
+    const agendaed = this._agenda.length - agendaBefore;
+    const contracted = requested.length - agendaed - skipped;
+
+    if (agendaed > 0) this._status = 'awaiting_findings';
+
+    const modeLabel = this.mode.kind === 'ct' ? 'sm (ct)' : 'sm';
+    this.log('info', `[Supplement] added ${requested.length} requested tasks → agendaed=${agendaed} contracted=${contracted} skipped=${skipped}; mode=${modeLabel}, status=${this._status}`);
+
+    return { ok: true, agendaed, contracted, skipped, skippedDetails };
+  }
+
+  /**
+   * The next scheduled navigation hop's details. CT is selected from this entry's merged demand; a
+   * row-only arrival cannot recover columns from another branch's evidence.
    */
   public getHopContext(): HopContext {
     let entry: AgendaEntry | undefined;
@@ -2029,6 +2488,19 @@ export class NavigationEngine {
 
       if (this.visited.has(candidate.nodeId)) {
         this.completeTasks(candidate.taskIds);
+        continue;
+      }
+
+      if (this.passNodeIds.has(this.identifierKey(candidate.nodeId))) {
+        this.visited.add(candidate.nodeId);
+        this.markNodeState(candidate.nodeId, 'passthrough', 'user', 'user_pass_filter', {
+          columns: candidate.activeColumns,
+          atHop: this.hopCount,
+        });
+        this.memory.recordVerdict('passthrough');
+        this.contractThroughPassNode(candidate);
+        this.completeTasks(candidate.taskIds);
+        this._totalNodes--;
         continue;
       }
 
@@ -2050,8 +2522,7 @@ export class NavigationEngine {
             parentTaskId: task.id, traversalSide: task.traversalSide, sourceRefs: this.qualifiedTaskRefs(task)!,
           });
         }
-        // After the fold, which skips a visited target: the table is done, so no later hop folds it
-        // again.
+        // After the fold, which skips a visited target: the table is done, so no later hop folds it again.
         this.visited.add(candidate.nodeId);
         this.completeTasks(candidate.taskIds);
         this._totalNodes--;
@@ -2065,7 +2536,7 @@ export class NavigationEngine {
           }
         }
         candidate.activeColumns = [...new Set(candidate.columnCarry.outputs.map(target => target.col))];
-      } else if (this.tracer && candidate.activeColumns?.length) {
+      } else if (this.tracer && candidate.columnCarry?.kind !== 'row_role_only' && candidate.activeColumns?.length) {
         candidate.activeColumns = this.columnsForEntry(candidate);
       }
 
@@ -2075,15 +2546,17 @@ export class NavigationEngine {
 
     if (!entry) {
       this.resolvePendingPrunes(true);
+      // A prune refused at run end routes its object: the hop it enqueued is dispatched before the run completes.
+      if (this._agenda.length > 0) return this.getHopContext();
       this._status = 'complete';
       this._totalNodes = this.hopCount;
+      this.logLabelDiversity();
       return { done: true };
     }
 
     this.visited.add(entry.nodeId);
     this.pruneBallots.delete(entry.nodeId);
     this.hopCount++;
-    this.openHopReport();
     this.heldFindingDraft.clear();
     this.currentFocusNodeId = entry.nodeId;
     this.currentFocusTaskIds = [...entry.taskIds];
@@ -2095,8 +2568,61 @@ export class NavigationEngine {
     }
     this._pendingLineageQuestions = entry.lineageQuestions ? [...entry.lineageQuestions] : [];
 
+    const node = this.nodeMap.get(entry.nodeId)!;
+
+    const focusNode = buildHopFocusNode(
+      node, this.nodeMap, buildUnrelatedMap(this.model), this.store ?? undefined, 'bb_ddl',
+      this.model.neighborIndex, this.edgeTypeMap, this.identifierCaseSensitive,
+    );
+
+    if (this.depthBudget !== null) {
+      const d = this.depthFromOrigin.get(entry.nodeId);
+      if (d !== undefined) focusNode.depth_from_origin = d;
+    }
+
+    const path = bidirectional(this.graph, this.originNodeId!, entry.nodeId);
+    const navPath = path ? (path).map(id => this.nodeMap.get(id)?.name || id).join(' → ') : 'Direct';
+
+    const workingMemory = this.memory.getWorkingMemory(this.hopCount, this.scopeNodeIds.size, {
+      rounds_used: this.hopCount,
+      scope_growth: this.budgetExpansions.length,
+      active_schemas: Array.from(this.sessionAllowedSchemas),
+    }) as NavigationWorkingMemory;
+    workingMemory.topological_map = {
+      navigation_path: navPath,
+      current_focus: entry.nodeId,
+    };
+
+    if (this.depthBudget !== null) {
+      workingMemory.depth_budget = this.depthBudget;
+      workingMemory.depth_enforcement = this.depthEnforcement;
+      workingMemory.depth_cap = this.computeDepthCap();
+      if (this.budgetExpansions.length > 0) {
+        workingMemory.budget_expansions = this.budgetExpansions.slice();
+      }
+    }
+
+    workingMemory.approved_border = {
+      schemas: Array.from(this.sessionAllowedSchemas).filter(schema => !this.excludedSchemas.has(this.identifierKey(schema))).sort(),
+      depth_cap: this.computeDepthCap(),
+    };
+    workingMemory.deferred_count = this.deferredQuestions.length;
+    if (this.tracer) {
+      workingMemory.column_aspect = this.tracer.state;
+    }
+
+    this._lastCurrentTask = this.currentFocusQuestion ?? '';
     this._status = 'awaiting_findings';
-    return { hop: this.hopCount, focus_node: { id: entry.nodeId } };
+    return {
+      sm_status: 'awaiting_findings' as const,
+      hop: this.hopCount,
+      analysis_mode: this.currentHopAnalysisMode,
+      agenda_remaining: this._agenda.length,
+      focus_node: focusNode,
+      ...this.scalarReturnContext(),
+      neighbors: this.buildNeighborList(entry.nodeId),
+      working_memory: workingMemory,
+    };
   }
 
   /**
@@ -2107,28 +2633,11 @@ export class NavigationEngine {
    * @param reason - User-facing reason exposed as {@link errorReason}.
    */
   private failInvariant(nodeId: string, field: string, reason: string): HopContext {
-    this.log?.error('engine', new Error(`[Invariant] dispatch refused field=${field} hop=${this.hopCount + 1} — engine stopped`));
-    this.log?.debug(`[Invariant] dispatch refused node=${nodeId} field=${field}`);
+    this.log('error', `[Invariant] dispatch refused field=${field} hop=${this.hopCount + 1} — engine stopped`);
+    this.log('debug', `[Invariant] dispatch refused node=${nodeId} field=${field}`);
     this._status = 'error';
     this._errorReason = reason;
-    return { done: false };
-  }
-
-  /** Whether a visited node takes no more columns; the start table takes each new one. */
-  private isDone(nodeId: string, columns: Iterable<string> = []): boolean {
-    if (!this.visited.has(nodeId)) return false;
-    if (nodeId !== this.originNodeId || SCRIPT_TYPES.has(this.nodeMap.get(nodeId)!.type)) return true;
-    const requested = this.columnRoots().map(root => this.columnKey(root.col));
-    return [...columns].every(col => requested.includes(this.columnKey(col)));
-  }
-
-  /** Open directional neighbours of `focusId` with their route-admission result. */
-  private openDirectionalNeighbors(focusId: string) {
-    return this.objectRouteNeighbors(focusId).flatMap(nid => {
-      if (this.visited.has(nid) || this._agenda.has(nid) || this.removedSet.has(nid)) return [];
-      const node = this.nodeMap.get(nid);
-      return node ? [{ nid, admission: this.admitsRoute(nid, node, focusId) }] : [];
-    });
+    return { done: false, sm_status: 'error' };
   }
 
   /**
@@ -2136,12 +2645,36 @@ export class NavigationEngine {
    * route to now: the open neighbours a kept submit enqueues unless it prunes them, in both modes.
    * Single source for the submit path and the per-hop envelope render, so the list cannot drift
    * from what is enqueued. Scope membership is an outcome of routing, not a precondition.
-   * Budget-blind: the scope budget is checked only at admission (proposal, scope change).
+   * Budget-blind: the scope budget is checked only at admission (proposal, scope change,
+   * supplement).
    *
    * @returns Neighbor ids that must be routed or accounted for before the walk advances.
    */
   public requiredNeighborIds(focusId: string): string[] {
-    return this.openDirectionalNeighbors(focusId).filter(e => e.admission.admitted).map(e => e.nid);
+    return Array.from(this.directionalNeighbors(focusId, this._direction))
+      .filter(nid => !this.visited.has(nid) && !this._agenda.has(nid) && !this.removedSet.has(nid))
+      .filter(nid => {
+        const node = this.nodeMap.get(nid);
+        return node !== undefined && this.admitsRoute(nid, node, focusId).admitted;
+      });
+  }
+
+  /**
+   * Unvisited, un-queued, un-removed directional neighbours of `focusId` inside the exclusion,
+   * direction and schema borders but past a user-stated depth ceiling: the neighbours a submit
+   * defers as follow-ups rather than enqueues. They are what {@link requiredNeighborIds} leaves out
+   * only because of the depth border.
+   */
+  private borderDeferredNeighborIds(focusId: string): string[] {
+    return Array.from(this.directionalNeighbors(focusId, this._direction))
+      .filter(nid => !this.visited.has(nid) && !this._agenda.has(nid) && !this.removedSet.has(nid))
+      .filter(nid => {
+        const node = this.nodeMap.get(nid);
+        if (node === undefined) return false;
+        const admission = this.admitsRoute(nid, node, focusId);
+        if (admission.admitted) return false;
+        return admission.border.kind === 'in_border' && admission.depthBreach !== null;
+      });
   }
 
   /**
@@ -2155,13 +2688,22 @@ export class NavigationEngine {
     const node = this.nodeMap.get(focusId);
     if (!node) return null;
     const focusNode = buildHopFocusNode(
-      node, this.nodeMap, buildUnrelatedMap(this.model), this.store ?? undefined, this.identifierCaseSensitive,
+      node, this.nodeMap, buildUnrelatedMap(this.model), this.store ?? undefined, 'bb_ddl',
+      this.model.neighborIndex, this.edgeTypeMap, this.identifierCaseSensitive,
     );
+    if (this.depthBudget !== null) {
+      const d = this.depthFromOrigin.get(focusId);
+      if (d !== undefined) focusNode.depth_from_origin = d;
+    }
     return {
+      sm_status: this._status,
       hop: this.hopCount,
+      analysis_mode: this.currentHopAnalysisMode,
+      agenda_remaining: this._agenda.length,
       focus_node: focusNode,
       ...this.scalarReturnContext(),
       neighbors: this.buildNeighborList(focusId),
+      current_task: this.currentFocusQuestion ?? this._lastCurrentTask ?? undefined,
     };
   }
 
@@ -2172,50 +2714,83 @@ export class NavigationEngine {
    * and what only they reach are cut ({@link cutUnreachable}). In CT each neighbour's carry derives
    * from this submit's own `column_flow`.
    *
-   * Round and starting-column limits are checked only at admission (proposal, scope change);
-   * nothing here stops or defers a route for scope size once the run is approved.
+   * Round and starting-column limits are checked only at admission (proposal, scope change,
+   * supplement); nothing here stops or defers a route for scope size once the run is approved.
    */
-  public submitFindings(submission: Partial<HopSubmission>): SubmitResult {
+  public submitFindings(params: HopSubmission): SubmitResult {
     if (this._status === 'complete') {
-      return makeRejection({ fault: { code: REJECTION_CODES.explorationComplete }, detail: { next_action: 'present_result' } });
+      return makeRejection({
+        code: REJECTION_CODES.explorationComplete,
+        hint: 'Hop loop is closed - every scope node has been analyzed and the archive is sealed. Call lineage_present_result to assemble the final report from the archive. Do not retry submit_findings.',
+        detail: { next_action: 'present_result' },
+      });
     }
     if (this._status !== 'awaiting_findings') {
-      return makeRejection({ fault: { code: REJECTION_CODES.invalidStatus }, detail: { current_status: this._status } });
+      return makeRejection({
+        code: REJECTION_CODES.invalidStatus,
+        reason: `Findings arrived while the engine is in status '${this._status}', not 'awaiting_findings'.`,
+        detail: { current_status: this._status },
+      });
     }
 
-    const merged = this.applyHeldContent(submission);
-    const shape = validateHopSubmissionShape(merged, this.currentAnalysisMode, this.classification,
-      this.heldFindingFocus !== this.currentFocusNodeId);
+    const archivedAngles = this.memory.getArchivedAngles(this.currentFocusNodeId ?? '');
+    const merged = this.applyHeldContent(params);
+    const shape = validateHopSubmissionShape(merged, this.currentHopAnalysisMode, this.classification,
+      this.heldFindingFocus !== this.currentFocusNodeId && archivedAngles.size === 0);
     if (!shape.ok) {
-      const routes = this.submissionRouteFaults(merged);
-      if (routes.length === 0) return shape.error;
-      return combineToolRejections([shape.error, buildRouteValidationRejection(routes)]);
+      const routes = this.columnFlowFaults(merged);
+      return routes.length > 0 ? combineToolRejections([shape.error, buildRouteValidationRejection(routes)]) : shape.error;
     }
-    const params = shape.data;
-    // Independent faults collect into one rejection; a caller fault leaves routes unchecked.
-    const classViolation = validateSectionsAgainstClassification(params.sections, this.classification);
-    const sectionFaults = classViolation ? [classViolation] : [];
-    // A field fault holds the call for the current focus; the retry sends its failed fields.
-    const heldRejection = (rejections: readonly ToolRejection[]): ToolRejection => {
-      const failed = rejections.flatMap(rejection => rejection.issuePaths ?? []).map(path => path.split('.')[0]);
-      const passed = Object.fromEntries(Object.entries(submission).filter(([field]) => !failed.includes(field)));
-      this.holdFinding({ ...params, ...this.carriedFields(passed) }, failed);
-      const parts = this.heldSubmission;
-      return combineToolRejections(rejections, { held: parts ? heldSubmissionFields(parts) : undefined });
+    const empty = this.emptyContentRejection(shape.data);
+    if (empty) return empty;
+    params = shape.data;
+    // Independent faults collect into one rejection; a focus or caller fault leaves routes unchecked.
+    const classViolation = validateSectionsAgainstClassification(params.sections,
+      this.classification, archivedAngles);
+    // Built when returned, so its held line states the draft after any hold this call makes.
+    const faults = (): ToolRejection[] => {
+      if (!classViolation) return [];
+      const held = this.heldPartsOfCurrentFocus();
+      return [makeRejection({
+        code: REJECTION_CODES.invalidInput,
+        reason: `sections: ${classViolation}`,
+        ...(held ? { hint: heldSubmissionRepairHint() } : {}),
+        issuePaths: ['sections'],
+      })];
     };
 
     if (this.getCurrentTasks().some(task => task.callerContext && (!task.nodeId || task.parentTaskId !== task.callerContext.callerTaskId || !this.validFunctionCallerContext(task.nodeId, task.callerContext)))) {
-      return combineToolRejections([...sectionFaults, makeRejection({ fault: { code: REJECTION_CODES.routeValidationFailed, variant: 'caller_changed' } })]);
+      return combineToolRejections([...faults(), makeRejection({ code: REJECTION_CODES.routeValidationFailed, hint: 'Caller SQL or task provenance changed after this function investigation was declared. Nothing was committed; start a new exploration.' })]);
     }
-    const focusId = this.currentFocusNodeId;
-    if (focusId === null) throw new Error(`Findings awaited in status '${this._status}' with no current focus: a hop sets its focus before it awaits findings.`);
     try {
+      const invalidRoutes: InvalidRoute[] = [];
       const routeOutcomes: RouteOutcome[] = [];
-      const finding: HopFindingKept = { ...params, focus_node_id: focusId };
+      const rawFocusId = params.focus_node_id;
+      const focusId = resolveModelNodeId(rawFocusId, this.nodeMap, this.model.identifierCaseSensitive) ?? (rawFocusId === undefined ? undefined : this.identifierKey(rawFocusId));
+      if (!focusId || !this.nodeMap.has(focusId)) {
+        return combineToolRejections([...faults(), makeRejection({
+          code: REJECTION_CODES.invalidInput,
+          reason: `focus_node_id \`${rawFocusId ?? ''}\` not found in the loaded model.`,
+          hint: activeSubmitFindingsRecoveryHint(this.currentFocusNodeId ?? undefined),
+        })]);
+      }
+      if (focusId !== this.currentFocusNodeId) {
+        const expected = this.currentFocusNodeId ?? '';
+        return combineToolRejections([...faults(), makeRejection({
+          code: REJECTION_CODES.focusNodeIdMismatch,
+          reason: `focus_node_id names \`${focusId}\`; the current object is \`${expected}\`.`,
+          hint: `Resend the same call with focus_node_id \`${expected}\`.`,
+          issuePaths: ['focus_node_id'],
+          detail: { expected, got: focusId },
+        })]);
+      }
+      const finding: HopFindingKept = params;
       const acceptedNids = new Set<string>();
       const scopeAddNids = new Set<string>();
+      const deferredRoutes: ValidatedHop['deferredRoutes'] = [];
       const prunedNeighborNids = new Set<string>();
-      const stagedCarrierColumns: ValidatedHop['stagedCarrierColumns'] = [];
+      const stagedColumnEdges: ColumnEdge[] = [];
+      const stagedCtNodeStates: ValidatedHop['stagedCtNodeStates'] = [];
       const stagedColumnFlowEntries = this.tracer
         ? finding.column_flow?.length ?? 0
         : 0;
@@ -2233,48 +2808,31 @@ export class NavigationEngine {
         routeContexts.set(nid, legs);
       };
       const downstreamRefs = this.mixedColumnSides() ? this.incomingColumnRefs('downstream') : this.incomingColumnRefs();
-      const routes = this.validateHopRoutes(
-        focusId,
-        finding.column_flow?.map((entry, index) => ({ index, entry })),
-        finding.column_flow,
-        (finding.prune_neighbors ?? []).map((prune, index) => ({ id: prune.id, index })),
-        (finding.questions ?? []).map((q, index) => ({ ...q, index })),
-      );
-      const {
-        invalidRoutes,
-        stagedColumnEdges,
-        entrySides,
-        pruneTargets,
-        prunePaths,
-        focusNeighborIds,
-        routeRequests,
-        requested,
-      } = routes;
+      let entrySides: Array<{ index: number; upstream: boolean; downstream: boolean }> | undefined;
+      if (this.tracer && (finding.column_flow || this.currentReturnTargets().length)) {
+        const validated = this.validateFindingColumnFlow(this.tracer, focusId, finding);
+        invalidRoutes.push(...validated.invalidRoutes);
+        entrySides = validated.entrySides;
+        for (const edge of validated.stagedEdges) edge.hop = this.hopCount;
+        stagedColumnEdges.push(...validated.stagedEdges);
+      }
       if (this.tracer && finding.column_flow) {
         // A column is carried only when the one closure of the requested outputs holds it.
         const key = columnEndpointKeyFactory(this.nodeMap, this.model.identifierCaseSensitive);
         const closureEdges = [...this.tracer.edges, ...stagedColumnEdges];
-        const { endpoints: attachedUpstream, indirect: decides } = columnAttachment(this.columnRoots(), closureEdges, 'upstream', key);
-        const { flowing: flowingDownstream, indirect: affected } = columnAttachment(this.columnRoots(), closureEdges, 'downstream', key);
+        const attachedUpstream = columnClosure(this.columnRoots(), closureEdges, 'upstream', key);
+        const flowingDownstream = columnAttachment(this.columnRoots(), closureEdges, 'downstream', key).flowing;
         if (traceDirection === 'upstream') {
-          const deciding = new Map<string, string[]>();
           for (const [index, entry] of finding.column_flow.entries()) {
             if (entrySides && !entrySides.some(side => side.index === index && side.upstream)) continue;
             for (const ref of entry.upstream_columns) {
               const nid = resolveModelNodeId(ref.node, this.nodeMap, this.model.identifierCaseSensitive) ?? this.identifierKey(ref.node);
-              if (!attachedUpstream.has(key(nid, ref.col))) {
-                // A table ends the indirect path, and only what feeds the focus decides its rows.
-                if (decides.has(key(nid, ref.col)) && SCRIPT_TYPES.has(this.nodeMap.get(nid)?.type ?? 'table') && this.graph.hasDirectedEdge(nid, focusId)) deciding.set(nid, [...new Set([...deciding.get(nid) ?? [], ref.col])]);
-                continue;
-              }
+              if (!attachedUpstream.has(key(nid, ref.col))) continue;
               addCarry(nid, { node: nid, col: ref.col }, 'upstream');
-              flowQuestionByNode.set(nid, `Trace ${[...carryByNode.get(nid)!].map(col => `${nid}.${col}`).join(', ')} upstream.`);
+              if (!flowQuestionByNode.has(nid)) {
+                flowQuestionByNode.set(nid, `Trace ${nid}.${ref.col} as upstream input for ${focusId}.${entry.out_col}.`);
+              }
             }
-          }
-          for (const [nid, cols] of deciding) {
-            for (const col of cols) addCarry(nid, { node: nid, col }, 'upstream');
-            const effect = buildEffectQuestion(cols.map(col => `${nid}.${col}`).join(', '));
-            flowQuestionByNode.set(nid, [flowQuestionByNode.get(nid), effect].filter(Boolean).join(' '));
           }
         }
         // A focus on the downstream side (the origin itself counts) forwards its tracked outputs
@@ -2295,7 +2853,16 @@ export class NavigationEngine {
             if (!resolved) continue;
             const output = { node: resolved.attributionTo, col: resolved.attributionCol };
             const outputKey = key(output.node, output.col);
-            if (flowingDownstream.has(outputKey) || affected.has(outputKey)) outputs.set(outputKey, output);
+            if (flowingDownstream.has(outputKey)) {
+              outputs.set(outputKey, output);
+              const writer = resolved.writerEdge;
+              if (writer && stagedColumnEdges.some(edge => edge.from_node === focusId
+                && this.columnKey(edge.from_col) === this.columnKey(entry.out_col)
+                && edge.to_node === writer.toNode && this.columnKey(edge.to_col) === this.columnKey(writer.toCol))) {
+                const localOutput = { node: focusId, col: entry.out_col };
+                if (flowingDownstream.has(key(localOutput.node, localOutput.col))) outputs.set(key(localOutput.node, localOutput.col), localOutput);
+              }
+            }
           }
           const mappedInputs = new Set(links.map(link => link.from));
           for (const ref of downstreamRefs) {
@@ -2305,70 +2872,187 @@ export class NavigationEngine {
             }
           }
           const continuation = [...outputs.values()];
-          const names = (refs: typeof continuation) => refs.map(ref => `${ref.node}.${ref.col}`).join(', ');
-          const flows = names(continuation.filter(ref => !affected.has(key(ref.node, ref.col))));
-          const effects = names(continuation.filter(ref => affected.has(key(ref.node, ref.col))));
           for (const nid of this.graph.outNeighbors(focusId)) {
             if (!this.onDownstreamSide(nid)) continue;
             for (const ref of continuation) addCarry(nid, ref, 'downstream');
             if (continuation.length > 0) {
-              flowQuestionByNode.set(nid, [
-                flows && `Trace downstream use of ${flows}; record any output mapping from its SQL.`,
-                effects && buildEffectQuestion(effects),
-              ].filter(Boolean).join(' '));
+              flowQuestionByNode.set(nid, `Trace downstream use of ${continuation.map(ref => `${ref.node}.${ref.col}`).join(', ')} in ${nid}; record any output mapping from its SQL.`);
             }
           }
         }
       }
-      this.checkColumnCoverage(focusId, routes, routeContexts);
+
+      const pruneTargets = (finding.prune_neighbors ?? []).map((prune, index) => ({
+        raw: prune.id,
+        resolved: resolveModelNodeId(prune.id, this.nodeMap, this.model.identifierCaseSensitive),
+        path: `prune_neighbors.${index}.id`,
+      }));
+      const pruneNeighborIds = new Set(pruneTargets.map(t => t.resolved ?? this.identifierKey(t.raw)));
+
+      const columnEndpoints = new Set(stagedColumnEdges.flatMap(edge => [edge.from_node, edge.to_node]));
+      for (const target of pruneTargets) {
+        if (!target.resolved || target.resolved === focusId || !columnEndpoints.has(target.resolved)) continue;
+        invalidRoutes.push({
+          kind: 'prune_column_conflict',
+          id: target.resolved,
+          path: target.path,
+          reason: `\`${target.resolved}\` is also named in column_flow; the same submission cannot map and prune it.`,
+        });
+      }
+
+      const routeRequests: ValidatedHop['routeRequests'] = [];
+      const requested = new Set<string>();
+      const focusNeighborIds = this.graph.hasNode(focusId) ? new Set(this.graph.neighbors(focusId)) : new Set<string>();
+      (finding.questions ?? []).forEach((q, index) => {
+        const nid = resolveModelNodeId(q.nodeId, this.nodeMap, this.model.identifierCaseSensitive) ?? q.nodeId;
+        if (!focusNeighborIds.has(nid)) {
+          invalidRoutes.push({
+            kind: 'question_not_neighbor',
+            id: nid,
+            path: `questions.${index}.nodeId`,
+            reason: `\`${nid}\` is not a neighbor of the focus \`${focusId}\`.`,
+          });
+          return;
+        }
+        if (this.visited.has(nid) || this.removedSet.has(nid)) {
+          invalidRoutes.push({ kind: 'question_closed', id: nid, path: `questions.${index}.nodeId`,
+            reason: `\`${nid}\` is already ${this.removedSet.has(nid) ? 'pruned' : 'visited'} and cannot receive another investigation in this run.`,
+            available_routes: [...focusNeighborIds].filter(id => this.neighborCapabilities(focusId, id).can_question),
+          });
+          return;
+        }
+        if (pruneNeighborIds.has(nid)) {
+          invalidRoutes.push({
+            kind: 'prune_question_conflict',
+            id: nid,
+            path: `questions.${index}.nodeId`,
+            reason: `\`${nid}\` is also named in prune_neighbors; the same submission cannot prune and investigate it.`,
+          });
+          return;
+        }
+        let callerContext: FunctionCallerContext | undefined;
+        if (q.caller_context) {
+          const target = resolveFunctionCallerTarget(nid, q.caller_context, this.nodeMap, this.model, this.store);
+          const callerTask = this.getCurrentTasks().find(task => task.kind === 'column_lineage' && task.nodeId === focusId
+            && task.activeColumns.some(col => this.columnKey(col) === this.columnKey(q.caller_context!.col)));
+          const ddl = getNodeDdl(focusId, this.nodeMap, this.store ?? undefined);
+          if (!target || target.node !== focusId || !callerTask || !ddl || !this.scopeNodeIds.has(focusId)) {
+            const activeOutputs = [...new Set(this.getCurrentTasks()
+              .filter(task => task.kind === 'column_lineage' && task.nodeId === focusId)
+              .flatMap(task => task.activeColumns))];
+            invalidRoutes.push({ kind: 'bad_caller_context', id: nid, path: `questions.${index}.caller_context`,
+              reason: `caller_context must name an active real output of the current caller, which reads this loaded function.${activeOutputs.length > 0 ? ` Active outputs of \`${focusId}\`: ${activeOutputs.join(', ')}.` : ''}` });
+            return;
+          }
+          callerContext = { ...target, callerTaskId: callerTask.id, ddlHash: functionCallerDdlHash(ddl) };
+        }
+        requested.add(nid);
+        routeRequests.push({ nodeId: nid, question: q.question, ...(callerContext ? { callerContext } : {}) });
+      });
       for (const [nid, question] of flowQuestionByNode) {
-        if (requested.has(nid) || prunePaths.has(nid) || !this.nodeMap.has(nid) || this.isDone(nid, carryByNode.get(nid)) || this.removedSet.has(nid)) continue;
+        if (requested.has(nid) || pruneNeighborIds.has(nid) || !this.nodeMap.has(nid) || this.visited.has(nid) || this.removedSet.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question });
       }
       // A queued function may owe a second caller even though no new traversal is required.
       for (const nid of focusNeighborIds) {
-        if (!this._agenda.has(nid) || requested.has(nid) || prunePaths.has(nid)) continue;
+        if (!this._agenda.has(nid) || requested.has(nid) || pruneNeighborIds.has(nid)) continue;
         if (this.neighborCarryFor(nid, carryByNode).kind !== 'scalar_return') continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
       }
-      // Behind a CT focus without a column there is nothing to trace.
-      const endsHere = this.tracer !== null && focusId !== this.originNodeId && !this.hasColumn(focusId, stagedColumnEdges);
-      for (const nid of endsHere ? [] : this.requiredNeighborIds(focusId)) {
-        if (requested.has(nid) || prunePaths.has(nid)) continue;
+      for (const nid of this.requiredNeighborIds(focusId)) {
+        if (requested.has(nid) || pruneNeighborIds.has(nid)) continue;
         requested.add(nid);
         routeRequests.push({ nodeId: nid, question: '' });
-        this.log?.debug(`[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
+        this.log('debug', `[Agenda] open neighbor hop=${this.hopCount} focus=${focusId} id=${nid} — routed, not pruned`);
       }
-      // Protected and out-of-scope targets were handled during validation. Never apply those votes.
-      const inapplicable = new Set(invalidRoutes.flatMap(route => (route.kind === 'prune_inapplicable' || route.kind === 'prune_noop_outside' ? [route.id] : [])));
-      const pruneNotices: InvalidRoute[] = [];
+      for (const nid of this.borderDeferredNeighborIds(focusId)) {
+        if (requested.has(nid) || pruneNeighborIds.has(nid)) continue;
+        requested.add(nid);
+        routeRequests.push({ nodeId: nid, question: '' });
+      }
+      const outOfScopePruneIds = new Set<string>();
       for (const target of pruneTargets) {
-        const id = target.resolved;
-        // An unresolved id is a rejection of the route check, never a notice.
-        if (!id || inapplicable.has(id)) continue;
-        if (this.removedSet.has(id)) pruneNotices.push(routeFault({ kind: 'prune_noop_removed', id, path: target.path }));
-        else prunedNeighborNids.add(id);
+        if (!target.resolved || target.resolved === this.originNodeId) continue;
+        const targetNode = this.nodeMap.get(target.resolved);
+        if (!targetNode) continue;
+        const { border, depthBreach } = this.admitsRoute(target.resolved, targetNode, focusId);
+        if (border.kind === 'excluded' || border.kind === 'out_of_direction'
+          || depthBreach !== null) {
+          outOfScopePruneIds.add(target.resolved);
+          invalidRoutes.push({
+            kind: 'prune_noop_out_of_scope',
+            id: target.resolved,
+            path: target.path,
+            reason: `\`${target.resolved}\` is outside the approved scope and was never loaded into the graph — there is nothing to prune.`,
+          });
+        }
       }
+      const actionPolicy = evaluateCurrentHopActionPolicy({
+        originId: this.originNodeId!,
+        pruneTargets: pruneTargets.filter(t => !t.resolved || !outOfScopePruneIds.has(t.resolved)),
+        visitedIds: new Set([
+          ...this.visited,
+          ...pruneTargets.flatMap(t => t.resolved && this.isCarrierInto(t.resolved, focusId) ? [t.resolved] : []),
+        ]),
+        removedIds: this.removedSet,
+        notedIds: new Set(this.memory.notedNodeIds),
+        agendaIds: new Set(this._agenda.entries.map(entry => entry.nodeId)),
+      });
 
       for (const req of routeRequests) {
         const nid = req.nodeId;
         const nNode = this.nodeMap.get(nid);
         if (!nNode) continue;
-        const { admitted, border, depthBreach } = this.admitsRoute(nid, nNode, focusId);
-        if (!admitted) {
-          const reason = border.kind === 'in_border' ? 'depth' : border.kind;
-          routeOutcomes.push({ nodeId: nNode.id, accepted: false, reason });
-          this.log?.debug(`[Agenda] route ignore hop=${this.hopCount} id=${nNode.id} ← ${focusId} reason=${reason}`
-            + (reason === 'depth' ? ` depth=${depthBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}` : ''));
+        const admission = this.admitsRoute(nid, nNode, focusId);
+        const routeBorder = admission.border;
+        if (routeBorder.kind === 'excluded') {
+          const isAllowlistBoundary = this.isGuiHiddenSchemaBorder(routeBorder, nNode);
+          const deferReason = isAllowlistBoundary ? 'schema' as const : 'excluded' as const;
+          routeOutcomes.push({ nodeId: nNode.id, accepted: false, deferred: true, reason: deferReason });
+          deferredRoutes.push({
+            nodeId: nNode.id,
+            schema: nNode.schema,
+            question: req.question,
+            reason: deferReason,
+            depth: isAllowlistBoundary ? admission.depthBreach ?? undefined : undefined,
+          });
+          this.log('debug', `[Agenda] route ignore hop=${this.hopCount} id=${nNode.id} ← ${focusId} reason=${deferReason}`);
+          continue;
+        }
+        if (routeBorder.kind === 'out_of_direction') {
+          routeOutcomes.push({ nodeId: nNode.id, accepted: false, deferred: true, reason: 'out_of_direction' });
+          deferredRoutes.push({ nodeId: nNode.id, schema: nNode.schema, question: req.question, reason: 'direction', depth: undefined });
+          this.log('debug', `[Agenda] route ignore hop=${this.hopCount} id=${nNode.id} ← ${focusId} reason=out_of_direction direction=${this._direction}`);
+          continue;
+        }
+
+        const { depthBreach } = admission;
+        if (depthBreach !== null) {
+          deferredRoutes.push({
+            nodeId: nNode.id,
+            schema: nNode.schema,
+            question: req.question,
+            reason: 'depth',
+            depth: depthBreach,
+          });
+          routeOutcomes.push({ nodeId: nNode.id, accepted: false, deferred: true, reason: 'depth' });
+          this.log(
+            'debug',
+            `[Depth] border reached hop=${this.hopCount} id=${nNode.id} ← ${focusId} `
+            + `depth=${depthBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}`,
+          );
           continue;
         }
 
         acceptedNids.add(nid);
         routeOutcomes.push({ nodeId: nNode.id, accepted: true });
         if (!this.scopeNodeIds.has(nid)) scopeAddNids.add(nid);
-        this.log?.debug(`[Agenda] route accept hop=${this.hopCount} id=${nNode.id} ← ${focusId} subq=${trunc(req.question, 80)}`);
+        this.log('debug', `[Agenda] route accept hop=${this.hopCount} id=${nNode.id} ← ${focusId} subq=${trunc(req.question, 80)}`);
+      }
+      for (const nid of actionPolicy.acceptedPruneIds) {
+        prunedNeighborNids.add(nid);
       }
 
       const stagedSections: ValidatedHop['stagedSections'] = finding.sections ?? [];
@@ -2378,48 +3062,88 @@ export class NavigationEngine {
       if (this.tracer && finding.column_flow) {
         for (const entry of finding.column_flow) {
           const resolved = resolveColumnFlowTarget(entry, focusId, this.nodeMap, this.model.identifierCaseSensitive);
-          const target = resolved ? [{ node: resolved.attributionTo, col: resolved.attributionCol }] : [];
-          for (const { node, col } of [...target, ...entry.upstream_columns]) {
-            const nodeId = resolveModelNodeId(node, this.nodeMap, this.model.identifierCaseSensitive);
-            if (nodeId && !SCRIPT_TYPES.has(this.nodeMap.get(nodeId)!.type)) stagedCarrierColumns.push({ nodeId, col });
+          const targets: Array<readonly [string, string]> = resolved
+            ? [[resolved.attributionTo, resolved.attributionCol]]
+            : [];
+          for (const [targetId, targetCol] of targets) {
+            const targetObj = this.nodeMap.get(targetId);
+            if (targetObj && !SCRIPT_TYPES.has(targetObj.type)) {
+              stagedCtNodeStates.push({
+                nodeId: targetId,
+                action: 'passthrough',
+                source: 'engine',
+                reason: 'non_bodied_passthrough',
+                meta: { columns: [targetCol], viaNodeId: focusId, atHop: this.hopCount },
+              });
+            }
+          }
+          for (const ref of entry.upstream_columns) {
+            const fromNode = resolveModelNodeId(ref.node, this.nodeMap, this.model.identifierCaseSensitive);
+            if (!fromNode) continue;
+            const fromNodeObj = this.nodeMap.get(fromNode);
+            if (fromNodeObj && !SCRIPT_TYPES.has(fromNodeObj.type)) {
+              stagedCtNodeStates.push({
+                nodeId: fromNode,
+                action: 'passthrough',
+                source: 'engine',
+                reason: 'non_bodied_passthrough',
+                meta: { columns: [ref.col], viaNodeId: focusId, atHop: this.hopCount },
+              });
+            }
           }
         }
       }
 
+      let unaccountedColumns: string[] = [];
       if (this.tracer) {
         const submittedFlow = finding.column_flow ?? [];
-        const unaccountedColumns = submittedFlow.length === 0 && focusId !== this.originNodeId && this.currentReturnTargets().length === 0
+        unaccountedColumns = submittedFlow.length === 0 && focusId !== this.originNodeId && this.currentReturnTargets().length === 0
           ? [] : this.tracer.unaccountedActiveColumns(submittedFlow, traceDirection);
         if (unaccountedColumns.length > 0) {
-          this.log?.debug(`[Admit] guard=ct_completeness phase=active focus=${focusId} reason=unaccounted columns=[${unaccountedColumns.join(', ')}] — left to the model, not rejected`);
+          this.log('debug', `[Admit] guard=ct_completeness phase=active focus=${focusId} reason=unaccounted columns=[${unaccountedColumns.join(', ')}] — left to the model, not rejected`);
         } else {
-          this.log?.debug(`[Admit] guard=ct_completeness phase=active focus=${focusId} reason=all_accounted active=${this.tracer.activeColumns.length}`);
+          this.log('debug', `[Admit] guard=ct_completeness phase=active focus=${focusId} reason=all_accounted active=${this.tracer.activeColumns.length}`);
         }
       }
 
-      const fatalRoutes = invalidRoutes.filter(isFatalRoute);
+      const fatalRoutes = invalidRoutes.filter(r => !isAbsentKind(r.kind));
       if (fatalRoutes.length > 0) {
         const routeRejection = buildRouteValidationRejection(fatalRoutes);
         this.lastRoutedRejected = fatalRoutes.length;
-        return heldRejection([...sectionFaults, routeRejection]);
+        for (const r of fatalRoutes) this.memory.recordRejection(r.id, r.reason, this.hopCount);
+        // Neither action in a prune conflict (question or column_flow) is valid held content.
+        const issuePaths = [...new Set([
+          ...(classViolation ? ['sections'] : []),
+          ...(routeRejection.issuePaths ?? []),
+          ...fatalRoutes.flatMap(route => route.kind === 'prune_column_conflict' ? ['prune_neighbors', 'column_flow'] : route.kind === 'prune_question_conflict' ? ['prune_neighbors'] : []),
+        ])];
+        this.holdFinding(finding, issuePaths.map(path => path.split('.')[0]));
+        // A section fault's own rejection already states the held line.
+        const held = classViolation ? routeRejection : { ...routeRejection, hint: [routeRejection.hint, heldSubmissionRepairHint()].filter(Boolean).join(' ') };
+        return { ...combineToolRejections([...faults(), held]), issuePaths };
       }
-      if (sectionFaults.length > 0) return heldRejection(sectionFaults);
+      const sectionFaults = faults();
+      if (sectionFaults.length > 0) return combineToolRejections(sectionFaults);
 
-      const notices = [...pruneNotices, ...invalidRoutes.filter(r => !isFatalRoute(r))];
+      const notices = [...actionPolicy.notices, ...invalidRoutes.filter(r => isAbsentKind(r.kind))];
       for (const notice of notices) {
-        this.memory.recordRejection(notice.id, notice.reason, this.hopCount);
-        this.log?.debug(`[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind}`);
+        this.memory.recordRejection(notice.id, `\`${notice.id}\`: ${ROUTE_REJECTION_DIRECTIVE[notice.kind]}`, this.hopCount);
+        this.log('debug', `[Notice] hop=${this.hopCount} id=${notice.id} kind=${notice.kind} code=${ROUTE_REJECTION_CODE[notice.kind]}`);
       }
 
       return this.applyValidatedHop({
-        focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
-        carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCarrierColumns,
-        stagedColumnFlowEntries,
+        focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, deferredRoutes, prunedNeighborNids,
+        carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
+        stagedColumnFlowEntries, unaccountedColumns,
       });
     } catch (err: unknown) {
-      this.log?.error('engine', err);
+      this.log('error', '[Engine] Exception in submitFindings', err);
       this._status = 'error';
-      return makeRejection({ fault: { code: REJECTION_CODES.engineCrash } });
+      const message = err instanceof Error ? err.message : String(err);
+      return makeRejection({
+        code: REJECTION_CODES.engineCrash,
+        reason: message || 'The engine failed while applying findings.',
+      });
     }
   }
 
@@ -2428,12 +3152,6 @@ export class NavigationEngine {
     if (this.effectiveDirection() === 'upstream') return false;
     if (nodeId === this.originNodeId) return true;
     return this.directedDepthsFor(nodeId)?.downstream !== undefined;
-  }
-
-  /** Takes a removed node out of the agenda and completes its tasks: a removed node gets no hop. */
-  private dropQueued(nodeId: string): void {
-    const queued = this._agenda.remove(nodeId);
-    if (queued) this.completeTasks(queued.taskIds);
   }
 
   /**
@@ -2448,33 +3166,48 @@ export class NavigationEngine {
     for (const id of dropped) {
       this.removedSet.add(id);
       this.pruneBallots.delete(id);
-      this.dropQueued(id);
+      const queued = this._agenda.remove(id);
+      if (queued) this.completeTasks(queued.taskIds);
       this.markNodeState(id, 'prune', 'engine', 'bb_prune_neighbor', { viaNodeId: cutNodeId, atHop: this.hopCount });
       const node = this.nodeMap.get(id);
-      if (node && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(id)) {
-        this._totalNodes--;
-        this.planHopsPruned++;
-      }
+      if (node && SCRIPT_TYPES.has(node.type) && this.scopeNodeIds.has(id)) this._totalNodes--;
     }
     if (dropped.length > 0) {
-      this.log?.debug(`[Cut] hop=${this.hopCount} via=${cutNodeId} dropped=[${dropped.join(', ')}] (total → ${this._totalNodes})`);
+      this.log('debug', `[Cut] hop=${this.hopCount} via=${cutNodeId} dropped=[${dropped.join(', ')}] (total → ${this._totalNodes})`);
     }
   }
 
   /**
-   * Commits a kept hop whose submission passed every validation guard: scope
+   * Commits a kept hop whose submission passed every validation guard: route deferrals, scope
    * growth, neighbour prunes and their cut, the focus verdict and the enqueued neighbours, each
    * exactly once.
    */
   private applyValidatedHop(staged: ValidatedHop): SubmitResult {
     const {
-      focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, prunedNeighborNids,
-      carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCarrierColumns,
-      stagedColumnFlowEntries,
+      focusId, finding, routeRequests, routeOutcomes, acceptedNids, scopeAddNids, deferredRoutes, prunedNeighborNids,
+      carryByNode, routeContexts, stagedSections, stagedDetailChars, stagedSummaryChars, stagedColumnEdges, stagedCtNodeStates,
+      stagedColumnFlowEntries, unaccountedColumns,
     } = staged;
     let lineageQuestionsByNode: Map<string, string[]> | undefined;
-    this.beginHopCommit(stagedColumnFlowEntries);
+    this.committedHops++;
+    this.lastRoutedNew = 0;
+    this.lastRoutedRejected = 0;
+    this.lastRoutedDeferred = 0;
+    this.lastHopColumnFlowEntries = stagedColumnFlowEntries;
+    this._pendingLineageQuestions = [];
 
+    for (const deferred of deferredRoutes) {
+      this.deferQuestion({
+        nodeId: deferred.nodeId,
+        schema: deferred.schema,
+        fromFocusNodeId: focusId,
+        question: deferred.question,
+        reason: deferred.reason,
+        depth: deferred.depth,
+        atHop: this.hopCount,
+      }, routeContexts.get(deferred.nodeId));
+      this.lastRoutedDeferred++;
+    }
     for (const nid of scopeAddNids) {
       this.scopeNodeIds.add(nid);
       const focusDepth = this.depthFromOrigin.get(focusId) ?? 0;
@@ -2482,7 +3215,7 @@ export class NavigationEngine {
         this.depthFromOrigin.set(nid, this.directedDepthFromOrigin(nid)?.depth ?? focusDepth + 1);
       }
       this.budgetExpansions.push({ nodeId: nid, depth: focusDepth + 1, atHop: this.hopCount });
-      this.log?.debug(`[Depth] auto-add beyond initial scope id=${nid} depth=${focusDepth + 1} hop=${this.hopCount}`);
+      this.log('debug', `[Depth] auto-add beyond initial scope id=${nid} depth=${focusDepth + 1} hop=${this.hopCount}`);
     }
 
     for (const nid of prunedNeighborNids) this.recordBallot(nid, focusId, 'prune');
@@ -2492,9 +3225,10 @@ export class NavigationEngine {
       stagedSections,
       finding.summary,
       {
+        badge_label: finding.badge_label,
         reason_for_visit: this.currentFocusQuestion || undefined,
-        exec_calls: this.execCalls(focusId),
       },
+      message => this.log('debug', message),
     );
     this.lastHopDetailChars = stagedDetailChars;
     this.lastHopSummaryChars = stagedSummaryChars;
@@ -2502,12 +3236,12 @@ export class NavigationEngine {
 
     if (this.tracer && stagedColumnEdges.length > 0) {
       this.tracer.edges.push(...stagedColumnEdges);
-      lineageQuestionsByNode = this.tracer.getColumnLineageQuestionsByNode(focusId, this.hopCount, this.columnRoots(), this.columnClosureDirection());
-      this.log?.debug(`[CT] column_flow hop=${this.hopCount} focus=${focusId} entries=${this.lastHopColumnFlowEntries} total_edges=${this.tracer.edges.length} active_cols=${this.tracer.activeColumns.join(',')}`);
+      lineageQuestionsByNode = this.tracer.getColumnLineageQuestionsByNode(focusId, this.hopCount);
+      this.log('debug', `[CT] column_flow hop=${this.hopCount} focus=${focusId} entries=${this.lastHopColumnFlowEntries} total_edges=${this.tracer.edges.length} active_cols=${this.tracer.activeColumns.join(',')}`);
     }
 
-    for (const { nodeId, col } of stagedCarrierColumns) {
-      this.markNodeState(nodeId, 'passthrough', 'engine', 'non_bodied_passthrough', { columns: [col], viaNodeId: focusId, atHop: this.hopCount });
+    for (const state of stagedCtNodeStates) {
+      this.markNodeState(state.nodeId, state.action, state.source, state.reason, state.meta);
     }
 
     this.memory.recordVerdict(finding.verdict);
@@ -2519,6 +3253,7 @@ export class NavigationEngine {
       finding.verdict === 'analyze' ? 'submitted_analyze' : 'submitted_passthrough',
       {
         columns: this.tracer?.activeColumns,
+        ...(this.tracer ? { columnRole: this.tracer.activeColumns.length > 0 ? 'carrier' as const : 'row_role_only' as const } : {}),
         atHop: this.hopCount,
       },
     );
@@ -2541,8 +3276,7 @@ export class NavigationEngine {
       const isFreshExpansion = freshlyExpandedIds.delete(nid);
       const columnQuestions = lineageQuestionsByNode?.get(nid);
       const dispositions = new Map<string, RouteSkipDisposition>();
-      // A ref names an endpoint inside the active scope; a written destination the depth or border
-      // left out is not an input to carry.
+      // A ref names an endpoint inside the active scope; a written destination the depth or border left out is not an input to carry.
       const legs = (routeContexts.get(nid) ?? [undefined]).map(leg => leg && { ...leg, sourceRefs: leg.sourceRefs.filter(ref => this.scopeNodeIds.has(ref.node)) });
       for (const leg of legs) {
         const legCarry = leg ? new Map([[nid, new Set(leg.sourceRefs.map(ref => ref.col))]]) : carryByNode;
@@ -2551,8 +3285,7 @@ export class NavigationEngine {
           carry: this.neighborCarryFor(nid, legCarry, req.callerContext),
           sourceRefs: leg?.sourceRefs,
           traversalSide: leg?.traversalSide,
-          parentTaskId: req.callerContext?.callerTaskId,
-          ...(req.callerContext ? { callerContext: req.callerContext } : {}),
+          ...(req.callerContext ? { callerContext: req.callerContext, parentTaskId: req.callerContext.callerTaskId } : {}),
           lineageQuestions: columnQuestions,
           freshScopeExpansion: isFreshExpansion,
           admitContractedBodiedTarget: !targetIsBodied,
@@ -2588,42 +3321,49 @@ export class NavigationEngine {
 
     for (const o of routeOutcomes) {
       if (o.accepted) continue;
-      this.log?.debug(`[Agenda] route outcome hop=${this.hopCount} focus=${focusId} id=${o.nodeId} accepted=false reason=${o.reason ?? 'none'}`);
+      this.log('debug', `[Agenda] route outcome hop=${this.hopCount} focus=${focusId} id=${o.nodeId} accepted=false reason=${o.reason ?? 'none'}${o.deferred ? ' deferred=true' : ''}`);
     }
-    this.finishHopCommit();
-    const outcomes = routeOutcomes.length > 0 ? { route_outcomes: routeOutcomes } : {};
-
-    return { ok: true, ...outcomes };
-  }
-
-  private beginHopCommit(columnFlowEntries: number): void {
-    this.lastRoutedNew = 0;
-    this.lastRoutedRejected = 0;
-    this.lastHopColumnFlowEntries = columnFlowEntries;
-    this._pendingLineageQuestions = [];
-  }
-
-  private finishHopCommit(): void {
     this.resolvePendingPrunes();
+
     this._status = 'exploring';
     this.heldFindingDraft.clear();
+    const outcomes = routeOutcomes.length > 0 ? { route_outcomes: routeOutcomes } : {};
+    const columnStatus = unaccountedColumns.length > 0 ? { unaccounted_columns: unaccountedColumns } : {};
+
+    return { ok: true, ...outcomes, ...columnStatus };
   }
 
   /**
    * Measures the scope for the exploration admission check: total nodes, rounds and distinct
    * starting trace columns. Rounds are the hops the run takes: those already taken, one per
-   * unvisited procedure, view or function, and one per queued table.
+   * unvisited procedure, view or function, one per queued table, and one per supplement target (a
+   * table or visited node takes a fresh hop).
+   *
+   * @param extraIds - Node ids a pending supplement would add; measured with the scope so the check
+   *   is cumulative.
    */
-  public measureAdmissionScope(): ProposedScope {
-    const ids = this.scopeNodeIds;
+  public measureAdmissionScope(extraIds: readonly string[] = []): ProposedScope {
+    const extra = new Set(extraIds);
+    const ids = new Set(this.scopeNodeIds);
+    for (const id of extra) ids.add(id);
     let rounds = this.hopCount;
     for (const nid of ids) {
       const n = this.nodeMap.get(nid);
       if (!n) continue;
-      const takesHop = SCRIPT_TYPES.has(n.type) ? !this.visited.has(nid) && !this.removedSet.has(nid) : this._agenda.has(nid);
+      const takesHop = extra.has(nid)
+        || (SCRIPT_TYPES.has(n.type) ? !this.visited.has(nid) && !this.removedSet.has(nid) : this._agenda.has(nid));
       if (takesHop) rounds++;
     }
     return { nodes: ids.size, rounds, columns: new Set(this.currentTargetColumns ?? []).size };
+  }
+
+  /**
+   * Measures the scope a supplement would produce — the existing scope plus every object the
+   * supplement would admit — without changing the engine. A supplement selects no starting columns.
+   */
+  public measureSupplementScope(nodeIds: readonly string[], chain?: SupplementChain): ProposedScope {
+    const named = chain ? this.expandSupplementChain(nodeIds, chain) : nodeIds;
+    return { ...this.measureAdmissionScope(this.admitSupplementTargets(named).admitted), columns: 0 };
   }
 
   /**
@@ -2631,7 +3371,7 @@ export class NavigationEngine {
    *
    * @returns The total character count.
    */
-  private estimateScopeDdlChars(): number {
+  public estimateScopeDdlChars(): number {
     let total = 0;
     for (const nid of this.scopeNodeIds) {
       const ddl = getNodeDdl(nid, this.nodeMap, this.store ?? undefined);
@@ -2707,30 +3447,6 @@ export class NavigationEngine {
     return direction === 'bidirectional' ? ['upstream', 'downstream'] : [direction];
   }
 
-  /** Object expansion stays on a directed leg that reaches the current node from the origin. */
-  private objectRouteDirection(nodeId: string): ReturnType<NavigationEngine['effectiveDirection']> | undefined {
-    const direction = this.effectiveDirection();
-    if (direction !== 'bidirectional' || nodeId === this.originNodeId) return direction;
-    const sides = this.directedDepthsFor(nodeId);
-    const upstream = sides?.upstream !== undefined && sides.upstream <= this.depthLimits.upstream;
-    const downstream = sides?.downstream !== undefined && sides.downstream <= this.depthLimits.downstream;
-    if (upstream && downstream) return 'bidirectional';
-    if (upstream) return 'upstream';
-    return downstream ? 'downstream' : undefined;
-  }
-
-  private objectRouteNeighbors(nodeId: string): string[] {
-    const direction = this.objectRouteDirection(nodeId);
-    return direction ? this.directionalNeighbors(nodeId, direction) : [];
-  }
-
-  /** Whether `nodeId` lies on the other side of the origin than `focusId`, linked to it or not. */
-  private crossesObjectLeg(focusId: string, nodeId: string): boolean {
-    if (this.effectiveDirection() !== 'bidirectional' || nodeId === this.originNodeId) return false;
-    const side = this.objectRouteDirection(focusId);
-    return side !== 'bidirectional' && (side === undefined || this.directedDepthsFor(nodeId)?.[side] === undefined);
-  }
-
   /**
    * Unfinished note-graph successors of `nodeId` ({@link worklistView}) or, reversed, the
    * unfinished nodes that can still reach it as a receiver ({@link liveSenders}). A non-bodied,
@@ -2743,7 +3459,7 @@ export class NavigationEngine {
     if (!this.graph.hasNode(nodeId)) return [];
     const sidesOf = (id: string) => (id === this.originNodeId
       ? allowed
-      : allowed.filter(side => (this.directedDepthsFor(id)?.[side] ?? NaN) <= this.depthLimits[side]));
+      : allowed.filter(side => this.directedDepthsFor(id)?.[side] !== undefined));
     const out = new Set<string>();
     for (const side of sidesOf(nodeId)) {
       const followsInNeighbors = reversed ? side === 'downstream' : side === 'upstream';
@@ -2788,7 +3504,7 @@ export class NavigationEngine {
 
   /**
    * Records `focusId`'s ballot on the edge into `nodeId` and attempts resolution. One ballot per
-   * sender: a later vote from the same sender replaces its earlier one. A vote is not a removal;
+   * sender: a repeat from a reactivated hop replaces its earlier vote. A vote is not a removal;
    * `nodeId` is cut only once {@link tryResolvePrunes} finds no live sender left that could still
    * name it.
    */
@@ -2802,19 +3518,20 @@ export class NavigationEngine {
     let ballots = this.pruneBallots.get(nodeId);
     if (!ballots) { ballots = new Map(); this.pruneBallots.set(nodeId, ballots); }
     ballots.set(focusId, vote);
-    if (vote === 'prune') this.log?.debug(`[Prune] vote hop=${this.hopCount} via=${focusId} id=${nodeId}`);
+    if (vote === 'prune') this.log('debug', `[Prune] vote hop=${this.hopCount} via=${focusId} id=${nodeId}`);
     return true;
   }
 
   /**
    * Records the current focus's keep on `nodeId` ({@link castBallot}). It supersedes that sender's
-   * own earlier prune vote, never a different sender's standing vote, which
+   * own earlier prune vote from a reactivated hop, never a different sender's standing vote, which
    * `tryResolvePrunes` reads fresh from every ballot.
    */
   private resolveKept(nodeId: string): void {
     const focusId = this.currentFocusNodeId;
-    // Only a hop being committed is a sender's decision; scheduling outside a commit is not, so the
-    // status is the evidence that a sender is deciding; the focus alone is not.
+    // Only a hop being committed is a sender's decision. Initial scheduling, reactivated work and
+    // supplement scheduling run with the last focus left set by the completed run, so the status is
+    // the evidence that a sender is deciding; the focus alone is not.
     if (!focusId || this._status !== 'awaiting_findings' || !this.visited.has(focusId)) return;
     this.castBallot(nodeId, focusId, 'keep');
   }
@@ -2822,9 +3539,9 @@ export class NavigationEngine {
   /**
    * Removes every node of `nodeIds` whose live senders have finished and whose ballots all read
    * `'prune'` ({@link castBallot}), as ONE removal proposal so the removed set depends on the set
-   * of resolved prunes, never their order. A settled prune is final: the node is removed whatever
-   * it supports, and `cutUnreachable` drops the open nodes that lose their path with it, here and
-   * not at vote time ({@link removalSupport}).
+   * of resolved prunes, never their order. `cutUnreachable` runs here, not at vote time. A node
+   * whose removal alone would disconnect visited analysis is retained; the rest are analysed
+   * together by {@link removalSupport}.
    *
    * @param runEnded - The agenda is empty, so no remaining sender can be dispatched; the vote
    *   resolves on the ballots cast and unheard senders are logged.
@@ -2841,34 +3558,49 @@ export class NavigationEngine {
       const unheard = this.liveSenders(nodeId);
       if (unheard.length > 0) {
         if (!runEnded) continue;
-        this.log?.debug(`[Prune] resolve at run end id=${nodeId} unheard=[${trunc(unheard.join(', '), LOG_TRUNC_CONTENT)}] — agenda empty, no sender left to dispatch`);
+        this.log('debug', `[Prune] resolve at run end id=${nodeId} unheard=[${trunc(unheard.join(', '), LOG_TRUNC_CONTENT)}] — agenda empty, no sender left to dispatch`);
       }
       const voters = Array.from(ballots.keys());
       const pruneVoters = voters.filter(id => ballots.get(id) === 'prune');
+      this.pruneBallots.delete(nodeId);
       if (pruneVoters.length < voters.length) {
-        // A keep is final: its ballots stay and a later prune loses; only the losing prunes settle.
         if (pruneVoters.length > 0) {
-          for (const id of pruneVoters) ballots.delete(id);
-          this.log?.debug(`[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
+          this.log('debug', `[Prune] resolve id=${nodeId} kept votes=${pruneVoters.length}/${voters.length}`);
+          this.memory.recordRejection(nodeId, `\`${nodeId}\`: prune_neighbors could not remove it — another sender's route still keeps it in the answer.`, this.hopCount);
         }
         continue;
       }
-      this.pruneBallots.delete(nodeId);
       ready.push({ nodeId, voters });
     }
-    if (ready.length === 0) return;
-    const removal = this.removalSupport(this.removedSet, new Set([...this.removedSet, ...ready.map(r => r.nodeId)]));
-    const first = [...ready].sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1))[0];
-    for (const { nodeId, voters } of ready) {
+    const retain = (nodeId: string, analysis: RemovalAnalysis): void => {
+      const refusal = analysis.rejection
+        ? REMOVAL_REFUSAL[analysis.rejection]
+        : `retained because removing it would disconnect previously visited analysis or saved column endpoints: ${analysis.disconnectedVisited.join(', ')}.`;
+      this.memory.recordRejection(nodeId, `\`${nodeId}\`: ${refusal}`, this.hopCount);
+      this.log('debug', `[Prune] reject id=${nodeId} reason=${analysis.rejection ?? 'visited_support'} count=${analysis.disconnectedVisited.length}`);
+      // A refused prune leaves the object in scope: it is routed like any other kept neighbour (visit-once and scope checks stay in enqueueHop).
+      this.enqueueHop(nodeId, this.memory.getUserQuestion() ?? '', 0, 2, { carry: this.tracer ? { kind: 'row_role_only' } : { kind: 'carry', columns: [] } });
+    };
+    const batch = ready.filter(({ nodeId }) => {
+      const alone = this.removalSupport(this.removedSet, new Set([...this.removedSet, nodeId]));
+      if (alone.rejection || alone.disconnectedVisited.length) { retain(nodeId, alone); return false; }
+      return true;
+    });
+    if (batch.length === 0) return;
+    const removal = this.removalSupport(this.removedSet, new Set([...this.removedSet, ...batch.map(b => b.nodeId)]));
+    if (removal.rejection || removal.disconnectedVisited.length) {
+      for (const { nodeId } of batch) retain(nodeId, removal);
+      return;
+    }
+    const first = [...batch].sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1))[0];
+    for (const { nodeId, voters } of batch) {
       this.removedSet.add(nodeId);
-      this.dropQueued(nodeId);
       this.markNodeState(nodeId, 'prune', 'ai', 'bb_prune_neighbor', { viaNodeId: voters.at(-1) ?? nodeId, atHop: this.hopCount });
       if (!this.visited.has(nodeId) && SCRIPT_TYPES.has(this.nodeMap.get(nodeId)!.type) && this.scopeNodeIds.has(nodeId)) {
         this._totalNodes--;
-        this.planHopsPruned++;
-        this.log?.debug(`[Prune] prune_neighbor ${nodeId} — bodied scope node (total −1 → ${this._totalNodes})`);
+        this.log('debug', `[Prune] prune_neighbor ${nodeId} — bodied scope node (total −1 → ${this._totalNodes})`);
       }
-      this.log?.debug(`[Prune] resolve id=${nodeId} removed votes=${voters.length}/${voters.length}`);
+      this.log('debug', `[Prune] resolve id=${nodeId} removed votes=${voters.length}/${voters.length}`);
     }
     this.cutUnreachable(first.voters.at(-1) ?? first.nodeId, removal);
   }
@@ -2879,6 +3611,46 @@ export class NavigationEngine {
    */
   private resolvePendingPrunes(runEnded = false): void {
     this.tryResolvePrunes(Array.from(this.pruneBallots.keys()), runEnded);
+  }
+
+  /**
+   * Forwards a pass-tagged node's intent to its in-direction bodied neighbours. Mirrors
+   * `enqueueHop`'s contraction branch: the AI does not analyse a node in {@link passNodeIds}, yet
+   * its descendants must stay reachable, so each in-direction neighbour is re-enqueued via
+   * `enqueueHop`.
+   *
+   * A pass node is topology only: no hop records how its columns map to its inputs, so a column
+   * continuation cannot attach beyond it. Neighbours get the shared BB visit with the
+   * source-qualified unresolved question instead of a CT task whose links would all be detached;
+   * qualified scalar caller outputs keep their binding.
+   */
+  private contractThroughPassNode(entry: AgendaEntry): void {
+    for (const nid of this.directionalNeighbors(entry.nodeId, this._direction)) {
+      for (const taskId of entry.taskIds) {
+        const task = this.taskLedger.getTask(taskId)!;
+        const continues = !task.traversalSide || this.directionalNeighbors(entry.nodeId, task.traversalSide).includes(nid);
+        const validCaller = continues && task.callerContext && this.validFunctionCallerContext(nid, task.callerContext) ? task.callerContext : undefined;
+        const targets = continues && task.kind === 'column_lineage' ? task.returnTargets?.filter(target => this.resolveReturnTarget(nid, target, [task.id])) : undefined;
+        const unresolved = continues && task.kind === 'column_lineage' && !targets?.length
+          ? this.passNodeUnresolvedQuestion(entry.nodeId, this.qualifiedTaskRefs(task) ?? task.activeColumns.map(col => ({ node: entry.nodeId, col })))
+          : '';
+        this.enqueueHop(nid, unresolved ? `${task.question}${task.question ? '\n' : ''}${unresolved}` : task.question, entry.depth + 1, entry.priority, {
+          carry: targets?.length ? { kind: 'scalar_return', outputs: targets } : { kind: 'row_role_only' },
+          parentTaskId: validCaller?.callerTaskId ?? task.id,
+          ...(validCaller ? { callerContext: validCaller } : {}),
+          lineageQuestions: targets?.length ? entry.lineageQuestions : undefined,
+          traversalSide: continues ? task.traversalSide : undefined,
+          sourceRefs: targets?.length && task.kind === 'column_lineage' ? task.sourceRefs ?? task.returnTargets : undefined,
+        });
+      }
+    }
+  }
+
+  /** The source-qualified question a column continuation leaves at a pass node it cannot cross. */
+  private passNodeUnresolvedQuestion(passNodeId: string, refs: ReadonlyArray<{ node: string; col: string }>): string {
+    const named = refs.map(ref => `\`${ref.node}.${ref.col}\``).join(', ');
+    this.log('debug', `[Agenda] column continuation stops at pass node=${passNodeId} refs=[${named}] — unresolved, dispatched as BB`);
+    return `Column ${named} continues through \`${passNodeId}\`, which the approved scope passes through without analysis; no column mapping through it is recorded, so this continuation stays unresolved.`;
   }
 
   /**
@@ -2919,6 +3691,11 @@ export class NavigationEngine {
        * live default only holds for callers that never touch scope themselves).
        */
       readonly freshScopeExpansion?: boolean;
+      /**
+       * Whether `targetId` was previously visited and had its visited flag reset (a
+       * `supplementAgenda` re-analysis), so it consumes a brand-new hop despite being in scope.
+       */
+      readonly reactivated?: boolean;
       /** Existing task to attach instead of creating a new task. */
       readonly callerContext?: FunctionCallerContext;
       /** Source-qualified input context retained without asserting a local output mapping. */
@@ -2927,10 +3704,6 @@ export class NavigationEngine {
       readonly traversalSide?: 'upstream' | 'downstream';
       readonly existingTaskId?: string;
       readonly parentTaskId?: string;
-      /** Table that forwarded this task, the start table included. */
-      readonly passthroughFromNodeId?: string;
-      /** Set when a non-bodied carrier forwarded this task with no question of its own. */
-      readonly forwardedWithoutQuestion?: true;
       /**
        * Whether this call is the bodied leaf of an accepted route through a non-bodied carrier
        * (a routed table contracts to its bodied writers) and may therefore extend the initial
@@ -2940,7 +3713,7 @@ export class NavigationEngine {
       /**
        * Every node this call (and its contraction recursion) left un-enqueued, keyed by id:
        * `already_visited`/`already_pruned` for the visit-once skip, `not_enqueued` for an
-       * out-of-scope or depth-limited contraction. The route commit turns settled entries into
+       * out-of-scope or depth-deferred contraction. The route commit turns settled entries into
        * `route_outcomes`, so a route with no effect is stated, never left `accepted:true`.
        */
       readonly dispositions?: Map<string, RouteSkipDisposition>;
@@ -2952,45 +3725,62 @@ export class NavigationEngine {
       visitedRefs = new Set<string>(),
       contractedContexts = new Map<string, number>(),
       freshScopeExpansion = !this.scopeNodeIds.has(targetId),
+      reactivated = false,
       existingTaskId,
       callerContext,
       sourceRefs,
       traversalSide,
       parentTaskId,
-      passthroughFromNodeId,
-      forwardedWithoutQuestion,
       admitContractedBodiedTarget = false,
       dispositions,
     } = opts;
     if (!this.scopeNodeIds.has(targetId) && priority !== 3) {
-      if (!admitContractedBodiedTarget || !this.canAdmitSqlNode(targetId, 'contraction')) {
+      const contractedTarget = this.nodeMap.get(targetId);
+      const canAdmitContraction = admitContractedBodiedTarget
+        && !!contractedTarget
+        && SCRIPT_TYPES.has(contractedTarget.type)
+        && !this.visited.has(targetId)
+        && !this.removedSet.has(targetId)
+        && this.checkBorder(targetId, contractedTarget, 'contraction').kind === 'in_border';
+      if (!canAdmitContraction) {
         dispositions?.set(targetId, 'not_enqueued');
-        this.log?.debug(`[Disposition] enqueue drop ${targetId} — out-of-scope target (priority=${priority}) via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'}`);
+        this.log('debug', `[Disposition] enqueue drop ${targetId} — out-of-scope target (priority=${priority}, not deferred) via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'}`);
         return;
       }
       const contractionBreach = this.depthBorderBreach(targetId, depth);
       if (contractionBreach !== null) {
         const via = this.currentFocusNodeId ?? this.originNodeId;
-        this.log?.debug(`[Depth] contraction skipped hop=${this.hopCount} id=${targetId} ← ${via ?? '(none)'} `
+        this.log(
+          'debug',
+          `[Depth] contraction deferred hop=${this.hopCount} id=${targetId} ← ${via ?? '(none)'} `
           + `depth=${contractionBreach} cap=up:${this.depthLimits.upstream}/down:${this.depthLimits.downstream}`,
         );
+        if (via) this.deferQuestion({
+          nodeId: targetId, schema: contractedTarget!.schema, fromFocusNodeId: via,
+          question, reason: 'depth', depth: contractionBreach, atHop: this.hopCount,
+        }, carry.kind === 'carry' && carry.columns.length > 0 && sourceRefs?.length
+          ? [{ sourceRefs: [...sourceRefs], traversalSide: traversalSide ?? this.columnTraceDirection() }]
+          : []);
         dispositions?.set(targetId, 'not_enqueued');
         return;
       }
       const admittedDepth = this.directedDepthFromOrigin(targetId)?.depth ?? depth;
-      this.admitToScope(targetId, admittedDepth);
-      this.log?.debug(`[Depth] contraction add beyond initial scope id=${targetId} depth=${admittedDepth} hop=${this.hopCount}`);
+      this.scopeNodeIds.add(targetId);
+      this.bodiedScopeSize++;
+      this.depthFromOrigin.set(targetId, admittedDepth);
+      this.budgetExpansions.push({ nodeId: targetId, depth: admittedDepth, atHop: this.hopCount });
+      this.log('debug', `[Depth] contraction add beyond initial scope id=${targetId} depth=${admittedDepth} hop=${this.hopCount}`);
     }
-    if (this.isDone(targetId, carry.kind === 'carry' ? carry.columns : undefined) || this.removedSet.has(targetId)) {
+    if (this.visited.has(targetId) || this.removedSet.has(targetId)) {
       const removed = this.removedSet.has(targetId);
-      this.log?.debug(`[Disposition] enqueue skip ${targetId} — already ${removed ? 'removed' : 'visited'} via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'} hop=${this.hopCount}`);
+      this.log('debug', `[Disposition] enqueue skip ${targetId} — already ${removed ? 'removed' : 'visited'} via focus=${this.currentFocusNodeId ?? this.originNodeId ?? '(none)'} hop=${this.hopCount}`);
       dispositions?.set(targetId, removed ? 'already_pruned' : 'already_visited');
       return;
     }
     this.resolveKept(targetId);
     const node = this.nodeMap.get(targetId);
     if (!node) {
-      this.log?.debug(`[Disposition] enqueue drop ${targetId} — absent from the loaded graph model`);
+      this.log('debug', `[Disposition] enqueue drop ${targetId} — absent from the loaded graph model`);
       return;
     }
 
@@ -2998,21 +3788,17 @@ export class NavigationEngine {
     if (!this.tracer && activeColumns?.length) {
       throw new Error('BB agenda tasks must not carry active columns');
     }
-
-    const pushAgenda = (task: { readonly id: string }): void => {
-      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
-    };
-
     if (SCRIPT_TYPES.has(node.type)) {
-      if (this.tracer && node.type === 'function' && !activeColumns?.length && !getNodeColumns(node.id, this.nodeMap, this.store ?? undefined)?.length) {
+      if (this.tracer && node.type === 'function' && carry.kind === 'row_role_only' && !getNodeColumns(node.id, this.nodeMap, this.store ?? undefined)?.length) {
         question = `${question}${question ? '\n' : ''}No declared scalar caller output binding is available for this function. This visit does not resolve a caller's column contribution; do not invent function columns or return destinations.`;
       }
-      const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide, passthroughFromNodeId, forwardedWithoutQuestion);
+      const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
       const alreadyQueued = this._agenda.has(targetId);
-      pushAgenda(task);
-      if (!alreadyQueued && freshScopeExpansion) {
+      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
+      if (!alreadyQueued && (freshScopeExpansion || reactivated)) {
         this._totalNodes++;
-        this.log?.debug(`[Agenda] enqueue ${targetId} — out-of-scope expansion (total +1 → ${this._totalNodes})`);
+        const agendaReason = freshScopeExpansion ? 'out-of-scope expansion' : 'reactivated';
+        this.log('debug', `[Agenda] enqueue ${targetId} — ${agendaReason} (total +1 → ${this._totalNodes})`);
       }
       return;
     }
@@ -3020,10 +3806,10 @@ export class NavigationEngine {
     if (priority === 3) {
       const task = this.ensureExecutableTask(targetId, question, priority, activeColumns, existingTaskId, parentTaskId, carry.kind === 'scalar_return' ? carry.outputs : undefined, callerContext, sourceRefs, traversalSide);
       const alreadyQueued = this._agenda.has(targetId);
-      pushAgenda(task);
-      if (!alreadyQueued) {
+      this._agenda.push({ taskIds: [task.id], nodeId: targetId, priority, depth, activeColumns: this.agendaColumnsFor(carry, activeColumns), ...(this.carryToRecord(carry)), ...(lineageQuestions?.length ? { lineageQuestions } : {}) });
+      if (!alreadyQueued && !SCRIPT_TYPES.has(node.type)) {
         this._totalNodes++;
-        this.log?.debug(`[Agenda] enqueue ${targetId} — non-bodied direct push (total +1 → ${this._totalNodes})`);
+        this.log('debug', `[Agenda] enqueue ${targetId} — non-bodied direct push (total +1 → ${this._totalNodes})`);
       }
       return;
     }
@@ -3040,72 +3826,53 @@ export class NavigationEngine {
     contractedContexts.set(contextKey, depth);
     visitedRefs.add(targetId);
     const ctCarried = this.tracer
-      ? ((traversalSide ?? this.columnTraceDirection()) === 'downstream' ? this.agendaColumnsFor(carry, activeColumns) ?? [] : this.resolveActiveColumnsForNode(targetId, this.agendaColumnsFor(carry, activeColumns)) ?? [])
+      ? (this.columnTraceDirection() === 'downstream' ? this.agendaColumnsFor(carry, activeColumns) ?? [] : this.resolveActiveColumnsForNode(targetId, this.agendaColumnsFor(carry, activeColumns)) ?? [])
       : undefined;
     const carried = ctCarried ?? activeColumns;
-    const forwardedCarry: ColumnCarry = { kind: 'carry', columns: carried ?? [] };
-    // The carrier resolves the carried names to its own columns; an arrival whose column the
-    // carrier does not hold is not an input of the bodied neighbour behind it, so its source ref
-    // narrows with the columns.
+    const forwardedCarry: ColumnCarry = carry.kind === 'row_role_only' ? carry : { kind: 'carry', columns: carried ?? [] };
+    // The carrier resolves the carried names to its own columns; an arrival whose column the carrier
+    // does not hold is not an input of the bodied neighbour behind it, so its source ref narrows with the columns.
     const carriedKeys = new Set((carried ?? []).map(col => this.columnKey(col)));
     const carriedRefs = sourceRefs?.filter(ref => carriedKeys.has(this.columnKey(ref.col)));
     this.markNodeState(targetId, 'passthrough', 'engine', 'non_bodied_passthrough', {
       columns: carried,
+      ...(carry.kind === 'row_role_only' ? { columnRole: 'row_role_only' as const } : {}),
       viaNodeId: this.currentFocusNodeId ?? this.originNodeId ?? undefined,
       atHop: this.hopCount,
     });
-    // An indirect column ends at its table (how/05); a question of the AI still goes on.
-    if (this.tracer && !carried?.length && !question.trim()) return;
     const side = traversalSide ?? (this.tracer && carried?.length ? this.columnTraceDirection() : undefined);
     const atOrigin = targetId === this.originNodeId;
-    // A bidirectional origin has no arriving side: each neighbour continues on every side it lies
-    // on (a writer that also reads gets both).
+    // A bidirectional origin has no arriving side: each neighbour continues on every side it lies on (a writer that also reads gets both).
     const bothSidesOfOrigin = !!side && !traversalSide && atOrigin && this.effectiveDirection() === 'bidirectional';
     const columnContinuation = side && !bothSidesOfOrigin ? new Set(this.directionalNeighbors(targetId, side)) : null;
-    // Keep the downstream read task first when a delete-only writer is on both origin sides.
+    // Downstream first: a delete-only writer's upstream leg is a relevance check only, so the question-carrying leg is its first task.
     const legs: Array<[string, typeof side]> = bothSidesOfOrigin
       ? (['downstream', 'upstream'] as const).flatMap(leg => this.directionalNeighbors(targetId, leg).map((nid): [string, typeof side] => [nid, leg]))
-      : (atOrigin && traversalSide ? this.directionalNeighbors(targetId, traversalSide) : this.objectRouteNeighbors(targetId)).map(nid => [nid, side]);
-    const startTable = atOrigin && node.type === 'table';
+      : this.directionalNeighbors(targetId, this._direction).map(nid => [nid, side]);
     for (const [nid, nidSide] of legs) {
       const neighbor = this.nodeMap.get(nid);
-      // Only a walk toward the writers reaches `nid` through its delete: downstream, the same node
-      // is a reader of `targetId`.
+      // Only a walk toward the writers reaches `nid` through its delete: downstream, the same node is a reader of `targetId`.
       const deleteOnly = !!this.tracer && (nidSide ?? this.columnTraceDirection()) === 'upstream' && this.isDeleteOnlyWrite(nid, targetId);
       const continues = !deleteOnly && (columnContinuation === null || columnContinuation.has(nid));
-      const needsReAnchor = continues && neighbor && SCRIPT_TYPES.has(neighbor.type);
-      // A table origin forwards the user's question. A relevance check is only for a table passed
-      // through later, or for a delete-only writer reached through one.
-      const forwardsReAnchor = needsReAnchor && !atOrigin && !this.bbDeleteOnlyPassthrough(nid, targetId);
-      const reAnchor = deleteOnly && !startTable
+      const neighborCarry = forwardedCarry.kind === 'row_role_only' || deleteOnly
+        ? { kind: 'row_role_only' as const }
+        : continues ? forwardedCarry : { kind: 'carry' as const, columns: [] };
+      const questioned = question.trim().length > 0;
+      const reAnchor = deleteOnly
         ? buildDeleteOnlyRelevanceCheck(targetId, nid, carried ?? [])
-        : forwardsReAnchor
-          ? buildPassthroughReAnchor(
-            targetId, nid, Boolean(carried?.length), question.trim().length > 0,
-            this.outputDefinitions?.(),
-          )
+        : continues && neighbor && SCRIPT_TYPES.has(neighbor.type) && !atOrigin
+          ? buildPassthroughReAnchor(targetId, nid, this.carryAnalysisMode(neighborCarry), questioned)
           : '';
       if (!continues) {
-        this.log?.debug(`[Agenda] ${deleteOnly ? 'delete-only relevance check' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
+        this.log('debug', `[Agenda] ${deleteOnly ? 'relevance check only' : 'question not forwarded'} hop=${this.hopCount} id=${nid} ← ${targetId} reason=${deleteOnly ? 'delete_only' : 'other_side'}`);
       }
-      // Off the carried side a CT hop has no column to trace. A delete-only writer receives the
-      // columns for recording its predicate as an indirect filter.
-      if (!continues && !deleteOnly) continue;
-      const forwarded = continues ? `${question}${reAnchor}` : startTable ? question : reAnchor;
+      const forwarded = continues ? `${question}${reAnchor}` : deleteOnly ? reAnchor : '';
       this.enqueueHop(nid, forwarded, depth + 1, priority, {
-        carry: forwardedCarry, lineageQuestions: continues ? lineageQuestions : undefined,
-        visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: carriedRefs?.length ? carriedRefs : undefined,
+        carry: neighborCarry, lineageQuestions: continues ? lineageQuestions : undefined,
+        visitedRefs: new Set(visitedRefs), contractedContexts, parentTaskId, callerContext, sourceRefs: continues && carriedRefs?.length ? carriedRefs : undefined,
         traversalSide: continues ? nidSide : undefined, admitContractedBodiedTarget, dispositions,
-        passthroughFromNodeId: node.type === 'table' ? targetId : undefined,
-        forwardedWithoutQuestion: forwardsReAnchor && !question.trim() ? true : undefined,
       });
     }
-  }
-
-  /** A BB writer needs one relevance check per mid-walk table, even with multiple questions. */
-  public bbDeleteOnlyPassthrough(writerId: string, tableId: string): boolean {
-    return !this.tracer && tableId !== this.originNodeId && this.nodeMap.get(tableId)?.type === 'table' && this.isDeleteOnlyWrite(writerId, tableId)
-      && this.objectRouteDirection(tableId) !== 'downstream';
   }
 
   /**
@@ -3119,10 +3886,9 @@ export class NavigationEngine {
   }
 
   /**
-   * The tables a node writes: in CT the non-bodied carriers whose committed column ends it owes at
-   * dispatch (a column a `column_flow` edge attributed to a carrier is answered by its producer); a
-   * focus's set also selects the neighbor lines that carry column facts. Empty when the node writes
-   * none.
+   * CT: the non-bodied carriers a node writes, whose committed column ends it owes at dispatch (a
+   * column a `column_flow` edge attributed to a carrier is answered by its producer). Empty when
+   * the node writes none.
    */
   private writtenCarrierIds(nodeId: string): Set<string> {
     const carriers = new Set<string>();
@@ -3140,14 +3906,9 @@ export class NavigationEngine {
    */
   private columnsForEntry(entry: AgendaEntry): string[] {
     const columns = entry.activeColumns ?? [];
-    if (!this.tracer) return [];
+    if (!this.tracer || entry.columnCarry?.kind === 'row_role_only') return [];
+    if (this.columnTraceDirection() === 'downstream') return [...columns];
     const tasks = entry.taskIds.flatMap(id => this.taskLedger.getTask(id) ?? []);
-    const sides = this.arrivingSides(tasks);
-    const [side] = sides;
-    const direction = sides.size === 1 && side !== undefined
-      ? side
-      : this.effectiveDirection() === 'downstream' ? 'downstream' : 'upstream';
-    if (direction === 'downstream') return [...columns];
     const refs = tasks.flatMap(task => task.kind === 'column_lineage' ? task.sourceRefs ?? [] : []);
     const carriers = this.writtenCarrierIds(entry.nodeId);
     const key = columnEndpointKeyFactory(this.nodeMap, this.identifierCaseSensitive);
@@ -3180,7 +3941,22 @@ export class NavigationEngine {
     const byKey = new Map<string, string>();
     for (const col of carryByNode.get(nodeId) ?? []) if (!byKey.has(this.columnKey(col))) byKey.set(this.columnKey(col), col);
     const columns = [...byKey.values()];
-    return { kind: 'carry', columns };
+    return columns.length > 0 ? { kind: 'carry', columns } : { kind: 'row_role_only' };
+  }
+
+  /**
+   * The analysis mode one branch is dispatched under, read from the carry it is enqueued with: the
+   * earlier counterpart of {@link currentHopAnalysisMode}, where the carry is the only evidence.
+   * `ct` when the branch may still carry a traced column, else `bb`.
+   */
+  private carryAnalysisMode(carry: ColumnCarry): 'bb' | 'ct' {
+    return this.hopModeFromColumnList(carry.kind === 'row_role_only' ? [] : carry.kind === 'scalar_return' ? carry.outputs.map(target => target.col) : carry.columns);
+  }
+
+  /** Empty or absent columns (or no tracer) dispatch as BB; a named column set is CT. */
+  private hopModeFromColumnList(columns: readonly string[] | undefined): 'bb' | 'ct' {
+    if (!this.tracer) return 'bb';
+    return (columns?.filter(Boolean).length ?? 0) > 0 ? 'ct' : 'bb';
   }
 
   /**
@@ -3190,7 +3966,7 @@ export class NavigationEngine {
    */
   private carryToRecord(carry: ColumnCarry): { columnCarry?: ColumnCarry } {
     if (!this.tracer) return {};
-    return { columnCarry: carry.kind === 'carry' ? { kind: 'carry', columns: [...carry.columns] } : { kind: 'scalar_return', outputs: carry.outputs.map(target => ({ ...target })) } };
+    return { columnCarry: carry.kind === 'carry' ? { kind: 'carry', columns: [...carry.columns] } : carry.kind === 'scalar_return' ? { kind: 'scalar_return', outputs: carry.outputs.map(target => ({ ...target })) } : { ...carry } };
   }
 
   /**
@@ -3201,6 +3977,7 @@ export class NavigationEngine {
    */
   private agendaColumnsFor(carry: ColumnCarry, activeColumns: string[] | undefined): string[] | undefined {
     if (!this.tracer) return undefined;
+    if (carry.kind === 'row_role_only') return [];
     if (carry.kind === 'scalar_return') return [...new Set(carry.outputs.map(target => target.col))];
     if (activeColumns !== undefined) return activeColumns;
     const fallback = this.tracer.targetColumns;
@@ -3219,8 +3996,6 @@ export class NavigationEngine {
     callerContext?: FunctionCallerContext,
     sourceRefs?: readonly ScalarReturnTarget[],
     traversalSide?: 'upstream' | 'downstream',
-    passthroughFromNodeId?: string,
-    forwardedWithoutQuestion?: true,
   ): InvestigationTask {
     const existing = existingTaskId ? this.taskLedger.getTask(existingTaskId) : undefined;
     if (existing) return existing;
@@ -3232,105 +4007,68 @@ export class NavigationEngine {
       createdHop: this.hopCount,
       ...(callerContext ? { callerContext } : {}),
       ...(traversalSide ? { traversalSide } : {}),
-      ...(passthroughFromNodeId ? { passthroughFromNodeId } : {}),
-      ...(forwardedWithoutQuestion ? { forwardedWithoutQuestion } : {}),
     }, 'analytical', activeColumns, returnTargets, sourceRefs));
   }
 
   /** Neighboring node attributes for hop routing, derived from `focusId`'s connections. */
   private buildNeighborList(focusId: string): HopNeighborDisclosure[] {
-    const ids = Array.from(new Set([...this.graph.inNeighbors(focusId), ...this.graph.outNeighbors(focusId)]));
-    const edgesByNeighbor = new Map<string, { primary: HopNeighborEdge; edges: HopNeighborEdge[] }>();
+    const inSet = new Set(this.graph.inNeighbors(focusId));
+    const outSet = new Set(this.graph.outNeighbors(focusId));
+    const ids = Array.from(new Set([...inSet, ...outSet]));
+    const edgeVerb = new Map<string, string>();
     for (const e of this.model.edges) {
       if (e.source !== focusId && e.target !== focusId) continue;
-      const downstream = e.source === focusId;
-      const other = downstream ? e.target : e.source;
-      const edge: HopNeighborEdge = {
-        edge_direction: downstream ? 'downstream' : 'upstream',
-        edge_type: edgeApiType(e, this.nodeMap.get(e.source)?.type ?? ''),
-      };
-      const relations = edgesByNeighbor.get(other);
-      if (!relations) {
-        edgesByNeighbor.set(other, { primary: edge, edges: [edge] });
-        continue;
-      }
-      const existing = relations.edges.find(candidate =>
-        candidate.edge_direction === edge.edge_direction && candidate.edge_type === edge.edge_type);
-      if (!existing) relations.edges.push(edge);
-      // Keep the primary mutation or call paired with its own side, even if the node is also read.
-      if (edge.edge_type !== 'read') relations.primary = existing ?? edge;
+      const other = e.source === focusId ? e.target : e.source;
+      const verb = edgeApiType(e, this.nodeMap.get(e.source)?.type ?? '');
+      if (verb !== 'read' || !edgeVerb.has(other)) edgeVerb.set(other, verb);
     }
     const originWrites = this.originWrittenCarrierIds();
-    const focusWrites = this.writtenCarrierIds(focusId);
-    return ids.map((nid): HopNeighborDisclosure => {
+    return ids.map(nid => {
       const n = this.nodeMap.get(nid)!;
-      const relations = edgesByNeighbor.get(nid);
-      if (!relations) throw new Error('Hop neighbor has no model edge');
-      const additionalEdges = relations.edges.filter(edge => edge !== relations.primary);
-      // A table has no hop of its own, so this line is the only place its column facts reach the
-      // model: the table the focus writes in BB and CT, a folded (visited) one in CT.
-      const table = !SCRIPT_TYPES.has(n.type);
-      const writtenTable = focusWrites.has(nid);
-      const factsTable = writtenTable || (!!this.tracer && table && this.visited.has(nid));
-      const columns = getNodeColumns(nid, this.nodeMap, this.store ?? undefined);
-      const cols = this.tracer || writtenTable
-        ? columns?.map(c => factsTable ? presentColumnCompact(c) : c.name)
+      const edgeDirection = inSet.has(nid) ? 'upstream' : 'downstream';
+      const cols = this.tracer
+        ? getNodeColumns(nid, this.nodeMap, this.store ?? undefined)?.map(c => c.name)
         : undefined;
-      const keys = table
-        ? presentKeys(columns, n.uniqueKeys, (n.fks ?? []).filter(fk => {
-          const referenced = resolveModelNodeId(`${quoteIdentifier(fk.refSchema)}.${quoteIdentifier(fk.refTable)}`, this.nodeMap, this.model.identifierCaseSensitive);
-          return referenced === focusId || (referenced !== null && ids.includes(referenced));
-        }), this.model.dbPlatform)
-        : {};
       const attributedColumns = this.tracer
-        ? this.tracer.determineActiveColumnsForCandidate(nid, this.columnTraceDirection(), this.columnRoots(), this.columnClosureDirection())
+        ? this.tracer.determineActiveColumnsForCandidate(nid, [], undefined, this.log, this.columnTraceDirection())
         : [];
-      return {
+      const neighbor: HopNeighborDisclosure = {
         id: nid, s: n.schema, n: n.name, t: n.type,
-        ...relations.primary,
-        ...(additionalEdges.length ? { additional_edges: additionalEdges } : {}),
-        ...(cols?.length ? { cols } : {}),
-        ...keys,
+        edge_direction: edgeDirection,
+        edge_type: edgeVerb.get(nid) ?? 'read', ...(cols?.length ? { cols } : {}),
         ...this.neighborCapabilities(focusId, nid),
+        ...(this.isCarrierInto(nid, focusId) ? { prune_protected: true } : {}),
         ...(this.visited.has(nid) ? { already_visited: true } : {}),
         ...(this.removedSet.has(nid) ? { already_removed: true } : {}),
         ...(attributedColumns.length ? { attributed_columns: attributedColumns } : {}),
-        in_approved_scope: this.isInApprovedScope(focusId, nid, originWrites),
+        ...(!this.isReachableInApprovedDirection(nid) ? { out_of_direction: true } : {}),
       };
+
+      const d = this.depthFromOrigin.get(nid);
+      if (d !== undefined) neighbor.depth_from_origin = d;
+      neighbor.in_budget = this.scopeNodeIds.has(nid);
+
+      neighbor.in_approved_scope = this.outsideAdmission(nid, n, focusId, originWrites)?.admitted ?? true;
+      return neighbor;
     });
   }
 
-  /** The approval-contract limit that holds an object outside the approved scope. */
-  private outsideLimit(nodeId: string, focusId: string): 'excluded_schema' | 'excluded_type' | 'excluded_node' | 'out_of_direction' | 'depth_limit' {
-    const { border } = this.admitsRoute(nodeId, this.nodeMap.get(nodeId)!, focusId);
-    if (border.kind === 'excluded') return border.axis === 'schema' ? 'excluded_schema' : border.axis === 'type' ? 'excluded_type' : 'excluded_node';
-    return border.kind === 'out_of_direction' ? 'out_of_direction' : 'depth_limit';
-  }
-
-  /** The served `in_approved_scope` flag. */
-  private isInApprovedScope(focusId: string, nodeId: string, originWrites: ReadonlySet<string>): boolean {
-    return this.outsideAdmission(nodeId, this.nodeMap.get(nodeId)!, focusId, originWrites)?.admitted ?? true;
-  }
-
-  /** An unvisited, unremoved neighbor the router admits: the only target of a question. */
-  private isOpenRoutable(focusId: string, nodeId: string): boolean {
+  /** Question eligibility includes deferred proposals; pruning still requires routing admission. */
+  private neighborCapabilities(focusId: string, nodeId: string): Pick<HopNeighborDisclosure, 'can_question' | 'can_prune'> {
     const node = this.nodeMap.get(nodeId);
-    return !!node && !this.visited.has(nodeId) && !this.removedSet.has(nodeId) && this.admitsRoute(nodeId, node, focusId).admitted;
-  }
-
-  /** Pruning needs an open, routable neighbor that is not queued, noted, origin or carrier. */
-  private neighborCapabilities(focusId: string, nodeId: string): Pick<HopNeighborDisclosure, 'can_prune'> {
-    return {
-      can_prune: this.isOpenRoutable(focusId, nodeId)
+    const open = !!node && !this.visited.has(nodeId) && !this.removedSet.has(nodeId);
+    return { can_question: open,
+      can_prune: open && this.admitsRoute(nodeId, node!, focusId).admitted
         && !this._agenda.has(nodeId) && !this.memory.notedNodeIds.includes(nodeId)
         && nodeId !== this.originNodeId && !this.isCarrierInto(nodeId, focusId),
     };
   }
 
   /**
-   * Column-edge endpoints the render does not hold, e.g. a read source or write target one hop past
-   * the border. The sink disposition only iterates the render, so it never sees these. Empty in BB
-   * (no tracer).
+   * The column-edge endpoints the render does not hold. A hop's read source or write target one hop
+   * past the border is a correct answer yet not a render member, so the delivered chain can name
+   * something the panel never draws; the sink disposition, which only iterates the render, never
+   * sees these. Empty in BB (no tracer).
    */
   private columnEndpointsOutsideRender(render: ReadonlySet<string>): Set<string> {
     const outside = new Set<string>();
@@ -3342,12 +4080,13 @@ export class NavigationEngine {
   }
 
   /**
-   * Selects nodes no hop dispositioned that the render reaches only as a write sink. Scope admits a
-   * node; only a hop dispositions one. Such a node was never analyzed, routed, contracted through
-   * or pruned (BFS reached it). If it supplies nothing the render keeps (every edge into it is
-   * written-to or EXEC'd) it is a side-effect sink. Peeling is iterative, so a sink chain goes as a
-   * unit; a node that supplies a rendered node stays (a passthrough carrying the only path is
-   * restored).
+   * Selects the nodes no hop dispositioned that the render reaches only as a write sink. Scope
+   * admits a node; only a hop dispositions one. A node with no investigation task, column-aspect
+   * edge endpoint or {@link nodeStates} entry was never analyzed, routed, contracted through or
+   * pruned: BFS reachability walked into it. If it also supplies nothing the render keeps (every
+   * edge into it is written-to or EXEC'd) it is a side-effect sink, not answer evidence. Peeling is
+   * iterative, so a sink chain goes as a unit; a node that supplies a rendered node stays (a
+   * passthrough carrying the only path to a kept node, restored).
    *
    * @param columnBorder - Endpoints outside the render ({@link columnEndpointsOutsideRender}),
    *   classified by the same contract with two differences: an engine-written
@@ -3366,7 +4105,7 @@ export class NavigationEngine {
       const engineRecord = onBorder && state?.source === 'engine' && state.reason === 'non_bodied_passthrough';
       const borderPruned = onBorder && state?.action === 'prune';
       if (state !== undefined && !engineRecord && !borderPruned) continue;
-      if (this.taskLedger.investigationTasks.some(task => task.nodeId === id)) continue;
+      if (this.taskLedger.investigationTasks.some(task => task.nodeId === id && task.status !== 'deferred')) continue;
       if (!onBorder && this.tracer?.edges.some(edge =>
         edge.from_node === id || edge.to_node === id || edge.hop_node === id)) continue;
       candidates.push(id);
@@ -3393,8 +4132,47 @@ export class NavigationEngine {
       if (stranded.length === 0) return sinks;
       for (const id of stranded) for (const nid of this.graph.neighbors(id)) sinks.delete(nid);
     }
-    this.log?.debug(`[Disposition] sink trim abandoned — ${stranded.length} node(s) still stranded (${trunc(stranded.join(', '), 200)})`);
+    this.log('debug', `[Disposition] sink trim abandoned — ${stranded.length} node(s) still stranded (${trunc(stranded.join(', '), 200)})`);
     return new Set();
+  }
+
+  /**
+   * Shortest node chain from origin to a node, ignoring `removedSet` but bounded to `scopeNodeIds`
+   * (plus the target) so a chain never crosses ground the run did not explore.
+   *
+   * @param sides - Approved legs the path may walk, each in its own direction from the origin;
+   *   omitted, undirected.
+   * @returns Path ids inclusive of both ends, or null when none exists.
+   */
+  private scopeBoundedPathToOrigin(targetId: string, sides?: ReadonlyArray<'upstream' | 'downstream'>): string[] | null {
+    const origin = this.originNodeId;
+    if (!origin || !this.graph.hasNode(targetId)) return null;
+    if (targetId === origin) return [origin];
+    const parent = new Map<string, string>();
+    const seen = new Set<string>([origin]);
+    const queue = [origin];
+    for (let idx = 0; idx < queue.length; idx++) {
+      const id = queue[idx];
+      if (id === targetId) break;
+      const next = sides
+        ? sides.flatMap(side => side === 'upstream' ? this.graph.inNeighbors(id) : this.graph.outNeighbors(id))
+        : this.graph.neighbors(id);
+      for (const nid of next) {
+        if (seen.has(nid) || (nid !== targetId && !this.scopeNodeIds.has(nid))) continue;
+        seen.add(nid);
+        parent.set(nid, id);
+        queue.push(nid);
+      }
+    }
+    if (!seen.has(targetId)) return null;
+    const path: string[] = [targetId];
+    for (let cur = targetId; cur !== origin;) {
+      const p = parent.get(cur);
+      if (!p) return null; // defensive; unreachable given the seen check above
+      path.push(p);
+      cur = p;
+    }
+    return path.reverse();
   }
 
   /**
@@ -3419,53 +4197,29 @@ export class NavigationEngine {
     for (const id of columnBorder) if (undispositioned.delete(id)) borderSinks.add(id);
     this.renderDroppedIds = new Set(undispositioned);
     if (borderSinks.size > 0) {
-      this.log?.debug(`[Disposition] getResult withholds ${borderSinks.size} column-chain endpoint(s) — ${trunc(Array.from(borderSinks).join(', '), 200)} (past the render border, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
+      this.log('debug', `[Disposition] getResult withholds ${borderSinks.size} column-chain endpoint(s) — ${trunc(Array.from(borderSinks).join(', '), 200)} (past the render border, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
     }
     if (undispositioned.size > 0) {
       for (const id of undispositioned) finalNodeIds.delete(id);
-      this.log?.debug(`[Disposition] getResult drops ${undispositioned.size} undispositioned sink node(s) — ${trunc(Array.from(undispositioned).join(', '), 200)} (in scope, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
-    }
-
-    // A column trace shows an object only with a delivered column. The origin always stays.
-    const columnAspect = this.tracer?.deliveredState(borderSinks, this.columnRoots(), this.columnClosureDirection(), this.log, finalNodeIds) ?? null;
-    const columnless = columnAspect ? [...finalNodeIds].filter(id => id !== this.originNodeId && !columnAspect.edges.some(edge => [edge.from_node, edge.to_node, edge.hop_node].includes(id))) : [];
-    if (columnless.length > 0) {
-      for (const id of columnless) { finalNodeIds.delete(id); undispositioned.add(id); this.renderDroppedIds.add(id); }
-      this.log?.debug(`[Disposition] getResult leaves out ${columnless.length} node(s) without a delivered column — ${trunc(columnless.join(', '), 200)}`);
+      this.log('debug', `[Disposition] getResult drops ${undispositioned.size} undispositioned sink node(s) — ${trunc(Array.from(undispositioned).join(', '), 200)} (in scope, never analyzed, routed, contracted or pruned, and supplying nothing the render keeps)`);
     }
 
     const orphaned = Array.from(this.scopeNodeIds).filter(
       id => !finalNodeIds.has(id) && !this.removedSet.has(id) && !undispositioned.has(id));
     if (orphaned.length > 0) {
       for (const id of orphaned) this.renderDroppedIds.add(id);
-      this.log?.debug(`[Disposition] getResult drops ${orphaned.length} scope node(s) unreachable from origin under removedSet — ${trunc(orphaned.join(', '), 200)} (orphaned by a prune; never dispositioned themselves)`);
+      this.log('debug', `[Disposition] getResult drops ${orphaned.length} scope node(s) unreachable from origin under removedSet — ${trunc(orphaned.join(', '), 200)} (orphaned by a prune; never dispositioned themselves)`);
     }
 
     const droppedSlots = mem.detail_slots.filter(slot => !finalNodeIds.has(slot.nodeId) && !undispositioned.has(slot.nodeId));
     if (droppedSlots.length > 0) {
-      this.log?.debug(`[Disposition] getResult drops ${droppedSlots.length} analyzed detail slot(s) unreachable from origin under removedSet/scope — ${trunc(droppedSlots.map(s => s.nodeId).join(', '), 200)} (conservation delta; expected empty)`);
+      this.log('debug', `[Disposition] getResult drops ${droppedSlots.length} analyzed detail slot(s) unreachable from origin under removedSet/scope — ${trunc(droppedSlots.map(s => s.nodeId).join(', '), 200)} (conservation delta; expected empty)`);
     }
 
     const finalEdges: Array<[string, string, string]> = [];
-    const outsideWriters: Record<string, string[]> = {};
-    const outsideReaders: Record<string, string[]> = {};
-    const prunedWriters: Record<string, string[]> = {};
     for (const e of this.model.edges) {
-      if (!this.graph.hasEdge(e.source, e.target)) continue;
       if (finalNodeIds.has(e.source) && finalNodeIds.has(e.target)) {
         finalEdges.push([e.source, e.target, edgeApiType(e, this.nodeMap.get(e.source)?.type ?? '')]);
-      } else if (finalNodeIds.has(e.target)) {
-        const writers = this.scopeNodeIds.has(e.source) ? prunedWriters : outsideWriters;
-        (writers[e.target] ??= []).push(e.source);
-      } else if (finalNodeIds.has(e.source)) {
-        // The entry alone says a reader exists: one on an upstream side or in scope stays unnamed.
-        const named = (outsideReaders[e.source] ??= []);
-        if (!this.scopeNodeIds.has(e.target) && this.onDownstreamSide(e.source)) named.push(e.target);
-      }
-    }
-    for (const writers of [outsideWriters, outsideReaders, prunedWriters]) {
-      for (const [id, ids] of Object.entries(writers)) {
-        writers[id] = [...new Set(ids)].sort((a, b) => a.localeCompare(b));
       }
     }
 
@@ -3483,154 +4237,20 @@ export class NavigationEngine {
       }
     }
 
-    const targets = new Set(this.tracer?.targetColumns.map(name => this.identifierKey(name)));
-    const originComputed = computedColumns(this.nodeMap.get(this.originNodeId!), this.model.identifierCaseSensitive);
-    // Functions, date parts, types and strings are longer matches, so they equal no column name.
-    const name = ANY_IDENT.source, noColumn = `(?:DATE\\w+|(?:TRY_)?CONVERT)\\s*\\(\\s*${name}|AS\\b\\s*${name}|(?:${name}\\s*\\.\\s*)*${name}\\s*\\(`;
-    const usesTarget = (formula = '') => this.effectiveDirection() !== 'upstream' && joinSqlLines(formula)
-      .match(new RegExp(`${noColumn}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu'))?.some(found => targets.has(this.columnKey(found)));
-    const targetColumnDefaults = targets.size
-      ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
-        ?.filter(col => targets.has(this.identifierKey(col.name))
-          ? col.defaultExpression || originComputed.has(this.columnKey(col.name))
-          : usesTarget(originComputed.get(this.columnKey(col.name))))
-        .map(col => [presentColumnCompact(col), originComputed.get(this.columnKey(col.name))].filter(Boolean).join(' AS '))
-      : undefined;
     return {
       status: 'complete',
-      ...(targetColumnDefaults?.length ? { targetColumnDefaults } : {}),
       originNodeId: this.originNodeId!,
-      direction: this.effectiveDirection(),
       fullNodes: Array.from(finalNodeIds).map(id => {
         const n = this.nodeMap.get(id)!;
-        // A table has no hop, so synthesis learns its row grain from these keys. An object trace
-        // only prints the computed columns, so it keeps their catalog spelling.
-        const keys = SCRIPT_TYPES.has(n.type) ? undefined : presentKeys(
-          getNodeColumns(id, this.nodeMap, this.store ?? undefined), n.uniqueKeys, [], this.model.dbPlatform);
-        return { id: n.id, s: n.schema, n: n.name, t: n.type, keys, computed: computedColumns(n, !columnAspect || this.model.identifierCaseSensitive) };
+        return { id: n.id, s: n.schema, n: n.name, t: n.type };
       }),
       edges: finalEdges,
-      ...(Object.keys(outsideWriters).length > 0 ? { outsideWriters } : {}),
-      ...(Object.keys(outsideReaders).length > 0 ? { outsideReaders } : {}),
-      ...(Object.keys(prunedWriters).length > 0 ? { prunedWriters } : {}),
       suggested_sections: sections,
       detail_slots: mem.detail_slots.filter(slot => finalNodeIds.has(slot.nodeId)),
       node_states: Array.from(this.nodeStates.values()),
-      columnAspect,
+      columnAspect: this.tracer?.deliveredState(borderSinks, this.columnRoots(), this.columnClosureDirection(), this.log, finalNodeIds) ?? null,
+      
     };
-  }
-
-  /** Saves the dispatch counters only for resumption, keeping ordinary run records unchanged. */
-  public toCheckpoint(): SmState {
-    const snapshot = this.toJSON();
-    if ((this._status !== 'awaiting_findings' && this._status !== 'complete') || snapshot.engineInternals.heldFinding) {
-      throw new InvalidEngineCheckpointError(['status']);
-    }
-    snapshot.engineInternals.progress = {
-      planHopsPruned: this.planHopsPruned,
-      hopStart: this.hopStart && { ...this.hopStart },
-      lastHopDelta: { ...this.lastHopDelta },
-    };
-    return snapshot;
-  }
-
-  /**
-   * Restores a dispatched focus or a finished walk. The caller must authorize the same model,
-   * filter and scope before supplying a trusted checkpoint, then bind the session classification.
-   */
-  public restoreCheckpoint(input: unknown): void {
-    const parsed = NavigationCheckpointSchema.safeParse(input);
-    if (!parsed.success) throw new InvalidEngineCheckpointError(['snapshot']);
-    const state = parsed.data;
-    const saved = state.engineInternals;
-    const finished = state.status === 'complete';
-    const noHops = finished && state.hopCount === 0;
-    // A final self-prune clears the live focus. Its committed disposition identifies that hop.
-    const selfPruned = finished && saved.lastHopVerdict === 'prune';
-    const focus = noHops ? saved.originNodeId : selfPruned
-      ? state.nodeStates.find(node => node.reason === 'submitted_prune' && node.atHop === state.hopCount)?.nodeId
-      : state.currentFocusNodeId;
-    if (this._status !== 'created' || (!finished && !state.hopCount)
-      || state.identifierCaseSensitive !== this.identifierCaseSensitive
-      || (saved.progress.hopStart === null) !== noHops
-      || (noHops && (state.currentFocusNodeId !== null || saved.lastHopVerdict !== null
-        || !saved.investigationTasks.length
-        || saved.investigationTasks.some(task => task.status !== 'resolved' || task.resolvedHop !== 0)))
-      || saved.initSnapshot.origin !== saved.originNodeId
-      || (saved.initSnapshot.analysisMode === 'ct') !== !!state.columnAspect
-      || !focus || !state.visited.includes(focus)
-      || (selfPruned && (state.currentFocusNodeId !== null || !state.removedSet.includes(focus)))
-      || state.scopeNodeIds.some(id => !this.nodeMap.has(id))) {
-      throw new InvalidEngineCheckpointError(['engineInternals']);
-    }
-
-    // Rebuild both task indexes with the same identity rules as a live walk.
-    const ledger = new TaskLedger(this.identifierCaseSensitive);
-    for (const task of saved.investigationTasks) {
-      if (ledger.getTask(task.id) || ledger.ensureTask(task).id !== task.id) {
-        throw new InvalidEngineCheckpointError(['engineInternals.investigationTasks']);
-      }
-      ledger.setTaskStatus(task.id, task.status, task.resolvedHop);
-    }
-    const scope = new Set(state.scopeNodeIds);
-    if (state.scopeSize !== scope.size || state.agendaSize !== state.agenda.length
-      || !scope.has(focus) || (saved.currentFocusTaskIds.length === 0) !== noHops
-      || (finished && state.agendaSize !== 0)
-      || saved.currentFocusTaskIds.some(id => ledger.getTask(id)?.status !== (finished ? 'resolved' : 'active'))
-      || new Set(state.agenda.map(entry => entry.nodeId)).size !== state.agendaSize
-      || state.agenda.some(entry => !scope.has(entry.nodeId)
-        || entry.taskIds.some(id => !ledger.getTask(id)))) {
-      throw new InvalidEngineCheckpointError(['agenda']);
-    }
-
-    this.taskLedger = ledger;
-    for (const entry of state.agenda) this._agenda.push(entry);
-    this.memory.restoreFromJSON(state.memory);
-    this.initSnapshot = saved.initSnapshot;
-    this.originNodeId = saved.originNodeId;
-    this._direction = saved.direction;
-    this.scopeNodeIds = scope;
-    this.visited = new Set(state.visited);
-    this.removedSet = new Set(state.removedSet);
-    this.nodeStates = new Map(state.nodeStates.map(node => [node.nodeId, node]));
-    this.pruneBallots = new Map(saved.pruneBallots.map(({ nodeId, votes }) =>
-      [nodeId, new Map(votes.map(({ senderId, vote }) => [senderId, vote]))]));
-    this.depthBudget = saved.depthBudget;
-    this.depthEnforcement = saved.depthEnforcement;
-    this.depthLimits = {
-      upstream: saved.depthLimits.upstream ?? Infinity,
-      downstream: saved.depthLimits.downstream ?? Infinity,
-    };
-    this.depthFromOrigin = new Map(saved.depthFromOrigin);
-    this.budgetExpansions = saved.budgetExpansions;
-    this._bodiedScopeSize = saved.bodiedScopeSize;
-    this._totalNodes = saved.totalNodes;
-    this.sessionAllowedSchemas = new Set(saved.sessionAllowedSchemas);
-    this.excludedTypes = new Set(saved.excludedTypes);
-    this.excludedSchemas = new Set(saved.excludedSchemas);
-    this.excludedNodeIds = new Set(saved.excludedNodeIds);
-    this.currentFocusNodeId = state.currentFocusNodeId;
-    this.currentFocusQuestion = saved.currentFocusQuestion;
-    this._pendingLineageQuestions = state.lineageQuestionsLastHop ?? [];
-    this.currentFocusTaskIds = saved.currentFocusTaskIds;
-    this._discoverySummary = saved.discoverySummary;
-    this.hopCount = state.hopCount;
-    this.planHopsPruned = saved.progress.planHopsPruned;
-    this.hopStart = saved.progress.hopStart;
-    this.lastHopDelta = saved.progress.lastHopDelta;
-    this.archiveChars = saved.archiveChars;
-    this.lastHopDetailChars = saved.lastHopDetailChars;
-    this.lastHopSummaryChars = saved.lastHopSummaryChars;
-    this.lastHopVerdict = saved.lastHopVerdict;
-    this.lastHopColumnFlowEntries = saved.lastHopColumnFlowEntries;
-    this.lastRoutedNew = saved.lastRoutedNew;
-    this.lastRoutedRejected = saved.lastRoutedRejected;
-    if (state.columnAspect) {
-      this.graph = columnTraceGraph(this.modelGraph, this.model);
-      this.tracer = new ColumnTracer(state.columnAspect.target_columns, state.columnAspect,
-        this.identifierCaseSensitive);
-    }
-    this._status = state.status;
   }
 
   /**
@@ -3657,13 +4277,17 @@ export class NavigationEngine {
       memory: this.memory.toJSON(),
       engineInternals: this.serializeInternals(),
       ...(this.renderDroppedIds.size > 0 ? { renderDroppedNodeIds: Array.from(this.renderDroppedIds) } : {}),
-      ...(this.tracer ? { lineageQuestionsLastHop: [...this._pendingLineageQuestions] } : {}),
+      ctDeclaredRouteIds: [...new Set((this.tracer?.edges ?? []).flatMap(edge => [edge.from_node, edge.to_node]))],
+      ...(this.tracer ? {
+        lineageQuestionsLastHop: [...this._pendingLineageQuestions],
+        
+      } : {}),
     };
     try {
       return parseNavigationSnapshot(snapshot);
     } catch (err) {
       if (err instanceof InvalidEngineCheckpointError) {
-        this.log?.error('engine', err);
+        this.log('error', `[Checkpoint] serialize rejected — paths=${trunc(err.diagnostic, LOG_TRUNC_CONTENT)}`, err);
       }
       throw err;
     }
@@ -3674,8 +4298,6 @@ export class NavigationEngine {
    * become arrays); the companion to {@link toJSON}'s top-level fields.
    */
   private serializeInternals(): EngineInternalsSnapshot {
-    const heldFinding = this.heldFindingDraft.get();
-    const heldAuth = this.heldFindingDraft.getAuthorization();
     return {
       originNodeId: this.originNodeId,
       direction: this._direction,
@@ -3695,8 +4317,10 @@ export class NavigationEngine {
       excludedSchemas: Array.from(this.excludedSchemas),
       excludedNodeIds: Array.from(this.excludedNodeIds),
       guiHiddenTypes: Array.from(this.guiHiddenTypes),
+      passNodeIds: Array.from(this.passNodeIds),
       currentFocusQuestion: this.currentFocusQuestion,
       currentFocusTaskIds: [...this.currentFocusTaskIds],
+      lastCurrentTask: this._lastCurrentTask,
       discoverySummary: this._discoverySummary,
       archiveChars: this.archiveChars,
       lastHopDetailChars: this.lastHopDetailChars,
@@ -3705,14 +4329,17 @@ export class NavigationEngine {
       lastHopColumnFlowEntries: this.lastHopColumnFlowEntries,
       lastRoutedNew: this.lastRoutedNew,
       lastRoutedRejected: this.lastRoutedRejected,
+      lastRoutedDeferred: this.lastRoutedDeferred,
       investigationTasks: this.taskLedger.investigationTasks.map(task => ({ ...task })),
+      pendingLeads: this.taskLedger.pendingLeads.map(lead => ({ ...lead })),
       initSnapshot: this.initSnapshot,
       continuationVersion: 1,
+      supplementNodeIds: [...this.supplementNodeIds],
       pruneBallots: [...this.pruneBallots].map(([nodeId, votes]) => ({ nodeId, votes: [...votes].map(([senderId, vote]) => ({ senderId, vote })) })),
-      heldFinding: heldFinding && heldAuth ? {
-        focusId: heldAuth.focusId, hop: heldAuth.hop, mode: heldAuth.mode,
-        failed: [...heldAuth.failed],
-        finding: structuredClone(heldFinding),
+      heldFinding: this.heldFindingDraft.get() ? {
+        focusId: this.heldFindingDraft.getAuthorization()!.focusId, hop: this.heldFindingDraft.getAuthorization()!.hop, mode: this.heldFindingDraft.getAuthorization()!.mode,
+        failed: [...(this.heldFindingDraft.getAuthorization()?.failed ?? [])],
+        finding: structuredClone(this.heldFindingDraft.get()!),
       } : null,
     };
   }
