@@ -242,10 +242,10 @@ loading_pattern:
 # "Completes a sentence" marks a text the app starts or continues: write only the missing part.
 # Names in `backticks`, field names and tag names belong to the app: keep them as they are.
 definitions:
-  # Analysis step of each object: what the AI may claim from the SQL it was given. Free to change.
+  # Analysis step of each object: what the AI may claim. Keep the list of what is never in the metadata: the app does not load it.
   evidence_grounding:
     scope: shared
-    text: "Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence."
+    text: "Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence. Non-unique indexes, statistics, table row counts, execution plans, run times, schedules and permissions are never in the metadata: cite one only where shown SQL states it, ask no neighbor for it, and where the question needs one, say once that it is not provided."
   # Final report: when a calculation may be explained. Free to change.
   calculation_grounding:
     scope: shared

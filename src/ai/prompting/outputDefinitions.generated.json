@@ -1,5 +1,5 @@
 {
-  "evidence_grounding": "Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence.",
+  "evidence_grounding": "Ground claims in supplied evidence: do not infer execution counts, uniqueness, validity policy or business obligations without evidence. Non-unique indexes, statistics, table row counts, execution plans, run times, schedules and permissions are never in the metadata: cite one only where shown SQL states it, ask no neighbor for it, and where the question needs one, say once that it is not provided.",
   "calculation_grounding": "Ground claims in supplied evidence; explain a calculation only from its supplied defining expression.",
   "column_trace_details": "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead.",
   "column_trace_procedure_inputs": "For procedure writes, trace the destination column’s assignment in the SQL. Columns deciding which rows of the destination table get the value or are removed are indirect sources, its own columns included.",

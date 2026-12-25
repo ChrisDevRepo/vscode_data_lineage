@@ -83,7 +83,7 @@ after them. The comment above the entry in the file says so.
 | First reply | `discovery_unrelated_question` | A question about no database object. |
 | Reply after a finished analysis | `completed_chat_format` | Formatting of the chat text. |
 | Follow-up edits | `completed_report_depth` | Detail kept when a finished report is edited. |
-| Analysis of each object | `evidence_grounding` | What may be claimed from the SQL. |
+| Analysis of each object | `evidence_grounding` | What may be claimed from the SQL, and what the app never provides. |
 | | `capture_recipe` | How notes, formulas and warnings are written. |
 | | `passthrough_capture` | A question that reaches an object through another one; completes a sentence. |
 | | `passthrough_ct_grounding` | The same, in a column trace; follows the text above. |
