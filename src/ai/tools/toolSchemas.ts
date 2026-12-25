@@ -284,7 +284,7 @@ const pruneNeighborsDescription = (unnamed: string): string =>
   'Name each `can_prune: true` neighbor that is not relevant to the question. It is removed, with whatever only it leads to, once every branch that reaches it also prunes it. '
   + unnamed;
 const PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('The others are kept.');
-const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('Every other one needs a direct or indirect column in `column_flow`.');
+const CT_PRUNE_NEIGHBORS_DESCRIPTION = pruneNeighborsDescription('Also name one that neither affects nor receives an `out_col`; every other one needs a direct or indirect column in `column_flow`.');
 
 /**
  * Single source for the neighbor id describe text of `prune_neighbors[].id` and
