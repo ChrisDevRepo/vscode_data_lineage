@@ -45,21 +45,33 @@ export interface ParsedBody {
   steps: number;
 }
 
+/**
+ * `\p{..}` or `\P{..}` whose own backslash is not escaped: a property only with the flag `u`, which
+ * rejects escapes such as `\-`; so only an expression that holds one gets it.
+ */
+const UNICODE_PROPERTY = /(?<!\\)(?:\\\\)*\\[pP]\{/;
+
 const regex = (flags: string) => z.string().min(1).transform((pattern, ctx) => {
   try {
-    return new RegExp(pattern, flags);
+    return new RegExp(pattern, UNICODE_PROPERTY.test(pattern) ? `${flags}u` : flags);
   } catch (error) {
     ctx.addIssue({ code: 'custom', message: `invalid regular expression, ${String(error).split(': ').at(-1)}` });
     return z.NEVER;
   }
 });
 
+/** An `objects` entry anchored to the whole name, one expression per case policy of a database. */
+const objectName = regex('').transform(({ source, flags }) => ({
+  caseSensitive: new RegExp(`^(?:${source})$`, flags),
+  caseInsensitive: new RegExp(`^(?:${source})$`, `${flags}i`),
+}));
+
 /** One rule of a user's rule file; `docs/PARSE_RULES.md` describes each field. */
 const ParseRuleSchema = z.strictObject({
   name: z.string().min(1),
   replace: z.boolean().default(false),
   verify: z.boolean().default(true),
-  objects: z.array(regex('')).min(1),
+  objects: z.array(objectName).min(1),
   source: regex('gi').optional(),
   target: regex('gi').optional(),
 }).refine(rule => rule.source ?? rule.target, "'source' or 'target' is missing");
@@ -121,7 +133,7 @@ function* ruleNames(rule: ParseRule, sql: string): Generator<BodyName> {
 
 /** Whether a rule holds for an object: `objects` names it whole, in the case of the database. */
 const appliesTo = (rule: ParseRule, object: string, caseSensitive: boolean): boolean =>
-  rule.objects.some(({ source }) => new RegExp(`^(?:${source})$`, caseSensitive ? '' : 'i').test(object));
+  rule.objects.some(name => name[caseSensitive ? 'caseSensitive' : 'caseInsensitive'].test(object));
 
 /**
  * Extracts what a raw T-SQL body uses: from the statement reader, from the user's rules for the

@@ -17,7 +17,7 @@ Each entry in `rules:` has these fields. Any other key is a mistake.
 | `replace` | `false` | `false`: the links of the rule are added. `true`: the rule runs instead of the built-in reader for the object, and the dependencies the database reports for the object are dropped. |
 | `verify` | `true` | `true`: a name that is not in the model gets no link and is listed on the object as not in the loaded model. `false`: the name is accepted unchecked and drawn. |
 
-`source` and `target` take any valid JavaScript regular expression. No comment word or format is built in: the words in an expression are your own. Write expressions in single quotes, so that a backslash stays a backslash.
+`source` and `target` take any valid JavaScript regular expression. An expression with `\p{..}` or `\P{..}`, in `objects` too, is read with the flag `u`: `\p{L}` is a letter of any language (a digit is `\p{Nd}`), and what that flag refuses, such as `\"`, `\@` or `\-` outside `[..]`, makes the rule faulty. No comment word or format is built in: the words in an expression are your own. Write expressions in single quotes, so that a backslash stays a backslash.
 
 - An expression searches the SQL as it is written, comments and strings included. It ignores case and finds all matches.
 - A period stops at the line end; use `[\s\S]` for text over several lines. `^` and `$` stand for the start and the end of the whole SQL.

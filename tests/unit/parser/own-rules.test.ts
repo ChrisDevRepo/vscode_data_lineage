@@ -2,10 +2,10 @@
 
 import { readFileSync } from 'fs';
 import * as yaml from 'js-yaml';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildModel } from '../../../src/engine/modelBuilder';
 import { filterBySchemas } from '../../../src/engine/shared/modelFilters';
-import { compileParseRules } from '../../../src/engine/sqlBodyParser';
+import { compileParseRules, parseSqlBody } from '../../../src/engine/sqlBodyParser';
 import { Logger } from '../../../src/utils/log';
 import { expected, lineageOf, tables } from '../helpers/loadPaths';
 import type { SourceObject } from '../helpers/loadPaths';
@@ -109,7 +109,7 @@ describe('objects', () => {
   it.each([
     ['the whole name', ['dbo\\.p'], ['S1>p']],
     ['one of several entries', ['dbo\\.other', 'dbo\\..'], ['S1>p']],
-    ['only a part of the name', ['p', 'dbo\\.', 'bo\\.p'], []],
+    ['only a part of the name', ['p', 'dbo\\.', 'bo\\.p', 'dbo\\.|x'], []],
   ])('takes %s', (_case, objects, found) => {
     expect(links(objects)).toEqual(found.map(link => link.toLowerCase()));
   });
@@ -123,6 +123,53 @@ describe('objects', () => {
   it('leaves an object that does not match with its links', () => {
     expect(build([rule({ ...TAGS, objects: ['dbo\\.q'], replace: true })], BODY).links).toEqual(['s1>p']);
   });
+});
+
+describe('Unicode properties', () => {
+  const objects = tables('dbo.Größe dbo.Ünit');
+
+  it('name letters of any language in `source` and `target`', () => {
+    const rules = [rule({ source: 'in: ([\\p{L}_.]+)', target: 'out: (\\P{Zs}+)' })];
+    expect(build(rules, '-- in: dbo.Größe\n-- out: dbo.Ünit', { objects }).links).toEqual(expected('größe>p, p>ünit'));
+  });
+
+  it.each([
+    ['any case in a case-insensitive database', 'DBO\\.\\p{L}', false, ['s1>p']],
+    ['the exact case in a case-sensitive one', 'dbo\\.\\p{Ll}', true, ['S1>p']],
+    ['no other case in a case-sensitive one', 'dbo\\.\\p{Lu}', true, []],
+    ['both cases of a letter when case does not count', 'dbo\\.\\p{Lu}', false, ['s1>p']],
+  ])('name an object in `objects`: %s', (_case, object, caseSensitive, links) => {
+    expect(build([rule({ ...TAGS, objects: [object] })], '-- in: dbo.S1', { caseSensitive }).links).toEqual(links);
+  });
+
+  it.each([
+    ['none, beside an escape of the plain mode', '\\-\\- in:(.*)', '-- in: dbo.S1'],
+    ['an escaped backslash before p{', '\\-\\- \\\\p{L} (\\S+)', '-- \\p{L} dbo.S1'],
+    ['a backslash before a property', '\\\\\\p{L}+ (\\S+)', '-- \\Ü dbo.S1'],
+  ])('take a property only behind an odd number of backslashes: %s', (_case, source, sql) => {
+    expect(build([rule({ source })], sql).links).toEqual(['s1>p']);
+  });
+
+  it('change nothing in the other expression of the rule', () => {
+    const rules = [rule({ source: 'in: ([\\p{L}\\d.]+)', target: '\\-\\- out:(.*)' })];
+    expect(build(rules, '-- in: dbo.S1\n-- out: dbo.T1').links).toEqual(expected('p>t1, s1>p'));
+  });
+});
+
+it('compiles an `objects` expression when the rules load, not again per object', () => {
+  const { rules } = compileParseRules({ rules: [rule({ ...TAGS, objects: ['dbo\\.marker'] })] });
+  const compiled: string[] = [];
+  vi.stubGlobal('RegExp', new Proxy(RegExp, {
+    construct: (target, args) => {
+      compiled.push(String(args[0]));
+      return Reflect.construct(target, args);
+    },
+  }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const applied = ['dbo.other', 'dbo.marker'].flatMap(object =>
+    [false, true].map(caseSensitive => parseSqlBody(rules, 'SELECT 1', object, caseSensitive).rules.length));
+  expect(applied).toEqual([0, 0, 1, 1]);
+  expect(compiled.filter(pattern => pattern.includes('marker'))).toEqual([]);
 });
 
 describe('the expressions', () => {

@@ -1,4 +1,4 @@
-# Your own parse rules. The extension reads SQL bodies itself and needs no rule. A rule states what
+# Your own parse rules. The app reads SQL bodies itself and needs no rule. A rule states what
 # that reading cannot know, such as a table a procedure names in a string or in a comment.
 # Full documentation: docs/PARSE_RULES.md
 #

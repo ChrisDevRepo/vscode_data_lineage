@@ -62,6 +62,7 @@ describe('custom parse rules warnings', () => {
     ["'source' or 'target' is missing", { source: undefined }], ['objects', { objects: undefined }],
     ['objects', { objects: [] }], ['name', { name: '' }], ['replace', { replace: 'yes' }],
     ['verify', { verify: 0 }], ['target', { target: '' }],
+    ['Invalid escape', { source: 'READ_LATEST\\-\\p{L}' }], ['Invalid property name', { objects: ['dbo\\.\\p{Nope}'] }],
   ])('gives one warning with rule and reason: %s', async (reason, mistake) => {
     const warnings = await warningsFor([{ ...own, ...mistake }]);
     expect(warnings).toEqual([expect.stringContaining('name' in mistake ? 'rule 1' : 'own_rule')]);
