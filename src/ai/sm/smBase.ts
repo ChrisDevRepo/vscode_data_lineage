@@ -725,13 +725,13 @@ export class NavigationEngine {
     contexts?: ValidatedHop['routeContexts'],
   ): void {
     if (!this.tracer) return;
-    // An entry refused for an untracked out_col covers nothing when the other entries name every
-    // Active column and the column it fills (writes_to, else out_col at the focus) exists and is
-    // not Active. Else the name may be wrong, and the entry covers as sent.
+    // An entry refused for an untracked out_col or an unattached link covers nothing when the other
+    // entries name every Active column and the column it fills (writes_to, else out_col at the
+    // focus) exists and is not Active. Else a name may be wrong, and the entry covers as sent.
     const offTrack = invalidRoutes.flatMap(route => (route.kind === 'bad_out_col' && route.variant === 'inactive')
-      || (route.kind === 'untracked_out_col' && route.variant === 'declared') ? [route.path] : []);
+      || (route.kind === 'untracked_out_col' && ['declared', 'detached', 'other_value'].includes(route.variant ?? '')) ? [route.path] : []);
     const entries = (columnFlowEntries ?? []).map(({ index, entry }) => ({ at: `column_flow.${index}.`, entry }));
-    const others = entries.filter(({ at }) => !offTrack.includes(`${at}out_col`));
+    const others = entries.filter(({ at }) => !offTrack.some(path => path?.startsWith(at)));
     const active = new Set(this.tracer.activeColumns.map(column => this.columnKey(column)));
     const fillsAnother = (entry: ColumnFlowEntry): boolean => {
       const target = resolveColumnFlowTarget(entry, focusId, this.nodeMap, this.identifierCaseSensitive);
@@ -739,7 +739,7 @@ export class NavigationEngine {
       return !!getNodeColumns(target.attributionTo, this.nodeMap, this.store ?? undefined)
         ?.some(column => this.columnKey(column.name) === this.columnKey(target.attributionCol));
     };
-    const untracked = this.tracer.unaccountedActiveColumns(others.map(item => item.entry), this.columnTraceDirection()).length > 0 ? []
+    const untracked = !active.size || this.tracer.unaccountedActiveColumns(others.map(item => item.entry), this.columnTraceDirection()).length > 0 ? []
       : entries.filter(item => !others.includes(item) && fillsAnother(item.entry)).map(item => item.at);
     const stays = (path: string): boolean => !untracked.some(entry => path.startsWith(entry));
     // Another refused entry already names its fault; without one, only a pair the result delivers
