@@ -66,7 +66,7 @@ summary:
   stages: [synthesis]
   instruction: >
     One line for the info card, ~120 chars: the subject of the analysis and
-    where its data lands.
+    the direct answer to the question.
   example: ""
 
 # Final report: the heading above the sections. Free to change; a title over 120 characters is refused.
