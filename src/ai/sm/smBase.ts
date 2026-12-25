@@ -695,7 +695,7 @@ export class NavigationEngine {
     }
 
     return { invalidRoutes, stagedColumnEdges, entrySides, pruneTargets, prunePaths, focusNeighborIds, columnEndpoints, columnPaths, routeRequests, requested,
-      sentFlow: Array.isArray(rawColumnFlow) && rawColumnFlow.length > 0 };
+      columnFlowEntries, sentFlow: Array.isArray(rawColumnFlow) && rawColumnFlow.length > 0 };
   }
 
   /** Whether a committed or `staged` column edge attached to a traced column names the object. */
@@ -721,15 +721,33 @@ export class NavigationEngine {
    */
   private checkColumnCoverage(
     focusId: string,
-    { invalidRoutes, stagedColumnEdges, columnEndpoints, columnPaths, prunePaths, routeRequests, sentFlow }: ReturnType<NavigationEngine['validateHopRoutes']>,
+    { invalidRoutes, stagedColumnEdges, columnEndpoints, columnPaths, prunePaths, routeRequests, columnFlowEntries, sentFlow }: ReturnType<NavigationEngine['validateHopRoutes']>,
     contexts?: ValidatedHop['routeContexts'],
   ): void {
     if (!this.tracer) return;
-    // A refused entry already names its fault; without one, only a pair the result delivers
+    // An entry refused for an untracked out_col covers nothing when the other entries name every
+    // Active column and the column it fills (writes_to, else out_col at the focus) exists and is
+    // not Active. Else the name may be wrong, and the entry covers as sent.
+    const offTrack = invalidRoutes.flatMap(route => (route.kind === 'bad_out_col' && route.variant === 'inactive')
+      || (route.kind === 'untracked_out_col' && route.variant === 'declared') ? [route.path] : []);
+    const entries = (columnFlowEntries ?? []).map(({ index, entry }) => ({ at: `column_flow.${index}.`, entry }));
+    const others = entries.filter(({ at }) => !offTrack.includes(`${at}out_col`));
+    const active = new Set(this.tracer.activeColumns.map(column => this.columnKey(column)));
+    const fillsAnother = (entry: ColumnFlowEntry): boolean => {
+      const target = resolveColumnFlowTarget(entry, focusId, this.nodeMap, this.identifierCaseSensitive);
+      if (!target || active.has(this.columnKey(target.attributionCol))) return false;
+      return !!getNodeColumns(target.attributionTo, this.nodeMap, this.store ?? undefined)
+        ?.some(column => this.columnKey(column.name) === this.columnKey(target.attributionCol));
+    };
+    const untracked = this.tracer.unaccountedActiveColumns(others.map(item => item.entry), this.columnTraceDirection()).length > 0 ? []
+      : entries.filter(item => !others.includes(item) && fillsAnother(item.entry)).map(item => item.at);
+    const stays = (path: string): boolean => !untracked.some(entry => path.startsWith(entry));
+    // Another refused entry already names its fault; without one, only a pair the result delivers
     // counts. A source that is no neighbor names nothing.
-    const refused = invalidRoutes.some(route => route.kind !== 'absent_contributor' && route.path?.startsWith('column_flow'));
+    const refused = invalidRoutes.some(route => route.kind !== 'absent_contributor' && route.path?.startsWith('column_flow') && stays(route.path));
     const attached = this.attachedEdges(stagedColumnEdges);
-    const mapped = refused ? columnEndpoints : new Set(attached.flatMap(edge => [edge.from_node, edge.to_node]));
+    const mapped = refused ? new Set([...columnEndpoints].filter(id => columnPaths.get(id)?.some(stays) ?? true))
+      : new Set(attached.flatMap(edge => [edge.from_node, edge.to_node]));
     // A pair its sender mapped keeps the focus; one of its own counts when it is delivered.
     if (!refused && focusId !== this.originNodeId && !this.hasColumn(focusId, stagedColumnEdges)) {
       // Without a self-prune an empty list is the way out: the result leaves the focus out.
@@ -748,7 +766,7 @@ export class NavigationEngine {
         || this.isCarrierInto(nid, focusId);
       if (mapped.has(nid) || prunePaths.has(nid) || carried) continue;
       // The entry is at fault: kept as sent, it would oppose every prune of the neighbor.
-      const [at] = columnPaths.get(nid) ?? [];
+      const [at] = (columnPaths.get(nid) ?? []).filter(stays);
       invalidRoutes.push(routeFault({ kind: 'neighbor_unaddressed', id: nid, facts: { id: nid }, ...(at ? { path: at, variant: 'detached' } : {}) }));
     }
   }
