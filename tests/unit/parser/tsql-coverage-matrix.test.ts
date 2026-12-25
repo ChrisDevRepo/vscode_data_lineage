@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildModel } from '../../../src/engine/modelBuilder';
 import { extractExternalRefs, parseSqlBody } from '../helpers/bodyNames';
-import { PARSE_RULES, linksOfBody } from '../helpers/testUtils';
+import { PARSE_RULES, expectLinks, linksOfBody } from '../helpers/testUtils';
 
 /**
  * Expected references as `schema.object`; cross-database ones as `db.schema.object`, mutations as
@@ -530,9 +530,6 @@ const JOINED_WRITES: Row[] = [
   ['UPDATE through a joining subquery', 'UPDATE x SET a = 1 FROM (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) x', 'p>t1 s1>p t1>p'],
   ['UPDATE through a joining APPLY', 'UPDATE x SET a = 1 FROM dbo.D d CROSS APPLY (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = d.id) x', 'd>p p>t1 s1>p t1>p'],
 ];
-
-const expectLinks = (_shape: string, sql: string, links: string, listed?: string) =>
-  expect(linksOfBody(PARSE_RULES, sql, listed)).toEqual(links.split(' ').filter(Boolean).sort());
 
 describe('documented limits and kept links', () => {
   it.each(KEPT)('%s', expectLinks);

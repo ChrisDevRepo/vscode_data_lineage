@@ -5,13 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseSqlBody } from '../helpers/bodyNames';
 import { readSql } from '../../../src/engine/shared/sqlReader';
-import { PARSE_RULES, linksOfBody } from '../helpers/testUtils';
+import { PARSE_RULES, expectLinks } from '../helpers/testUtils';
 
 // name, SQL, links, package dependencies
 type Row = [shape: string, sql: string, links: string, listed?: string];
-
-const expectLinks = (_shape: string, sql: string, links: string, listed?: string) =>
-  expect(linksOfBody(PARSE_RULES, sql, listed)).toEqual(links.split(' ').filter(Boolean).sort());
 
 describe('a word of the language that is a legal name stays a name', () => {
   it.each<Row>([

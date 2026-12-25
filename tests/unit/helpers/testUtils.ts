@@ -4,6 +4,7 @@
  * - rootPath() resolves paths relative to project root
  */
 
+import { expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -83,7 +84,8 @@ export function linksOf(model: DatabaseModel): string[] {
   }).sort();
 }
 
-const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
+/** `a.b` as `[a].[b]`. */
+export const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
 const CATALOG = ([
   ['table', 'dbo.T1 dbo.T2 dbo.S1 dbo.S2 dbo.S3 dbo.D dbo.N1 dbo.N2 s.b model.Customer'],
   ['function', 'dbo.fn dbo.ag'],
@@ -97,6 +99,10 @@ export function linksOfBody(rules: CompiledParseRules, bodyScript: string, liste
     .map(name => ({ sourceName: '[dbo].[p]', targetName: bracket(`dbo.${name}`) }));
   return linksOf(buildModel(rules, objects, deps, objects));
 }
+
+/** Row check for `it.each`: the default rules read exactly `links`, separated by blanks. */
+export const expectLinks = (_shape: string, sql: string, links: string, listed?: string) =>
+  expect(linksOfBody(PARSE_RULES, sql, listed)).toEqual(links.split(' ').filter(Boolean).sort());
 
 // ─── Graph Helper ───────────────────────────────────────────────────────────
 

@@ -6,7 +6,7 @@ import { readFileSync } from 'fs';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered, parseDspPlatform } from '../../../src/engine/dacpacExtractor';
-import { PARSE_RULES, testPath, loadAdventureWorksModel, linksOf } from '../helpers/testUtils';
+import { PARSE_RULES, bracket, testPath, loadAdventureWorksModel, linksOf } from '../helpers/testUtils';
 import { Logger } from '../../../src/utils/log';
 
 describe('DACPAC Extractor', () => {
@@ -808,7 +808,6 @@ async function testComputedColumnTypeBorrowing() {
 
   /** Package of database `Warehouse`: these tables, and `proc` with this body and dependencies. */
   function makeDatabaseDacpac(body: string, tables = 'dbo.Foo', listed = '', proc = 'dbo.p') {
-    const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
     const deps = listed.split(' ').filter(Boolean)
       .map(name => `<Entry><References Name="${bracket(name)}" /></Entry>`).join('');
     return packModelXml(`<?xml version="1.0"?>

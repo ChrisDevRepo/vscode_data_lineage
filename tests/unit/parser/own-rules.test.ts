@@ -9,7 +9,7 @@ import { compileParseRules } from '../../../src/engine/sqlBodyParser';
 import { Logger } from '../../../src/utils/log';
 import { expected, lineageOf, tables } from '../helpers/loadPaths';
 import type { SourceObject } from '../helpers/loadPaths';
-import { rootPath } from '../helpers/testUtils';
+import { bracket, rootPath } from '../helpers/testUtils';
 
 /** A rule for the procedure `dbo.p`; a test names the fields it is about. */
 const rule = (fields: Record<string, unknown>) => ({ name: 'own', objects: ['dbo\\.p'], ...fields });
@@ -22,8 +22,6 @@ interface Setup {
   database?: string;
   caseSensitive?: boolean;
 }
-
-const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
 
 function build(rules: unknown[], sql: string, setup: Setup = {}) {
   const compiled = compileParseRules({ rules });
