@@ -256,8 +256,10 @@ definitions:
     scope: ct
     text: "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead."
   # Column trace, analysis step: the instruction under the traced columns is built from the next four entries.
-  # When only the traced columns may be recorded as outputs: `column_trace_incoming_tasks` (at a procedure
-  # `column_trace_procedure_inputs` instead), then `column_trace_narrow_outputs`; otherwise `column_trace_open_outputs`.
+  # At a procedure that writes a table in scope it starts with `column_trace_procedure_inputs`.
+  # When only the traced columns may be recorded as outputs, `column_trace_narrow_outputs` follows
+  # (led by `column_trace_incoming_tasks` where the first does not apply); otherwise
+  # `column_trace_open_outputs`.
   # At a procedure: how a written column is read.
   column_trace_procedure_inputs:
     scope: ct

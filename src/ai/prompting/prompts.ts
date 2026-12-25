@@ -534,7 +534,7 @@ export function buildCurrentTaskBlock(
       : definitions.column_trace_incoming_tasks;
     const instruction = narrowOutCol
       ? `${incoming} ${definitions.column_trace_narrow_outputs}`
-      : definitions.column_trace_open_outputs;
+      : `${procedure ? `${incoming} ` : ''}${definitions.column_trace_open_outputs}`;
     lines.push(
       `  <column_trace>`,
       `    Active columns: [${columnTraceColumns.map(escapePromptText).join(', ')}]`,
