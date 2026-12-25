@@ -123,8 +123,8 @@ async function runTimed(
 }
 
 /**
- * Runs `queries` sequentially and reports `step/total/label` before each; `expand` rewrites a
- * query's SQL just before it runs. An aborted `signal` stops the sweep before the next query.
+ * Runs `queries` sequentially and reports `step/total/label` before each. An aborted `signal` stops
+ * the sweep before the next query.
  */
 async function runDmvQueries(
   session: DbQuerySession,
@@ -133,7 +133,6 @@ async function runDmvQueries(
   onProgress: ((step: number, total: number, label: string) => void) | undefined,
   queryTimeoutMs: number | undefined,
   signal: AbortSignal | undefined,
-  expand: (sql: string) => string = sql => sql,
 ): Promise<Map<string, SimpleExecuteResult>> {
   const results = new Map<string, SimpleExecuteResult>();
   const total = queries.length;
@@ -142,13 +141,12 @@ async function runDmvQueries(
     signal?.throwIfAborted();
     const query = queries[i];
     const step = i + 1;
-    const sql = expand(query.sql);
 
     onProgress?.(step, total, query.name);
-    logger.debug(`Executing ${query.name} (${step}/${total}) — SQL: ${trunc(sanitizeForLog(sql), 300)}`);
+    logger.debug(`Executing ${query.name} (${step}/${total}) — SQL: ${trunc(sanitizeForLog(query.sql), 300)}`);
 
     const start = Date.now();
-    const result = await runTimed(session, sql, queryTimeoutMs, dmvTimeoutMessage(query.name, queryTimeoutMs ?? 0, session.timeoutAdvice), signal);
+    const result = await runTimed(session, query.sql, queryTimeoutMs, dmvTimeoutMessage(query.name, queryTimeoutMs ?? 0, session.timeoutAdvice), signal);
     const elapsed = ((Date.now() - start) / 1000).toFixed(1);
 
     logger.debug(`Query '${query.name}' — ${result.rowCount} rows (${elapsed}s)`);
@@ -207,7 +205,12 @@ export function executeDmvQueriesFiltered(
     if (warning) logger.warn(warning);
   }
 
-  return runDmvQueries(session, phase2Queries, logger, onProgress, queryTimeoutMs, signal, sql => expandSchemaPlaceholder(sql, schemas));
+  // A schema name can close a comment or string around the placeholder, so the SQL as sent is
+  // checked too. Its length follows the number of schemas, which no size limit may refuse.
+  const sent = phase2Queries.map(q => ({ ...q, sql: expandSchemaPlaceholder(q.sql, schemas) }));
+  assertPermittedCatalogSql(sent, Infinity);
+
+  return runDmvQueries(session, sent, logger, onProgress, queryTimeoutMs, signal);
 }
 
 /**

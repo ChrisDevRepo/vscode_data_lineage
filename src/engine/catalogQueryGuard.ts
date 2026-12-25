@@ -62,8 +62,8 @@ const pu = (t: Tok | undefined, p: string) => t?.kind === 'p' && t.val === p;
 const id = (t: Tok | undefined) => t?.kind === 'w' || t?.kind === 'd';
 
 /** Uses `sqlCommentMask` to strip comments/strings and return code + delimited tokens. */
-function scanTokens(sql: string): Tok[] | CatalogQueryRejection {
-  if (!sql.length || sql.length > MAX_SQL_LEN || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(sql)) {
+function scanTokens(sql: string, maxLength: number): Tok[] | CatalogQueryRejection {
+  if (!sql.length || sql.length > maxLength || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(sql)) {
     return fail('disallowed-syntax', 'Catalog query SQL is empty, oversized, or contains control characters.');
   }
   const mask = sqlCommentMask(sql, { markLiterals: true });
@@ -102,9 +102,13 @@ function scanTokens(sql: string): Tok[] | CatalogQueryRejection {
 }
 
 /** Validates that `sql` is a single read-only `SELECT`/`WITH` over allowlisted `sys.*` views. */
-export function validateCatalogQuerySql(queryName: string, sql: string): CatalogSqlValidationResult {
+export function validateCatalogQuerySql(
+  queryName: string,
+  sql: string,
+  maxLength = MAX_SQL_LEN,
+): CatalogSqlValidationResult {
   const safeName = BUILTIN_PHASES.has(queryName) ? queryName : undefined;
-  const scanned = scanTokens(sql);
+  const scanned = scanTokens(sql, maxLength);
   if (!Array.isArray(scanned)) return fail(scanned.code, scanned.reason, safeName);
 
   const end = scanned.length - (pu(scanned.at(-1), ';') ? 1 : 0);
@@ -186,9 +190,12 @@ export function validateCatalogQuerySql(queryName: string, sql: string): Catalog
 }
 
 /** Throws a safe error omitting SQL text if any query violates the catalog-only SQL contract. */
-export function assertPermittedCatalogSql(queries: readonly DmvQuery[]): void {
+export function assertPermittedCatalogSql(
+  queries: readonly DmvQuery[],
+  maxLength?: number,
+): void {
   for (const q of queries) {
-    const check = validateCatalogQuerySql(q.name, q.sql);
+    const check = validateCatalogQuerySql(q.name, q.sql, maxLength);
     if (!check.ok) throw new Error(check.queryName ? `Catalog query '${check.queryName}' rejected: ${check.reason}` : check.reason);
   }
 }
