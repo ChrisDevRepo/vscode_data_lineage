@@ -1,12 +1,10 @@
 import type Graph from 'graphology';
 import { OBJECT_TYPES, type ExtensionConfig, type FilterState, type GraphMode } from './types';
-import { traceNodeIdsWithLevels } from './graphBuilder';
+import { traceNodeIdsWithLevels } from './shared/lineageTrace';
 
 /**
- * Which graph surface the canvas renders: `full` (individual objects with layout), `schemaOverview`
- * (schema-cluster nodes only), `schemaExpanded` (some schemas expanded to objects beside collapsed
- * clusters), `scoped` (trace/path/analysis scope, which takes precedence over base graph size),
- * `renderLimit` (too many nodes: show the limit message).
+ * Graph surface the canvas renders. `scoped` (trace/path/analysis) takes precedence over base
+ * graph size; `renderLimit` shows the limit message instead of a graph.
  */
 type GraphDisplayMode = 'full' | 'schemaOverview' | 'schemaExpanded' | 'scoped' | 'renderLimit';
 
@@ -59,11 +57,8 @@ export function effectiveOverviewThreshold(config: Pick<ExtensionConfig, 'overvi
 }
 
 /**
- * Derives the full graph display surface, including scoped, render-limit and expanded-schema-view
- * states. The render limit is a React Flow node ceiling for the selected surface, not a cap on the
- * model or AI context. Every surface is measured by what it will put on the canvas (projected node
- * counts, or a scope's own); a scope is not self-limiting (an all-levels trace over a connected
- * model reaches the whole model), so it is held to the same ceiling.
+ * The render limit is a React Flow node ceiling for the selected surface, not a cap on the model or
+ * AI context. Scopes are held to the same ceiling: an all-levels trace can reach the whole model.
  *
  * @returns The display mode and the rendered-node count behind the decision.
  */
@@ -144,10 +139,8 @@ export function deriveViewSnapshotTransition(
 }
 
 /**
- * The filter the canvas is built from while an AI preview is shown. The preview's allowlist names
- * exactly the nodes to render, so schemas, types, external references, exclusion patterns and
- * isolation are widened for display only: every allowlisted node renders whatever the toolbar
- * selection is, which stays the user's.
+ * Display-only widening while an AI preview is shown: the allowlist names the nodes to render, so
+ * other filters are relaxed. The user's selection itself is unchanged.
  *
  * @returns The widened filter, or `filter` itself when no preview is shown or it carries no
  *   allowlist.
@@ -179,15 +172,15 @@ export function filterAfterAiPreviewDiscard(filter: FilterState): FilterState {
 }
 
 /**
- * The filter the extension host treats as the user's selection. While the AI preview is shown it is
- * the selection saved in the view snapshot at run start, so prompt context and follow-ups keep the
- * schemas and types the run started with; an edit made meanwhile reaches the host once the preview
- * is discarded.
+ * The filter the host treats as the user's selection. While a preview or bookmark is shown, that is
+ * the snapshot taken on entry, because the displayed filter is widened and is not what the user
+ * chose.
  *
+ * @param scopedViewShown - An AI preview is shown or an advanced bookmark is applied.
  * @param snapshot - The view saved on entry to the locked mode, if any.
  */
-export function userFilterForHost(filter: FilterState, aiPreviewActive: boolean, snapshot: ViewSnapshot | null): FilterState {
-  return aiPreviewActive && snapshot ? snapshot.filter : filter;
+export function userFilterForHost(filter: FilterState, scopedViewShown: boolean, snapshot: ViewSnapshot | null): FilterState {
+  return scopedViewShown && snapshot ? snapshot.filter : filter;
 }
 
 /**
@@ -220,22 +213,16 @@ export function serializeExpandedSchemas(expandedSchemas: ReadonlySet<string> | 
   return expandedSchemas ? Array.from(expandedSchemas).sort() : [];
 }
 
-/** What the render-limit screen tells the user. The notice has no actions. */
-export interface RenderLimitFallback {
-  /** The one instruction under "Render limit reached". */
-  message: string;
-}
-
-/** Instruction on every render-limit screen. The notice offers no button. */
-const RENDER_LIMIT_NOTICE = 'Reduce filter scope or adjust VS Code settings.';
-
 /**
- * The render-limit notice: the current view stays selected and nothing is drawn. The same sentence
- * covers the base graph and a trace, path, analysis or AI scope; the user changes filters or
- * `dataLineageViz.renderLimit`, and the notice never switches views or shrinks a trace.
+ * Instruction on every render-limit screen: the current view stays selected and nothing is drawn.
+ * The same sentence covers the base graph and a trace, path, analysis or AI scope; the user changes
+ * filters or the render-limit setting, and the notice never switches views, shrinks a trace or
+ * offers a button.
+ *
+ * @param settingsName - The host's name for its settings. Defaults to `settings`.
  */
-export function deriveRenderLimitFallback(): RenderLimitFallback {
-  return { message: RENDER_LIMIT_NOTICE };
+export function renderLimitNotice(settingsName = 'settings'): string {
+  return `Reduce filter scope or adjust ${settingsName}.`;
 }
 
 /**
