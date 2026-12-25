@@ -144,6 +144,7 @@ const ForeignKeyInfoSchema = z.object({
 });
 
 const ExternalFileIdSchema = z.string().regex(/^\[__ext__\]\.\[(?:[0-9a-f]{8}|[0-9a-f]{64})\]$/);
+const ExternalKindSchema = z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]);
 
 /**
  * Strict IPC boundary schema for lineage nodes. Declares every `LineageNode` field: Zod strips
@@ -162,7 +163,7 @@ const LineageNodeSchema = z.object({
   columns: z.array(ColumnDefSchema).optional(),
   fks: z.array(ForeignKeyInfoSchema).optional(),
   uniqueKeys: z.array(z.array(z.string())).optional(),
-  externalType: z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]).optional(),
+  externalType: ExternalKindSchema.optional(),
   externalUrl: z.string().optional(),
   externalFileIdAliases: z.array(ExternalFileIdSchema).optional(),
   externalDatabase: z.string().optional(),
@@ -203,7 +204,7 @@ const CatalogEntrySchema = z.object({
   schema: z.string(),
   name: z.string(),
   type: ObjectTypeSchema,
-  externalType: z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]).optional(),
+  externalType: ExternalKindSchema.optional(),
 });
 
 /** Zod schema mirroring `SpParseDetail` (`engine/types.ts`). */

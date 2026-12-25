@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { exportToDrawio, type DrawioNode } from '../../../src/export/drawioExporter';
-import type { CustomNodeData, SchemaNodeData } from '../../../src/engine/types';
+import { externalSubtitle, type CustomNodeData, type ExternalKind, type SchemaNodeData } from '../../../src/engine/types';
 
 const table = (id: string, fullName: string, inDegree: number, outDegree: number, x: number): FlowNode<CustomNodeData> => ({
   id, type: 'lineageNode', position: { x, y: 0 },
@@ -63,5 +63,27 @@ describe('exportToDrawio card metadata', () => {
     expect(drawn[0]).toMatchObject({ '@_source': 'node:a', '@_target': 'node:b' });
     expect(ids.has(drawn[0]['@_source'])).toBe(true);
     expect(root.mxCell.filter(c => String(c['@_id']).startsWith('legend:'))).toHaveLength(2);
+  });
+});
+
+describe('externalSubtitle across every external kind', () => {
+  it('shares one subtitle rule between cards and Draw.io export while keeping unverified schema', () => {
+    const cases: Array<[ExternalKind | undefined, string, string | undefined, string, string]> = [
+      [undefined, 'dbo', undefined, 'dbo', 'DBO'],
+      ['et', 'ext', undefined, 'ext', 'EXT'],
+      ['file', '', undefined, 'File Source', 'FILE SOURCE'],
+      ['db', 'ext', 'ArchiveDb', '↗ ArchiveDb', '↗ ArchiveDb'],
+      ['db', 'ext', undefined, '↗ Cross-DB', '↗ Cross-DB'],
+      ['unverified', 'stg', undefined, 'stg · not verified', 'STG · NOT VERIFIED'],
+    ];
+    for (const [externalType, schema, externalDatabase, cardText, drawioText] of cases) {
+      expect(externalSubtitle({ schema, externalType, externalDatabase })).toBe(cardText);
+      const item: FlowNode<CustomNodeData> = {
+        id: 'x', type: 'lineageNode', position: { x: 0, y: 0 },
+        data: { label: 'x', schema, fullName: `[${schema}].[x]`, objectType: externalType ? 'external' : 'table', externalType, externalDatabase, inDegree: 0, outDegree: 0 },
+      };
+      const { root } = parse(exportToDrawio([item], [], [schema || 'dbo']));
+      expect(String(root.object[0]['@_label'])).toContain(drawioText);
+    }
   });
 });

@@ -23,8 +23,10 @@ npm test                   # all deterministic unit tests (tests/unit/)
 npm test -- tests/unit/parser/<file>.test.ts   # one file; arguments go to Vitest
 npm run test:parser        # parser, DACPAC and DMV extraction; run after any parse-rule change
 npm run test:bfs           # graph engine
+npm run test:webview       # webview component unit tests
 npm run test:runtime       # AI runtime, tools and security
-npm run gate               # every deterministic check
+npm run gate:fast          # fast domain-scoped checks for routine testing-branch pushes
+npm run gate               # every deterministic check (CI and release prep)
 npm run package            # build and write the VSIX
 ```
 

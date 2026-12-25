@@ -20,6 +20,14 @@ export const EXTERNAL_KINDS = {
 export type ExternalKind = keyof typeof EXTERNAL_KINDS;
 export const isVirtual = (kind: ExternalKind | undefined): boolean => kind !== undefined && EXTERNAL_KINDS[kind].virtual;
 
+/** Subtitle shown beneath a node's name across canvas cards and exports. */
+export const externalSubtitle = (
+  d: { schema: string; externalType?: ExternalKind; externalDatabase?: string },
+): string => (d.externalType === 'file' ? EXTERNAL_KINDS.file.label
+  : d.externalType === 'db' ? `↗ ${d.externalDatabase || 'Cross-DB'}`
+  : d.externalType === 'unverified' ? `${d.schema} · not verified`
+  : d.schema);
+
 /**
  * Object types whose body carries lineage. Tables and externals expose columns and foreign keys,
  * not bodies, so they are excluded.

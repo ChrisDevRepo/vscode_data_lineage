@@ -7,7 +7,7 @@ import { AiBadgeToolbar, AiNoteToolbar, aiHighlightGroupProps } from './AiNodeAn
 import { CloseIcon } from './ui/CloseIcon';
 import { useTraceNeighborPicker, type TraceNeighborAction, type TraceNeighborPicker } from '../hooks/useTraceNeighborPicker';
 import { SIMPLE_NODE_ZOOM_THRESHOLD } from '../engine/nodeDecoration';
-import { EXTERNAL_KINDS, type CustomNodeData, type TraceNeighborOption, type TraceNodeControls } from '../engine/types';
+import { EXTERNAL_KINDS, externalSubtitle, type CustomNodeData, type TraceNeighborOption, type TraceNodeControls } from '../engine/types';
 import { graphObjectLabel } from '../engine/shared/graphNodeAttributes';
 import type { NeighborSide } from '../engine/graphGuards';
 
@@ -225,7 +225,7 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
             </div>
             <div className="text-[11px] overflow-hidden text-ellipsis whitespace-nowrap mt-0.5" style={{ color: 'var(--ln-fg)' }}>{label}</div>
             <div className="text-[9px] overflow-hidden text-ellipsis whitespace-nowrap" style={{ color: 'var(--ln-fg-muted)', lineHeight: 1.1 }}>
-              {data.externalType === 'file' ? 'File Source' : data.externalType === 'db' ? `↗ ${data.externalDatabase || 'Cross-DB'}` : data.externalType === 'unverified' ? `${data.schema} · not verified` : data.schema}
+              {externalSubtitle(data)}
             </div>
           </div>
           <Handle type="source" position={Position.Right} className="w-2! h-2! ln-handle" />

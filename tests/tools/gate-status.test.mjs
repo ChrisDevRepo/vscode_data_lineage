@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isCi, SKIP_EXIT_CODE, stepOutcome } from './gate-status.mjs';
+import { classifyFastGate, isCi, SKIP_EXIT_CODE, stepOutcome } from './gate-status.mjs';
 import { structureDiff, templateStructure } from './templateStructure.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -120,4 +120,19 @@ test('a removed definitions key demands a schemaVersion bump', () => {
   const before = structure('  a: {text: x}\n  b: {text: y}\n');
   assert.deepEqual(structureDiff(before, structure('  a: {text: x}\n')), ['- definitions.b: object']);
   assert.deepEqual(structureDiff(before, structure('  a: {text: x}\n  b: {text: y}\n  c: {text: z}\n')), []);
+});
+
+test('classifyFastGate scopes domains and escalates shared contracts and unknown paths', () => {
+  assert.deepEqual(classifyFastGate([]), { full: false, domains: [], lintFiles: [], reason: 'no changed files' });
+  assert.deepEqual(classifyFastGate(['src/ai/sm/smBase.ts']), { full: false, domains: ['ai'], lintFiles: ['src/ai/sm/smBase.ts'], reason: 'domain-scoped fast gate' });
+  assert.deepEqual(classifyFastGate(['src/components/Graph.tsx']).domains, ['webview']);
+  assert.deepEqual(classifyFastGate(['src/engine/shared/sqlReader.ts']).domains, ['parser']);
+  assert.deepEqual(classifyFastGate(['src/engine/traceScope.ts']).domains, ['bfs']);
+  assert.deepEqual(classifyFastGate(['src/host-vscode/adapter.ts']).domains, ['host']);
+  assert.deepEqual(classifyFastGate(['docs/README.md', 'CHANGELOG.md']), { full: false, domains: ['docs'], lintFiles: [], reason: 'domain-scoped fast gate' });
+  assert.deepEqual(classifyFastGate(['src/ai/sm/smBase.ts', 'src/components/Graph.tsx']).domains, ['ai', 'webview']);
+  assert.deepEqual(classifyFastGate(['src/host-vscode/webview/index.tsx']).domains, ['host', 'webview']);
+  for (const file of ['src/engine/types.ts', 'src/engine/shared/bridgeContract.ts', 'src/utils/sql.ts', 'package.json', 'tests/tools/gate.mjs', 'something/new.ts']) {
+    assert.equal(classifyFastGate([file]).full, true, file);
+  }
 });

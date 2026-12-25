@@ -1240,20 +1240,8 @@ export class NavigationEngine {
     const direction = this.effectiveDirection();
     if (!this.originNodeId) return true;
     if (targetId === this.originNodeId) return true;
-    if (direction === 'bidirectional') return this.directedDepthsFor(targetId) !== undefined;
-    const seen = new Set<string>([this.originNodeId]);
-    const queue = [this.originNodeId];
-    let idx = 0;
-    while (idx < queue.length) {
-      const id = queue[idx++];
-      for (const nid of this.directionalNeighbors(id, direction)) {
-        if (seen.has(nid)) continue;
-        if (nid === targetId) return true;
-        seen.add(nid);
-        queue.push(nid);
-      }
-    }
-    return false;
+    const depths = this.directedDepthsFor(targetId);
+    return direction === 'bidirectional' ? depths !== undefined : depths?.[direction] !== undefined;
   }
 
   /**

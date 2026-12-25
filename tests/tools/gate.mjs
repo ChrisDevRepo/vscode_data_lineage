@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stepOutcome } from './gate-status.mjs';
+import { classifyFastGate, stepOutcome } from './gate-status.mjs';
 import { nodeBin, npmCommand } from './npm-launcher.mjs';
 
 /** Where a failing step's captured output is written, so a red gate stays diagnosable. */
@@ -31,13 +31,19 @@ function runStep(step) {
 /** One gate step that runs an npm script by name. See npm-launcher.mjs for the spawn form. */
 const npmRun = (name, script) => ({ name, ...npmCommand(['run', script]) });
 
+const HYGIENE_STEPS = [
+  { name: 'output template schema version', cmd: nodeBin, args: ['tests/tools/assert-template-schema-version.mjs'] },
+  { name: 'no tracked scratch files', cmd: nodeBin, args: ['tests/tools/assert-no-tracked-scratch.mjs'] },
+  { name: 'no new output truncation', cmd: nodeBin, args: ['tests/tools/assert-no-output-truncation.mjs'] },
+];
+
 const PHASE_1_STATIC = [
   npmRun('typecheck', 'typecheck'),
   npmRun('typecheck:tests', 'typecheck:tests'),
   npmRun('typecheck:harness', 'typecheck:harness'),
   npmRun('lint', 'lint'),
   npmRun('knip (dead code)', 'knip'),
-  { name: 'output template schema version', cmd: nodeBin, args: ['tests/tools/assert-template-schema-version.mjs'] },
+  HYGIENE_STEPS[0],
   { name: 'test environment profiles', cmd: nodeBin, args: ['--test', 'tests/tools/load-test-env.test.mjs'] },
   {
     name: 'test tooling contracts',
@@ -45,8 +51,8 @@ const PHASE_1_STATIC = [
     args: ['--test', 'tests/tools/gate-status.test.mjs'],
   },
   { name: 'unit project coverage', cmd: nodeBin, args: ['tests/tools/assert-unit-projects-cover-all.mjs'] },
-  { name: 'no tracked scratch files', cmd: nodeBin, args: ['tests/tools/assert-no-tracked-scratch.mjs'] },
-  { name: 'no new output truncation', cmd: nodeBin, args: ['tests/tools/assert-no-output-truncation.mjs'] },
+  HYGIENE_STEPS[1],
+  HYGIENE_STEPS[2],
 ];
 
 const PHASE_2_BUILD_AND_UNIT = [
@@ -61,7 +67,72 @@ const PHASE_3_ARTIFACT_CHECKS = [
   { name: 'third-party notices current', cmd: nodeBin, args: ['scripts/generate-third-party-notices.mjs', '--check'] },
 ];
 
-const STEPS = [...PHASE_1_STATIC, ...PHASE_2_BUILD_AND_UNIT, ...PHASE_3_ARTIFACT_CHECKS];
+/** Collects repo-relative changed files against `baseRef` (plus dirty working-tree paths). Returns `null` when git cannot resolve a base. */
+function changedFilesSince(baseRef) {
+  const tryGit = (...args) => {
+    try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+    catch { return null; }
+  };
+  const base = baseRef !== undefined
+    ? (tryGit('rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`) !== null ? baseRef : null)
+    : (tryGit('rev-parse', '--verify', '--quiet', 'HEAD~1^{commit}') !== null ? 'HEAD~1' : null);
+  if (!base) return null;
+  const committed = (tryGit('diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`) ?? '').split('\0');
+  const statusTokens = (tryGit('status', '--porcelain', '-z', '--untracked-files=all') ?? '').split('\0');
+  const dirty = [];
+  for (let i = 0; i < statusTokens.length; i += 1) {
+    const entry = statusTokens[i];
+    if (!entry) continue;
+    const code = entry.slice(0, 2);
+    dirty.push(entry.slice(3));
+    if ((code.includes('R') || code.includes('C')) && statusTokens[i + 1]) {
+      dirty.push(statusTokens[++i]);
+    }
+  }
+  return [...new Set([...committed, ...dirty].map((s) => s.trim()).filter(Boolean))];
+}
+
+function parseArgs(argv) {
+  const fast = argv.includes('--fast');
+  const baseIdx = argv.indexOf('--base');
+  const base = baseIdx >= 0 ? argv[baseIdx + 1] : undefined;
+  return { fast, base };
+}
+
+function buildFastPlan(base) {
+  const changed = changedFilesSince(base);
+  if (changed === null) return { full: true, reason: base ? `base ref not found: ${base}` : 'no valid git base ref found', phases: [] };
+  const plan = classifyFastGate(changed);
+  if (plan.full) return { full: true, reason: plan.reason, phases: [] };
+  if (plan.domains.length === 0 || plan.domains.every((d) => d === 'docs')) {
+    return { full: false, mode: 'docs-only', domains: plan.domains, phases: [[HYGIENE_STEPS, 3]] };
+  }
+  const has = (d) => plan.domains.includes(d);
+  const existingLint = plan.lintFiles.filter((file) => existsSync(file));
+  const phase1 = [
+    npmRun('typecheck', 'typecheck'),
+    ...(changed.some((f) => f.startsWith('tests/unit/')) ? [npmRun('typecheck:tests', 'typecheck:tests')] : []),
+    ...(changed.some((f) => f.startsWith('tests/harness/')) ? [npmRun('typecheck:harness', 'typecheck:harness')] : []),
+    ...(existingLint.length > 0 ? [{ name: `lint (${existingLint.length} changed file(s))`, cmd: nodeBin, args: ['node_modules/eslint/bin/eslint.js', ...existingLint] }] : []),
+    ...HYGIENE_STEPS,
+  ];
+  const scripts = new Map();
+  if (has('parser')) { scripts.set('unit: parser', 'test:parser'); scripts.set('unit: bfs smoke', 'test:bfs'); }
+  if (has('bfs')) scripts.set('unit: bfs', 'test:bfs');
+  if (has('ai')) { scripts.set('unit: agent runtime', 'test:runtime'); scripts.set('unit: bfs smoke', 'test:bfs'); }
+  if (has('webview')) { scripts.set('unit: webview', 'test:webview'); scripts.set('build: webview', 'build:webview'); }
+  if (has('host')) { scripts.set('unit: bfs smoke', 'test:bfs'); scripts.set('build + integration tsc', 'pretest:integration'); }
+  const phase2 = [...scripts.entries()].map(([name, script]) => npmRun(name, script));
+  return { full: false, mode: 'fast', domains: plan.domains, phases: [[phase1, 4], [phase2, 3]] };
+}
+
+const { fast, base } = parseArgs(process.argv.slice(2));
+const fastPlan = fast ? buildFastPlan(base) : null;
+if (fast && fastPlan.full) process.stdout.write(`FAST GATE: escalating to full 17-step gate (${fastPlan.reason})\n`);
+const PHASES = fast && !fastPlan.full
+  ? fastPlan.phases
+  : [[PHASE_1_STATIC, 4], [PHASE_2_BUILD_AND_UNIT, 3], [PHASE_3_ARTIFACT_CHECKS, 2]];
+const STEPS = PHASES.flatMap(([steps]) => steps);
 
 mkdirSync(LOG_DIR, { recursive: true });
 
@@ -101,9 +172,9 @@ async function runPhase(steps, concurrency) {
   await Promise.all(Array.from({ length: Math.min(concurrency, steps.length) }, worker));
 }
 
-await runPhase(PHASE_1_STATIC, 4);
-await runPhase(PHASE_2_BUILD_AND_UNIT, 3);
-await runPhase(PHASE_3_ARTIFACT_CHECKS, 2);
+for (const [steps, concurrency] of PHASES) {
+  if (steps.length > 0) await runPhase(steps, concurrency);
+}
 
 const results = STEPS.map((step) => byName.get(step.name));
 
@@ -111,7 +182,10 @@ writeFileSync(process.env.TEST_SUMMARY_PATH ?? join(LOG_DIR, 'summary.json'),
   JSON.stringify({ steps: results.map(({ name, outcome }) => ({ name, outcome })) }));
 
 const width = Math.max(...results.map((r) => r.name.length));
-process.stdout.write(`\n${'='.repeat(width + 18)}\nGATE SUMMARY\n${'='.repeat(width + 18)}\n`);
+const heading = fast && !fastPlan.full
+  ? `FAST GATE SUMMARY (${fastPlan.mode}: ${fastPlan.domains.join(', ') || 'none'})`
+  : 'GATE SUMMARY';
+process.stdout.write(`\n${'='.repeat(width + 18)}\n${heading}\n${'='.repeat(width + 18)}\n`);
 for (const r of results) {
   const note = r.note ? `  (${r.note})` : '';
   const log = r.logPath ? `  → ${r.logPath}` : '';
