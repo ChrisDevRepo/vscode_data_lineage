@@ -616,7 +616,7 @@ export class ChatController {
       const catalog = this.deps.modelSources();
       return catalog.asyncSynthesis === true && !liveLaneOf(catalog.lanes ?? [], catalog.provider)
         && catalog.authorizeSynthesis === authorize && turn.owner.ownsCatalog()
-        && (this.picks.get().model ?? this.implicitModelId) === choice.id
+        && (this.picks.modelFor(false) ?? this.implicitModelId) === choice.id
         && canonicalJson(selected(catalog)) === binding;
     };
     turn.currentModel = currentModel;
@@ -645,9 +645,9 @@ export class ChatController {
     const { modelSources } = this.deps;
     const { provider, lanes = [] } = modelSources();
     const live = liveLaneOf(lanes, provider);
-    const saved = this.picks.get().model;
+    const saved = this.picks.modelFor(live !== undefined);
     this.implicitModelId = saved ?? this.implicitModelId ?? choices[0]?.id;
-    this.picks.prune(choices, live !== undefined && live.catalog() === undefined);
+    this.picks.prune(choices, live !== undefined);
     const selected = choices.find(choice => choice.id === saved) ?? choices[0];
     return {
       type: 'chat.state',

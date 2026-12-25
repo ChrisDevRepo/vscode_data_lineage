@@ -101,17 +101,27 @@ const WEB_OR_FOCUS_URI = new RegExp(`^(?:https?://|${FOCUS_NODE_HREF_PREFIX})`, 
 
 const SANITIZE_CONFIG = {
   FORBID_TAGS: ['img'],
-  FORBID_ATTR: ['name', 'target'],
+  FORBID_ATTR: ['name', 'target', 'poster', 'background', 'srcset', 'cite'],
 };
 
 /**
- * Private sanitizer, so the id hook does not touch the shared `DOMPurify`. Keeps numbered section
- * ids when `keepSectionIds`, otherwise strips every id.
+ * Attributes that hold a link target. The option `ALLOWED_URI_REGEXP` tests other attributes too
+ * and drops `d`, `viewBox`, `start` or `align`.
  */
-function createPurifier(keepSectionIds: boolean): DOMPurifyInstance {
+const LINK_ATTRIBUTES = ['href', 'xlink:href', 'src', 'action'];
+
+/**
+ * Private sanitizer, so its hook does not touch the shared `DOMPurify`. Keeps numbered section
+ * ids when `keepSectionIds`, otherwise strips every id. Drops link targets that `links` rejects.
+ */
+function createPurifier(keepSectionIds: boolean, links: RegExp): DOMPurifyInstance {
   const purifier = DOMPurify(window);
   purifier.addHook('afterSanitizeAttributes', (node) => {
     if (!(node instanceof Element)) return;
+    for (const name of LINK_ATTRIBUTES) {
+      const target = node.getAttribute(name);
+      if (target !== null && !links.test(target)) node.removeAttribute(name);
+    }
     if (node.tagName === 'A') {
       node.setAttribute('rel', 'noopener noreferrer');
     }
@@ -123,8 +133,8 @@ function createPurifier(keepSectionIds: boolean): DOMPurifyInstance {
   return purifier;
 }
 
-/** The two sanitizers, created on first use: one keeps numbered section ids, one strips all ids. */
-const purifiers: Partial<Record<'keep' | 'strip', DOMPurifyInstance>> = {};
+/** The sanitizers, created on first use: with or without section ids, with or without web links. */
+const purifiers: Record<string, DOMPurifyInstance> = {};
 
 /**
  * Renders an engine-assembled AI description to sanitized HTML. Math uses `$…$` and `$$…$$`,
@@ -132,10 +142,7 @@ const purifiers: Partial<Record<'keep' | 'strip', DOMPurifyInstance>> = {};
  * as source text.
  */
 export function renderAiMarkdown(description: string, options?: { sectionIds?: boolean; openExternal?: boolean }): string {
-  const mode = options?.sectionIds === false ? 'strip' : 'keep';
-  const purifier = purifiers[mode] ??= createPurifier(mode === 'keep');
-  return purifier.sanitize(marked.parse(description, { async: false }), {
-    ...SANITIZE_CONFIG,
-    ALLOWED_URI_REGEXP: options?.openExternal === false ? FOCUS_ONLY_URI : WEB_OR_FOCUS_URI,
-  });
+  const keepSectionIds = options?.sectionIds !== false, openExternal = options?.openExternal !== false;
+  const purifier = purifiers[`${keepSectionIds} ${openExternal}`] ??= createPurifier(keepSectionIds, openExternal ? WEB_OR_FOCUS_URI : FOCUS_ONLY_URI);
+  return purifier.sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
 }

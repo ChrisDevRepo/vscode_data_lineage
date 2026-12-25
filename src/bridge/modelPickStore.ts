@@ -48,14 +48,21 @@ export class ModelPickStore {
     this.write({ model });
   }
 
-  /**
-   * Deletes missing saved selections. While `liveUnknown`, the live catalog has not loaded and
-   * the live selection stays saved.
-   */
-  prune(offered: readonly { readonly id: string }[], liveUnknown: boolean): void {
+  /** The saved model of the provider mode in use: the live catalog or the configured entries. */
+  modelFor(live: boolean): string | undefined {
     const { model } = this.get();
-    if (model === undefined) return;
-    if ((liveUnknown && model.startsWith(LIVE_MODEL_ID_PREFIX)) || offered.some((entry) => entry.id === model)) return;
+    return model?.startsWith(LIVE_MODEL_ID_PREFIX) === live ? model : undefined;
+  }
+
+  /**
+   * Deletes a saved selection that its catalog no longer offers. A pick of the other provider mode
+   * stays, and so does a live pick whose vendor lists no model: it may be starting or have failed.
+   */
+  prune(offered: readonly { readonly id: string }[], live: boolean): void {
+    const model = this.modelFor(live);
+    if (model === undefined || offered.some((entry) => entry.id === model)) return;
+    const vendor = model.slice(0, model.indexOf('/') + 1);
+    if (live && !offered.some((entry) => entry.id.startsWith(vendor))) return;
     this.write({});
   }
 

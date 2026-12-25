@@ -62,7 +62,7 @@ interface UseInteractiveTraceReturn {
   resetTraceToStart: () => void;
   /** Adds a batch of direct scope neighbors in one update (tree level growth). */
   addTraceNeighbors: (nodeIds: string[]) => void;
-  /** Nodes eligible for interactive trace additions under the active outer filters. */
+  /** Nodes that can be added to the trace: those the filters show, or all on the full model. */
   growableTraceNodeIds: ReadonlySet<string>;
   /** Prunes an outer level in one edit through the shared removal policy. */
   pruneTraceLevel: (nodeIds: string[]) => void;
@@ -130,7 +130,8 @@ export function useInteractiveTrace(
   const [focus, setFocus] = useState<{ previous: TraceState; targetIds: readonly string[] } | null>(null);
 
   const fullGraph = useMemo(() => model ? buildGraphologyGraph(model, graphDiagnostics) : null, [model, graphDiagnostics]);
-  const growableTraceNodeIds = useMemo(() => new Set((useFullModel ? fullGraph : graph)?.nodes()), [useFullModel, fullGraph, graph]);
+  const growsOnFullModel = useFullModel || !!trace.autoPromoted;
+  const growableTraceNodeIds = useMemo(() => new Set((growsOnFullModel ? fullGraph : graph)?.nodes()), [growsOnFullModel, fullGraph, graph]);
 
   const useFullModelRef = useRef(useFullModel);
   useFullModelRef.current = useFullModel;
@@ -274,7 +275,7 @@ export function useInteractiveTrace(
     webLog('Filter', 'debug', `Toggle fullModel=${next}: "${trace.selectedNodeId}" → ${nodeIds.size} nodes, ${edgeIds.size} edges (${ms}ms)`);
 
     setTrace(prev => {
-      const manualAddedNodeIds = next ? prev.manualAddedNodeIds
+      const manualAddedNodeIds = next || autoPromoted ? prev.manualAddedNodeIds
         : new Set([...prev.manualAddedNodeIds].filter(id => graph?.hasNode(id)));
       const scope = model
         ? buildVisibleTraceScope(nodeIds, manualAddedNodeIds, prev.manualPrunedNodeIds, model.edges)
