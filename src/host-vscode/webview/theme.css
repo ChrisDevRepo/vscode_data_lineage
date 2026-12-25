@@ -132,9 +132,3 @@ html, body, #root {
   --ln-trace-config-bg: var(--vscode-editorWidget-background, var(--ln-bg));
   --ln-find-match-bg: var(--vscode-editor-findMatchHighlightBackground, #ea5c0055);
 }
-
-/* The dark block of `index.css` sets a literal hover fill on the body, which would hide the host
-   colour on `:root`. */
-body[data-ln-theme="dark"] {
-  --ln-hover-bg: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.08));
-}

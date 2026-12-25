@@ -100,6 +100,21 @@ describe('neutral theme attributes read by core', () => {
     },
   );
 
+  it('declares every theme token on the root with zero specificity, so a host :root rule wins', () => {
+    const tokenRules = [...CSS.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{[^{}]*?(?<![\w(-])--ln-[a-z0-9-]+\s*:/g)]
+      .map((rule) => rule[1].trim())
+      .filter((selector) => /:root|body|data-ln-theme/.test(selector));
+    const themed = NEUTRAL.map(({ theme }) => `:where(:root:has(> body[data-ln-theme="${theme}"]))`);
+    expect([...new Set(tokenRules)].sort()).toEqual([':where(:root)', ...themed].sort());
+    const hostCss = readFileSync(join(SRC, 'host-vscode/webview/theme.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect([...hostCss.matchAll(/([^{};]+)\{[^{}]*?(?<![\w(-])--ln-/g)].map((rule) => rule[1].trim())).toEqual([':root']);
+  });
+
+  it('gives every icon the colour of its parent under forced colours', () => {
+    const rule = /@media \(forced-colors: active\) \{\s*([^{}]+)\{\s*color: inherit !important;/.exec(CSS)?.[1].trim();
+    expect(rule).toBe(':where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) svg');
+  });
+
   it('keeps every vscode theme attribute and class out of src outside src/host-vscode', () => {
     const offenders: string[] = [];
     const walk = (dir: string): void => {

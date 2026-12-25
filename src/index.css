@@ -26,7 +26,10 @@
 
 /* #region Theme Variables */
 
-:root {
+/* Every token below, the theme variants included, is declared on the root element with zero
+   specificity (`:where`): a host's own `:root` rule wins in every theme, wherever its stylesheet
+   loads. */
+:where(:root) {
 
   /* Tertiary text and glyphs (counts, separators, close marks) must meet AA: the host's disabled-foreground colour is a
      translucent grey (2.1:1 on the light toolbar) and stays only for decoration and disabled looks. */
@@ -134,7 +137,7 @@
 /* The host contract: a neutral light default for every token a host maps. A host stylesheet
    overrides these on `:root` (the VS Code mapping is `host-vscode/webview/theme.css`); a host
    that maps none still renders. */
-:root {
+:where(:root) {
   --ln-bg: #ffffff;
   --ln-bg-secondary: #f3f4f6;
   --ln-bg-elevated: #ffffff;
@@ -217,9 +220,10 @@
 }
 
 /* Theme variants, keyed on the `data-ln-theme` the host sets on the body (`dark`, `contrast-dark`,
-   `contrast-light`, `light`). */
+   `contrast-light`, `light`). They stay on the root element, after the defaults above: a
+   declaration on the body would hide the host's `:root` value. */
 /* Dark Theme Overrides */
-body[data-ln-theme="dark"] {
+:where(:root:has(> body[data-ln-theme="dark"])) {
   --ln-edge-min-strength: 0.5;
   --ln-input-border: color-mix(in srgb, var(--ln-input-fg) 50%, var(--ln-input-bg));
   --ln-node-bg: rgba(30, 30, 30, 0.95);
@@ -252,7 +256,7 @@ body[data-ln-theme="dark"] {
 }
 
 /* High Contrast Theme Overrides */
-body[data-ln-theme="contrast-dark"] {
+:where(:root:has(> body[data-ln-theme="contrast-dark"])) {
   --ln-input-border: var(--ln-contrast-input-border, #6fc3df);
   --ln-edge-min-strength: 1;
   --ln-edge-min-width-scale: 1;
@@ -292,7 +296,7 @@ body[data-ln-theme="contrast-dark"] {
   --ln-minimap-cluster-stroke: var(--ln-contrast-border);
 }
 
-body[data-ln-theme="contrast-light"] {
+:where(:root:has(> body[data-ln-theme="contrast-light"])) {
   --ln-input-border: var(--ln-contrast-input-border, #0f4a85);
   --ln-edge-min-strength: 1;
   --ln-edge-min-width-scale: 1;
@@ -336,10 +340,9 @@ body[data-ln-theme="contrast-light"] {
    edges sit near 1.4:1 and 2.6:1 on a white canvas. Both stay fixed light-theme colours: a
    neutral grey node border at 3:1 and the slate edge hue darkened to 3.5:1 on white; the edge
    density fade still softens dense graphs. */
-body[data-ln-theme="light"] {
+:where(:root:has(> body[data-ln-theme="light"])) {
   --ln-node-border: #939393;
   --ln-edge-color-base: #7c8ba1;
-  --ln-edge-color: var(--ln-edge-color-base);
 }
 
 /* #endregion */
@@ -2312,6 +2315,19 @@ body[data-ln-theme^="contrast-"] .ln-btn-secondary {
 
 body[data-ln-theme^="contrast-"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn-ghost, .ln-btn-icon):hover:not(:disabled) {
   border-color: var(--ln-contrast-active-border, var(--ln-focus-border));
+}
+
+/* #endregion */
+
+/* #region Forced colours */
+
+/* Forced colours replace backgrounds and text colours, but an `<svg>` with a colour of its own
+   keeps it and can vanish. Every icon takes the colour of its parent; `!important` also beats
+   inline colours. */
+@media (forced-colors: active) {
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) svg {
+    color: inherit !important;
+  }
 }
 
 /* #endregion */
