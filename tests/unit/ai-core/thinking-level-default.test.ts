@@ -4,47 +4,52 @@ import { DEFAULT_EFFORT, effortOf, parseModelEntries, type NamedModelEntry } fro
 import { NAMED_PROVIDERS } from '../../../src/ai/providers/namedProviders';
 
 /**
- * Test profiles pin `effort` on their entries, so they never exercise the shipped path: an entry
- * a user adds without `effort`, read with the `ai.reasoningEffort` setting or its default
- * (`default`: no level sent, the provider's own applies).
+ * The shipped path of an entry whose `requestBody` states no level: the host's level, and without
+ * one none, so the provider's own applies. A level the entry states goes out as written.
  */
-const BASE = { id: 'e', name: 'E', provider: 'anthropic', model: 'm', maxInputTokens: 1000, maxOutputTokens: 100 };
-const entryOf = (raw: object = {}): NamedModelEntry => parseModelEntries([{ ...BASE, ...raw }]).entries[0] as NamedModelEntry;
+const BASE = { id: 'e', name: 'E', provider: 'anthropic' };
+const entryOf = (requestBody: object = {}, provider = 'anthropic'): NamedModelEntry =>
+  parseModelEntries([{ ...BASE, provider, requestBody: { model: 'm', ...requestBody } }]).entries[0] as NamedModelEntry;
 
-describe('shipped thinking level of a named model entry', () => {
-  it('an entry without effort and no setting value sends none, leaving the provider default', () => {
+describe('thinking level of a named model entry', () => {
+  it('an entry without a level and no host value sends none, leaving the provider default', () => {
     expect(DEFAULT_EFFORT).toBe('default');
     expect(effortOf(entryOf())).toBeUndefined();
     expect(effortOf(entryOf(), { defaultEffort: undefined })).toBeUndefined();
   });
 
-  it('the setting sets the level of an entry without effort, as test profiles do with medium; default sends none', () => {
+  it('the host level is the level of an entry without one; default sends none', () => {
     expect(effortOf(entryOf(), { defaultEffort: 'medium' })).toBe('medium');
     expect(effortOf(entryOf(), { defaultEffort: 'high' })).toBe('high');
     expect(effortOf(entryOf(), { defaultEffort: 'default' })).toBeUndefined();
   });
 
-  it("an entry's effort overrides the setting", () => {
-    expect(effortOf(entryOf({ effort: 'low' }), { defaultEffort: 'high' })).toBe('low');
-    expect(effortOf(entryOf({ effort: 'default' }), { defaultEffort: 'high' })).toBeUndefined();
+  it("the entry's level overrides the host's, under the name its API gives it", () => {
+    expect(effortOf(entryOf({ output_config: { effort: 'low' } }), { defaultEffort: 'high' })).toBe('low');
+    expect(effortOf(entryOf({ reasoning: { effort: 'xhigh' } }, 'openai'), { defaultEffort: 'high' })).toBe('xhigh');
   });
 });
 
-describe('a chosen level is sent only where the model takes it', () => {
-  const sentEffort = (model: string, effort?: string) => {
-    const chat = NAMED_PROVIDERS.openai.create(entryOf({ provider: 'openai', model, ...(effort && { effort }) }), { kind: 'api-key', apiKey: 'k' }, false) as ChatOpenAI;
+describe('a level is sent', () => {
+  const sentEffort = (requestBody: object, defaultEffort?: string) => {
+    const chat = NAMED_PROVIDERS.openai.create(entryOf(requestBody, 'openai'), { kind: 'api-key', apiKey: 'k' }, false, { defaultEffort }) as ChatOpenAI;
     return (chat.invocationParams() as { reasoning?: { effort?: string } }).reasoning?.effort;
   };
 
-  it('OpenAI and Azure send it to reasoning models and omit it for others or unknown deployment names', () => {
-    expect(sentEffort('gpt-5')).toBeUndefined();
-    expect(sentEffort('gpt-5', 'medium')).toBe('medium');
-    expect(sentEffort('o3', 'medium')).toBe('medium');
-    expect(sentEffort('gpt-4.1', 'medium')).toBeUndefined();
-    expect(sentEffort('prod-llm', 'medium')).toBeUndefined();
+  it('from the host only to reasoning models, not to others or unknown deployment names', () => {
+    expect(sentEffort({ model: 'gpt-5' })).toBeUndefined();
+    expect(sentEffort({ model: 'gpt-5' }, 'medium')).toBe('medium');
+    expect(sentEffort({ model: 'o3' }, 'medium')).toBe('medium');
+    expect(sentEffort({ model: 'gpt-4.1' }, 'medium')).toBeUndefined();
+    expect(sentEffort({ model: 'prod-llm' }, 'medium')).toBeUndefined();
   });
 
-  it('Anthropic sends neither thinking nor effort when the model capabilities are unknown', () => {
+  it('from the entry whatever the model name', () => {
+    expect(sentEffort({ model: 'prod-llm', reasoning: { effort: 'medium' } })).toBe('medium');
+    expect(sentEffort({ model: 'gpt-4.1', reasoning: { effort: 'low' } })).toBe('low');
+  });
+
+  it('Anthropic sends neither thinking nor a host level when the model capabilities are unknown', () => {
     expect(NAMED_PROVIDERS.anthropic.effort('medium', null)).toEqual({});
     expect(NAMED_PROVIDERS.anthropic.effort('medium', undefined)).toEqual({});
   });

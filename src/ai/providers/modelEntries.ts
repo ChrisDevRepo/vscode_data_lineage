@@ -26,42 +26,41 @@ const NAMED_PROVIDER_LABELS: Readonly<Record<NamedProviderId, string>> = {
 /** The provider's name for the user. */
 export const providerLabel = (provider: NamedProviderId): string => NAMED_PROVIDER_LABELS[provider];
 
-/**
- * An entry is invalid if its body names a field the port owns for the conversation, tool offer,
- * stream shape or output cap. `input` is the Responses name of `messages`.
- */
-const PORT_OWNED_BODY_KEYS: readonly string[] = [
-  'model', 'messages', 'input', 'tools', 'tool_choice', 'stream', 'stream_options',
-  'max_tokens', 'max_completion_tokens', 'max_output_tokens',
-];
-
-/** Named ports own their prompt, result schema, model effort, tools and conversation state. */
-const NAMED_OWNED_BODY_KEYS = [
-  ...PORT_OWNED_BODY_KEYS, 'system', 'instructions', 'prompt', 'thinking', 'effort', 'reasoning',
-  'reasoning_effort', 'output_config', 'response_format', 'text', 'mcp_servers', 'tool_resources',
-  'previous_response_id', 'conversation', 'store', 'background', 'betas', 'cache_control',
+/** Conversation parameters of a vendor request, which the app fills on each call. */
+const APP_FILLED_KEYS: readonly string[] = [
+  'messages', 'input', 'system', 'instructions', 'prompt', 'tools', 'tool_choice', 'stream',
+  'stream_options', 'response_format', 'previous_response_id', 'conversation', 'background',
+  'mcp_servers', 'tool_resources', 'betas', 'cache_control',
+  // Older vendor names of tools, tool choice and answer format.
+  'functions', 'function_call', 'output_format',
 ];
 
 /**
- * Whether a named provider's conversation contract reserves this body key at this value. The one
- * opening is `store: false` on a Responses provider: its requests are not stored.
+ * Whether the app fills this request parameter. Azure also: sequential tool calls (strict tools);
+ * Anthropic also: `thinking`, which must fit the replayed blocks.
  */
-export function isNamedOwnedBodyOption(provider: NamedProviderId, key: string, value: unknown): boolean {
-  if (key === 'store' && value === false) return provider === 'anthropic';
-  return NAMED_OWNED_BODY_KEYS.includes(key) || (provider === 'azure' && key === 'parallel_tool_calls');
+export function isAppFilledKey(provider: NamedProviderId | undefined, key: string): boolean {
+  return APP_FILLED_KEYS.includes(key) || (provider === 'azure' && key === 'parallel_tool_calls')
+    || (provider === 'anthropic' && key === 'thinking');
 }
 
-const RequestBodySchema = z.record(z.string().min(1), z.unknown()).optional();
+/** The vendor's request as the entry states it; `model` is the one parameter the app reads. */
+const RequestBodySchema = z.looseObject({ model: z.string().min(1) });
 
-function checkRequestBody(
-  body: Record<string, unknown> | undefined, isOwned: (key: string, value: unknown) => boolean,
-  ctx: z.RefinementCtx,
-): void {
-  for (const [key, value] of Object.entries(body ?? {})) {
-    if (isOwned(key, value)) {
-      ctx.addIssue({ code: 'custom', path: ['requestBody', key], message: `requestBody key "${key}" is owned by the port` });
-    }
-  }
+/**
+ * The parsed entry: `requestBody` as it is sent, without what the app fills (the answer format
+ * too: `format` of `text` and `output_config`), and its `model` for the readers.
+ */
+function parsed<T extends { readonly requestBody: z.output<typeof RequestBodySchema> }>(
+  entry: T, provider?: NamedProviderId,
+) {
+  const requestBody: Record<string, unknown> = Object.fromEntries(Object.entries(entry.requestBody).flatMap(([key, value]) => {
+    if (isAppFilledKey(provider, key)) return [];
+    if ((key !== 'text' && key !== 'output_config') || (value !== null && !isRecord(value))) return [[key, value]];
+    const { format: _format, ...rest } = value ?? {};
+    return Object.keys(rest).length > 0 ? [[key, rest]] : [];
+  }));
+  return { ...entry, requestBody, model: entry.requestBody.model };
 }
 
 /** Prefix reserved for live models and excluded from configured entry ids. */
@@ -122,9 +121,6 @@ const EntryNameSchema = z.string().min(1).max(MAX_ENTRY_NAME_LENGTH);
 const EntryBase = z.strictObject({
   id: EntryIdSchema,
   name: EntryNameSchema,
-  model: z.string().min(1),
-  maxInputTokens: z.number().int().positive(),
-  maxOutputTokens: z.number().int().positive(),
   requestBody: RequestBodySchema,
 });
 
@@ -132,6 +128,14 @@ const EntryBase = z.strictObject({
 function checkUrl(url: string | undefined, ctx: z.RefinementCtx, validate = baseUrlFault): void {
   const fault = url === undefined ? undefined : validate(url);
   if (fault) ctx.addIssue({ code: 'custom', path: ['url'], message: `url ${fault}` });
+}
+
+/** Adds the issue of a credential in the request, at any depth: settings are plain text. */
+function checkCredentials(body: object, ctx: z.RefinementCtx): void {
+  for (const [name, value] of Object.entries(body)) {
+    if (typeof value === 'object' && value !== null) checkCredentials(value, ctx);
+    if (isCredentialOption(name)) ctx.addIssue({ code: 'custom', path: ['requestBody', name], message: `requestBody "${name}" looks like a credential; store credentials separately from model settings` });
+  }
 }
 
 /** An OpenAI-compatible endpoint as stored in settings. */
@@ -146,43 +150,52 @@ const OpenAiEntrySchema = EntryBase.extend({
   requestHeaders: z.record(z.string().min(1), z.string()).optional(),
 }).superRefine((entry, ctx) => {
   checkUrl(entry.url, ctx);
-  checkRequestBody(entry.requestBody, (key) => PORT_OWNED_BODY_KEYS.includes(key), ctx);
+  checkCredentials(entry.requestBody, ctx);
   for (const name of Object.keys(entry.requestHeaders ?? {})) {
     if (CREDENTIAL_NAME.test(name) || /token/i.test(name)) {
       ctx.addIssue({ code: 'custom', path: ['requestHeaders', name], message: `requestHeaders "${name}" looks like a credential; store credentials separately from model settings` });
     }
   }
-});
+}).transform((entry) => parsed(entry));
 
 /** A valid OpenAI-compatible entry. */
 export type OpenAiModelEntry = z.output<typeof OpenAiEntrySchema>;
 
 /**
  * A named-provider entry: the provider's own LangChain class sends the request, so the entry holds
- * no headers or wire format. `model` is the model name (Azure: the deployment name). `url` is the
- * Azure resource endpoint (required unless the host routes the entry) or an API-key endpoint
- * override.
+ * no headers or wire format. `url` is the Azure resource endpoint (required unless the host routes
+ * the entry) or an API-key endpoint override.
  */
 const NamedEntrySchema = EntryBase.extend({
   provider: z.enum(NAMED_PROVIDER_IDS),
   url: z.string().min(1).optional(),
-  /** Requested thinking level. Defaults to the host setting, else none (the provider default). */
-  effort: z.string().min(1).optional(),
 }).superRefine((entry, ctx) => {
   checkUrl(entry.url, ctx, entry.provider === 'azure' ? azureEndpoint.fault : baseUrlFault);
-  checkRequestBody(entry.requestBody, (key, value) => isNamedOwnedBodyOption(entry.provider, key, value), ctx);
-});
+  checkCredentials(entry.requestBody, ctx);
+}).transform((entry) => parsed(entry, entry.provider));
 
 /** A valid named-provider entry. */
 export type NamedModelEntry = z.output<typeof NamedEntrySchema>;
 
-/** Thinking level of a named entry without an entry or host setting: none (provider default). */
+/** Thinking level of a named entry without an entry or host level: none (provider default). */
 export const DEFAULT_EFFORT = 'default';
 
-/** The entry's thinking level, else the host setting's, else the core default. */
+/** The level the entry states: `reasoning.effort`, on Anthropic `output_config.effort`. */
+export function levelOf(entry: NamedModelEntry): string | undefined {
+  const holder = entry.requestBody[entry.provider === 'anthropic' ? 'output_config' : 'reasoning'];
+  return isRecord(holder) && typeof holder.effort === 'string' ? holder.effort : undefined;
+}
+
+/** The entry's thinking level, else the host's, else the core default. */
 export function effortOf(entry: NamedModelEntry, policy?: { readonly defaultEffort?: string }): string | undefined {
-  const level = entry.effort ?? policy?.defaultEffort ?? DEFAULT_EFFORT;
+  const level = levelOf(entry) ?? policy?.defaultEffort ?? DEFAULT_EFFORT;
   return level === 'default' ? undefined : level;
+}
+
+/** The output cap the entry states, under any vendor name; `undefined` when it states none. */
+export function outputCap(requestBody: Readonly<Record<string, unknown>>): number | undefined {
+  const cap = requestBody.max_output_tokens ?? requestBody.max_completion_tokens ?? requestBody.max_tokens;
+  return typeof cap === 'number' ? cap : undefined;
 }
 
 /** A valid entry of any provider. */
@@ -207,11 +220,13 @@ export interface ModelEntryRead {
 
 /**
  * The thinking level an entry's `requestBody` sets, shown beside its name: `reasoning_effort`
- * (Chat Completions), `reasoning.effort` (Responses) or `thinking.budget_tokens` (Anthropic).
+ * (Chat Completions), `reasoning.effort` (Responses), `output_config.effort` (Anthropic) or
+ * `thinking.budget_tokens` (compatible endpoints).
  */
-export function thinkingLevel(requestBody: Readonly<Record<string, unknown>> | undefined): string | undefined {
-  const { reasoning_effort: effort, reasoning, thinking } = requestBody ?? {};
-  const level = effort ?? (isRecord(reasoning) ? reasoning.effort : undefined) ?? (isRecord(thinking) ? thinking.budget_tokens : undefined);
+export function thinkingLevel(requestBody: Readonly<Record<string, unknown>>): string | undefined {
+  const { reasoning_effort: effort, reasoning, output_config: output, thinking } = requestBody;
+  const level = effort ?? (isRecord(reasoning) ? reasoning.effort : undefined)
+    ?? (isRecord(output) ? output.effort : undefined) ?? (isRecord(thinking) ? thinking.budget_tokens : undefined);
   return typeof level === 'string' || typeof level === 'number' ? String(level) : undefined;
 }
 

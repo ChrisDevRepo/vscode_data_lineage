@@ -8,7 +8,6 @@ import { build } from 'esbuild';
 import { describe, it, expect } from 'vitest';
 import { rootPath } from '../helpers/testUtils';
 import { DEFAULT_CONFIG } from '../../../src/engine/types';
-import { DEFAULT_EFFORT } from '../../../src/ai/providers/namedProviders';
 import {
   automaticContinuation,
   settingGroups,
@@ -96,7 +95,6 @@ const runtimeDefaults: Record<string, unknown> = {
   'dataLineageViz.ai.discoveryTokenBudget': 10_000,
   'dataLineageViz.ai.outputTemplateFile': '',
   'dataLineageViz.ai.provider': 'vscode-lm',
-  'dataLineageViz.ai.reasoningEffort': DEFAULT_EFFORT,
   'dataLineageViz.ai.models': [],
 };
 
@@ -151,7 +149,6 @@ describe('VS Code settings manifest consistency', () => {
     const [group] = settingGroups(keys);
     expect(group.settings.map(d => d.key)).toEqual([
       'ai.enabled',
-      'ai.reasoningEffort',
       'ai.maxRounds',
       'ai.maxTraceColumns',
       'ai.discoveryNodeCap',
@@ -159,7 +156,7 @@ describe('VS Code settings manifest consistency', () => {
     ]);
     expect(settingsFromValues({}, keys).get('ai.enabled')).toBe(true);
     expect(automaticContinuation(settingsFromValues({ [CONTINUATION_KEY]: 150 }, keys))).toBeUndefined();
-    expect(ordered.slice(0, 4)).toEqual(['dataLineageViz.ai.enabled', 'dataLineageViz.ai.provider', 'dataLineageViz.ai.models', 'dataLineageViz.ai.reasoningEffort']);
+    expect(ordered.slice(0, 3)).toEqual(['dataLineageViz.ai.enabled', 'dataLineageViz.ai.provider', 'dataLineageViz.ai.models']);
     expect(ai.map(([, setting]) => setting.order).sort((a, b) => a! - b!)).toEqual(ai.map((_, index) => index + 1));
     for (const [key, setting] of ai) expect(setting.markdownDescription, `${key} says when it applies`).toMatch(/^Applies /);
   });
@@ -256,12 +253,12 @@ describe('VS Code settings manifest consistency', () => {
   });
 
   it('supports default and lockstep enum overrides and rejects invalid overrides', () => {
-    const keys = new Set(['maxNodes', 'layout.edgeStyle', 'ai.enabled', 'ai.reasoningEffort']);
+    const keys = new Set(['maxNodes', 'layout.edgeStyle', 'ai.enabled', 'overview.schemaDoubleClickBehavior']);
     const overridden = settingGroups(keys, {
       maxNodes: { default: 1500 },
       'ai.enabled': { default: false },
       'layout.edgeStyle': { enumFirst: ['straight', 'step'] },
-      'ai.reasoningEffort': { enum: ['default', 'high', 'medium', 'low'], default: 'high' },
+      'overview.schemaDoubleClickBehavior': { enum: ['expandOnly', 'expand'], default: 'expand' },
     });
     expect(findSetting(overridden, 'maxNodes')?.default).toBe(1500);
     expect(findSetting(overridden, 'ai.enabled')?.default).toBe(false);
@@ -270,27 +267,28 @@ describe('VS Code settings manifest consistency', () => {
       enumLabels: ['Straight lines', 'Sharp steps', 'Curves', 'Rounded steps'],
       enumDescriptions: ['Straight lines', 'Sharp steps', 'Curves', 'Rounded steps'],
     });
-    expect(findSetting(overridden, 'ai.reasoningEffort')).toMatchObject({
-      default: 'high',
-      enum: ['default', 'high', 'medium', 'low'],
-      enumLabels: ['Default', 'High', 'Medium', 'Low'],
+    const [first, second] = findSetting(settingGroups(keys), 'overview.schemaDoubleClickBehavior')!.enumLabels!;
+    expect(findSetting(overridden, 'overview.schemaDoubleClickBehavior')).toMatchObject({
+      default: 'expand',
+      enum: ['expandOnly', 'expand'],
+      enumLabels: [second, first],
     });
-    const reader = settingsFromValues({ 'ai.reasoningEffort': 'invalid', 'maxNodes': 'bad' }, keys, {
+    const reader = settingsFromValues({ 'overview.schemaDoubleClickBehavior': 'invalid', 'maxNodes': 'bad' }, keys, {
       maxNodes: { default: 1500 },
       'ai.enabled': { default: false },
-      'ai.reasoningEffort': { default: 'high' },
+      'overview.schemaDoubleClickBehavior': { default: 'expand' },
     });
     expect(reader.get('maxNodes')).toBe(1500);
     expect(reader.get('ai.enabled')).toBe(false);
-    expect(reader.get('ai.reasoningEffort')).toBe('high');
-    const explicit = settingsFromValues({ maxNodes: 3000, 'ai.enabled': true, 'ai.reasoningEffort': 'low' }, keys, {
+    expect(reader.get('overview.schemaDoubleClickBehavior')).toBe('expand');
+    const explicit = settingsFromValues({ maxNodes: 3000, 'ai.enabled': true, 'overview.schemaDoubleClickBehavior': 'expandOnly' }, keys, {
       maxNodes: { default: 1500 },
       'ai.enabled': { default: false },
-      'ai.reasoningEffort': { default: 'high' },
+      'overview.schemaDoubleClickBehavior': { default: 'expand' },
     });
     expect(explicit.get('maxNodes')).toBe(3000);
     expect(explicit.get('ai.enabled')).toBe(true);
-    expect(explicit.get('ai.reasoningEffort')).toBe('low');
+    expect(explicit.get('overview.schemaDoubleClickBehavior')).toBe('expandOnly');
 
     expect(() => settingGroups(keys, { 'layout.edgeStyle': { enum: ['step'], enumFirst: ['step'] } })).toThrow(/both/i);
     expect(() => settingGroups(keys, { 'layout.edgeStyle': { enum: ['default', 'step', 'straight'] } })).toThrow(/missing/i);
@@ -305,7 +303,7 @@ describe('VS Code settings manifest consistency', () => {
     expect(() => settingGroups(keys, { maxNodes: { default: NaN } })).toThrow(/integer/i);
     expect(() => settingGroups(keys, { maxNodes: { default: '100' } })).toThrow(/integer/i);
     expect(() => settingGroups(keys, { 'ai.enabled': { default: 'true' } })).toThrow(/boolean/i);
-    expect(() => settingGroups(keys, { 'ai.reasoningEffort': { default: 'extreme' } })).toThrow(/enum/i);
+    expect(() => settingGroups(keys, { 'overview.schemaDoubleClickBehavior': { default: 'extreme' } })).toThrow(/enum/i);
   });
 
   it('bundles configCore for browsers without package.json or desktop auth declarations', async () => {

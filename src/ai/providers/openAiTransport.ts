@@ -9,7 +9,8 @@ import { AIMessage, type AIMessageChunk, type BaseMessage } from '@langchain/cor
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatOpenAI, type ChatOpenAIResponses } from '@langchain/openai';
 import { createBackgroundSynthesis, type BackgroundAccess } from './backgroundSynthesis';
-import { thinkingLevel, type OpenAiModelEntry } from './modelEntries';
+import { EntryCompletions, EntryResponses } from './entryRequest';
+import { outputCap, thinkingLevel, type OpenAiModelEntry } from './modelEntries';
 import {
   ENTRY_KEY,
   ProviderModelPort,
@@ -121,12 +122,12 @@ export function createChatOpenAi(
   };
   return background
     ? createBackgroundSynthesis(client, background, background.statusReadRetries)
-    : new ChatOpenAI(client);
+    : new ChatOpenAI({ ...client, completions: new EntryCompletions(client), responses: new EntryResponses(client) });
 }
 
 /**
- * The client for one entry. The output cap is the entry's `maxOutputTokens` alone: the client
- * writes the cap key after `requestBody`, which therefore names no cap. `streaming: false` is
+ * The client for one entry. `requestBody` goes as `modelKwargs`, cap included; no cap option is
+ * set, so without one in it no cap is sent. `streaming: false` is
  * LangChain's plain mode (`disableStreaming`); the SDK retries a 5xx there, never inside a started
  * stream. Only this client carries `validatedFetch`, so a 200 body reaches LangChain only when it
  * holds a completion.
@@ -146,9 +147,8 @@ function createChatModel(
     },
     useResponsesApi: responses,
     streaming,
-    // The Responses wire carries the output cap and a non-strict tool schema.
+    // The Responses wire carries a non-strict tool schema.
     ...(responses ? { supportsStrictToolCalling: false } : {}),
-    maxTokens: entry.maxOutputTokens,
     modelKwargs: requestBody,
   }, { submissionRetries: retries });
 }
@@ -156,26 +156,11 @@ function createChatModel(
 /** The SDK aborts at once on a 0 timeout, so its longest timer (about 24 days) stands in. */
 export const NO_REQUEST_TIMEOUT = 2 ** 31 - 1;
 
-type Verbosity = 'low' | 'medium' | 'high';
-
-const isVerbosity = (value: unknown): value is Verbosity => value === 'low' || value === 'medium' || value === 'high';
-
-/**
- * Splits the entry's `requestBody` into the verbosity (the client's `verbosity` call option) and
- * the rest (`modelKwargs`). The client writes `text` (Responses) after `modelKwargs`, so a `text`
- * with more than its verbosity would replace a structured request's `text.format`; it stays in the
- * body. A null sampling value explicitly omits that parameter.
- */
-function splitRequestBody(entry: OpenAiModelEntry): { readonly verbosity?: Verbosity; readonly body: Record<string, unknown> } {
-  const body = Object.fromEntries(Object.entries(entry.requestBody ?? {}).filter(
+/** The entry's `requestBody`; a null sampling value explicitly omits that parameter. */
+function entryBody(entry: OpenAiModelEntry): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(entry.requestBody).filter(
     ([key, value]) => value !== null || (key !== 'temperature' && key !== 'top_p'),
   ));
-  const without = (key: string) => Object.fromEntries(Object.entries(body).filter(([name]) => name !== key));
-  if (entry.apiType === 'responses') {
-    const { text } = body;
-    return isRecord(text) && Object.keys(text).length === 1 && isVerbosity(text.verbosity) ? { verbosity: text.verbosity, body: without('text') } : { body };
-  }
-  return isVerbosity(body.verbosity) ? { verbosity: body.verbosity, body: without('verbosity') } : { body };
 }
 
 function responseMetadata(message: BaseMessage): Record<string, unknown> {
@@ -208,7 +193,7 @@ function projectMessages(
   entry: OpenAiModelEntry,
 ): { readonly messages: BaseMessage[]; readonly previousResponseId?: string } {
   const projected = ownProviderState(messages, entry.id);
-  if (entry.apiType !== 'responses' || entry.requestBody?.store !== true) return { messages: projected };
+  if (entry.apiType !== 'responses' || entry.requestBody.store !== true) return { messages: projected };
   let last = messages.length - 1;
   while (last >= 0 && !(AIMessage.isInstance(messages[last]) && isOwnTurn(messages[last], entry.id))) last -= 1;
   const id: unknown = last >= 0 ? responseMetadata(messages[last]).id : undefined;
@@ -258,7 +243,7 @@ export function hasOpenAiReasoning(message: AIMessage): boolean {
  * @internal test seam: tests pass call options such as `response_format` to the chat it returns.
  */
 export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retries?: number): ProviderChat {
-  const { verbosity, body } = splitRequestBody(entry);
+  const body = entryBody(entry);
   const level = thinkingLevel(entry.requestBody);
   // Streamed only for text the user reads as it arrives; tool and structured calls are plain
   // requests.
@@ -269,7 +254,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retrie
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
-    wire: { lane: 'api-key', ...(level ? { reasoningEffort: level } : {}), maxOutputTokens: entry.maxOutputTokens },
+    wire: { lane: 'api-key', ...(level ? { reasoningEffort: level } : {}), maxOutputTokens: outputCap(entry.requestBody) },
     // The description is served once, as the function description; the parameters are the
     // schema alone.
     structuredSchema: 'function',
@@ -283,7 +268,6 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retrie
         // sets `forcedToolChoice`.
         toolChoice: forced && !entry.forcedToolChoice ? 'auto' : toolChoice,
         options: {
-          ...(verbosity ? { verbosity } : {}),
           ...(request.previousResponseId ? { previous_response_id: request.previousResponseId } : {}),
         },
       };

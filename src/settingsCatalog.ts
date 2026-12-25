@@ -342,7 +342,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
         default: 50,
         minimum: 5,
         maximum: 100,
-        order: 5,
+        order: 4,
         dependsOn: AI_ENABLED,
         description:
           'Maximum rounds per AI deep analysis; each procedure, view or function it reads takes one round.',
@@ -352,7 +352,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
         type: 'integer',
         default: 10,
         minimum: 1,
-        order: 6,
+        order: 5,
         dependsOn: AI_ENABLED,
         description: 'Maximum starting columns one AI column trace may follow.',
       },
@@ -362,7 +362,7 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
         default: 10,
         minimum: 1,
         maximum: 30,
-        order: 7,
+        order: 6,
         dependsOn: AI_ENABLED,
         description:
           'Maximum scope objects in one AI catalog request; above it, a deep analysis is offered for your approval.',
@@ -373,21 +373,10 @@ export const SHARED_SETTING_GROUPS: readonly SettingCatalogGroup[] = [
         default: 10000,
         minimum: 1000,
         maximum: 32000,
-        order: 8,
+        order: 7,
         dependsOn: AI_ENABLED,
         description:
           'Estimated DDL token limit for one AI catalog request; above it, a deep analysis is offered for your approval.',
-      },
-      {
-        key: 'ai.reasoningEffort',
-        type: 'string',
-        enum: ['default', 'low', 'medium', 'high'],
-        enumLabels: ['Default', 'Low', 'Medium', 'High'],
-        default: 'default',
-        order: 4,
-        dependsOn: AI_ENABLED,
-        description:
-          'Thinking level of configured Azure AI Foundry, OpenAI and Anthropic models. Default sends none, so each provider default applies; low, medium or high sends that level. An entry effort setting overrides it. Other OpenAI-compatible endpoints set it in requestBody. Where a model takes no thinking level (such as gpt-4.1, an Azure deployment named prod-llm or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic Models API says what an Anthropic model takes.',
       },
       {
         key: 'ai.automaticContinuationInterval',

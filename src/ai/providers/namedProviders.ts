@@ -34,14 +34,13 @@ import {
   ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION, ANTHROPIC_ADAPTIVE_THINKING,
   ANTHROPIC_BETA_HEADER, ANTHROPIC_THINKING_BINDING_BETA, anthropicStrictSchemaRefused,
 } from './anthropicProtocol';
-import { azureEndpoint, effortOf, type NamedModelEntry, type NamedProviderId } from './modelEntries';
+import { azureEndpoint, effortOf, levelOf, outputCap, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { AZURE_V1_PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, hostRoutes } from './hostRoutes';
 import {
   checkFinish, checkResponsesStream, createChatOpenAi, hasOpenAiReasoning, NO_REQUEST_TIMEOUT, ownProviderState,
   SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
 } from './openAiTransport';
 
-export { DEFAULT_EFFORT } from './modelEntries';
 
 /**
  * The host sends the one request the core built (method, URL, headers, body and cancellation are
@@ -68,10 +67,10 @@ export type Credential = ApiKeyCredential | { readonly kind: 'host'; readonly se
 
 /** One model a provider's listing offers. */
 export interface ListedModel {
-  /** What the entry's `model` holds. */
+  /** What the entry's `requestBody.model` holds. */
   readonly id: string;
   readonly name: string;
-  readonly maxInputTokens?: number;
+  /** The model's own output maximum, listed for an API that requires a cap. */
   readonly maxOutputTokens?: number;
 }
 
@@ -84,11 +83,9 @@ interface NamedProvider {
   readonly endpoint?: typeof azureEndpoint;
   /** Prompt for a provider that identifies models by deployment. */
   readonly modelPrompt?: string;
-  /** Local library profile limits, looked up without a request to the provider. */
-  profileLimits(model: string, credential: ApiKeyCredential): Pick<ListedModel, 'maxInputTokens' | 'maxOutputTokens'>;
   /**
-   * The chat model of `entry` at its `effort` level (absent: the host's `defaultEffort`, else
-   * `DEFAULT_EFFORT`). `streaming` makes it a stream; otherwise one plain request/response.
+   * The chat model of `entry` at its level (none in `requestBody`: the host's `defaultEffort`,
+   * else `DEFAULT_EFFORT`). `streaming` makes it a stream; otherwise one plain request/response.
    */
   create(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel;
   /**
@@ -198,16 +195,26 @@ const cacheSystemPrefix = (message: BaseMessage): BaseMessage => (
     : message
 );
 
+/**
+ * The class option of the host's level, for an entry that states none; the entry's own goes in
+ * `modelKwargs` as written. The class sends its option only for a reasoning-model name.
+ */
+function hostLevel(entry: NamedModelEntry, policy?: InferencePolicy): Pick<ChatOpenAI, 'reasoning'> {
+  const level = levelOf(entry) === undefined ? effortOf(entry, policy) : undefined;
+  if (level === undefined) return {};
+  const { reasoning } = entry.requestBody;
+  return { reasoning: { ...(isRecord(reasoning) ? reasoning : {}), ...NAMED_PROVIDERS[entry.provider].effort(level).reasoning } };
+}
+
 function createOpenAi(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel {
   return createChatOpenAi({
     model: entry.model,
     apiKey: keyOf(credential),
     configuration: endpoint(entry, credential, OPENAI_BASE_URL),
     useResponsesApi: true,
-    maxTokens: entry.maxOutputTokens,
     streaming,
     modelKwargs: entry.requestBody,
-    ...NAMED_PROVIDERS.openai.effort(effortOf(entry, policy)),
+    ...hostLevel(entry, policy),
   }, policy);
 }
 
@@ -253,10 +260,9 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
       ? hostOptions(entry, credential.send, baseURL)
       : { baseURL },
     useResponsesApi: true,
-    maxTokens: entry.maxOutputTokens,
     streaming,
     modelKwargs: entry.requestBody,
-    ...NAMED_PROVIDERS.azure.effort(effortOf(entry, policy)),
+    ...hostLevel(entry, policy),
   }, policy);
 }
 
@@ -283,15 +289,22 @@ function createAnthropic(entry: NamedModelEntry, credential: Credential, streami
   const connection = endpoint(entry, credential, ANTHROPIC_BASE_URL);
   const apiKey = keyOf(credential);
   const level = NAMED_PROVIDERS.anthropic.effort(effortOf(entry, policy), policy?.capabilities);
+  // The client spreads `invocationKwargs` over its own parameters, so the entry's `output_config`
+  // goes as the class option, which also holds the answer format; its fields win over the host's.
+  const { output_config: written, ...rest } = entry.requestBody;
+  const outputConfig = { ...level.outputConfig, ...(isRecord(written) ? written : {}) } as ChatAnthropicInput['outputConfig'] & object;
   return new ChatAnthropic({
     model: entry.model,
     apiKey,
     createClient: (options) => anthropicClient(apiKey, connection, options),
-    maxTokens: entry.maxOutputTokens,
     streaming,
     ...retryPolicyOf(retries),
     ...level,
-    invocationKwargs: entry.requestBody,
+    ...(Object.keys(outputConfig).length > 0 ? { outputConfig } : {}),
+    // A task budget makes the class send its own beta header, which replaces the client's.
+    ...(level.thinking && isRecord(written) && written.task_budget ? { betas: [ANTHROPIC_THINKING_BINDING_BETA] } : {}),
+    // Without `max_tokens` in the entry none is sent, not a default cap of the class.
+    invocationKwargs: { max_tokens: undefined, ...rest },
     // The SDK refuses a plain request whose output cap could run past ten minutes unless the
     // client sets a request timeout: none, as the generic lane has.
     clientOptions: {
@@ -396,12 +409,10 @@ async function listAnthropic(credential: ApiKeyCredential, url: string | undefin
   const client = anthropicClient(credential.apiKey, { baseURL: withoutTrailingSlash(url ?? ANTHROPIC_BASE_URL) });
   const models: ListedModel[] = [];
   for await (const model of client.models.list({ limit: 1000 }, { signal })) {
-    const maxInputTokens = positiveInt(model.max_input_tokens);
     const maxOutputTokens = positiveInt(model.max_tokens);
     models.push({
       id: model.id,
       name: model.display_name,
-      ...(maxInputTokens ? { maxInputTokens } : {}),
       ...(maxOutputTokens ? { maxOutputTokens } : {}),
     });
   }
@@ -421,10 +432,6 @@ async function listOpenAi(credential: ApiKeyCredential, url: string | undefined,
   return models;
 }
 
-const openAiProfileLimits: NamedProvider['profileLimits'] = (model, { apiKey }) => (
-  new ChatOpenAI({ model, apiKey }).profile
-);
-
 /** The named providers, keyed by the entry's `provider`. */
 export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> = {
   azure: {
@@ -432,7 +439,6 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
     create: createAzure,
     endpoint: azureEndpoint,
     modelPrompt: 'Name of the model deployment in Azure AI Foundry',
-    profileLimits: openAiProfileLimits,
     effort: (level) => level === undefined ? {} : { reasoning: { effort: level as OpenAiReasoningEffort } },
     // Azure requires sequential function calls with strict tool schemas.
     callOptions: { strict: true, parallel_tool_calls: false },
@@ -444,7 +450,6 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   openai: {
     api: 'ChatOpenAI/responses',
     create: createOpenAi,
-    profileLimits: openAiProfileLimits,
     effort: (level) => level === undefined ? {} : { reasoning: { effort: level as OpenAiReasoningEffort } },
     callOptions: { strict: true },
     forcedToolChoice: true,
@@ -456,7 +461,6 @@ export const NAMED_PROVIDERS: Readonly<Record<NamedProviderId, NamedProvider>> =
   anthropic: {
     api: 'ChatAnthropic/messages',
     create: createAnthropic,
-    profileLimits: (model, { apiKey }) => new ChatAnthropic({ model, apiKey }).profile,
     // The entry's effort is adaptive thinking. A later call in the turn changes the prompt and
     // tools, so a thinking block signed earlier is another conversation: drop that block and
     // continue. The beta header makes the drop legal. Each part only where the model's
@@ -498,15 +502,15 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
   const requested = effortOf(entry, policy);
   const params = provider.responses ? (streamed as ChatOpenAI).invocationParams() : undefined;
   const effort = (params ? ('reasoning' in params ? params.reasoning?.effort : undefined)
-    : provider.effort(requested, policy.capabilities).outputConfig?.effort) ?? undefined;
-  if (effort !== requested) logger?.warn(`thinking level not sent: entry=${entry.id} model=${entry.model} (the model takes none, or its capabilities are unknown)`);
+    : levelOf(entry) ?? provider.effort(requested, policy.capabilities).outputConfig?.effort) ?? undefined;
+  if (requested !== undefined && effort !== requested) logger?.warn(`thinking level not sent: entry=${entry.id} model=${entry.model} (the model takes none, or its capabilities are unknown)`);
   // Responses can normalize an omitted `strict` to true. Opt out explicitly on the lenient resend.
   const { strict: _strict, ...lenientOptions } = provider.callOptions;
   if (provider.responses) lenientOptions.strict = false;
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: entry.provider, family: entry.model, version: `${provider.api}/api-key` },
-    wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: entry.maxOutputTokens },
+    wire: { lane: 'api-key', ...(effort ? { reasoningEffort: effort } : {}), maxOutputTokens: outputCap(entry.requestBody) },
     structuredOutput: provider.structuredOutput,
     stablePrefixCache: provider.stablePrefixCache,
     request: (messages: readonly BaseMessage[], tools, toolChoice, mode) => ({

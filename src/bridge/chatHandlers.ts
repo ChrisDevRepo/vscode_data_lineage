@@ -46,7 +46,7 @@ interface ModelChoice {
   readonly label: string;
   /** The source the model comes from. */
   readonly group: string;
-  /** The input window the turn budget is sized from. */
+  /** The input window a VS Code model reports, for the turn budget; 0 for an own model. */
   readonly maxInputTokens: number;
 }
 
@@ -54,7 +54,7 @@ const COMPACT_TOKENS = new Intl.NumberFormat('en', { notation: 'compact' });
 
 /**
  * Picker text: `name` plus the known thinking level and input capacity in brackets, e.g.
- * `Sonnet (Medium · 200K input)`. Capacity is the input window, not total context.
+ * `My model (Medium)`. Capacity is the input window, not total context.
  */
 function pickerLabel(name: string, effort: string | undefined, maxInputTokens: number): string {
   const capacity = Number.isFinite(maxInputTokens) && maxInputTokens > 0
@@ -581,9 +581,8 @@ export class ChatController {
         id: entry.id,
         name: entry.name,
         group: isNamedEntry(entry) ? entry.provider : 'api-key',
-        maxInputTokens: entry.maxInputTokens,
-        // A generic entry carries its level in `requestBody`, a named provider's in `effort`.
-        shown: isNamedEntry(entry) ? entry.effort : thinkingLevel(entry.requestBody),
+        maxInputTokens: 0,
+        shown: thinkingLevel(entry.requestBody),
         tag: entry.id,
       }))),
       ...(catalog ?? []).map((model) => ({

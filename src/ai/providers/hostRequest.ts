@@ -7,7 +7,8 @@ import {
   ANTHROPIC_VERSION,
   ANTHROPIC_VERSION_HEADER,
 } from './anthropicProtocol';
-import { DEFAULT_EFFORT, effortOf, isCredentialOption, isNamedOwnedBodyOption, type NamedModelEntry } from './modelEntries';
+import { DEFAULT_EFFORT, effortOf, isAppFilledKey, isCredentialOption, levelOf, type NamedModelEntry } from './modelEntries';
+import { isRecord } from '../../utils/isRecord';
 import { hostRoutes } from './hostRoutes';
 
 /** Restrictions supplied by the trusted host for this model grant. */
@@ -30,12 +31,21 @@ export type HostRequestPolicy = {
 const object = z.record(z.string(), z.json());
 const text = z.strictObject({ type: z.literal('text'), text: z.string() });
 const status = z.enum(['in_progress', 'completed', 'incomplete']).optional();
+/** Exactly the value the entry holds. */
+const exactly = (value: unknown) => z.json().refine(actual => isDeepStrictEqual(actual, value));
+const exactFields = (held: Record<string, unknown>) => (
+  Object.fromEntries(Object.entries(held).map(([key, value]) => [key, exactly(value)]))
+);
 const responsePart = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('input_text'), text: z.string() }),
   z.strictObject({ type: z.literal('output_text'), text: z.string(), annotations: z.array(object),
     logprobs: z.array(object).optional() }),
   z.strictObject({ type: z.literal('refusal'), refusal: z.string() }),
 ]);
+
+const textFormat = z.strictObject({ type: z.literal('json_schema'), name: z.string(), schema: object,
+  description: z.string().optional(), strict: z.boolean().optional() }).optional();
+const outputFormat = z.strictObject({ type: z.literal('json_schema'), schema: object }).optional();
 
 function responses(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.ZodType | undefined) {
   const item = z.discriminatedUnion('type', [
@@ -55,10 +65,10 @@ function responses(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.Zo
     model: z.literal(entry.model),
     input: z.array(item).min(1),
     stream: z.boolean().optional(),
-    max_output_tokens: z.int().positive().max(entry.maxOutputTokens),
+    // A parameter the entry holds replaces this with its exact value.
+    max_output_tokens: z.never().optional(),
     reasoning: (effort ? z.strictObject({ effort }) : z.never()).optional(),
-    text: z.strictObject({ format: z.strictObject({ type: z.literal('json_schema'), name: z.string(),
-      schema: object, description: z.string().optional(), strict: z.boolean().optional() }).optional() }).optional(),
+    text: z.strictObject({ format: textFormat }).optional(),
     tools: z.array(z.strictObject({ type: z.literal('function'), name, description: z.string().optional(),
       parameters: object, strict: z.boolean().optional() })).optional(),
     tool_choice: z.union([z.enum(['auto', 'required', 'none']),
@@ -79,15 +89,14 @@ function messages(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.Zod
   ]);
   return z.strictObject({
     model: z.literal(entry.model),
-    max_tokens: z.int().positive().max(entry.maxOutputTokens),
+    max_tokens: z.never().optional(),
     stream: z.boolean().optional(),
     thinking: z.strictObject({
       type: z.literal(ANTHROPIC_ADAPTIVE_THINKING.type),
       block_binding: z.strictObject({ prefix_mismatch_behavior:
         z.literal(ANTHROPIC_ADAPTIVE_THINKING.block_binding.prefix_mismatch_behavior) }),
     }).optional(),
-    output_config: z.strictObject({ effort: (effort ?? z.never()).optional(),
-      format: z.strictObject({ type: z.literal('json_schema'), schema: object }).optional() })
+    output_config: z.strictObject({ effort: (effort ?? z.never()).optional(), format: outputFormat })
       .refine((v) => v.effort !== undefined || v.format !== undefined, 'output_config must set effort or format')
       .optional(),
     system: z.union([z.string(), z.array(text.extend({
@@ -98,6 +107,21 @@ function messages(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.Zod
     tools: z.array(z.strictObject({ name, description: z.string().optional(),
       input_schema: object, strict: z.boolean().optional() })).optional(),
   });
+}
+
+/**
+ * One parameter the entry holds: exactly its value. Into `reasoning`, `text` and `output_config`
+ * the app also adds the answer format, or the host's level where the entry states none.
+ */
+function entryParameter(
+  entry: NamedModelEntry, key: string, value: unknown, effort: z.ZodType | undefined,
+): z.ZodType {
+  const anthropic = entry.provider === 'anthropic';
+  const level = effort && { effort: effort.optional() };
+  const filled = anthropic
+    ? key === 'output_config' && { format: outputFormat, ...level }
+    : (key === 'text' && { format: textFormat }) || (key === 'reasoning' && level);
+  return filled && isRecord(value) ? z.strictObject({ ...filled, ...exactFields(value) }) : exactly(value);
 }
 
 /** A serialized request on one of the named provider's authorized routes. */
@@ -136,13 +160,15 @@ export function validateHostRequest(
   entry: NamedModelEntry, input: unknown, policy: HostRequestPolicy = {},
 ): ValidatedHostRequest {
   const name = z.string().min(1).refine(value => policy.allowedTools?.includes(value) === true);
-  const levels = entry.effort === undefined && policy.allowedEfforts
+  const levels = levelOf(entry) === undefined && policy.allowedEfforts
     ? policy.allowedEfforts.filter(level => level !== DEFAULT_EFFORT)
     : [effortOf(entry, policy)].filter(level => level !== undefined);
   const effort = levels.length > 0 ? z.literal(levels) : undefined;
   const body = entry.provider === 'anthropic' ? messages(entry, name, effort) : responses(entry, name, effort);
-  const options = Object.fromEntries(Object.entries(entry.requestBody ?? {}).map(([key, value]) => {
-    if (isNamedOwnedBodyOption(entry.provider, key, value) || Object.hasOwn(body.shape, key) ||
+  const options = Object.fromEntries(Object.entries(entry.requestBody).map(([key, value]) => {
+    // A host route stores no request: `store` passes only as false, on a Responses provider.
+    if (isAppFilledKey(entry.provider, key) || (isRecord(value) && 'format' in value) ||
+        (key === 'store' && (value !== false || entry.provider === 'anthropic')) ||
         isCredentialOption(key) || forbiddenOption.test(key)) {
       throw new Error('Invalid host request option.');
     }
@@ -150,7 +176,7 @@ export function validateHostRequest(
     if (!expected.success || !isDeepStrictEqual(value, expected.data)) {
       throw new Error('Invalid host request option.');
     }
-    return [key, z.json().refine(actual => isDeepStrictEqual(actual, expected.data))];
+    return [key, entryParameter(entry, key, expected.data, effort)];
   }));
   const post = z.strictObject({ method: z.literal('POST'), path: z.string(),
     body: body.extend(options) });

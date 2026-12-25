@@ -45,9 +45,9 @@ export interface ModelPortSources {
   /** Set to false when the viewer can add and manage models in chat. */
   readonly readOnlyCatalog?: boolean;
   /**
-   * The thinking level of a named entry that sets no `effort`, read from the host's
-   * `ai.reasoningEffort`; absent or `default`: none, so the provider's own default applies.
-   * Live-model lanes and generic entries never get this option.
+   * The host's thinking level for a named entry whose `requestBody` states none; absent or
+   * `default`: none, so the provider's own default applies. Live-model lanes and generic entries
+   * never get this option.
    */
   readonly reasoningEffort?: string;
   /** The raw configured model list, omitted when the host only lists live models. */

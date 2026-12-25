@@ -58,7 +58,7 @@ export interface WireModelFacts {
   readonly lane?: ModelLane['id'];
   /** Thinking level the request carries (the entry's effort, else the setting's). */
   readonly reasoningEffort?: string;
-  /** Output cap the entry sets (`maxOutputTokens`). */
+  /** Output cap the entry's `requestBody` states. */
   readonly maxOutputTokens?: number;
 }
 
@@ -91,7 +91,7 @@ export type WireEvent =
       readonly system?: string;
       /** SHA-256 of the system instruction; present whenever one was sent. */
       readonly systemHash?: string;
-      /** Input window the request must fit (`maxInputTokens`; 0 when the model reports none). */
+      /** Input window the request must fit; 0 when the model reports none. */
       readonly maxInputTokens?: number;
       /** The request's `o200k_base` count times {@link tokenMargin}, rounded up. */
       readonly estimatedInputTokens?: number;

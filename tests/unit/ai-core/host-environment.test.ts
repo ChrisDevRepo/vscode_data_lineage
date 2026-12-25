@@ -22,7 +22,7 @@ import { shippedTurnBudget } from '../../harness/turnBudget';
  * The host states where it runs (`environment`); the core never probes `self`. The test process
  * has no `self`, so a `browser` value that takes effect proves the option, not the global, decides.
  */
-const BASE = { id: 'e', name: 'E', model: 'm', maxInputTokens: 1000, maxOutputTokens: 100 };
+const BASE = { id: 'e', name: 'E', requestBody: { model: 'm' } };
 const entryOf = (raw: object): NamedModelEntry => parseModelEntries([{ ...BASE, ...raw }]).entries[0] as NamedModelEntry;
 const budget = shippedTurnBudget(1000);
 
@@ -58,8 +58,8 @@ describe('stored credentials by environment', () => {
     await expect(createConfiguredModelPort(sources('browser'), { entryId: 'e', budget }))
       .rejects.toMatchObject({ code: 'no_permission', message: 'Browser inference requires a host-authorized transport.' });
 
-    const entry = entryOf({ provider: 'openai', requestBody: { temperature: 0.2, metadata: { trace: 'fixture' } } });
-    const body = { model: entry.model, max_output_tokens: entry.maxOutputTokens, input: [{ type: 'message', role: 'user', content: 'go' }], ...entry.requestBody };
+    const entry = entryOf({ provider: 'openai', requestBody: { model: 'm', max_output_tokens: 100, temperature: 0.2, metadata: { trace: 'fixture' } } });
+    const body = { ...entry.requestBody, input: [{ type: 'message', role: 'user', content: 'go' }] };
     const serialized = { method: 'POST', path: '/v1/responses', body };
     expect(validateHostRequest(entry, serialized)).toEqual(serialized);
     expect(() => validateHostRequest(entry, { ...serialized, body: { ...body, temperature: 0.3 } })).toThrow();

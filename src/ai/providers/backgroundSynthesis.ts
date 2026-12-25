@@ -1,5 +1,6 @@
-import { ChatOpenAIResponses, type ChatOpenAI } from '@langchain/openai';
+import type { ChatOpenAI, ChatOpenAIResponses } from '@langchain/openai';
 import OpenAI from 'openai';
+import { EntryResponses } from './entryRequest';
 import { cancelledError, ModelPortError } from '../model/modelPort';
 
 /** A host grant bound to the current viewer, deployment, graph and live turn. */
@@ -49,7 +50,7 @@ export function createBackgroundSynthesis(
     ...options.configuration, apiKey: options.apiKey, organization: null, project: null, maxRetries: 0,
   });
 
-  class Synthesis extends ChatOpenAIResponses {
+  class Synthesis extends EntryResponses {
     override completionWithRetry(
       request: OpenAI.Responses.ResponseCreateParamsStreaming, options?: OpenAI.RequestOptions,
     ): Promise<Stream>;

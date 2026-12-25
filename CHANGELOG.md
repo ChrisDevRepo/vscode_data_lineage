@@ -4,7 +4,7 @@
 
 ### Added
 - AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration. It replaces the deprecated `@lineage` chat participant. By default it uses the models VS Code offers, such as GitHub Copilot, with no setup.
-- Your own AI models by API key (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint, with a thinking level setting (`dataLineageViz.ai.reasoningEffort`; `default` leaves each provider's own level).
+- Your own AI models by API key (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint. Each entry's `requestBody` is the provider's request as written, with no token limit from the extension.
 
 ### Changed
 - Improved SQL parsing and redesigned custom parse rules (YAML); see `docs/PARSE_RULES.md`.

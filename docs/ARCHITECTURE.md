@@ -6,7 +6,7 @@ See the [developer guide](DEVELOPER_GUIDE.md) for build and ingestion details an
 
 ## Architectural boundaries
 
-- The LangChain model port supports host-managed models and configured endpoints. Named providers (`azure`, `openai`, `anthropic`) use `ChatOpenAI` with the Responses API (Azure v1) or `ChatAnthropic` with the configured thinking level (`effort`). Other OpenAI-compatible entries use Chat Completions or Responses.
+- The LangChain model port supports host-managed models and configured endpoints. Named providers (`azure`, `openai`, `anthropic`) use `ChatOpenAI` with the Responses API (Azure v1) or `ChatAnthropic`. Other OpenAI-compatible entries use Chat Completions or Responses. Each entry's `requestBody` is sent as written; the conversation comes from the extension.
 - Structured output uses LangChain's `withStructuredOutput`. Named providers use native JSON Schema. Generic OpenAI-compatible entries use function calling and can set `forcedToolChoice` for structured output and required tool calls.
 - `LoadedWorkbench` (`src/components/LoadedWorkbench.tsx`) takes a `HostTransport` and a validated model.
   Its chat dock keeps a collapsed tab when the host supplies no chat (`chatEnabled` false,

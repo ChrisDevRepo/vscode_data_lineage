@@ -584,14 +584,14 @@
             "default": 50,
             "minimum": 5,
             "maximum": 100,
-            "order": 5,
+            "order": 4,
             "markdownDescription": "Applies when AI is on. Maximum rounds per AI deep analysis; each procedure, view or function it reads takes one round."
           },
           "dataLineageViz.ai.maxTraceColumns": {
             "type": "integer",
             "default": 10,
             "minimum": 1,
-            "order": 6,
+            "order": 5,
             "markdownDescription": "Applies when AI is on. Maximum starting columns one AI column trace may follow."
           },
           "dataLineageViz.ai.discoveryNodeCap": {
@@ -599,7 +599,7 @@
             "default": 10,
             "minimum": 1,
             "maximum": 30,
-            "order": 7,
+            "order": 6,
             "markdownDescription": "Applies when AI is on. Maximum scope objects in one AI catalog request; above it, a deep analysis is offered for your approval."
           },
           "dataLineageViz.ai.discoveryTokenBudget": {
@@ -607,13 +607,13 @@
             "default": 10000,
             "minimum": 1000,
             "maximum": 32000,
-            "order": 8,
+            "order": 7,
             "markdownDescription": "Applies when AI is on. Estimated DDL token limit for one AI catalog request; above it, a deep analysis is offered for your approval. [Details](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/FEATURES.md#settings-reference)"
           },
           "dataLineageViz.ai.outputTemplateFile": {
             "type": "string",
             "default": "",
-            "order": 9,
+            "order": 8,
             "markdownDescription": "Applies when AI is on. Path to a custom AI output templates YAML file; empty uses the built-in templates. [Customization guide](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/AI_PROMPTS.md)"
           },
           "dataLineageViz.ai.provider": {
@@ -628,13 +628,6 @@
             ],
             "markdownDescription": "Applies when AI is on. Where the chat models come from: `vscode-lm` (default) uses the models VS Code offers, such as GitHub Copilot, with no setup here; `api-key` uses only your own models in `dataLineageViz.ai.models`, with API keys in VS Code secret storage."
           },
-          "dataLineageViz.ai.reasoningEffort": {
-            "type": "string",
-            "enum": ["default", "low", "medium", "high"],
-            "default": "default",
-            "order": 4,
-            "markdownDescription": "Applies when `dataLineageViz.ai.provider` is `api-key`: only your own API-key models, never VS Code language models such as GitHub Copilot. Thinking level of your own Azure AI Foundry, OpenAI and Anthropic models. `default` (the default) sends none, so each provider's own default applies; `low`, `medium` or `high` sends that level. An entry's `effort` overrides it. Other OpenAI-compatible endpoints set it in `requestBody`. Copilot models use the thinking effort chosen in the Copilot Chat model picker. Where a model takes no thinking level (such as `gpt-4.1`, an Azure deployment named `prod-llm` or Claude Haiku 4.5), the level is omitted with a warning in the log. Anthropic's Models API says what an Anthropic model takes."
-          },
           "dataLineageViz.ai.models": {
             "type": "array",
             "default": [],
@@ -644,13 +637,12 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["id", "name", "model", "maxInputTokens", "maxOutputTokens"],
+              "required": ["id", "name", "requestBody"],
               "allOf": [
                 {
                   "if": { "anyOf": [{ "not": { "required": ["provider"] } }, { "properties": { "provider": { "const": "openai-compatible" } } }] },
                   "then": {
-                    "required": ["url", "apiType"],
-                    "not": { "required": ["effort"] }
+                    "required": ["url", "apiType"]
                   }
                 },
                 {
@@ -669,13 +661,14 @@
                 "name": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Display name." },
                 "provider": { "type": "string", "enum": ["openai-compatible", "azure", "openai", "anthropic"], "default": "openai-compatible", "description": "The provider of the model; absent means an OpenAI-compatible endpoint." },
                 "url": { "type": "string", "markdownDescription": "Use the Azure resource endpoint without an API path, an optional OpenAI or Anthropic override, or the generic API base URL. Use HTTPS (HTTP only on loopback) without a query or fragment." },
-                "model": { "type": "string", "minLength": 1, "markdownDescription": "Model name sent in the request; on Azure, the deployment name." },
-                "effort": { "type": "string", "minLength": 1, "markdownDescription": "Named providers: the thinking level sent with each request, in the provider's own words (for example `low`, `medium`, `high`). Overrides `dataLineageViz.ai.reasoningEffort`. Use `default` to omit the effort level. Omitted, with a warning in the log, where the model takes no thinking level." },
                 "apiType": { "type": "string", "enum": ["chat-completions", "responses"], "description": "Generic endpoints: wire format of the endpoint." },
-                "maxInputTokens": { "type": "integer", "minimum": 1, "description": "Input window of the model in tokens." },
-                "maxOutputTokens": { "type": "integer", "minimum": 1, "description": "Output limit of the model in tokens; sent as the API's output cap. A cap key in `requestBody` (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) makes the entry invalid." },
                 "forcedToolChoice": { "type": "boolean", "description": "Generic endpoints: true sends a forced tool choice (Responses and Chat Completions); absent or false sends `auto`." },
-                "requestBody": { "type": "object", "markdownDescription": "Extra provider request parameters. Named entries also reserve reasoning, prompt, tool, output-format and conversation-state fields. An Azure or OpenAI entry may set `\"store\": false` to ask the provider not to store its responses. On generic endpoints, use `null` for `temperature` or `top_p` to omit that parameter. `model`, `messages`, `input`, `tools`, `tool_choice`, `stream`, `stream_options` and the output-cap keys (`max_tokens`, `max_completion_tokens`, `max_output_tokens`; see `maxOutputTokens`) are owned by the extension. For generic endpoints the thinking level is a key here (`reasoning_effort`, `reasoning.effort` or `thinking.budget_tokens`) and shows in brackets after the name in the chat's model picker." },
+                "requestBody": {
+                  "type": "object",
+                  "required": ["model"],
+                  "properties": { "model": { "type": "string", "minLength": 1, "description": "Model name sent in the request; on Azure, the deployment name." } },
+                  "markdownDescription": "The request parameters of the vendor's API, in its own names and values, sent as written: `model` (Azure: the deployment name), output cap, thinking level, sampling and the rest. Copy them from your provider's documentation. The app sets no token limit; Anthropic requires `max_tokens`. The conversation (messages, tools, tool choice, answer format, streaming; Anthropic `thinking`, Azure `parallel_tool_calls`) always comes from the app. Never a key."
+                },
                 "requestHeaders": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Generic endpoints: extra request headers. Never a key." }
               }
             }

@@ -15,7 +15,7 @@ import { readTurnSettings } from '../../../src/configCore';
 import { shippedTurnBudget } from '../../harness/turnBudget';
 import { scriptedChat } from '../ai-core/helpers/scriptedChat';
 
-const entry = (extra: object) => ({ id: 'e', name: 'E', provider: 'openai', model: 'm', maxInputTokens: 100_000, maxOutputTokens: 8_000, ...extra });
+const entry = (extra: object) => ({ id: 'e', name: 'E', provider: 'openai', requestBody: { model: 'm' }, ...extra });
 const live = { selectionId: 'lm:copilot/m1', id: 'm1', name: 'Model One', vendor: 'copilot', family: 'f', version: '1', maxInputTokens: 1000, model: {} } as unknown as LmModelInfo;
 
 /** The lanes the VS Code host registers. */
@@ -53,7 +53,7 @@ describe('a host with the base lanes only', () => {
     expect(state.groups.some(({ manage }) => manage)).toBe(false);
     expect(state.live).toBeUndefined();
     expect(state.models.map(({ id }) => id)).toEqual(offered);
-    expect(state.models.find(({ id }) => id === 'k')).toEqual({ id: 'k', name: 'E (100K input)', group: 'openai' });
+    expect(state.models.find(({ id }) => id === 'k')).toEqual({ id: 'k', name: 'E', group: 'openai' });
     expect(state.readOnlyCatalog === true).toBe(readOnly);
     expect(state.selectedModelId).toBe(offered[0]);
     await controller.receive({ type: 'chat.selectModel', modelId: 'unknown' });

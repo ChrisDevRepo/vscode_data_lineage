@@ -8,8 +8,8 @@ import * as vscode from 'vscode';
 import { modelUserMessage } from '../ai/model/modelPort';
 import { providerErrorLine, toPortError } from '../ai/model/providerModelPort';
 import {
-  apiKeySecretName, baseUrlFault, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseModelEntries, providerLabel,
-  type ModelEntry, type NamedProviderId,
+  apiKeySecretName, baseUrlFault, DEFAULT_EFFORT, isNamedEntry, levelOf, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseModelEntries,
+  providerLabel, type ModelEntry, type NamedProviderId,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
 import { NAMED_PROVIDERS, type ListedModel } from '../ai/providers/namedProviders';
@@ -17,6 +17,7 @@ import { readTurnSettings } from '../configCore';
 import { calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
 import { errorMessage } from '../utils/errorMessage';
+import { isRecord } from '../utils/isRecord';
 import type { Logger } from '../utils/log';
 import { withCancellableProgress } from './bridgeHost';
 import { notifyWarning } from './notices';
@@ -54,7 +55,25 @@ const API_TYPES: readonly (vscode.QuickPickItem & { apiType: 'chat-completions' 
   { apiType: 'responses', label: 'Responses' },
 ];
 
-const MODEL_LIMIT_FIELDS = ['maxInputTokens', 'maxOutputTokens'] as const;
+/** The levels the wizard offers a named provider; `Default` writes no parameter. */
+const LEVEL_ITEMS: readonly (vscode.QuickPickItem & { level: string })[] = [
+  { level: DEFAULT_EFFORT, label: 'Default', description: 'The provider\'s own default' },
+  { level: 'low', label: 'Low' },
+  { level: 'medium', label: 'Medium' },
+  { level: 'high', label: 'High' },
+];
+
+/**
+ * `requestBody` with `level` as the provider's own parameter (`reasoning.effort`, on Anthropic
+ * `output_config.effort`); `Default` removes it, and an object it leaves empty.
+ */
+function withLevel(body: Record<string, unknown>, lane: NamedProviderId, level: string): Record<string, unknown> {
+  const holder = lane === 'anthropic' ? 'output_config' : 'reasoning';
+  const { [holder]: held, ...rest } = body;
+  const { effort: _effort, ...others } = isRecord(held) ? held : {};
+  if (level !== DEFAULT_EFFORT) return { ...body, [holder]: { ...(isRecord(held) ? held : {}), effort: level } };
+  return Object.keys(others).length > 0 ? { ...body, [holder]: others } : rest;
+}
 
 interface WizardState {
   lane: Lane;
@@ -64,10 +83,10 @@ interface WizardState {
   key?: string;
   name: string;
   apiType?: 'chat-completions' | 'responses';
-  maxInputTokens?: number;
-  maxOutputTokens?: number;
-  /** Limits the selected named model did not supply, including ones the user has entered. */
-  limitsToAsk?: ReadonlyArray<(typeof MODEL_LIMIT_FIELDS)[number]>;
+  /** The chosen thinking level of a named provider. */
+  level: string;
+  /** The listed model's output maximum: `max_tokens`, which Anthropic's API requires. */
+  maxTokens?: number;
   /** The provider's model list, loaded once the credential is known. */
   listing?: readonly ListedModel[];
 }
@@ -75,16 +94,15 @@ interface WizardState {
 const AI_CONFIG_SECTION = 'dataLineageViz.ai';
 const MODELS_SETTING = 'models';
 
-/** Save a tested addition with an id allocated from the latest settings. */
-function addModel(entry: ModelEntry, key: string, secrets: vscode.SecretStorage): Promise<string> {
+/** Save a tested addition, as `written`, with an id allocated from the latest settings. */
+function addModel(entry: ModelEntry, written: object, key: string, secrets: vscode.SecretStorage): Promise<string> {
   return withRawListWrite(AI_CONFIG_SECTION, MODELS_SETTING, async (entries, write) => {
     const id = newEntryId(entry.name, entries);
-    const saved = { ...entry, id };
-    const grant = apiKeySecretName(saved);
+    const grant = apiKeySecretName({ ...entry, id });
     const previousKey = await secrets.get(grant);
     await secrets.store(grant, key);
     try {
-      await write([...entries, saved]);
+      await write([...entries, { ...written, id }]);
     } catch (error) {
       if (previousKey === undefined) await secrets.delete(grant);
       else await secrets.store(grant, previousKey);
@@ -110,22 +128,19 @@ function newEntryId(name: string, taken: readonly unknown[]): string {
 
 const required = (what: string) => (value: string): string | undefined => (value.trim() ? undefined : `${what} is required.`);
 
-const positiveInteger = (what: string) => (value: string): string | undefined => (/^[1-9]\d*$/.test(value.trim()) ? undefined : `${what} must be a whole number above zero.`);
-
 /** The lane an existing entry belongs to. */
 const laneOf = (entry: ModelEntry): Lane => entry.provider ?? 'openai-compatible';
 
-/** Test the endpoint and API key through the chat port. */
-function testConnection(entry: ModelEntry, apiKey: string, logger: Logger): Thenable<string | undefined> {
+/** Test the endpoint and API key through the chat port, on the entry as it is written. */
+function testConnection(entry: ModelEntry, written: object, apiKey: string, logger: Logger): Thenable<string | undefined> {
   return withCancellableProgress(`Testing ${entry.name}…`, async (signal) => {
     try {
       const port = await createConfiguredModelPort(
         {
-          provider: 'api-key', environment: 'node', models: [entry],
-          reasoningEffort: vscode.workspace.getConfiguration(AI_CONFIG_SECTION).get<string>('reasoningEffort'),
+          provider: 'api-key', environment: 'node', models: [written],
           secrets: { get: async (name) => name === apiKeySecretName(entry) ? apiKey : undefined },
         },
-        { entryId: entry.id, signal, budget: calibrateTurnBudget(entry.maxInputTokens, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
+        { entryId: entry.id, signal, budget: calibrateTurnBudget(0, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
       );
       signal.throwIfAborted();
       await port.completeText({ messages: [modelUserMessage(TEST_PROMPT)], phase: 'connection-test', signal });
@@ -163,11 +178,11 @@ async function loadListing(state: WizardState, logger: Logger): Promise<readonly
 
 /**
  * Runs the add (or, with `existing`, edit) wizard and saves the result. Add asks the lane first,
- * then the endpoint, key, model and display name; limits are asked only when the provider list and
- * model profile do not supply them. Edit of a named entry whose model changed drops its effort
- * level and re-reads its limits. The entry is test-connected before it is written, so a wrong URL,
- * key or model name is reported. Nothing is filled in for the user: `requestBody` and the rest are
- * tuned in the settings JSON.
+ * then the endpoint, key, model, a named provider's thinking level and the display name. A chosen
+ * level is written into `requestBody`; Edit shows the one that stands there. Beside it, the wizard
+ * fills `max_tokens` only for a model the Anthropic list offers, with the maximum listed there, and
+ * never asks for it. The entry is test-connected before it is written, so a wrong URL, key or model
+ * name is reported. Every other request parameter is the user's, in the settings JSON.
  *
  * @param existing - Edit keeps the id and fields the wizard does not ask for. A changed base
  *   URL clears the saved key.
@@ -179,14 +194,16 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     void vscode.window.showInformationMessage('Model entries are only used when dataLineageViz.ai.provider is set to "api-key". In "vscode-lm" mode VS Code provides the models.');
     return undefined;
   }
+  // The level that stands in the entry's JSON; Edit offers it even outside the four.
+  const standing = (existing && isNamedEntry(existing) ? levelOf(existing) : undefined) ?? DEFAULT_EFFORT;
+  const levels = LEVEL_ITEMS.some((item) => item.level === standing)
+    ? LEVEL_ITEMS : [...LEVEL_ITEMS, { level: standing, label: standing }];
   const state: WizardState = existing
-    ? { lane: laneOf(existing), url: existing.url ?? '', model: existing.model, name: existing.name }
-    : { lane: 'openai-compatible', url: '', model: '', name: '' };
+    ? { lane: laneOf(existing), url: existing.url ?? '', model: existing.model, name: existing.name, level: standing }
+    : { lane: 'openai-compatible', url: '', model: '', name: '', level: standing };
   const adding = existing === undefined;
   const generic = () => state.lane === 'openai-compatible';
   const provider = () => state.lane === 'openai-compatible' ? undefined : NAMED_PROVIDERS[state.lane];
-  /** A named entry's model changed in Edit; a generic entry keeps its stored limits. */
-  const modelChanged = () => existing !== undefined && !generic() && state.model !== existing.model;
 
   /** The key prompt: a named lane asks it before the model (the list needs it), generic after. */
   const keyStep = (applies: () => boolean): WizardStep => ({
@@ -247,23 +264,17 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         if (typeof answer === 'symbol' || answer === undefined) return outcome(answer);
         const listed = typeof answer === 'object' ? answer.listed : undefined;
         state.model = (listed?.id ?? answer as string).trim();
-        // Limits belong to the model: a changed model reads them again and asks any still unknown.
-        state.limitsToAsk = undefined;
-        if (state.lane !== 'openai-compatible' && (adding || modelChanged())) {
-          const listedLimits = listed?.maxInputTokens !== undefined && listed.maxOutputTokens !== undefined;
-          const key = listedLimits ? undefined : state.key ?? (
-            existing && state.url === (existing.url ?? '')
-              ? await secrets.get(apiKeySecretName(existing)) : undefined
-          );
-          const profile = key === undefined ? undefined : provider()?.profileLimits(
-            state.model, { kind: 'api-key', apiKey: key },
-          );
-          Object.assign(state, { maxInputTokens: listed?.maxInputTokens ?? profile?.maxInputTokens, maxOutputTokens: listed?.maxOutputTokens ?? profile?.maxOutputTokens });
-          state.limitsToAsk = MODEL_LIMIT_FIELDS.filter((field) => state[field] === undefined);
-          logger.debug(`Add AI Model: limits from ${listedLimits ? 'the listing' : 'the model profile'}; ${state.limitsToAsk.length ? 'a limit is still missing and is asked' : 'complete'}`);
-          if (listed) state.name = listed.name;
-        }
+        if (listed) state.name = listed.name;
+        state.maxTokens = listed?.maxOutputTokens;
         return 'next';
+      },
+    },
+    {
+      applies: () => !generic(),
+      run: async (step, totalSteps) => {
+        const answer = await askPick({ step, totalSteps, canGoBack: true, placeholder: 'Thinking level', items: [...levels], active: levels.find((item) => item.level === state.level) });
+        if (typeof answer === 'object') state.level = answer.level;
+        return outcome(answer);
       },
     },
     keyStep(generic),
@@ -286,15 +297,6 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
         return outcome(answer);
       },
     },
-    ...MODEL_LIMIT_FIELDS.map((field): WizardStep => ({
-      applies: () => (generic() ? adding : state.limitsToAsk?.includes(field) === true),
-      run: async (step, totalSteps) => {
-        const what = field === 'maxInputTokens' ? 'Input window of the model in tokens' : 'Output limit of the model in tokens';
-        const answer = await askInput({ step, totalSteps, canGoBack: true, value: state[field]?.toString(), prompt: what, validate: positiveInteger(what) });
-        if (typeof answer === 'string') state[field] = Number(answer.trim());
-        return outcome(answer);
-      },
-    })),
   ];
 
   if (!await runSteps(steps)) return undefined;
@@ -303,27 +305,26 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
     const id = existing?.id ?? newEntryId(state.name, []);
     const stored = existing && readRawList(AI_CONFIG_SECTION, MODELS_SETTING)
       .find((item) => rawId(item) === existing.id) as Record<string, unknown> | undefined;
+    const written = {
+      ...(isRecord(stored?.requestBody) ? stored.requestBody : {}), model: state.model,
+      ...(state.maxTokens === undefined ? {} : { max_tokens: state.maxTokens }),
+    };
+    // An unchanged choice leaves the JSON as the user wrote it.
+    const requestBody = state.lane === 'openai-compatible' || state.level === standing
+      ? written : withLevel(written, state.lane, state.level);
     const fields = existing
-      ? {
-        model: state.model, ...(provider()?.endpoint !== undefined || generic() ? { url: state.url } : {}),
-        ...(modelChanged() ? { maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens } : {}),
-      }
+      ? { ...(provider()?.endpoint !== undefined || generic() ? { url: state.url } : {}), requestBody }
       : generic()
-        ? { url: state.url, model: state.model, apiType: state.apiType, maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens }
-        : {
-          provider: state.lane, model: state.model, ...(state.url ? { url: state.url } : {}),
-          maxInputTokens: state.maxInputTokens, maxOutputTokens: state.maxOutputTokens,
-        };
-    // The level of the old model does not describe the new one.
-    const { effort: _effort, ...withoutLevel } = stored ?? {};
-    const candidate = { ...(existing && modelChanged() ? withoutLevel : stored), id, name: state.name, ...fields };
+        ? { url: state.url, apiType: state.apiType, requestBody }
+        : { provider: state.lane, ...(state.url ? { url: state.url } : {}), requestBody };
+    const candidate = { ...stored, id, name: state.name, ...fields };
     const { entries: [entry], invalid } = parseModelEntries([candidate]);
     if (!entry) throw new Error(`Invalid AI model: ${invalid.flatMap((item) => item.issues).join('; ')}`);
     const secretName = apiKeySecretName(entry);
     const previousSecretName = existing ? apiKeySecretName(existing) : undefined;
     const endpointChanged = previousSecretName !== undefined && previousSecretName !== secretName;
     const key = state.key ?? (existing && !endpointChanged ? await secrets.get(secretName) : undefined);
-    const failure = key === undefined ? undefined : await testConnection(entry, key, logger);
+    const failure = key === undefined ? undefined : await testConnection(entry, candidate, key, logger);
     if (failure === 'cancelled') return undefined;
     if (failure) {
       const choice = await vscode.window.showErrorMessage(failure, 'Edit', SAVE_AND_OPEN, 'Cancel');
@@ -345,7 +346,7 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       });
     } else {
       if (state.key === undefined) throw new Error('An API key is required.');
-      savedId = await addModel(entry, state.key, secrets);
+      savedId = await addModel(entry, candidate, state.key, secrets);
     }
     logger.info(`Saved AI model provider=${laneOf(entry)}${failure ? ' (connection test failed)' : ''}`);
     if (endpointChanged) void vscode.window.showInformationMessage('AI model saved. Its endpoint changed. Use "Data Lineage: Update AI Model Key" to set its key.');
@@ -354,10 +355,10 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
   }
 }
 
-/** Offers the settings JSON, where limits and other entry settings are tuned. */
+/** Offers the settings JSON, where the request parameters are written. */
 async function offerSettingsJson(): Promise<void> {
   const choice = await vscode.window.showInformationMessage(
-    'AI model saved. Tune its limits and other settings in dataLineageViz.ai.models.', OPEN_SETTINGS,
+    'AI model saved. Its request parameters are in dataLineageViz.ai.models.', OPEN_SETTINGS,
   );
   if (choice === OPEN_SETTINGS) await vscode.commands.executeCommand(OPEN_SETTINGS_JSON);
 }
