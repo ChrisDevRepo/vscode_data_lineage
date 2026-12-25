@@ -1,6 +1,0 @@
-{
-  "browser": {
-    "./searchWorker.ts": "./searchWorker.browser.ts",
-    "./sha256.ts": "./sha256.browser.ts"
-  }
-}

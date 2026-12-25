@@ -1,12 +1,12 @@
 /**
- * Lifecycle holder for hold-and-amend AI repair drafts. Domain-neutral: the tool or domain
- * dispatchers decide which fields are preserved. A held draft clears only on success or turn
- * reset, never on a failed retry.
+ * Lifecycle holder for "hold-and-amend" AI repair drafts. Deliberately domain-neutral: it does not
+ * know which fields are safe to preserve or which failures are repairable (tool/domain dispatchers
+ * own those policies). A held draft is cleared only on success or turn reset, never by a failed
+ * retry.
  */
 export class RepairDraftStore<TFull, TAuthorization = undefined> {
   private draft: TFull | null = null;
   private authorization: TAuthorization | null = null;
-  private owedFlag = false;
 
   /** Stores a full draft after a narrow, repairable validation failure. */
   public hold(draft: TFull, authorization?: TAuthorization): void {
@@ -24,39 +24,46 @@ export class RepairDraftStore<TFull, TAuthorization = undefined> {
     return this.authorization;
   }
 
-  /** Whether the domain owes something on the accepted call; kept until {@link clear}. */
-  public get owed(): boolean {
-    return this.owedFlag;
-  }
-
-  /** Records the obligation of {@link owed}. */
-  public markOwed(): void {
-    this.owedFlag = true;
-  }
-
-  /** Clears the held draft and the obligation on success or turn reset. */
+  /** Clears the held draft on success or turn reset. */
   public clear(): void {
     this.draft = null;
     this.authorization = null;
-    this.owedFlag = false;
   }
 
   /**
-   * Overlays keyed patch entries on held entries in place; a new key appends. Unnamed held entries
-   * are kept as authored.
+   * Merges keyed patch entries into held entries: a patch entry overlays the held entry with the
+   * same key in place, a new key appends, and `{ remove: true }` drops the held entry (a key not
+   * held is a no-op). Every held entry the patch does not name is kept as authored.
    *
    * @param keyOf - Identity of an entry; the caller owns any key normalization.
    */
   public static mergeByKey<T extends object>(
     held: readonly T[],
-    patch: ReadonlyArray<Partial<T>>,
+    patch: ReadonlyArray<Partial<T> & { remove?: boolean }>,
     keyOf: (entry: Partial<T>) => string,
   ): T[] {
     const byKey = new Map(held.map(entry => [keyOf(entry), entry]));
-    for (const entry of patch) {
-      const key = keyOf(entry);
-      byKey.set(key, { ...byKey.get(key), ...entry } as T);
+    for (const { remove, ...entry } of patch) {
+      const key = keyOf(entry as Partial<T>);
+      if (remove) byKey.delete(key);
+      else byKey.set(key, { ...byKey.get(key), ...entry } as T);
     }
     return [...byKey.values()];
   }
+}
+
+/**
+ * The one resend rule every held-draft hint states for a keyed list, so no tool teaches a second
+ * contract for the same merge ({@link RepairDraftStore.mergeByKey}).
+ *
+ * @param field - The list field a resend carries, e.g. `sections`.
+ * @param key - What identifies an entry, e.g. `label` or `angle`.
+ * @param partialFields - The entry fields the stage accepts and a resent entry may omit to keep the
+ *   held value, the first being the body a new key needs; absent for a list whose entries are only
+ *   replaced by key.
+ */
+export function keyedResendRule(field: string, key: string, partialFields: readonly string[] = []): string {
+  const rule = `${field}: resend only the entries you add or change, each under its held ${key}; a held entry left unnamed is kept as authored.`;
+  if (partialFields.length === 0) return rule;
+  return `${rule} Omit a resent entry's ${partialFields.join(' or ')} to keep the held value; a ${key} not on file appends a new entry and needs its ${partialFields[0]}; {${key}: …, remove: true} drops a held entry.`;
 }

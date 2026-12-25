@@ -1,47 +1,59 @@
 /**
- * Pure retrieval functions behind the AI read tools. CT and BB lifecycle tools are handled by
- * `NavigationEngine` through `handlers/`. Payload formatting is in `support/aiPresenter.ts`; input
- * normalization in `support/inputNormalization.ts`.
+ * AI tool pure functions — zero VS Code imports.
+ * Retrieval functions invoked through the shared tool registry.
+ * CT and BB lifecycle tools are handled by `NavigationEngine` through `toolProvider.ts`.
+ *
+ * This file owns RETRIEVAL ONLY. Payload formatting lives in aiPresenter.ts; input normalization in
+ * inputNormalization.ts.
  */
+import { bfsFromNode } from 'graphology-traversal';
 import type Graph from 'graphology';
-import { z } from 'zod';
 import {
+  DEFAULT_CONFIG,
   type DatabaseModel,
   type LineageNode,
+  type ObjectType,
   type AnalysisType,
-  type AnalysisConfig,
-  SCRIPT_TYPES,
+  type NeighborIndex,
 } from '../../engine/types';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { schemaKey } from '../../utils/sql';
+import { sanitizeForLog } from '../../utils/log';
 import { runAnalysis as runGraphAnalysis } from '../../engine/graphAnalysis';
 import { ColumnStore } from '../../engine/columnStore';
-import { countShownNodes, countVisibleNodes, userFilterAdmits, visibleModel } from '../../engine/shared/modelFilters';
-import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../../engine/shared/lineageTrace';
-import { TRACE_ALL_LEVELS } from '../../engine/shared/bridgeContract';
+import { countVisibleNodes, userFilterAdmits } from '../../engine/shared/modelFilters';
 import { searchCatalog, searchColumns, compileSearchRegex, regexRejectHint, SEARCH_LINE_MAX_CHARS, type SearchableNode } from '../../utils/modelSearch';
 import { executeIsolatedRegexSearch, RegexSearchExecutionError } from '../support/isolatedRegexSearch';
-import { logNormalizations, normalizeNodeIds, normalizeSearchQueryInput } from '../support/inputNormalization';
+import { normalizeSearchQueryInput } from '../support/inputNormalization';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import {
   strip, edgeApiType,
   presentNode, presentColumn, presentColumnCompact, presentFkCompact,
   presentSchema, presentNeighbor, presentFilter, presentForeignKeys,
 } from '../support/aiPresenter';
-import { conflictingNoteIndexes, type CreateGraphPreviewInput, type GetPathInput, type GetScopeBundleInput, WHOLE_CHAIN_DEPTH } from './toolSchemas';
+import { type GetScopeBundleInput } from './toolSchemas';
 
 
 import {
-  checkScopeTokens,
+  checkScopeBudget,
+  estimateTokens,
   REGEX_MAX_LENGTH,
+  type DiscoveryBudgetRejection,
   type TurnTokenBudget,
 } from '../support/tokenBudget';
-import { countTokens } from '../support/tokenCount';
-import { makeRejection, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
-import { buildBareGraph, getNodeColumns, getNodeDdl } from '../support/graphUtils';
-import { projectObject } from '../../engine/shared/objectDetail';
+import { makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { getNodeColumns, getNodeDdl, SCRIPT_TYPES } from '../support/graphUtils';
 import { getModelNodeMap } from './handlers/toolServices';
 import { REJECTION_CODES } from '../support/rejectionCodes';
+import { cursorOffset, nextCursor } from '../support/text';
+
+/** Column-match rows one `lineage_search_objects` page carries; the rest is read with `cursor`. */
+const COLUMN_SEARCH_PAGE = 50;
+
+/** Builds an id→type lookup for {@link edgeApiType}'s `sourceNodeType` argument. */
+function buildNodeTypeById(model: DatabaseModel): Map<string, string> {
+  return new Map(model.nodes.map(n => [n.id, n.type]));
+}
 
 /**
  * Builds a lookup map for edges between nodes.
@@ -50,11 +62,11 @@ import { REJECTION_CODES } from '../support/rejectionCodes';
  * @returns A map where the key is "sourceId→targetId" and the value is the API-compatible edge
  *   type.
  */
-function buildEdgeTypeMap(model: DatabaseModel): Map<string, string> {
-  const nodeMap = getModelNodeMap(model);
+export function buildEdgeTypeMap(model: DatabaseModel): Map<string, string> {
+  const nodeTypeById = buildNodeTypeById(model);
   const m = new Map<string, string>();
   for (const e of model.edges) {
-    m.set(`${e.source}→${e.target}`, edgeApiType(e, nodeMap.get(e.source)?.type ?? ''));
+    m.set(`${e.source}→${e.target}`, edgeApiType(e, nodeTypeById.get(e.source) ?? ''));
   }
   return m;
 }
@@ -73,8 +85,9 @@ function getModelEdgeTypeMap(model: DatabaseModel): Map<string, string> {
 
 
 /**
- * Map of `Schema.Name` to unresolved DDL references (identifiers absent from the model), so the
- * AI can see external dependencies or missing objects.
+ * Source-aware map of "Schema.Name" to unresolved references: identifiers found in the DDL during
+ * parsing that do not exist in the model, so the AI can see potential external dependencies or
+ * missing objects.
  */
 export function buildUnrelatedMap(model: DatabaseModel): Map<string, string[]> {
   const m = new Map<string, string[]>();
@@ -91,15 +104,22 @@ export function buildUnrelatedMap(model: DatabaseModel): Map<string, string[]> {
 
 
 /**
- * The focus node of an exploration hop: DDL, columns, foreign keys and unresolved references.
+ * Constructs the "Focus Node" object for exploration hop contexts: the node's metadata (DDL,
+ * columns, foreign keys, unresolved references) in a shape the agent analyzes during a hop.
  *
- * @param identifierCaseSensitive - Source policy shared with the unresolved-reference map.
+ * @param store - Optional high-fidelity column store.
+ * @param ddlKey - Key for the DDL property (defaults to 'ddl').
+ * @param neighborIndex - Optional pre-computed index attaching in/out edge metadata.
+ * @param identifierCaseSensitive - Checked source policy shared with the unresolved-reference map.
  */
 export function buildHopFocusNode(
   node: LineageNode,
   nodeMap: Map<string, LineageNode>,
   unrelatedMap: Map<string, string[]>,
   store?: ColumnStore,
+  ddlKey = 'ddl',
+  neighborIndex?: NeighborIndex,
+  edgeTypeMap?: Map<string, string>,
   identifierCaseSensitive = false,
 ): Record<string, unknown> {
   const focusNode: Record<string, unknown> = {
@@ -108,7 +128,7 @@ export function buildHopFocusNode(
   const ddl = getNodeDdl(node.id, nodeMap, store);
   const cols = getNodeColumns(node.id, nodeMap, store);
   if (SCRIPT_TYPES.has(node.type) && ddl) {
-    focusNode.bb_ddl = ddl;
+    focusNode[ddlKey] = ddl;
   } else if (cols?.length) {
     focusNode.cols = cols.map(c => presentColumnCompact(c));
   }
@@ -119,24 +139,29 @@ export function buildHopFocusNode(
   const unrel = unrelatedMap.get(unrelKey);
   if (unrel?.length) focusNode.unresolved_refs = unrel;
 
-  return strip(focusNode);
+  const result = strip(focusNode) as Record<string, unknown>;
+
+  if (!SCRIPT_TYPES.has(node.type) && neighborIndex && edgeTypeMap) {
+    const entry = neighborIndex[node.id] ?? { in: [], out: [] };
+    result.in  = entry.in.map(nid  => presentNeighbor(nid, node.id, nodeMap, edgeTypeMap, true));
+    result.out = entry.out.map(nid => presentNeighbor(nid, node.id, nodeMap, edgeTypeMap, false));
+  }
+
+  return result;
 }
 
 /**
- * Project orientation for the AI: schema list, node/edge stats and the active filter. The object
- * catalog belongs to `lineage_search_objects` and `lineage_get_scope_bundle`, so no per-node list
- * is returned.
- *
- * @param bookmark - The objects of the bookmark applied on screen; its count is carried in the
- *   filter block as `filter.bookmark_nodes`, not as a filter member.
+ * High-level project context for the AI: orientation only (schema list, node/edge stats, active UI
+ * filter). The object catalog is `lineage_search_objects`' or `lineage_get_scope_bundle`'s job;
+ * inlining it here duplicated those tools rather than orienting toward them, so no per-node list is
+ * returned.
  */
 export function getContext(
   model: DatabaseModel,
   activeFilter: SerializedFilterState | null,
   projectName: string | null,
-  bookmark?: ReadonlySet<string>,
 ) {
-  const visibleNodes = countShownNodes(model, activeFilter, bookmark);
+  const visibleNodes = countVisibleNodes(model, activeFilter);
 
   return {
     project_name:  projectName,
@@ -146,68 +171,81 @@ export function getContext(
     model_stats:   { nodes: model.nodes.length, edges: model.edges.length },
     schemas:       model.schemas.map(s => presentSchema(s)),
     visible_nodes: visibleNodes,
-    filter:        activeFilter ? presentFilter(activeFilter, bookmark?.size) : null,
+    filter:        activeFilter ? presentFilter(activeFilter) : null,
   };
 }
 
 
-/** The bound of the normalized `lineage_search_objects` query; its fault is the size fault. */
-const SEARCH_QUERY_BOUND = z.object({ query: z.string().max(REGEX_MAX_LENGTH) });
-
 /**
- * The `invalid_regex` rejection of the DDL regex search; `hint` is the repair of a pattern that
- * does not compile.
+ * The one wording for "list a whole schema", shared by both rejections that offer that repair. The
+ * repair is the arguments object alone, with no value left to infer and no wrong value named, since
+ * naming a forbidden reading makes it the most salient token in the hint.
  */
-const invalidQuery = (variant: 'too_long' | 'deadline' | 'not_compiled', hint?: string): ToolRejection => makeRejection({
-  fault: { code: REJECTION_CODES.invalidRegex, variant, path: ['query'], facts: { limit: REGEX_MAX_LENGTH, ...(hint ? { hint } : {}) }, typed: false },
-  reasonGroup: 'plain',
-});
+const LIST_SCHEMA_REPAIR = 'To list a whole schema, send arguments {"query": "", "schemas": ["<schema>"]}.';
 
 /**
- * Wildcard tokens meaning "match everything". Honoured only with an explicit `schemas[]` scope,
- * where "list everything in this schema" is the one meaning; without one, `query_not_a_name`.
+ * Bare tokens meaning "match everything" in any wildcard idiom (SQL `%`, glob `*`, regex `.*`),
+ * independent of `mode`. Recognized only with an explicit `schemas[]` scope, where "list everything
+ * in this schema" is the one available meaning (the precondition `listAllInSchemas` uses for an
+ * empty query). Without a schema scope "everything" is unbounded and the token fails like any
+ * invalid pattern (`invalid_regex` in regex mode, `query_not_a_name` in substring mode).
  */
 const WILDCARD_ALL_TOKENS = new Set(['*', '.*', '%']);
 
 /**
- * Validates a search query. It is matched literally as a substring, so punctuation-only input
- * matches nothing and is rejected. No length limit: a one-character substring is servable.
+ * Validates a substring-mode search query. The query is matched literally, so one of only regex
+ * punctuation matches nothing (the second rejection); "matches everything" is true only of a
+ * regex-mode pattern. Length is not limited: one character is a servable substring and volume is
+ * owned by the evidence-share measurement that answers an oversized result with `result_too_large`.
+ * Punctuation-only queries land on `query_not_a_name`, which names the mode that serves them.
  *
  * @returns `null` for a usable query; otherwise the rejection naming the fix.
  */
 function validateQuery(query: string): ToolRejection | null {
   const trimmed = query.trim();
   if (trimmed.length < 1) {
-    return makeRejection({ fault: { code: REJECTION_CODES.queryTooShort, path: ['query'], typed: false }, reasonGroup: 'plain' });
+    return makeRejection({ code: REJECTION_CODES.queryTooShort, hint: `Send a name fragment — any part of an object or column name. ${LIST_SCHEMA_REPAIR}` });
   }
   if (/^["'`.*?+^$]+$/.test(trimmed)) {
-    return makeRejection({ fault: { code: REJECTION_CODES.queryNotAName, path: ['query'], typed: false }, reasonGroup: 'plain' });
+    return makeRejection({ code: REJECTION_CODES.queryNotAName, hint: `Substring mode matches the query literally, and this is punctuation only — no object name contains it. Send a real name fragment, or set mode:"regex" to use it as a pattern. ${LIST_SCHEMA_REPAIR}` });
   }
   return null;
 }
 
 
 /**
- * Searches objects by name or column name. `by_type` is tallied on the same pass that tags the
- * rows, so it cannot drift from the list it summarizes. `name_match` is `unique` or `ambiguous`
- * with ids for an exact name (narrowed to the user's filtered scope when possible). A
- * schema-restricted search with no results names matches found in other schemas in its hint.
+ * Searches objects by name or column name, fuzzy or regex. A schema-restricted search with no
+ * results is retried globally.
  *
- * @param offeredTools - Hints may name only the tools available in this host and chat stage.
+ * `by_type` is the one home of the type breakdown: the rows `total` counts, tallied on the pass
+ * that tags them, so a per-heading number served here cannot drift from the list it heads.
+ * `name_match` resolves a typed object name: rows whose name equals the query, narrowed to the
+ * user's filtered scope when any sits in it, as `unique` or `ambiguous` with ids; absent for regex,
+ * list-all and substring-only hits.
+ *
+ * @param offeredTools - The tools the current stage serves (`getAllowedLmToolNames`); a hint names
+ *   only these.
  * @param activeFilter - Current UI filter state to tag results.
- * @param onDebug - Optional debug sink; logs a `[Normalize]` line when the query is rewritten
- *   (e.g. `[dbo].[FactSales]` into schema `dbo` and name `FactSales`).
+ * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `normalizeSearchQueryInput`
+ *   rewrites the query (e.g. `[dbo].[FactSales]` into schema `dbo` and name `FactSales`).
+ * @returns Matches with metadata, the `by_type` breakdown and AI hints.
  */
-export function searchObjects(
+export async function searchObjects(
   model: DatabaseModel,
-  offeredTools: Pick<ReadonlySet<string>, 'has'>,
+  offeredTools: ReadonlySet<string>,
   query: string,
+  types?: ObjectType[],
   schemas?: string[],
+  mode: 'substring' | 'regex' = 'substring',
   activeFilter?: SerializedFilterState | null,
   onDebug?: (msg: string) => void,
+  cursor?: string,
+  signal?: AbortSignal,
 ) {
-  const allSchemas = [...new Set(model.nodes.map(n => n.schema).filter(Boolean))];
-  const normalizedQuery = normalizeSearchQueryInput(query, { nodeMap: getModelNodeMap(model), schemas: allSchemas, identifierCaseSensitive: model.identifierCaseSensitive });
+  const isRegex = mode === 'regex';
+  const normalizedQuery = isRegex
+    ? { query, schemaHint: undefined }
+    : normalizeSearchQueryInput(query, { nodeMap: getModelNodeMap(model), schemas: [...new Set(model.nodes.map(n => n.schema))], identifierCaseSensitive: model.identifierCaseSensitive });
   if (normalizedQuery.schemaHint || normalizedQuery.query !== query.trim()) {
     onDebug?.(`[Normalize] tool=search_objects field=query from=${JSON.stringify(query)} to=${JSON.stringify(normalizedQuery.query)}${normalizedQuery.schemaHint ? ` schema_hint=${JSON.stringify(normalizedQuery.schemaHint)}` : ''}`);
   }
@@ -216,43 +254,79 @@ export function searchObjects(
       ? schemas
       : (normalizedQuery.schemaHint ? [normalizedQuery.schemaHint] : undefined);
   const appliedSchemaFilter: string[] | null = normalizedSchemas && normalizedSchemas.length > 0 ? [...normalizedSchemas] : null;
-  const isWildcardAllQuery = (appliedSchemaFilter?.length ?? 0) > 0 && WILDCARD_ALL_TOKENS.has(normalizedQuery.query.trim());
+  const isWildcardAllQuery = (appliedSchemaFilter?.length ?? 0) > 0
+    && WILDCARD_ALL_TOKENS.has((isRegex ? query : normalizedQuery.query).trim());
 
-  // The length is a shape check of the schema's kind, on the normalized name: a bracketed
-  // multi-part reference is longer than the name it searches. A wildcard token is far below it.
-  const bound = SEARCH_QUERY_BOUND.safeParse({ query: normalizedQuery.query });
-  if (!bound.success) return rejectionFromZodError(bound.error, { code: REJECTION_CODES.invalidInput, input: { query: normalizedQuery.query } });
+  if (!isWildcardAllQuery && normalizedQuery.query.length > REGEX_MAX_LENGTH) {
+    return makeRejection({ code: REJECTION_CODES.invalidRegex, hint: `Query exceeds maximum length of ${REGEX_MAX_LENGTH} characters.` });
+  }
 
-  const effectiveQuery = isWildcardAllQuery ? '' : normalizedQuery.query.trim();
+  const effectiveQuery = isWildcardAllQuery ? '' : (isRegex ? normalizedQuery.query : normalizedQuery.query.trim());
+  if (isRegex && !isWildcardAllQuery) {
+    const compiled = compileSearchRegex(effectiveQuery);
+    if (!compiled.ok) {
+      return makeRejection({ code: REJECTION_CODES.invalidRegex, hint: regexRejectHint(effectiveQuery, compiled) });
+    }
+  }
   const listAllInSchemas = effectiveQuery.length === 0 && (appliedSchemaFilter?.length ?? 0) > 0;
 
-  if (!listAllInSchemas) {
+  if (!isRegex && !listAllInSchemas) {
     const rejection = validateQuery(normalizedQuery.query);
     if (rejection) return rejection;
   }
 
+  const typeSet   = types?.length ? new Set<ObjectType>(types) : undefined;
   const requestedSchemaKeys = appliedSchemaFilter ? new Set(appliedSchemaFilter.map(s => schemaKey(s, model.identifierCaseSensitive))) : undefined;
   const schemaSet = requestedSchemaKeys ? new Set(model.nodes.map(n => n.schema).filter(s => requestedSchemaKeys.has(schemaKey(s, model.identifierCaseSensitive)))) : undefined;
   const catalogNodes = schemaSet ? model.nodes.filter(n => schemaSet.has(n.schema)) : model.nodes;
 
-  const nameHits = listAllInSchemas
-    ? (catalogNodes as SearchableNode[])
-    : searchCatalog(catalogNodes, effectiveQuery, Number.MAX_SAFE_INTEGER);
+  const isolatedCatalog = async (schemaFilter: Set<string> | undefined, limit: number): Promise<SearchableNode[] | ToolRejection> => {
+    try {
+      const reply = await executeIsolatedRegexSearch({
+        kind: 'catalog', pattern: effectiveQuery,
+        nodes: (schemaFilter ? model.nodes.filter(n => schemaFilter.has(n.schema)) : model.nodes).map(({ id, name, schema, type }) => ({ id, name, schema, type })),
+        types: typeSet ? [...typeSet] : undefined,
+        schemas: schemaFilter ? [...schemaFilter] : undefined, limit,
+      }, signal);
+      if (!reply.ok || reply.kind !== 'catalog') throw new Error('Search worker did not return a catalog result.');
+      const hits = new Set(reply.ids);
+      return model.nodes.filter(node => hits.has(node.id));
+    } catch (error: unknown) {
+      if (error instanceof RegexSearchExecutionError && error.reason === 'deadline') {
+        return makeRejection({ code: REJECTION_CODES.invalidRegex, hint: 'The isolated regex search did not finish before its execution deadline; no results were returned. Simplify the pattern or narrow the search filters.' });
+      }
+      throw error;
+    }
+  };
+  const offset = cursorOffset(cursor);
+  const regexHits = isRegex && !listAllInSchemas && offset === 0 ? await isolatedCatalog(schemaSet, Number.MAX_SAFE_INTEGER) : null;
+  if (regexHits && !Array.isArray(regexHits)) return regexHits;
+  const nameHits = offset > 0 ? [] : listAllInSchemas
+    ? (catalogNodes as SearchableNode[]).filter(n => !typeSet || typeSet.has(n.type))
+    : regexHits ?? searchCatalog(
+        catalogNodes,
+        effectiveQuery,
+        typeSet,
+        undefined,
+        Number.MAX_SAFE_INTEGER,
+        mode,
+      );
 
   let columnNodes = model.nodes as SearchableNode[];
   if (schemaSet) columnNodes = columnNodes.filter(n => schemaSet.has(n.schema));
-  const columnHits = !listAllInSchemas
+  if (typeSet && typeSet.size > 0) columnNodes = columnNodes.filter(n => typeSet.has(n.type));
+  const allColumnHits = !isRegex && !listAllInSchemas
     ? searchColumns(columnNodes, effectiveQuery, Number.MAX_SAFE_INTEGER)
     : [];
+  const columnHits = allColumnHits.slice(offset, offset + COLUMN_SEARCH_PAGE);
+  const columnCursor = nextCursor(offset + COLUMN_SEARCH_PAGE, allColumnHits.length);
   const seenIds = new Set(nameHits.map(n => n.id));
-  const matchedColumns = new Map(columnHits.map(h => [h.node.id, h.snippet]));
 
   const nameMatchLabel: 'name' | 'schema' = listAllInSchemas ? 'schema' : 'name';
   const results = [
     ...nameHits.map(n => ({
       ...presentNode(n, model.neighborIndex),
       match: nameMatchLabel,
-      ...(matchedColumns.has(n.id) ? { matched_columns: matchedColumns.get(n.id) } : {}),
     })),
     ...columnHits
       .filter(h => !seenIds.has(h.node.id))
@@ -281,58 +355,79 @@ export function searchObjects(
     [...typeCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
   );
 
-  const exactNameRows = listAllInSchemas
+  const exactNameRows = isRegex || listAllInSchemas
     ? []
     : taggedResults.filter(r => r.match === 'name' && schemaKey(String((r as Record<string, unknown>).n), model.identifierCaseSensitive) === schemaKey(effectiveQuery, model.identifierCaseSensitive));
   const inScopeRows = exactNameRows.filter(r => r.in_user_filter);
   const resolvedIds = (inScopeRows.length > 0 ? inScopeRows : exactNameRows).map(r => String((r as Record<string, unknown>).id));
 
   const visibleNodeCount = countVisibleNodes(model, activeFilter);
-  const filterContext = activeFilter && visibleNodeCount < model.nodes.length ? {
-    active_schemas: activeFilter.schemas,
-    active_types: activeFilter.types,
-    focus_schemas: activeFilter.focusSchemas?.length ? activeFilter.focusSchemas : null,
-    hide_isolated: activeFilter.hideIsolated ?? false,
+  const filterContext = {
+    active_schemas: activeFilter?.schemas?.length ? activeFilter.schemas : null,
+    active_types: activeFilter?.types?.length ? activeFilter.types : null,
+    focus_schemas: activeFilter?.focusSchemas?.length ? activeFilter.focusSchemas : null,
+    hide_isolated: activeFilter?.hideIsolated ?? false,
     visible_node_count: visibleNodeCount,
     total_node_count: model.nodes.length,
-    all_schemas: allSchemas,
-  } : null;
+    all_schemas: [...new Set(model.nodes.map(n => n.schema))],
+  };
 
   const base = {
     results: taggedResults,
     total: taggedResults.length,
     by_type: byType,
-    ...(filterContext ? { filter_context: filterContext } : {}),
+    filter_context: filterContext,
     ...(resolvedIds.length > 0 ? { name_match: { status: resolvedIds.length === 1 ? 'unique' : 'ambiguous', ids: resolvedIds } } : {}),
+    ...(columnCursor !== undefined ? { next_cursor: columnCursor } : {}),
   };
 
   if (taggedResults.length === 0) {
     if (appliedSchemaFilter) {
-      const crossHits = searchCatalog(model.nodes, effectiveQuery, 10);
+      const crossHits = isRegex && !listAllInSchemas
+        ? await isolatedCatalog(undefined, 10)
+        : searchCatalog(model.nodes, effectiveQuery, typeSet, undefined, 10);
+      if (!Array.isArray(crossHits)) return crossHits;
       const foundSchemas = crossHits.length > 0
-        ? [...new Set(crossHits.map(n => n.schema).filter(Boolean))]
+        ? [...new Set(crossHits.map(n => n.schema))]
         : [];
       const schemaHint = foundSchemas.length > 0
-        ? ` Matches in [${foundSchemas.join(', ')}] without the schema filter.${offeredTools.has('lineage_search_ddl') ? ' For DDL, use search_ddl.' : ''}`
-        : ' Search without the schema filter, then shorter parts of the name.';
+        ? ` "${effectiveQuery}" exists in [${foundSchemas.join(', ')}] — retry without schema filter${offeredTools.has('lineage_search_ddl') ? ' or use search_ddl' : ''}.`
+        : '';
       return {
         ...base,
         ai_hint: `0 results in schemas [${appliedSchemaFilter.join(', ')}].${schemaHint}`,
       };
     }
+    const options = [
+      ...(offeredTools.has('lineage_search_ddl') ? ['try search_ddl for DDL body matches'] : []),
+      ...(isRegex ? [] : ['try regex mode']),
+      'broaden with fewer filters',
+    ];
+    const advice = options.length > 1 ? `${options.slice(0, -1).join(', ')}, or ${options[options.length - 1]}` : options[0];
     return {
       ...base,
-      ai_hint: `No results for "${effectiveQuery}". The name may be misspelled, shortened or paraphrased: search shorter parts of it before answering that it does not exist.${offeredTools.has('lineage_search_ddl') ? ' search_ddl finds DDL body matches.' : ''}`,
+      ai_hint: `No results for "${effectiveQuery}". ${advice[0].toUpperCase()}${advice.slice(1)}.`,
     };
   }
   return base;
 }
 
 
+/** Neighbours per direction one `lineage_get_object_detail` page carries; the rest via `cursor`. */
+const NEIGHBOR_PAGE = 25;
+
 /**
- * Full metadata for one object (DDL, columns, neighbors): the primary drill-down tool. Every
- * upstream and downstream neighbor, the DDL and the column list arrive in one reply.
+ * Corrective hint on every per-id `not_found` rejection that names an object id — points the model
+ * at the search tool instead of leaving it to guess a corrected id.
+ */
+const SEARCH_OBJECTS_HINT = 'Call lineage_search_objects to find the exact object ID.';
+
+/**
+ * Full metadata for one object (DDL, columns, neighbors): the primary drill-down tool. Upstream and
+ * downstream neighbors are paged with `cursor`; DDL and column lists always arrive in full on the
+ * first page.
  *
+ * @param cursor - Neighbour page cursor from a previous call.
  * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `id` resolves to a different
  *   canonical spelling.
  * @returns The object representation or a "not_found" error.
@@ -340,26 +435,46 @@ export function searchObjects(
 export function getObjectDetail(
   model: DatabaseModel,
   id: string,
-  store?: ColumnStore,
+  store?: import('../../engine/columnStore').ColumnStore,
+  cursor?: string,
   onDebug?: (msg: string) => void,
 ): object {
   const nodeMap = getModelNodeMap(model);
-  const { input: { id: normalizedId }, normalizations } = normalizeNodeIds({ id }, ['id'], nodeMap, model.identifierCaseSensitive);
-  if (onDebug) logNormalizations({ debug: onDebug }, 'get_object_detail', normalizations);
+  const normalizedId = resolveModelNodeId(id, nodeMap, model.identifierCaseSensitive) ?? '';
+  if (normalizedId && normalizedId !== id) {
+    onDebug?.(`[Normalize] tool=get_object_detail field=id from=${sanitizeForLog(id)} to=${sanitizeForLog(normalizedId)}`);
+  }
   const node      = nodeMap.get(normalizedId);
   if (!node) {
-    return makeRejection({ fault: { code: REJECTION_CODES.notFound, path: ['id'], typed: false } });
+    return makeRejection({ code: REJECTION_CODES.notFound, hint: SEARCH_OBJECTS_HINT, detail: { id } });
   }
 
   const neighbors = model.neighborIndex[normalizedId] ?? { in: [], out: [] };
   const edgeMap   = getModelEdgeTypeMap(model);
 
-  const up = neighbors.in.map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, true));
-  const dn = neighbors.out.map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, false));
+  const upRaw  = neighbors.in;
+  const dnRaw  = neighbors.out;
+  const offset = cursorOffset(cursor);
+  const up     = upRaw.slice(offset, offset + NEIGHBOR_PAGE).map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, true));
+  const dn     = dnRaw.slice(offset, offset + NEIGHBOR_PAGE).map(nid => presentNeighbor(nid, normalizedId, nodeMap, edgeMap, false));
+  const upMore = Math.max(0, upRaw.length - offset - NEIGHBOR_PAGE);
+  const dnMore = Math.max(0, dnRaw.length - offset - NEIGHBOR_PAGE);
+  const neighborCursor = nextCursor(offset + NEIGHBOR_PAGE, Math.max(upRaw.length, dnRaw.length));
 
-  const detail = projectObject(node, store);
-  const columns    = detail.columns?.map(c => presentColumn(c)) ?? undefined;
-  const foreignKeys = presentForeignKeys(detail.foreignKeys) ?? null;
+  if (offset > 0) {
+    return strip({
+      id: node.id,
+      up: up.length > 0 ? up : undefined,
+      dn: dn.length > 0 ? dn : undefined,
+      up_more: upMore > 0 ? upMore : undefined,
+      dn_more: dnMore > 0 ? dnMore : undefined,
+      next_cursor: neighborCursor,
+    });
+  }
+
+  const cols = getNodeColumns(node.id, nodeMap, store);
+  const columns    = cols?.map(c => presentColumn(c)) ?? undefined;
+  const foreignKeys = presentForeignKeys(node.fks) ?? null;
 
   const base: Record<string, unknown> = strip({
     id:           node.id,
@@ -372,6 +487,9 @@ export function getObjectDetail(
     foreign_keys:  foreignKeys || undefined,
     up:            up.length > 0 ? up : undefined,
     dn:            dn.length > 0 ? dn : undefined,
+    up_more:       upMore > 0 ? upMore : undefined,
+    dn_more:       dnMore > 0 ? dnMore : undefined,
+    next_cursor:   neighborCursor,
   });
 
   const ddl = getNodeDdl(node.id, nodeMap, store) ?? null;
@@ -384,85 +502,117 @@ export function getObjectDetail(
 }
 
 /**
- * The graph view's trace by level (`traceNodeWithLevels`) in one call, so multi-object lineage
- * asks need no per-node detail calls. The scope must fit the discovery node cap; with
- * `include_ddl` the DDL budget is enforced before the payload is built. The walk stays within the
- * user filter, or runs on the whole model when the origin is outside it. With `include_dml`
- * false, write, delete and exec edges are dropped first.
+ * A bounded BFS scope in one call, optionally with all DDL, so the AI can answer multi-object
+ * lineage asks without chaining per-node detail calls. With `include_ddl` the discovery scope
+ * budget guard is enforced before the payload is materialized. An omitted `include_ddl` attaches
+ * the bodies only when they fit; otherwise the reply carries `ddl_withheld: 'over_budget'`, the
+ * only signal that bodies exist but were held back, so the deeper analysis can be offered.
  *
- * @param graph - The whole model's graph.
- * @param activeFilter - The user's filter, or null when none is set.
  * @param budget - The calling turn's budget the discovery guard is measured against.
- * @param answerOnly - The caller can open no exploration (a follow-up on a presented result, or a
- *   turn with the approval card held): an over-budget scope is refused with that variant's hint
- *   and no `scope_proposal`.
  * @param onDebug - Optional debug sink; logs a `[Normalize]` line when `origin` resolves to a
  *   different canonical spelling.
  */
 export function getScopeBundle(
   model: DatabaseModel,
   graph: Graph,
-  activeFilter: SerializedFilterState | null,
   input: GetScopeBundleInput,
   budget: TurnTokenBudget,
-  answerOnly: 'follow_up' | 'card_open' | false,
-  store?: ColumnStore,
+  store?: import('../../engine/columnStore').ColumnStore,
   onDebug?: (msg: string) => void,
-) {
+): object {
   const nodeMap = getModelNodeMap(model);
-  const { input: { origin }, normalizations } = normalizeNodeIds({ origin: input.origin }, ['origin'], nodeMap, model.identifierCaseSensitive);
-  if (onDebug) logNormalizations({ debug: onDebug }, 'get_scope_bundle', normalizations);
+  const origin = resolveModelNodeId(input.origin, nodeMap, model.identifierCaseSensitive) ?? '';
+  if (origin && origin !== input.origin) {
+    onDebug?.(`[Normalize] tool=get_scope_bundle field=origin from=${sanitizeForLog(input.origin)} to=${sanitizeForLog(origin)}`);
+  }
   const originNode = nodeMap.get(origin);
   if (!originNode) {
-    return makeRejection({ fault: { code: REJECTION_CODES.notFound, variant: 'origin', path: ['origin'], typed: false } });
+    return makeRejection({ code: REJECTION_CODES.notFound, hint: 'Call lineage_search_objects to resolve the canonical origin ID.', detail: { origin: input.origin } });
   }
 
+  const direction = input.direction ?? 'bidirectional';
   const includeDdl = input.include_ddl;
-  const { upstream_depth: upstreamDepth, downstream_depth: downstreamDepth } = input;
+  const symmetricDepth = input.depth ?? 3;
+  const upstreamDepth = direction === 'bidirectional' ? (input.upstream_depth ?? symmetricDepth) : undefined;
+  const downstreamDepth = direction === 'bidirectional' ? (input.downstream_depth ?? symmetricDepth) : undefined;
+  const singleDepth = input.depth ?? 3;
 
-  if (upstreamDepth === 0 && downstreamDepth === 0) {
-    const code = REJECTION_CODES.asymmetricDepthBothZero;
-    return makeRejection({ code, faults: ['upstream_depth', 'downstream_depth'].map(field => ({ code, variant: 'scope' as const, path: [field], typed: false })) });
+  if (direction === 'bidirectional' && upstreamDepth === 0 && downstreamDepth === 0) {
+    return makeRejection({
+      code: REJECTION_CODES.asymmetricDepthBothZero,
+      hint: 'upstream_depth and downstream_depth are both 0, which would return only the origin node with no neighbors. Set at least one side above 0, or call lineage_get_object_detail for a single object.',
+    });
   }
 
-  const full = input.include_dml ? graph : buildBareGraph(walkedModel(model, false));
-  const walkGraph = activeFilter
-    ? resolveBfsGraph(origin, false, buildBareGraph(walkedModel(visibleModel(model, activeFilter), input.include_dml)), full).bfsGraph!
-    : full;
-  const levels = (depth: number) => (depth === WHOLE_CHAIN_DEPTH ? TRACE_ALL_LEVELS : depth);
+  const scopeIds = new Set<string>([origin]);
   const upstreamDistance = new Map<string, number>();
   const downstreamDistance = new Map<string, number>();
-  const { nodeIds, edgeIds } = traceNodeWithLevels(walkGraph, origin, levels(upstreamDepth), levels(downstreamDepth),
-    (id, side, level) => (side === 'upstream' ? upstreamDistance : downstreamDistance).set(id, level));
+  let nodeBudgetExceeded = false;
+  const walkWithCap = (
+    mode: 'inbound' | 'outbound' | 'directed',
+    depthIntent: number | 'all',
+    distance?: Map<string, number>,
+  ): void => {
+    const maxDepth = depthIntent === 'all' ? Number.POSITIVE_INFINITY : depthIntent;
+    if (maxDepth <= 0) return;
+    bfsFromNode(graph, origin, (key, _attr, depth) => {
+      if (nodeBudgetExceeded || depth > maxDepth) return true;
+      const id = String(key);
+      scopeIds.add(id);
+      distance?.set(id, depth);
+      if (checkScopeBudget(budget, scopeIds.size, 0)) nodeBudgetExceeded = true;
+      return false;
+    }, { mode });
+  };
 
-  // An answer-only turn gets a correction; a first trace is offered the scope as a proposal.
-  const overBudgetScope = (nodes: number, tokens: number, bytes: number) => (answerOnly
-    ? checkScopeTokens(budget, nodes, tokens, bytes, { variant: answerOnly })
-    : checkScopeTokens(budget, nodes, tokens, bytes, {}, {
-      scope_proposal: { origin: originNode.id, upstream_depth: upstreamDepth, downstream_depth: downstreamDepth },
-    }));
+  if (direction === 'upstream') {
+    walkWithCap('inbound', singleDepth, upstreamDistance);
+  } else if (direction === 'downstream') {
+    walkWithCap('outbound', singleDepth, downstreamDistance);
+  } else {
+    walkWithCap('inbound', upstreamDepth!, upstreamDistance);
+    walkWithCap('outbound', downstreamDepth!, downstreamDistance);
+  }
 
-  const overCap = overBudgetScope(nodeIds.size, 0, 0);
-  if (overCap) return overCap;
+  const overBudgetScopeReply = (admission: DiscoveryBudgetRejection): ToolRejection => ({
+    ...admission,
+    detail: {
+      ...admission.detail,
+      scope_proposal: {
+        origin: originNode.id,
+        direction,
+        depth: singleDepth,
+        upstream_depth: upstreamDepth,
+        downstream_depth: downstreamDepth,
+      },
+    },
+  });
+
+  if (nodeBudgetExceeded) {
+    const admission = checkScopeBudget(budget, scopeIds.size, 0);
+    if (admission) return overBudgetScopeReply(admission);
+  }
 
   let ddlChars = 0;
-  let ddlTokens = 0;
-  for (const id of nodeIds) {
+  for (const id of scopeIds) {
     const ddl = getNodeDdl(id, nodeMap, store);
-    if (!ddl) continue;
-    ddlChars += ddl.length;
-    ddlTokens += countTokens(ddl, budget.tokenMargin.value);
+    if (ddl) ddlChars += ddl.length;
   }
-  if (includeDdl) {
-    const admission = overBudgetScope(nodeIds.size, ddlTokens, ddlChars);
-    if (admission) return admission;
+  const ddlFits = checkScopeBudget(budget, 0, ddlChars) === null;
+  if (includeDdl && !ddlFits) {
+    const admission = checkScopeBudget(budget, scopeIds.size, ddlChars);
+    if (admission) return overBudgetScopeReply(admission);
   }
+  const effectiveIncludeDdl = includeDdl === false
+    ? false
+    : (includeDdl === true || ddlChars > 0) && ddlFits;
 
-  const edges = edgeRows(model, walkGraph, edgeIds);
+  const edges = model.edges
+    .filter(e => scopeIds.has(e.source) && scopeIds.has(e.target))
+    .map(e => [e.source, e.target, edgeApiType(e, nodeMap.get(e.source)?.type ?? '')] as [string, string, string]);
 
   const edgeTypeMap = getModelEdgeTypeMap(model);
-  const admits = activeFilter ? userFilterAdmits(model, activeFilter) : null;
-  const nodes = [...nodeIds]
+  const nodes = [...scopeIds]
     .map(id => nodeMap.get(id))
     .filter((n): n is LineageNode => !!n)
     .map(n => {
@@ -476,26 +626,28 @@ export function getScopeBundle(
         uh: upstreamDistance.get(n.id),
         dh: downstreamDistance.get(n.id),
       };
-      if (includeDdl && SCRIPT_TYPES.has(n.type)) {
+      if (effectiveIncludeDdl && SCRIPT_TYPES.has(n.type)) {
         payload.ddl = getNodeDdl(n.id, nodeMap, store) ?? null;
-      } else if (includeDdl) {
+      } else if (effectiveIncludeDdl) {
         const cols = getNodeColumns(n.id, nodeMap, store);
         if (cols?.length) payload.cols = cols.map(c => presentColumn(c));
       }
-      return { id: n.id, ...strip(payload), in_user_filter: admits ? admits(n) : true };
+      return strip(payload);
     });
 
   return {
     origin: originNode.id,
-    direction: 'bidirectional',
-    upstream_depth: upstreamDepth,
-    downstream_depth: downstreamDepth,
-    include_ddl: includeDdl,
+    direction,
+    depth: direction === 'bidirectional' ? undefined : singleDepth,
+    upstream_depth: direction === 'bidirectional' ? (upstreamDepth ?? null) : undefined,
+    downstream_depth: direction === 'bidirectional' ? (downstreamDepth ?? null) : undefined,
+    include_ddl: effectiveIncludeDdl,
+    ...(includeDdl === undefined && ddlChars > 0 && !ddlFits ? { ddl_withheld: 'over_budget' as const } : {}),
     scope: {
       nodes: nodes.length,
       edges: edges.length,
       estimated_ddl_chars: ddlChars,
-      estimated_ddl_tokens: ddlTokens,
+      estimated_ddl_tokens: estimateTokens(ddlChars),
     },
     nodes,
     edges,
@@ -503,145 +655,16 @@ export function getScopeBundle(
 }
 
 
-/** `[source, target, type]` of each graph edge, typed as the other tools type them. */
-function edgeRows(model: DatabaseModel, graph: Graph, edgeIds: Iterable<string>): Array<[string, string, string]> {
-  const types = getModelEdgeTypeMap(model);
-  return [...edgeIds].map(edge => {
-    const [source, target] = [graph.source(edge), graph.target(edge)];
-    return [source, target, types.get(`${source}→${target}`)!];
-  });
-}
-
-/** `[source, target, type]` of every model edge, of any type, with both ends in `ids`. */
-export function edgesAmong(model: DatabaseModel, ids: ReadonlySet<string>): Array<[string, string, string]> {
-  const types = getModelEdgeTypeMap(model);
-  return model.edges
-    .filter(e => ids.has(e.source) && ids.has(e.target))
-    .map(e => [e.source, e.target, types.get(`${e.source}→${e.target}`)!]);
-}
-
-/** The model a trace or path walks: every edge, or without the write, delete and exec edges. */
-function walkedModel(model: DatabaseModel, includeDml: boolean): DatabaseModel {
-  if (includeDml) return model;
-  const types = getModelEdgeTypeMap(model);
-  return { ...model, edges: model.edges.filter(e => types.get(`${e.source}→${e.target}`) === 'read') };
-}
-
-/** One object row of the graph tools, marked in or out of the user filter. */
-function graphNodeRows(model: DatabaseModel, activeFilter: SerializedFilterState | null, ids: Iterable<string>, levels?: (id: string) => object) {
-  const nodeMap = getModelNodeMap(model);
-  const admits = activeFilter ? userFilterAdmits(model, activeFilter) : null;
-  return [...ids].map(id => {
-    const node = nodeMap.get(id)!;
-    return { id: node.id, ...presentNode(node, model.neighborIndex), ...levels?.(id), in_user_filter: admits ? admits(node) : true };
-  });
-}
-
 /**
- * Canonical ids of `raw` (`pointers[i]` locates `raw[i]` in the call), or the `not_found`
- * rejection naming the fields whose id the model does not hold.
- */
-function resolveGraphIds(model: DatabaseModel, raw: readonly string[], pointers: readonly string[]): string[] | ToolRejection {
-  const nodeMap = getModelNodeMap(model);
-  const resolved = raw.map(id => resolveModelNodeId(id, nodeMap, model.identifierCaseSensitive));
-  const unknown = pointers.filter((_, index) => !resolved[index]);
-  if (unknown.length > 0) return makeRejection({ code: REJECTION_CODES.notFound, faults: unknown.map(pointer => ({ code: REJECTION_CODES.notFound, path: pointer.slice(1).split('/'), typed: false })) });
-  return resolved as string[];
-}
-
-/**
- * The graph view's Find Path (`computeShortestPath`) on the full model, as the view runs it: nodes
- * in path order, `found: false` with no nodes when neither direction connects them.
- */
-export function getPath(model: DatabaseModel, activeFilter: SerializedFilterState | null, input: GetPathInput): object {
-  const ids = resolveGraphIds(model, [input.start, input.end], ['/start', '/end']);
-  if (!Array.isArray(ids)) return ids;
-  const [start, end] = ids;
-  const graph = buildBareGraph(walkedModel(model, input.include_dml));
-  const path = computeShortestPath(graph, start, end);
-  return {
-    start,
-    end,
-    found: path !== null,
-    nodes: graphNodeRows(model, activeFilter, path?.nodeIds ?? []),
-    edges: edgeRows(model, graph, path?.edgeIds ?? []),
-  };
-}
-
-/**
- * Resolves a graph preview's node ids to canonical ids and collects the edges among `ids`. Styling
- * applies only to shown objects, and a node carries one section badge, so a node outside `ids` or
- * in two sections is rejected with one fault per path.
- */
-export function getGraphPreviewScope(model: DatabaseModel, activeFilter: SerializedFilterState | null, input: CreateGraphPreviewInput) {
-  const { highlight_groups: highlights, sections, notes } = input;
-  const located = [
-    ...input.ids.map((id, i) => [id, `/ids/${i}`] as const),
-    ...highlights.flatMap((group, g) => group.node_ids.map((id, i) => [id, `/highlight_groups/${g}/node_ids/${i}`] as const)),
-    ...sections.flatMap((section, s) => section.node_ids.map((id, i) => [id, `/sections/${s}/node_ids/${i}`] as const)),
-    ...notes.map((note, n) => [note.node_id, `/notes/${n}/node_id`] as const),
-  ];
-  const raw = located.map(([id]) => id);
-  const resolved = resolveGraphIds(model, raw, located.map(([, pointer]) => pointer));
-  if (!Array.isArray(resolved)) return resolved;
-  const canonical = new Map(raw.map((id, index) => [id, resolved[index]]));
-  const canon = (id: string) => canonical.get(id)!;
-  const inScope = new Set(input.ids.map(canon));
-
-  const faults: Array<{ path: string; id: string; section?: number; repeatedNote?: true }> = [];
-  const checkInScope = (path: string, rawId: string): boolean => {
-    const id = canon(rawId);
-    if (inScope.has(id)) return true;
-    faults.push({ path, id });
-    return false;
-  };
-  highlights.forEach((group, g) => group.node_ids.forEach((id, n) => checkInScope(`/highlight_groups/${g}/node_ids/${n}`, id)));
-  const sectionOf = new Map<string, number>();
-  sections.forEach((section, s) => section.node_ids.forEach((rawId, n) => {
-    const path = `/sections/${s}/node_ids/${n}`;
-    if (!checkInScope(path, rawId)) return;
-    const id = canon(rawId);
-    const first = sectionOf.get(id);
-    if (first === undefined) sectionOf.set(id, s);
-    else if (first !== s) faults.push({ path, id, section: first });
-  }));
-  notes.forEach((note, n) => checkInScope(`/notes/${n}/node_id`, note.node_id));
-  for (const n of conflictingNoteIndexes(notes, note => canon(note.node_id))) {
-    faults.push({ path: `/notes/${n}/node_id`, id: canon(notes[n]!.node_id), repeatedNote: true });
-  }
-  if (faults.length > 0) {
-    return makeRejection({
-      code: REJECTION_CODES.validation,
-      faults: faults.map(({ path, id, section, repeatedNote }) => (repeatedNote
-        ? { code: 'repeated_node_id' as const, variant: 'notes' as const, path: path.slice(1).split('/'), facts: {}, typed: false as const }
-        : {
-          code: REJECTION_CODES.validation,
-          variant: section === undefined ? 'not_in_ids' : 'two_sections',
-          path: path.slice(1).split('/'),
-          facts: { section, id },
-          typed: false as const,
-        })),
-      detail: { ids: [...new Set(faults.map(fault => fault.id))] },
-    });
-  }
-
-  return {
-    nodeIds: [...inScope],
-    nodes: graphNodeRows(model, activeFilter, inScope),
-    edges: edgesAmong(model, inScope),
-    view: {
-      highlight_groups: highlights.map(group => ({ ...group, node_ids: group.node_ids.map(canon) })),
-      sections: sections.map(section => ({ ...section, node_ids: section.node_ids.map(canon) })),
-      notes: notes.map(note => ({ ...note, node_id: canon(note.node_id) })),
-    },
-  };
-}
-
-/**
- * Columns (with type and nullability) and foreign keys of neighbor nodes, for pruning decisions
- * when the focus SQL hides them, e.g. `SELECT * FROM dbo.FactSales`. No DDL bodies: DDL is for
- * discovery and synthesis (`get_object_detail`). Callers validate ids with
- * `NavigationEngine.validateNeighborIds`.
+ * Structural metadata (columns with type/nullability, foreign keys) for neighbor nodes: the SM
+ * ACTIVE pruning-verification affordance, for when a focus procedure uses a wildcard reference
+ * (`SELECT * FROM dbo.FactSales`) and the neighbor's columns cannot be seen from its body, so the
+ * AI can decide prune vs. keep. Returns no DDL bodies: DDL is reserved for discovery and synthesis
+ * (`get_object_detail`); in SM hops the only DDL seen is the focus's `bb_ddl` from
+ * `buildHopFocusNode`.
+ *
+ * The caller validates that ids are direct neighbors of the focus within the active BFS scope
+ * (`NavigationEngine.validateNeighborIds`).
  *
  * @param ids - Canonical node ids that passed `NavigationEngine.validateNeighborIds`.
  * @returns `{ results: [...], total }`, one row per id. `columns` is always present, `[]` for an
@@ -677,21 +700,49 @@ export function getNeighborColumns(
 
 
 /**
- * Structural graph analysis (hubs, islands, longest paths, cycles) on the user's filtered graph,
- * with the sidebar's config so both report the same groups.
+ * Structural graph analysis (hubs, islands, longest paths, cycles) with deterministic engine logic,
+ * so the AI can reason about topology and change-risk hotspots without retrieving every node.
  *
- * @param filter - The mirrored user filter; null analyzes the whole model.
+ * @param type - Analysis to perform ('hubs', 'islands', 'longest_path', 'cycles').
+ * @param budget - The calling turn's budget the discovery guard is measured against.
+ * @param minDegree - Minimum degree for a hub.
+ * @param maxSize - Maximum component size for an island.
+ * @param longestPathMinNodes - Minimum node count for a path to count as "long".
  */
 export function runAnalysis(
-  model: DatabaseModel,
-  filter: SerializedFilterState | null,
+  graph: Graph,
   type: AnalysisType,
-  analysis: AnalysisConfig,
-  maxNodes: number,
+  budget: TurnTokenBudget,
+  minDegree?: number,
+  maxSize?: number,
+  longestPathMinNodes?: number,
 ): object {
-  // The sidebar lists orphans with Hide Isolated off.
-  const scope = type === 'orphans' && filter ? { ...filter, hideIsolated: false } : filter;
-  const result = runGraphAnalysis(buildBareGraph(visibleModel(model, scope)), type, analysis, maxNodes);
+  const analysisConfig = {
+    hubMinDegree:         minDegree           ?? DEFAULT_CONFIG.analysis.hubMinDegree,
+    islandMaxSize:        maxSize             ?? DEFAULT_CONFIG.analysis.islandMaxSize,
+    longestPathMinNodes:  longestPathMinNodes ?? DEFAULT_CONFIG.analysis.longestPathMinNodes,
+  };
+
+  const result = runGraphAnalysis(graph, type, analysisConfig, DEFAULT_CONFIG.maxNodes);
+
+  const groupChars = JSON.stringify(result.groups).length;
+  if (checkScopeBudget(budget, 0, groupChars)) {
+    const narrowByType: Partial<Record<AnalysisType, string>> = {
+      hubs:    'Raise min_degree',
+      islands: 'Lower max_size',
+    };
+    const narrowClause = narrowByType[type];
+    const hint = narrowClause
+      ? `The full group list exceeds the discovery token budget and was not inlined. ${narrowClause}, pick a narrower pattern type, or inspect individual objects with lineage_get_object_detail.`
+      : 'The full group list exceeds the discovery token budget and was not inlined. Pick a narrower pattern type, or inspect individual objects with lineage_get_object_detail.';
+    return {
+      type:            result.type,
+      summary:         result.summary,
+      total_groups:    result.groups.length,
+      groups_omitted:  true as const,
+      hint,
+    };
+  }
 
   return {
     type:         result.type,
@@ -723,73 +774,103 @@ function toLineRanges(lines: number[]): string {
   return parts.join(', ');
 }
 
+/**
+ * Serialized size of the smallest row `lineage_search_ddl` can serve — every field present, every
+ * value empty. Derived from the row shape itself, so it cannot drift from what a row costs.
+ */
+const MIN_SEARCH_DDL_ROW_CHARS = JSON.stringify({ id: '', name: '', type: '', line: 0, text: '', context: '' }).length;
+
 /** Hint on a located long line: the row is not served as text; the DDL read shows it whole. */
 const LONG_LINE_HINT = `These lines match but are longer than ${SEARCH_LINE_MAX_CHARS} characters, so no row shows them. Read the object's DDL with lineage_get_object_detail and go to the line number; match_offset is where the match starts within the line.`;
 
 /**
- * Grep-style regex search over scriptable DDL: every match under its object with its 1-based line
- * and context, nothing sliced. An empty result is stated as a fact; an unusable pattern is an
- * error naming the regex problem.
+ * Searches the DDL of scriptable objects with a regular expression. The contract is grep's: a
+ * pattern in, every match out with object, 1-based line number, matched line and context. Nothing
+ * is sliced: an empty result is stated as a fact, an unusable pattern is an error naming the regex
+ * problem, and a result too large for the discovery budget hands off to the approval path instead
+ * of returning a partial list.
  *
- * Hits inside a SQL comment carry `commented: true`, and hits inside an `IF`/`WHILE` block carry
- * `enclosing_predicate`. Both are marked, never filtered: a comment can hold the answer. Matching
- * is per whole line; a match on a line longer than `SEARCH_LINE_MAX_CHARS` is located in
- * `searched.long_lines` instead of served as a row.
+ * A hit inside a SQL comment carries `commented: true`; one inside an `IF`/`WHILE` block carries
+ * `enclosing_predicate` with the condition text. Marked, never filtered: a comment can hold the
+ * answer, and the few context lines a hit ships with cannot show the block or condition more than a
+ * line or two away.
  *
- * @param onDebug - Optional sink for a debug line when `query` is rewritten or a line is located.
- * @returns Matches grouped per object in `by_object`, or the empty/invalid fact.
+ * `by_object` is the one per-object home: each object with a hit, its `hits` total and, where
+ * anything is dead, `commented_hits` and the commented lines as ranges. Counts are served, not
+ * tallied from rows, since an answer composed by theme merges rows from several places. `objects`
+ * is this list's length. Additive: every hit stays in `results` with its own flag.
+ *
+ * Matching is per whole line. A match on a line longer than `SEARCH_LINE_MAX_CHARS` is not served
+ * as a row but located in `searched.long_lines` (object id, line number, length, match offset, a
+ * hint naming the DDL read that shows it whole) in every result shape, empty and over-budget
+ * included; omitted when none is that long. Where the list would push the reply past the discovery
+ * budget it is stated as counts (`object_count`, `line_count`, `objects_omitted`) with a hint.
+ *
+ * @param offeredTools - The tools the current stage serves (`getAllowedLmToolNames`); a hint names
+ *   only these.
+ * @param budget - The calling turn's budget the discovery guard is measured against.
+ * @param onDebug - Optional sink for a debug line when `query` is rewritten or the result is over
+ *   budget.
+ * @returns Every matching line with object metadata plus `by_object` counts, or the
+ *   empty/invalid/over-budget fact.
  */
 export async function searchDdl(
   model: DatabaseModel,
+  offeredTools: ReadonlySet<string>,
   query: string,
-  store?: ColumnStore,
+  budget: TurnTokenBudget,
+  types?: ('view' | 'procedure' | 'function')[],
+  store?: import('../../engine/columnStore').ColumnStore,
   onDebug?: (msg: string) => void,
   signal?: AbortSignal,
-  workerUrl?: URL,
 ): Promise<object> {
   if (query.length > REGEX_MAX_LENGTH) {
-    return invalidQuery('too_long');
+    return makeRejection({ code: REJECTION_CODES.invalidRegex, hint: `Query exceeds maximum length of ${REGEX_MAX_LENGTH} characters.` });
   }
 
   const compiled = compileSearchRegex(query, onDebug);
   if (!compiled.ok) {
-    return invalidQuery('not_compiled', regexRejectHint(query, compiled));
+    return makeRejection({ code: REJECTION_CODES.invalidRegex, hint: regexRejectHint(query, compiled) });
   }
 
-  const searchableNodes: SearchableNode[] = [];
-  for (const n of model.nodes) {
-    if (!SCRIPT_TYPES.has(n.type)) continue;
-    const bodyScript = store?.getDdl(n.id) ?? n.bodyScript;
-    if (!bodyScript) continue;
-    searchableNodes.push({ id: n.id, name: n.name, schema: n.schema, type: n.type, bodyScript });
-  }
+  const ddlTypes: ObjectType[] = types
+    ? (types)
+    : [...SCRIPT_TYPES];
+  const typeSet = new Set<ObjectType>(ddlTypes);
+
+  const searchableNodes: SearchableNode[] = model.nodes.map(n => ({
+    ...n,
+    bodyScript: store?.getDdl(n.id) ?? n.bodyScript,
+  }));
+  const rowAdmission = (count: number) => checkScopeBudget(budget, 0, count * MIN_SEARCH_DDL_ROW_CHARS);
   let scanned: import('../../utils/modelSearch').BodyScanResult;
   try {
     const reply = await executeIsolatedRegexSearch({
-      pattern: query, nodes: searchableNodes, types: [...SCRIPT_TYPES],
-    }, signal, workerUrl);
-    if (!reply.ok) throw new Error('Search worker did not return a DDL result.');
+      kind: 'ddl', pattern: query, nodes: searchableNodes, types: [...typeSet], budget,
+      rowChars: MIN_SEARCH_DDL_ROW_CHARS,
+    }, signal);
+    if (!reply.ok || reply.kind !== 'ddl') throw new Error('Search worker did not return a DDL result.');
     const nodesById = new Map(searchableNodes.map(node => [node.id, node]));
     scanned = {
       ...reply.scan,
-      matches: reply.scan.matches.map(({ nodeId, ...match }) => ({ ...match, node: nodesById.get(nodeId)! })),
-      oversized: reply.scan.oversized.map(({ nodeId, ...hit }) => ({ ...hit, node: nodesById.get(nodeId)! })),
+      matches: reply.scan.matches.map(match => ({ ...match, node: nodesById.get(match.node.id)! })),
+      oversized: reply.scan.oversized.map(hit => ({ ...hit, node: nodesById.get(hit.node.id)! })),
     };
   } catch (error: unknown) {
     if (error instanceof RegexSearchExecutionError && error.reason === 'deadline') {
-      return invalidQuery('deadline');
+      return makeRejection({ code: REJECTION_CODES.invalidRegex, hint: 'The isolated regex search did not finish before its execution deadline; no results were returned. Simplify the pattern or narrow the search filters.' });
     }
     throw error;
   }
 
-  const bodies = searchableNodes.length;
+  const bodies = searchableNodes.filter(n => n.bodyScript && typeSet.has(n.type)).length;
   const cutLineCount = scanned.oversized.reduce((sum, t) => sum + t.lines.length, 0);
   if (cutLineCount > 0) {
     onDebug?.(`searchDdl: ${cutLineCount} matching lines in ${scanned.oversized.length} objects exceed ${SEARCH_LINE_MAX_CHARS} characters — located in searched.long_lines, pattern="${query}"`);
   }
-  const searched = {
+  const searchedListing = {
     bodies,
-    types: [...SCRIPT_TYPES],
+    types: ddlTypes,
     ...(cutLineCount > 0
       ? {
         long_lines: {
@@ -800,37 +881,92 @@ export async function searchDdl(
       }
       : {}),
   };
+  const searchedCounted = {
+    bodies,
+    types: ddlTypes,
+    long_lines: {
+      max_chars:       SEARCH_LINE_MAX_CHARS,
+      object_count:    scanned.oversized.length,
+      line_count:      cutLineCount,
+      objects_omitted: true as const,
+      hint: 'The objects with long matching lines exceed the discovery token budget and were not listed. Restrict types[] to list them.',
+    },
+  };
+  const fitsBudget = (reply: object) => checkScopeBudget(budget, 0, JSON.stringify(reply).length) === null;
+  const withSearched = <T extends object>(build: (searched: typeof searchedListing | typeof searchedCounted) => T): T => {
+    const listed = build(searchedListing);
+    if (cutLineCount === 0 || fitsBudget(listed)) return listed;
+    onDebug?.(`searchDdl: the ${scanned.oversized.length} objects with long matching lines exceed the discovery token budget — stated as counts, pattern="${query}"`);
+    return build(searchedCounted);
+  };
+
+  const overBudget = (
+    admission: DiscoveryBudgetRejection,
+    total: number,
+    objects: number,
+  ) => withSearched(searched => ({
+    reason:          admission.reason,
+    counts:          admission.detail.counts,
+    limits:          admission.detail.limits,
+    total,
+    objects,
+    searched,
+    results_omitted: true as const,
+    hint: `The matches exceed the discovery token budget and were not inlined. ${offeredTools.has('lineage_start_exploration')
+      ? 'Narrow the pattern, restrict types[], or explore the objects with lineage_start_exploration.'
+      : 'Narrow the pattern or restrict types[].'}`,
+  }));
+
+  const countAdmission = rowAdmission(scanned.total);
+  if (countAdmission) {
+    onDebug?.(`searchDdl: ${scanned.total} matches in ${scanned.objects} objects exceed the discovery token budget before every row is built — matches omitted, pattern="${query}"`);
+    return overBudget(countAdmission, scanned.total, scanned.objects);
+  }
   const matches = scanned.matches;
 
-  if (matches.length === 0) return { total: 0, objects: 0, searched };
+  const results = matches.map(m => ({
+    id:      m.node.id,
+    name:    m.node.name,
+    type:    m.node.type,
+    line:    m.line,
+    text:    m.text,
+    context: m.snippet,
+    ...(m.commented ? { commented: true as const } : {}),
+    ...(m.enclosingPredicate ? { enclosing_predicate: m.enclosingPredicate } : {}),
+  }));
 
-  type Hit = { line: number; context: string; commented?: true; enclosing_predicate?: string };
-  const hitsByObject = new Map<string, { id: string; name: string; type: string; commentedLines: number[]; matches: Hit[] }>();
+  if (results.length === 0) return withSearched(searched => ({ results, total: 0, objects: 0, searched }));
+
+  const hitsByObject = new Map<string, { id: string; name: string; type: string; hits: number; commentedLines: number[] }>();
   for (const m of matches) {
     let group = hitsByObject.get(m.node.id);
     if (!group) {
-      group = { id: m.node.id, name: m.node.name, type: m.node.type, commentedLines: [], matches: [] };
+      group = { id: m.node.id, name: m.node.name, type: m.node.type, hits: 0, commentedLines: [] };
       hitsByObject.set(m.node.id, group);
     }
-    group.matches.push({
-      line:    m.line,
-      context: m.snippet,
-      ...(m.commented ? { commented: true as const } : {}),
-      ...(m.enclosingPredicate ? { enclosing_predicate: m.enclosingPredicate } : {}),
-    });
+    group.hits++;
     if (m.commented) group.commentedLines.push(m.line);
   }
   const byObject = [...hitsByObject.values()].map(g => ({
-    id: g.id, name: g.name, type: g.type, hits: g.matches.length,
+    id: g.id, name: g.name, type: g.type, hits: g.hits,
     ...(g.commentedLines.length
       ? { commented_hits: g.commentedLines.length, commented_lines: toLineRanges(g.commentedLines) }
       : {}),
-    matches: g.matches,
   }));
-  return {
-    total: matches.length,
-    objects: byObject.length,
+  const objects = byObject.length;
+
+  const payload = withSearched(searched => ({
+    results,
+    total: results.length,
+    objects,
     by_object: byObject,
     searched,
-  };
+  }));
+  const resultChars = JSON.stringify(payload).length;
+  const admission = checkScopeBudget(budget, 0, resultChars);
+  if (admission) {
+    onDebug?.(`searchDdl: ${results.length} matches in ${objects} objects exceed the discovery token budget (${estimateTokens(resultChars)} > ${admission.detail.limits.token_budget} tokens) — matches omitted, pattern="${query}"`);
+    return overBudget(admission, results.length, objects);
+  }
+  return payload;
 }

@@ -1,8 +1,8 @@
 import { z } from 'zod';
+import type { SmState } from './smTypes';
 import { ColumnTransformClassSchema } from '../../engine/shared/bridgeContract';
 import { bothSidesClosed } from '../../engine/shared/explorationDepthContract';
 import { heldHopFindingSchemaForMode } from '../tools/toolSchemas';
-import { FaultLocationSchema } from '../support/toolErrorEnvelope';
 
 /** Stable failure of the navigation-snapshot shape check; engine invariants use error status. */
 export class InvalidEngineCheckpointError extends Error {
@@ -29,20 +29,56 @@ const NonEmptyString = z.string().min(1);
 const NonNegativeInt = z.number().int().nonnegative();
 const NonEmptyStrings = z.array(NonEmptyString).min(1);
 const NonEmptyStringTuple = z.tuple([NonEmptyString], NonEmptyString);
-const DepthLevelsSchema = z.union([NonNegativeInt, z.literal('all')]);
 
 const DepthSideValueSchema = z.object({
-  levels: DepthLevelsSchema,
+  levels: z.union([z.number().int().nonnegative(), z.literal('all')]),
   exactness: z.enum(['exact', 'approximate']),
 }).strict();
 
-/** Per-side depth record: required, both sides, no "unstated" side. */
-const DepthIntentSchema = z.object({
+/** Current per-side depth record — required, both sides, no "unstated" side. */
+const CurrentDepthIntentSchema = z.object({
   upstream: DepthSideValueSchema,
   downstream: DepthSideValueSchema,
 }).strict().refine(intent => !bothSidesClosed(intent.upstream, intent.downstream), {
   message: 'Depth cannot be 0 in both directions.',
 });
+
+/**
+ * Levels a pre-per-side checkpoint seeded for an unstated side: the mechanical default the retired
+ * `lineage_start_exploration` depth contract declared for an omitted side (its schema text read
+ * "Omitted/null defaults to 3"). Read-side only; a live call always states its own levels.
+ */
+const LEGACY_UNSTATED_DEPTH_LEVELS = 3;
+
+/**
+ * Pre-per-side checkpoint format, read tolerantly and mapped onto the current shape: a legacy
+ * finite/`'all'` side maps to `exact`, a legacy unstated (`null`) side maps to `approximate` at
+ * {@link LEGACY_UNSTATED_DEPTH_LEVELS}. An older init also wrote that default into an unstated
+ * `asymmetric` side, which therefore reads back as `exact`; the checkpoint's own `depthLimits`
+ * (`null` for such a side) still decide enforcement and how the depth is reported. This mapping
+ * exists only for reading an old checkpoint; a live call always names `exactness` itself.
+ */
+const LegacyDepthIntentSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('explicit'), levels: z.number().int().positive() }).strict(),
+  z.object({ kind: z.literal('full_frontier') }).strict(),
+  z.object({
+    kind: z.literal('asymmetric'),
+    upstream: z.union([z.number().int().nonnegative(), z.literal('all')]).nullable(),
+    downstream: z.union([z.number().int().nonnegative(), z.literal('all')]).nullable(),
+  }).strict(),
+  z.object({ kind: z.literal('default_start') }).strict(),
+]).transform((legacy) => {
+  const side = (value: number | 'all' | null | undefined): z.infer<typeof DepthSideValueSchema> =>
+    value == null ? { levels: LEGACY_UNSTATED_DEPTH_LEVELS, exactness: 'approximate' } : { levels: value, exactness: 'exact' };
+  switch (legacy.kind) {
+    case 'explicit': return { upstream: side(legacy.levels), downstream: side(legacy.levels) };
+    case 'full_frontier': return { upstream: side('all'), downstream: side('all') };
+    case 'asymmetric': return { upstream: side(legacy.upstream), downstream: side(legacy.downstream) };
+    case 'default_start': return { upstream: side(null), downstream: side(null) };
+  }
+});
+
+const DepthIntentSchema = z.union([CurrentDepthIntentSchema, LegacyDepthIntentSchema]);
 
 const ColumnEdgeSchema = z.object({
   hop_node: NonEmptyString,
@@ -74,6 +110,7 @@ const NodeStateSchema = z.object({
     'non_bodied_passthrough',
   ]),
   columns: z.array(NonEmptyString).optional(),
+  columnRole: z.enum(['carrier', 'row_role_only']).optional(),
   viaNodeId: NonEmptyString.optional(),
   atHop: NonNegativeInt.optional(),
 }).strict();
@@ -85,8 +122,8 @@ const DetailSlotSchema = z.object({
   type: NonEmptyString,
   sections: z.array(z.object({ angle: z.enum(['business', 'technical']), text: NonEmptyString }).strict()),
   summary: z.string(),
+  badge_label: NonEmptyString.optional(),
   reason_for_visit: NonEmptyString.optional(),
-  exec_calls: z.array(NonEmptyString).optional(),
 }).strict();
 
 const MemorySnapshotSchema = z.object({
@@ -98,48 +135,65 @@ const MemorySnapshotSchema = z.object({
   verdictCounts: z.object({
     analyze: NonNegativeInt,
     passthrough: NonNegativeInt,
+    prune: NonNegativeInt,
   }).strict(),
   recentRejections: z.array(z.object({
-    nodeId: NonEmptyString.optional(),
+    nodeId: NonEmptyString,
     reason: NonEmptyString,
     atHop: NonNegativeInt,
-    faults: z.array(FaultLocationSchema).optional(),
-  }).strict()).max(8),
+  }).strict()).max(5),
 }).strict();
 
-/** Fields shared by BB and CT investigation tasks. */
-const TaskBaseShape = {
+const BbTaskSchema = z.object({
   id: NonEmptyString,
+  kind: z.enum(['root', 'analytical']),
   source: z.enum(['mission', 'model', 'engine']),
   question: z.string(),
   nodeId: NonEmptyString.optional(),
   parentTaskId: NonEmptyString.optional(),
   traversalSide: z.enum(['upstream', 'downstream']).optional(),
-  passthroughFromNodeId: NonEmptyString.optional(),
-  forwardedWithoutQuestion: z.literal(true).optional(),
-  status: z.enum(['pending', 'active', 'resolved']),
+  status: z.enum(['pending', 'active', 'resolved', 'deferred']),
   createdHop: NonNegativeInt,
   resolvedHop: NonNegativeInt.optional(),
   callerContext: z.object({ node: NonEmptyString, col: NonEmptyString, callerTaskId: NonEmptyString, ddlHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
-};
-
-const BbTaskSchema = z.object({ ...TaskBaseShape, kind: z.enum(['root', 'analytical']) }).strict();
+}).strict();
 
 const ScalarReturnTargetSchema = z.object({ node: NonEmptyString, col: NonEmptyString }).strict();
 const ScalarReturnTargetsSchema = z.array(ScalarReturnTargetSchema).min(1);
 
 const CtTaskSchema = z.object({
-  ...TaskBaseShape,
+  id: NonEmptyString,
   kind: z.literal('column_lineage'),
+  source: z.enum(['mission', 'model', 'engine']),
+  question: z.string(),
+  nodeId: NonEmptyString.optional(),
+  parentTaskId: NonEmptyString.optional(),
+  traversalSide: z.enum(['upstream', 'downstream']).optional(),
   activeColumns: NonEmptyStringTuple,
   sourceRefs: z.array(ScalarReturnTargetSchema).min(1).optional(),
   returnTargets: ScalarReturnTargetsSchema.optional(),
+  status: z.enum(['pending', 'active', 'resolved', 'deferred']),
+  createdHop: NonNegativeInt,
+  resolvedHop: NonNegativeInt.optional(),
+  callerContext: z.object({ node: NonEmptyString, col: NonEmptyString, callerTaskId: NonEmptyString, ddlHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
 }).strict();
 
 const InvestigationTaskSchema = z.discriminatedUnion('kind', [BbTaskSchema, CtTaskSchema]);
 
-/** Resolved scope and depth shared by approval proposals and engine snapshots. */
-export const InitSnapshotSchema = z.discriminatedUnion('analysisMode', [
+const PendingLeadSchema = z.object({
+  id: NonEmptyString,
+  taskId: NonEmptyString,
+  nodeId: NonEmptyString,
+  fromNodeId: NonEmptyString,
+  reason: z.enum(['schema_boundary', 'depth_boundary', 'contracted_scope', 'budget', 'insufficient_evidence', 'out_of_direction', 'excluded', 'pruned_by_ai']),
+  schema: z.string().optional(),
+  depth: NonNegativeInt.optional(),
+  valueToUser: NonEmptyString,
+  status: z.enum(['pending', 'scheduled', 'resolved', 'dismissed']),
+  createdHop: NonNegativeInt,
+}).strict();
+
+const InitSnapshotSchema = z.discriminatedUnion('analysisMode', [
   z.object({
     question: z.string(),
     origin: NonEmptyString,
@@ -161,6 +215,7 @@ export const InitSnapshotSchema = z.discriminatedUnion('analysisMode', [
 
 const ColumnCarrySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('carry'), columns: z.array(NonEmptyString) }).strict(),
+  z.object({ kind: z.literal('row_role_only') }).strict(),
   z.object({ kind: z.literal('scalar_return'), outputs: ScalarReturnTargetsSchema }).strict(),
 ]);
 
@@ -184,35 +239,36 @@ const EngineInternalsSchema = z.object({
     downstream: NonNegativeInt.nullable(),
   }).strict().optional(),
   depthFromOrigin: z.array(z.tuple([NonEmptyString, NonNegativeInt])),
+  extendedDepthCap: NonNegativeInt.optional(),
   budgetExpansions: z.array(z.object({ nodeId: NonEmptyString, depth: NonNegativeInt, atHop: NonNegativeInt }).strict()),
   bodiedScopeSize: NonNegativeInt,
   totalNodes: NonNegativeInt,
   userSchemas: z.array(z.string()),
   sessionAllowedSchemas: z.array(z.string()),
+  sessionAllowedNodeIds: z.array(NonEmptyString).optional(),
   excludedTypes: z.array(NonEmptyString),
   excludedSchemas: z.array(NonEmptyString),
   excludedNodeIds: z.array(NonEmptyString),
   guiHiddenTypes: z.array(NonEmptyString),
-  /** Written by earlier versions for a removed start field; read and ignored. */
-  passNodeIds: z.array(NonEmptyString).optional(),
+  passNodeIds: z.array(NonEmptyString),
   currentFocusQuestion: z.string().nullable(),
   currentFocusTaskIds: z.array(NonEmptyString),
+  lastCurrentTask: z.string(),
   discoverySummary: z.string().nullable(),
   archiveChars: NonNegativeInt,
+  qualityGuards: z.boolean().optional(),
   lastHopDetailChars: NonNegativeInt,
   lastHopSummaryChars: NonNegativeInt,
   lastHopVerdict: z.enum(['analyze', 'passthrough', 'prune']).nullable(),
   lastHopColumnFlowEntries: NonNegativeInt,
   lastRoutedNew: NonNegativeInt,
   lastRoutedRejected: NonNegativeInt,
+  lastRoutedDeferred: NonNegativeInt,
   investigationTasks: z.array(InvestigationTaskSchema),
+  pendingLeads: z.array(PendingLeadSchema),
   initSnapshot: InitSnapshotSchema.nullable(),
   continuationVersion: z.literal(1).optional(),
-  progress: z.object({
-    planHopsPruned: NonNegativeInt,
-    hopStart: z.object({ pruned: NonNegativeInt, total: NonNegativeInt }).strict().nullable(),
-    lastHopDelta: z.object({ pruned: NonNegativeInt, added: NonNegativeInt }).strict(),
-  }).strict().optional(),
+  supplementNodeIds: z.array(NonEmptyString).optional(),
   pruneBallots: z.array(z.object({ nodeId: NonEmptyString,
     votes: z.array(z.object({ senderId: NonEmptyString, vote: z.enum(['prune', 'keep']) }).strict()).min(1),
   }).strict()).optional(),
@@ -220,10 +276,15 @@ const EngineInternalsSchema = z.object({
     z.object({ mode: z.literal('bb'), focusId: NonEmptyString, hop: NonNegativeInt, failed: z.array(NonEmptyString), finding: heldHopFindingSchemaForMode('bb') }).strict(),
     z.object({ mode: z.literal('ct'), focusId: NonEmptyString, hop: NonNegativeInt, failed: z.array(NonEmptyString), finding: heldHopFindingSchemaForMode('ct') }).strict(),
   ]).nullable().optional(),
-}).strict();
+}).strict().transform(({
+  qualityGuards: _legacyQualityGuards,
+  extendedDepthCap: _legacyExtendedDepthCap,
+  sessionAllowedNodeIds: _legacySessionAllowedNodeIds,
+  ...internals
+}) => internals);
 
 /** Shape of the serialized NavigationEngine projection: the state dump and saved run snapshot. */
-export const NavigationSnapshotSchema = z.object({
+export const NavigationSnapshotSchema: z.ZodType<SmState> = z.object({
   snapshotVersion: z.union([z.literal(1), z.literal(2)]),
   identifierCaseSensitive: z.boolean().optional(),
   columnAspect: ColumnAspectSchema.nullable(),
@@ -245,91 +306,15 @@ export const NavigationSnapshotSchema = z.object({
   renderDroppedNodeIds: z.array(NonEmptyString).optional(),
 }).strict();
 
-const StoredDepthIntentSchema = z.union([
-  DepthIntentSchema,
-  z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('explicit'), levels: z.number().int().positive() }),
-    z.strictObject({ kind: z.literal('full_frontier') }),
-    z.strictObject({
-      kind: z.literal('asymmetric'),
-      upstream: DepthLevelsSchema.nullable(),
-      downstream: DepthLevelsSchema.nullable(),
-    }),
-    z.strictObject({ kind: z.literal('default_start') }),
-  ]).transform(intent => {
-    // Omitted sides used the original start default of three approximate levels.
-    const side = (levels: number | 'all' | null): z.output<typeof DepthSideValueSchema> =>
-      levels === null ? { levels: 3, exactness: 'approximate' } : { levels, exactness: 'exact' };
-    if (intent.kind === 'asymmetric') return { upstream: side(intent.upstream), downstream: side(intent.downstream) };
-    const levels = intent.kind === 'explicit' ? intent.levels : intent.kind === 'full_frontier' ? 'all' : null;
-    const depth = side(levels);
-    return { upstream: depth, downstream: depth };
-  }),
-]);
-
-/** Read the portion of a version-1 stored run used for bookmark recall. */
-export const LegacyRunSnapshotSchema = NavigationSnapshotSchema
-  .pick({ snapshotVersion: true, identifierCaseSensitive: true, scopeNodeIds: true })
-  .extend({
-    nodeStates: z.array(NodeStateSchema.strip()),
-    memory: z.object({ detailSlots: z.record(z.string(), DetailSlotSchema.strip()) }),
-    engineInternals: EngineInternalsSchema.pick({ depthLimits: true }).extend({
-      initSnapshot: z.discriminatedUnion('analysisMode', [
-        InitSnapshotSchema.options[0].extend({ depthIntent: StoredDepthIntentSchema }),
-        InitSnapshotSchema.options[1].extend({ depthIntent: StoredDepthIntentSchema }),
-      ]).nullable(),
-    }).strip(),
-  }).strip();
-
-/** A resumable walk requires the continuation fields omitted from historical run records. */
-export const NavigationCheckpointSchema = NavigationSnapshotSchema.required({ identifierCaseSensitive: true }).extend({
-  status: z.enum(['awaiting_findings', 'complete']),
-  engineInternals: EngineInternalsSchema.required({
-    continuationVersion: true, depthLimits: true, progress: true, pruneBallots: true,
-  }).extend({ heldFinding: z.null(), initSnapshot: InitSnapshotSchema }),
-});
-
-/** Type of {@link NavigationSnapshotSchema}. */
-export type SmState = z.infer<typeof NavigationSnapshotSchema>;
-
-/**
- * Serializable projection of the engine's private working state, the `engineInternals` field of
- * {@link SmState}.
- */
-export type EngineInternalsSnapshot = SmState['engineInternals'];
-
-/** Lifecycle stage of an exploration session. */
-export type SmStatus = SmState['status'];
-
-/**
- * Process state for one node in the SM traversal; the source of truth for lifecycle state.
- * `DetailSlot` stays the text/evidence bucket, and a node can be `passthrough` without one.
- */
-export type SmNodeState = SmState['nodeStates'][number];
-
-/** Engine-owned lifecycle action for a node in an SM result. */
-export type SmNodeAction = SmNodeState['action'];
-
-/** Who made the lifecycle decision for a node. */
-export type SmNodeStateSource = SmNodeState['source'];
-
-/** Why a node received its lifecycle action. Keeps the public action vocabulary small. */
-export type SmNodeStateReason = SmNodeState['reason'];
-
-/** Explicit per-neighbor column demand, as saved on an agenda entry. */
-export type ColumnCarry = NonNullable<SmState['agenda'][number]['columnCarry']>;
-
-/** The `init` parameters kept for the refine re-run. */
-export type EngineInitSnapshot = NonNullable<EngineInternalsSnapshot['initSnapshot']>;
-
-/** Engine-owned unit of investigation; questions stay structured state, not agenda prose. */
-export type InvestigationTask = EngineInternalsSnapshot['investigationTasks'][number];
-
-type NavigationSnapshot = SmState;
+type NavigationSnapshot = z.infer<typeof NavigationSnapshotSchema>;
 
 /**
  * Validates the engine's serialized projection against the persistence shape without repairing or
  * migrating it.
+ *
+ * @remarks
+ * A version-1 projection never carries an agenda entry for an already visited node, so such an
+ * entry is dropped and `agendaSize` follows.
  *
  * @param input - Serialized engine projection to validate.
  * @returns The strictly parsed navigation snapshot.
@@ -337,7 +322,14 @@ type NavigationSnapshot = SmState;
  */
 export function parseNavigationSnapshot(input: unknown): NavigationSnapshot {
   const result = NavigationSnapshotSchema.safeParse(input);
-  if (result.success) return result.data;
+  if (result.success) {
+    if (result.data.snapshotVersion === 1) {
+      const visited = new Set(result.data.visited);
+      result.data.agenda = result.data.agenda.filter(a => !visited.has(a.nodeId));
+      result.data.agendaSize = result.data.agenda.length;
+    }
+    return result.data;
+  }
   const paths = Array.from(new Set(result.error.issues.map(issue => issue.path.join('.') || '(root)'))).slice(0, 3);
   throw new InvalidEngineCheckpointError(paths, { cause: result.error });
 }

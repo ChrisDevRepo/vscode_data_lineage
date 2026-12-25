@@ -1,14 +1,44 @@
 /**
- * Token budget: the single source of truth for AI delivery-mode decisions. Pure functions, no VS
- * Code imports. Discovery caps (`ai.discoveryNodeCap`, `ai.discoveryTokenBudget`) reject an
- * over-budget request with `over_discovery_budget`; no tool response is ever truncated. Exploration
- * admission limits live in {@link checkScopeAdmission}.
+ * Token budget: the single source of truth for AI delivery-mode decisions; pure functions, no VS
+ * Code imports. Two discovery caps drive SM escalation: `ai.discoveryNodeCap` (default 10,
+ * projected scope nodes) and `ai.discoveryTokenBudget` (default 10000, projected DDL tokens);
+ * exceeding either rejects at the tool boundary with `over_discovery_budget`, pointing at
+ * `lineage_start_exploration`. No tool response is ever truncated or sliced; an over-budget request
+ * is hard-rejected with a hint. The exploration admission limits (`ai.maxRounds`,
+ * `ai.maxTraceColumns`) live in {@link checkScopeAdmission}.
  */
-import type { TurnSettings } from '../../configCore';
+import { DEFAULT_MAX_ROUNDS } from '../core/agentCore';
 import { REJECTION_CODES } from './rejectionCodes';
-import { makeRejection, type TextFault, type ToolRejection } from './toolErrorEnvelope';
+import { makeRejection, type ToolRejection } from './toolErrorEnvelope';
 
-/** The discovery phase's (nodeCap, tokenBudget) pair, from the turn's settings. */
+/** Estimates tokens at 1 token ≈ 4 characters, the usual approximation for JSON/SQL payloads. */
+export function estimateTokens(chars: number): number {
+  return Math.ceil(chars / CHARS_PER_TOKEN);
+}
+
+/** The heuristic ratio behind {@link estimateTokens} and the byte ceilings derived from it. */
+const CHARS_PER_TOKEN = 4;
+
+/** Repair hint every `over_discovery_budget` rejection carries; the fallback when none arrives. */
+export const OVER_DISCOVERY_BUDGET_HINT = 'Scope exceeds the discovery budget. A scope this large is analysed hop by hop through an approved exploration.';
+
+/**
+ * Default node cap for discovery-phase catalog requests — overridden via VS Code
+ * `ai.discoveryNodeCap`.
+ */
+export const DEFAULT_DISCOVERY_NODE_CAP = 10;
+
+/** Default for `ai.maxTraceColumns`: starting columns one column trace may select. */
+export const DEFAULT_MAX_TRACE_COLUMNS = 10;
+
+/**
+ * Default DDL-token budget for discovery-phase catalog requests — overridden via
+ * `ai.discoveryTokenBudget`.
+ */
+export const DEFAULT_DISCOVERY_TOKEN_BUDGET = 10_000;
+
+
+/** The discovery phase's (nodeCap, tokenBudget) pair, clamped at construction. */
 interface PhaseScopeBudget {
   /** Maximum scope nodes the phase admits. */
   readonly nodeCap: number;
@@ -25,82 +55,102 @@ interface ExplorationLimits {
 }
 
 /**
- * Start factor from `o200k_base` tokens to a provider's tokens, until the model's own usage
- * calibrates it. Other tokenizers spend more tokens on SQL, and a 32k window has no room for that.
+ * Every token budget one turn runs under, fixed when the turn starts. Immutable and carried by the
+ * turn's own objects (the request-scoped model port and the lease-bound tool services), so two
+ * turns in flight on different models read their own window and caps. Nothing here is process
+ * state.
  */
-const START_TOKEN_MARGIN = 1.2;
-
-/** Smallest request (`o200k_base` tokens) whose usage calibrates; below it overhead dominates. */
-const CALIBRATION_MIN_TOKENS = 5_000;
-
-/**
- * Provider input below this share of the message tokens (tools excluded) means the provider
- * dropped part of it. Tool JSON overstates the provider's own tool rendering, so it is excluded.
- */
-const TRUNCATION_SHARE = 0.9;
-
-/**
- * One model's factor from `o200k_base` tokens to provider tokens: {@link START_TOKEN_MARGIN} until
- * a request of at least {@link CALIBRATION_MIN_TOKENS} reports usage, then the largest ratio seen.
- * A truncated request measures the provider's trim, not its tokenizer, so it calibrates nothing.
- */
-export class TokenMargin {
-  private calibrated: number | undefined;
-
-  public get value(): number {
-    return this.calibrated ?? START_TOKEN_MARGIN;
-  }
-
-  /** Records one request's provider input. @returns `true` when the input was truncated. */
-  public observe(inputTokens: number, requestTokens: number, toolTokens: number): boolean {
-    if (inputTokens < (requestTokens - toolTokens) * TRUNCATION_SHARE) return true;
-    if (requestTokens >= CALIBRATION_MIN_TOKENS) this.calibrated = Math.max(this.calibrated ?? 0, inputTokens / requestTokens);
-    return false;
-  }
-}
-
-/** Token budgets one turn runs under, fixed when the turn starts. */
 export interface TurnTokenBudget {
-  /** Input window of the model the turn selected, for the trace only; 0 when none is reported. */
+  /** Input window of the model the turn selected; `Infinity` when the provider reports none. */
   readonly modelWindowTokens: number;
   /** Pre-consent catalog-request caps. */
   readonly discovery: PhaseScopeBudget;
   /** Limits an exploration proposal is admitted under, read once per turn. */
   readonly exploration: ExplorationLimits;
-  /** The selected model entry's {@link TokenMargin}; every count of the turn reads it. */
-  readonly tokenMargin: TokenMargin;
-  /** The host's name for a setting key, for the refusal text that tells the user which to raise. */
-  readonly settingName: (key: string) => string;
+}
+
+/** Clamps the discovery pair: at least one node, at least a thousand tokens. */
+function phaseScopeBudget(nodeCap: number, tokenBudget: number): PhaseScopeBudget {
+  return Object.freeze({
+    nodeCap: Math.max(1, nodeCap | 0),
+    tokenBudget: Math.max(1000, tokenBudget | 0),
+  });
+}
+
+/** True when either axis of `budget` is exceeded. */
+function exceedsPhaseBudget(budget: PhaseScopeBudget, nodes: number, tokens: number): boolean {
+  return nodes > budget.nodeCap || tokens > budget.tokenBudget;
 }
 
 /**
- * Discovery scope budget check, run before the catalog handler on each scope-expanding request.
- * On overflow the whole request is refused, never truncated. In discovery an oversized
- * `lineage_get_scope_bundle` reroutes to SM entry (the consent gate opens there); a follow-up on a
- * presented result, and a turn with an approval card held, get it as a correction. Counts use
- * `countTokens` (`tokenCount.ts`), so the check and the request's own figure share one counter.
- *
- * @returns `null` when the request fits both caps; otherwise the rejection.
+ * Builds one turn's immutable budget from the selected model's window and the workspace settings.
+ * Each omitted setting falls back to its shipped default; a non-positive `modelWindowTokens` means
+ * the window is unknown and the fallback window applies.
  */
-export function checkScopeTokens(
-  budget: TurnTokenBudget,
-  requestedNodes: number,
-  requestedDdlTokens: number,
-  requestedDdlBytes: number,
-  refusal: Partial<Pick<TextFault<typeof REJECTION_CODES.overDiscoveryBudget>, 'variant' | 'facts'>> = {},
-  extra: Readonly<Record<string, unknown>> = {},
-): DiscoveryBudgetRejection | null {
-  const { nodeCap, tokenBudget } = budget.discovery;
-  if (!(requestedNodes > nodeCap || requestedDdlTokens > tokenBudget)) return null;
-  const detail = {
-    counts: { nodes: requestedNodes, ddl_bytes: requestedDdlBytes },
-    limits: { node_cap: nodeCap, token_budget: tokenBudget },
-    ...extra,
-  };
-  return makeRejection({ fault: { facts: {}, ...refusal, code: REJECTION_CODES.overDiscoveryBudget, typed: false }, detail }) as DiscoveryBudgetRejection;
+export function createTurnTokenBudget(settings: {
+  readonly modelWindowTokens?: number;
+  readonly discoveryNodeCap?: number;
+  readonly discoveryTokenBudget?: number;
+  readonly maxRounds?: number;
+  readonly maxTraceColumns?: number;
+} = {}): TurnTokenBudget {
+  const window = settings.modelWindowTokens ?? 0;
+  return Object.freeze({
+    modelWindowTokens: window > 0 ? window : Number.POSITIVE_INFINITY,
+    discovery: phaseScopeBudget(
+      settings.discoveryNodeCap ?? DEFAULT_DISCOVERY_NODE_CAP,
+      settings.discoveryTokenBudget ?? DEFAULT_DISCOVERY_TOKEN_BUDGET,
+    ),
+    exploration: Object.freeze({
+      maxRounds: Math.max(1, (settings.maxRounds ?? DEFAULT_MAX_ROUNDS) | 0),
+      maxTraceColumns: Math.max(1, (settings.maxTraceColumns ?? DEFAULT_MAX_TRACE_COLUMNS) | 0),
+    }),
+  });
 }
 
-/** A discovery-budget refusal carrying the request's counts and the caps. */
+/**
+ * The budget where no turn selected one: shipped defaults, no model window. Read by the `vscode.lm`
+ * tool registration, which serves external callers outside any `@lineage` turn and so has no model
+ * window or turn settings to calibrate against.
+ */
+export const DEFAULT_TURN_TOKEN_BUDGET: TurnTokenBudget = createTurnTokenBudget();
+
+
+/**
+ * Discovery scope budget check, fired per scope-expanding catalog request and run BEFORE the
+ * catalog handler; on overflow the caller returns the structured rejection instead (no truncation,
+ * the whole request is refused). An oversized `lineage_get_scope_bundle` never reaches the model:
+ * `detectOverBudgetFromResult` makes it a reroute terminal, the turn leaves discovery for SM entry
+ * and the consent gate opens there.
+ *
+ * @param requestedNodes - Nodes the request would load (e.g. BFS result size).
+ * @param requestedDdlBytes - Total DDL bytes that would be returned.
+ * @returns `null` when the request fits both caps; otherwise the rejection carrying counts and
+ *   limits in `detail` and the AI-facing hint.
+ */
+export function checkScopeBudget(
+  budget: TurnTokenBudget,
+  requestedNodes: number,
+  requestedDdlBytes: number,
+): DiscoveryBudgetRejection | null {
+  const tokens = estimateTokens(requestedDdlBytes);
+  if (!exceedsPhaseBudget(budget.discovery, requestedNodes, tokens)) return null;
+  return {
+    ...makeRejection({
+      code: REJECTION_CODES.overDiscoveryBudget,
+      hint: OVER_DISCOVERY_BUDGET_HINT,
+    }),
+    detail: {
+      counts: { nodes: requestedNodes, ddl_bytes: requestedDdlBytes },
+      limits: { node_cap: budget.discovery.nodeCap, token_budget: budget.discovery.tokenBudget },
+    },
+  };
+}
+
+/**
+ * A discovery-budget refusal: the rejection with the request's measured counts and the caps in
+ * `detail`.
+ */
 export type DiscoveryBudgetRejection = ToolRejection & {
   detail: {
     counts: { nodes: number; ddl_bytes: number };
@@ -110,66 +160,103 @@ export type DiscoveryBudgetRejection = ToolRejection & {
 
 
 /**
- * One turn's immutable budget. Settings arrive validated from `readTurnSettings`, with no defaults
- * here. A non-positive window is carried as 0: no limit is sized from it, so the provider's own
- * too-large error passes through.
+ * Fraction of the selected model's input window one bounded prompt block (retry context, discovery
+ * evidence projection, replayed discovery transcript) may claim. The one size rule for prompt
+ * blocks: a block scales with the window it is appended to, so a retry block can never exceed that
+ * window.
  */
-export function calibrateTurnBudget(
-  windowTokens: number,
-  settings: TurnSettings & { readonly tokenMargin?: TokenMargin; readonly settingName?: (key: string) => string },
-): TurnTokenBudget {
-  const { discoveryNodeCap, discoveryTokenBudget, maxRounds, maxTraceColumns } = settings;
-  return Object.freeze({
-    modelWindowTokens: Math.max(0, windowTokens),
-    discovery: Object.freeze({ nodeCap: discoveryNodeCap, tokenBudget: discoveryTokenBudget }),
-    exploration: Object.freeze({ maxRounds, maxTraceColumns }),
-    tokenMargin: settings.tokenMargin ?? new TokenMargin(),
-    settingName: settings.settingName ?? ((key) => key),
-  });
+const CONTEXT_BLOCK_WINDOW_SHARE = 0.125;
+
+/** Window, in tokens, assumed when the model reports none. */
+const UNKNOWN_WINDOW_TOKENS = 131_072;
+
+/** Headroom reserved inside a block for identity fields, so one item never fills the block. */
+const CONTEXT_BLOCK_ITEM_HEADROOM_BYTES = 4_096;
+
+/**
+ * Bytes one bounded prompt block may hold on the turn's model: the window share, or the same share
+ * of {@link UNKNOWN_WINDOW_TOKENS} when the model reports no window.
+ */
+export function contextBlockBytes(budget: TurnTokenBudget): number {
+  const window = Number.isFinite(budget.modelWindowTokens) ? budget.modelWindowTokens : UNKNOWN_WINDOW_TOKENS;
+  return Math.max(CONTEXT_BLOCK_ITEM_HEADROOM_BYTES, Math.floor(window * CONTEXT_BLOCK_WINDOW_SHARE * CHARS_PER_TOKEN));
 }
+
+/**
+ * Byte budget for one stored evidence kind (observations or rejections) or one canonical discovery
+ * result, held below {@link contextBlockBytes} so one entry cannot fill the block.
+ */
+export function storedEvidenceKindBytes(budget: TurnTokenBudget): number {
+  return contextBlockBytes(budget) - CONTEXT_BLOCK_ITEM_HEADROOM_BYTES;
+}
+
+
+/**
+ * Fraction of the selected model's input window the discovery budget may claim — the effective
+ * budget is the smaller of the setting and this share of the window.
+ */
+export const DISCOVERY_WINDOW_SHARE = 0.125;
 
 /** What the admission check measures of one proposed scope. */
 export interface ProposedScope {
   /** Every node in the scope, tables included. */
   readonly nodes: number;
-  /** Hops the run takes: one per procedure, view or function, and per queued table. */
+  /**
+   * Hops the run takes: hops taken plus one per procedure, view or function, queued table and
+   * supplement target.
+   */
   readonly rounds: number;
-  /** Distinct starting columns selected at the origin; 0 for a BB scope. */
+  /** Distinct starting columns selected at the origin; 0 for a BB scope and for a supplement. */
   readonly columns: number;
 }
 
 /** Which admission limit refused a scope. */
 type ScopeRefusalLimit = 'rounds' | 'columns';
 
-/** An over-limit scope: the axis that refused it, the limit reached and the user's way out. */
+/** An over-limit scope: the axis that refused it and the plain-words texts the user reads. */
 export interface ScopeRefusal {
   readonly limit: ScopeRefusalLimit;
-  readonly reached: string;
-  readonly wayOut: string;
+  /** Shown when no proposal exists yet. */
+  readonly text: string;
+  /** Shown when a refinement broke the limit and the held proposal stays open. */
+  readonly refineText: string;
+  /** Shown when a supplement to a completed exploration broke the limit. */
+  readonly supplementText: string;
+}
+
+/** Builds the three user texts of one refusal from the limit reached and the way out. */
+function scopeRefusal(limit: ScopeRefusalLimit, reached: string, wayOut: string): ScopeRefusal {
+  return {
+    limit,
+    text: `Analysis cannot start: ${reached} — ${wayOut} and ask again.`,
+    refineText: `The change was not applied: ${reached}. The previous plan is still open — approve it, or change it again after you ${wayOut}.`,
+    supplementText: `The supplement was not applied: ${reached}. The completed analysis is unchanged — ${wayOut} and ask again.`,
+  };
 }
 
 /**
- * The one exploration admission check, run on the dry-run proposal and on a scope change. Columns
- * tracked hop by hop are never counted. A refusal is the user's to act on; the model never narrows
- * a scope to fit.
+ * The one exploration admission check, run on the dry-run proposal before the approval card, on a
+ * scope change and on a supplement: the run's hops against `ai.maxRounds`, then the trace's
+ * starting columns against `ai.maxTraceColumns` (columns tracked hop by hop are never counted). A
+ * refusal is the user's to act on; the model never narrows a scope to fit.
  *
  * @returns `null` when the scope is admitted; otherwise the refusal.
  */
 export function checkScopeAdmission(budget: TurnTokenBudget, scope: ProposedScope): ScopeRefusal | null {
   const { maxRounds, maxTraceColumns } = budget.exploration;
   if (scope.rounds > maxRounds) {
-    return {
-      limit: 'rounds',
-      reached: `round limit reached (${scope.rounds}/${maxRounds}); each object the analysis reads takes one round`,
-      wayOut: `narrow the scope (exclude a schema, one direction, fewer levels) or raise \`${budget.settingName('ai.maxRounds')}\``,
-    };
+    return scopeRefusal(
+      'rounds',
+      `round limit reached (${scope.rounds}/${maxRounds}); each object the analysis reads takes one round`,
+      'narrow the scope (exclude a schema, one direction, fewer levels) or raise `dataLineageViz.ai.maxRounds`',
+    );
   }
   if (scope.columns > maxTraceColumns) {
-    return {
-      limit: 'columns',
-      reached: `column limit reached (${scope.columns}/${maxTraceColumns}); a column trace follows at most that many starting columns`,
-      wayOut: `trace fewer columns or raise \`${budget.settingName('ai.maxTraceColumns')}\``,
-    };
+    return scopeRefusal(
+      'columns',
+      `column limit reached (${scope.columns}/${maxTraceColumns}); a column trace follows at most that many starting columns`,
+      'trace fewer columns or raise `dataLineageViz.ai.maxTraceColumns`',
+    );
   }
   return null;
 }

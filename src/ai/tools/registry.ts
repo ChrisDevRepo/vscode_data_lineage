@@ -1,123 +1,71 @@
 /**
  * Shared provider-neutral tool registry and dispatch seam. `IToolRegistry` is the single dispatch
  * surface and authoritative list of the AI tool catalog: the host builds one, binds each entry's
- * `execute` to its handler and serves its tools to the agent loop from the same registry.
+ * `execute` to its handler and registers its tools with VS Code, so no parallel array can drift. VS
+ * Code-free and Map-backed, so it is unit-testable and usable from a model transport or a LangGraph
+ * node; generic over the result `O` so the host can use `vscode.LanguageModelToolResult` without a
+ * VS Code import here.
  */
-import type { CtStartBinding, StartObjectSpan } from '../interaction/rules/ctStartBinding';
 import type { z } from 'zod';
-import type { ModelToolDefinition } from '../model/modelPort';
-import type { PendingGate } from '../session/sessionPhase';
-import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 
 /**
- * The registry shape for a tool. Canonical entries come from the `ToolContract` catalog in
- * `toolDefs.ts`. Third-party and test entries may omit presentation metadata.
+ * The VS Code-free registry shape for a tool. Canonical entries come from the richer `ToolContract`
+ * catalog in `toolDefs.ts`; lightweight third-party/test entries may omit presentation metadata.
  * The executable `RegisteredTool` pairs this shape with a handler at registration.
  */
 export interface ToolDefinition {
-  /** Built-in tools use `lineage_<verb>_<noun>` in snake_case, at most 32 characters. */
+  /** `snake_case` `verb_noun`, `lineage_`-prefixed, ≤64 chars — matches `package.json`. */
   readonly name: string;
   /** The single Zod source for this tool's model-facing JSON Schema AND runtime validation. */
   readonly inputSchema: z.ZodType;
+  /** Manifest tags (e.g. `lineage-presentation`) — carried for parity assertions. */
+  readonly tags?: readonly string[];
+  /** Concise description intended for user-facing host surfaces. */
+  readonly userDescription?: string;
   /** Detailed model-facing selection guidance. */
-  readonly modelDescription: string;
+  readonly modelDescription?: string;
   /**
-   * Anything except `'read'` runs through the write-serializing effect queue. `'scope_store'` is
-   * a read to the model but also writes the discovery-scope artifact, so it serializes with the
-   * other writers.
+   * Whether invoking the tool reads state or commits a lifecycle transition. Anything except
+   * `'read'` runs through the write-serializing effect queue; `'scope_store'` exists because the
+   * scope-bundle lookup also stores the discovery-scope artifact, so it must serialize with the
+   * other session writers though the model perceives a read.
    */
   readonly effect?: 'read' | 'scope_store' | 'session_start' | 'hop_commit' | 'preview_commit' | 'presentation_commit';
   /**
-   * Short user-facing label shown while the tool executes. A registered tool that omits it emits
-   * no status update; only unregistered tools fall back to a generic label.
+   * Short user-facing label shown while the tool executes (e.g. "Searching database objects…"). A
+   * registered tool that omits it emits no status update, leaving the previous status visible; only
+   * unregistered tools fall back to a generic running label.
    */
   readonly progressLabel?: string;
-  /**
-   * The input of the read that returns the tool's whole default view (the screen card); while its
-   * observation is visible, Feedback 2 does not name the tool as a fact reader.
-   */
-  readonly defaultRead?: Readonly<Record<string, unknown>>;
-  /**
-   * Whether a rejection of the tool carries the draft the session holds for its repair, which the
-   * resend rule names.
-   */
-  readonly holdsRepairDraft?: true;
-  /**
-   * Whether a reply carries one call of the tool: each call replaces the whole answer of its
-   * phase or hop, so a second call in the same reply competes with the first for the held draft
-   * instead of adding to it.
-   */
-  readonly oneCallPerReply?: true;
 }
 
-/** What the caller of one dispatch knows about the call, beyond its input. */
-export interface ToolCallContext {
-  /** The input schema the model was served for this call, when a phase replaced the catalog's. */
-  readonly servedSchema?: z.ZodType;
-  /** The turn's verified start designation a CT proposal must anchor to. */
-  readonly ctStartBinding?: CtStartBinding;
-}
-
-/** Where a reroute into `sm_entry` starts: the origin and the goal a follow-up named. */
-export interface EntryTask {
-  readonly origin: string;
-  readonly missionBrief: string;
-  readonly startObjectSpans?: readonly StartObjectSpan[];
-}
-
-/** What a call decided beyond its text, declared by the tool that owns the decision. */
-export type ToolControl =
-  | { readonly kind: 'gate'; readonly gate: PendingGate }
-  | { readonly kind: 'reroute'; readonly entry?: EntryTask }
-  | { readonly kind: 'refusal'; readonly text: string };
-
-/** The result of one dispatch: the text the model is served and what the tool meant by it. */
-export interface ToolResult {
-  /** The JSON text served to the model. */
-  readonly text: string;
-  /** The value `text` serializes. */
-  readonly data: object;
-  /** The rejection `data` is; a gate, reroute and refusal are rejection-shaped too. */
-  readonly rejection: ToolRejection | null;
-  /**
-   * The decision a gate, reroute or refusal result carries; the turn's phase honors it or reads the
-   * rejection.
-   */
-  readonly control?: ToolControl;
-}
-
-/** The result serving `data`: its JSON text and the rejection it is, if any. */
-export function toolResult(data: object, control?: ToolControl): ToolResult {
-  return { text: JSON.stringify(data), data, rejection: readToolError(data), ...(control ? { control } : {}) };
-}
-
-/** A registered tool: a {@link ToolDefinition} plus its bound handler. */
-export interface RegisteredTool extends ToolDefinition {
+/** A registered tool: a {@link ToolDefinition} plus its bound handler; `O` is the result type. */
+export interface RegisteredTool<O = unknown> extends ToolDefinition {
   /**
    * Runs the tool with the raw, model-supplied input unchanged, so handler boundary validation and
    * policy guards stay authoritative and the registry adds no second validation path.
    */
-  execute(input: unknown, context?: ToolCallContext): ToolResult | Promise<ToolResult>;
+  execute(input: unknown): O | Promise<O>;
 }
 
 /** Provider-neutral tool dispatch + lookup surface. */
-export interface IToolRegistry {
+export interface IToolRegistry<O = unknown> {
   /** Registers a tool; throws on a duplicate name (drift/typo guard). */
-  register(tool: RegisteredTool): void;
+  register(tool: RegisteredTool<O>): void;
   /** Dispatches `name` with the raw input and returns the handler's result; throws if unknown. */
-  invoke(name: string, input: unknown, callId?: string, context?: ToolCallContext): ToolResult | Promise<ToolResult>;
+  invoke(name: string, input: unknown, callId?: string): O | Promise<O>;
   /** All registered tools, in registration order. */
-  getTools(): readonly RegisteredTool[];
-  get(name: string): RegisteredTool | undefined;
+  getTools(): readonly RegisteredTool<O>[];
+  get(name: string): RegisteredTool<O> | undefined;
   has(name: string): boolean;
 }
 
 /** Map-backed {@link IToolRegistry}. */
-export class ToolRegistry implements IToolRegistry {
-  private readonly tools = new Map<string, RegisteredTool>();
+export class ToolRegistry<O = unknown> implements IToolRegistry<O> {
+  private readonly tools = new Map<string, RegisteredTool<O>>();
 
   /** {@inheritDoc IToolRegistry.register} */
-  public register(tool: RegisteredTool): void {
+  public register(tool: RegisteredTool<O>): void {
     if (this.tools.has(tool.name)) {
       throw new Error(`ToolRegistry: duplicate tool registration for "${tool.name}"`);
     }
@@ -125,19 +73,19 @@ export class ToolRegistry implements IToolRegistry {
   }
 
   /** {@inheritDoc IToolRegistry.invoke} */
-  public invoke(name: string, input: unknown, _callId?: string, context?: ToolCallContext): ToolResult | Promise<ToolResult> {
+  public invoke(name: string, input: unknown, _callId?: string): O | Promise<O> {
     const tool = this.tools.get(name);
     if (!tool) throw new Error(`ToolRegistry: no tool registered under "${name}"`);
-    return tool.execute(input, context);
+    return tool.execute(input);
   }
 
   /** {@inheritDoc IToolRegistry.getTools} */
-  public getTools(): readonly RegisteredTool[] {
+  public getTools(): readonly RegisteredTool<O>[] {
     return [...this.tools.values()];
   }
 
   /** {@inheritDoc IToolRegistry.get} */
-  public get(name: string): RegisteredTool | undefined {
+  public get(name: string): RegisteredTool<O> | undefined {
     return this.tools.get(name);
   }
 
@@ -149,28 +97,70 @@ export class ToolRegistry implements IToolRegistry {
 }
 
 /**
- * Read-only view of a registry restricted to an allowed tool-name set, so the phase loop exposes
- * only the current phase's tools. A disallowed name fails as an unknown tool; `register` is
- * disabled.
+ * A read-only view of a registry restricted to an allowed tool-name set, so the phase-aware host
+ * loop exposes only the current phase's tools without mutating the registry. Lookup and dispatch
+ * are filtered, so a phase-disallowed name fails as an unknown tool; the single dispatch surface is
+ * preserved and `register` is disabled because the view is immutable.
  */
-export function filterRegistry(reg: IToolRegistry, allowed: ReadonlySet<string>): IToolRegistry {
+export function filterRegistry<O>(reg: IToolRegistry<O>, allowed: ReadonlySet<string>): IToolRegistry<O> {
   const ensure = (name: string): void => {
     if (!allowed.has(name)) throw new Error(`ToolRegistry: no tool registered under "${name}"`);
   };
   return {
     register: () => { throw new Error('filterRegistry: view is read-only'); },
-    invoke: (name, input, callId, context) => { ensure(name); return reg.invoke(name, input, callId, context); },
+    invoke: (name, input, callId) => { ensure(name); return reg.invoke(name, input, callId); },
     getTools: () => reg.getTools().filter((t) => allowed.has(t.name)),
     get: (name) => (allowed.has(name) ? reg.get(name) : undefined),
     has: (name) => allowed.has(name) && reg.has(name),
   };
 }
 
+/** A registry view that also tracks every dispatch currently in flight. */
+export interface TrackedRegistry<O> {
+  /** Delegating view; every `invoke()` through it is tracked until its promise settles. */
+  readonly registry: IToolRegistry<O>;
+  /** Resolves once every dispatch in flight at call time has settled (accepted or rejected). */
+  settled(): Promise<void>;
+}
+
+/**
+ * Wraps a registry so the host turn boundary can await in-flight dispatch before it finalizes.
+ *
+ * A LangGraph node's task promise is not awaited by `graph.invoke` once an external `AbortSignal`
+ * wins the runner's internal race (`@langchain/langgraph` `pregel/runner.js`
+ * `_executeTasksWithRetry`): the node, and any `registry.invoke()` it awaits, keeps running after
+ * `graph.invoke` rejected, so a host closing the turn on that rejection (releasing the lease,
+ * finalizing state) races the tool's effect. Every phase's tool call goes through this view
+ * ({@link IToolRegistry.invoke}), so tracking here covers every mutating tool without a second
+ * dispatch path.
+ *
+ * @returns The tracked view plus the settle-await the host calls before finalizing a turn.
+ */
+export function trackInFlightDispatch<O>(reg: IToolRegistry<O>): TrackedRegistry<O> {
+  const inFlight = new Set<Promise<unknown>>();
+  const registry: IToolRegistry<O> = {
+    register: (tool) => reg.register(tool),
+    invoke: (name, input, callId) => {
+      const call = Promise.resolve(reg.invoke(name, input, callId));
+      inFlight.add(call);
+      call.catch(() => undefined).finally(() => inFlight.delete(call));
+      return call;
+    },
+    getTools: () => reg.getTools(),
+    get: (name) => reg.get(name),
+    has: (name) => reg.has(name),
+  };
+  return {
+    registry,
+    settled: async () => { await Promise.allSettled([...inFlight]); },
+  };
+}
+
 /** Returns a read-only registry view with provider schemas replaced for selected visible tools. */
-export function overrideRegistrySchemas(
-  reg: IToolRegistry,
+export function overrideRegistrySchemas<O>(
+  reg: IToolRegistry<O>,
   overrides: ReadonlyMap<string, z.ZodType>,
-): IToolRegistry {
+): IToolRegistry<O> {
   return resolveRegistrySchemas(
     reg,
     new Map([...overrides].map(([name, schema]) => [name, () => schema])),
@@ -178,14 +168,15 @@ export function overrideRegistrySchemas(
 }
 
 /**
- * Read-only registry view whose selected schemas are resolved on every access, so runtime facts
- * are read right before each model generation. Dispatch still goes to the backing registry.
+ * Returns a read-only registry view whose selected provider schemas are resolved on every access:
+ * the projection seam for runtime facts resolved immediately before one model generation. Dispatch
+ * stays delegated to the unchanged backing registry.
  */
-export function resolveRegistrySchemas(
-  reg: IToolRegistry,
+export function resolveRegistrySchemas<O>(
+  reg: IToolRegistry<O>,
   resolvers: ReadonlyMap<string, () => z.ZodType>,
-): IToolRegistry {
-  const projected = (tool: RegisteredTool): RegisteredTool => {
+): IToolRegistry<O> {
+  const projected = (tool: RegisteredTool<O>): RegisteredTool<O> => {
     const resolve = resolvers.get(tool.name);
     if (!resolve) return tool;
     return {
@@ -195,7 +186,7 @@ export function resolveRegistrySchemas(
   };
   return {
     register: () => { throw new Error('resolveRegistrySchemas: view is read-only'); },
-    invoke: (name, input, callId, context) => reg.invoke(name, input, callId, { ...context, servedSchema: context?.servedSchema ?? resolvers.get(name)?.() }),
+    invoke: (name, input, callId) => reg.invoke(name, input, callId),
     getTools: () => reg.getTools().map(projected),
     get: (name) => {
       const tool = reg.get(name);
@@ -203,15 +194,4 @@ export function resolveRegistrySchemas(
     },
     has: (name) => reg.has(name),
   };
-}
-
-/**
- * The registry's tools as the model port takes them: name, selection guidance and input schema.
- */
-export function modelToolDefinitions(registry: IToolRegistry): ModelToolDefinition[] {
-  return registry.getTools().map((tool) => ({
-    name: tool.name,
-    description: tool.modelDescription,
-    inputSchema: tool.inputSchema,
-  }));
 }

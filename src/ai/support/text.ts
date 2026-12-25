@@ -1,18 +1,19 @@
 /**
- * Pure string helpers for the AI core and provider adapters. Provider errors are redacted
- * through `utils/redact.ts` before logging or emitting.
+ * Pure string helpers shared by the VS Code-free AI core, the provider adapters and the host
+ * runners (one copy for the core and the `vscode.lm` runner). Secret redaction lives here so every
+ * provider-error path sanitizes before logging or emitting.
  */
 
-import { isRecord } from '../../utils/isRecord';
-import { redactSecrets } from '../../utils/redact';
-import { safeIdentifier } from './logIdentifier';
+import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
 
-/** Caps provider error text so a response body is never dumped into a sink. */
+/** Max characters retained from a provider error before truncation (avoid dumping a body). */
 const PROVIDER_ERROR_MAX = 300;
 const PROVIDER_ERROR_CAUSE_DEPTH = 3;
 
 /** Sanitized allowlisted fields retained from one provider exception or nested cause. */
 export interface ProviderErrorCauseDiagnostic {
+  /** A provider reply part arrived before failure, even if the phase buffered it. */
+  readonly replyReceived?: true;
   /** Sanitized exception name, reduced to diagnostic-safe characters. */
   readonly name: string;
   /** Redacted, length-capped error message. */
@@ -30,43 +31,24 @@ export interface ProviderErrorDiagnostic extends ProviderErrorCauseDiagnostic {
 }
 
 /**
- * Escapes a dynamic prompt slot so it cannot open or close a prompt delimiter. Every external
- * value reaching a system prompt passes through here. Every delimiter starts with `<`, so `>` is
- * served as written.
+ * Escapes text for a dynamic prompt slot (`&`, `<`, `>` entity-escaped) so it cannot open or close
+ * a prompt delimiter. Every value reaching a system prompt from outside the prompt builder
+ * (question, mission brief, screen phrase) passes through here.
  */
 export function escapePromptText(value: string): string {
   return value
     .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;');
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
-/** Escapes untrusted catalog text for inline Markdown so it renders literally. */
+/**
+ * Escapes untrusted catalog text (object/schema names, hop labels) for inline Markdown: `&`, `<`,
+ * `>` entity-escaped and Markdown control characters backslash-escaped, so it renders literally and
+ * opens no emphasis, link, code span, math or HTML.
+ */
 export function escapeMarkdownText(value: string): string {
-  return escapePromptText(value).replace(/>/g, '&gt;').replace(/[\\`*_#[\]$]/g, '\\$&');
-}
-
-/**
- * Encodes block and inline syntax so a whole provider error renders as literal text in its own
- * Markdown document.
- */
-export function providerErrorMarkdown(message: string): string {
-  return message.replace(
-    /^[ \t]+|^\d{1,9}\.|\bwww\.|[\r\n\t&<>\\`*_#[\]$~:|+=@()-]/gim,
-    part => part.replace(/[^a-z0-9]/gi, ch => `&#${ch.charCodeAt(0)};`),
-  );
-}
-
-/**
- * Wraps a value as an inline code span. The fence is one backtick longer than the longest run
- * inside, so an inner backtick cannot close it. `escapePipe` keeps it inside one table cell.
- */
-export function codeSpan(value: string, { escapePipe = false }: { escapePipe?: boolean } = {}): string {
-  const longestRun = Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length));
-  const fence = '`'.repeat(longestRun + 1);
-  const pad = longestRun > 0 ? ' ' : '';
-  // A table splits at a pipe after an even number of backslashes: end each run odd.
-  const cell = () => value.replace(/\\*\|/g, run => '\\'.repeat(run.length % 2 ? 1 : 2) + run);
-  return `${fence}${pad}${escapePipe ? cell() : value}${pad}${fence}`;
+  return escapePromptText(value).replace(/[\\`*_#[\]$]/g, '\\$&');
 }
 
 /** Truncates `text` to `max` characters (default 60, inclusive) with a trailing `…`. */
@@ -75,8 +57,9 @@ function trunc(text: string, max = 60): string {
 }
 
 /**
- * Shortens a status preview at a clause or word boundary; `max` includes the trailing `...`. An
- * unbroken token that cannot fit is dropped, not split. Stored findings are untouched.
+ * Shortens a visible status preview at its last sentence or clause boundary, then a word boundary;
+ * `max` includes the trailing `...`, added only when the text exceeds it. An unbroken token that
+ * cannot fit is omitted rather than split. Stored findings and model history are untouched.
  */
 export function truncAtWordBoundary(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -91,21 +74,26 @@ export function truncAtWordBoundary(text: string, max: number): string {
 }
 
 /**
- * Serializes JSON with `<` unicode-escaped so content cannot open or close an XML-style delimiter
- * in a model message; both start with `<`, so `>` is served as written. Every `<` is escaped:
- * `a<b` and a tag look alike. Every delimited JSON block uses this; a second site is drift.
+ * Serializes `value` to JSON with every angle bracket replaced by its unicode escape. The result
+ * sits between XML-style delimiters in a model message, so DDL, comments and identifiers cannot
+ * close the delimiter and smuggle markup; JSON readers decode the escapes unchanged. Every
+ * delimited JSON block goes through here; a second escaping site is drift on a security-relevant
+ * rule.
  */
-export function escapeDelimitedJson(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c');
+export function escapeDelimitedJson(value: unknown, space?: number): string {
+  return JSON.stringify(value, null, space).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 }
 
 /**
- * Redacts likely secrets from a provider error before a log, webview or telemetry sink. A
- * `401`/`403` body can echo the key, so {@link redactSecrets} runs first and over-redaction is
- * acceptable.
+ * Redacts likely secrets from a provider error before it reaches a log, the webview or telemetry. A
+ * `401`/`403` body can echo the `Authorization` header or API key, so it strips `Bearer <token>`,
+ * `sk-`/`key-`/`api-` tokens and any long opaque run, then caps the length. Over-redaction is
+ * acceptable: an error message never needs a 32+ char literal.
  */
 export function sanitizeProviderError(message: string): string {
-  const redacted = redactSecrets(message)
+  const redacted = message
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer ‹redacted›')
+    .replace(/\b(?:sk|key|api)[-_][A-Za-z0-9]{8,}\b/gi, '‹redacted-key›')
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '‹redacted›')
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '‹redacted-url›')
     .replace(/\b(endpoint|uri|url|base[_-]?url)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1=‹redacted›')
@@ -115,21 +103,27 @@ export function sanitizeProviderError(message: string): string {
   return trunc(redacted, PROVIDER_ERROR_MAX);
 }
 
-/** Retains only bounded, sanitized provider-error fields, at most three nested causes deep. */
+/**
+ * Retains only bounded diagnostic provider-error fields, sanitized before any sink sees them.
+ *
+ * @param phase - Runtime model-call phase in which the exception surfaced.
+ * @returns A no-secret, JSON-safe diagnostic with at most three nested causes.
+ */
 export function sanitizeProviderErrorDiagnostic(error: unknown, phase: string): ProviderErrorDiagnostic {
   const seen = new Set<unknown>();
   const visit = (value: unknown, depth: number): ProviderErrorCauseDiagnostic => {
     seen.add(value);
-    const record = isRecord(value) ? value : undefined;
+    const record = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
     const rawName = value instanceof Error ? value.name : typeof record?.name === 'string' ? record.name : 'Error';
     const rawMessage = value instanceof Error ? value.message : typeof record?.message === 'string' ? record.message : String(value);
     const stringCode = typeof record?.code === 'string' && record.code.trim() !== '' ? record.code : undefined;
     const rawCode = stringCode
       ?? chromiumNetworkCode(rawMessage)
       ?? (typeof record?.code === 'number' ? record.code : undefined);
-    const diagnostic: { name: string; message: string; code?: string; cause?: ProviderErrorCauseDiagnostic } = {
+    const diagnostic: { name: string; message: string; replyReceived?: true; code?: string; cause?: ProviderErrorCauseDiagnostic } = {
       name: safeDiagnosticToken(rawName, 'Error'),
       message: sanitizeProviderError(rawMessage),
+      ...(record?.replyReceived === true ? { replyReceived: true as const } : {}),
     };
     if (typeof rawCode === 'string' || typeof rawCode === 'number') {
       diagnostic.code = safeDiagnosticToken(String(rawCode), 'unknown');
@@ -147,7 +141,7 @@ export function formatProviderErrorDiagnostic(diagnostic: ProviderErrorDiagnosti
   return `phase=${diagnostic.phase} detail=${JSON.stringify(diagnostic)}`;
 }
 
-/** Node/undici connection codes: a transport interruption, not a provider verdict. */
+/** Connection-level Node/undici codes marking a transport interruption, not a provider verdict. */
 const TRANSPORT_ERROR_CODES = new Set([
   'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND',
   'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT',
@@ -155,8 +149,10 @@ const TRANSPORT_ERROR_CODES = new Set([
 ]);
 
 /**
- * Electron reports `net::ERR_*` with no `code` property, so the token is read from the message.
- * Listed explicitly, not by prefix, so a provider refusal is never retried.
+ * Chromium network-stack failures that are transport interruptions, not provider verdicts. In the
+ * extension host requests use Electron's network stack, which reports `net::ERR_*` with **no**
+ * `code` property (the token exists only in the message). Listed explicitly, not matched by prefix,
+ * so an error meaning "the provider answered and refused" is never silently retried.
  */
 const CHROMIUM_TRANSPORT_ERRORS = new Set([
   'net::ERR_CONNECTION_TIMED_OUT', 'net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED',
@@ -167,9 +163,13 @@ const CHROMIUM_TRANSPORT_ERRORS = new Set([
 ]);
 
 /**
- * Returns the first allowlisted `net::ERR_*` token in a message. Later tokens are checked because
- * an earlier one may be a generic wrapper such as `net::ERR_FAILED`. Runs only at the raw-error
- * boundary; {@link isTransportProviderError} uses the code alone.
+ * Recovers a Chromium transport token from an error message that carries no `code`. Returns the
+ * first allowlisted `net::ERR_*` token (later ones are checked when an earlier one is a generic
+ * wrapper such as `net::ERR_FAILED`), or `undefined`.
+ *
+ * The one place a code is derived from prose, at the boundary where the raw error is still
+ * available; everything downstream, {@link isTransportProviderError} above all, classifies on
+ * `code` alone, so "never match on message text" holds where the decision is made.
  */
 function chromiumNetworkCode(message: string): string | undefined {
   for (const match of message.matchAll(/\bnet::ERR_[A-Z0-9_]+/g)) {
@@ -186,7 +186,7 @@ export function isTransportProviderError(diagnostic: ProviderErrorCauseDiagnosti
   return false;
 }
 
-/** Ordered codes carried by a diagnostic and its causes. */
+/** Ordered codes carried by a diagnostic and its causes, used only for the user-facing detail. */
 function providerErrorCodeChain(diagnostic: ProviderErrorCauseDiagnostic): string[] {
   const codes: string[] = [];
   for (let cursor: ProviderErrorCauseDiagnostic | undefined = diagnostic; cursor; cursor = cursor.cause) {
@@ -195,103 +195,77 @@ function providerErrorCodeChain(diagnostic: ProviderErrorCauseDiagnostic): strin
   return codes;
 }
 
-/** Source of the error that ended a chat turn; sets its chat label and log `source=`. */
-type StopSource = 'provider' | 'network' | 'model_replies' | 'internal';
-
-/** One turn-ending failure in content-free fields; rendered by {@link describeTurnStop}. */
-export interface TurnStop {
-  readonly source: StopSource;
-  /** Content-free code: model-port, transport or rejection code, or the app's stop reason. */
-  readonly code: string;
-  /** Model-call or attempt phase in which the turn stopped, when known. */
-  readonly phase?: string;
-  /** Tool whose rejected call ended the turn, when a rejection did. */
-  readonly tool?: string;
-  /** Dotted field paths that rejection blamed. */
-  readonly issuePaths?: readonly string[];
-  /**
-   * Data Lineage's own reason (stop reason, last rejection, catalog name); plain text, escaped when
-   * rendered.
-   */
-  readonly detail?: string;
-  /** Sanitized error chain; its message is quoted verbatim for an external source. */
-  readonly diagnostic?: ProviderErrorDiagnostic;
-}
-
-/** Codes carried by an error's causes: the provider's or transport's own, not the port's. */
-export function causeCodes(diagnostic: ProviderErrorDiagnostic): string[] {
-  return diagnostic.cause ? providerErrorCodeChain(diagnostic.cause) : [];
-}
-
-/** Per source: the verb after `Request` and the source label. */
-const STOP_LINE: Readonly<Record<StopSource, { readonly verb: 'failed' | 'stopped'; readonly label: string }>> = {
-  provider: { verb: 'failed', label: 'model provider error' },
-  network: { verb: 'failed', label: 'network error' },
-  internal: { verb: 'failed', label: 'Data Lineage internal error' },
-  model_replies: { verb: 'stopped', label: 'model replies rejected' },
+/** Plain-words explanation per `vscode.LanguageModelError` code; provider text has no remedy. */
+const LANGUAGE_MODEL_ERROR_TEXT: Readonly<Record<string, string>> = {
+  NoPermissions: 'The extension is not allowed to use the selected language model. Grant it access in the model picker or the chat provider settings, then try again.',
+  Blocked: 'The AI provider blocked the request. Try again later or choose another model.',
+  NotFound: 'The selected language model is no longer available. Choose another model and try again.',
 };
 
-/** Chat block of one committed hop. UI progress, not a model reply; `summary` is pre-escaped. */
-export function hopProgressBlock(current: number, total: number, label: string, summary: string): string {
-  return `\n\n**Hop ${current}/${total} — ${label}**\n\n_${summary}_\n\n`;
-}
-
-/** Only provider and network stops carry the provider's own message. */
-function externalDiagnostic(stop: TurnStop): ProviderErrorDiagnostic | undefined {
-  return stop.source === 'provider' || stop.source === 'network' ? stop.diagnostic : undefined;
-}
-
-/** The external message as the chat line quotes it: Markdown-escaped, in double quotes. */
-function quotedExternalMessage(stop: TurnStop): string | undefined {
-  const external = externalDiagnostic(stop);
-  return external && `"${escapeMarkdownText(external.message)}"`;
-}
-
-/** Fields of a turn stop for its log line. The sanitized diagnostic stays out (debug only). */
-export function turnStopLogFields(stop: TurnStop): string {
-  const external = externalDiagnostic(stop);
-  const causes = stop.diagnostic ? causeCodes(stop.diagnostic) : [];
-  const name = stop.diagnostic?.name;
-  const cls = stop.source === 'internal' && name !== undefined && name !== stop.code ? ` class=${name}` : '';
-  const paths = (stop.issuePaths ?? []).slice(0, 16).map((path) => safeDiagnosticToken(path, 'path'));
-  return `source=${stop.source}${cls} code=${stop.code}`
-    + `${causes.length ? ` cause=${causes.join(',')}` : ''}${external ? ` message="${external.message}"` : ''}`
-    + `${stop.phase ? ` phase=${safeDiagnosticToken(stop.phase, 'unknown')}` : ''}`
-    + `${stop.tool ? ` tool=${safeDiagnosticToken(stop.tool, 'unknown')}` : ''}${paths.length ? ` field=${paths.join(',')}` : ''}`;
-}
-
 /**
- * Builds the one Markdown chat line of a turn-ending error. Presentation only: the error itself
- * is left untouched.
- *
- * @param modelName - Display name of the request's model, naming a provider error's sender.
+ * Renders a sanitized provider diagnostic as the single user-facing chat error line. Classification
+ * is code-based only (never message prose), via {@link isTransportProviderError}: a known
+ * connection-level code names a temporary network/service interruption; a
+ * `vscode.LanguageModelError` code is named in plain words; anything else stays a plain provider
+ * error. The transport branch reports the code chain, not the provider's message, which is
+ * boilerplate shared across network-class failures and can offer a contradictory remedy (the full
+ * message stays in the debug log and trace). A provider *verdict* keeps its message, since there
+ * the prose is the answer.
  */
-export function describeTurnStop(stop: TurnStop, modelName: string, diagnosticsLocation?: string): string {
-  const { verb, label } = STOP_LINE[stop.source];
-  const quoted = quotedExternalMessage(stop);
-  const codes = quoted && stop.diagnostic ? causeCodes(stop.diagnostic) : [stop.code];
-  // Codes are diagnostic-safe tokens; the model name, quote and detail (catalog names) are escaped.
-  const sender = stop.source === 'provider' ? [escapeMarkdownText(modelName), ...codes] : stop.source === 'model_replies' ? [] : codes;
-  const text = quoted ?? (stop.detail && escapeMarkdownText(stop.detail));
-  const body = `**Request ${verb}:** ${label}${sender.length ? ` (${sender.join(', ')})` : ''}`
-    + (text ? `${sender.length ? ': ' : ' '}${text}` : '');
-  const sentence = /[.!?]"?$/.test(body) ? body : `${body}.`;
-  return diagnosticsLocation ? `${sentence} Details: ${escapeMarkdownText(diagnosticsLocation)}.` : sentence;
+export function describeProviderErrorForUser(diagnostic: ProviderErrorDiagnostic): string {
+  const codes = providerErrorCodeChain(diagnostic);
+  if (isTransportProviderError(diagnostic)) {
+    return `The AI provider connection was interrupted (${codes.join(' → ') || diagnostic.name}).`
+      + ' This is usually a temporary network or service issue — please try again.';
+  }
+  const plain = codes.map(code => LANGUAGE_MODEL_ERROR_TEXT[code]).find((text): text is string => text !== undefined);
+  if (plain !== undefined) return plain;
+  const detail = `${diagnostic.name}${codes.length ? ` [${codes.join(' → ')}]` : ''}: ${diagnostic.message}`;
+  return `The AI provider reported an error (${detail}).`;
 }
 
 function safeDiagnosticToken(value: string, fallback: string): string {
-  return safeIdentifier(sanitizeProviderError(value), { replacement: '', maxLength: 100, fallback });
+  return sanitizeProviderError(value).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 100) || fallback;
 }
 
 /**
- * Quotes ids for a rejection message. Quoting shows invisible characters; otherwise an offending
- * id looks valid, the model re-sends it and a repair round is wasted.
+ * Strips overlay-only `#focus-node:` anchors from a cached AI-preview description before it is
+ * replayed into a chat surface, which has no target for them and would render dead links. Every
+ * `[label](#focus-node:...)` becomes plain `label`, and the `### Objects` transport line is demoted
+ * to `*Objects: …*` so chat never renders a heading-scale object list.
  */
-export function quoteIds(ids: readonly string[]): string {
-  return ids.map(id => JSON.stringify(id)).join(', ');
+export function sanitizeDescriptionForChat(description: string): string {
+  return stripFocusNodeLinks(description)
+    .replace(/^### Objects\s+(.+)$/gm, (_m, tail: string) => `*Objects: ${tail}*`);
 }
 
-/** Regular `+s` pluralizer; the single home for the rule so counts read alike everywhere. */
+/**
+ * Renders ids as a backticked, comma-separated list for a rejection message (the single home for
+ * the quoting rule). Quoting keeps an invisible defect (zero-width or padding characters) from
+ * making an offending id look identical to a valid one, which would make the model re-send it and
+ * waste a repair round.
+ */
+export function quoteIds(ids: readonly string[]): string {
+  return ids.map(id => `\`${id}\``).join(', ');
+}
+
+/** Reads a `cursor` (a prior `next_cursor`) as the next page's zero-based offset; 0 if none. */
+export function cursorOffset(cursor: string | undefined): number {
+  return cursor === undefined ? 0 : Number.parseInt(cursor, 10);
+}
+
+/**
+ * Builds the `next_cursor` for a list continuing at `offset`; `undefined` once `offset` reaches
+ * `total`.
+ */
+export function nextCursor(offset: number, total: number): string | undefined {
+  return offset < total ? String(offset) : undefined;
+}
+
+/**
+ * Regular-suffix pluralizer (`+s` unless `n` is exactly 1), the single home for the rule so counts
+ * phrase consistently across chat messages and prompts.
+ */
 export function pluralize(n: number, noun: string): string {
   return n === 1 ? noun : `${noun}s`;
 }

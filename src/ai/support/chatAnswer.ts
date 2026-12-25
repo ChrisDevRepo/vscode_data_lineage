@@ -1,16 +1,24 @@
 /**
- * Outcome of handing a preview to the result panel: `delivered` (the webview rendered it; the user
- * sees the graph and description), `no_panel` (no panel open; the preview was not shown),
- * `post_failed` (the panel did not confirm a complete render).
+ * Outcome of handing a preview to the result panel: `delivered` (the webview accepted it; the user
+ * sees the graph and description), `no_panel` (no panel open; delivery is deferred to the "Show in
+ * Graph" button, not a failure), `post_failed` (a panel exists but the send was refused by schema
+ * or transport; a failure).
  */
 export type PreviewDelivery = 'delivered' | 'no_panel' | 'post_failed';
 
 /**
- * Chat-channel answer from a presented result's parts and the preview's delivery outcome. A
- * `delivered` preview is on screen, so chat carries the summary only. Otherwise the chat has no
- * "Show in Graph" button, so it carries the summary and the unaltered description (or summary,
- * intro and closing without one). Blank parts are skipped. A leading thematic break on `closing`
- * is dropped, since nothing precedes it in chat.
+ * Assembles the chat-channel answer from a presented result's authored parts and the preview's
+ * delivery outcome. What chat receives depends on whether the user can read the preview:
+ * - `delivered`: graph and description are on screen; chat carries the summary only.
+ * - `post_failed`: the preview never reached the user; chat carries the summary followed by the
+ *   whole assembled description, unaltered (without a description, the summary, intro and closing).
+ * - `no_panel`: delivery is deferred to the "Show in Graph" button; chat carries the summary, intro
+ *   and closing.
+ *
+ * Absent or blank parts are skipped and the answer is never empty while any authored part has text,
+ * so a `delivered` result with a blank summary falls back to the intro and closing. A leading
+ * thematic break on `closing` is dropped: it separates sections inside the rendered document and
+ * has nothing to separate at the end of a chat message.
  *
  * @returns The chat answer body, or null when no part carries text.
  */
@@ -24,7 +32,7 @@ export function buildChatAnswer(parts: {
   const summary = text(parts.summary);
   if (delivery === 'delivered' && summary) return summary;
   const description = text(parts.description);
-  if (delivery !== 'delivered' && description) return [summary, description].filter(Boolean).join('\n\n');
+  if (delivery === 'post_failed' && description) return [summary, description].filter(Boolean).join('\n\n');
   const closing = (parts.closing ?? '').replace(/^\s*-{3,}\s*(?:\r?\n|$)/, '');
   const body = [summary, text(parts.intro), text(closing)].filter(part => part.length > 0);
   return body.length > 0 ? body.join('\n\n') : null;

@@ -1,34 +1,32 @@
 /**
- * Zod → model-facing JSON Schema. `z.toJSONSchema` is the single projection source; the served
- * view drops the value bounds that the OpenAI, Azure and Anthropic strict subsets reject. The Zod
- * parse still enforces them, and rejection text reads them from the input schema.
+ * Zod → model-facing JSON Schema conversion. Zod 4's `z.toJSONSchema` is the single projection
+ * source: runtime declarations keep descriptions, strict-object `additionalProperties:false`,
+ * integer semantics, enums, patterns and supported bounds, so providers see the constraints the
+ * dispatcher validates. Only the top-level dialect marker is removed, because VS Code expects a
+ * schema fragment, not a standalone document. No VS Code imports; unit-testable in the `ai`
+ * project.
  */
 import { z } from 'zod';
 
 type JsonSchemaNode = Record<string, unknown>;
 
-/** Keyed by schema instance: the wording is fixed by the schema's template revision. */
+/**
+ * Per-schema-object memo for {@link toModelJsonSchema}. Tool input schemas are module-level
+ * `z.object(...)` constants (`toolSchemas.ts`), passed on every provider attempt of a self-looping
+ * phase (up to `MAX_TOOL_PROVIDER_CALLS` per hop). Keying on schema identity (never a derived
+ * string) lets an unrelated schema be collected normally, and the pure, options-invariant
+ * conversion runs at most once per distinct schema per process.
+ */
 const modelJsonSchemaCache = new WeakMap<z.ZodType, JsonSchemaNode>();
 
-/** Value bounds outside the strict subsets. */
-const STRICT_UNSUPPORTED_BOUNDS = ['minLength', 'maxLength', 'pattern', 'format', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minItems', 'maxItems'] as const;
-
-function dropStrictUnsupportedBounds({ jsonSchema }: { jsonSchema: JsonSchemaNode }): void {
-  for (const keyword of STRICT_UNSUPPORTED_BOUNDS) delete jsonSchema[keyword];
-}
-
 /**
- * Generates the served model-facing JSON Schema fragment (strict-subset keywords, no dialect
- * marker) for a tool's Zod input schema.
+ * Generates a fidelity-preserving model-facing JSON Schema fragment (runtime constraints intact, no
+ * dialect marker) for a tool's Zod input schema.
  */
 export function toModelJsonSchema(schema: z.ZodType): JsonSchemaNode {
   const cached = modelJsonSchemaCache.get(schema);
   if (cached) return cached;
-  const raw = z.toJSONSchema(schema, {
-    io: 'input',
-    unrepresentable: 'throw',
-    override: dropStrictUnsupportedBounds,
-  }) as JsonSchemaNode;
+  const raw = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'throw' }) as JsonSchemaNode;
   const fragment = { ...raw };
   delete fragment.$schema;
   modelJsonSchemaCache.set(schema, fragment);
