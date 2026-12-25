@@ -65,7 +65,7 @@ export function buildDeleteOnlyRelevanceCheck(passthroughId: string, focusId: st
   const flow = columns.length > 0
     ? ` For each forwarded column [${columns.join(', ')}], \`writes_to\` is that column on ${passthroughId}; its only sources are the columns that decide which rows are deleted, as indirect. Other reads of ${passthroughId} are no source here.`
     : '';
-  return `(Reached through table ${passthroughId}: ${focusId} only deletes rows from it.${flow})`;
+  return `(Reached through table ${passthroughId}: ${focusId} deletes rows from it, an indirect effect on its data.${flow})`;
 }
 
 /** The question for the `columns` of an object that only an indirect column reaches. */
