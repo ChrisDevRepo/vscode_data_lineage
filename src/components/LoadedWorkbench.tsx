@@ -49,6 +49,7 @@ import type {
 import { DEFAULT_CONFIG, mergeConfig, type ExternalKind } from '../engine/types';
 import { runAnalysis } from '../engine/graphAnalysis';
 import { computeNeighborSchemas } from '../engine/shared/modelFilters';
+import { hasLocalSchema } from '../engine/shared/modelSchemas';
 import { useHostDiagnostics } from '../hooks/useHostDiagnostics';
 import {
   reconcileAiView,
@@ -1058,7 +1059,8 @@ export function GraphWorkbench({
     if (!modeCapabilities.canExcludeHighlightedNode) return;
     if (!highlightedNodeId) return;
     const node = effectiveNodes.find((n) => n.id === highlightedNodeId);
-    if (!node) return;
+    // As in the context menu: a pattern of an external reference can name a local object.
+    if (!node || !hasLocalSchema({ externalType: node.data.externalType as ExternalKind | undefined })) return;
     const pattern = `^${escapeRegexLiteral(String(node.data.schema))}\\.${escapeRegexLiteral(String(node.data.label))}$`;
     handleAddExclusionPattern(pattern);
   });
@@ -1871,7 +1873,8 @@ export function GraphWorkbench({
           onExcludeNode={handleAddExclusionPattern}
           onTracePruneNode={pruneTraceNode}
           onCollapseSchema={
-            displayMode === 'schemaExpanded' && expandedSchemaView?.expandedSchemas.has(contextMenu.schema)
+            displayMode === 'schemaExpanded' && hasLocalSchema(contextMenu)
+              && expandedSchemaView?.expandedSchemas.has(contextMenu.schema)
               ? handleCollapseExpandedSchemaViewSchema
               : undefined
           }

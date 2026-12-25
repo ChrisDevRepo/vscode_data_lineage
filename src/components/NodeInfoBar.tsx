@@ -14,6 +14,7 @@ import {
 import { EXTERNAL_KINDS, type CatalogEntry, type NeighborIndex, type ParseStats } from '../engine/types';
 import { TYPE_COLORS } from '../utils/schemaColors';
 import { schemaKey } from '../utils/sql';
+import { localNameKey } from '../engine/shared/modelSchemas';
 import { Tooltip } from './ui/Tooltip';
 
 interface NodeInfoBarProps {
@@ -158,10 +159,10 @@ export const NodeInfoBar = memo(function NodeInfoBar({
   const neighbors = neighborIndex[nodeId] ?? { in: [], out: [] };
 
   const spDetail = useMemo(() => {
-    if (!entry || !parseStats) return null;
-    const spLabel = `${entry.schema}.${entry.name}`;
+    const key = entry && localNameKey(entry, identifierCaseSensitive);
+    if (!key || !parseStats) return null;
     return parseStats.spDetails.find(
-      sp => schemaKey(sp.name, identifierCaseSensitive) === schemaKey(spLabel, identifierCaseSensitive)
+      sp => schemaKey(sp.name, identifierCaseSensitive) === key
     ) ?? null;
   }, [entry, parseStats, identifierCaseSensitive]);
 

@@ -14,6 +14,7 @@ import {
 } from '../../engine/types';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { schemaKey } from '../../utils/sql';
+import { localNameKey } from '../../engine/shared/modelSchemas';
 import { runAnalysis as runGraphAnalysis } from '../../engine/graphAnalysis';
 import { ColumnStore } from '../../engine/columnStore';
 import { countShownNodes, countVisibleNodes, userFilterAdmits, visibleModel } from '../../engine/shared/modelFilters';
@@ -115,8 +116,8 @@ export function buildHopFocusNode(
   if (node.fks?.length) {
     focusNode.fks = node.fks.map(fk => presentFkCompact(fk));
   }
-  const unrelKey = schemaKey(`${node.schema}.${node.name}`, identifierCaseSensitive);
-  const unrel = unrelatedMap.get(unrelKey);
+  const unrelKey = localNameKey(node, identifierCaseSensitive);
+  const unrel = unrelKey ? unrelatedMap.get(unrelKey) : undefined;
   if (unrel?.length) focusNode.unresolved_refs = unrel;
 
   return strip(focusNode);
@@ -377,8 +378,8 @@ export function getObjectDetail(
   const ddl = getNodeDdl(node.id, nodeMap, store) ?? null;
 
   const unrelMap = buildUnrelatedMap(model);
-  const unrelKey = schemaKey(`${node.schema}.${node.name}`, model.identifierCaseSensitive);
-  const unresolved_refs = unrelMap.get(unrelKey) ?? undefined;
+  const unrelKey = localNameKey(node, model.identifierCaseSensitive);
+  const unresolved_refs = unrelKey ? unrelMap.get(unrelKey) : undefined;
 
   return { ...base, ddl, unresolved_refs };
 }

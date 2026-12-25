@@ -2,7 +2,7 @@
 
 import { DatabaseModel } from './types';
 import { compileExclusionMatcher, schemaKey } from '../utils/sql';
-import { computeSchemas } from './shared/modelSchemas';
+import { computeSchemas, localNameKey } from './shared/modelSchemas';
 import { filterBySchemas } from './shared/modelFilters';
 
 export { applyIsolationFilter, filterBySchemas } from './shared/modelFilters';
@@ -77,16 +77,21 @@ export function applyExclusionPatterns(model: DatabaseModel, patterns: string[],
   const excludedNodes = model.nodes.filter((n) => !nodeIds.has(n.id));
 
   const excludedIds = new Set(excludedNodes.map((n) => n.id));
-  const excludedNameById = new Map(excludedNodes.map((n) => [n.id, `${n.schema}.${n.name}`]));
+  // An object of another database is named with it, or it reads as the local one.
+  const excludedNameById = new Map(excludedNodes.map((n) =>
+    [n.id, [n.externalDatabase, n.schema, n.name].filter(Boolean).join('.')]));
   let parseStats = model.parseStats;
   if (parseStats && excludedIds.size > 0) {
     const allEdges = model.edges;
 
     const nameToIdMap = new Map<string, string>();
-    for (const n of nodes) nameToIdMap.set(schemaKey(`${n.schema}.${n.name}`, model.identifierCaseSensitive), n.id);
+    for (const n of nodes) {
+      const key = localNameKey(n, model.identifierCaseSensitive);
+      if (key) nameToIdMap.set(key, n.id);
+    }
     for (const n of excludedNodes) {
-      const key = schemaKey(`${n.schema}.${n.name}`, model.identifierCaseSensitive);
-      if (!nameToIdMap.has(key)) nameToIdMap.set(key, n.id);
+      const key = localNameKey(n, model.identifierCaseSensitive);
+      if (key && !nameToIdMap.has(key)) nameToIdMap.set(key, n.id);
     }
 
     const adjacency = new Map<string, string[]>();

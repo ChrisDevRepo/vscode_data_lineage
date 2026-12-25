@@ -27,7 +27,7 @@ Shortcuts apply while the graph has focus.
 | <kbd>?</kbd> | Open Help |
 | <kbd>s</kbd> | Toggle Schema View |
 | <kbd>h</kbd> | Toggle schema clusters in Expanded Schema View |
-| <kbd>Delete</kbd> | Exclude the selected node from the view (plain graph only) |
+| <kbd>Delete</kbd> | Exclude the selected node from the view (plain graph only, not external references) |
 | <kbd>Esc</kbd> | Close active input, then exit the current mode |
 | <kbd>[</kbd> / <kbd>]</kbd> | Previous / next AI report section, while the report pane has focus |
 

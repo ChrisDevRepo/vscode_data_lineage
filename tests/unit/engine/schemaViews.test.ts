@@ -342,7 +342,7 @@ describe('buildExpandedSchemaViewGraph — additive expansion', () => {
 
 
 describe('schema views — an external-only schema', () => {
-  const external = { ...node('[ext].[externalfile]', 'ExternalFile', 'ext', 'external'), externalType: 'file' as const };
+  const external = { ...node('[ext].[externaltable]', 'ExternalTable', 'ext', 'external'), externalType: 'et' as const };
   const model = modelOf({
     nodes: [node('[sales].[orders]', 'Orders', 'sales', 'table'), external],
     edges: [{ source: external.id, target: '[sales].[orders]', type: 'body' }],

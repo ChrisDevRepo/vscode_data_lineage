@@ -1,5 +1,6 @@
 import Graph from 'graphology';
 import { OBJECT_TYPES, type ObjectType } from './types';
+import { hasLocalSchema } from './shared/modelSchemas';
 import { addRawSchemaEdge, collapseRawSchemaEdges, type CollapsedSchemaEdge } from './schemaEdgeHelpers';
 
 const OBJECT_TYPE_SET: ReadonlySet<string> = new Set(OBJECT_TYPES);
@@ -53,8 +54,10 @@ export interface ExpandedSchemaProjection extends ExpandedSchemaViewResult {
   schemaClusterEdges: SchemaProjectionEdge[];
 }
 
+/** The local schema that collapses a node; empty for a virtual reference. */
 function schemaOf(graph: Graph, id: string): string {
-  return String(graph.getNodeAttribute(id, 'schema') ?? '');
+  const externalType = graph.getNodeAttribute(id, 'externalType');
+  return hasLocalSchema({ externalType }) ? String(graph.getNodeAttribute(id, 'schema') ?? '') : '';
 }
 
 function typeOf(graph: Graph, id: string): ObjectType | null {

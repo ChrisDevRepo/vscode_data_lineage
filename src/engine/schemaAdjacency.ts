@@ -1,5 +1,6 @@
 import type { DatabaseModel } from './types';
 import { groupByWeaklyConnected } from './unionFind';
+import { hasLocalSchema } from './shared/modelSchemas';
 import { addRawSchemaEdge, collapseRawSchemaEdges } from './schemaEdgeHelpers';
 
 /**
@@ -42,7 +43,7 @@ export function summarizeModelConnectivity(model: DatabaseModel): ModelConnectiv
   for (const s of model.schemas) {
     if (s.name) schemaUniverse.add(s.name);
   }
-  for (const node of model.nodes) {
+  for (const node of model.nodes.filter(hasLocalSchema)) {
     nodeSchema.set(node.id, node.schema);
     if (!node.schema) continue;
     schemaUniverse.add(node.schema);
