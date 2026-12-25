@@ -59,7 +59,7 @@ afterEach(() => {
 describe('mountWebview', () => {
   it('passes host capabilities to the shared app', async () => {
     const helpContent = { branding: <b>brand</b> };
-    const capabilities = { chatEnabled: true, logoUri: 'logo.svg', drawioExport: false, reportAction: false, shortcuts: new Set(['fitView'] as const) } as const;
+    const capabilities = { chatEnabled: true, logoUri: 'logo.svg', drawioExport: false, reportAction: { label: 'Open report' }, shortcuts: new Set(['fitView'] as const) } as const;
     const root = await mount({ ...capabilities, loadHelpContent: async () => helpContent });
     expect(root.textContent).toBe('app');
     expect(seen.appProps).toMatchObject({ ...capabilities, helpContent });

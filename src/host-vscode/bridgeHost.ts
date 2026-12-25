@@ -59,9 +59,9 @@ export function withCancellableProgress<T>(title: string, task: (signal: AbortSi
   });
 }
 
-/** The VS Code host supplies every optional group the adapter itself relies on. */
+/** The bridge host plus the file access the VS Code adapter itself uses for DACPACs. */
 export type VsCodeBridgeHost = BridgeHost & {
-  files: NonNullable<BridgeHost['files']> & {
+  files: {
     showOpenDialog(options: {
       title: string;
       filters: Record<string, string[]>;
@@ -78,13 +78,15 @@ export function createBridgeHost(panel: vscode.WebviewPanel, context: vscode.Ext
     openExternal: (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
     files: {
       showOpenDialog: async ({ title, filters }) => (await vscode.window.showOpenDialog({ canSelectMany: false, title, filters }))?.[0]?.toString(),
-      // `defaultPath` is a bare file name: it is offered in the workspace, else the home folder.
-      showSaveDialog: async ({ defaultPath }) => {
-        const folder = vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());
-        return (await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.joinPath(folder, defaultPath) }))?.toString();
-      },
       readFile: (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
-      writeFile: (uri, content) => vscode.workspace.fs.writeFile(vscode.Uri.parse(uri), content),
+    },
+    // The bare name is offered in the workspace, else the home folder; the saved file is revealed.
+    saveFile: async (defaultName, content) => {
+      const folder = vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(os.homedir());
+      const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.joinPath(folder, defaultName) });
+      if (!target) return;
+      await vscode.workspace.fs.writeFile(target, content);
+      void vscode.commands.executeCommand('revealFileInOS', target);
     },
     withProgress: withCancellableProgress,
     getConfiguration: () => vscode.workspace.getConfiguration('dataLineageViz'),

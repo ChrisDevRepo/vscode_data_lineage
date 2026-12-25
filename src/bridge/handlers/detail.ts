@@ -95,12 +95,10 @@ export function createDetailHandlers(
         failure: (err, objectRef) => {
           if (err === CONNECT_CANCELLED) return CONNECT_CANCELLED.message;
           if (signal?.aborted && err === signal.reason) return 'Table profiling was cancelled.';
-          const { db } = ports;
-          const failure = db?.failure(err, session);
-          return db && failure ? db.report(failure, logger, {
+          return ports.db?.report?.(err, session, logger, {
             grant: `SELECT ON ${quoteIdentifier(objectRef.schema)}.${quoteIdentifier(objectRef.objectName)}`,
             queryOperation: session ? 'Table profiling' : undefined,
-          }).message : undefined;
+          })?.message;
         },
         logger,
       });

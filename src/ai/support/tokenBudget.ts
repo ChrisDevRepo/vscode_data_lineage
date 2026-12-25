@@ -110,14 +110,6 @@ export type DiscoveryBudgetRejection = ToolRejection & {
 
 
 /**
- * Smallest input window a Copilot subscription model may report and still be offered. Applies
- * only to models with known windows; zero means unknown. A too-large request is not refused here:
- * the provider's error passes through.
- */
-export const MIN_OFFERED_WINDOW_TOKENS = 32_000;
-
-
-/**
  * One turn's immutable budget. Settings arrive validated from `readTurnSettings`, with no defaults
  * here. A non-positive window is carried as 0: no limit is sized from it, so the provider's own
  * too-large error passes through.

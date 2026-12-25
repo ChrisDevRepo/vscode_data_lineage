@@ -6,7 +6,6 @@
 import * as vscode from 'vscode';
 import type { Logger } from '../utils/log';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
-import type { ConnectionFailure } from '../bridge/host';
 import { describeConnection, type BuiltInConnection } from '../engine/db/connectionSettings';
 import { DbConnectionError, sqlErrorNumber, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
 import { classifyConnectionError, errorCode, isDriverError } from '../engine/db/connectionErrorKind';
@@ -211,6 +210,12 @@ export function builtInTarget(connection: BuiltInConnection, database: string | 
     connectionId: connection.id,
     tenantId: connection.tenantId,
   };
+}
+
+/** A failed connect, or a driver error on an open session, with what the report needs. */
+interface ConnectionFailure {
+  readonly error: unknown;
+  readonly target: ConnectionErrorTarget;
 }
 
 /**

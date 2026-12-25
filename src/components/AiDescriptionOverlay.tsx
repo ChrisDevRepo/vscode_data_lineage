@@ -83,16 +83,14 @@ interface AiDescriptionOverlayProps {
   onDockPositionChange?: (position: AiDockPosition) => void;
   /** Called with the panel's content-box size after a resize drag or dock switch. */
   onPanelResize?: (width: number, height: number) => void;
-  /** Tooltip and accessible name of the report action; `false` hides it. */
-  reportAction?: ReportAction | false;
+  /** Tooltip and accessible name of the report action; absent: no action. */
+  reportAction?: ReportAction;
 }
 
 /** A host's report action: it receives the report markdown as an `ai-report` message. */
 export interface ReportAction {
   label: string;
 }
-
-const DEFAULT_REPORT_ACTION: ReportAction = { label: 'Open in editor' };
 
 /**
  * AI report column docked to one canvas edge. Renders GFM and KaTeX. Collapsed, it shrinks to a
@@ -110,7 +108,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   dockPosition = 'right',
   onDockPositionChange,
   onPanelResize,
-  reportAction = DEFAULT_REPORT_ACTION,
+  reportAction,
 }: AiDescriptionOverlayProps) {
   const host = useHost();
   const [maximized, setMaximized] = useState(false);

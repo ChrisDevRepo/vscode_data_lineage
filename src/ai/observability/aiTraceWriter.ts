@@ -30,12 +30,9 @@ type RuntimeLifecycleRecord =
       readonly durationMs: number;
     }
   | {
-      /**
-       * First record of every trace file; names the producer, since sessions and the headless
-       * harness share the schema and filename pattern.
-       */
+      /** First record of every trace file; names the producer when the host gave one. */
       readonly type: 'trace-open';
-      readonly origin: TraceOrigin;
+      readonly origin?: string;
       readonly verbose: boolean;
     }
   | {
@@ -79,13 +76,10 @@ type RuntimeLifecycleRecord =
 /** Record accepted by the trace: a lifecycle record or any {@link WireRecord}. */
 export type AiTraceRecord = RuntimeLifecycleRecord | WireRecord;
 
-/** What produced a trace file: a live `extension-host` session or the `headless-harness`. */
-export type TraceOrigin = 'extension-host' | 'headless-harness';
-
 /** Opt-in switches applied when the session trace is enabled. */
 export interface AiTraceOptions {
-  /** Producer stamped into the opening record. Defaults to `extension-host`. */
-  readonly origin?: TraceOrigin;
+  /** The host's name for itself, stamped into the opening record; absent: the record names none. */
+  readonly origin?: string;
   /** Captures the full system-prompt text. */
   readonly verbose?: boolean;
 }
@@ -124,7 +118,7 @@ export class AiTraceWriter {
   private closed = false;
   private reportedWriteFailure = false;
   private verbose = false;
-  private origin: TraceOrigin = 'extension-host';
+  private origin: string | undefined;
   /** Tool description hashes whose text this trace already holds. */
   private readonly describedTools = new Set<string>();
 
@@ -143,7 +137,7 @@ export class AiTraceWriter {
     if (this.filePath) return this.filePath;
     if (this.enabling) return this.enabling;
     this.verbose = options.verbose === true;
-    this.origin = options.origin ?? 'extension-host';
+    this.origin = options.origin;
 
     const enabling = this.openTrace(logRoot);
     this.enabling = enabling;

@@ -56,7 +56,8 @@ export function createProjectHandlers(
   /** Clears a filter view's stored AI run record, logging rather than throwing on failure. */
   async function clearStoredRunLogged(profileId: string): Promise<void> {
     try {
-      await clearStoredRun(host.getGlobalState(), profileId);
+      const runs = host.getGlobalState?.();
+      if (runs) await clearStoredRun(runs, profileId);
     } catch (err) {
       bridgeLogger.warn('Failed to clear AI run memory for a saved view');
       bridgeLogger.debug(`AI run memory clear failed — ${errorMessage(err)}`);
@@ -102,10 +103,12 @@ export function createProjectHandlers(
       bridgeLogger.info('Saved filter view');
       postProjectsList(host, updated, bridgeLogger);
       try {
+        const runs = host.getGlobalState?.();
+        if (!runs) return;
         const sess = getSession();
         const run = buildStoredRun(msg.profile, sess.presentationArtifact, id => sess.columnStore.getDdl(id));
         if (run) {
-          await writeStoredRun(host.getGlobalState(), msg.profile.id, run);
+          await writeStoredRun(runs, msg.profile.id, run);
           bridgeLogger.debug(`AI run memory stored for "${msg.profile.name}".`);
         } else {
           bridgeLogger.debug(`AI run memory kept for "${msg.profile.name}" — the save resolves to no presented run.`);

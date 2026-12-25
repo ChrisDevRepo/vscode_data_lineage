@@ -7,5 +7,5 @@
     "declaration": false, "declarationMap": false, "sourceMap": false,
     "skipLibCheck": true, "noEmit": false
   },
-  "include": ["./**/*.ts", "../../src/types/**/*.d.ts", "../../src/ai/support/regexSearch.worker.ts"]
+  "include": ["./**/*.ts", "../../src/ai/support/regexSearch.worker.ts"]
 }

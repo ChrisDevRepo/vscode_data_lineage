@@ -365,10 +365,9 @@ export function createLoadHandlers(
           host.postMessage({ type: 'db-cancelled' });
           return;
         }
-        const failure = db().failure(err, session);
-        if (failure) {
-          const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, title, (_patch, signal, onConnecting) => connectFn(patch, signal, onConnecting), phaseFn);
-          const reported = db().report(failure, dbLogger, { retry: signal.aborted ? undefined : retry });
+        const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, title, (_patch, signal, onConnecting) => connectFn(patch, signal, onConnecting), phaseFn);
+        const reported = db().report?.(err, session, dbLogger, { retry: signal.aborted ? undefined : retry });
+        if (reported) {
           host.postMessage({ type: 'db-error', message: reported.message, transient: reported.transient });
         } else {
           const message = redactSecrets(errorMessage(err));

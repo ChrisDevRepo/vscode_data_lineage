@@ -44,7 +44,7 @@ export interface ModelLane {
 }
 
 /** The live lane the `provider` mode activates, if the host registered one. */
-export function liveLaneOf(lanes: readonly ModelLane[], mode: string): LiveLane | undefined {
+export function liveLaneOf(lanes: readonly ModelLane[], mode: string | undefined): LiveLane | undefined {
   return lanes.find((lane) => lane.id === mode)?.live;
 }
 

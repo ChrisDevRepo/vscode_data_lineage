@@ -700,7 +700,7 @@
     "coverage:core": "node tests/tools/run-vitest.mjs run --coverage tests/unit/parser tests/unit/engine tests/unit/webview",
     "lint": "eslint .",
     "knip": "knip",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.core.json",
     "typecheck:tests": "tsc -p tests/unit/tsconfig.json --noEmit",
     "typecheck:harness": "tsc -p tests/harness/tsconfig.json --noEmit",
     "pretest:integration": "npm run build && tsc -p tsconfig.integration.json",

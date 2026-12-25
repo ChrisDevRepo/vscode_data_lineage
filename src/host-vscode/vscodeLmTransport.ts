@@ -13,7 +13,6 @@ import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { cancelledError, ModelPortError } from '../ai/model/modelPort';
 import { isRecord } from '../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../ai/model/providerModelPort';
-import { MIN_OFFERED_WINDOW_TOKENS } from '../ai/support/tokenBudget';
 import { parseJson } from '../ai/support/inputNormalization';
 import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
 import type { Logger } from '../utils/log';
@@ -31,6 +30,13 @@ function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
   const { id, name, vendor, family, version, maxInputTokens } = model;
   return { selectionId: `${LIVE_MODEL_ID_PREFIX}${vendor}/${id}`, id, name, vendor, family, version, maxInputTokens, model };
 }
+
+/**
+ * Smallest input window a Copilot subscription model may report and still be offered. Applies
+ * only to models with known windows; zero means unknown. A too-large request is not refused here:
+ * the provider's error passes through.
+ */
+const MIN_OFFERED_WINDOW_TOKENS = 32_000;
 
 /** Internal VS Code utility and dictation models (including `-luna` aliases) are never offered. */
 const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;

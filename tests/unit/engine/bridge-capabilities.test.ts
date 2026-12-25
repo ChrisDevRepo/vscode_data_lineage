@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';
 import { createDetailHandlers } from '../../../src/bridge/handlers/detail';
 import { createLoadHandlers } from '../../../src/bridge/handlers/load';
+import { createProjectHandlers } from '../../../src/bridge/handlers/projects';
 import { createSettingsHandlers } from '../../../src/bridge/handlers/settings';
 import type { HandlerPorts, HandlerState } from '../../../src/bridge/host';
 import type { HostToUiMsg } from '../../../src/engine/shared/bridgeContract';
@@ -21,12 +22,10 @@ function setup(extra: Partial<HandlerPorts> = {}) {
     host: {
       postMessage: (msg: HostToUiMsg) => { posted.push(msg); return Promise.resolve(true); },
       getConfiguration: () => ({ get: ((_key: string, fallback?: unknown) => fallback) as SettingReader['get'] }),
-      getGlobalState: () => ({ get: () => undefined, update: () => Promise.resolve() }),
     },
     channel,
     notifier: { info() {}, warning() {}, error: (message: string) => { toasts.push(message); } },
     store: { load: () => ({ schemaVersion: 1, lastOpenedId: null, projects: [] }), save: async () => {} },
-    loadDemo: false,
     parseRules: () => PARSE_RULES,
     ...extra,
   } satisfies HandlerPorts;
@@ -86,7 +85,7 @@ describe('a host that omits capability groups', () => {
     let cancel!: () => void;
     let signal: AbortSignal | undefined;
     const db: NonNullable<HandlerPorts['db']> = {
-      loadQueries: async () => [], failure: () => undefined, report: () => ({ message: '', transient: false }),
+      loadQueries: async () => [],
       connect: async (_info, mine) => { signal = mine; cancel(); return undefined; },
     };
     const { ports, state } = setup({ db });
@@ -94,6 +93,23 @@ describe('a host that omits capability groups', () => {
     cancel = () => { void handlers['cancel-load']({ type: 'cancel-load', loadId: 'l1' }); };
     await handlers['db-connect']({ type: 'db-connect', loadId: 'l1' });
     expect(signal?.aborted).toBe(true);
+  });
+
+  it('saves and deletes a view without a run memory store, and warns of nothing', async () => {
+    const warn = vi.fn();
+    const { ports, state } = setup({ channel: { ...channel, warn } });
+    const handlers = createProjectHandlers(state, ports);
+    const profile = { id: 'v1', name: 'View', createdAt: '2026-01-01T00:00:00Z' } as Parameters<typeof handlers['save-view']>[0]['profile'];
+    await handlers['save-view']({ type: 'save-view', projectId: 'p1', profile });
+    await handlers['delete-view']({ type: 'delete-view', projectId: 'p1', profileId: 'v1' });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('answers a failed connect with the generic error when the database access reports none', async () => {
+    const db: NonNullable<HandlerPorts['db']> = { loadQueries: async () => [], connect: async () => { throw new Error('boom'); } };
+    const { ports, state, posted } = setup({ db });
+    await createLoadHandlers(state, ports)['db-connect']({ type: 'db-connect', loadId: 'l1' });
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'db-error', message: 'boom' }));
   });
 
   it('loads the project list without migration and refuses a demo load without DACPAC access', async () => {

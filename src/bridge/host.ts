@@ -5,7 +5,7 @@ import type { KeyValueStore, Notifier } from '../ports';
 import type { AiSession } from '../ai/session/session';
 import type { DmvQuery } from '../engine/connectionManager';
 import type { CompiledParseRules } from '../engine/sqlBodyParser';
-import type { ConnectionErrorTarget, DbSession } from '../engine/db/dbSession';
+import type { DbSession } from '../engine/db/dbSession';
 import type { extractSchemaPreview } from '../engine/dacpacExtractor';
 import type { LineageNode } from '../engine/types';
 import type { ProjectStore } from '../engine/projectStore';
@@ -27,8 +27,8 @@ export interface BridgeHost {
   postMessage(msg: HostToUiMsg): PromiseLike<boolean>;
   /** Retrieves the extension's workspace configuration. */
   getConfiguration(): SettingReader;
-  /** Accesses the extension's global persistent state storage. */
-  getGlobalState(): KeyValueStore;
+  /** Stores the AI run memory of saved views. Absent: saving a view keeps no run record. */
+  getGlobalState?(): KeyValueStore;
   /** Opens a URL in the user's default external browser. */
   openExternal?(url: string): PromiseLike<boolean>;
   /**
@@ -36,13 +36,11 @@ export interface BridgeHost {
    * Absent: the task runs without progress UI.
    */
   withProgress?(title: string, task: (signal: AbortSignal) => PromiseLike<void>): PromiseLike<void>;
-  /** Saves exports to user-selected files by URI string. */
-  files?: {
-    /** Asks where to save a file; resolves the chosen URI string, or `undefined` when cancelled. */
-    showSaveDialog(options: { defaultPath: string }): PromiseLike<string | undefined>;
-    /** Writes data to the file at a URI string. */
-    writeFile(uri: string, content: Uint8Array): PromiseLike<void>;
-  };
+  /**
+   * Saves an export where the user decides; `defaultName` is a bare file name to offer. A cancel
+   * writes nothing.
+   */
+  saveFile?(defaultName: string, content: Uint8Array): PromiseLike<void>;
 }
 
 /**
@@ -135,12 +133,6 @@ export interface DacpacFile {
   read(): PromiseLike<Uint8Array>;
 }
 
-/** A failed connect, or a driver error on an open session, with what the report needs. */
-export interface ConnectionFailure {
-  readonly error: unknown;
-  readonly target: ConnectionErrorTarget;
-}
-
 /**
  * Returns the host-neutral base name of `raw`, splitting on `/` and `\`, trimming trailing
  * separators, and optionally removing a case-insensitive `suffix`. Returns `''` for empty,
@@ -192,8 +184,8 @@ export interface HandlerState {
 }
 
 /**
- * What the handlers need from their host. The first five members are core; each other group is
- * optional, and the handlers of an omitted group refuse.
+ * What the handlers need from their host. `host`, `channel` and `store` are required; the handlers
+ * of an omitted optional group refuse.
  */
 export interface HandlerPorts {
   readonly host: BridgeHost;
@@ -201,8 +193,8 @@ export interface HandlerPorts {
   /** Shows toasts; absent: a notice is only logged. */
   readonly notifier?: Notifier;
   readonly store: { load(): ProjectStore; save(store: ProjectStore): Promise<void> };
-  /** Whether the panel opens on the demo model. */
-  readonly loadDemo: boolean;
+  /** Whether the panel opens on the demo model; absent: it does not. */
+  readonly loadDemo?: boolean;
   /** Aborts outstanding loads and reconnect retries when the host closes the bridge. */
   readonly lifetime?: AbortSignal;
   /** Runs on every `ready`: moves a legacy project store into place. Hosts without one return at
@@ -221,12 +213,14 @@ export interface HandlerPorts {
   /** Live database access. */
   readonly db?: {
     connect(info?: StoredConnectionInfo, signal?: AbortSignal, onConnecting?: (label: string) => void): Promise<DbSession | undefined>;
-    /** The failure behind `err`, or `undefined` when `err` is not a connection failure. */
-    failure(err: unknown, session?: DbSession): ConnectionFailure | undefined;
-    /** Reports the failure to the user; returns the inline text and whether one automatic retry can
-    * succeed. */
-    report(
-      failure: ConnectionFailure,
+    /**
+     * Reports `err` to the user when it is a connection failure: a failed connect, or a driver
+     * error on the open `session`. Returns the inline text and whether one automatic retry can
+     * succeed; `undefined`, or absent, leaves `err` to the generic error.
+     */
+    report?(
+      err: unknown,
+      session: DbSession | undefined,
       logger: Logger,
       hooks: {
         retry?: (patch?: Partial<StoredConnectionInfo>) => Promise<void> | void;
@@ -234,7 +228,7 @@ export interface HandlerPorts {
         /** Operation label to show in place of driver text for numbered SQL failures. */
         queryOperation?: string;
       },
-    ): { message: string; transient: boolean };
+    ): { message: string; transient: boolean } | undefined;
     /** Loads the metadata queries again. */
     loadQueries(): Promise<DmvQuery[]>;
   };
@@ -254,8 +248,6 @@ export interface HandlerPorts {
     /** Opens the AI report outside the lineage panel. */
     open(markdown: string): Promise<void>;
   };
-  /** Reveals a file after a successful export. */
-  readonly revealFile?: (uri: string) => void;
   /** Controls of the panel itself. */
   readonly panel?: {
     openSettings?(): void;

@@ -80,7 +80,7 @@ export function registerCommands(
 
       const traceRoot = vscode.Uri.joinPath(workspaceFolder.uri, 'tmp').fsPath;
       try {
-        const tracePath = await traceWriter.enable(traceRoot);
+        const tracePath = await traceWriter.enable(traceRoot, { origin: 'extension-host' });
         configLogger.info('AI trace logging enabled for this session');
         configLogger.debug(`AI trace logging writes to ${tracePath}`);
         vscode.window.setStatusBarMessage(`AI trace logging enabled. Writing to ${tracePath}`, 5000);

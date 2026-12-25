@@ -651,7 +651,7 @@ export class ChatController {
     const selected = choices.find(choice => choice.id === saved) ?? choices[0];
     return {
       type: 'chat.state',
-      provider,
+      provider: provider ?? 'api-key',
       ...(live && { live: { label: live.label, emptyNotice: live.emptyNotice } }),
       groups: [...pickerGroups(lanes)],
       ...(!this.deps.runModelCommand && { readOnlyCatalog: true }),

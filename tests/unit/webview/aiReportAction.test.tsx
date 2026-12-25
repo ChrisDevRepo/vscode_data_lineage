@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The AI Preview report action: "Open in editor" by default, renamed by a host, or omitted
- * (`reportAction: false`) so a host with no report handler shows no dead control and posts nothing.
+ * The AI Preview report action: named by the host that handles it, and absent otherwise, so a host
+ * with no report handler shows no dead control and posts nothing.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -48,8 +48,8 @@ async function tooltipOf(button: HTMLElement): Promise<string> {
 }
 
 describe('AI report action', () => {
-  it('offers "Open in editor" by default, named as it is labelled, and posts ai-report', async () => {
-    await mount();
+  it('offers the action the host names, named as it is labelled, and posts ai-report', async () => {
+    await mount({ label: 'Open in editor' });
     expect(buttonNamed('Open in editor')).toHaveLength(1);
     const button = buttonNamed('Open in editor')[0] as HTMLElement;
     expect(await tooltipOf(button)).toBe('Open in editor');
@@ -67,8 +67,8 @@ describe('AI report action', () => {
     expect(post).toHaveBeenCalledExactlyOnceWith({ type: 'ai-report', markdown: '# Report' });
   });
 
-  it('renders no button and posts nothing when the host passes false, and keeps the other panel actions', async () => {
-    await mount(false);
+  it('renders no button and posts nothing when the host names no action, and keeps the other panel actions', async () => {
+    await mount();
     expect(buttonNamed('Open in editor')).toHaveLength(0);
     expect(buttonNamed('Open description in editor')).toHaveLength(0);
     expect(buttonNamed('Collapse description')).toHaveLength(1);

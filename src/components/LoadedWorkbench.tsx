@@ -178,10 +178,10 @@ export interface AppProps {
   /** Searches bodies for the active source. Column search always uses the model. */
   searchSqlBodies?: SearchSqlBodies;
   /**
-   * The AI report's action: `{ label }` renames the default "Open in editor"; `false` omits it
-   * and posts nothing. A host that does not handle `ai-report` passes `false`.
+   * The AI report's action, named by a host that handles `ai-report`; absent: no action, and
+   * nothing is posted.
    */
-  reportAction?: ReportAction | false;
+  reportAction?: ReportAction;
   /** Whether the host handles Draw.io exports. Defaults to enabled. */
   drawioExport?: boolean;
 }

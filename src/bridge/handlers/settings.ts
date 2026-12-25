@@ -217,8 +217,8 @@ export function applyFilterChanged(sess: AiSession, uiState: FilterChangedState)
 export function createSettingsHandlers(
   state: Pick<HandlerState, 'getSession'>,
   ports: PortsFor<
-    'channel' | 'notifier' | 'chat' | 'report' | 'revealFile' | 'panel' | 'diagnosticsPointer',
-    'postMessage' | 'getConfiguration' | 'openExternal' | 'files'
+    'channel' | 'notifier' | 'chat' | 'report' | 'panel' | 'diagnosticsPointer',
+    'postMessage' | 'getConfiguration' | 'openExternal' | 'saveFile'
   >,
 ): Pick<MessageHandlers<UiToHostMsg>, SettingsMessage> {
   const { host, channel } = ports;
@@ -258,19 +258,14 @@ export function createSettingsHandlers(
     },
     'open-settings': () => requireCapability(ports.panel?.openSettings, 'opening settings').call(ports.panel),
     /**
-     * Saves a webview-composed export through the save dialog. Only the base name of the
-     * webview-supplied `defaultName` pre-fills the dialog, so a path cannot seed it; the dialog
-     * owns the destination.
+     * Saves a webview-composed export through the host. Only the base name of the
+     * webview-supplied `defaultName` reaches it, so a path cannot seed the destination.
      */
     'export-file': async (msg) => {
       const defaultName = safeBaseName(msg.defaultName) || 'export';
       bridgeLogger.debug(`Exporting file: ${defaultName}`);
-      const files = requireCapability(host.files, 'saving files');
-      const saved = await files.showSaveDialog({ defaultPath: defaultName });
-      if (saved) {
-        await files.writeFile(saved, new TextEncoder().encode(msg.data));
-        ports.revealFile?.(saved);
-      }
+      const saveFile = requireCapability(host.saveFile, 'saving files');
+      await saveFile.call(host, defaultName, new TextEncoder().encode(msg.data));
     },
     'ai-report': async (msg) => requireCapability(ports.report, 'opening a report').open(stripFocusNodeLinks(msg.markdown)),
     'log': (msg) => {

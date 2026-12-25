@@ -9,7 +9,7 @@ import { vscodeConfigLoader } from './configFiles';
 import type { DmvQuery } from '../engine/connectionManager';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { DbConnectionError, type DbSession } from '../engine/db/dbSession';
-import { usesMssqlExtension } from '../engine/db/mssqlRetiring';
+import { usesMssqlExtension } from './mssqlRetiring';
 import { openBuiltInSession } from '../engine/db/builtInProvider';
 import { findBuiltInMatch, type BuiltInConnection } from '../engine/db/connectionSettings';
 import { runAddConnectionFlow, type VsCodeDbEnv } from './connectionCommands';

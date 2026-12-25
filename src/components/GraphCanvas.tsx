@@ -536,8 +536,8 @@ interface GraphCanvasProps extends ForwardedToolbarProps {
   isDetailSearchOpen?: boolean;
   onToggleDetailSearch?: () => void;
   searchSqlBodies?: SearchSqlBodies;
-  /** The AI report's action; `false` omits it. Passed to the report column. */
-  reportAction?: ReportAction | false;
+  /** The AI report's action; absent: none. Passed to the report column. */
+  reportAction?: ReportAction;
   /** Whether the host handles Draw.io exports. Defaults to enabled. */
   drawioExport?: boolean;
   /** Whether the trace navigator is collapsed to its reopen button. */

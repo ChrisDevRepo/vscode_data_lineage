@@ -46,7 +46,7 @@ and `overrides.langsmith` is `$langsmith`, so a plain `npm ci` links the stub.
 | `npm run build:ext` | esbuild bundles the extension host into `out/`. |
 | `npm run build:webview` | Vite builds the React webview into `dist/`. |
 | `npm run watch` | Rebuilds the extension bundle on every save. It does not rebuild the webview. |
-| `npm run typecheck` | `tsc --noEmit` for `src/`. |
+| `npm run typecheck` | `tsc --noEmit` for `src/`, then for the core alone (`tsconfig.core.json`). |
 
 Run `npm run build:webview` after any React or CSS change.
 

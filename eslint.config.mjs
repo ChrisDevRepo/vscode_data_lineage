@@ -35,8 +35,12 @@ const COMMAND_TITLES = JSON.parse(readFileSync(new URL('package.json', import.me
 const HOST_TEXT = [
   String.raw`VS\s+Code\b`, String.raw`[Cc]ommand\s+[Pp]alette`, String.raw`[Oo]utput\s+(?:[Cc]hannel|[Pp]anel)`,
   String.raw`[Rr]eload\s+(?:the\s+)?[Ww]indow\b`, String.raw`\bsettings\.json\b`,
+  String.raw`--vscode-`, String.raw`workbench\.action\.`, String.raw`GitHub\s+Copilot`,
+  String.raw`extension-host`, String.raw`[Oo]pen\s+in\s+[Ee]ditor\b`,
   ...COMMAND_TITLES,
 ].join('|');
+
+const NODE_GLOBALS = ['process', 'Buffer', '__dirname'].map((name) => ({ name, message: 'Browser-safe core modules must not read Node globals.' }));
 
 function restrictImports(patterns, extraGlobals = [], hostText = true) {
   return {
@@ -125,10 +129,10 @@ export default tseslint.config(
   {
     // Browser-safe core zone: no host APIs, host adapter or Node built-ins.
     files: [
-      'src/{components,hooks,contexts,detail,ui,webview,export,utils}/**/*.{ts,tsx}',
-      'src/{ports,configCore,settingsCatalog}.ts',
+      'src/{bridge,components,hooks,contexts,detail,ui,webview,export,types,utils}/**/*.{ts,tsx}',
+      'src/{ports,configCore,configLoader,settingsCatalog}.ts',
     ],
-    rules: restrictImports([...HOST_APIS, HOST_ADAPTER, NODE_BUILTINS]),
+    rules: restrictImports([...HOST_APIS, HOST_ADAPTER, NODE_BUILTINS], NODE_GLOBALS),
   },
   {
     // Engine zone: core, and independent of the UI layer and DOM globals.

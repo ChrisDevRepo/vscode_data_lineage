@@ -163,8 +163,9 @@ export function createMessageHandlers(
     settingName: vscodeSettingName,
     db: {
       connect: (...args) => connectDatabase(dbEnv, ...args),
-      failure: connectionFailure,
-      report: (failure, logger, { retry, grant, queryOperation }) => {
+      report: (err, session, logger, { retry, grant, queryOperation }) => {
+        const failure = connectionFailure(err, session);
+        if (!failure) return undefined;
         // A retry reconnects the connection that failed, so a record stored by the retired mssql
         // extension is not asked to reconnect twice.
         const failed: Partial<StoredConnectionInfo> | undefined = failure.target.connectionId
@@ -213,7 +214,6 @@ export function createMessageHandlers(
       },
     },
     report: { open: createReportOpener(reportDocumentRef, bridgeLogger) },
-    revealFile: (uri) => { void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.parse(uri)); },
     panel: {
       openSettings: () => { vscode.commands.executeCommand('workbench.action.openSettings', 'dataLineageViz'); },
       reload: () => reloadGuard.reload(() => { vscode.commands.executeCommand('dataLineageViz.open', { replace: true }); }),

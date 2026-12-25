@@ -195,7 +195,6 @@ describe('catalogQueryGuard — rejects non-catalog reads and writes safely', ()
         return true;
       }),
       getConfiguration: () => ({ get: <T,>(_k: string, fallback: T) => fallback }),
-      getGlobalState: () => undefined,
       withProgress: (_title: string, task: (signal: AbortSignal) => PromiseLike<void>) =>
         task(new AbortController().signal),
     } as unknown as BridgeHost;
@@ -211,8 +210,6 @@ describe('catalogQueryGuard — rejects non-catalog reads and writes safely', ()
       db: {
         connect,
         loadQueries: async () => [{ name: 'schema-preview', sql, phase: 1 }],
-        failure: () => undefined,
-        report: () => ({ message: 'failed', transient: false }),
       },
     } as unknown as HandlerPorts;
 

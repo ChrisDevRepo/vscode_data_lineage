@@ -1,4 +1,4 @@
-import type { StoredConnectionInfo } from '../shared/bridgeContract';
+import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 
 /** Whether a stored connection was written for the mssql extension; no `provider` predates it. */
 export function usesMssqlExtension(stored: StoredConnectionInfo): boolean {

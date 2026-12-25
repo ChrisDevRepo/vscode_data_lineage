@@ -279,7 +279,7 @@ export function clampDeclaredNumericSetting(key: string, value: number | undefin
 /** The declared numeric default. Throws for an undeclared key. */
 export function declaredNumericDefault(key: string): number {
   const value = declarations.get(key)?.default;
-  if (typeof value !== 'number') throw new Error(`dataLineageViz.${key} declares no numeric default.`);
+  if (typeof value !== 'number') throw new Error(`${key} declares no numeric default.`);
   return value;
 }
 

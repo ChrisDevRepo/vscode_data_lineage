@@ -35,9 +35,9 @@ export interface ModelPortSources {
   readonly authorizeSynthesis?: (entry: NamedModelEntry) => ReturnType<BackgroundAccess['authorize']>;
   /**
    * Active transport mode, read once from the host's settings: `api-key`, or the id of a
-   * registered lane with live models.
+   * registered lane with live models. Absent: `api-key`.
    */
-  readonly provider: string;
+  readonly provider?: string;
   /** The optional lanes this host registers; none leaves the API-key providers only. */
   readonly lanes?: readonly ModelLane[];
   /** Where the host runs. Only `node` reads a stored key. */
