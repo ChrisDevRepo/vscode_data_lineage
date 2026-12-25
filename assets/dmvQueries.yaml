@@ -336,7 +336,7 @@ queries:
     description: >
       Identifies the database platform (SQL Server edition/version,
       Azure SQL, Synapse Dedicated SQL Pool, Fabric, etc.) using SERVERPROPERTY. Result is used to populate
-      DatabaseModel.dbPlatform for display in the status bar and project card.
+      DatabaseModel.dbPlatform, read by the AI context, the db_platform tool field and the settings report.
       major_version maps on-prem SQL Server version numbers to release years.
       Identifier comparison uses the actual sys.schemas name collation, independently of data collation.
     sql: |

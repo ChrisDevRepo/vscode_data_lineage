@@ -184,10 +184,8 @@ export interface DatabaseModel {
 type ModelSource = 'dacpac' | 'database';
 
 /**
- * Label recorded when no source can identify the database platform. Single-sourced because it is
- * user-visible (status bar, project card) and model-visible (the `db_platform` tool field);
- * explicit rather than a `SQL Server` default, since the model must not reason from an invented
- * platform.
+ * Label for a platform no source can identify; not a `SQL Server` default, because the AI context
+ * and the `db_platform` tool field must not carry an invented platform.
  */
 export const UNKNOWN_DB_PLATFORM = 'Unknown database platform';
 
