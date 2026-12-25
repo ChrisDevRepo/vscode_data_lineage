@@ -1,74 +1,24 @@
 /**
  * Navigation Engine hop lifecycle types.
  *
- * Concrete types for the IHopStateMachine contract. Type-only imports keep this file free of
+ * Concrete types of the NavigationEngine hop lifecycle. Type-only imports keep this file free of
  * runtime dependencies, so it can be unit-tested without a live engine.
  */
 
 import type { ClassificationValue } from '../session/classification';
-import type { CapturedSection, DetailSlot, MemoryStateSnapshot } from '../session/memoryManager';
+import type { CaptureAngle, CapturedSection, DetailSlot } from '../session/memoryManager';
 import type { ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DepthSideValue } from '../../engine/shared/explorationDepthContract';
 import type { ToolRejection } from '../support/toolErrorEnvelope';
+import type { SmNodeState } from './navigationSnapshotSchema';
 
 
-/** Represents the current lifecycle stage of an SM exploration session. */
-export type SmStatus = 'created' | 'initialized' | 'exploring' | 'awaiting_findings' | 'complete' | 'error';
-
-/** Live hop-loop progress: completed AI hops, queued nodes, display-safe total work, prunes. */
+/**
+ * The chat counter `Hop x/y` and what the previous hop moved in `y`. `current` is the hop in flight
+ * and `total` the hops the walk will take: done, running and still expected. `pruned` is the hops a
+ * settled prune or its cut took out; `added` is every other rise of `total`.
+ */
 export type HopProgress = { current: number; open: number; total: number; pruned: number; added: number };
-
-/**
- * The focus node's self-status submitted each hop. Two states: `analyze` = the node applies
- * business logic on the data path (sections stored, featured in the answer); `passthrough` = the
- * node is on the data path but applies no logic (a raw source / bridge / target table, a SELECT *
- * or synonym) — it is KEPT in the lineage and linked by flow role, and the trace continues
- * *through* it, or it carries nothing further (a dead end). Off-path neighbors leave through
- * `prune_neighbors` (recorded as node action `prune`).
- */
-type Verdict = 'analyze' | 'passthrough';
-
-/** Engine-owned lifecycle action for a node in an SM result. Mirrors {@link Verdict}. */
-export type SmNodeAction = 'analyze' | 'passthrough' | 'prune';
-
-/** Who made the lifecycle decision for a node. */
-export type SmNodeStateSource = 'ai' | 'engine' | 'user';
-
-/** Why a node received its lifecycle action. Keeps the public action vocabulary small. */
-export type SmNodeStateReason =
-  | 'submitted_analyze'
-  | 'submitted_passthrough'
-  | 'submitted_prune'
-  | 'bb_prune_neighbor'
-  | 'user_pass_filter'
-  | 'non_bodied_passthrough';
-
-/**
- * Process state for one node in the SM traversal; the source of truth for lifecycle state.
- * `DetailSlot` stays the text/evidence bucket, and a node can be `passthrough` without one.
- */
-export interface SmNodeState {
-  /** Canonical id of the node this state describes. */
-  nodeId: string;
-  action: SmNodeAction;
-  /** Who made the lifecycle decision. */
-  source: SmNodeStateSource;
-  /** Why the node received its action. */
-  reason: SmNodeStateReason;
-  /** Traced columns bound to the node; absent in BB sessions. */
-  columns?: string[];
-  /**
-   * Column-trace role at the hop that dispatched this node — a carrier of traced columns, or a
-   * node that only decides which rows the answer returns. Absent in BB and on any node no hop has
-   * dispatched yet; `columns` cannot express it, because an empty column set and an unstated one
-   * are both dropped from the record.
-   */
-  columnRole?: SmNodeColumnRole;
-  /** Focus node this state was recorded from. */
-  viaNodeId?: string;
-  /** Hop index at which this state was recorded. */
-  atHop?: number;
-}
 
 /** State and constraints for the column-tracing aspect of an exploration. */
 export interface ColumnAspect {
@@ -77,27 +27,24 @@ export interface ColumnAspect {
   /** Columns relevant to the current focus node. Updated per-hop from the agenda entry. */
   active_columns: string[];
   /**
-   * Accumulated validated column lineage edges, appended each hop.
-   * A branch is terminal when a submitted flow entry has no upstream real columns.
-   * Completeness is structural — derivable from this array; no completion flag needed.
+   * Validated column lineage edges, appended each hop. A branch is terminal when its submitted flow
+   * entry has no upstream real columns. Completeness is derived from this array; no flag is kept.
    */
   edges: ColumnEdge[];
 }
 
 /** Structured attribution of data flow for a specific output column. */
 export interface ColumnFlowEntry {
-  /** Column name on the focus node, or procedure parameter prefixed with @. */
+  /** Column name on the focus node, or procedure parameter prefixed with \@. */
   out_col: string;
   /**
-   * Explicit destination column written by this focus. A named destination stages
-   * `focus_node.out_col → writes_to.node.writes_to.col`, including terminal writes with no
-   * upstream contributors. Contributor attribution lands on the named destination.
-   * Explicit null records no table write; omission attributes to the focus without inferring
-   * a destination from topology or matching column names.
+   * Destination of the SQL write. An assigned value stages `focus.out_col → writes_to`, including
+   * terminal writes. Null or omission records no table write and attributes to the focus; the
+   * destination is never inferred from topology or column names.
    */
-  writes_to?: { node: string; col: string } | null;
+  writes_to?: { node: string; col: string; assignment?: 'explicit' | 'omitted' } | null;
   /** Declared real caller output supplied by a scalar-return task; never a table write. */
-  returns_to?: ScalarReturnTarget;
+  returns_to?: ScalarReturnTarget | null;
   /**
    * Real upstream columns that continue this trace. Empty means the active column is
    * produced/terminates here and there is no upstream real column to route.
@@ -115,10 +62,9 @@ interface ColumnRef {
   transforms?: ColumnTransformClass[];
   /**
    * Optional one-clause model note for the contributor ("SUM of line totals"). Surface text the
-   * webview prints verbatim; nothing parses it, so an absent note degrades to the structural
-   * description.
+   * webview prints verbatim; nothing parses it.
    */
-  note?: string;
+  note?: string | null;
 }
 
 /**
@@ -140,20 +86,42 @@ export interface ColumnEdge {
   /** Column name on the consumer. */
   to_col: string;
   /**
-   * Transform classification carried verbatim from the submitting contributor. Absent when the
-   * model supplied none — an unclassified edge stays unclassified across the hop.
+   * Carried verbatim from the submitting contributor. Absent when unclassified, never defaulted,
+   * so an unclassified edge stays unclassified across the hop.
    */
   transforms?: ColumnTransformClass[];
   /**
-   * One-clause model note carried verbatim beside {@link transforms}. Absent whenever the model
-   * offered none — the webview then describes the edge structurally instead.
+   * One-clause model note carried verbatim beside {@link transforms}. Absent when the model gave
+   * none; the webview then describes the edge structurally.
    */
   note?: string;
+  /**
+   * Set by delivery only: a value edge on a path that only an indirect column reaches is indirect
+   * lineage; {@link transforms} stay as recorded.
+   */
+  indirect?: true;
 }
 
 
+/** A dependency's direction and operation relative to the focus node. */
+export interface HopNeighborEdge {
+  edge_direction: 'upstream' | 'downstream';
+  edge_type: string;
+}
+
+/** Name ending of a key the platform does not enforce, or whose enforcement is not known. */
+export type KeySuffix = '' | '_not_enforced' | '_enforcement_unknown';
+
+/**
+ * Declared keys of a table neighbor, read or written, in BB and CT; one suffix per model. A foreign
+ * key is listed only when the hop also shows the table it references.
+ */
+export type HopKeys =
+  & { [K in `${'primary_key' | 'foreign_keys'}${KeySuffix}`]?: string[] }
+  & { [K in `unique${KeySuffix}`]?: string[][] };
+
 /** A neighbor met during a hop: enough for the AI to decide whether to visit it without its DDL. */
-export interface HopNeighbor {
+export interface HopNeighbor extends HopNeighborEdge, HopKeys {
   /** Unique identifier for the neighbor node. */
   id: string;
   /** Schema name. */
@@ -162,24 +130,20 @@ export interface HopNeighbor {
   n: string;
   /** Object type (e.g., 'table', 'view', 'procedure'). */
   t: string;
-  /** Direction relative to the focus node. */
-  edge_direction: 'upstream' | 'downstream';
-  /** The type of dependency (e.g., 'SELECT', 'INSERT', 'FK'). */
-  edge_type: string;
-  /** Current state of this node within the navigation engine's agenda. */
-  scope?: 'visited' | 'agenda' | 'pruned' | 'available' | 'external';
-  /** List of columns pertinent to the current trace, if applicable. */
-  cols?: string[];
-  /** Depth from origin (always surfaced when a depth budget is set). */
-  depth_from_origin?: number;
-  /** False when this node is beyond the active depth budget. Always surfaced when budget is set. */
-  in_budget?: boolean;
+  /** Other distinct relations besides the primary edge, present only for a multi-edge neighbor. */
+  additional_edges?: HopNeighborEdge[];
   /**
-   * Whether the `column_flow` scope check admits this node: focus, scope, visited and in-border
-   * tables the origin writes are inside, any other node needs an admitted route (approved border,
-   * direction, stated depth). Always surfaced; owned by `outsideAdmission`. In SM sessions the
-   * scope is locked at `confirm_sm_start`; routes out of scope are deferred (not rejected) and
-   * surfaced at synthesis.
+   * Compact column facts (name, type, nullability, CK, or COMPUTED) of a table the focus
+   * writes in BB and CT, or of a folded table in CT; the column names of any other neighbor in CT;
+   * absent otherwise.
+   */
+  cols?: string[];
+  /**
+   * Whether the `column_flow` scope check admits this node. Focus, scope, and origin-written
+   * in-border tables are admitted; any other node needs an admitted route. Owned by
+   * `outsideAdmission`. In SM sessions the scope is locked at `confirm_sm_start`: a question to
+   * an out-of-scope neighbor is rejected as `question_not_neighbor`; an engine route to one is
+   * recorded `accepted: false`.
    */
   in_approved_scope?: boolean;
 }
@@ -198,18 +162,8 @@ type HopFocusNode = Record<string, unknown>;
 export interface HopContext {
   /** Set to `true` if there are no more nodes to visit in the agenda. */
   done?: boolean;
-  /** Explicit engine status, delivered every hop. */
-  sm_status?: SmStatus;
   /** The current hop index. */
   hop?: number;
-  /**
-   * The contract this hop is dispatched under, as data rather than prose the model must infer: `ct`
-   * when the hop carries at least one traced column, else `bb`. Per hop and so per edge: one node
-   * reached on a carrying edge and a row-shaping edge is dispatched under each contract in turn.
-   */
-  analysis_mode?: 'bb' | 'ct';
-  /** Count of nodes still on the agenda. */
-  agenda_remaining?: number;
   /** The node currently being analyzed. */
   focus_node?: HopFocusNode;
   /** Exact compiler-declared real destinations for the active scalar return task. */
@@ -220,23 +174,12 @@ export interface HopContext {
   caller_requested_outputs?: ScalarReturnTarget[];
   /** List of immediate neighbors available for further exploration. */
   neighbors?: HopNeighbor[];
-  /** The specific sub-goal guiding this hop. */
-  current_task?: string;
-  /** Implementation-specific state carried across hops. */
-  working_memory?: unknown;
-  /**
-   * Canonical mission statement — AI-composed at discovery, delivered verbatim every hop.
-   * Survives sliding-memory wipes. Anchors verdicts and respects NL filters the user expressed.
-   */
-  mission_brief?: string;
 }
 
 /** One `prune_neighbors` entry: an unvisited neighbor removed on this node's SQL alone. */
 interface PruneNeighbor {
-  /** Neighbor id from `<hop_context>`. */
+  /** Neighbor id from `<hop_context>`. The id is what removes the neighbor. */
   id: string;
-  /** Why this node's SQL shows the neighbor is off the answer. */
-  reason: string;
 }
 
 /** One `questions` entry: a specific check the neighbor's own hop should establish. */
@@ -246,7 +189,7 @@ interface NeighborQuestion {
   /** The rule, filter or calculation to establish at that neighbor. */
   question: string;
   /** Real current caller output whose function contribution this investigation establishes. */
-  caller_context?: ScalarReturnTarget;
+  caller_context?: ScalarReturnTarget | null;
 }
 
 /**
@@ -258,9 +201,8 @@ interface NeighborQuestion {
 export interface HopFindingKept {
   focus_node_id: string;
   /**
-   * Captured sections, one per fired `*_capture` template; the locked classification narrows
-   * `angle` to the approved angle(s) before dispatch, so an off-classification angle is never
-   * authored.
+   * Captured sections, one per fired `*_capture` template. The locked classification narrows
+   * `angle` before dispatch, so an off-classification angle is never authored.
    */
   sections: CapturedSection[];
   /** One-line digest of the whole node (all captured angles), echoed via `short_term_memory`. */
@@ -268,14 +210,12 @@ export interface HopFindingKept {
   /** The relevance verdict for the focus node. */
   verdict: 'analyze' | 'passthrough';
   /**
-   * Unvisited neighbors removed on this node's SQL alone, each with a reason; the cut takes what
-   * only they lead to.
+   * Unvisited neighbors removed on this node's SQL alone. The id removes the neighbor.
+   * The cut takes what only they lead to.
    */
   prune_neighbors?: PruneNeighbor[];
   /** Optional per-neighbor checks, attached to that neighbor's queued hop. */
   questions?: NeighborQuestion[];
-  /** Optional hop-time role hint for synthesis; not rendered directly. */
-  badge_label?: string;
   /** Structured column-level data-flow attribution; required on CT hops, else ignored. */
   column_flow?: ColumnFlowEntry[];
 }
@@ -283,8 +223,17 @@ export interface HopFindingKept {
 /** A single finding for a focus node. Off-path neighbors leave through `prune_neighbors`. */
 export type HopFinding = HopFindingKept;
 
-/** Data structure used by the AI to submit its findings after analyzing a hop. */
-export type HopSubmission = HopFinding;
+/**
+ * A held draft: a rejected call's valid fields; its `verdict` is absent when the call's own failed
+ * (a failed field is never held).
+ */
+export type HopFindingHeld = Omit<HopFindingKept, 'verdict'> & { verdict?: HopFindingKept['verdict'] };
+
+/**
+ * Data structure used by the AI to submit its findings after analyzing a hop. It names no focus:
+ * the engine commits it to its current focus.
+ */
+export type HopSubmission = Omit<HopFinding, 'focus_node_id'>;
 
 /** A qualified real caller column whose expression declares the scalar function. */
 export interface ScalarReturnTarget {
@@ -299,55 +248,28 @@ export interface FunctionCallerContext extends ScalarReturnTarget {
 }
 
 /**
- * Explicit per-neighbor column demand: ordinary columns, row-only investigation, or
- * compiler-declared scalar caller outputs. Qualified outputs stay separate when callers share a
- * column name.
- */
-export type ColumnCarry =
-  | { readonly kind: 'carry'; readonly columns: readonly string[] }
-  | { readonly kind: 'row_role_only' }
-  | { readonly kind: 'scalar_return'; readonly outputs: readonly ScalarReturnTarget[] };
-
-/**
- * How a node served the traced columns at the hop that dispatched it. Orthogonal to
- * {@link SmNodeAction} and {@link SmNodeStateReason} (what happened and why): the role is its own
- * field so it survives a later, stronger verdict.
- */
-export type SmNodeColumnRole = 'carrier' | 'row_role_only';
-
-/**
- * Per-route outcome in a successful `submitFindings` return. Engine-side only: the tool returns the
- * ack and next focus, never this array, so the model does not see it. One debug host-log line is
- * written per non-accepted outcome. Every deferred route is also recorded as a
- * {@link DeferredQuestion}, which reaches the synthesis envelope and follow-up offers. An excluded
- * target requires a new scope proposal before analysis.
+ * Per-route outcome of a successful `submitFindings`. Engine-side only: the tool returns the ack
+ * and next focus, never this array. One debug host-log line is written per non-accepted outcome.
  */
 export interface RouteOutcome {
   /** Node id of the route request (verbatim from submission, not lowercased). */
   nodeId: string;
   /** True when added to the agenda for exploration. */
   accepted: boolean;
-  /** True when queued as a post-synthesis follow-up offer (SM mode, out of scope). */
-  deferred?: boolean;
   /**
-   * Reason for deferral:
-   * - `depth` — route target lies past a depth border the user stated; user will see it as a
-   *   follow-up offer.
+   * Why a route was not accepted:
+   * - `depth` — route target lies past a depth border the user stated.
    * - `non_bodied_passthrough` — the in-scope non-bodied neighbor is retained without a separate
-   *   analysis hop; no follow-up is created for it.
-   * - `unresolved` — route target is absent from the loaded model and was skipped with a notice.
+   *   analysis hop.
    * - `out_of_direction` — route target exists but is not reachable in the approved traversal
-   *   direction; never loaded, so a named question is recorded as a follow-up offer.
-   * - `excluded` — route target exists but is outside the user's approved exclude filters; never
-   *   loaded, so a named question is recorded as a follow-up offer.
-   * - `schema` — route target's schema is outside the session's GUI schema filter, not a
-   *   user-authored exclusion; never loaded, so a named question is recorded as a follow-up offer
-   *   that can be granted through a new proposal.
+   *   direction.
+   * - `excluded` — route target exists but is outside the user's approved filters (schema, type or
+   *   node).
    * - `already_visited` — route target (or a bodied writer a non-bodied target contracted to) was
    *   already analyzed on an earlier hop; visit-once, no new hop.
    * - `already_pruned` — same as `already_visited`, for a node pruned on an earlier hop.
    */
-  reason?: 'depth' | 'non_bodied_passthrough' | 'out_of_direction' | 'excluded' | 'schema' | SettledRouteReason;
+  reason?: 'depth' | 'non_bodied_passthrough' | 'out_of_direction' | 'excluded' | SettledRouteReason;
 }
 
 /** Route reasons for a target an earlier hop already settled (visit-once). */
@@ -356,70 +278,18 @@ export type SettledRouteReason = 'already_visited' | 'already_pruned';
 /** Per-node enqueue disposition: settled by an earlier hop, or not enqueued for scope/depth. */
 export type RouteSkipDisposition = SettledRouteReason | 'not_enqueued';
 
-/** Supplement chain extension: from each named id, `depth` steps or to the end (`'all'`). */
-export interface SupplementChain {
-  /** Direction to walk from each named id. */
-  direction: 'upstream' | 'downstream';
-  /** Steps to walk, or `'all'` to walk to the end of the chain. */
-  depth: number | 'all';
-}
-
 /**
- * Per-node drop notice from `supplementAgenda`, reported with the aggregate `skipped` count so a
- * caller can surface which id was refused and why (the drop-with-notice shape of
- * {@link RouteOutcome}).
- */
-export interface SupplementSkip {
-  /** Node id as supplied in the supplement request (verbatim, not lowercased). */
-  nodeId: string;
-  /**
-   * Reason for the drop:
-   * - `unresolved`: id absent from the loaded model.
-   * - `excluded`: outside the user's own exclusions (`excludedNodeIds` / `excludedTypes` / a schema
-   * the user typed that the GUI does not hide).
-   * - `out_of_allowlist`: schema unticked in the GUI schema filter, including one the user also
-   * typed; `hint` accompanies it.
-   * - `not_connected_to_trace`: exists and not excluded but has no dependency path to the traced
-   * graph (wire form of `REJECTION_CODES.notConnectedToTrace`); `hint` accompanies it.
-   * - `past_exact_depth`: a node that would need a new hop past a depth ceiling the user fixed
-   * (the router would defer it); a non-bodied node proved by an analysed neighbour is admitted
-   * instead; `hint` accompanies it.
-   *
-   * `excluded` and `out_of_allowlist` are a hard wall for every supplement id, named or
-   * chain-reached: a follow-up for an out-of-filter object reopens approval for it instead of
-   * widening the border.
-   */
-  reason: 'excluded' | 'out_of_allowlist' | 'unresolved' | 'not_connected_to_trace' | 'past_exact_depth';
-  /**
-   * Recovery text for the model, populated for `not_connected_to_trace` — a separate exploration on
-   * the id directly is the repair. Also populated for `out_of_allowlist` — starting a new
-   * `lineage_start_exploration` proposal that names it reopens the `confirm_sm_start` gate for the
-   * user's approval.
-   */
-  hint?: string;
-}
-
-/**
- * Outcome of `submitFindings`: a discriminated ack | reject union, the engine's only two responses
- * to a hop submission. `{ ok: true }` is ack (recorded, advance); a {@link ToolRejection} is a
- * Zod/topology-only, mode-pure failure the AI self-corrects from. There is no AI "done" signal:
- * termination is engine-owned (agenda drain), surfaced via `getHopContext().done`.
+ * Outcome of `submitFindings`: an ack or a reject, the engine's only two responses. `{ ok: true }`
+ * is ack (recorded, advance); a {@link ToolRejection} is a Zod/topology-only, mode-pure failure the
+ * AI self-corrects from. Termination is engine-owned (agenda drain), surfaced via
+ * `getHopContext().done`.
  */
 export type SubmitResult =
   | {
       /** Indicates the submission was accepted (the `ack` side of the ack/reject contract). */
       ok: true;
-      /**
-       * Per-neighbor disposition (enqueued, deferred or already settled) this hop; engine-side
-       * only.
-       */
+      /** Per-neighbor disposition: enqueued, out of scope or settled. Engine-side only. */
       route_outcomes?: RouteOutcome[];
-      /**
-       * CT tracked columns this hop's `column_flow` left unaccounted, by name — plain data, never a
-       * rejection. Whether a chain starts, ends, or stays incomplete at a hop is the model's
-       * decision. Absent when every active column was accounted for, or in BB.
-       */
-      unaccounted_columns?: string[];
     }
   | ToolRejection;
 
@@ -440,8 +310,6 @@ export interface DiagnosticsSnapshot {
   depthBudget: number | null;
   /** Enforcement mode as configured. */
   depthEnforcement: 'strict' | 'silent';
-  /** Was the focus in the active schema allowlist? */
-  inSchema: boolean;
   /** Verdict the AI emitted for this hop (`null` before any submit_findings). */
   verdict: 'analyze' | 'passthrough' | 'prune' | null;
   /** Detail-archive chars added this hop. */
@@ -453,10 +321,6 @@ export interface DiagnosticsSnapshot {
   routedNew: number;
   /** Neighbor references rejected this hop (validation, schema gate, depth gate). */
   routedRejected: number;
-  /** Neighbors deferred this hop (SM mode: out-of-scope neighbors captured for synthesis). */
-  routedDeferred: number;
-  /** Cumulative size of the SM deferred-questions bucket across the session. */
-  deferredQueued: number;
   agendaRemaining: number;
   /** Session tally: analyze/passthrough verdicts plus cumulative engine prune count. */
   tally: { analyze: number; passthrough: number; prune: number };
@@ -509,9 +373,8 @@ export interface ScopeExclusions {
 
 /**
  * Snapshot of the proposed scope, computed once per `confirm_sm_start` gate emission; the gate
- * detail markdown and the live "Scope: N nodes" line both read it so count and tree never diverge.
- * It reflects the post-filter scope (`excludeSchemas` / `excludeTypes` / `excludeNodeIds`) and
- * includes `passNodeIds` membership so pass-through nodes render distinctly.
+ * detail and the live "Scope: N nodes" line both read it so count and tree never diverge. It
+ * reflects the post-filter scope.
  */
 export interface ScopeSummary {
   /** Source comparison policy for rendering object and schema identities; absent retains CI. */
@@ -520,6 +383,8 @@ export interface ScopeSummary {
   hopCount: number;
   /** Total node count across the scope (bodied + non-bodied) — drives the "N nodes" header. */
   scopeCount: number;
+  /** Ids of the in-scope nodes; absent on a summary built before this field existed. */
+  nodeIds?: string[];
   /** Origin node id captured at `start_exploration` — anchors the BFS root. */
   origin: string;
   /** Human-readable origin label for gate/UI summaries; falls back to `origin` when unresolved. */
@@ -543,19 +408,15 @@ export interface ScopeSummary {
   targetColumns?: string[];
   /** Approximate UTF-16 DDL character count across the proposed scope. */
   estimatedDdlChars: number;
-  /** Approximate DDL token count (1 token ~= 4 chars) across the proposed scope. */
-  estimatedDdlTokens: number;
   /** Schema → type → leaf rollup used by `renderScopeSummaryMd` to reproduce the approval tree. */
   bySchema: Record<string, { hops: number; scope: number; byType: Record<string, ScopeSummaryLeaf> }>;
   /**
-   * Per object type, lowercased names recurring in more than one schema of the loaded model: a
-   * model fact computed from the full node map, never the proposed scope. The card renderer
-   * schema-qualifies such a name so a bare name never reads as one specific object. Absent or empty
-   * for a type with no repeated name.
+   * Per object type, lowercased names repeated across schemas of the loaded model. A fact over the
+   * full node map, not the proposed scope; the card schema-qualifies such names.
    */
   ambiguousObjectNames?: Record<string, readonly string[]>;
   /** Active filter set on the engine — surfaces what the user has narrowed so far. */
-  activeFilters: { schemas: string[]; types: string[]; nodeIds: string[]; passNodeIds: string[] };
+  activeFilters: { schemas: string[]; types: string[]; nodeIds: string[] };
   /**
    * Every schema of the loaded model that {@link activeFilters} does not exclude, alphabetised —
    * with `activeFilters.schemas` the full schema set, so a renderer can state the filter from its
@@ -576,9 +437,8 @@ export interface ScopeSummary {
    */
   scopeNotes: string[];
   /**
-   * Gate-locked mission-type verdict. Surfaced at the approval gate because it is the field that
-   * constrains captured analysis: the per-dispatch `submit_findings` schema narrows the `sections`
-   * keys to the angle(s) this value keeps, so a section of another angle is never authored.
+   * Gate-locked mission-type verdict. The per-dispatch `submit_findings` schema serves only the
+   * section fields of the angles this value keeps, so an unselected angle is never authored.
    * Undefined until the AI sets it.
    */
   classification?: ClassificationValue;
@@ -594,6 +454,10 @@ interface ResultNode {
   n: string;
   /** Object type. */
   t: string;
+  /** A table's declared primary and unique keys. */
+  keys?: HopKeys;
+  /** A table's {@link computedColumns}: looked up by the column chain, printed in object traces. */
+  computed?: ReadonlyMap<string, string>;
 }
 
 /** The final, immutable output of a completed State Machine exploration. */
@@ -602,10 +466,33 @@ export interface SmResult {
   status: 'complete';
   /** The ID of the node where the exploration began. */
   originNodeId: string;
+  /** The approved direction; a side approved with depth 0 is closed. */
+  direction: 'upstream' | 'downstream' | 'bidirectional';
+  /**
+   * Declared defaults and computed formulas of the requested columns on the CT origin and,
+   * downstream, the computed columns whose formula names one.
+   */
+  targetColumnDefaults?: string[];
   /** Full list of nodes included in the final report. */
   fullNodes: ResultNode[];
   /** List of edges connecting the nodes in the result set. */
   edges: Array<[string, string, string]>;
+  /**
+   * Node id → sorted, distinct ids of its writers (`from` ends of inbound edges) outside the
+   * approved scope: an excluded schema, type or node, or past the depth border. A pruned in-scope
+   * writer is in {@link prunedWriters}. Absent when no kept node has one.
+   */
+  outsideWriters?: Record<string, string[]>;
+  /**
+   * The same for the readers where the walk downstream was cut; `[]`: readers
+   * outside the result, none named.
+   */
+  outsideReaders?: Record<string, string[]>;
+  /**
+   * Node id → sorted, distinct ids of its in-scope writers left out of the result: pruned by the AI
+   * or cut with a pruned branch. Absent when no kept node has one.
+   */
+  prunedWriters?: Record<string, string[]>;
   /** AI-suggested grouping of nodes into narrative sections. */
   suggested_sections?: Array<{ label: string; node_ids: string[] }>;
   /** High-fidelity analysis artifacts for each visited node. */
@@ -616,123 +503,6 @@ export interface SmResult {
   columnAspect: ColumnAspect | null;
 }
 
-
-/**
- * A route request to an out-of-approved-scope node, captured during an SM session: a
- * `submit_findings` route, or a contraction through a non-bodied carrier, targeting a node outside
- * the approved border (schema, exclusion, direction) or past an exact depth. Derived from typed
- * pending leads for the synthesis envelope and the follow-up action; older lead reasons a saved run
- * may hold stay readable on {@link PendingLead} only.
- */
-export interface DeferredQuestion {
-  /** Fully-qualified id of the out-of-scope target. */
-  nodeId: string;
-  /** Schema of the target — the reason for schema-class deferral. */
-  schema: string;
-  fromFocusNodeId: string;
-  /** Sub-question the AI wanted to ask at the target. */
-  question: string;
-  /** Which approved border deferred the route. */
-  reason: 'schema' | 'depth' | 'direction' | 'excluded';
-  /** Depth-from-origin of the target. Populated when `reason` includes 'depth'. */
-  depth?: number;
-  /** Hop number at which the deferral was recorded. */
-  atHop: number;
-}
-
-/** Fields shared by every engine-owned investigation task. */
-interface InvestigationTaskBase {
-  /** Stable deterministic identifier derived from the normalized task identity. */
-  id: string;
-  /** Authority that created the task. */
-  source: 'mission' | 'model' | 'engine';
-  /** Question the hop must answer. */
-  question: string;
-  /** Node the task applies to, when known. */
-  nodeId?: string;
-  /** Parent task for a routed or contracted continuation. */
-  parentTaskId?: string;
-  /** Directed routing leg retained through table and user-pass contraction. */
-  traversalSide?: 'upstream' | 'downstream';
-  /** Lifecycle controlled by the navigation engine. */
-  status: 'pending' | 'active' | 'resolved' | 'deferred';
-  createdHop: number;
-  resolvedHop?: number;
-  /** Explicit caller declaration anchored to its originating task and SQL snapshot. */
-  callerContext?: FunctionCallerContext;
-}
-
-/** Engine-owned unit of investigation; questions stay structured state, not agenda prose. */
-export type InvestigationTask = InvestigationTaskBase & (
-  | {
-      /** BB root mission or analytical sub-question. */
-      kind: 'root' | 'analytical';
-      /** BB tasks structurally forbid column state. */
-      activeColumns?: never;
-    }
-  | {
-      /** CT lineage continuation, including the CT root mission. */
-      kind: 'column_lineage';
-      /** Non-empty canonical column context for this CT task. */
-      activeColumns: [string, ...string[]];
-      /** Qualified incoming column context; a task does not itself create a column edge. */
-      sourceRefs?: Array<{ node: string; col: string }>;
-      /** Qualified compiler-declared caller outputs; absent on ordinary column tasks. */
-      returnTargets?: ScalarReturnTarget[];
-    }
-);
-
-/** Valuable investigation deliberately left outside the approved run boundary. */
-export interface PendingLead {
-  /** Stable deterministic lead identifier. */
-  id: string;
-  /** Deferred task that retains the original question. */
-  taskId: string;
-  /** Target node worth investigating. */
-  nodeId: string;
-  /** In-scope node from which the lead was discovered. */
-  fromNodeId: string;
-  /** Mechanical boundary that prevented exploration in the current run. */
-  reason: 'schema_boundary' | 'depth_boundary' | 'contracted_scope' | 'budget' | 'insufficient_evidence' | 'out_of_direction' | 'excluded' | 'pruned_by_ai';
-  /** Target schema used by the derived synthesis projection. */
-  schema?: string;
-  /** Target depth retained when a depth boundary created the lead. */
-  depth?: number;
-  /** Concise grounded explanation shown to the user. */
-  valueToUser: string;
-  /** Follow-up lifecycle. */
-  status: 'pending' | 'scheduled' | 'resolved' | 'dismissed';
-  createdHop: number;
-}
-
-/** The border the user approved at session start — locked for the rest of the SM session. */
-export interface ApprovedBorder {
-  /** Lower-cased schemas in scope. */
-  schemas: string[];
-  /**
-   * Effective depth ceiling with mode headroom and session extensions; null without a depth budget.
-   */
-  depth_cap: number | null;
-}
-
-/**
- * The `init` parameters captured so the refine path (gate cycle) can re-run init without the
- * AI re-sending origin / direction / depth / mission_brief. Named here (rather than inlined on
- * the engine field) so {@link EngineInternalsSnapshot} can record it.
- */
-export interface EngineInitSnapshot {
-  /** Original user question. */
-  question: string;
-  /** Resolved origin node id. */
-  origin: string;
-  /** Explicit exploration mode approved before hop-by-hop analysis. */
-  analysisMode: 'bb' | 'ct';
-  targetColumns?: [string, ...string[]];
-  direction: 'upstream' | 'downstream' | 'bidirectional';
-  /** AI-owned depth verdict that seeded the scope. */
-  depthIntent: DepthIntent;
-  mission_brief?: string;
-}
 
 /**
  * AI-owned depth verdict, consumed by `NavigationEngine.init()`. The engine never parses prose
@@ -781,164 +551,10 @@ export interface NavigationInitParams {
   excludeSchemas?: string[];
   /** Specific node ids excluded from the scope. */
   excludeNodeIds?: string[];
-  /** Node ids kept in scope but skipped for analysis (auto pass-through). */
-  passNodeIds?: string[];
   /** Analysis constraints the user stated that no filter field expresses; carried verbatim. */
   scopeNotes?: string[];
   /** Sanitized mission brief carried verbatim into every hop. */
   mission_brief?: string;
-}
-
-/**
- * Serializable projection of the {@link NavigationEngine}'s private working state not carried by
- * the top-level fields of {@link SmState}. Runtime handles (model, graph, logger, store, node and
- * edge maps) are rebuilt from the active host and not serialized; maps and sets flatten to arrays.
- * A saved run is read back only through the `NavigationSnapshot` schema.
- */
-export interface EngineInternalsSnapshot {
-  /** Resolved origin/root node id (anchors the trace). */
-  originNodeId: string | null;
-  /** Exploration direction set at init. */
-  direction: 'upstream' | 'downstream' | 'bidirectional';
-  /** User-declared depth budget, or null when unbounded. */
-  depthBudget: number | null;
-  /** How strictly the depth budget is enforced. */
-  depthEnforcement: 'strict' | 'silent';
-  /** Per-side ceilings, `null` where that side is unbounded; absent in a v1 saved run. */
-  depthLimits?: { upstream: number | null; downstream: number | null };
-  /** BFS depth-from-origin, flattened to `[nodeId, depth]` pairs (insertion order preserved). */
-  depthFromOrigin: Array<[string, number]>;
-  /** Out-of-budget expansions allowed in soft/silent mode. */
-  budgetExpansions: Array<{ nodeId: string; depth: number; atHop: number }>;
-  /** Count of bodied (view/proc/function) nodes in scope — the hop denominator. */
-  bodiedScopeSize: number;
-  /** Total acknowledged bodied nodes (drives `hopProgress.total`). */
-  totalNodes: number;
-  /** Schemas in the user's active filter (initial route-validation allowlist). */
-  userSchemas: string[];
-  /** Session-scoped schema allowlist (grows via mid-session confirmations). */
-  sessionAllowedSchemas: string[];
-  /** Object types the user excluded at init. */
-  excludedTypes: string[];
-  excludedSchemas: string[];
-  excludedNodeIds: string[];
-  /** Object types hidden by the GUI filter at session start (advisory diagnostics). */
-  guiHiddenTypes: string[];
-  /** Node ids kept in scope but skipped for analysis (auto pass-through). */
-  passNodeIds: string[];
-  /** Agenda-entry question captured at dequeue for the current focus. */
-  currentFocusQuestion: string | null;
-  currentFocusTaskIds: string[];
-  /** Last current-task question delivered with a hop context. */
-  lastCurrentTask: string;
-  /** AI-composed discovery summary memo (survives sliding-memory wipes). */
-  discoverySummary: string | null;
-  /** Cumulative detail + summary char count across the session. */
-  archiveChars: number;
-  /** Detail chars written in the most recent hop (diagnostics). */
-  lastHopDetailChars: number;
-  /** Summary chars written in the most recent hop (diagnostics). */
-  lastHopSummaryChars: number;
-  /** Verdict of the most recent hop (diagnostics). */
-  lastHopVerdict: 'analyze' | 'passthrough' | 'prune' | null;
-  /** column_flow entries submitted in the most recent hop (CT diagnostics). */
-  lastHopColumnFlowEntries: number;
-  /** Routes accepted in the most recent submit (diagnostics). */
-  lastRoutedNew: number;
-  /** Routes rejected in the most recent submit (diagnostics). */
-  lastRoutedRejected: number;
-  /** Routes deferred in the most recent submit (diagnostics). */
-  lastRoutedDeferred: number;
-  /** Typed investigation tasks, including deferred follow-up questions. */
-  investigationTasks: InvestigationTask[];
-  /** Stable user-facing follow-up leads. */
-  pendingLeads: PendingLead[];
-  /** The `init` params snapshot kept for the refine re-run. */
-  initSnapshot: EngineInitSnapshot | null;
-  /** Explicit post-completion follow-up targets; absent in older saved runs. */
-  supplementNodeIds?: string[];
-  /** Accepted prune/keep votes not yet resolved because another sender remains live. */
-  pruneBallots?: Array<{ nodeId: string; votes: Array<{ senderId: string; vote: 'prune' | 'keep' }> }>;
-  /** Held finding and its authorization, recorded together. */
-  heldFinding?: { focusId: string; hop: number; mode: 'bb' | 'ct'; failed: string[]; finding: HopFindingKept } | null;
-  /** Continuation-state format marker, written as `1`. */
-  continuationVersion?: 1;
-}
-
-/**
- * Serialized state-machine projection: the state dump and the saved run's snapshot.
- *
- * @remarks
- * A saved run is untrusted input and passes the strict `NavigationSnapshot` schema when read.
- */
-export interface SmState {
-  /** Current fail-closed persistence contract version. */
-  snapshotVersion: 1 | 2;
-  /** Source identifier policy at capture; an absent field denotes a legacy CI saved run. */
-  identifierCaseSensitive?: boolean;
-  /** The current aspect mode (e.g. column tracing). */
-  columnAspect: ColumnAspect | null;
-  /** The current lifecycle status. */
-  status: SmStatus;
-  /** Total number of hops completed in this session. */
-  hopCount: number;
-  /** Total number of nodes within the discovered exploration scope. */
-  scopeSize: number;
-  scopeNodeIds: string[];
-  /** Set of node IDs already visited by the engine. */
-  visited: string[];
-  /** Set of node IDs explicitly pruned from the exploration. */
-  removedSet: string[];
-  /** Engine-owned node lifecycle states keyed by node id. */
-  nodeStates: SmNodeState[];
-  /** Current number of nodes waiting on the agenda. */
-  agendaSize: number;
-  /** The list of upcoming tasks on the engine's agenda. */
-  agenda: Array<{
-    /** All task ids answered by the node's single hop. */
-    taskIds: string[];
-    /** The unique identifier of the node to visit. */
-    nodeId: string;
-    /** The priority of this visit; higher dequeues first. */
-    priority: number;
-    /** Topological depth relative to origin. */
-    depth: number;
-    /** Column-trace columns of interest for this node. */
-    activeColumns?: string[];
-    /** CT chain-continuation questions an earlier hop opened for this node, owned by this entry. */
-    lineageQuestions?: string[];
-    /** Per-neighbour column-carry decision that survived contraction (`carry`/`row_role_only`). */
-    columnCarry?: ColumnCarry;
-  }>;
-  currentFocusNodeId: string | null;
-  /** Serialized snapshot of the associated memory manager. */
-  memory: MemoryStateSnapshot;
-  /**
-   * Engine working-state projection.
-   *
-   * @remarks
-   * Missing or malformed internals fail the `NavigationSnapshot` schema; no field is inferred.
-   */
-  engineInternals: EngineInternalsSnapshot;
-  /**
-   * Lineage questions owned by the in-flight hop's own {@link AgendaEntry}, captured at
-   * dispatch time (CT only) — shows what questions would be fed to the next hop, critical
-   * for diagnosing CT tracking failures.
-   */
-  lineageQuestionsLastHop?: string[];
-  /** Legacy key from saved runs written before focus cuts were removed; accepted and ignored. */
-  ctPrunedNodeIds?: string[];
-  /**
-   * Recorded column-edge endpoint IDs; the historical checkpoint key stays readable, retention is
-   * independent.
-   */
-  ctDeclaredRouteIds?: string[];
-  /**
-   * Node IDs the last `getResult` removed from the render as undispositioned write sinks.
-   * Present only when that call dropped something; a drop is a recorded disposition, not a gap
-   * between this snapshot's scope and the rendered node set for a reader to infer.
-   */
-  renderDroppedNodeIds?: string[];
 }
 
 /** Log entry representing a single tool invocation within the SM lifecycle. */
@@ -962,21 +578,20 @@ export type InvalidRouteKind = | 'absent_contributor'
       | 'bad_out_col'
       | 'untracked_out_col'
       | 'bad_contributor_col'
-      | 'non_writer_continuation'
-      | 'self_loop_column'
       | 'bad_writes_to_target'
+      | 'exec_write_target'
       | 'bad_return_target'
       | 'bad_caller_context'
+      | 'caller_context_ineligible'
       | 'pruned_contributor'
       | 'column_out_of_scope'
       | 'prune_absent'
       | 'prune_noop_removed'
-      | 'prune_noop_visited'
-      | 'prune_noop_analyzed'
-      | 'prune_noop_queued'
-      | 'prune_noop_out_of_scope'
+      | 'prune_noop_outside'
+      | 'prune_inapplicable'
       | 'prune_question_conflict'
       | 'prune_column_conflict'
+      | 'neighbor_unaddressed'
       | 'question_not_neighbor'
       | 'question_closed';
 
@@ -990,29 +605,37 @@ export interface InvalidRoute {
     reason: string;
     /** Exact submit_findings field path that must be corrected. */
     path?: string;
-    /**
-     * Valid column set for a column-content failure, or the tracked columns a refused prune
-     * carries.
-     */
-    available_columns?: string[];
+    /** Exact paths of opposing actions in the same submission. */
+    relatedPaths?: string[];
+    /** The kind's row text variant the reason states ({@link routeFault}). */
+    variant?: string;
     /** Complete catalog column names of this object, never tracked subsets or input unions. */
-    actual_columns?: string[];
-    /** Carrier-side neighbours a body-less focus may name (`non_writer_continuation`). */
-    available_routes?: string[];
-    /** Fields that carry the fact instead of the refused reference (`column_out_of_scope`). */
-    alternatives?: string[];
+    columns?: string[];
+    /**
+     * The values the check accepts: at `path`, the neighbours the focus may still question
+     * (`question_not_neighbor`, `question_closed`) or prune (`prune_absent`); for
+     * `exec_write_target`, the hop's write-destination nodes at `writes_to.node`; at the
+     * entry's `out_col` (its row's `acceptsAt`), the hop's Active columns.
+     */
+    accepts?: string[];
+    /**
+     * Feedback 3's example: a value at `path` (dotted) that the re-run check accepts there, a
+     * tracked endpoint the link attaches to.
+     */
+    example?: { path: string; value: unknown };
+    /** Entries the call's `column_flow` held, for a failure at one of its entries. */
+    listed?: number;
 }
-
-/** Discriminated union representing the engine's current aspect mode. */
-export type EngineAspectMode =  { kind: 'bb' } | { kind: 'ct' };
 
 /**
  * Parts of a rejected `lineage_submit_findings` call the session holds for its retry: section
- * angles, whether the summary, other field names.
+ * angles, whether the summary, other field names, and the failed fields the retry sends.
  */
 export interface HeldSubmissionParts {
-  readonly sections: readonly string[];
+  readonly sections: readonly CaptureAngle[];
   readonly summary: boolean;
-  /** Names of the other held fields (`badge_label`, `prune_neighbors`, `questions`, `column_flow`). */
+  /** Names of the other held fields (`prune_neighbors`, `questions`, `column_flow`). */
   readonly fields: readonly string[];
+  /** Top-level fields the held draft failed; none of them is listed as held. */
+  readonly failed: readonly string[];
 }

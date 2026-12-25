@@ -1,42 +1,35 @@
 /**
- * Session-phase finite state machine: types and runtime schema. {@link AiSession} owns multi-turn
- * phase state and LangGraph routes each invocation from the discriminated phase union, keeping
- * phase handling exhaustive. Lives beside `smTypes.ts` and `session.ts`; dependency-light so unit
- * tests need no live engine.
+ * Session-phase finite state machine types and runtime schema. {@link AiSession} owns multi-turn
+ * phase state; LangGraph routes each invocation from the discriminated union. Dependency-light so
+ * unit tests need no live engine.
  */
 
 import { z } from 'zod';
 
 /**
- * Runtime schema for an engine-emitted `action_required` envelope, validating gate payloads before
- * the host graph/runtime publishes native gate events.
+ * Runtime schema for an engine-emitted `action_required` envelope; validates gate payloads before
+ * the host publishes gate events.
  */
 export const PendingGateSchema = z.object({
   gate: z.literal('confirm_sm_start'),
-  classes: z.array(z.string()),
-  nodeIds: z.array(z.string()),
   detail: z.string(),
   /** Revision of the exact exploration proposal shown to the user. */
   proposalRevision: z.number().int().positive().optional(),
 });
 
 /**
- * A validated consent gate waiting on a user reply, produced by the engine and resolved by the next
- * chat turn. Envelope plumbing fields (`error`, `hint`) are absent: they are transport concerns,
- * not session state.
+ * A validated consent gate waiting on a user reply. Envelope fields (`error`, `hint`) are absent:
+ * they are transport concerns, not session state.
  */
 export type PendingGate = z.infer<typeof PendingGateSchema>;
 
 /**
- * Persistent session phase, the source of truth for what the next chat turn does; survives across
- * chat turns via the `AiSession` singleton.
+ * Persistent session phase; the source of truth for what the next chat turn does. Survives across
+ * turns via the `AiSession` singleton.
  * - `idle`: no exploration in progress; the next turn enters discovery.
- * - `awaiting_gate`: engine paused on a consent gate; the next turn resolves the user's reply (yes
- *   / no / redirect).
+ * - `awaiting_gate`: engine paused on a consent gate; the next turn resolves the user's reply.
  * - `exploring`: engine running hops; the next turn continues or completes.
- * - `completed`: synthesis finished, archive kept on the session. The next turn runs the follow-up
- *   protocol: a refinement (text edit, node prune, explicit-node supplement), an answer from a
- *   graph walk, or a fresh proposal opening a new approval card.
+ * - `completed`: synthesis finished; the next turn runs the follow-up protocol.
  */
 export type SessionPhase =
   /** No exploration active. Next turn goes through discovery. */

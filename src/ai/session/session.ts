@@ -1,3 +1,5 @@
+import { canonicalJson } from '../support/canonicalJson';
+import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../prompting/outputDefinitions';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type Graph from 'graphology';
 import {
@@ -6,19 +8,19 @@ import {
   type ModelMessage,
 } from '../model/modelPort';
 import type { DatabaseModel } from '../../engine/types';
+import type { StoredConnectionInfo } from '../../engine/shared/bridgeContract';
 import { getGlobalSingleton } from '../../utils/globalSingleton';
 import type { SerializedFilterState } from '../../engine/projectStore';
 import { ColumnStore } from '../../engine/columnStore';
 import { AiMemoryManager } from '../session/memoryManager';
-import { type ResultGraph, type AiOutputTemplates, type AiOutputSections, type PresentationArtifact, type DiscoveryScopeArtifact, EMPTY_AI_TEMPLATES, EMPTY_AI_SECTIONS } from '../session/types';
-import type { IHopStateMachine } from '../sm/smBase';
+import { type ResultGraph, type AiOutputTemplates, type AiOutputSections, type AiOutputTemplateSet, type PresentationArtifact, type DiscoveryScopeArtifact, EMPTY_AI_TEMPLATES, EMPTY_AI_SECTIONS } from '../session/types';
+import type { NavigationEngine } from '../sm/smBase';
 import type { HopLogEntry, NavigationInitParams, ScopeSummary, SmResult } from '../sm/smTypes';
 import type { SessionPhase, PendingGate } from '../session/sessionPhase';
 import { ClassificationSchema, type ClassificationValue } from '../session/classification';
-import { contextBlockBytes, storedEvidenceKindBytes, type TurnTokenBudget } from '../support/tokenBudget';
 import { RepairDraftStore } from '../support/repairDraftStore';
-import { readToolError, type ToolRejection } from '../support/toolErrorEnvelope';
-import { sanitizeForLog, trunc } from '../../utils/log';
+import type { ToolRejection } from '../support/toolErrorEnvelope';
+import { type Logger, sanitizeForLog, trunc } from '../../utils/log';
 import type { PresentResultInput, PresentResultRepairAuthorization } from '../tools/presentResult';
 import type { LmStage } from '../tools/toolPolicy';
 
@@ -31,19 +33,13 @@ export interface PendingExplorationProposal {
   /** Gate-locked mission-type classification carried with the proposal. */
   readonly classification: ClassificationValue;
   /** Serialized user filter snapshot the proposal's scope was computed against. */
-  readonly activeFilter: SerializedFilterState;
+  readonly activeFilter: SerializedFilterState | null;
   /** Post-filter scope snapshot rendered at the approval gate. */
   readonly summary: ScopeSummary;
+  /** Catalog evidence for a user-designated start, captured when this revision was stored. */
+  readonly ctStartEvidence?: { readonly origin: string; readonly model: DatabaseModel };
   /** The discovery-to-hop handoff memo composed for this exact revision; absent until attached. */
   readonly discoverySummary?: string;
-}
-
-/** Serializes a JSON value with keys sorted at every level, so key order cannot affect equality. */
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(value, (_key, val: unknown) =>
-    val !== null && typeof val === 'object' && !Array.isArray(val)
-      ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : val);
 }
 
 /** Structural equality for two fully merged, validated exploration proposals. */
@@ -51,77 +47,59 @@ export function sameExplorationProposal(
   left: Omit<PendingExplorationProposal, 'revision' | 'discoverySummary'>,
   right: PendingExplorationProposal | Omit<PendingExplorationProposal, 'revision'>,
 ): boolean {
-  const { revision: _revision, discoverySummary: _discoverySummary, ...rightRest } = right as PendingExplorationProposal;
-  return canonicalJson(left) === canonicalJson(rightRest);
-}
-
-/**
- * Result of a turn-guarded session write ({@link AiSession.enterExploring} and siblings).
- * `accepted`: committed. `dropped_stale_turn`: the epoch belonged to a superseded turn (a "zombie"
- * that outlived its awaited promise); the caller must not treat the write as applied and should
- * surface the drop at DEBUG.
- */
-export type SessionWriteOutcome =
-  | { kind: 'accepted' }
-  | { kind: 'dropped_stale_turn'; op: string; captured: number; current: number };
-
-/** One recorded sliding-memory wipe: what fired it, at which hop, how much history it dropped. */
-interface MemoryWipeEvent {
-  /**
-   * Only `sliding` exists: the graph swaps history for a continuation anchor after an accepted hop.
-   */
-  kind: 'sliding';
-  trigger: string;
-  hop: number;
-  /** Threaded message count discarded by the wipe. */
-  messagesBefore: number;
+  const { ctStartEvidence: _leftEvidence, ...leftScope } = left;
+  const { revision: _revision, discoverySummary: _discoverySummary, ctStartEvidence: _rightEvidence, ...rightScope } = right as PendingExplorationProposal;
+  return canonicalJson(leftScope) === canonicalJson(rightScope);
 }
 
 /** Outcome of attempting to start or resume a navigation engine session. */
 export type ExplorationActivationOutcome =
-  | { kind: 'accepted'; engine: IHopStateMachine }
-  | { kind: 'dropped_stale_turn'; op: string; captured: number; current: number }
+  | { kind: 'accepted'; engine: NavigationEngine }
   | { kind: 'rejected'; reason: string };
 
-/**
- * Maximum accepted discovery observations retained in one live session — a *count* bound, so a long
- * discovery walk cannot grow the retained set even when every result is individually small.
- */
+/** Count bound on retained discovery observations; a long walk cannot grow the set past it. */
 const MAX_DISCOVERY_EVIDENCE_OBSERVATIONS = 24;
-/*
- * Byte bounds for the discovery-evidence message, one evidence item, and the replayed transcript
- * live in `support/tokenBudget.ts` (`contextBlockBytes()`, `storedEvidenceKindBytes()`).
- */
-/**
- * Maximum complete canonical discovery turns retained in one live session — bounds cross-turn
- * history by turn count, independently of how large any single turn is.
- */
-export const MAX_DISCOVERY_TRANSCRIPT_TURNS = 20;
+/** Count bound on each retained transcript, independent of how large any single turn is. */
+const MAX_TRANSCRIPT_TURNS = 20;
 
 /** Provider-neutral accepted discovery result eligible for cross-turn grounding. */
 export interface DiscoveryEvidenceObservation {
   /** Name of the graph-owned tool that produced the result. */
   readonly toolName: string;
-  /** Serialized JSON result text accepted as evidence. */
-  readonly result: string;
+  /** The result value accepted as evidence. */
+  readonly data: object;
 }
 
-/** Bounded accepted discovery evidence kept for cross-turn grounding, parsed JSON as-is. */
-interface RetainedDiscoveryEvidence {
+/** Bounded accepted discovery evidence kept for cross-turn grounding, the result value as-is. */
+export interface RetainedDiscoveryEvidence {
   /** Name of the graph-owned tool that produced the result. */
   readonly toolName: string;
-  /** Parsed JSON result accepted as evidence. */
-  readonly result: unknown;
+  /** The result value accepted as evidence. */
+  readonly result: object;
 }
 
-/** One canonical user/final-assistant exchange retained in the bounded discovery transcript. */
-type DiscoveryTranscriptTurn = readonly [
+/** One canonical user/final-assistant exchange retained in a bounded transcript. */
+type TranscriptTurn = readonly [
   { readonly role: 'user'; readonly content: string },
   { readonly role: 'assistant'; readonly content: string },
 ];
 
-function renderDiscoveryTranscript(turns: readonly DiscoveryTranscriptTurn[]): string {
-  return JSON.stringify(turns.flat());
+/** Appends one exchange and evicts the oldest ones past the count bound. */
+function appendTurn(
+  turns: TranscriptTurn[], user: string, assistant: string, label: string, logger?: Logger,
+): void {
+  turns.push([{ role: 'user', content: user }, { role: 'assistant', content: assistant }]);
+  while (turns.length > MAX_TRANSCRIPT_TURNS) {
+    turns.shift();
+    logger?.debug(`[${label}] oldest transcript turn evicted — turnsRemaining=${turns.length} cap=${MAX_TRANSCRIPT_TURNS}`);
+  }
+}
+
+function transcriptMessages(turns: readonly TranscriptTurn[]): ModelMessage[] {
+  return turns.flatMap(([user, assistant]) => [
+    modelUserMessage(user.content),
+    modelAssistantMessage(assistant.content),
+  ]);
 }
 
 /**
@@ -133,12 +111,19 @@ function renderDiscoveryTranscript(turns: readonly DiscoveryTranscriptTurn[]): s
 export class AiSession {
   /** Unique session identifier for log correlation and telemetry. */
   public id: string;
-  /**
-   * Identifier of the exploration approved in this chat, or `null` before the first approval.
-   * Minted at {@link activatePendingExploration} (the sole engine publisher), cleared by
-   * {@link resetExploration}. Distinguishes bookmarked runs sharing one chat session id; a
-   * discovery-turn render with no approved exploration falls back to {@link id}.
-   */
+  private providerScope?: { readonly id: string };
+
+  /** Opaque model access scope for the current chat, rotated when the session ID changes. */
+  public get providerSession(): object {
+    if (this.providerScope?.id !== this.id) this.providerScope = { id: this.id };
+    return this.providerScope;
+  }
+
+/**
+ * Exploration approved in this chat, or `null` before the first approval. Minted in
+ * {@link activatePendingExploration} and cleared by {@link resetExploration}; tells bookmarked
+ * runs apart when they share one chat session id.
+ */
   public explorationRunId: string | null = null;
   /** Count of explorations approved in this chat; the suffix that makes each run id unique. */
   private explorationCounter = 0;
@@ -152,22 +137,16 @@ export class AiSession {
   public filter: SerializedFilterState | null = null;
   /** The name or ID of the language model active for the current turn. */
   public modelName?: string;
-  /**
-   * Unified GUI state snapshot from the webview's `filter-changed` message, validated at the
-   * bridge against `UiStateSnapshotSchema` in
-   * [`bridgeContract.ts`](../engine/shared/bridgeContract.ts); readers stay defensive because
-   * non-bridge writers may seed it.
-   */
+/**
+ * Webview GUI snapshot, validated at the bridge against `UiStateSnapshotSchema` in
+ * [`bridgeContract.ts`](../engine/shared/bridgeContract.ts). Readers stay defensive: non-bridge
+ * writers may seed it.
+ */
   public uiState: unknown = null;
-  /** Trace-mode snapshot lifted from `uiState.trace`; no host consumer beyond debug dumps. */
-  public traceState: unknown = null;
-  /**
-   * Render-state snapshot from the webview's `render-state` message, validated at the bridge
-   * against `RenderStateSnapshotSchema` and consumed by the screen-state presenter.
-   */
+/** Webview render-state snapshot, validated at the bridge against `RenderStateSnapshotSchema`. */
   public renderState: unknown = null;
   public graphMode: 'full' | 'overview' = 'full';
-  /** >0 when the render limit was exceeded (from webview). */
+  /** \>0 when the render limit was exceeded (from webview). */
   public renderLimitHit = 0;
   public parseRulesLabel = 'built-in rules';
   /** Human-readable label for the data source origin (filename or server/db). */
@@ -179,40 +158,31 @@ export class AiSession {
   public currentProjectId: string | null = null;
   /** Indicates if the session is connected to a live database (enables Stats). */
   public isDbSession = false;
+  /** Reconnect information for the installed model, if the source is a live database. */
+  public modelConnectionInfo?: StoredConnectionInfo;
   /** Cache for column-level metadata and profiling results. */
   public columnStore: ColumnStore;
 
   /** The active state machine controlling the exploration loop (hop-by-hop). */
-  public stateMachine: IHopStateMachine | null = null;
+  public stateMachine: NavigationEngine | null = null;
   /** Latest AI/user-refined proposal awaiting approval; never an active RuntimeFrame. */
   public pendingExploration: PendingExplorationProposal | null = null;
+  private proposalRevisionCounter = 0;
   public resultGraph: ResultGraph | null = null;
-  /**
-   * Latest bounded discovery scope from `lineage_get_scope_bundle`; backs
-   * {@link settleDiscoveryTurn}.
-   */
+/** Latest discovery scope from `lineage_get_scope_bundle`; backs {@link settleDiscoveryTurn}. */
   public discoveryScopeArtifact: DiscoveryScopeArtifact | null = null;
   /** Latest validated presentation, retained for graph replay without another model call. */
   public presentationArtifact: PresentationArtifact | null = null;
   /** Exact LangGraph tool stage; the dispatcher must not infer it from the session phase. */
   public activeLmStage: LmStage | null = null;
-  /**
-   * Last `present_result` description string — consumed by `dataLineageViz.aiCreateView`
-   * when re-posting the AI preview to the webview so the narrative survives panel reveal.
-   */
+/** Last `present_result` description, re-posted to the webview so it survives a panel reveal. */
   public get lastPresentResultDescription(): string | null { return this.presentationArtifact?.aiMetadata.description ?? null; }
-  /**
-   * Last `present_result` headline summary — emitted to chat after presentation so the user
-   * sees an answer to their original question without opening the description overlay.
-   */
+/** Last `present_result` headline, shown in chat so the answer is visible without the overlay. */
   public get lastPresentResultSummary(): string | null { return this.presentationArtifact?.aiMetadata.summary ?? null; }
-  /**
-   * `true` when `present_result` was successfully invoked in the current turn.
-   *
-   * @remarks
-   * Reset at turn start; set true on a successful `present_result` call. The presentation node and
-   * "Show in Graph" gate read it so a graph is announced only when one was actually built.
-   */
+/**
+ * Set on a successful `present_result` in the current turn and reset at turn start, so a graph is
+ * announced only when one was built.
+ */
   private _presentResultCalledThisTurn = false;
   /** Whether a `present_result` call succeeded in the current turn. */
   public get presentResultCalledThisTurn(): boolean { return this._presentResultCalledThisTurn; }
@@ -223,45 +193,13 @@ export class AiSession {
   private _presentResultAttemptCountThisTurn = 0;
   /** Count of `present_result` invocations observed in the current turn. */
   public get presentResultAttemptCountThisTurn(): number { return this._presentResultAttemptCountThisTurn; }
-  /**
-   * Number of failed `present_result` invocations in the current turn.
-   *
-   * @remarks
-   * Incremented when `present_result` returns a structured failure envelope or throws.
-   */
-  private _presentResultFailureCountThisTurn = 0;
-  /** Count of failed `present_result` invocations in the current turn. */
-  public get presentResultFailureCountThisTurn(): number { return this._presentResultFailureCountThisTurn; }
-  private _presentResultLastFailureReasonThisTurn: string | null = null;
-  /** Last `present_result` failure reason captured in the current turn; `null` when none failed. */
-  public get presentResultLastFailureReasonThisTurn(): string | null { return this._presentResultLastFailureReasonThisTurn; }
   /** Held full `present_result` draft for narrow patch-only synthesis repair. */
   public readonly presentResultRepairDraft = new RepairDraftStore<
     PresentResultInput,
     PresentResultRepairAuthorization
   >();
 
-  /** Fields the held `present_result` repair draft lets a resend patch, or `null` if none. */
-  public get presentResultRepairFields(): PresentResultRepairAuthorization['fields'] | null {
-    return this.presentResultRepairDraft.getAuthorization()?.fields ?? null;
-  }
-
-  /** Highlight label indexes authorized for leaf-only repair, or `null` for ordinary repair. */
-  public get presentResultRepairHighlightLabelIndexes(): readonly number[] | null {
-    return this.presentResultRepairDraft.getAuthorization()?.highlightLabelIndexes ?? null;
-  }
-
-  /** Held section text leaves authorized for indexed repair, or `null` for ordinary repair. */
-  public get presentResultRepairSectionTextLeaves(): PresentResultRepairAuthorization['sectionTextLeaves'] | null {
-    return this.presentResultRepairDraft.getAuthorization()?.sectionTextLeaves ?? null;
-  }
-
-  /**
-   * Reason the current turn's synthesis rendered the model's held text without a working
-   * preview/panel step, or `null` when the last render was clean. Set by
-   * {@link markSynthesisRenderDegraded}; read and cleared once by the participant's one-shot
-   * warning toast via {@link consumeSynthesisRenderDegraded}.
-   */
+/** Why the current synthesis rendered held text without a preview step; `null` when clean. */
   private _synthesisRenderDegradedReason: string | null = null;
 
   /** Records that a synthesis terminal path rendered the held text without a render step. */
@@ -269,12 +207,10 @@ export class AiSession {
     this._synthesisRenderDegradedReason = reason;
   }
 
-  /**
-   * Clears a render-degraded mark that a preview delivery set, leaving a mark from any other cause.
-   *
-   * @remarks The latest present's delivery outcome decides: a post that went through (or a deferred
-   *   one) supersedes an earlier failed post of the same turn.
-   */
+/**
+ * Clears a degraded mark set by a preview delivery. The latest present's outcome decides, so a
+ * later successful post supersedes an earlier failed one.
+ */
   public clearPreviewDeliveryDegraded(): void {
     if (this._synthesisRenderDegradedReason === 'preview_post_failed'
       || this._synthesisRenderDegradedReason === 'preview_dispatch') {
@@ -289,12 +225,7 @@ export class AiSession {
 
   private readonly _closingNotices = new Map<string, string>();
 
-  /**
-   * Queues a user-visible notice for the turn's closing markdown, once per `key`. VS Code folds
-   * every response part before a completed response's last markdown into a collapsed disclosure, so
-   * a notice streamed ahead of the answer is never seen; notices wait until the answer-writing node
-   * takes them with {@link takeClosingNotices}.
-   */
+/** Queues a notice for the turn's closing markdown, once per `key`. */
   public queueClosingNotice(key: string, notice: string): void {
     if (!this._closingNotices.has(key)) this._closingNotices.set(key, notice);
   }
@@ -306,146 +237,103 @@ export class AiSession {
     return notices;
   }
 
-  /** Returns and clears the render-degraded reason; call once, from the one-shot toast site. */
-  public consumeSynthesisRenderDegraded(): string | null {
-    const reason = this._synthesisRenderDegradedReason;
-    this._synthesisRenderDegradedReason = null;
-    return reason;
-  }
-
-  /**
-   * Origin node id of the most recent discovery walk. Captured by {@link settleDiscoveryTurn} from
-   * a scope of 2+ nodes or 2+ distinct `lineage_get_object_detail` reads; seeds
-   * `lineage_start_exploration` from the post-discovery SM-offer pill without re-asking. Cleared in
-   * {@link resetExploration}.
-   */
+/**
+ * Origin node of the most recent discovery walk (2+ nodes or 2+ detail reads). Seeds
+ * `lineage_start_exploration` from the SM-offer pill. Cleared in {@link resetExploration}.
+ */
   public lastDiscoveryOrigin: string | null = null;
 
-  /**
-   * Nodes in the most recent discovery walk: the walked scope's size, or the distinct objects read
-   * with `lineage_get_object_detail`. The SM-offer follow-up pill renders when this count is ≥ 2.
-   */
+/** Node count of the most recent discovery walk; the SM-offer pill renders at 2 or more. */
   public lastDiscoveryWalkCount = 0;
 
-  /**
-   * The user's verbatim discovery-turn prompt — stored so the
-   * post-approval discovery-summary composition round can lift it
-   * into `mission_brief` / `discoverySummary`. Cleared in {@link resetExploration}.
-   */
+/**
+ * User's verbatim discovery-turn prompt, lifted into `mission_brief` and `discoverySummary` after
+ * approval. Cleared in {@link resetExploration}.
+ */
   public lastDiscoveryQuestion: string | null = null;
 
-  /**
-   * Verbatim prompt of the current turn, set at run start by the agent runtime. Host-seeded marker
-   * prompts (preview/trace re-entry) are not stored; those flows use {@link lastDiscoveryQuestion}.
-   * Read by `start_exploration` to anchor the canonical question to user-authored text for direct
-   * free-text entry, not the model's paraphrase.
-   */
+/**
+ * Verbatim prompt of the current text turn. `start_exploration` anchors the canonical question to
+ * it, not the model's paraphrase. Discovery buttons use {@link lastDiscoveryQuestion}.
+ */
   public currentTurnPrompt: string | null = null;
 
-  /**
-   * The AI's discovery-turn final chat answer (Markdown). Recorded by
-   * {@link settleDiscoveryTurn} when the discover loop ends. Read
-   * by the post-approval discovery-summary composition round so the
-   * compressed memo can cite the headline finding the AI already wrote.
-   * Cleared in {@link resetExploration}.
-   */
+  /** What the user wrote for a `/trace` the AI answered in text; the next turn takes both. */
+  public openTrace: { readonly text: string; readonly question: string } | null = null;
+
+/**
+ * The discovery turn's final chat answer (Markdown), recorded by {@link settleDiscoveryTurn}. Lets
+ * the post-approval summary cite the headline finding. Cleared in {@link resetExploration}.
+ */
   public lastDiscoveryAnswer: string | null = null;
-  /** Count- and byte-bounded canonical user/final-assistant discovery turns. */
-  private discoveryTranscript: DiscoveryTranscriptTurn[] = [];
+  /** Count-bounded canonical user/final-assistant discovery turns. */
+  private discoveryTranscript: TranscriptTurn[] = [];
+  /** Answered follow-ups on the finished analysis; they end with it. */
+  private followUpTranscript: TranscriptTurn[] = [];
   /** Bounded accepted tool evidence, independent of provider-native transcript shapes. */
   private discoveryEvidence: RetainedDiscoveryEvidence[] = [];
 
-  /**
-   * Mission-type classification inferred at end of discovery; drives which subsections fire at
-   * synthesis (`business` omits Technical, `technical` renders only technical, `both` both).
-   * `undefined` until resolved.
-   */
+/**
+ * Mission type inferred at end of discovery; selects synthesis subsections (`business` omits
+ * Technical, `technical` renders only technical, `both` renders both). `undefined` until resolved.
+ */
   public classification?: ClassificationValue;
+  /** Replace the entire resolved set on reload so labels and definitions track the same file. */
+  public templateSet: AiOutputTemplateSet;
+  private turnTemplates?: { readonly snapshot: AiOutputTemplateSet };
+
+  private get currentTemplates(): AiOutputTemplateSet {
+    return this.turnTemplates?.snapshot ?? this.templateSet;
+  }
+
+  /** Pin one immutable revision across this session's active turn, including gate waits. */
+  public async withOutputTemplates<T>(run: () => Promise<T>): Promise<T> {
+    const turn = { snapshot: this.templateSet };
+    this.turnTemplates = turn;
+    try {
+      return await run();
+    } finally {
+      if (this.turnTemplates === turn) this.turnTemplates = undefined;
+    }
+  }
+
+  /** Shared wording for stage prompts and the active tool schema. */
+  public get outputDefinitions(): OutputDefinitions {
+    return this.currentTemplates.definitions;
+  }
   /** YAML-loaded instructions for report generation. */
-  public outputTemplates: AiOutputTemplates;
+  public get outputTemplates(): AiOutputTemplates { return this.currentTemplates.templates; }
   /** Section labels declared by the capture recipes; synthesis serves the active angle's list. */
-  public outputSections: AiOutputSections;
+  public get outputSections(): AiOutputSections { return this.currentTemplates.sections; }
 
   /** Sequential log of tool calls and results for the current exploration. */
   public hopLog: HopLogEntry[] = [];
-  /**
-   * Per-wipe detail for this turn — the memory-leak waste basis the analytics layer needs.
-   * Each entry records WHY a wipe fired and how many threaded messages it discarded, so a
-   * regression in the sliding-wipe model (history growing instead of being replaced) is visible
-   * per-wipe in telemetry, not just as an aggregate count.
-   */
-  private _memoryWipeEventsThisTurn: MemoryWipeEvent[] = [];
-  /** Read-only per-wipe memory diagnostics recorded in the current turn. */
-  public get memoryWipeEventsThisTurn(): ReadonlyArray<MemoryWipeEvent> { return this._memoryWipeEventsThisTurn; }
 
-  /** Unix timestamp of session creation. Pinned at creation; used for result-graft windowing. */
-  public startTime: number;
-  /**
-   * Total tool execution rounds: an engine-derived shadow copy for UI/telemetry, mirrored from
-   * `engine.getHopDiagnostics().hop` after each hop. The {@link NavigationEngine} is the source of
-   * truth; never branch control flow on this field.
-   */
+/**
+ * UI/telemetry mirror of `engine.getHopDiagnostics().hop`. The NavigationEngine is the source of
+ * truth; never branch control flow on this field.
+ */
   public hopCount = 0;
-  /** Monotonic round id incremented by the host runtime for same-round serial-tool guards. */
+/** Monotonic id the host runtime increments at each turn start. */
   public currentRoundId = 0;
   /** Round id in which start_exploration last succeeded (or was attempted). null when reset. */
   public startExplorationRoundId: number | null = null;
 
-  /** Set-keyed notice queue to deduplicate messages across parallel tool calls. */
-  public pendingUserNotice: Set<string> = new Set();
-
-  /**
-   * Current finite-state-machine phase, persisted across chat turns. LangGraph routes discovery,
-   * exploration, synthesis and completed follow-ups from `phase.kind`. Transition only through
-   * {@link enterGate}, {@link enterExploring}, {@link enterIdle} and {@link enterCompleted}; never
-   * assign directly.
-   */
+/**
+ * FSM phase, persisted across chat turns; LangGraph routes on `phase.kind`. Transition only through
+ * the `enter*` methods, never by assignment.
+ */
   public phase: SessionPhase = { kind: 'idle' };
-
-  /**
-   * Monotonic turn-ownership epoch. Bumped once per turn by {@link beginTurn} and captured by that
-   * turn's runtime; every guarded phase/result write carries the captured value so a superseded
-   * "zombie" turn cannot mutate the session a newer turn now owns.
-   */
-  private _turnEpoch = 0;
-
-  /** The live turn-ownership epoch (see {@link beginTurn}); valid for the current turn's writes. */
-  public get turnEpoch(): number {
-    return this._turnEpoch;
-  }
-
-  /**
-   * Opens a new turn: bumps and returns the turn-ownership epoch the caller threads into this
-   * turn's guarded session writes. The only site that bumps {@link turnEpoch};
-   * {@link resetExploration} deliberately does not, since a bump there would strand a running
-   * turn's epoch and turn its later writes into dropped-stale no-ops.
-   */
-  public beginTurn(): number {
-    this._turnEpoch += 1;
-    return this._turnEpoch;
-  }
-
-  /**
-   * Guards a turn-scoped write: accepts only while {@link token} still matches the live
-   * {@link turnEpoch}, otherwise reports the write as a dropped stale-turn no-op.
-   *
-   * @param token - The epoch captured by the calling turn.
-   * @param op - The write's name, echoed in the drop outcome for the caller's DEBUG line.
-   */
-  private guardTurnWrite(token: number, op: string): SessionWriteOutcome {
-    if (token !== this._turnEpoch) {
-      return { kind: 'dropped_stale_turn', op, captured: token, current: this._turnEpoch };
-    }
-    return { kind: 'accepted' };
-  }
 
   constructor(templates?: AiOutputTemplates, sections?: AiOutputSections) {
     this.id = this.generateId();
     this.memory = new AiMemoryManager();
     this.columnStore = new ColumnStore();
-    this.outputTemplates = templates ?? { ...EMPTY_AI_TEMPLATES };
-    this.outputSections = sections ?? EMPTY_AI_SECTIONS;
-    this.startTime = Date.now();
+    this.templateSet = {
+      templates: templates ?? { ...EMPTY_AI_TEMPLATES },
+      sections: sections ?? EMPTY_AI_SECTIONS,
+      definitions: BUNDLED_OUTPUT_DEFINITIONS,
+    };
   }
 
   private generateId(): string {
@@ -454,34 +342,26 @@ export class AiSession {
 
   private resetPresentResultLifecycle(): void {
     this.presentationArtifact = null;
+    this.clearFollowUps();
     this.resetPresentResultTurnState();
   }
 
-  /**
-   * Resets every turn-scoped `present_result` field. The cross-turn artifact archive
-   * (`presentationArtifact`) deliberately survives — completed-phase follow-ups reuse it.
-   */
+/**
+ * Resets every turn-scoped `present_result` field. The cross-turn `presentationArtifact` survives:
+ * completed-phase follow-ups reuse it.
+ */
   private resetPresentResultTurnState(): void {
     this._presentResultCalledThisTurn = false;
     this._presentResultAutoDispatched = false;
     this._presentResultAttemptCountThisTurn = 0;
-    this._presentResultFailureCountThisTurn = 0;
-    this._presentResultLastFailureReasonThisTurn = null;
     this.presentResultRepairDraft.clear();
     this._synthesisRenderDegradedReason = null;
   }
 
-  private resetMemoryWipeDiagnostics(): void {
-    this._memoryWipeEventsThisTurn = [];
-  }
-
-  /**
-   * Clears all exploration-specific state while preserving environment metadata.
-   *
-   * @remarks
-   * Delegates phase transition to {@link enterIdle}; callers should not touch
-   * `phase` directly.
-   */
+/**
+ * Clears exploration state while keeping environment metadata. Phase changes go through
+ * {@link enterIdle}; callers must not touch `phase` directly.
+ */
   public resetExploration(): void {
     this.memory.reset();
     this.stateMachine = null;
@@ -492,10 +372,8 @@ export class AiSession {
     this.resetPresentResultLifecycle();
     this.hopCount = 0;
     this.hopLog = [];
-    this.resetMemoryWipeDiagnostics();
-    this.pendingUserNotice.clear();
     this.startExplorationRoundId = null;
-    this.enterIdle(this._turnEpoch);
+    this.enterIdle();
     this.classification = undefined;
     this.lastDiscoveryOrigin = null;
     this.lastDiscoveryWalkCount = 0;
@@ -503,76 +381,46 @@ export class AiSession {
     this.lastDiscoveryAnswer = null;
   }
 
-  /**
-   * Resets per-turn bookkeeping at the start of every chat turn: a held `present_result` repair
-   * draft, its single-shot flags and the per-turn wipe counters must not outlive a turn.
-   * {@link resetExploration} does not run on every exit path (a synthesis abort's bare `fail()` in
-   * `graph.ts` skips it), so this is the guaranteed turn-boundary clear `LineageRuntime.run` calls
-   * once.
-   */
+/**
+ * Per-turn bookkeeping. `resetExploration` skips some exit paths (a synthesis abort's bare
+ * `fail()` in `graph.ts`), so this is the guaranteed clear: `LineageRuntime` calls it at turn
+ * start for `run` and on segment acceptance for `runSegment`.
+ */
   public beginTurnState(): void {
-    this.resetMemoryWipeDiagnostics();
     this.resetPresentResultTurnState();
-    this._bufferedFollowUpProse = null;
     this._closingNotices.clear();
   }
 
-  /**
-   * Newest follow-up prose held back by `proseGate: 'buffer-until-tool'`, turn-scoped. The gate
-   * suppresses prose until its paired tool call is known good and a rejected call discards it even
-   * if the prose already answered; holding it here lets the terminal path still deliver it. Each
-   * new generation supersedes the last.
-   */
-  private _bufferedFollowUpProse: string | null = null;
-  /** The newest buffered follow-up prose, or null when this turn produced none. */
-  public get bufferedFollowUpProse(): string | null { return this._bufferedFollowUpProse; }
-  /** Holds one generation's suppressed prose, replacing any earlier; blank text clears nothing. */
-  public bufferFollowUpProse(text: string): void {
-    if (text.trim().length > 0) this._bufferedFollowUpProse = text;
-  }
-
   /** Enters the exact tool-policy stage for one model call. */
-  public enterLmStage(stage: LmStage, token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'enterLmStage');
-    if (guard.kind === 'accepted') this.activeLmStage = stage;
-    return guard;
+  public enterLmStage(stage: LmStage): void {
+    this.activeLmStage = stage;
   }
 
   /** Clears the tool-policy stage after the owning model call settles. */
-  public leaveLmStage(token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'leaveLmStage');
-    if (guard.kind === 'accepted') this.activeLmStage = null;
-    return guard;
+  public leaveLmStage(): void {
+    this.activeLmStage = null;
   }
 
-  /** Stores one canonical scope artifact if the producing turn still owns the session. */
-  public storeDiscoveryScope(artifact: DiscoveryScopeArtifact, token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'storeDiscoveryScope');
-    if (guard.kind === 'accepted') this.discoveryScopeArtifact = artifact;
-    return guard;
+  /** Stores one canonical scope artifact captured by the current turn. */
+  public storeDiscoveryScope(artifact: DiscoveryScopeArtifact): void {
+    this.discoveryScopeArtifact = artifact;
   }
 
-  /**
-   * Settles the post-discovery offers once a discovery turn has its answer. A scope of 2+ nodes
-   * walked this turn, else a detail walk of 2+ objects, becomes the recorded discovery seeding the
-   * "Start deeper hop-by-hop analysis" offer and `lineage_start_exploration`. A turn that read the
-   * catalog without walking a scope answered about something the stored scope does not show, so
-   * that scope and its "Show graph preview" offer are dropped. A direct answer (nothing read)
-   * changes neither. Cleared in {@link resetExploration}.
-   *
-   * @param detailWalk - The turn's multi-object detail walk, or `null`.
-   * @param readCatalog - Whether the turn accepted any tool observation.
-   */
+/**
+ * Settles the post-discovery offers. A scope of 2+ nodes, else a detail walk of 2+ objects, becomes
+ * the recorded discovery. A turn that read the catalog without walking a scope drops the stored
+ * scope: it answered about something that scope does not show. A direct answer changes neither.
+ *
+ * @param detailWalk - The turn's multi-object detail walk, or `null`.
+ * @param readCatalog - Whether the turn accepted any tool observation.
+ */
   public settleDiscoveryTurn(
-    token: number,
     question: string,
     answer: string,
     detailWalk: { readonly origin: string; readonly walkCount: number } | null,
     readCatalog: boolean,
-  ): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'settleDiscoveryTurn');
-    if (guard.kind !== 'accepted') return guard;
-    const scope = this.discoveryScopeArtifact?.turnEpoch === token ? this.discoveryScopeArtifact : null;
+  ): void {
+    const scope = readCatalog && this.discoveryScopeArtifact?.roundId === this.currentRoundId ? this.discoveryScopeArtifact : null;
     const walk = scope && scope.nodeIds.length >= 2
       ? { origin: scope.origin, walkCount: scope.nodeIds.length }
       : detailWalk;
@@ -583,45 +431,45 @@ export class AiSession {
       this.lastDiscoveryAnswer = answer;
     }
     if (readCatalog && !(scope && scope.nodeIds.length >= 2)) this.discoveryScopeArtifact = null;
-    return guard;
   }
 
-  /**
-   * Whether the post-discovery SM-offer may render (idle phase, multi-object walk with an origin).
-   * The single predicate for every surface rendering the offer; do not restate its conditions at a
-   * render site. An oversized scope never reaches it: the discovery budget guard routes that turn
-   * into SM entry and the consent gate.
-   */
-  public smOfferAvailable(): boolean {
+/** Whether an idle session has the discovery context needed to offer deeper analysis. */
+  public smOfferAvailable(): this is this & {
+    lastDiscoveryOrigin: string;
+    lastDiscoveryQuestion: string;
+    lastDiscoveryAnswer: string;
+  } {
     return this.phase.kind === 'idle'
       && Boolean(this.lastDiscoveryOrigin)
-      && this.lastDiscoveryWalkCount >= 2;
+      && this.lastDiscoveryWalkCount >= 2
+      && Boolean(this.lastDiscoveryQuestion)
+      && Boolean(this.lastDiscoveryAnswer);
   }
 
-  /** Whether a completed bounded BFS chat answer can offer a visual-preview action. */
+/**
+ * Whether the idle offer can also render the on-demand preview: a scope walked this turn and no
+ * `present_result` this turn.
+ */
   public previewOfferAvailable(): boolean {
     return this.smOfferAvailable()
       && this.discoveryScopeArtifact !== null
       && !this.presentResultCalledThisTurn;
   }
 
-  /**
-   * Appends canonical conversation text and bounded accepted discovery evidence. Provider-native
-   * tool calls and `tool` messages are never retained; evidence is accepted only as valid JSON from
-   * a successful graph-owned observation. Oldest evidence and transcript turns are evicted first on
-   * their byte/count bounds; every eviction or drop is normalize-with-log via `debugLog` when
-   * supplied.
-   *
-   * @param budget - Budget of the turn that produced the messages (the session is shared by every
-   *   turn).
-   * @param debugLog - Debug sink for a normalized eviction/drop; the session holds no logger of its
-   *   own.
-   */
+/**
+ * Appends canonical conversation text and accepted discovery evidence. Provider-native tool calls
+ * and `tool` messages are never kept. Oldest entries are evicted first on their count bounds, each
+ * eviction logged via `logger`. No token bound applies: a history too large for the model is the
+ * provider's error.
+ *
+ * @param turnMessages - Canonical user/assistant messages from the completed discovery turn.
+ * @param observations - Graph-owned tool observations eligible for cross-turn grounding.
+ * @param logger - Debug sink for evictions; the session holds no logger of its own.
+ */
   public appendDiscoveryTurn(
-    budget: TurnTokenBudget,
     turnMessages: readonly ModelMessage[],
     observations: readonly DiscoveryEvidenceObservation[] = [],
-    debugLog?: (message: string) => void,
+    logger?: Logger,
   ): void {
     let user: string | null = null;
     let assistant: string | null = null;
@@ -638,47 +486,13 @@ export class AiSession {
       ) assistant = message.content;
     }
     if (user !== null && assistant !== null) {
-      this.discoveryTranscript.push([
-        { role: 'user', content: user },
-        { role: 'assistant', content: assistant },
-      ]);
-      while (this.discoveryTranscript.length > MAX_DISCOVERY_TRANSCRIPT_TURNS
-        || Buffer.byteLength(renderDiscoveryTranscript(this.discoveryTranscript), 'utf8') > contextBlockBytes(budget)) {
-        this.discoveryTranscript.shift();
-        debugLog?.(`[AI] [Discovery] oldest transcript turn evicted — turnsRemaining=${this.discoveryTranscript.length} cap=${MAX_DISCOVERY_TRANSCRIPT_TURNS}`);
-      }
+      appendTurn(this.discoveryTranscript, user, assistant, 'Discovery', logger);
     }
     for (const observation of observations) {
-      const toolName = observation.toolName ? trunc(sanitizeForLog(observation.toolName), 64) : '(missing)';
-      if (!observation.toolName) {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=missing_tool_name`);
-        continue;
-      }
-      const resultBytes = Buffer.byteLength(observation.result, 'utf8');
-      if (resultBytes > storedEvidenceKindBytes(budget)) {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=oversized bytes=${resultBytes} cap=${storedEvidenceKindBytes(budget)}`);
-        continue;
-      }
-      let result: unknown;
-      try {
-        result = JSON.parse(observation.result);
-      } catch {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=unparseable`);
-        continue;
-      }
-      if (result === null || typeof result !== 'object') {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=not_an_object`);
-        continue;
-      }
-      if (readToolError(result)) {
-        debugLog?.(`[AI] [Discovery] evidence observation dropped — tool=${toolName} reason=error_envelope`);
-        continue;
-      }
-      this.discoveryEvidence.push({ toolName: observation.toolName, result });
-      while (this.discoveryEvidence.length > MAX_DISCOVERY_EVIDENCE_OBSERVATIONS
-        || Buffer.byteLength(this.renderDiscoveryEvidence(), 'utf8') > contextBlockBytes(budget)) {
+      this.discoveryEvidence.push({ toolName: observation.toolName, result: observation.data });
+      while (this.discoveryEvidence.length > MAX_DISCOVERY_EVIDENCE_OBSERVATIONS) {
         const evicted = this.discoveryEvidence.shift();
-        debugLog?.(`[AI] [Discovery] oldest evidence observation evicted — tool=${evicted ? trunc(sanitizeForLog(evicted.toolName), 64) : '(unknown)'} remaining=${this.discoveryEvidence.length}`);
+        logger?.debug(`[Discovery] oldest evidence observation evicted — tool=${evicted ? trunc(sanitizeForLog(evicted.toolName), 64) : '(unknown)'} remaining=${this.discoveryEvidence.length}`);
       }
     }
   }
@@ -689,24 +503,48 @@ export class AiSession {
    * @returns The accumulated prior-turn messages, oldest first; empty on the first turn.
    */
   public getDiscoveryHistory(): ModelMessage[] {
-    const transcript = this.discoveryTranscript.flatMap((turn) => [
-      modelUserMessage(turn[0].content),
-      modelAssistantMessage(turn[1].content),
-    ]);
+    const transcript = transcriptMessages(this.discoveryTranscript);
     const evidence = this.renderDiscoveryEvidence();
     return evidence
       ? [...transcript, modelUserMessage(evidence)]
       : transcript;
   }
 
+  /** Whether the last retained exchange carries this discovery question and answer. */
+  public hasLatestDiscoveryExchange(question: string, answer: string): boolean {
+    const exchange = this.discoveryTranscript.at(-1);
+    return exchange?.[0].content === question && exchange[1].content === answer;
+  }
+
+  /** Retained user/assistant exchanges as display text, oldest first; no evidence projection. */
+  public getDiscoveryTranscript(): Array<{ role: 'user' | 'assistant'; text: string }> {
+    return this.discoveryTranscript.flatMap((turn) => turn.map(({ role, content }) => ({ role, text: content })));
+  }
+
   /**
-   * Clears cross-turn discovery memory: on model/project (re)load, on a new native chat, and after
-   * every turn that supplied native history (which then owns cross-turn conversation). Never on SM
+   * Clears discovery memory and follow-ups on model/project (re)load and on a new chat; never on SM
    * start.
    */
   public clearDiscoveryTranscript(): void {
     this.discoveryTranscript = [];
     this.discoveryEvidence = [];
+    this.openTrace = null;
+    this.clearFollowUps();
+  }
+
+  /** Keeps one answered follow-up, as the user read it, for the next follow-up request. */
+  public appendFollowUpTurn(question: string, answer: string, logger?: Logger): void {
+    appendTurn(this.followUpTranscript, question, answer, 'FollowUp', logger);
+  }
+
+  /** Earlier follow-ups on the finished analysis, oldest first; for a follow-up request only. */
+  public getFollowUpHistory(): ModelMessage[] {
+    return transcriptMessages(this.followUpTranscript);
+  }
+
+  /** Drops the follow-ups when a new discovery starts or their analysis ends. */
+  public clearFollowUps(): void {
+    this.followUpTranscript = [];
   }
 
   /** Renders the accepted-evidence projection without provider call ids or transcript roles. */
@@ -715,22 +553,18 @@ export class AiSession {
     return JSON.stringify({ kind: 'accepted_discovery_evidence', observations: this.discoveryEvidence });
   }
 
-  /**
-   * Stores the mission-type classification inferred at end of discovery. Zod-validated at the
-   * boundary; invalid values are rejected mechanically.
-   */
+/** Stores the end-of-discovery classification; Zod-validated at the boundary. */
   public setClassification(value: ClassificationValue): void {
     this.classification = ClassificationSchema.parse(value);
   }
 
-  /**
-   * Returns the gate-locked classification required by active and synthesis model calls. A missing
-   * classification after approval is corrupted runtime state, not a reason to guess `business`;
-   * failing before instruction-plan compilation leaves model call and engine state unchanged and
-   * makes drift observable.
-   *
-   * @throws When no classification has been approved for the current exploration.
-   */
+/**
+ * Returns the gate-locked classification that active and synthesis model calls require. A missing
+ * one after approval is corrupted state: fail before instruction-plan compilation rather than guess
+ * `business`, leaving model call and engine state unchanged.
+ *
+ * @throws When no classification has been approved for the current exploration.
+ */
   public requireLockedClassification(): ClassificationValue {
     if (!this.classification) {
       throw new Error('AiSession: active exploration requires a locked classification.');
@@ -738,73 +572,104 @@ export class AiSession {
     return ClassificationSchema.parse(this.classification);
   }
 
-  /**
-   * Transitions into `awaiting_gate`: the engine paused on a consent gate and the next user turn
-   * must resolve it (yes / no / redirect). Discovery context (`lastDiscoveryOrigin` and siblings)
-   * is left intact because the post-approval summary composition reads it; on cancel
-   * {@link resetExploration} clears it. A stale `token` (see {@link beginTurn}) drops the write
-   * ({@link SessionWriteOutcome}).
-   */
-  public enterGate(gate: PendingGate, token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'enterGate');
-    if (guard.kind !== 'accepted') return guard;
+/**
+ * Transitions into `awaiting_gate`: the next user turn must resolve the consent gate (yes, no or
+ * redirect). Discovery context is kept because the post-approval summary composition reads it.
+ */
+  public enterGate(gate: PendingGate): void {
     this.phase = { kind: 'awaiting_gate', gate };
-    return guard;
+  }
+
+  /** Trusted saver projection for a consent interrupt or a clean dispatch between findings. */
+  public turnCheckpoint(binding: string) {
+    const common = {
+      binding, id: this.id, round: this.currentRoundId, explorationCounter: this.explorationCounter,
+      transcript: this.discoveryTranscript, evidence: this.discoveryEvidence, notices: [...this._closingNotices],
+    };
+    if (this.pendingExploration) {
+      const { ctStartEvidence, ...proposal } = this.pendingExploration;
+      if (ctStartEvidence && ctStartEvidence.model !== this.model) throw new Error('Stale proposal catalog.');
+      return { ...common, kind: 'gate' as const, proposal, ...(ctStartEvidence ? { ctOrigin: ctStartEvidence.origin } : {}) };
+    }
+    if (!this.stateMachine || !this.explorationRunId) throw new Error('Missing approved exploration.');
+    return { ...common, kind: 'hop' as const, engine: this.stateMachine.toCheckpoint(),
+      classification: this.requireLockedClassification(), runId: this.explorationRunId };
+  }
+
+  /** Rebuild from the authorized catalog. Credentials and tools stay host-owned. */
+  public restoreTurn(saved: ReturnType<AiSession['turnCheckpoint']>, createEngine: () => NavigationEngine): void {
+    if (!this.model || !this.graph || this.phase.kind !== 'idle') throw new Error('Resume requires a fresh loaded session.');
+    if (saved.kind === 'gate') {
+      this.pendingExploration = { ...saved.proposal,
+        ...(saved.ctOrigin ? { ctStartEvidence: { origin: saved.ctOrigin, model: this.model } } : {}) };
+      this.proposalRevisionCounter = saved.proposal.revision;
+    } else {
+      const engine = createEngine();
+      engine.restoreCheckpoint(saved.engine);
+      this.setClassification(saved.classification);
+      engine.classification = this.classification;
+      engine.publishMemoryTo(this.memory);
+      this.stateMachine = engine;
+      this.explorationRunId = saved.runId;
+      this.enterExploring();
+    }
+    this.id = saved.id;
+    this.currentRoundId = saved.round;
+    this.explorationCounter = saved.explorationCounter;
+    this.discoveryTranscript = saved.transcript;
+    this.discoveryEvidence = saved.evidence;
+    for (const [key, notice] of saved.notices) this._closingNotices.set(key, notice);
   }
 
   /** Replaces the reviewable proposal without creating or publishing an exploration engine. */
   public storePendingExploration(
     proposal: Omit<PendingExplorationProposal, 'revision'>,
-    token: number,
-  ): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'storePendingExploration');
-    if (guard.kind !== 'accepted') return guard;
+  ): void {
     this.pendingExploration = {
       ...proposal,
-      revision: (this.pendingExploration?.revision ?? 0) + 1,
+      revision: ++this.proposalRevisionCounter,
     };
-    return guard;
   }
 
-  /**
-   * Attaches the composed discovery-handoff memo to the pending proposal at `revision`. Runs after
-   * {@link storePendingExploration}. A no-op when the proposal has moved past `revision`
-   * (superseded by a refine mid-composition); the caller omits the memo rather than failing.
-   */
-  public attachDiscoverySummary(revision: number, text: string, token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'attachDiscoverySummary');
-    if (guard.kind !== 'accepted') return guard;
+/**
+ * Attaches the composed discovery-handoff memo to the proposal at `revision`. A no-op once the
+ * proposal has moved past `revision` (refined mid-composition); the caller then omits the memo.
+ */
+  public attachDiscoverySummary(revision: number, text: string): void {
     if (this.pendingExploration && this.pendingExploration.revision === revision) {
       this.pendingExploration = { ...this.pendingExploration, discoverySummary: text };
     }
-    return guard;
   }
 
-  /** Cancels proposal review without discarding a completed engine/result on the session. */
-  public cancelPendingExploration(token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'cancelPendingExploration');
-    if (guard.kind !== 'accepted') return guard;
+/**
+ * Cancels proposal review or a stopped turn without discarding a presented result. Only a presented
+ * result keeps the follow-up phase; a walk result never shown returns the session to `idle`.
+ */
+  public cancelPendingExploration(): void {
     this.pendingExploration = null;
-    if (this.stateMachine?.status === 'complete' && this.resultGraph) this.enterCompleted(token);
-    else this.enterIdle(token);
-    return guard;
+    if (this.presentationArtifact) this.enterCompleted();
+    else {
+      // A stopped synthesis has no preview for the next approval to replace.
+      if (this.phase.kind === 'exploring') this.resultGraph = null;
+      this.enterIdle();
+    }
   }
 
-  /**
-   * Atomically validates, constructs, and publishes the exact proposal reviewed at the gate.
-   * The factory runs synchronously only after epoch and revision checks pass.
-   */
+/**
+ * Validates, constructs and publishes the exact proposal reviewed at the gate, atomically. The
+ * factory runs only after the revision check passes.
+ */
   public activatePendingExploration(
     expectedRevision: number,
-    token: number,
-    factory: (proposal: PendingExplorationProposal) => IHopStateMachine | ToolRejection,
+    factory: (proposal: PendingExplorationProposal) => NavigationEngine | ToolRejection,
   ): ExplorationActivationOutcome {
-    const guard = this.guardTurnWrite(token, 'activatePendingExploration');
-    if (guard.kind !== 'accepted') return guard;
     const proposal = this.pendingExploration;
     if (!proposal) return { kind: 'rejected', reason: 'missing_pending_proposal' };
     if (proposal.revision !== expectedRevision) {
       return { kind: 'rejected', reason: `stale_proposal_revision:${expectedRevision}->${proposal.revision}` };
+    }
+    if (proposal.init.analysisMode === 'ct' && proposal.ctStartEvidence && proposal.ctStartEvidence.model !== this.model) {
+      return { kind: 'rejected', reason: 'stale_ct_start_catalog' };
     }
     const built = factory(proposal);
     if ('code' in built) return { kind: 'rejected', reason: built.code };
@@ -820,7 +685,7 @@ export class AiSession {
       this.explorationRunId = `${this.id}:e${this.explorationCounter}`;
       this.classification = classification;
       this.pendingExploration = null;
-      this.enterExploring(token);
+      this.enterExploring();
       return { kind: 'accepted', engine: built };
     } catch (err) {
       this.memory.restoreFromJSON(priorMemory);
@@ -828,124 +693,67 @@ export class AiSession {
     }
   }
 
-  /**
-   * Transitions the session into `exploring` — the engine is ready to produce the
-   * next hop. Called on fresh SM start (post-confirm) and on gate-approved resume.
-   *
-   * @param token - The calling turn's epoch (see {@link beginTurn}); a stale token drops the write.
-   * @returns Whether the transition committed or was dropped as a stale-turn no-op.
-   */
-  public enterExploring(token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'enterExploring');
-    if (guard.kind !== 'accepted') return guard;
+/** Transitions into `exploring`; called on fresh SM start and on gate-approved resume. */
+  public enterExploring(): void {
     this.phase = { kind: 'exploring' };
     this._presentResultCalledThisTurn = false;
     this._presentResultAutoDispatched = false;
     this.presentResultRepairDraft.clear();
-    return guard;
   }
 
-  /**
-   * Transitions into `idle`: no exploration active, the next turn enters discovery. Use
-   * {@link resetExploration} when exploration state also needs clearing. A stale `token` drops the
-   * write ({@link SessionWriteOutcome}).
-   */
-  public enterIdle(token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'enterIdle');
-    if (guard.kind !== 'accepted') return guard;
+  /** Transitions into `idle`: no exploration active, the next turn enters discovery. */
+  public enterIdle(): void {
     this.phase = { kind: 'idle' };
-    return guard;
   }
 
-  /**
-   * Transitions into `completed`: synthesis finished, the archive survives on the session
-   * singleton, and the next user turn routes through follow-up refinement. Call only when
-   * `stateMachine?.status === 'complete'`. A stale `token` drops the write
-   * ({@link SessionWriteOutcome}).
-   */
-  public enterCompleted(token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'enterCompleted');
-    if (guard.kind !== 'accepted') return guard;
+/**
+ * Transitions into `completed`; the next user turn routes through follow-up refinement. Call only
+ * once `present_result` committed the presentation.
+ */
+  public enterCompleted(): void {
     this.phase = { kind: 'completed' };
-    return guard;
   }
 
-  /** Rotates the session identifier and resets the start timer. */
-  public regenerateSessionId(): void {
+/**
+ * Starts a new chat as one atomic session-owned transition: {@link resetExploration} plus
+ * {@link clearDiscoveryTranscript}. `AiMemoryManager` is reset only through `resetExploration`.
+ */
+  public beginChatSession(): void {
     this.id = this.generateId();
-    this.startTime = Date.now();
-  }
-
-  /**
-   * Starts a new native chat session as one atomic session-owned transition: the established
-   * exploration reset plus clearing the bounded discovery transcript
-   * ({@link clearDiscoveryTranscript}). `AiMemoryManager` is reset only through
-   * {@link resetExploration}.
-   */
-  public beginNativeChatSession(): void {
-    this.regenerateSessionId();
     this.resetExploration();
     this.clearDiscoveryTranscript();
   }
 
-  /**
-   * Clears the single-shot `present_result` guard for the current follow-up turn. It persists from
-   * synthesis into the completed phase so the participant can stream the summary afterwards;
-   * `followUpNode` clears it at the start of each follow-up turn so a Route A `present_result`
-   * adjust fires fresh. Assign only through this method.
-   */
+/**
+ * Clears the single-shot `present_result` guard for the follow-up turn. It persists from synthesis
+ * into the completed phase so the chat host can stream the summary; `followUpNode` resets it.
+ */
   public clearPresentResultFlag(): void {
     this._presentResultCalledThisTurn = false;
     this._presentResultAutoDispatched = false;
   }
 
-  /** Counts one `present_result` call at handler entry, if the calling turn owns the session. */
-  public beginPresentResultAttempt(token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'beginPresentResultAttempt');
-    if (guard.kind !== 'accepted') return guard;
+  /** Counts one `present_result` call at handler entry. */
+  public beginPresentResultAttempt(): void {
     this._presentResultAttemptCountThisTurn += 1;
-    return guard;
   }
 
-  /**
-   * Records one failed `present_result` call and its reason, if the calling turn owns the session.
-   */
-  public recordPresentResultFailure(token: number, reason: string): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'recordPresentResultFailure');
-    if (guard.kind !== 'accepted') return guard;
-    this._presentResultFailureCountThisTurn += 1;
-    this._presentResultLastFailureReasonThisTurn = reason;
-    return guard;
-  }
-
-  /**
-   * Commits a validated presentation (artifact, single-shot success flags) if the turn owns the
-   * session.
-   */
+  /** Commits a validated presentation (artifact and single-shot success flags). */
   public commitPresentResultSuccess(
-    token: number,
     artifact: PresentationArtifact,
     autoDispatched = false,
-  ): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'commitPresentResultSuccess');
-    if (guard.kind !== 'accepted') return guard;
+  ): void {
     this.presentationArtifact = artifact;
     this._presentResultCalledThisTurn = true;
     this._presentResultAutoDispatched = autoDispatched;
     this.presentResultRepairDraft.clear();
-    return guard;
   }
 
-  /**
-   * Maps state-machine output to the `ResultGraph` contract consumed by `present_result` and the
-   * webview; `source` reflects the engine's `columnAspect` flag at call time. Body fields
-   * (`description`/`summary`/`title`) carry forward from the prior `resultGraph` until a new
-   * `present_result` overwrites them, so a supplement round never blanks a rendered result. A stale
-   * `token` drops the write ({@link SessionWriteOutcome}).
-   */
-  public storeSmResult(fullResult: SmResult, token: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'storeSmResult');
-    if (guard.kind !== 'accepted') return guard;
+/**
+ * Maps state-machine output to the `ResultGraph` contract. Body fields (`description`, `summary`,
+ * `title`, ...) carry forward from the prior `resultGraph` so a re-store never blanks a result.
+ */
+  public storeSmResult(fullResult: SmResult): void {
     const sourceMode = this.stateMachine?.columnAspect ? 'column_trace' : 'blackboard';
 
     const prior = this.resultGraph;
@@ -967,54 +775,32 @@ export class AiSession {
       ...(fullResult.columnAspect ? {
         columnAspect: {
           edges: fullResult.columnAspect.edges,
+          target_columns: fullResult.columnAspect.target_columns,
           },
       } : {}),
     };
-    return guard;
   }
 
-  /**
-   * The committed report sections a further render of this run may keep instead of resending.
-   * Requires sections, an approved exploration behind them, and that run still being the one
-   * rendering. A discovery-turn render has no run id and never retains.
-   *
-   * @returns The retainable sections, or `null` when this render must author its own.
-   */
+/**
+ * Committed report sections a further render of this run may keep instead of resending. Requires an
+ * approved exploration and a run still rendering. A discovery-turn render has no run id and
+ * never retains.
+ *
+ * @returns The retainable sections, or `null` when this render must author its own.
+ */
   public retainableReportSections(): NonNullable<ResultGraph['sections']> | null {
     const sections = this.resultGraph?.sections;
     if (!sections?.length || !this.explorationRunId) return null;
     return this.resultGraph?.sectionsRunId === this.explorationRunId ? sections : null;
   }
 
-  /**
-   * Mirrors the engine-derived hop count into {@link hopCount} for UI/telemetry. Epoch-guarded: a
-   * superseded "zombie" turn must not clobber diagnostics a newer turn owns, so the write lands
-   * only while `token` matches the live {@link turnEpoch} ({@link SessionWriteOutcome}).
-   */
-  public setHopCount(token: number, count: number): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'setHopCount');
-    if (guard.kind !== 'accepted') return guard;
+/** Mirrors the engine hop count into {@link hopCount} for UI/telemetry. */
+  public setHopCount(count: number): void {
     this.hopCount = count;
-    return guard;
-  }
-
-  /**
-   * Records one per-turn memory wipe and updates its aggregate counter, feeding the analytics
-   * per-wipe waste basis ({@link memoryWipeEventsThisTurn}). Epoch-guarded like
-   * {@link setHopCount}: a superseded "zombie" turn must not append to the log a newer turn owns.
-   */
-  public recordMemoryWipeEvent(
-    token: number,
-    event: MemoryWipeEvent,
-  ): SessionWriteOutcome {
-    const guard = this.guardTurnWrite(token, 'recordMemoryWipeEvent');
-    if (guard.kind !== 'accepted') return guard;
-    this._memoryWipeEventsThisTurn.push(event);
-    return guard;
   }
 }
 
-const GLOBAL_SESSION_KEY = '__VSCODE_DL_AI_SESSION__';
+const GLOBAL_SESSION_KEY = '__DATA_LINEAGE_VIZ_AI_SESSION__';
 
 /** The global `AiSession` singleton on `globalThis`, so state spans entry points and tests. */
 export function getSession(): AiSession {

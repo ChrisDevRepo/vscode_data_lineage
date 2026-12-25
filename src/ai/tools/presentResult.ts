@@ -1,44 +1,38 @@
-/** AI `present_result` contract: types, validation, deterministic markdown; no VS Code imports. */
+/** AI `present_result` contract: types, validation and deterministic markdown. */
 import {
-  PresentResultModelSchema,
-  PresentResultAuthorizableRepairSchema,
+  conflictingNoteIndexes,
+  noteKey,
   normalizePresentSectionLabel,
   PRESENT_RESULT_DEFINED_FIELDS,
+  PRESENT_RESULT_GRAPH_EDIT_FIELDS,
   PRESENT_RESULT_REPAIR_FIELDS,
+  PresentResultDraftSchema,
+  type PresentResultCall,
   type PresentResultRepairField,
 } from './toolSchemas';
-import { quoteIds } from '../support/text';
-import { RepairDraftStore, keyedResendRule } from '../support/repairDraftStore';
-import { INVALID_TOOL_INPUT_REPAIR_HINT, makeRejection, type ToolRejection } from '../support/toolErrorEnvelope';
+import { sqlFenceAt } from '../support/inputNormalization';
+import { RepairDraftStore } from '../support/repairDraftStore';
+import { jsonPointer, patternPointer, makeRejection, repairHint, rowIssue, type CheckFact, type HeldDraftRepairContent, type HistoryReason, type Resend, type ToolError, type ToolRejection } from '../support/toolErrorEnvelope';
 import { REJECTION_CODES } from '../support/rejectionCodes';
-import { FOCUS_NODE_HREF_PREFIX, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
+import { codeSpan } from '../support/text';
+import { joinSqlLines } from '../../engine/shared/sqlSpans';
+import { computedColumns } from '../../engine/shared/columnFacts';
+import { normalizeColName, quoteIdentifier } from '../../utils/sql';
+import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
 import type { DetailSlot } from '../session/memoryManager';
-import type { z } from 'zod';
-import { marked } from 'marked';
+import type { PresentationArtifact, ResultGraph } from '../session/types';
+import { isRecord } from '../../utils/isRecord';
+import { z } from 'zod';
 import Graph from 'graphology';
 import { connectedComponents } from 'graphology-components';
 
-/**
- * Input field a validation error is attributed to, declared structurally at each `addError`
- * site so the repair hint can never desync from a reworded error message. `nodes` covers the
- * empty-result-graph class, which has no single patchable input field.
- */
-type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closing' | 'sections' | 'notes' | 'highlight_groups' | 'nodes';
+/** Input field a violation is attributed to; the held draft drops a failed graph edit by it. */
+type PresentResultFailedField = 'name' | 'summary' | 'title' | 'intro' | 'closing' | 'sections' | 'notes' | 'highlight_groups' | 'add_node_ids' | 'prune_node_ids';
 
 /**
- * Stage `lineage_present_result` is called from, as classified by the caller. Drives stage-aware
- * wording in {@link presentNodeIdHint}: `visual_preview` and `synthesis` never have
- * `lineage_search_objects` on their tool policy (`toolPolicy.ts`), so a hint naming it there is a
- * guaranteed off-policy retry; only `completed` exposes it.
- */
-export type PresentResultStage = 'visual_preview' | 'synthesis' | 'completed';
-
-/**
- * The state the engine records for a node id the current result graph cannot link. The dispatcher
- * already resolved every `node_ids` entry against the whole model, so exactly one member of this
- * union is a hallucination; the rest are real objects the render does not carry, and calling those
- * "unknown" would make the model invent a replacement instead of moving the fact into prose. Only
- * the session holds the engine snapshot, so the caller supplies the classification as
+ * The engine's state for a node id the result graph cannot link. Only one member of this union can
+ * be a hallucination; the rest are real objects the render lacks, and calling those "unknown" would
+ * make the model invent a replacement. The session supplies it via
  * {@link PresentNodeIdStateLookup}.
  */
 export type PresentNodeIdState =
@@ -48,11 +42,7 @@ export type PresentNodeIdState =
   | 'in_scope_undispositioned'
   | 'out_of_scope';
 
-/**
- * Wording per {@link PresentNodeIdState}, in the vocabulary the engine already rejects with
- * (`ROUTE_REJECTION_DIRECTIVE`, the `getResult` disposition lines) — no second dialect for the same
- * facts.
- */
+/** Wording per {@link PresentNodeIdState}, in the vocabulary the engine already rejects with. */
 const PRESENT_NODE_ID_STATE_TEXT: Readonly<Record<PresentNodeIdState, string>> = {
   not_in_model: 'not in the loaded model',
   pruned: 'already pruned on an earlier hop',
@@ -71,67 +61,59 @@ const PRESENT_NODE_ID_STATE_TEXT: Readonly<Record<PresentNodeIdState, string>> =
 export type PresentNodeIdStateLookup = (nodeId: string) => PresentNodeIdState;
 
 /** What `add_node_ids` reveals; the follow-up instruction and unknown-id route state it alike. */
-export const ADD_NODE_IDS_REVEALS = 'reveals any object in the approved exploration scope';
+export const ADD_NODE_IDS_REVEALS = 'reveals any object in the approved exploration scope, or a table read or written on an open side by a reviewed SQL object in the preview (`analyzed_ids` or `reviewed_passthrough_ids`), even past an exact depth';
 
 /**
- * Route back for a real id the render does not carry, per stage, limited to what the tool accepts.
- * `notes[].node_id` is absent on purpose: it is validated against the same result-graph set, so
- * offering it repeats the rejection. `add_node_ids` is accepted in Completed Phase only; every
- * other stage is left with prose.
+ * Route back for a real id the render does not carry, where the served schema takes graph edits.
+ * `notes[].node_id` is not offered: it is validated against the same set, so it would repeat the
+ * rejection.
  */
-const PRESENT_REAL_ID_ROUTE: Readonly<Record<PresentResultStage, string>> = {
-  completed: `A real id outside the result graph can be brought into the view with add_node_ids, which ${ADD_NODE_IDS_REVEALS}.`,
-  synthesis: 'The result graph is locked this stage.',
-  visual_preview: 'The result graph is locked this stage; the answer text is served as blocks.',
-};
+const PRESENT_REAL_ID_ROUTE = `A real id outside the result graph can be brought into the view with add_node_ids, which ${ADD_NODE_IDS_REVEALS}.`;
+
+/** Unknown-node-id repair hint, the actions every calling stage accepts. */
+const PRESENT_NODE_ID_HINT = 'Use the accepted canonical ids with their exact catalog casing. Remove the flagged ids. State any unlinked fact in /sections/*/text.';
+
+/** At most this many accepted ids are served in one list; the count of the rest follows it. */
+const PRESENT_ACCEPTED_ID_CAP = 20;
 
 /**
- * Unknown-node-id repair hint for the calling stage: the one action the stage accepts. The route
- * only one stage offers (`add_node_ids`) rides on {@link PRESENT_REAL_ID_ROUTE}.
+ * The typed faults plus a generic fault for every issue path no typed fault names, so each
+ * feedback level answers every path. `undefined` when no fault is typed.
  */
-function presentNodeIdHint(stage: PresentResultStage): string {
-  return stage === 'visual_preview'
-    ? 'Use the accepted canonical ids with their exact catalog casing. Remove the named ids from node_ids.'
-    : 'Use the accepted canonical ids with their exact catalog casing. Remove the named ids from node_ids, or state the fact in sections[].text.';
+export function mergedFaults(issuePaths: Iterable<string>, typed: readonly ToolError[]): ToolError[] | undefined {
+  if (typed.length === 0) return undefined;
+  const generic = [...issuePaths].filter(path => !typed.some(fault => fault.path === path))
+    .map(path => ({ path, code: REJECTION_CODES.validation, stated: true as const }));
+  return [...generic, ...typed];
 }
 
 /**
- * The AI's submission to `lineage_present_result`. The AI writes structured parts (summary, title,
- * intro, sections[], closing, notes[], highlight_groups[]); the engine builds the rendered document
- * ({@link orderAndAssemble}): the assembled markdown, section numbering, badge chips and object
- * links. The dispatcher normalizes and validates only; it never synthesizes labels, node links,
- * captions or section text.
+ * The accepted ids served for a sent id: those whose name contains the sent text first, then the
+ * rest in view order, capped at {@link PRESENT_ACCEPTED_ID_CAP}; `omitted` counts the rest.
+ */
+export function cappedAcceptedIds(accepted: readonly string[], sent?: unknown): { ids: string[]; omitted: number } {
+  const key = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const probe = typeof sent === 'string' ? key(sent) : '';
+  const ranked = probe ? [...accepted.filter(id => key(id).includes(probe)), ...accepted.filter(id => !key(id).includes(probe))] : [...accepted];
+  return { ids: ranked.slice(0, PRESENT_ACCEPTED_ID_CAP), omitted: Math.max(0, ranked.length - PRESENT_ACCEPTED_ID_CAP) };
+}
+
+type CallGroup = PresentResultCall['highlight_groups'][number];
+type CallSection = PresentResultCall['sections'][number];
+
+/**
+ * A `present_result` call held between replies and validated: the call's fields with the held
+ * values its empty forms keep ({@link mergePresentResultRepairPatch}). The engine builds the
+ * rendered document ({@link orderAndAssemble}); the dispatcher normalizes and validates only, and
+ * never synthesizes labels, node links, captions or section text.
  *
- * Final `sections[]` is the authoritative graph/detail link surface: a label maps to exactly one
- * text body, and its required `node_ids[]` link zero or more graph nodes to that badge. A node in
- * no `node_ids[]` intentionally has no final section badge. `description` is absent because it is
- * engine output.
+ * Final `sections[]` is the graph/detail link surface: a label maps to one text body, and its
+ * `node_ids[]` link nodes to that badge. A node in no `node_ids[]` has no section badge by design.
  */
-export type PresentResultInput = z.infer<typeof PresentResultModelSchema>;
-type PresentResultBaseRepairPatch = z.infer<typeof PresentResultAuthorizableRepairSchema>;
+export type PresentResultInput = z.infer<typeof PresentResultDraftSchema>;
 
-/** One repair-only replacement for a held highlight label. */
-interface PresentResultHighlightLabelPatch {
-  readonly index: number;
-  readonly label: string;
-}
-
-/** Repair-only text leaves for one held section. */
-interface PresentResultSectionTextPatch {
-  readonly index: number;
-  readonly label?: string;
-  readonly text?: string;
-}
-
-/**
- * A validated `present_result` repair patch. Ordinary fields derive from
- * {@link PresentResultAuthorizableRepairSchema}; a label-only rejection narrows `highlight_groups`
- * to indexed label leaves through the dynamic schema served for that authorization.
- */
-export type PresentResultRepairPatch = Omit<PresentResultBaseRepairPatch, 'highlight_groups' | 'sections'> & {
-  readonly highlight_groups?: PresentResultBaseRepairPatch['highlight_groups'] | readonly PresentResultHighlightLabelPatch[];
-  readonly sections?: PresentResultBaseRepairPatch['sections'] | readonly PresentResultSectionTextPatch[];
-};
+/** A validated `present_result` call, or the valid fields of a rejected one. */
+export type PresentResultRepairPatch = Partial<PresentResultCall>;
 
 /** What a held-draft rejection authorized: the presentation fields a resend may patch. */
 export interface PresentResultRepairAuthorization {
@@ -145,16 +127,19 @@ export interface PresentResultRepairAuthorization {
     readonly index: number;
     readonly fields: readonly ('label' | 'text')[];
   }[];
+  /**
+   * Section keys of the rejected call in authored order, when only some of its sections are held:
+   * the repair puts a resent section back in its place.
+   */
+  readonly sectionOrder?: readonly string[];
 }
 
-/** A preview section carries the served block id it starts at instead of a body. */
-type PresentSection = NonNullable<PresentResultInput['sections']>[number] & { start?: string };
-type PresentSectionPatch = NonNullable<PresentResultBaseRepairPatch['sections']>[number] & { start?: string };
+type PresentSection = PresentResultInput['sections'][number];
+type PresentSectionPatch = CallSection;
 
 /**
- * The validated, engine-assembled result ready for the UI. `description` is the markdown document
- * {@link orderAndAssemble} builds from the AI's parts (title + intro + sections[] + closing); it is
- * never an AI-supplied field.
+ * The validated, engine-assembled result for the UI. `description` is built by
+ * {@link orderAndAssemble}, never AI-supplied.
  */
 type PresentResultRequest = {
   success: true;
@@ -170,361 +155,475 @@ type PresentResultRequest = {
 };
 
 /**
- * A failed validation: the one rejection the model receives plus what the handler needs to hold the
- * draft. `repairable` is set structurally where each error is added in
- * {@link validatePresentResult}, never inferred from message text. `reason` is one line per error;
- * `issuePaths` and `entryIds` name every offender; `detail.paths` carries per-path offending ids
- * with their recorded state plus the uncapped accepted set (the message states both, capped, so
- * they survive the rejection replay).
+ * A failed validation: the rejection the model receives plus what the handler needs to hold the
+ * draft. `repairable` is set structurally where each error is added, never inferred from message
+ * text.
  */
 export type PresentResultFailure = {
   success: false;
   rejection: ToolRejection;
+  /**
+   * The rejection with another repair sentence in place of the default one, the fault hints kept: a
+   * narrower repair of a held draft.
+   */
+  rejectionWith: (repair?: Resend) => ToolRejection;
   repairable: boolean;
   repairFields: PresentResultRepairField[];
 };
 
-/** One numbered top-level block of the cached discovery answer, served as `answer_blocks`. */
-export interface AnswerBlock {
-  readonly id: string;
-  readonly text: string;
-}
-
 /**
- * Splits the cached discovery answer into engine-owned title/summary and numbered source blocks.
- *
- * @returns `title` (absent without a leading level-1 heading, ATX or Setext; closing `#`s
- *   stripped), the remaining body as `blocks` (one per top-level Markdown token, ids `B1`..`Bn`),
- *   and a one-line `summary`: the first line of the first non-code block's text (list, blockquote
- *   or task marker stripped), else the title. A fenced code block is never the summary; absent when
- *   neither exists, so the caller rejects rather than inventing prose.
- */
-export function discoveryPreviewNarrative(answer: string): {
-  title?: string;
-  blocks: AnswerBlock[];
-  summary?: string;
-} {
-  const normalized = answer.replace(/\r\n?/g, '\n').trim();
-  const [lead] = marked.lexer(normalized);
-  const heading = lead?.type === 'heading' && lead.depth === 1 ? lead : undefined;
-  const title = heading?.text.trim();
-  const body = heading ? normalized.slice(heading.raw.length).trim() : normalized;
-  const tokens = marked.lexer(body);
-  const first = tokens.find(token => token.type !== 'code' && token.type !== 'hr' && token.type !== 'space');
-  const text: string | undefined = first?.type === 'list' ? first.items[0]?.text : first && 'text' in first ? first.text : first?.raw;
-  const summary = text?.split('\n').find(line => line.trim())?.trim() || title;
-  const texts: string[] = [];
-  const leading: string[] = [];
-  for (const token of tokens) {
-    const raw = token.raw.trim();
-    if (token.type === 'space') continue;
-    if (token.type !== 'hr') texts.push([...leading.splice(0), raw].join('\n\n'));
-    else if (texts.length > 0) texts[texts.length - 1] += `\n\n${raw}`;
-    else leading.push(raw);
-  }
-  if (leading.length > 0) texts.push(leading.join('\n\n'));
-  const blocks = texts.map((blockText, index) => ({ id: `B${index + 1}`, text: blockText }));
-  return { ...(title ? { title } : {}), blocks, summary };
-}
-
-/**
- * Where preview `sections` do not start strictly after the section before them. The first section
- * always begins at B1; the served schema constrains the ids, and order depends on the whole
- * (merged) list, so it is checked here.
- *
- * @returns One entry per departure — the section it concerns and a message naming both sections.
- */
-export function findStartOrderIssues(
-  sections: ReadonlyArray<{ label: string; start?: string }>,
-): Array<{ index: number; message: string }> {
-  const issues: Array<{ index: number; message: string }> = [];
-  for (const [index, { label, start }] of sections.entries()) {
-    if (index === 0 || !start) continue;
-    const before = startBlock(sections, index - 1);
-    if (startBlock(sections, index) <= before) {
-      issues.push({ index, message: `Section "${label}" starts at ${start}, not after "${sections[index - 1].label}" at B${before}; starts ascend strictly.` });
-    }
-  }
-  return issues;
-}
-
-/** The 1-based block a preview section starts at; the first section always begins at B1. */
-function startBlock(sections: ReadonlyArray<{ start?: string }>, index: number): number {
-  return index === 0 ? 1 : Number((sections[index].start ?? 'B1').slice(1));
-}
-
-/**
- * Builds each preview section's `text` from the blocks between its start and the next section's
- * start (the first from B1, the last to the end), so the joined text is the cached answer in its
- * own words.
- */
-export function assemblePreviewSections(
-  blocks: readonly AnswerBlock[],
-  sections: readonly PresentSection[],
-): PresentSection[] {
-  return sections.map(({ start, ...section }, index) => ({
-    ...section,
-    text: start
-      ? blocks.slice(startBlock(sections, index) - 1, index + 1 < sections.length ? startBlock(sections, index + 1) - 1 : blocks.length).map(block => block.text).join('\n\n')
-      : section.text,
-  }));
-}
-
-/**
- * A defect found outside {@link validatePresentResult} but reported through its accumulator.
- *
- * @remarks
- * Checks that need context the validator does not hold — the cached discovery answer, the result
- * graph — are passed in instead, so every rule reports through one accumulator and one rejection.
+ * A defect found outside {@link validatePresentResult}, reported through its accumulator. Checks
+ * needing context the validator lacks (captured evidence, the result graph) are passed in, so every
+ * rule reports through one rejection.
  */
 export interface PresentResultViolation {
   readonly field: PresentResultFailedField;
   readonly messages: readonly string[];
+  readonly historyReason?: HistoryReason;
   /** Fields this violation authorizes for a repair resend. */
   readonly repairFields: readonly PresentResultRepairField[];
   /** Exact offending entry paths, empty when the violation is about the payload as a whole. */
   readonly paths: readonly string[];
   /**
-   * Offending entries this violation names (e.g. an uncovered detail-slot or CT-chain node id) when
-   * the offender is an id rather than a field path. `paths` is a fixed structural root (e.g.
-   * `sections`) shared by all offenders and never shrinks as the model repairs entries, so
-   * cross-attempt comparison needs these ids. Carried into `detail` only (the `messages` and `hint`
-   * already state them, capped) for comparing a later rejection with this one; never read by the
-   * model or repair machinery.
+   * Offending ids when the offender is an id rather than a field path. `paths` is a fixed root
+   * (e.g. `sections`) that never shrinks as the model repairs, so cross-attempt comparison needs
+   * these ids. Carried into `detail` only.
    */
   readonly entryIds?: readonly string[];
+  /** The route out of the fault, served in the rejection's hint. */
+  readonly hint?: string;
+  /**
+   * The typed faults of the violation, by their own path (a fault the path of `paths` does not
+   * name), for feedback 3's steps.
+   */
+  readonly faults?: readonly ToolError[];
+  /** The ids a failed path accepts, for feedback 2 and 3. */
+  readonly checks?: readonly CheckFact[];
 }
 
 /** Identity of a held section: its normalized label. */
-const sectionKey = (section: { label?: string }): string => normalizePresentSectionLabel(section.label ?? '');
+export const sectionKey = (section: { label?: string }): string => normalizePresentSectionLabel(section.label ?? '');
 
 /**
- * Labels in a resent `sections` patch that match no held section and carry no text. Nothing is
- * inherited for them on the retry; the handler rejects them with the draft still held
- * rather than let the non-repairable "missing text" error discard the draft over a mistyped label.
+ * Labels in a resent `sections` patch that match no held section and carry no text. The handler
+ * rejects them with the draft still held, so a mistyped label does not discard it.
  */
 export function findTextlessNewSectionLabels(
-  held: readonly PresentSection[] | undefined,
+  held: readonly { label: string; text?: string }[] | undefined,
   resent: readonly PresentSectionPatch[],
+  committed?: readonly { label: string; text?: string }[] | null,
 ): string[] {
-  const heldKeys = new Set((held ?? []).map(sectionKey));
+  const knownBodies = sectionBodyKeys(held, committed ?? undefined);
   return resent
-    .filter(section => !('remove' in section && section.remove) && !heldKeys.has(sectionKey(section)) && !section.start && !('text' in section && section.text?.trim()))
+    .filter(section => !knownBodies.has(sectionKey(section)) && !section.text?.trim())
     .map(section => section.label);
 }
 
-/** Held preview sections with each `start` replaced by its effective block (the first is B1). */
-function withEffectiveStarts(sections: readonly PresentSection[]): PresentSection[] {
-  return sections.map((section, index) => (section.start ? { ...section, start: `B${startBlock(sections, index)}` } : section));
-}
-
 /**
- * The held sections a repair may key on, as the model-facing view: label and, for a preview
- * section, the block it effectively starts at (the first always B1). The model's own rejected call
- * already carries every body.
+ * The held draft as the resend rule names it: its fields, and the lists whose resent entries merge
+ * into the held ones (sections and notes by key, highlight groups by index).
  */
-export function heldSectionsForRepair(sections: PresentResultInput['sections']): Array<{ label: string; start?: string }> {
-  return withEffectiveStarts((sections ?? []) as PresentSection[]).map(({ label, start }) => ({ label, ...(start ? { start } : {}) }));
+export function heldDraftForRepair(store: RepairDraftStore<PresentResultInput, PresentResultRepairAuthorization>): HeldDraftRepairContent | null {
+  const held = store.get();
+  if (!held) return null;
+  const fields = Object.entries(held).filter(([, value]) => value !== undefined).map(([field]) => jsonPointer([field]));
+  const authorization = store.getAuthorization();
+  // A label fault is replaced by index; a text-only fault keeps the held-fields clause of the rule.
+  const entries = [
+    ...(authorization?.highlightLabelIndexes ?? []).map(index => jsonPointer(['highlight_groups', index])),
+    ...(authorization?.sectionTextLeaves ?? []).filter(leaf => leaf.fields.includes('label')).map(leaf => jsonPointer(['sections', leaf.index])),
+  ];
+  return {
+    fields,
+    merged: ['/sections', '/notes', ...(authorization?.highlightLabelIndexes ? ['/highlight_groups'] : [])],
+    entries,
+    ...(held.sections?.length && !authorization?.sectionTextLeaves?.length ? { labelKeyed: ['/sections'] } : {}),
+  };
 }
 
+/** Whether a list entry names a held entry by its `index`. */
+const indexed = (entry: unknown): boolean => isRecord(entry) && typeof entry.index === 'number';
+
 /**
- * The repair-call sentence a repairable rejection carries, stated once here for every failure: the
- * fields to resend and, when `sections` is among them, how the resend merges under the stage's own
- * section body field — or, when the held draft has no section, that every section is resent.
+ * The indexed repairs (highlight groups and sections addressed by `index`) a call is held to. An
+ * unindexed list is a full resend whose values replace the held ones, so it carries none.
  */
-export function presentResultRepairInstruction(
-  resendList: readonly PresentResultRepairField[],
-  stage: PresentResultStage,
-  sectionsHeld = true,
-  highlightLabelIndexes?: readonly number[],
-  sectionTextLeaves?: PresentResultRepairAuthorization['sectionTextLeaves'],
-): string {
-  const wholeFields = resendList.filter(field => field === 'highlight_groups' && !highlightLabelIndexes);
-  return [
-    `You may repair the held draft by calling lineage_present_result with only these corrected fields: ${resendList.join(', ')}.`,
-    resendList.includes('sections') && !sectionTextLeaves
-      ? (sectionsHeld ? keyedResendRule('sections', 'label', [stage === 'visual_preview' ? 'start' : 'text', 'node_ids']) : 'No section is held: resend every section.')
-      : '',
-    highlightLabelIndexes
-      ? `Repair only the overlong highlight label${highlightLabelIndexes.length === 1 ? '' : 's'}: highlight_groups accepts {index, label} for zero-based ${highlightLabelIndexes.join(', ')}. Replace each rejected label with only its short shared role or status, ending before any dash, colon, example or member list. Leave generous headroom below the served maxLength rather than trimming to its edge. Every color, node_ids list, other label and group position stays held.`
-      : '',
-    sectionTextLeaves
-      ? `Repair only the rejected section text leaves: sections accepts one indexed object containing exactly the listed replacement field or fields for ${sectionTextLeaves.map(leaf => `zero-based ${leaf.index} (${leaf.fields.join(' + ')})`).join(', ')}. Every node_ids list, other section field and section position stays held.`
-      : '',
-    resendList.includes('notes') ? `${keyedResendRule('notes', 'node_id')} {node_id: …, remove: true} drops a held note.` : '',
-    wholeFields.length > 0 ? `${wholeFields.join(', ')}: a resend replaces the held list whole, so send every entry, corrected.` : '',
-  ].filter(Boolean).join(' ');
+export function leafRepairsSent(
+  input: unknown,
+  authorization: Pick<PresentResultRepairAuthorization, 'highlightLabelIndexes' | 'sectionTextLeaves'>,
+): Pick<PresentResultRepairAuthorization, 'highlightLabelIndexes' | 'sectionTextLeaves'> {
+  const whole = (field: 'highlight_groups' | 'sections'): boolean => {
+    const list = isRecord(input) ? input[field] : undefined;
+    return Array.isArray(list) && !list.some(indexed);
+  };
+  return {
+    ...(authorization.highlightLabelIndexes && !whole('highlight_groups') ? { highlightLabelIndexes: authorization.highlightLabelIndexes } : {}),
+    ...(authorization.sectionTextLeaves && !whole('sections') ? { sectionTextLeaves: authorization.sectionTextLeaves } : {}),
+  };
 }
 
 /**
- * Holds the valid fields of a `lineage_present_result` call its stage schema rejected in the
- * handler, so the retry resends only the failed field(s) and {@link mergePresentResultRepairPatch}
- * restores the rest. A top-level key the tool does not define is reported by the rejection and left
- * out; it does not stop valid fields being held.
+ * Leaf-only repair authorizations from dotted issue paths, when every fault inside an editable list
+ * (`highlight_groups` labels, `sections` label/text) addresses a replaceable leaf.
+ */
+export function leafRepairsFromPaths(
+  failedPaths: readonly string[],
+  rawHighlightGroups: unknown,
+  rawSections: unknown,
+): Pick<PresentResultRepairAuthorization, 'highlightLabelIndexes' | 'sectionTextLeaves'> {
+  // The `<field>.<index>.<leaf>` paths, when every failed path of the list is such a leaf.
+  const leaves = (field: string, leaf: string, raw: unknown): string[][] | undefined => {
+    const own = failedPaths.filter(path => path.startsWith(field));
+    const leafPaths = own.filter(path => new RegExp(`^${field}\\.\\d+\\.(?:${leaf})$`).test(path));
+    return leafPaths.length > 0 && leafPaths.length === own.length && Array.isArray(raw) && leafPaths.every(path => Number(path.split('.')[1]) < raw.length)
+      ? leafPaths.map(path => path.split('.')) : undefined;
+  };
+  const indexesOf = (paths: readonly string[][]) => [...new Set(paths.map(([, index]) => Number(index)))].sort((left, right) => left - right);
+  const labels = leaves('highlight_groups', 'label', rawHighlightGroups);
+  const texts = leaves('sections', 'label|text', rawSections);
+  return {
+    ...(labels ? { highlightLabelIndexes: indexesOf(labels) } : {}),
+    ...(texts ? { sectionTextLeaves: indexesOf(texts).map(index => ({
+      index,
+      fields: [...new Set(texts.filter(parts => Number(parts[1]) === index).map(parts => parts[2] as 'label' | 'text'))].sort(),
+    })) } : {}),
+  };
+}
+
+/**
+ * Indexes of sections-list entries that name a new label with no text and no body to keep (none
+ * committed or held). One rejection carries them with the call's other faults.
+ */
+export function unkeptSectionIndexes(rawSections: unknown, bodies: ReadonlySet<string>): number[] {
+  return Array.isArray(rawSections)
+    ? rawSections.flatMap((sec, index) => (
+      isRecord(sec)
+        && !indexed(sec)
+        && (sec.text === undefined || (typeof sec.text === 'string' && !sec.text.trim()))
+        && typeof sec.label === 'string'
+        && !bodies.has(sectionKey(sec))
+        ? [index]
+        : []
+    ))
+    : [];
+}
+
+/** The keys of sections that have a body to keep: the committed report's and the held draft's. */
+export const sectionBodyKeys = (...lists: ReadonlyArray<ReadonlyArray<{ label: string; text?: string }> | undefined>): Set<string> =>
+  new Set(lists.flatMap(list => list ?? []).filter(sec => sec.text).map(sectionKey));
+
+/**
+ * The indexes of the `remove_sections` labels that name no section of `known` (the committed
+ * report's and the held draft's): the call names them, not the merge, which would ignore them.
+ */
+export function unknownRemoveIndexes(rawLabels: unknown, ...known: ReadonlyArray<ReadonlyArray<{ label: string }> | undefined>): number[] {
+  const keys = new Set(known.flatMap(list => list ?? []).map(sectionKey));
+  return Array.isArray(rawLabels) ? rawLabels.flatMap((label, index) => (typeof label === 'string' && !keys.has(sectionKey({ label })) ? [index] : [])) : [];
+}
+
+/**
+ * Refinement of a `lineage_present_result` call by what the held draft and committed report keep,
+ * which the static stage schema cannot state. An empty field that must be non-empty keeps a held or
+ * committed value, else counts as unsent; a `remove_sections` label needs a held or committed
+ * section; an `index` names an authorized held entry, and a list's entries are all indexed or none.
+ * Reads the raw value, so one rejection names every fault.
  *
- * @param committed - Sections of the committed report an update call may keep text for, or `null`.
- *   A keep-text section (label, no text) whose label has no committed body is invalid, so
- *   `sections` is not held.
- * @returns The repair sentence naming the fields to resend; `null` when nothing was held: a draft
- *   is already held, the payload is not an object, a failed path names a defined field no repair
- *   may send, or only undefined keys failed.
+ * @param held - The held draft, or `null`.
+ * @param authorization - The held draft's authorization, or `null`.
+ * @param committed - The committed report sections a render keeps, or `null`.
+ * @param committedView - The committed view fields a completed-stage call keeps, or `null`
+ *   ({@link committedViewFields}).
+ */
+export function presentResultHeldCheck(
+  held: PresentResultInput | null,
+  authorization: PresentResultRepairAuthorization | null,
+  committed: ReadonlyArray<{ label: string }> | null,
+  committedView: Partial<PresentResultInput> | null = null,
+  identifierCaseSensitive = false,
+  resolveNoteKey?: (nodeId: string) => string,
+) {
+  const authorized = {
+    highlight_groups: authorization?.highlightLabelIndexes ?? [],
+    sections: authorization?.sectionTextLeaves?.map(leaf => leaf.index) ?? [],
+  };
+  return z.superRefine<unknown>((call, ctx) => {
+    if (!isRecord(call)) return;
+    for (const field of ['name', 'summary'] as const) {
+      const keptValue = held?.[field] || committedView?.[field];
+      if (typeof call[field] === 'string' && !call[field].trim() && !keptValue) {
+        ctx.addIssue(rowIssue('missing', 'empty', [field]));
+      }
+    }
+    const kept = {
+      highlight_groups: (held?.highlight_groups?.length ?? 0) > 0
+        || (committedView?.highlight_groups?.length ?? 0) > 0,
+      sections: (held?.sections?.length ?? 0) > 0 || (committed?.length ?? 0) > 0,
+    };
+    for (const field of ['highlight_groups', 'sections'] as const) {
+      const list = call[field];
+      if (!Array.isArray(list)) continue;
+      if (list.length === 0 && !kept[field]) ctx.addIssue(rowIssue('missing', 'empty', [field]));
+      if (list.some(indexed) && !list.every(indexed)) {
+        ctx.addIssue(rowIssue('invalid', 'index_mixed', [field]));
+        continue;
+      }
+      const seen = new Set<number>();
+      list.forEach((entry, at) => {
+        if (!indexed(entry)) return;
+        const index = (entry as { index: number }).index;
+        if (!authorized[field].includes(index)) ctx.addIssue(rowIssue('invalid', 'index_unheld', [field, at, 'index'], { offered: authorized[field].join(', ') }));
+        else if (seen.has(index)) ctx.addIssue(rowIssue('invalid', 'index_once', [field, at, 'index'], { entry: field === 'sections' ? 'Section' : 'Highlight group' }));
+        seen.add(index);
+      });
+    }
+    // With nothing held or committed, a section's text has no body to keep and a removal no
+    // section to drop.
+    if (!held && !committed) {
+      for (const at of unkeptSectionIndexes(call.sections, new Set())) ctx.addIssue(rowIssue('missing', 'empty', ['sections', at, 'text']));
+      if (Array.isArray(call.remove_sections)) {
+        call.remove_sections.forEach((_, at) => ctx.addIssue(rowIssue('validation', 'remove_section', ['remove_sections', at], { at: jsonPointer(['remove_sections', at]), source: 'held draft or committed report', offered: '' })));
+      }
+    }
+    // Catch note caption conflicts across CI case variants or resolved aliases before
+    // mergeByKey can overwrite an earlier caption. Skip conflicts notesList already flagged.
+    if (Array.isArray(call.notes)) {
+      const valid: Array<{ index: number; note: { node_id: string; caption: string } }> = [];
+      call.notes.forEach((entry, index) => {
+        if (isRecord(entry) && typeof entry.node_id === 'string' && typeof entry.caption === 'string') {
+          valid.push({ index, note: { node_id: entry.node_id, caption: entry.caption } });
+        }
+      });
+      const notes = valid.map(item => item.note);
+      const alreadyFlagged = new Set(conflictingNoteIndexes(notes, note => noteKey(note, true)));
+      const keyOf = (note: { readonly node_id: string }): string =>
+        resolveNoteKey ? resolveNoteKey(note.node_id) : noteKey(note, identifierCaseSensitive);
+      for (const localIndex of conflictingNoteIndexes(notes, keyOf)) {
+        if (alreadyFlagged.has(localIndex)) continue;
+        ctx.addIssue(rowIssue('repeated_node_id', 'notes', ['notes', valid[localIndex]!.index, 'node_id']));
+      }
+    }
+    // A label is dropped or sent, not both: both entries fail, so neither is held.
+    if (Array.isArray(call.sections) && Array.isArray(call.remove_sections)) {
+      const dropped = new Map(call.remove_sections.flatMap((label, at) => (typeof label === 'string' ? [[sectionKey({ label }), at] as const] : [])));
+      call.sections.forEach((entry, at) => {
+        const removed = isRecord(entry) && typeof entry.label === 'string' ? dropped.get(sectionKey({ label: entry.label })) : undefined;
+        if (removed === undefined) return;
+        ctx.addIssue(rowIssue('invalid', 'duplicate_label_held', ['sections', at, 'label']));
+        ctx.addIssue(rowIssue('invalid', 'duplicate_label_held', ['remove_sections', removed]));
+      });
+    }
+  }, { when: () => true });
+}
+
+/**
+ * The view fields the committed presentation retains: what a completed-stage call keeps when it
+ * sends their empty form (`""` for a text, `[]` highlight groups).
+ *
+ * @param report - The result graph, which stores title, intro and closing as authored (evidence
+ *   references expanded), apart from the engine-built parts of the description.
+ */
+export function committedViewFields(
+  artifact: PresentationArtifact | null,
+  report: Pick<ResultGraph, 'title' | 'intro' | 'closing'> | null,
+): Partial<PresentResultInput> {
+  if (!artifact) return {};
+  const { summary, highlightGroups } = artifact.aiMetadata;
+  return {
+    ...(artifact.name ? { name: artifact.name } : {}),
+    ...(summary ? { summary } : {}),
+    ...(report?.title ? { title: report.title } : {}),
+    ...(report?.intro ? { intro: report.intro } : {}),
+    ...(report?.closing ? { closing: report.closing } : {}),
+    ...(highlightGroups.length > 0
+      ? {
+        highlight_groups: highlightGroups.map(group => (
+          { label: group.label, color: group.color, node_ids: [...group.nodeIds] }
+        )),
+      }
+      : {}),
+  };
+}
+
+/**
+ * Holds the valid fields of a rejected `lineage_present_result` call, so the retry resends only the
+ * failed fields and {@link mergePresentResultRepairPatch} restores the rest. Undefined top-level
+ * keys are reported and left out; they do not stop valid fields being held.
+ *
+ * @param committed - Committed sections a call may keep text for, or `null`. A keep-text section
+ *   whose label has no committed body is invalid, so `sections` is not held.
+ * @param graphEdits - The stage serves the graph-edit fields (completed).
+ * @param identifierCaseSensitive - Decides which note ids name one held note.
+ * @returns `null` when nothing was held (not an object, a failed path names a field no repair may
+ *   send, or only undefined keys failed). Under a held draft the valid fields are merged in and
+ *   the fields still owed stay owed.
  */
 export function holdRejectedPresentResult(
   store: RepairDraftStore<PresentResultInput, PresentResultRepairAuthorization>,
   input: unknown,
   failedPaths: readonly string[],
-  stage: PresentResultStage,
   committed: ReadonlyArray<{ label: string; text?: string }> | null = null,
-): string | null {
-  if (store.get() || typeof input !== 'object' || input === null || Array.isArray(input) || failedPaths.length === 0) return null;
-  const repairable = new Set<string>(PRESENT_RESULT_REPAIR_FIELDS);
+  graphEdits = false,
+  identifierCaseSensitive = false,
+): { readonly resend?: Resend } | null {
+  if (typeof input !== 'object' || input === null || Array.isArray(input) || failedPaths.length === 0) return null;
+  const repairable = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...(graphEdits ? PRESENT_RESULT_GRAPH_EDIT_FIELDS : [])]);
   const failedKeys = [...new Set(failedPaths.map(path => path.split('.')[0]))];
   const undefinedKeys = new Set(failedKeys.filter(key => !PRESENT_RESULT_DEFINED_FIELDS.has(key)));
   const failed = failedKeys.filter(key => !undefinedKeys.has(key));
   if (failed.length === 0 || !failed.every(field => repairable.has(field))) return null;
-  const highlightGroupPaths = failedPaths.filter(path => path.startsWith('highlight_groups'));
-  const highlightLabelPaths = highlightGroupPaths.filter(path => /^highlight_groups\.\d+\.label$/.test(path));
+  const held = store.get();
+  const heldAuthorization = store.getAuthorization();
   const rawHighlightGroups = (input as Record<string, unknown>).highlight_groups;
-  const highlightLabelIndexes = highlightLabelPaths.length > 0
-    && highlightLabelPaths.length === highlightGroupPaths.length
-    && Array.isArray(rawHighlightGroups)
-    && highlightLabelPaths.every(path => Number(path.split('.')[1]) < rawHighlightGroups.length)
-    ? [...new Set(highlightLabelPaths.map(path => Number(path.split('.')[1])))].sort((left, right) => left - right)
-    : undefined;
-  const sectionPaths = failedPaths.filter(path => path.startsWith('sections'));
-  const sectionLeafPaths = sectionPaths.filter(path => /^sections\.\d+\.(label|text)$/.test(path));
   const rawSections = (input as Record<string, unknown>).sections;
-  const sectionTextLeaves = sectionLeafPaths.length > 0
-    && sectionLeafPaths.length === sectionPaths.length
-    && Array.isArray(rawSections)
-    && sectionLeafPaths.every(path => Number(path.split('.')[1]) < rawSections.length)
-    ? [...new Set(sectionLeafPaths.map(path => Number(path.split('.')[1])))].sort((left, right) => left - right).map(index => ({
-      index,
-      fields: [...new Set(sectionLeafPaths.filter(path => Number(path.split('.')[1]) === index).map(path => path.split('.')[2] as 'label' | 'text'))].sort(),
-    }))
-    : undefined;
+  const leafRepairs = leafRepairsFromPaths(failedPaths, rawHighlightGroups, rawSections);
+  const unkeptPointers = (committed ? unkeptSectionIndexes(rawSections, sectionBodyKeys(committed, held?.sections)) : []).map(index => `/sections/${index}`);
+  // A call under a held draft sends a patch: its list indexes do not name held entries. A textless
+  // new label is a fault no label leaf repairs, so no list narrows to its leaves while one stands.
+  const highlightLabelIndexes = held ? undefined : leafRepairs.highlightLabelIndexes;
+  const sectionTextLeaves = held || unkeptPointers.length > 0 ? undefined : leafRepairs.sectionTextLeaves;
+  const sectionPaths = failedPaths.filter(path => path.startsWith('sections'));
   const hasLeafRepair = highlightLabelIndexes || sectionTextLeaves;
-  const bodies = new Set((committed ?? []).filter(sec => sec.text).map(sectionKey));
-  const unkept = Array.isArray(rawSections) && committed
-    ? (rawSections as PresentSectionPatch[]).filter(sec => !('text' in sec && sec.text?.trim()) && !bodies.has(sectionKey(sec))).map(sec => sec.label)
+  if (unkeptPointers.length > 0 && !failed.includes('sections')) failed.push('sections');
+  // A section that fails outside its label and text leaves fails alone; the sections that passed
+  // are held and a resend keys on their labels. A sections patch under a held draft is held whole
+  // or not at all.
+  const failedSections = new Set(sectionPaths.map(path => Number(path.split('.')[1])));
+  const passedSections = !held && failed.includes('sections') && !hasLeafRepair && unkeptPointers.length === 0
+    && Array.isArray(rawSections) && sectionPaths.every(path => /^sections\.\d+(\.|$)/.test(path))
+    ? rawSections.filter((_, index) => !failedSections.has(index))
     : [];
-  if (unkept.length > 0 && !hasLeafRepair && !failed.includes('sections')) failed.push('sections');
   const kept = hasLeafRepair
     ? Object.fromEntries(Object.entries(input).filter(([key]) => !undefinedKeys.has(key) && (
       (key === 'highlight_groups' && highlightLabelIndexes)
       || (key === 'sections' && sectionTextLeaves)
       || !failed.includes(key)
     )))
-    : Object.fromEntries(Object.entries(input).filter(([key]) => !undefinedKeys.has(key) && !failed.includes(key)));
-  if (Object.keys(kept).length === 0) return null;
-  const fields = failed as PresentResultRepairField[];
-  store.hold(kept as PresentResultInput, {
+    : {
+      ...Object.fromEntries(Object.entries(input).filter(([key]) => !undefinedKeys.has(key) && !failed.includes(key))),
+      ...(passedSections.length > 0 ? { sections: passedSections } : {}),
+    };
+  if (Object.values(kept).every(emptyForm)) return null;
+  const draft = mergePresentResultRepairPatch(held ?? EMPTY_DRAFT, kept as PresentResultRepairPatch, heldAuthorization ?? { fields: [] }, identifierCaseSensitive, committed !== null);
+  // Under a held draft the retry owes the failed fields and every field the merged draft still
+  // lacks.
+  const owes = (field: PresentResultRepairField): boolean => failed.includes(field) || (heldAuthorization?.fields.includes(field) === true && (
+    field === 'sections'
+      ? committed === null && (heldAuthorization.sectionOrder ? (draft.sections?.length ?? 0) < heldAuthorization.sectionOrder.length : !draft.sections?.length)
+      : draft[field] === undefined));
+  const fields = (heldAuthorization ? [...PRESENT_RESULT_REPAIR_FIELDS, ...PRESENT_RESULT_GRAPH_EDIT_FIELDS].filter(owes) : failed) as PresentResultRepairField[];
+  store.hold(draft, {
     fields,
+    ...(fields.includes('highlight_groups') && heldAuthorization?.highlightLabelIndexes ? { highlightLabelIndexes: heldAuthorization.highlightLabelIndexes } : {}),
+    ...(fields.includes('sections') && heldAuthorization?.sectionTextLeaves ? { sectionTextLeaves: heldAuthorization.sectionTextLeaves } : {}),
+    ...(fields.includes('sections') && heldAuthorization?.sectionOrder ? { sectionOrder: heldAuthorization.sectionOrder } : {}),
     ...(highlightLabelIndexes ? { highlightLabelIndexes } : {}),
     ...(sectionTextLeaves ? { sectionTextLeaves } : {}),
+    ...(passedSections.length > 0
+      ? { sectionOrder: (rawSections as PresentSectionPatch[]).flatMap(sec => (typeof sec?.label === 'string' ? [sectionKey(sec)] : [])) }
+      : {}),
   });
-  const heldDescription = hasLeafRepair
-    ? 'Held from this call: every valid report field and the complete affected lists; only the offending text is replaceable.'
-    : `Held from this call: every field except ${fields.join(', ')}.`;
-  const unheld = unkept.length > 0 && !hasLeafRepair
-    ? ` sections for ${quoteIds(unkept)} were not held: the committed report has no body for them. Its sections are ${quoteIds((committed ?? []).map(sec => sec.label))}; omit sections to keep the committed report.`
-    : '';
-  return `${heldDescription}${unheld} ${presentResultRepairInstruction(fields, stage, false, highlightLabelIndexes, sectionTextLeaves)}`;
+  return { ...(unkeptPointers.length > 0 ? { resend: repairHint('unheld', { at: unkeptPointers.join(', '), count: unkeptPointers.length }) } : {}) };
 }
 
 type PresentNote = NonNullable<PresentResultInput['notes']>[number];
-type PresentNotePatch = Partial<PresentNote> & { remove?: boolean };
+
+/** The draft before any call: nothing held. */
+const EMPTY_DRAFT: Partial<PresentResultInput> = {};
+
+/** Whether a value is its field's empty form (`null`, blank, `[]`): it keeps the held one. */
+const emptyForm = (value: unknown): boolean => value === null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && value.length === 0);
 
 /**
- * A note's merge key: its node id without brackets, case-folded unless the model's identifiers are
- * case-sensitive, so a bare and a bracketed id name one note.
+ * A section as the draft holds it: no `index`, its own node ids, `node_ids` left out to keep a
+ * committed section's links.
  */
-function noteKey(note: Partial<PresentNote>, identifierCaseSensitive: boolean): string {
-  const bare = (note.node_id ?? '').replace(/[[\]]/g, '').trim();
-  return identifierCaseSensitive ? bare : bare.toLowerCase();
+function heldSection(entry: CallSection, committedKept: boolean): PresentSection {
+  const { index: _index, node_ids, ...section } = entry;
+  return { ...section, ...(node_ids !== null ? { node_ids } : committedKept ? {} : { node_ids: [] }) } as PresentSection;
 }
 
 /**
- * Merges a strict repair patch into a held full `present_result` draft. `sections` merge by label
- * ({@link RepairDraftStore.mergeByKey}); a preview list is then ordered by effective start (held
- * first section at B1), so a new mid-answer section never trips the ascending-starts check (two
- * sections sharing a start still do). `notes` merge by node id, so one missing caption is one
- * resent entry; an ordinary `highlight_groups` repair replaces its list whole. A rejection confined
- * to overlong highlight labels authorizes `{index, label}` leaves; one confined to a section's
- * `label` or `text` authorizes only those indexed leaves. Narrow merges preserve the rest of the
- * held list, and normal validation checks the restored draft. A presentation field the rejection
- * did not name is accepted and replaces the held value, so a field the draft never had (`notes`,
- * `closing`) is merged, not refused.
+ * Merges a `present_result` call into the held draft (empty for a call with nothing held). An
+ * empty field (`null`, blank, `[]`) keeps the held value; any other value replaces it. Indexed
+ * entries patch the held entries at those indexes; unindexed highlight groups replace the held
+ * list, and unindexed sections and notes merge by key. `remove_sections` drops the held sections
+ * under those labels, and a label sent again in `sections` is no longer dropped.
  *
- * @param identifierCaseSensitive - Whether the loaded model distinguishes identifiers by case;
- *   decides which note ids name one note.
- * @returns The draft with the authorized keys from `patch` merged in.
- * @throws When `patch` names a graph-edit key the rejection did not authorize.
+ * @param identifierCaseSensitive - Decides which note ids name one note.
+ * @param committedKept - A committed report supplies the sections the draft omits.
+ * @returns The draft with the call's values merged in.
  */
 export function mergePresentResultRepairPatch(
-  draft: PresentResultInput,
+  draft: Partial<PresentResultInput>,
   patch: PresentResultRepairPatch,
   authorization: PresentResultRepairAuthorization,
   identifierCaseSensitive = false,
+  committedKept = false,
 ): PresentResultInput {
-  const allowed = new Set<string>([...PRESENT_RESULT_REPAIR_FIELDS, ...authorization.fields]);
   const updates: Partial<PresentResultInput> = {};
+  const dropped = new Map([...(draft.remove_sections ?? []), ...(patch.remove_sections ?? [])].map(label => [sectionKey({ label }), label]));
+  for (const { label } of patch.sections ?? []) if (typeof label === 'string') dropped.delete(sectionKey({ label }));
   for (const [key, value] of Object.entries(patch)) {
-    if (key === 'is_update') continue;
-    if (!allowed.has(key)) throw new Error(`Unauthorized present_result repair field: ${key}`);
-    if (key === 'highlight_groups' && authorization.highlightLabelIndexes && Array.isArray(value)) {
-      const authorized = new Set(authorization.highlightLabelIndexes);
-      const labels = new Map<number, string>();
-      for (const entry of value as unknown as Array<{ index: number; label: string }>) {
-        if (!authorized.has(entry.index)) throw new Error(`Unauthorized present_result highlight label index: ${entry.index}`);
-        if (labels.has(entry.index)) throw new Error(`Duplicate present_result highlight label index: ${entry.index}`);
-        labels.set(entry.index, entry.label);
+    if (emptyForm(value) || key === 'remove_sections') continue;
+    if (key === 'highlight_groups') {
+      const groups = value as CallGroup[];
+      const group = ({ index: _index, ...rest }: CallGroup) => rest;
+      updates.highlight_groups = groups.every(indexed)
+        ? (draft.highlight_groups ?? []).map((held, at) => { const sent = groups.find(entry => entry.index === at); return sent ? group(sent) : held; })
+        : groups.map(group);
+      continue;
+    }
+    if (key === 'sections') {
+      const sent = value as CallSection[];
+      if (sent.every(indexed)) {
+        // A removed held section goes even when a sent entry takes its label.
+        const removed = new Set((draft.remove_sections ?? []).map(label => sectionKey({ label })));
+        updates.sections = (draft.sections ?? []).flatMap((held, at) => {
+          const entry = sent.find(item => item.index === at);
+          if (!entry && removed.has(sectionKey(held))) return [];
+          return entry ? { ...held, label: entry.label, ...(entry.node_ids !== null ? { node_ids: entry.node_ids } : {}), ...(entry.text ? { text: entry.text } : {}) } : held;
+        });
+        continue;
       }
-      if (labels.size !== authorized.size) throw new Error('Present_result highlight label repair omitted an authorized index.');
-      updates.highlight_groups = (draft.highlight_groups ?? []).map((group, index) => (
-        labels.has(index) ? { ...group, label: labels.get(index)! } : group
-      ));
-      continue;
-    }
-    if (key === 'sections' && authorization.sectionTextLeaves && Array.isArray(value)) {
-      const authorized = new Map(authorization.sectionTextLeaves.map(leaf => [leaf.index, new Set(leaf.fields)]));
-      const replacements = new Map<number, PresentResultSectionTextPatch>();
-      for (const entry of value as unknown as readonly PresentResultSectionTextPatch[]) {
-        const fields = authorized.get(entry.index);
-        if (!fields) throw new Error(`Unauthorized present_result section text index: ${entry.index}`);
-        if (replacements.has(entry.index)) throw new Error(`Duplicate present_result section text index: ${entry.index}`);
-        for (const field of ['label', 'text'] as const) {
-          if (entry[field] !== undefined && !fields.has(field)) throw new Error(`Unauthorized present_result section text leaf: ${entry.index}.${field}`);
-        }
-        if ([...fields].some(field => entry[field] === undefined)) throw new Error(`Present_result section text repair omitted an authorized leaf at index ${entry.index}.`);
-        replacements.set(entry.index, entry);
+      if (!draft.sections?.length) {
+        updates.sections = sent.map(entry => heldSection(entry, committedKept));
+        continue;
       }
-      if (replacements.size !== authorized.size) throw new Error('Present_result section text repair omitted an authorized index.');
-      updates.sections = (draft.sections ?? []).map((section, index) => {
-        const replacement = replacements.get(index);
-        return replacement ? { ...section, ...(replacement.label !== undefined ? { label: replacement.label } : {}), ...(replacement.text !== undefined ? { text: replacement.text } : {}) } : section;
-      });
+      const rank = (section: PresentSection): number => {
+        const index = authorization.sectionOrder?.indexOf(sectionKey(section)) ?? -1;
+        return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+      };
+      // Null node ids and "" text keep the held section's under the label.
+      const patched = sent.map(({ index: _index, node_ids, text, ...rest }) => ({ ...rest, ...(node_ids !== null ? { node_ids } : {}), ...(text ? { text } : {}) }));
+      // A list held for its failed text leaves is a full resend's: it replaces the held list, and
+      // a failed text is not kept.
+      const leaves = authorization.sectionTextLeaves;
+      const heldList = draft.sections;
+      const heldUnder = (entry: Partial<PresentSection>): Partial<PresentSection> => {
+        const at = heldList.findIndex(section => sectionKey(section) === sectionKey(entry));
+        return at < 0 ? {} : { ...heldList[at], ...(leaves?.some(leaf => leaf.index === at && leaf.fields.includes('text')) ? { text: '' } : {}) };
+      };
+      updates.sections = (leaves
+        ? patched.map(entry => ({ ...heldUnder(entry), ...entry }) as PresentSection)
+        : RepairDraftStore.mergeByKey<PresentSection>(heldList, patched, sectionKey))
+        .map(section => ({ ...section, node_ids: section.node_ids ?? [] }))
+        .sort((a, b) => rank(a) - rank(b));
       continue;
     }
-    if (key === 'sections' && Array.isArray(value)) {
-      const merged = RepairDraftStore.mergeByKey<PresentSection>(withEffectiveStarts(draft.sections ?? []), value as PresentSectionPatch[], sectionKey)
-        .map(section => ({ ...section, node_ids: section.node_ids ?? [] }));
-      updates.sections = merged.every(section => section.start)
-        ? merged.sort((a, b) => Number(a.start!.slice(1)) - Number(b.start!.slice(1)))
-        : merged;
-      continue;
-    }
-    if (key === 'notes' && Array.isArray(value)) {
-      updates.notes = RepairDraftStore.mergeByKey<PresentNote>(draft.notes ?? [], value as PresentNotePatch[], note => noteKey(note, identifierCaseSensitive));
+    if (key === 'notes') {
+      updates.notes = RepairDraftStore.mergeByKey<PresentNote>(draft.notes ?? [], value as PresentNote[], note => noteKey(note, identifierCaseSensitive));
       continue;
     }
     Object.assign(updates, { [key]: value });
   }
-  return {
-    ...draft,
-    ...updates,
-    is_update: draft.is_update,
-  };
+  if (patch.remove_sections?.length || draft.remove_sections) updates.remove_sections = [...dropped.values()];
+  const listed = updates.sections ?? draft.sections;
+  // While text leaves are owed, a rejected `sections` patch leaves the held list as is:
+  // their indexes address it.
+  if (listed && dropped.size > 0 && (patch.sections || !authorization.sectionTextLeaves)) updates.sections = listed.filter(section => !dropped.has(sectionKey(section)));
+  // The draft is complete once its call has passed the held re-check
+  // ({@link PresentResultDraftSchema}).
+  return { ...draft, ...updates } as PresentResultInput;
 }
 
 /**
@@ -539,33 +638,14 @@ function encodeFocusNodeId(id: string): string {
   return encodeURIComponent(id).replace(/\(/g, '%28').replace(/\)/g, '%29');
 }
 
-/**
- * The ```sql fence opening at `openIndex`, tolerant of a one-line fence and of a closing marker
- * sharing a line with the last line of code. `undefined` when no marker opens there or it never
- * closes.
- */
-function sqlFenceAt(text: string, openIndex: number): string | undefined {
-  const rest = text.slice(openIndex);
-  if (!/^```sql/i.test(rest)) return undefined;
-  const close = rest.indexOf('```', '```sql'.length);
-  // A following language opener cannot close this SQL block or turn intervening prose into SQL.
-  if (close === -1) return undefined;
-  // A marker on the opening line closes it: a language opener starts a line of its own.
-  if (!rest.slice(0, close).includes('\n')) return rest.slice(0, close + 3);
-  const suffix = rest.slice(close + 3);
-  const spacedOpener = /^[ \t]+[a-z][\w.+-]*(?:[ \t]+S\d+)?[ \t]*(?:\r?\n|$)/i.test(suffix);
-  if (/^[a-z]/i.test(suffix) || spacedOpener) return undefined;
-  return rest.slice(0, close + 3);
-}
-
 /** One fenced code block captured in a detail slot, addressable by a deterministic citation id. */
 export interface EvidenceBlock {
   /** Citation id, e.g. `S7` — carried in the fence info string the envelope shows (`sql S7`). */
   readonly id: string;
   readonly nodeId: string;
   /**
-   * The captured ```sql fence closed on a line of its own: body de-indented out of its list or
-   * block-quote container, `sql S7` annotation excluded; rendered verbatim.
+   * The captured \`\`\`sql fence closed on a line of its own: body de-indented out of its list
+   * or block-quote container, `sql S7` annotation excluded; rendered verbatim.
    */
   readonly raw: string;
 }
@@ -596,13 +676,13 @@ const CONTAINER_PREFIX = /^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?/;
 /** Info string of an evidence reference: optional info words, then the id (group 1). */
 const EVIDENCE_ID_INFO = /^[ \t]*(?:[^\s`]+[ \t]+)*?(S\d+)[ \t]*$/;
 
-/** One ```sql fence located by the {@link sqlFenceAt} rule. */
+/** One \`\`\`sql fence located by the {@link sqlFenceAt} rule. */
 interface LocatedSqlFence {
-  /** Offset of the ```sql marker. */
+  /** Offset of the \`\`\`sql marker. */
   readonly start: number;
   /** Offset just past the closing marker. */
   readonly end: number;
-  /** Text after ```sql on the opening line; for a one-line fence, all between the markers. */
+  /** Text after \`\`\`sql on the opening line; for a one-line fence, all between the markers. */
   readonly info: string;
   /** Code lines, de-indented out of the opening line's container; empty for a one-line fence. */
   readonly lines: readonly string[];
@@ -611,7 +691,7 @@ interface LocatedSqlFence {
 }
 
 /**
- * Every ```sql fence in `text`, in order, by the {@link sqlFenceAt} rule: the marker may open
+ * Every \`\`\`sql fence in `text`, in order, by the {@link sqlFenceAt} rule: the marker may open
  * mid-line after prose or a formula, and the closing marker may share a line with code or with
  * prose after it. An unclosed marker yields nothing.
  */
@@ -640,13 +720,11 @@ function* locateSqlFences(text: string): Generator<LocatedSqlFence> {
 }
 
 /**
- * Assigns one deterministic citation id to every captured ```sql fence with a body, numbered by
- * detail-slot then block order, carried as an addition to the fence's info string (```` ```sql S7
- * ````), never an inline marker (a bracketed marker collides with T-SQL brackets and Markdown
- * links). Fences come from {@link locateSqlFences}, so a mid-line opener still carries its id. Pure
- * and dependent only on `detailSlots` content, so the envelope builder and the `present_result`
- * handler agree on every id without shared state. `EvidenceBlock.raw` is the unannotated block; the
- * id exists only in the copy the model reads.
+ * Assigns one deterministic citation id to each captured \`\`\`sql fence with a body, numbered by
+ * detail-slot then block order, appended to the fence's info string (\`\`\`sql S7). Never an inline
+ * marker: brackets collide with T-SQL and Markdown links. Pure over `detailSlots`, so the envelope
+ * builder and the handler agree on ids without shared state. `EvidenceBlock.raw` is the unannotated
+ * block; the id exists only in the copy the model reads.
  *
  * @returns `slots`: the slots with ids in the fence info strings (new array; input unchanged);
  *   `blocks`: the id to block lookup {@link expandEvidenceRefs} resolves.
@@ -728,26 +806,15 @@ function placeFenceBlock(
 }
 
 /**
- * Expands evidence references in one rendered text field: a ```sql fence whose info string ends in
- * a served id (closed with no body, or the one-line form) is replaced by the captured block.
+ * Expands evidence references in one rendered text field: a \`\`\`sql fence whose info string ends
+ * in a served id (closed with no body, or the one-line form) is replaced by the captured block.
  *
- * CommonMark opens a fenced block only at a line start, so the expanded block starts on its own
- * line with a line break after its closing fence, every line indented to the content column of the
- * enclosing list item or block quote; prose before the reference stays before it, prose after
- * continues on a new line at the same indent. A `( )` pair wrapping only the reference is dropped
- * with it. A reference already on its own line expands byte for byte.
- *
- * A reference is optional shorthand; the model may write SQL itself. Fences are located by the rule
- * {@link assignEvidenceIds} numbers with, so a mid-line fence never pairs with a later reference.
- * A fence that carries its own SQL stays as written, id included, and a reference expands even
- * when the section already shows that SQL.
- * An id naming no captured block is returned in `unknownIds` and the fence is left as written for
- * the caller to reject. Unclosed blocks go to `malformedRefs`; their text is never consumed as
- * another block. Only a rendering copy is expanded: the held repair draft keeps short references.
- *
- * The caller runs this over every field {@link orderAndAssemble} renders verbatim (`title`,
- * `intro`, `closing`, section text), so an id cited outside a section expands or rejects like one
- * inside.
+ * CommonMark opens a fenced block only at a line start, so the block starts on its own line,
+ * indented to the enclosing list item or block quote; prose before and after stays on its own
+ * lines. A `( )` pair wrapping only the reference is dropped with it. A fence that carries its own
+ * SQL stays as written, and a reference expands even when the section already shows that SQL.
+ * Unknown ids go to `unknownIds` and unclosed blocks to `malformedRefs`, so one rejection names
+ * every fault. Only a rendering copy is expanded: the held draft keeps short references.
  *
  * @param text - One authored text field.
  * @param blocks - The id to block lookup from {@link assignEvidenceIds}.
@@ -759,14 +826,19 @@ export function expandEvidenceRefs(
   const fences = [...locateSqlFences(text)];
   const byStart = new Map(fences.map(fence => [fence.start, fence]));
   const malformedRefs: string[] = [];
+  const unknownIds: string[] = [];
   let coveredUntil = 0;
   for (const marker of text.matchAll(/```sql([^\n`]*)/gi)) {
     if (marker.index < coveredUntil) continue;
     const valid = byStart.get(marker.index);
-    if (valid) coveredUntil = valid.end;
-    else malformedRefs.push(EVIDENCE_ID_INFO.exec(marker[1])?.[1] ?? 'unlabelled SQL');
+    if (valid) {
+      coveredUntil = valid.end;
+      continue;
+    }
+    const id = EVIDENCE_ID_INFO.exec(marker[1])?.[1];
+    malformedRefs.push(id ?? 'unlabelled SQL');
+    if (id && !blocks.has(id)) unknownIds.push(id);
   }
-  const unknownIds: string[] = [];
   let out = '';
   let cursor = 0;
   for (const fence of fences) {
@@ -785,18 +857,16 @@ export function expandEvidenceRefs(
 }
 
 /**
- * Builds the rendered description markdown from the AI's structured parts. The sole path producing
- * the blob shown in `AiDescriptionOverlay`; section numbering (`## N {label}`), badge chips and the
- * `### Objects [name](#focus-node:id)` footnote are engine-owned.
+ * Builds the rendered description markdown from the AI's structured parts, the sole source of the
+ * blob shown in `AiDescriptionOverlay`. Section numbering, badge chips and object lines are
+ * engine-owned.
  *
- * Numbered badges are emitted only for `sections[].node_ids[]`, in narrative order, so chips align
- * with `## N` headings. A node linked from several sections is normalized, not rejected: the first
- * section wins the badge and object link, later links are returned in `droppedSectionLinks` for
- * logging, and no text changes. Object links render as a footnote at the end of each section body,
- * which the renderer restyles into a small muted paragraph rather than a competing heading.
+ * A node linked from several sections is normalized, not rejected: the first section keeps the
+ * badge and object link, and later links are returned in `droppedSectionLinks`. Each section ends
+ * with one `<small>Objects:` line; in the panel the names stay focus links.
  *
  * `title`, `intro`, `closing` and section text arrive with evidence references already expanded
- * ({@link expandEvidenceRefs}), so none reaches the document as an unresolved fence.
+ * ({@link expandEvidenceRefs}).
  *
  * @param sections - AI-authored sections (unique labels) with node associations and text.
  * @param opts - Optional wrapper blocks for the final document.
@@ -811,7 +881,7 @@ export function orderAndAssemble(
     /** Engine-owned block (e.g. the CT column chain) inserted between intro and first section. */
     preface?: string;
     closing?: string;
-    /** Optional node lookup for injecting clickable object-link footnotes per section. */
+    /** Optional node lookup for the per-section object line. */
     nodeMap?: Map<string, { id: string; name: string }>;
   },
 ): {
@@ -850,22 +920,51 @@ export function orderAndAssemble(
     const n = labelToNumber.get(label)!;
     const text = sectionMap.get(label) ?? '';
     const nodeIds = labelToNodeIds.get(label) ?? [];
-    let objectFootnote = '';
+    let objectLine = '';
     if (opts?.nodeMap && nodeIds.length > 0) {
       const links = nodeIds
         .map(id => opts.nodeMap!.get(id))
         .filter((node): node is { id: string; name: string } => !!node)
         .map(node => `[${node.name}](${FOCUS_NODE_HREF_PREFIX}${encodeFocusNodeId(node.id)})`);
-      if (links.length > 0) objectFootnote = `### Objects ${links.join(', ')}`;
+      if (links.length > 0) objectLine = `<small>Objects: ${links.join(', ')}</small>`;
     }
     let section = `## ${n} ${label}`;
-    if (text)          section += `\n\n${text}`;
-    if (objectFootnote) section += `\n\n${objectFootnote}`;
+    if (text)       section += `\n\n${text}`;
+    if (objectLine) section += `\n\n${objectLine}`;
     parts.push(section);
   }
   if (opts?.closing) parts.push(`---\n\n${opts.closing}`);
 
   return { badges, description: parts.join('\n\n'), droppedSectionLinks };
+}
+
+/**
+ * The `aiMetadata` of an `ai-view-preview`, built once for the panel's final presentation and the
+ * graph preview from the validated view fields and {@link orderAndAssemble}'s badges and
+ * description. Column-trace data is the caller's to add.
+ */
+export function buildPreviewMetadata<S extends string | undefined, D extends string | undefined>(
+  view: {
+    summary: S;
+    description: D;
+    layout_direction?: 'LR' | 'TB';
+    highlight_groups: NonNullable<PresentResultInput['highlight_groups']>;
+    badges: Array<{ node_id: string; text: string }>;
+    notes: Array<{ nodeId: string; text: string }>;
+  },
+  origin: { modelName: string; runId?: string },
+): AIViewMetadata & { summary: S; description: D } {
+  return {
+    summary: view.summary,
+    description: view.description,
+    createdAt: new Date().toISOString(),
+    modelName: origin.modelName,
+    runId: origin.runId,
+    highlightGroups: view.highlight_groups.map(g => ({ label: g.label, color: g.color, nodeIds: g.node_ids })),
+    badges: view.badges.map(b => ({ nodeId: b.node_id, text: b.text })),
+    notes: view.notes,
+    layoutDirection: view.layout_direction,
+  };
 }
 
 /**
@@ -875,6 +974,8 @@ export function orderAndAssemble(
  * this assembler stays a pure document builder with no dependency on navigation state.
  */
 export type ColumnChainEdge = {
+  /** Node the edge was analyzed at. */
+  hop_node?: string;
   /** 1-based hop index the edge was traced at. */
   hop: number;
   /** Source node id. */
@@ -887,85 +988,77 @@ export type ColumnChainEdge = {
   to_col: string;
   /** Recorded contributor roles; omitted when not established. */
   transforms?: readonly ColumnTransformClass[];
+  /** Set when the engine placed a value edge on the indirect side. */
+  indirect?: true;
 };
 
 /**
- * Builds the engine-owned "Column Chain" preface of a CT result from validated column-flow edges,
- * as one deterministic Output | Source | Role table, so it cannot drift from the recorded edges.
+ * Builds the engine-owned "Column Chain" preface of a CT result from the validated direct
+ * column-flow edges (an indirect fact is not a chain step), as one deterministic
+ * Output | Source | Role table, so it cannot drift from the recorded edges.
  * Rows are grouped by output in first-capture order, then by hop; each output is named on its
- * first row only. The hop index is not shown: it identifies evidence capture, not a storage step.
+ * first row only; a row repeating an earlier row's source and roles (another writer of the same
+ * column) is shown once. The hop index is not shown: it identifies evidence capture, not a
+ * storage step.
  * The unnumbered `## Column Chain` heading takes no section number or navigation chip; the
  * renderer collapses it into supporting evidence.
  *
- * @param nodeMap - Catalog nodes by id; a known node is shown by its source-case `fullName`.
- * @returns The preface markdown, or `undefined` when no edge was recorded.
+ * @param nodeMap - Catalog nodes by id: source-case `fullName`, a file source by its file name;
+ *   marks computed table columns.
+ * @param start - The traced object and its target columns: a computed one that no direct edge names
+ *   gets an Output row of its own, with an empty Source.
+ * @returns The preface markdown, or `undefined` when there is no row.
  */
 export function buildColumnChainPreface(
   edges: readonly ColumnChainEdge[],
-  nodeMap?: ReadonlyMap<string, { fullName: string }>,
+  nodeMap?: ReadonlyMap<string, { fullName: string; name?: string; externalType?: string; hasColumns?: boolean } & NonNullable<Parameters<typeof computedColumns>[0]>>,
+  identifierCaseSensitive?: boolean,
+  start?: { node: string; columns: readonly string[] },
 ): string | undefined {
-  if (edges.length === 0) return undefined;
+  const direct = edges.filter(edge => !isIndirectEdge(edge));
+  const columnKey = (node: string, col: string) => JSON.stringify([node, normalizeColName(col, identifierCaseSensitive)]);
+  const scalar = (id: string, object = nodeMap?.get(id)) =>
+    object?.type === 'function' && !object.hasColumns && !object.columns?.length;
+  // A scalar function has no column: its hop's edges end at it, if it leads on to the same output.
+  const shown = direct.map(edge => edge.hop_node && edge.from_node !== edge.hop_node
+    && scalar(edge.hop_node) && direct.some(next => next.from_node === edge.hop_node
+      && columnKey(next.to_node, next.to_col) === columnKey(edge.to_node, edge.to_col))
+    ? { ...edge, to_node: edge.hop_node } : edge);
   const outputs = new Map<string, ColumnChainEdge[]>();
-  for (const edge of [...edges].sort((a, b) => a.hop - b.hop)) {
-    const key = JSON.stringify([edge.to_node, edge.to_col]);
+  for (const edge of shown.sort((a, b) => a.hop - b.hop)) {
+    const key = JSON.stringify([edge.to_node, scalar(edge.to_node) || edge.to_col]);
     const group = outputs.get(key);
     if (group) group.push(edge);
     else outputs.set(key, [edge]);
   }
-  const column = (node: string, col: string) => columnChainCode(`${nodeMap?.get(node)?.fullName ?? node}.${col}`);
-  const rows = [...outputs.values()].flatMap(group => group.map((edge, i) =>
-    `| ${i === 0 ? column(edge.to_node, edge.to_col) : ''} | ${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => columnChainCode(role)).join(', ') ?? ''} |`));
-  return ['## Column Chain', ['| Output | Source | Role |', '| --- | --- | --- |', ...rows].join('\n')].join('\n\n');
-}
-
-/** Keeps quoted database identifiers inside one code span and one Markdown table cell. */
-function columnChainCode(value: string): string {
-  const longestRun = Math.max(0, ...[...value.matchAll(/`+/g)].map(match => match[0].length));
-  const fence = '`'.repeat(longestRun + 1);
-  const content = value.replace(/\|/g, '\\|');
-  const padding = longestRun > 0 ? ' ' : '';
-  return `${fence}${padding}${content}${padding}${fence}`;
-}
-
-/**
- * Reports non-pruned nodes the AI left unlinked in both badge-producing surfaces
- * (`sections[].node_ids` and `highlight_groups[].node_ids`): an observation for the log, never a
- * payload mutation. The `notes` schema requires a caption for every kept node without a detail
- * slot, so a flagged node is either covered by a `notes[]` entry this function does not inspect or
- * a gap that contract should close. The engine has no authority to re-link it: a tool boundary
- * accepts, rejects with a structural hint, or normalizes with a log, never silently rewrites a
- * presentation decision. Only `prune` removes a node from the view; an unlinked node still renders
- * via `resolvedNodeIds`, without badge or highlight color.
- *
- * @param input - The (already auto-fixed) present payload. Read-only.
- * @returns The non-pruned resolved ids linked in neither surface (empty when there are no authored
- *   sections, as in update-style calls).
- */
-export function findBareNonPrunedNodes(
-  resultGraph: {
-    node_states?: Array<{ nodeId: string; action: string }>;
-  } | null | undefined,
-  input: PresentResultInput,
-  resolvedNodeIds: string[],
-): string[] {
-  const sections = input.sections;
-  if (!sections || sections.length === 0) return [];
-  const resolvedSet = new Set(resolvedNodeIds);
-  const prunedIds = new Set(
-    (resultGraph?.node_states ?? []).filter(s => s.action === 'prune').map(s => s.nodeId),
-  );
-  const linked = new Set<string>();
-  for (const sec of sections) for (const id of sec.node_ids ?? []) if (resolvedSet.has(id)) linked.add(id);
-  for (const g of input.highlight_groups ?? []) for (const id of g.node_ids ?? []) if (resolvedSet.has(id)) linked.add(id);
-
-  return resolvedNodeIds.filter(id => !prunedIds.has(id) && !linked.has(id));
+  const formulaOf = (node: string, col: string) =>
+    computedColumns(nodeMap?.get(node), identifierCaseSensitive).get(normalizeColName(col, identifierCaseSensitive));
+  const column = (node: string, col: string) => {
+    const formula = formulaOf(node, col);
+    const mark = formula ? ` computed: ${codeSpan(joinSqlLines(formula), { escapePipe: true })}` : formula === '' ? ' computed' : '';
+    const object = nodeMap?.get(node);
+    const owner = object?.externalType === 'file' && object.name ? quoteIdentifier(object.name) : object?.fullName ?? node;
+    if (scalar(node)) return codeSpan(owner, { escapePipe: true });
+    return codeSpan(`${owner}.${col}`, { escapePipe: true }) + mark;
+  };
+  const mapped = new Set(direct.flatMap(edge => [columnKey(edge.from_node, edge.from_col), columnKey(edge.to_node, edge.to_col)]));
+  const unmapped = (start?.columns ?? []).filter(col => !mapped.has(columnKey(start!.node, col))
+    && formulaOf(start!.node, col) !== undefined);
+  if (direct.length === 0 && unmapped.length === 0) return undefined;
+  const rows = [...outputs.values()].flatMap(group => {
+    const cells = new Map(group.map(edge => {
+      const cell = `${column(edge.from_node, edge.from_col)} | ${edge.transforms?.map(role => codeSpan(role, { escapePipe: true })).join(', ') ?? ''}`;
+      return [JSON.stringify([edge.from_node, cell]), cell];
+    }));
+    return [...cells.values()].map((cell, i) => `| ${i === 0 ? column(group[0].to_node, group[0].to_col) : ''} | ${cell} |`);
+  });
+  const startRows = unmapped.map(col => `| ${column(start!.node, col)} |  |  |`);
+  return ['## Column Chain', ['| Output | Source | Role |', '| --- | --- | --- |', ...startRows, ...rows].join('\n')].join('\n\n');
 }
 
 /**
  * Detail-slot node ids a present call must link from `sections[].node_ids[]`: slots whose node is
- * in the rendered set. The synthesis envelope lists this set and
- * {@link findUnrenderedDetailSlotIds} enforces it, so the served list and the check share one
- * source.
+ * rendered. The envelope lists this set and {@link findUnrenderedDetailSlotIds} enforces it.
  */
 export function requiredDetailSlotIds(
   slotNodeIds: readonly string[],
@@ -975,9 +1068,9 @@ export function requiredDetailSlotIds(
 }
 
 /**
- * Column-chain node ids a present call must cover with a section link or a note: chain nodes the
- * render keeps that have no detail slot and are not pruned. The synthesis envelope lists this set
- * and the present handler enforces it (one source for list and check).
+ * Column-chain node ids a present call must cover: nodes of the direct and indirect column edges
+ * the render keeps that have no detail slot and are not pruned. The envelope lists this set and the
+ * handler enforces it.
  *
  * @param exemptNodeIds - Node ids with a detail slot or a prune state.
  * @param keyOf - Identifier key under the model's case sensitivity.
@@ -995,15 +1088,11 @@ export function requiredCtChainNodeIds(
 }
 
 /**
- * Reports which delivered `detail_slots[]` reached no rendered section. Stricter than
- * {@link findBareNonPrunedNodes}, which accepts `sections[].node_ids[]` or
- * `highlight_groups[].node_ids[]` because a highlight is a legitimate place for a passthrough node.
- * A detail slot is the model's own captured technical findings, and only a `sections[].node_ids[]`
- * link places that prose in the walkthrough; a `notes[]` caption is a one-line chip and a highlight
- * carries no findings. Accepting notes as coverage let a CT render park every formula-bearing hop
- * on a caption and ship a chain table in place of the BB walkthrough, so this stays a second,
- * narrower check. The caller (`executePresentResult`) reports each id as a
- * {@link PresentResultViolation} whose `repairFields`/`paths` name `sections` only.
+ * Reports which delivered `detail_slots[]` reached no rendered section. Only a
+ * `sections[].node_ids[]` link places a slot's findings in the walkthrough: a note never counts.
+ * Accepting notes let a CT render park every formula-bearing hop on a caption and ship a chain
+ * table in place of the BB walkthrough. The caller reports each id as a
+ * {@link PresentResultViolation} naming `sections` only.
  *
  * @param slotNodeIds - Delivered `detail_slots[].nodeId` values for nodes in the current result
  *   graph (a slot whose node the render dropped cannot be linked, so requiring it would contradict
@@ -1022,22 +1111,16 @@ export function findUnrenderedDetailSlotIds(
 }
 
 /**
- * Validates the full `present_result` input against contracts a schema cannot express. `input`
- * already passed the served stage schema in the handler (shape, required and blank fields, length
- * caps, unique labels, at least one highlight group); this enforces node-id resolution against the
- * result graph and highlight/section/note coverage. Markdown/KaTeX formatting is deliberately
- * unvalidated: it can never reject a call. A node linked from several sections keeps its first link
- * ({@link orderAndAssemble} drops and logs the rest). `assembledDescription` is engine-built and
- * never read from `input`.
+ * Validates `present_result` input against contracts the schema cannot express: node-id resolution
+ * against the result graph and highlight/section/note coverage. The served stage schema has already
+ * checked shape. Markdown syntax is never validated; an unknown evidence id in the text does
+ * reject. `assembledDescription` is engine-built and never read from `input`.
  *
- * @param externalViolations - Findings from checks needing context this function lacks (the cached
- *   discovery answer, the result graph), reported alongside the structural rules
- *   ({@link PresentResultViolation}).
- * @param stage - The engine-derived calling stage, keeping the unknown-node-id hint caller-possible
- *   ({@link presentNodeIdHint}). Defaults to `'completed'`, the only stage whose tool policy
- *   includes `lineage_search_objects`.
- * @param nodeIdState - Classifies an id the result graph cannot link
- *   ({@link PresentNodeIdStateLookup}). Omitted, every offender is `not_in_model`.
+ * @param externalViolations - Findings needing context this function lacks (captured evidence,
+ *   result graph), reported with the structural rules.
+ * @param graphEdits - The served schema takes graph edits, so the add-node route is offered.
+ * @param nodeIdState - Classifies an id the result graph cannot link. Omitted, every offender is
+ *   `not_in_model`.
  * @returns A request object, or a structured error with correction hints.
  */
 export function validatePresentResult(
@@ -1046,18 +1129,18 @@ export function validatePresentResult(
   assembledBadges?: Array<{ node_id: string; text: string }>,
   assembledDescription?: string,
   externalViolations: readonly PresentResultViolation[] = [],
-  stage: PresentResultStage = 'completed',
+  graphEdits = true,
   nodeIdState?: PresentNodeIdStateLookup,
+  entryIndexes: { readonly sections?: readonly number[]; readonly notes?: readonly number[] } = {},
 ): PresentResultRequest | PresentResultFailure {
   const errors: string[] = [];
   let allRepairable = true;
   const repairFields = new Set<PresentResultRepairField>();
-  const failedFields = new Set<PresentResultFailedField>();
   const issuePaths = new Set<string>();
   const pathUnlinkableIds = new Map<string, readonly string[]>();
   const pathEntryIds = new Map<string, readonly string[]>();
+  const checks = externalViolations.flatMap(violation => violation.checks ?? []);
   const addError = (
-    field: PresentResultFailedField,
     message: string,
     authorizedFields: readonly PresentResultRepairField[] = [],
     paths: readonly string[] = [],
@@ -1065,7 +1148,6 @@ export function validatePresentResult(
     entryIds: readonly string[] = [],
   ): void => {
     errors.push(message);
-    failedFields.add(field);
     if (authorizedFields.length === 0) allRepairable = false;
     for (const f of authorizedFields) repairFields.add(f);
     for (const path of paths) {
@@ -1077,17 +1159,22 @@ export function validatePresentResult(
 
   for (const violation of externalViolations) {
     for (const message of violation.messages) {
-      addError(violation.field, message, violation.repairFields, violation.paths, [], violation.entryIds);
+      addError(message, violation.repairFields, violation.paths, [], violation.entryIds);
     }
   }
 
+  // A state fault: no field of this call fixes an empty view, so it names none and is not
+  // repairable.
   if (resolvedNodeIds.length === 0) {
-    addError('nodes', 'No nodes in view — the result graph is empty or all nodes were pruned');
+    errors.push('No nodes in view — the result graph is empty');
+    allRepairable = false;
   }
 
-  const sectionLinkedNodeIds = new Set<string>();
-
   const resolvedSet = new Set(resolvedNodeIds);
+  // A list the call sent keeps the call's indexes in every pointer; an entry the call did not send
+  // follows its entries.
+  const sectionAt = (index: number): number => entryIndexes.sections?.[index] ?? index;
+  const noteAt = (index: number): number => entryIndexes.notes?.[index] ?? index;
   const nodeIdStateCache = new Map<string, PresentNodeIdState>();
   const stateOf = (nodeId: string): PresentNodeIdState => {
     let state = nodeIdStateCache.get(nodeId);
@@ -1097,108 +1184,98 @@ export function validatePresentResult(
     }
     return state;
   };
-  const unlinkableNodeIds = [...new Set([
-    ...(input.sections ?? []).flatMap(section => section.node_ids ?? []),
-    ...(input.notes ?? []).map(note => note.node_id),
-    ...(input.highlight_groups ?? []).flatMap(group => group.node_ids ?? []),
-  ].filter(id => !resolvedSet.has(id)))];
+  type NodeIdSite = { readonly path: readonly (string | number)[]; readonly id: string };
+  const unlinkable: NodeIdSite[] = [
+    ...(input.sections ?? []).flatMap((section, s) => (section.node_ids ?? []).map((id, i) => ({ path: ['sections', sectionAt(s), 'node_ids', i], id }))),
+    ...(input.notes ?? []).map((note, n) => ({ path: ['notes', noteAt(n), 'node_id'], id: note.node_id })),
+    ...(input.highlight_groups ?? []).flatMap((group, g) => (group.node_ids ?? []).map((id, i) => ({ path: ['highlight_groups', g, 'node_ids', i], id }))),
+  ].filter(({ id }) => !resolvedSet.has(id));
+  const unlinkableNodeIds = [...new Set(unlinkable.map(({ id }) => id))];
   const allHallucinated = unlinkableNodeIds.every(id => stateOf(id) === 'not_in_model');
-  /**
-   * `add_node_ids` accepts any id inside the approved scope — pruned, render-dropped or
-   * undispositioned — so only those offenders earn its route.
-   */
-  const addNodeIdsReveals = unlinkableNodeIds.some(id => stateOf(id) !== 'not_in_model' && stateOf(id) !== 'out_of_scope');
-  const routeServed = stage === 'completed' ? addNodeIdsReveals : !allHallucinated;
-  const nodeIdNoun = allHallucinated
-    ? 'contains unknown IDs'
-    : 'names IDs the result graph cannot link';
-  const renderNodeIdStates = (ids: readonly string[]): string => {
-    const byState = new Map<PresentNodeIdState, string[]>();
-    for (const id of ids) byState.set(stateOf(id), [...(byState.get(stateOf(id)) ?? []), id]);
-    return [...byState].map(([state, group]) => `${quoteIds(group)} — ${PRESENT_NODE_ID_STATE_TEXT[state]}`).join('; ');
+  const routeServed = graphEdits
+    ? unlinkableNodeIds.some(id => stateOf(id) !== 'not_in_model' && stateOf(id) !== 'out_of_scope')
+    : !allHallucinated;
+  const nodeIdNoun = allHallucinated ? 'contains unknown IDs' : 'names IDs the result graph cannot link';
+  const historyReasons = externalViolations.flatMap(violation => violation.historyReason ?? []);
+  const byIdState = (sites: readonly NodeIdSite[]) => {
+    const byState = new Map<PresentNodeIdState, NodeIdSite[]>();
+    for (const site of sites) {
+      const state = stateOf(site.id);
+      byState.set(state, [...(byState.get(state) ?? []), site]);
+    }
+    return [...byState];
   };
-  /** The valid set and the route back, stated once at the first offending site. */
   let nodeIdHintNeeded = false;
-  const nodeIdRejectionTail = (idsAtThisPath: readonly string[]): string => {
-    if (nodeIdHintNeeded) return '';
+  const rejectNodeIds = (field: 'sections' | 'notes' | 'highlight_groups', index: number, ids: readonly string[]) => {
+    const prefix = [field, index];
+    const sites = unlinkable.filter(({ path }) => path[0] === field && path[1] === index);
+    const local = byIdState(sites);
+    const elsewhere = nodeIdHintNeeded ? [] : byIdState(unlinkable.filter(site => !sites.includes(site)));
+    const route = !nodeIdHintNeeded && routeServed ? ` ${graphEdits ? PRESENT_REAL_ID_ROUTE : 'The result graph is locked this stage.'}` : '';
+    if (!nodeIdHintNeeded && graphEdits && routeServed) repairFields.add('add_node_ids');
     nodeIdHintNeeded = true;
-    if (stage === 'completed' && routeServed) repairFields.add('add_node_ids');
-    const elsewhere = unlinkableNodeIds.filter(id => !idsAtThisPath.includes(id));
-    return (elsewhere.length > 0 ? ` Also unlinkable here: ${renderNodeIdStates(elsewhere)}.` : '')
-      + ` Accepted ids (current result graph): ${quoteIds(resolvedNodeIds)}.`
-      + (routeServed ? ` ${PRESENT_REAL_ID_ROUTE[stage]}` : '');
+    const render = (groups: ReturnType<typeof byIdState>, pointer: typeof jsonPointer) =>
+      groups.map(([state, spots]) => `${spots.map(({ path }) => pointer(path)).join(', ')} — ${PRESENT_NODE_ID_STATE_TEXT[state]}`).join('; ');
+    const body = (pointer: typeof jsonPointer) => `${nodeIdNoun}: ${render(local, pointer)}.`
+      + (elsewhere.length > 0 ? ` Also unlinkable here: ${render(elsewhere, pointer)}.` : '') + route;
+    const path = field === 'notes' ? [...prefix, 'node_id'] : prefix;
+    if (field !== 'notes') {
+      historyReasons.push({
+        text: `node_ids ${body(patternPointer)}`, paths: [path.join('.')], code: REJECTION_CODES.validation,
+        mentions: [...local, ...elsewhere].flatMap(([, spots]) => spots.map(site => site.path.join('.'))),
+      });
+    }
+    addError(`${jsonPointer(path)}${field === 'notes' ? ' ' : ': node_ids '}${body(jsonPointer)}`, [field], [path.join('.')], ids);
   };
 
   for (const [sectionIndex, sec] of (input.sections ?? []).entries()) {
     const unknownIds = (sec.node_ids ?? []).filter(id => !resolvedSet.has(id));
-    if (unknownIds.length > 0) {
-      addError('sections', `Section "${sec.label}" node_ids ${nodeIdNoun}: ${renderNodeIdStates(unknownIds)}.${nodeIdRejectionTail(unknownIds)}`, ['sections'], [`sections.${sectionIndex}`], unknownIds);
-    }
-    for (const nodeId of sec.node_ids ?? []) {
-      if (resolvedSet.has(nodeId)) sectionLinkedNodeIds.add(nodeId);
-    }
+    if (unknownIds.length > 0) rejectNodeIds('sections', sectionAt(sectionIndex), unknownIds);
+  }
+  for (const [noteIndex, note] of (input.notes ?? []).entries()) {
+    if (!resolvedSet.has(note.node_id)) rejectNodeIds('notes', noteAt(noteIndex), [note.node_id]);
   }
 
-  const noteNodeIds = new Set<string>();
-  if (input.notes?.length) {
-    for (const [noteIndex, note] of input.notes.entries()) {
-      if (resolvedSet.has(note.node_id)) {
-        noteNodeIds.add(note.node_id);
-      } else {
-        addError('notes', `notes[].node_id ${nodeIdNoun}: ${renderNodeIdStates([note.node_id])}.${nodeIdRejectionTail([note.node_id])}`, ['notes'], [`notes.${noteIndex}.node_id`], [note.node_id]);
-      }
-    }
-  }
-
-  const highlightedNodeIds = new Set<string>();
-  // A repair patch can leave a held draft without the field: the schema that requires it never saw the merged draft.
+  // A repair patch can leave a held draft without the field: the schema that requires it never saw
+  // the merged draft.
   if (!input.highlight_groups) {
-    addError('highlight_groups', 'highlight_groups[] is required — provide at least 1 group using the Lineage palette (source / transform / target)', ['highlight_groups'], ['highlight_groups']);
+    addError('highlight_groups[] is required — provide at least 1 group using the Lineage palette (source / transform / target)', ['highlight_groups'], ['highlight_groups']);
   }
   for (const [groupIndex, g] of (input.highlight_groups ?? []).entries()) {
     const unknownIds = (g.node_ids ?? []).filter(nodeId => !resolvedSet.has(nodeId));
-    if (unknownIds.length > 0) {
-      addError('highlight_groups', `highlight_groups "${g.label}" node_ids ${nodeIdNoun}: ${renderNodeIdStates(unknownIds)}.${nodeIdRejectionTail(unknownIds)}`, ['highlight_groups'], [`highlight_groups.${groupIndex}`], unknownIds);
-    }
-    for (const nodeId of g.node_ids ?? []) {
-      if (resolvedSet.has(nodeId)) highlightedNodeIds.add(nodeId);
-    }
-  }
-
-  // An id an external violation already asks to place in a section (or note) is not repeated with a second repair.
-  const alreadyRepairedIds = new Set(externalViolations.flatMap(v => v.entryIds ?? []));
-  const unexplainedHighlightNodeIds = [...highlightedNodeIds].filter(id => !sectionLinkedNodeIds.has(id) && !noteNodeIds.has(id) && !alreadyRepairedIds.has(id));
-  if (unexplainedHighlightNodeIds.length > 0) {
-    addError(
-      'highlight_groups',
-      `highlight_groups node_ids must be explained by sections[].node_ids or a notes caption: ${unexplainedHighlightNodeIds.join(', ')}. For each listed node, add it to a section's node_ids[] or add a notes entry for it — or drop it from highlight_groups[] if it is uncolored plumbing.`,
-      ['sections', 'notes', 'highlight_groups'],
-    );
+    if (unknownIds.length > 0) rejectNodeIds('highlight_groups', groupIndex, unknownIds);
   }
 
   if (errors.length > 0) {
     const resendList = [...repairFields];
-    const repairInstructed = allRepairable && resendList.length > 0;
-    const hint = [
-      repairInstructed ? undefined : `Fix ${[...failedFields].join(', ')}.`,
-      nodeIdHintNeeded ? presentNodeIdHint(stage) : undefined,
-      repairInstructed ? presentResultRepairInstruction(resendList, stage) : INVALID_TOOL_INPUT_REPAIR_HINT,
-    ].filter(Boolean).join(' ');
-    const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => ({
-      path,
-      unlinkable_node_ids: ids.map(id => ({ node_id: id, state: PRESENT_NODE_ID_STATE_TEXT[stateOf(id)] })),
-      ...(index === 0 ? { accepted_node_ids: [...resolvedNodeIds] } : {}),
-    }));
+    const faultHint = [
+      ...new Set(externalViolations.flatMap(violation => violation.hint ?? [])),
+      nodeIdHintNeeded ? PRESENT_NODE_ID_HINT : undefined,
+    ].filter(Boolean).join(' ') || undefined;
+    const unlinkable = [...pathUnlinkableIds].map(([path, ids], index) => {
+      const accepted = index === 0 ? cappedAcceptedIds(resolvedNodeIds, ids[0]) : undefined;
+      return {
+        path,
+        unlinkable: true as const,
+        ...(accepted ? { accepts: accepted.ids, graph: true as const, ...(accepted.omitted > 0 ? { omitted: accepted.omitted } : {}) } : {}),
+      };
+    });
+    const typedFaults = mergedFaults(issuePaths, externalViolations.flatMap(violation => violation.faults ?? []));
+    const rejectionWith = (repair?: Resend): ToolRejection => {
+      const hint = [faultHint, repair].filter(Boolean).join(' ');
+      return makeRejection({
+        fault: { code: REJECTION_CODES.validation, variant: 'messages', facts: { reason: errors.join('\n'), ...(hint ? { hint } : {}) }, typed: false },
+        issuePaths: [...issuePaths],
+        historyReasons,
+        entryIds: [...new Set([...pathEntryIds.values()].flat())],
+        ...(typedFaults ? { errors: typedFaults } : {}),
+        ...(unlinkable.length > 0 || checks.length > 0 ? { checks: [...checks, ...unlinkable] } : {}),
+      });
+    };
     return {
       success: false,
-      rejection: makeRejection({
-        code: REJECTION_CODES.validation,
-        reason: errors.join('\n'),
-        hint,
-        issuePaths: [...issuePaths],
-        entryIds: [...new Set([...pathEntryIds.values()].flat())],
-        ...(unlinkable.length > 0 ? { detail: { paths: unlinkable } } : {}),
-      }),
+      rejection: rejectionWith(),
+      rejectionWith,
       repairable: allRepairable,
       repairFields: resendList,
     };
@@ -1236,4 +1313,48 @@ export function findDisconnectedViewNodes(
   }
   const reachable = new Set(connectedComponents(graph).find(component => component.includes(originNodeId)));
   return nodeIds.filter(id => !reachable.has(id)).sort();
+}
+
+/**
+ * Finds sorted model node ids outside {@link viewNodeIds} along shortest undirected
+ * {@link modelEdges} paths connecting {@link disconnectedIds} back to the connected component
+ * rooted at {@link originNodeId}. Returns empty when none are reachable.
+ */
+export function findConnectingViewNodes(
+  viewNodeIds: ReadonlyArray<string>,
+  disconnectedIds: ReadonlyArray<string>,
+  originNodeId: string,
+  modelEdges: ReadonlyArray<{ readonly source: string; readonly target: string }>,
+): string[] {
+  if (!originNodeId || !viewNodeIds.includes(originNodeId) || disconnectedIds.length === 0) return [];
+  const disconnectedSet = new Set(disconnectedIds);
+  const viewSet = new Set(viewNodeIds);
+  const connectedView = new Set(viewNodeIds.filter(id => !disconnectedSet.has(id)));
+  const adj = new Map<string, Set<string>>();
+  for (const { source, target } of modelEdges) {
+    if (!adj.has(source)) adj.set(source, new Set());
+    if (!adj.has(target)) adj.set(target, new Set());
+    adj.get(source)!.add(target);
+    adj.get(target)!.add(source);
+  }
+  const parent = new Map<string, string | null>();
+  const queue = [...connectedView].sort();
+  for (const id of queue) parent.set(id, null);
+  for (let head = 0; head < queue.length; head++) {
+    const neighbors = [...(adj.get(queue[head]!) ?? [])].sort();
+    for (const neighbor of neighbors) {
+      if (!parent.has(neighbor)) {
+        parent.set(neighbor, queue[head]!);
+        queue.push(neighbor);
+      }
+    }
+  }
+  const connecting = new Set<string>();
+  for (const id of disconnectedIds) {
+    if (!parent.has(id)) continue;
+    for (let cur = parent.get(id) ?? null; cur !== null && !connectedView.has(cur); cur = parent.get(cur) ?? null) {
+      if (!viewSet.has(cur)) connecting.add(cur);
+    }
+  }
+  return [...connecting].sort();
 }

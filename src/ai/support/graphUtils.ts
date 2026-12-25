@@ -1,47 +1,23 @@
 /**
- * Snapshot accessors over a loaded {@link DatabaseModel} — the bare traversal graph, the id→node
- * map, and the per-node column/DDL reads.
- *
- * @remarks
- * Model-layer reads with no tool-layer dependency, so the navigation engine, the prompting layer
- * and the tools all reach them without importing across a layer boundary. Pure: no `vscode`, no
- * registry, no presentation.
+ * Snapshot accessors over a loaded {@link DatabaseModel}: the traversal graph, the id→node map and
+ * the per-node column/DDL reads. No tool-layer dependency, so every layer can reach them.
  */
 import Graph from 'graphology';
 import type {
   ColumnDef,
   DatabaseModel,
   LineageNode,
-  ObjectType,
 } from '../../engine/types';
-import { normalizeBodyScript } from '../../utils/sql';
+import { projectGraphNode } from '../../engine/shared/graphNodeAttributes';
+import { projectObject, type NodeSnapshotStore } from '../../engine/shared/objectDetail';
+import { normalizeBodyScript, normalizeColName, splitSqlName } from '../../utils/sql';
 
-/**
- * The two high-fidelity reads these accessors take from the engine's column store.
- *
- * @remarks
- * Declared structurally so the snapshot accessors state what they read instead of importing the
- * store implementation across the layer boundary; `ColumnStore` satisfies it as written.
- */
-export interface NodeSnapshotStore {
-  /** Stored column definitions for `nodeId`, or `undefined` when the store holds none. */
-  getColumns(nodeId: string): ColumnDef[] | undefined;
-  /** Stored DDL text for `nodeId`, or `undefined` when the store holds none. */
-  getDdl(nodeId: string): string | undefined;
-}
-
-/**
- * Constructs a minimal, directed topology-only graph from a DatabaseModel.
- *
- * @remarks
- * Decoupled from `graphBuilder.ts` so the AI's structural reasoning runs on a clean,
- * performance-oriented model — no layout (Dagre/React Flow) or visual metadata.
- */
+/** Directed traversal graph of a DatabaseModel, with the visual graph's node attributes. */
 export function buildBareGraph(model: DatabaseModel): Graph {
   const graph = new Graph({ type: 'directed', multi: false });
 
   for (const node of model.nodes) {
-    graph.addNode(node.id, { type: node.type, schema: node.schema });
+    graph.addNode(node.id, projectGraphNode(node));
   }
 
   for (const edge of model.edges) {
@@ -53,6 +29,14 @@ export function buildBareGraph(model: DatabaseModel): Graph {
   }
 
   return graph;
+}
+
+/** The graph a column trace walks: `graph` without links that only EXEC or only TRUNCATE. */
+export function columnTraceGraph(graph: Graph, model: DatabaseModel): Graph {
+  const flows = new Set(model.edges.filter(edge => edge.type !== 'exec' && !edge.truncateOnly).map(edge => `${edge.source}→${edge.target}`));
+  const walk = graph.copy();
+  for (const { source, target } of model.edges) if (!flows.has(`${source}→${target}`) && walk.hasEdge(source, target)) walk.dropEdge(source, target);
+  return walk;
 }
 
 /** Builds a lookup map for nodes by their ID. */
@@ -67,7 +51,38 @@ export function getNodeColumns(
   nodeId: string, nodeMap: Map<string, LineageNode>,
   store?: NodeSnapshotStore,
 ): ColumnDef[] | undefined {
-  return (typeof store?.getColumns === 'function' ? store.getColumns(nodeId) : undefined) ?? nodeMap.get(nodeId)?.columns;
+  return projectObject(nodeMap.get(nodeId) ?? { id: nodeId }, store).columns;
+}
+
+/** Resolves SQL references or already decoded names against declared columns. */
+export function matchDeclaredColumns(
+  requested: readonly string[],
+  declared: readonly string[],
+  caseSensitive = false,
+): { resolved: string[]; unmatched: string[] } {
+  const key = (name: string) => normalizeColName(name, caseSensitive);
+  const byName = new Map(declared.map(name => [key(name), name]));
+  const resolved = new Set<string>();
+  const unmatched: string[] = [];
+  for (const raw of requested) {
+    const column = byName.get(key(raw)) ?? byName.get(key(splitSqlName(raw).at(-1) ?? raw));
+    if (column === undefined) unmatched.push(raw);
+    else resolved.add(column);
+  }
+  return { resolved: [...resolved], unmatched };
+}
+
+/** Finds qualified columns that name another object. A declared column may contain a period. */
+export function foreignQualifiedColumns(origin: string, requested: readonly string[], declared: readonly string[], caseSensitive = false): string[] {
+  const key = (name: string) => normalizeColName(name, caseSensitive);
+  const declaredKeys = new Set(declared.map(key));
+  const originParts = splitSqlName(origin).map(key);
+  return requested.filter(raw => {
+    if (declaredKeys.has(key(raw))) return false;
+    const qualifier = splitSqlName(raw).slice(0, -1);
+    const expected = originParts.slice(originParts.length - qualifier.length);
+    return qualifier.length > originParts.length || qualifier.some((part, index) => key(part) !== expected[index]);
+  });
 }
 
 /** Retrieves the stored DDL for a specific node (blank lines dropped, tabs expanded). */
@@ -75,16 +90,6 @@ export function getNodeDdl(
   nodeId: string, nodeMap: Map<string, LineageNode>,
   store?: NodeSnapshotStore,
 ): string | undefined {
-  const raw = (typeof store?.getDdl === 'function' ? store.getDdl(nodeId) : undefined) ?? nodeMap.get(nodeId)?.bodyScript;
+  const raw = projectObject(nodeMap.get(nodeId) ?? { id: nodeId }, store).ddl;
   return raw ? normalizeBodyScript(raw) : undefined;
 }
-
-/**
- * Object types whose body is the source of lineage information — view / procedure / function.
- *
- * @remarks
- * Drives DDL-vs-columns selection in the hop focus node and search-target filtering in the DDL
- * search tool (`tools/tools.ts`), and bodied-node accounting in the navigation engine. Tables and
- * external references are intentionally excluded — they expose columns + foreign keys, not bodies.
- */
-export const SCRIPT_TYPES: Set<ObjectType> = new Set(['view', 'procedure', 'function']);
